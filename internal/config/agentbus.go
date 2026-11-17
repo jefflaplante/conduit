@@ -9,6 +9,32 @@ package config
 type AgentBusConfig struct {
 	// Enabled controls whether the AgentBus tool is registered.
 	Enabled bool `json:"enabled"`
+
+	// Inbox enables phase-2 inbound routing (bd conduit-agentbus-client-tool-590o):
+	// classifying envelopes that arrive on conduit's inbox by priority and
+	// spawning sub-agents for high/normal ones. It defaults to true when
+	// the agentbus tool is enabled; setting it false keeps conduit
+	// send-only (inbound envelopes are journaled but never acted on).
+	InboxEnabled *bool `json:"inbox_enabled,omitempty"`
+
+	// InboxSpawnMaxActive bounds how many sub-agents inbound events may
+	// spawn concurrently (0 -> default 2; negative treated as 0, meaning
+	// overflow drops the event to the inbox log).
+	InboxSpawnMaxActive int `json:"inbox_spawn_max_active,omitempty"`
+
+	// InboxLogPath overrides the JSONL inbox journal location (default
+	// os.TempDir()/agentbus-inbox.jsonl). Empty string disables journaling.
+	InboxLogPath string `json:"inbox_log_path,omitempty"`
+}
+
+// InboxEnabledOrDefault reports whether inbound routing is on. The pointer
+// form distinguishes "unset" (default true) from an explicit false, so a
+// config block that predates phase 2 gets the new behavior without edits.
+func (c *AgentBusConfig) InboxEnabledOrDefault() bool {
+	if c == nil || c.InboxEnabled == nil {
+		return true
+	}
+	return *c.InboxEnabled
 }
 
 // AgentBusOrDefaults returns the AgentBus config, applying defaults for a

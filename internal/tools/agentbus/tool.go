@@ -37,6 +37,12 @@ type AgentBusTool struct {
 	// publishFn sends one envelope; production wraps client.Client.Publish
 	// (whose BeforePublish hook re-checks the gate). Tests substitute it.
 	publishFn func(ctx context.Context, topic string, env *a2a.Envelope) error
+
+	// inbox routes inbound envelopes (phase 2, bd
+	// conduit-agentbus-client-tool-590o). It is set at construction by the
+	// register path; nil keeps the phase-1 fail-fast behavior (used by
+	// tests that exercise only the outgoing half).
+	inbox *inboxRouter
 }
 
 // maxRequestWait bounds how long request/task wait for a reply; the
@@ -85,11 +91,28 @@ func (t *AgentBusTool) ensureConnected(ctx context.Context) (*client.Client, err
 	return cl, nil
 }
 
-// inboxHandler is the phase-1 inbox: conduit is on the bus but has no
-// run-to-completion session runner yet, so every inbound request is
-// answered with an error envelope (fail fast for the sender instead of a
-// TTL timeout, per the integration plan) and direct events are dropped.
+// setInboxRouter installs the phase-2 inbound router. Called once from the
+// register path, before any connection exists.
+func (t *AgentBusTool) setInboxRouter(r *inboxRouter) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.inbox = r
+}
+
+// inboxHandler is the client.Options.Inbox hook. With a phase-2 router
+// installed it delegates to it (priority routing: high=spawn+notify,
+// normal=spawn quiet, low/info=journal only; inbound requests still fail
+// fast — there is no run-to-completion session runner yet, see
+// inboxRouter.Handle). Without a router it keeps the phase-1 behavior:
+// answer every inbound request with a clear error envelope instead of
+// letting the sender wait out its TTL.
 func (t *AgentBusTool) inboxHandler(ctx context.Context, env *a2a.Envelope) (any, error) {
+	t.mu.Lock()
+	r := t.inbox
+	t.mu.Unlock()
+	if r != nil {
+		return r.Handle(ctx, env)
+	}
 	return nil, fmt.Errorf("conduit (%s) received your %s but has no inbound session runner yet; the request was not processed",
 		t.cfg.agentID, env.Type)
 }
