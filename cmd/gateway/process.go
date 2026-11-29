@@ -17,33 +17,68 @@ import (
 // flag is given and the config file cannot be read.
 const defaultStatusPort = 18789
 
-// resolveStatusPort returns the port for the /health check. Precedence:
+// statusPortSource identifies where the health-check port came from.
+type statusPortSource int
+
+const (
+	statusPortFlag statusPortSource = iota
+	statusPortSidecar
+	statusPortConfig
+	statusPortDefault
+)
+
+// resolveStatusPortSource returns the port for the /health check together
+// with the source that produced it. verifiedPidfile is the pidfile path the
+// caller confirmed names a live gateway ("" skips the sidecar tier).
+// Precedence:
 //  1. --port flag if explicitly set by the user
-//  2. port from the loaded config file (--config / cfgFile)
-//  3. <pidfile>.port sidecar written by the running gateway (bd-j17v: lets
-//     `conduit status` from any CWD find the gateway's real port when the
-//     config file is not reachable from the current directory)
-//  4. defaultStatusPort
-func resolveStatusPort(cmd *cobra.Command) int {
+//  2. explicit --config: the user named a specific config file, so that
+//     instance's port is deliberate and outranks the sidecar
+//  3. <verifiedPidfile>.port sidecar written by that gateway (bd-j17v;
+//     outranks a default-path config per bd-m696)
+//  4. port from a config file found at the default path
+//  5. defaultStatusPort
+func resolveStatusPortSource(cmd *cobra.Command, verifiedPidfile string) (int, statusPortSource) {
 	if cmd.Flags().Changed("port") {
 		p, _ := cmd.Flags().GetInt("port")
-		return p
+		return p, statusPortFlag
+	}
+	// An explicit --config names a deliberately chosen instance; honor it
+	// even over the sidecar of a verified process.
+	if cmd.Flags().Changed("config") {
+		if cfg := loadConfigIfPresent(cfgFile); cfg != nil && cfg.Port > 0 {
+			return cfg.Port, statusPortConfig
+		}
+	}
+	// bd-m696: the caller has verified a live gateway process via this
+	// pidfile. Its own <pidfile>.port sidecar is authoritative — more so
+	// than a config.json resolved from the default relative path, which
+	// may describe another instance. This rescues `conduit status` from
+	// CWDs holding a stale config.json whose port refuses connections.
+	if verifiedPidfile != "" {
+		if port, err := readPortSidecar(verifiedPidfile + portSidecarSuffix); err == nil {
+			return port, statusPortSidecar
+		}
 	}
 	// loadConfigIfPresent: config.Load would write a default config.json
 	// into the working directory when --config does not exist.
 	if cfg := loadConfigIfPresent(cfgFile); cfg != nil && cfg.Port > 0 {
-		return cfg.Port
+		return cfg.Port, statusPortConfig
 	}
-	// bd-j17v: fall back to the <pidfile>.port sidecar published by the
-	// running gateway. This rescues `conduit status` from a CWD where the
-	// relative config.json default cannot be resolved to the gateway's
-	// actual config (e.g. run from $HOME).
-	if pidPath := findPidfile(); pidPath != "" {
-		if port, err := readPortSidecar(pidPath + portSidecarSuffix); err == nil {
-			return port
-		}
-	}
-	return defaultStatusPort
+	return defaultStatusPort, statusPortDefault
+}
+
+// resolveStatusPort returns the port for the /health check. Convenience
+// wrapper that re-resolves the pidfile instead of taking the caller-
+// verified path. Precedence mirrors resolveStatusPortSource:
+//  1. --port flag if explicitly set by the user
+//  2. explicit --config (specific instance, deliberate choice)
+//  3. <pidfile>.port sidecar written by the running gateway (bd-j17v)
+//  4. port from a config file found at the default path
+//  5. defaultStatusPort
+func resolveStatusPort(cmd *cobra.Command) int {
+	port, _ := resolveStatusPortSource(cmd, findPidfile())
+	return port
 }
 
 // isAncestorPID reports whether candidate is this process or one of its
@@ -128,7 +163,7 @@ var processStatusCmd = &cobra.Command{
 		}
 		fmt.Printf("Conduit is running (PID %d, pidfile %s)\n", pid, pidpath)
 
-		statusPort := resolveStatusPort(cmd)
+		statusPort, portSource := resolveStatusPortSource(cmd, pidpath)
 		client := &http.Client{Timeout: 2 * time.Second}
 		resp, err := client.Get(fmt.Sprintf("http://localhost:%d/health", statusPort))
 		if err != nil {
@@ -148,6 +183,9 @@ var processStatusCmd = &cobra.Command{
 			if u, ok := health["uptime"].(string); ok && u != "" {
 				fmt.Printf("  Uptime: %s\n", u)
 			}
+		}
+		if portSource == statusPortSidecar {
+			fmt.Printf("  (port from %s.port sidecar)\n", pidpath)
 		}
 		return nil
 	},
