@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -235,13 +236,13 @@ func TestRecoverTurnPanics_ProviderErrorPathUnchanged(t *testing.T) {
 	}
 }
 
-// TestTurnPanic_RunOnRawGoroutineStillMapped pins where the recover lives
+// TestTurnPanic_RunOnRawGoroutineStillRecovered pins where the recover lives
 // for turn-body panics: inside TurnRunner.Run (bd-ufx7), not in the HTTP
 // layer. An entry point that runs the turn on its own raw goroutine (channel
-// ingress, session wakes) gets the same mapped turn_panic response — a
-// handler-level middleware alone could never catch these, because Go panics
-// do not cross goroutine boundaries.
-func TestTurnPanic_RunOnRawGoroutineStillMapped(t *testing.T) {
+// ingress, session wakes) gets a mapped TurnResult instead of a dead
+// goroutine — a handler-level middleware alone could never catch these,
+// because Go panics do not cross goroutine boundaries.
+func TestTurnPanic_RunOnRawGoroutineStillRecovered(t *testing.T) {
 	gw, store, _ := newTestGatewayWithPanickingProvider(t)
 	sess, err := store.GetOrCreateSession("u1", "test")
 	if err != nil {
@@ -249,19 +250,21 @@ func TestTurnPanic_RunOnRawGoroutineStillMapped(t *testing.T) {
 	}
 
 	type outcome struct {
-		resp testMessageTurnResponse
+		res *TurnResult
 	}
 	ch := make(chan outcome, 1)
 	go func() {
-		// The goroutine entry point: run the turn, map it, hand the mapped
-		// response to whoever delivers it (here: the test).
-		ch <- outcome{resp: gw.runTurnSync(context.Background(), TurnRequest{
+		// The goroutine entry point: run the turn directly. Run recovers
+		// turn-body panics itself (bd-ufx7); the recover middleware around
+		// /api/test/message is only the backstop for handler-code panics
+		// outside the turn body (bd-gt3d).
+		ch <- outcome{res: gw.turns().Run(context.Background(), TurnRequest{
 			Session:              sess,
 			ChannelID:            sess.ChannelID,
 			UserID:               "u1",
 			Text:                 "wake the agent",
 			NonInteractiveSource: "http_test",
-		})}
+		}, discardTurnSink{})}
 	}()
 
 	var got outcome
@@ -271,11 +274,8 @@ func TestTurnPanic_RunOnRawGoroutineStillMapped(t *testing.T) {
 		t.Fatal("turn goroutine did not finish (panic escaped Run and killed the test?)")
 	}
 
-	if got.resp.status != http.StatusInternalServerError {
-		t.Fatalf("status = %d, want 500 (body=%v)", got.resp.status, got.resp.body)
-	}
-	if code, _ := got.resp.body["code"].(string); code != "turn_panic" {
-		t.Errorf("code = %v, want turn_panic (body=%v)", got.resp.body["code"], got.resp.body)
+	if got.res.Err == nil || !errors.Is(got.res.Err, errTurnPanicked) {
+		t.Fatalf("err = %v, want wrapped errTurnPanicked", got.res.Err)
 	}
 }
 
