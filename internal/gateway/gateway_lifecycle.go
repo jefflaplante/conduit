@@ -89,8 +89,8 @@ func (g *Gateway) buildHTTPServer() *http.Server {
 	// limiting to prevent OOM attacks.
 	mux.Handle("/debug/prompt", ownerOnly(http.HandlerFunc(g.handleDebugPrompt)))
 	mux.Handle("/api/channels/status", protect(http.HandlerFunc(g.handleChannelStatus)))
-	mux.Handle("/api/test/message", protect(
-		limitRequestBody(http.HandlerFunc(g.handleTestMessage), MaxRequestBodySize)))
+	mux.Handle("/api/test/message", g.recoverTurnPanics(protect(
+		limitRequestBody(http.HandlerFunc(g.handleTestMessage), MaxRequestBodySize))))
 
 	// Vector API endpoints (registered unconditionally; handlers return 503
 	// when disabled).

@@ -3,7 +3,6 @@ package gateway
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -168,56 +167,18 @@ func (g *Gateway) handleTestMessage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	res := g.turns().Run(r.Context(), TurnRequest{
+	res := g.runTurnSync(r.Context(), TurnRequest{
 		Session:              session,
 		ChannelID:            session.ChannelID,
 		UserID:               req.UserID,
 		Text:                 req.Message,
 		NonInteractiveSource: "http_test",
-	}, discardTurnSink{})
-	if res.Err != nil {
-		g.logger.Error("test message: error generating AI response", "error", res.Err)
-		// bd-ufx7: a panic recovered from the turn body (TurnRunner.Run no
-		// longer lets it escape) is a server fault, not a provider or
-		// cancellation — report 500 {code: turn_panic}. The connection was
-		// never written to at this point in the common case (the provider
-		// call dies mid-turn before any bytes are written), so the JSON
-		// response reaches the client instead of curl 52.
-		if errors.Is(res.Err, errTurnPanicked) {
-			writeJSONErrorWithDetails(w, http.StatusInternalServerError, "turn_panic",
-				"agent turn panicked", res.Err.Error())
-			return
-		}
-		// bd-tgy6: return a structured JSON error so POST clients can
-		// distinguish a failed turn from other failures. Turns that never
-		// ran (client disconnect, /stop, shutdown drain) are not the
-		// caller's fault and are not provider errors.
-		if res.Cancelled || res.Dropped || errors.Is(res.Err, context.Canceled) || errors.Is(res.Err, context.DeadlineExceeded) {
-			code := "turn_cancelled"
-			if res.Dropped {
-				code = "turn_dropped"
-			}
-			writeJSONErrorWithDetails(w, http.StatusServiceUnavailable, code,
-				"agent turn did not complete", res.Err.Error())
-			return
-		}
-		writeJSONErrorWithDetails(w, http.StatusBadGateway, "provider_error",
-			"agent turn failed mid-flight", res.Err.Error())
-		return
-	}
-
-	// Return response.
-	var steps int
-	if res.Response != nil {
-		steps = res.Response.GetSteps()
-	}
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]interface{}{
-		"success":  true,
-		"response": res.Raw,
-		"usage":    res.Usage,
-		"steps":    steps,
 	})
+	// bd-gt3d: the bd-tgy6 error mapping lives in runTurnSync so goroutine
+	// entry points can share the taxonomy; deliver the mapped response here.
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(res.status)
+	json.NewEncoder(w).Encode(res.body)
 }
 
 // discardTurnSink is a TurnSink for callers that only need Run's result.
