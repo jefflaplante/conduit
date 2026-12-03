@@ -2,6 +2,8 @@ package main
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"conduit/internal/ai"
@@ -101,6 +103,40 @@ exit 1 like every other cobra command in this binary.`,
 	SilenceErrors: true,
 }
 
+var (
+	evalLoopStrategyPath string
+	evalLoopBaseline     string
+	evalLoopCorpus       string
+	evalLoopOneIter      bool
+	evalLoopJudge        string
+	evalLoopJudgeModel   string
+	evalLoopJudgeProv    string
+	evalLoopRuns         int
+)
+
+var evalLoopCmd = &cobra.Command{
+	Use:   "loop",
+	Short: "Run one strategy-gated mutation iteration against the corpus",
+	Long: `Apply the mutation described by a strategy file, re-score the corpus,
+and keep the candidate only when the keep rule holds: no regression issues
+AND a strictly better overall score. On reject the mutation target is
+restored to its pre-iteration bytes.
+
+Flags: --strategy (strategy file, required), --baseline (results JSONL as
+written by eval baseline save, required), --one-iteration (required for
+now — multi-iteration mode is not implemented), plus the same runner flags
+as eval run (--corpus, --judge, ...).
+
+Exit codes: 0 = candidate accepted (target updated), 2 = setup error
+(bad flags, unreadable strategy/baseline), 4 = candidate rejected (target
+restored). Flag-parse failures exit 1 like every other cobra command.`,
+	RunE: runEvalLoop,
+	// exitError code 4 (rejected) is a verdict, not a usage failure: keep
+	// cobra quiet and let main.go's handler be the single reporter.
+	SilenceUsage:  true,
+	SilenceErrors: true,
+}
+
 func init() {
 	evalRunCmd.Flags().StringVar(&evalCorpus, "corpus", "internal/eval/testdata/corpus",
 		"directory of case files (*.md with YAML frontmatter + ```json transcript)")
@@ -167,9 +203,27 @@ func init() {
 	evalRegressionCheckCmd.Flags().StringVar(&evalLiveProvider, "live-provider", "",
 		"provider name from gateway config for --mode live; default resolves from the model's provider/ prefix")
 
+	evalLoopCmd.Flags().StringVar(&evalLoopStrategyPath, "strategy", "",
+		"strategy file (bd-18u §6): YAML frontmatter with objective, thresholds, max_iterations, mutation (axis/candidate), keep_rule")
+	evalLoopCmd.Flags().StringVar(&evalLoopBaseline, "baseline", "",
+		"baseline results JSONL file to compare against (as written by eval baseline save)")
+	evalLoopCmd.Flags().StringVar(&evalLoopCorpus, "corpus", "internal/eval/testdata/corpus",
+		"directory of case files (*.md with YAML frontmatter + ```json transcript)")
+	evalLoopCmd.Flags().BoolVar(&evalLoopOneIter, "one-iteration", false,
+		"run exactly one iteration (multi-iteration mode is not implemented yet)")
+	evalLoopCmd.Flags().StringVar(&evalLoopJudge, "judge", "stub",
+		"judge implementation: stub (default, deterministic) or llm")
+	evalLoopCmd.Flags().StringVar(&evalLoopJudgeModel, "judge-model", "",
+		"model for --judge llm (e.g. provider/model); required with --judge llm")
+	evalLoopCmd.Flags().StringVar(&evalLoopJudgeProv, "judge-provider", "",
+		"provider name from gateway config for --judge llm; default resolves from the model's provider/ prefix")
+	evalLoopCmd.Flags().IntVar(&evalLoopRuns, "runs", 1,
+		"sample each case N times and score the goal by the median (dampens judge variance; N judge calls per case)")
+
 	evalCmd.AddCommand(evalRunCmd)
 	evalCmd.AddCommand(evalBaselineSaveCmd)
 	evalCmd.AddCommand(evalRegressionCheckCmd)
+	evalCmd.AddCommand(evalLoopCmd)
 	rootCmd.AddCommand(evalCmd)
 }
 
@@ -386,4 +440,122 @@ func (e exitError) Error() string {
 		return e.err.Error()
 	}
 	return ""
+}
+
+// runEvalLoop implements `eval loop`: one strategy-gated iteration. The
+// wiring mirrors eval regression check — a runner core behind flags, exit
+// codes as the CI contract — plus the strategy file as the third input.
+//
+// Replay-mode only today: the corpus scored is the directory that contains
+// the mutation axis (so an accepted candidate changes what a later run
+// scores), which is what --one-iteration replays deterministically. When
+// multi-iteration mode lands, --corpus becomes the scored corpus and the
+// axis lives wherever the strategy says.
+func runEvalLoop(cmd *cobra.Command, args []string) error {
+	// Mode switch first: the default (false) must refuse loudly rather than
+	// silently run something else.
+	if !evalLoopOneIter {
+		return exitError{code: 2, err: fmt.Errorf("eval loop requires --one-iteration: multi-iteration mode is not implemented (bd-18u P2 scope)")}
+	}
+
+	// ---- Setup validation (exit 2), before any side effect. ----
+	if strings.TrimSpace(evalLoopStrategyPath) == "" {
+		return exitError{code: 2, err: fmt.Errorf("--strategy is required (strategy file per bd-18u §6)")}
+	}
+	if strings.TrimSpace(evalLoopBaseline) == "" {
+		return exitError{code: 2, err: fmt.Errorf("--baseline is required (path written by eval baseline save)")}
+	}
+	if strings.TrimSpace(evalLoopJudge) == "" {
+		evalLoopJudge = "stub"
+	}
+	// The loop shares the judge flag variables with the other eval commands:
+	// this is a one-shot invocation (tests reset the vars between runs), and
+	// one judge instance is reused across the candidate scoring.
+	evalJudge = evalLoopJudge
+	evalJudgeModel = evalLoopJudgeModel
+	evalJudgeProvider = evalLoopJudgeProv
+	judge, err := evalJudgeFromConfig(cmd)
+	if err != nil {
+		return exitError{code: 2, err: fmt.Errorf("judge wiring: %w", err)}
+	}
+	base, err := eval.LoadBaselineFile(evalLoopBaseline)
+	if err != nil {
+		return exitError{code: 2, err: fmt.Errorf("load baseline: %w", err)}
+	}
+	strategy, err := eval.ParseStrategyFile(evalLoopStrategyPath)
+	if err != nil {
+		return exitError{code: 2, err: fmt.Errorf("parse strategy: %w", err)}
+	}
+	axisPath, candidatePath, err := eval.ResolveStrategyPaths(evalLoopStrategyPath, strategy)
+	if err != nil {
+		return exitError{code: 2, err: fmt.Errorf("resolve strategy paths: %w", err)}
+	}
+	// The strategy's candidate is required here: the library accepts
+	// programmatic candidates, but the CLI has no candidate generator yet,
+	// so it cannot run without one on disk.
+	if candidatePath == "" {
+		return exitError{code: 2, err: fmt.Errorf("strategy mutation candidate is required for eval loop (the CLI cannot generate candidates yet)")}
+	}
+	axisBytes, err := os.ReadFile(axisPath)
+	if err != nil {
+		return exitError{code: 2, err: fmt.Errorf("read axis file: %w", err)}
+	}
+	candidateBytes, err := os.ReadFile(candidatePath)
+	if err != nil {
+		return exitError{code: 2, err: fmt.Errorf("read candidate file: %w", err)}
+	}
+
+	// The corpus scored is the one containing the axis: replay-mode
+	// semantics — an accepted candidate changes the scored state. An
+	// explicitly passed --corpus overrides (flag for the future
+	// multi-iteration mode where axis and corpus live apart).
+	corpusDir := filepath.Dir(axisPath)
+	if cmd.Flags().Lookup("corpus").Changed {
+		corpusDir = evalLoopCorpus
+	}
+	// Fail fast on a corpus the loop could never score (exit 2 before any
+	// side effect); the Run closure re-loads it fresh per scoring pass.
+	if _, err := eval.LoadCorpus(corpusDir); err != nil {
+		return exitError{code: 2, err: fmt.Errorf("load corpus: %w", err)}
+	}
+
+	// ---- Run one iteration. ----
+	runner := &eval.LoopRunner{
+		Run: func() (*eval.Summary, error) {
+			// Re-load the corpus from disk on every scoring pass: Apply
+			// rewrites the axis file in place, and the loop must score the
+			// file's CURRENT content, not the setup-time snapshot (which
+			// would score the pre-mutation transcript and force a tie).
+			// Same runner core as eval run / baseline save / regression
+			// check: one implementation so the four commands cannot
+			// disagree about what a run means.
+			curCases, err := eval.LoadCorpus(corpusDir)
+			if err != nil {
+				return nil, fmt.Errorf("load corpus: %w", err)
+			}
+			r := &eval.Runner{Judge: judge, Runs: evalLoopRuns}
+			return r.Run(curCases)
+		},
+		Apply: func(candidate string) error {
+			return os.WriteFile(axisPath, []byte(candidate), 0o644)
+		},
+		Revert: func() error {
+			return os.WriteFile(axisPath, axisBytes, 0o644)
+		},
+		Options: strategy.RegressionOptions(),
+	}
+	res, err := runner.RunOnce(base, string(candidateBytes))
+	if err != nil {
+		// Library errors are run failures, not setup failures: plain error,
+		// exit 1 via main.go.
+		return err
+	}
+
+	// Report to stdout regardless of verdict; the exit code is the verdict:
+	// 0 accepted, 4 rejected.
+	fmt.Fprint(cmd.OutOrStdout(), res.Report(strategy.Objective))
+	if res.Accepted {
+		return nil
+	}
+	return exitError{code: 4, err: fmt.Errorf("candidate rejected: %s", res.Reason)}
 }

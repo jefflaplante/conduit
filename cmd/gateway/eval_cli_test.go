@@ -10,6 +10,9 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 )
 
 // bd-v9q8: CLI smoke tests for the harness eval command, ported from the
@@ -55,6 +58,24 @@ func resetEvalCLIFlags() {
 	evalRegBaseline = ""
 	evalRegScoreDrop = 0.1
 	evalRegCostIncrease = 0.5
+	evalLoopStrategyPath = ""
+	evalLoopBaseline = ""
+	evalLoopCorpus = "internal/eval/testdata/corpus"
+	evalLoopOneIter = false
+	evalLoopJudge = "stub"
+	evalLoopJudgeModel = ""
+	evalLoopJudgeProv = ""
+	evalLoopRuns = 1
+
+	// pflag's Changed bit is sticky across parses of the same command
+	// object (the commands are package-level singletons): once one test
+	// passes a flag, every later parse in the same process still reports
+	// it as Changed even when absent from the args. Clear them all so
+	// flag.Setups like "corpus dir default vs explicitly passed" cannot
+	// read a previous test's explicit flag.
+	for _, c := range []*cobra.Command{evalRunCmd, evalBaselineSaveCmd, evalRegressionCheckCmd, evalLoopCmd} {
+		c.Flags().VisitAll(func(f *pflag.Flag) { f.Changed = false })
+	}
 }
 
 // runEvalCLI executes the root command with the eval subcommand args and
