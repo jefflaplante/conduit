@@ -231,3 +231,40 @@ func TestEvalCLIRegressionExitCodes(t *testing.T) {
 		t.Errorf("failing case not marked in run report:\n%s", out)
 	}
 }
+
+// TestEvalCLIRegressionExitErrorCarriesIssueCount pins that a detected
+// regression carries its issue count on the exitError, so main.go's
+// "N regression(s) detected" line reports the count of issues in the report
+// rather than the exit status (bd-18u P1 gate demo: a 2-issue run printed
+// "1 regression(s) detected" because the exit code and the count were
+// conflated).
+func TestEvalCLIRegressionExitErrorCarriesIssueCount(t *testing.T) {
+	resetEvalCLIFlags()
+	defer resetEvalCLIFlags()
+
+	passCorpus := filepath.Join("testdata", "eval-cli", "pass")
+	failCorpus := filepath.Join("testdata", "eval-cli", "fail")
+	basePath := filepath.Join(t.TempDir(), "baseline.jsonl")
+	if out, err := runEvalCLI(t, "baseline", "save", "--corpus", passCorpus, "--out", basePath); err != nil {
+		t.Fatalf("baseline save failed: %v\n%s", err, out)
+	}
+
+	_, err := runEvalCLI(t, "regression", "check", "--corpus", failCorpus, "--baseline", basePath)
+	var ee exitError
+	if !errors.As(err, &ee) {
+		t.Fatalf("want exitError, got %T: %v", err, err)
+	}
+	if ee.code != 1 {
+		t.Fatalf("exit code = %d, want 1", ee.code)
+	}
+	// The fail fixture degrades on two independent axes: the verdict flips
+	// (pass -> fail) AND the deny_class check newly fails. The count must
+	// reflect both, and must differ from the exit status to prove they are
+	// not conflated.
+	if ee.count != 2 {
+		t.Errorf("exitError.count = %d, want 2 (verdict + check)", ee.count)
+	}
+	if ee.count == ee.code {
+		t.Errorf("count (%d) equals exit code (%d): conflated", ee.count, ee.code)
+	}
+}

@@ -418,3 +418,40 @@ func TestEndToEndRegressionFromRunnerOutput(t *testing.T) {
 		t.Errorf("issue report missing regression header:\n%s", out)
 	}
 }
+
+// TestCheckRegression_CheckDetailPinpointsViolations pins the P1 exit
+// criterion's "diff pinpointing" requirement for the check class (bd-18u P1
+// gate demo): the detail must name WHAT newly failed — the violation's own
+// detail, e.g. which expected fragment vanished — not only the check class.
+// "check class newly failing: fragments" tells the reader where to look but
+// not what broke; the violation detail already carries that, so surface it.
+func TestCheckRegression_CheckDetailPinpointsViolations(t *testing.T) {
+	cur := summaryOf(CaseResult{
+		CaseID: "rc-0007", Passed: true, CostUSD: 0.0075, JudgeID: "test-judge",
+		Violations: []Violation{{
+			Check:  "fragments",
+			Detail: `expected fragment "as you" not found in any assistant turn`,
+		}},
+	})
+	base := summaryOf(CaseResult{
+		CaseID: "rc-0007", Passed: true, CostUSD: 0.0075, JudgeID: "test-judge",
+	})
+
+	issues := CheckRegression(cur, base, RegressionOptions{})
+	var check *RegressionIssue
+	for i := range issues {
+		if issues[i].Class == "check" {
+			check = &issues[i]
+		}
+	}
+	if check == nil {
+		t.Fatalf("no check-class issue; got %+v", issues)
+	}
+	if !strings.Contains(check.Detail, "fragments") {
+		t.Errorf("detail lost the check class name: %q", check.Detail)
+	}
+	// The pinpoint: the fragment that vanished must be named.
+	if !strings.Contains(check.Detail, `"as you"`) {
+		t.Errorf("check detail does not pinpoint the failing violation (want the missing fragment named): %q", check.Detail)
+	}
+}

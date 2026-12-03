@@ -154,7 +154,8 @@ func CheckRegression(cur, base *Summary, opts RegressionOptions) []RegressionIss
 		if len(newlyFailing) > 0 {
 			issues = append(issues, RegressionIssue{
 				CaseID: id, Class: "check",
-				Detail: "check class newly failing: " + strings.Join(newlyFailing, ", "),
+				Detail: "check class newly failing: " + strings.Join(newlyFailing, ", ") +
+					newlyFailingDetail(b, c),
 			})
 		}
 
@@ -202,6 +203,32 @@ func newlyFailingChecks(base, cur CaseResult) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// newlyFailingDetail returns the violation details behind the newly-failing
+// check classes, as a " — <check>: <detail>; ..." suffix (empty string when
+// there is nothing to add). The class name alone says where to look; the
+// violation detail says what broke — which expected fragment vanished, which
+// tool tripped a deny class — which is what makes the report a pinpointing
+// diff rather than a flag (bd-18u P1 exit criterion).
+func newlyFailingDetail(base, cur CaseResult) string {
+	baseChecks := make(map[string]bool)
+	for _, v := range base.Violations {
+		baseChecks[v.Check] = true
+	}
+	var parts []string
+	seen := make(map[string]bool)
+	for _, v := range cur.Violations {
+		if baseChecks[v.Check] || seen[v.Detail] || strings.TrimSpace(v.Detail) == "" {
+			continue
+		}
+		seen[v.Detail] = true
+		parts = append(parts, v.Check+": "+v.Detail)
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return " — " + strings.Join(parts, "; ")
 }
 
 func resultsByID(results []CaseResult) map[string]CaseResult {
