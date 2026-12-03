@@ -331,8 +331,9 @@ func main() {
 			code = xe.code
 			if xe.err == nil {
 				// A regression detection result, not a failure: report
-				// without the "Error:" framing.
-				fmt.Fprintf(os.Stderr, "eval regression check: %d regression(s) detected\n", code)
+				// without the "Error:" framing. The count is the number of
+				// issues in the report, which is not the exit code.
+				fmt.Fprintf(os.Stderr, "eval regression check: %d regression(s) detected\n", xe.count)
 				os.Exit(code)
 			}
 		}

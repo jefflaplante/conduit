@@ -364,16 +364,21 @@ func runEvalRegressionCheck(cmd *cobra.Command, args []string) error {
 	if code == 0 {
 		return nil
 	}
-	return exitError{code: code}
+	// count is the number of issues behind the non-zero status; the exit
+	// code is a boolean-ish signal (1 = regression), the count is what the
+	// report's "N regression(s)" line should say.
+	return exitError{code: code, count: len(issues)}
 }
 
 // exitError carries an explicit process exit status through cobra's RunE.
 // main.go prints and exits 1 on any Execute error, so code 1 needs no
 // special type; code 2 distinguishes usage/setup failures (bad flags,
-// unreadable baseline) from a detected regression.
+// unreadable baseline) from a detected regression. count is informational
+// only (how many issues produced the status); zero when not applicable.
 type exitError struct {
-	code int
-	err  error
+	code  int
+	count int
+	err   error
 }
 
 func (e exitError) Error() string {
