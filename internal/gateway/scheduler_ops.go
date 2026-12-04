@@ -328,6 +328,11 @@ func (g *Gateway) RemoveHeartbeatJobs() error {
 	return g.monitoring.HeartbeatIntegration.RemoveHeartbeatJobs()
 }
 
+// agentHeartbeatJobID is the stable ID of the auto-managed agent heartbeat
+// job. Stable so it is recognised across restarts and reconciled with config
+// instead of duplicated.
+const agentHeartbeatJobID = "agent_heartbeat_main"
+
 // initializeAgentHeartbeat sets up automatic agent heartbeat jobs based on configuration
 func (g *Gateway) initializeAgentHeartbeat(cfg *config.Config) error {
 	if !cfg.AgentHeartbeat.Enabled {
@@ -341,22 +346,18 @@ func (g *Gateway) initializeAgentHeartbeat(cfg *config.Config) error {
 	// Determine target from alert targets (first one, "telegram:<chat_id>").
 	target := ownerAlertTarget(cfg.AgentHeartbeat)
 
-	// Create the main agent heartbeat job
-	jobID := "agent_heartbeat_main"
-
-	// Check if the stable-ID job already exists (normal restart — no action needed).
-	existingJobs := g.scheduler.ListJobs()
-	for _, job := range existingJobs {
-		if job.ID == jobID {
-			log.Printf("[AgentHeartbeat] Job %s already exists, skipping auto-creation", jobID)
-			return nil
-		}
-	}
+	// The main agent heartbeat job. Its ID is stable so it is recognised across
+	// restarts; the fields config owns (target, schedule, model, enabled) are
+	// reconciled in place, because config can change without the job being
+	// recreated: a live update_config, or an edit to config.json between
+	// restarts.
+	jobID := agentHeartbeatJobID
 
 	// Migrate legacy heartbeat jobs: earlier releases used a timestamp-based ID
-	// (e.g. "heartbeat_<nanoseconds>") so the stable-ID check above never matched,
+	// (e.g. "heartbeat_<nanoseconds>") so the stable-ID check never matched,
 	// causing a second job to be registered on every restart.  Remove any such
-	// legacy jobs before creating the canonical one.
+	// legacy jobs before creating (or reconciling) the canonical one.
+	existingJobs := g.scheduler.ListJobs()
 	for _, job := range existingJobs {
 		if strings.HasPrefix(job.ID, "heartbeat_") {
 			log.Printf("[AgentHeartbeat] Removing legacy heartbeat job %s before registering canonical job %s", job.ID, jobID)
@@ -364,6 +365,19 @@ func (g *Gateway) initializeAgentHeartbeat(cfg *config.Config) error {
 				log.Printf("[AgentHeartbeat] Warning: failed to remove legacy job %s: %v", job.ID, err)
 			}
 		}
+	}
+
+	// Reconcile the existing job with config instead of skipping it. Skipping
+	// is how a stale alert target survived both a config fix and a restart
+	// (the job was auto-created with the old value and never revisited).
+	if existing, err := g.scheduler.GetJob(jobID); err == nil && existing != nil {
+		changed, err := g.reconcileAgentHeartbeatJob(existing, cronSchedule, target, cfg.AgentHeartbeat.Model, true)
+		if err != nil {
+			log.Printf("[AgentHeartbeat] Warning: job %s not reconciled with configuration: %v", jobID, err)
+		} else if !changed {
+			log.Printf("[AgentHeartbeat] Job %s already exists and matches configuration", jobID)
+		}
+		return nil
 	}
 
 	// Schedule the heartbeat job
@@ -378,6 +392,64 @@ func (g *Gateway) initializeAgentHeartbeat(cfg *config.Config) error {
 	g.updateHeartbeatJobMetrics()
 
 	return nil
+}
+
+// reconcileAgentHeartbeat brings the running agent heartbeat job in line
+// with hb, for a live config update. Unlike initializeAgentHeartbeat it
+// never creates a job (a live enable stays restart-required) and is a no-op
+// when the job does not exist or the heartbeat is disabled.
+func (g *Gateway) reconcileAgentHeartbeat(hb *config.AgentHeartbeatConfig) error {
+	if hb == nil || !hb.Enabled || g.scheduler == nil {
+		return nil
+	}
+	existing, err := g.scheduler.GetJob(agentHeartbeatJobID)
+	if err != nil || existing == nil {
+		return nil
+	}
+	cronSchedule := fmt.Sprintf("0 */%d * * * *", hb.IntervalMinutes)
+	_, err = g.reconcileAgentHeartbeatJob(existing, cronSchedule, ownerAlertTarget(*hb), hb.Model, true)
+	return err
+}
+
+// reconcileAgentHeartbeatJob brings the existing agent heartbeat job in line
+// with its configuration. Config owns the job's target, schedule, model and
+// enabled flag; everything else on the job (ID, metadata, run history) is
+// preserved. It upserts a corrected copy under the same ID, so the scheduler
+// re-registers its cron entry and persists it; the original is left
+// untouched if that fails. Reports whether anything changed.
+func (g *Gateway) reconcileAgentHeartbeatJob(job *scheduler.Job, schedule, target, model string, enabled bool) (bool, error) {
+	if job == nil {
+		return false, nil
+	}
+	next := *job // shallow copy; Metadata is shared read-only, never written here
+	changed := false
+	if next.Target != target {
+		log.Printf("[AgentHeartbeat] Reconciling %s: target %s -> %s", next.ID, next.Target, target)
+		next.Target = target
+		changed = true
+	}
+	if next.Schedule != schedule {
+		log.Printf("[AgentHeartbeat] Reconciling %s: schedule %s -> %s", next.ID, next.Schedule, schedule)
+		next.Schedule = schedule
+		changed = true
+	}
+	if next.Model != model {
+		log.Printf("[AgentHeartbeat] Reconciling %s: model %s -> %s", next.ID, next.Model, model)
+		next.Model = model
+		changed = true
+	}
+	if next.Enabled != enabled {
+		log.Printf("[AgentHeartbeat] Reconciling %s: enabled %t -> %t", next.ID, next.Enabled, enabled)
+		next.Enabled = enabled
+		changed = true
+	}
+	if !changed {
+		return false, nil
+	}
+	if err := g.scheduler.AddJob(&next); err != nil {
+		return true, fmt.Errorf("upsert reconciled job %s: %w", next.ID, err)
+	}
+	return true, nil
 }
 
 // updateHeartbeatJobMetrics updates the metrics collector with current heartbeat job counts

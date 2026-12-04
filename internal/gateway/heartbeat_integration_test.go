@@ -157,6 +157,9 @@ func TestUpdateHeartbeatJobMetrics(t *testing.T) {
 // mockScheduler implements scheduler.SchedulerInterface
 type mockScheduler struct {
 	jobs map[string]*scheduler.Job
+	// failAddJob makes AddJob fail; addJobCalls counts attempts. Test hooks.
+	failAddJob  bool
+	addJobCalls int
 }
 
 func newMockScheduler() *mockScheduler {
@@ -172,6 +175,10 @@ func (m *mockScheduler) Start() error {
 func (m *mockScheduler) Stop() {}
 
 func (m *mockScheduler) AddJob(job *scheduler.Job) error {
+	m.addJobCalls++
+	if m.failAddJob {
+		return fmt.Errorf("injected upsert failure")
+	}
 	m.jobs[job.ID] = job
 	return nil
 }
@@ -483,5 +490,126 @@ func TestHeartbeatTargetConfiguration(t *testing.T) {
 				t.Errorf("Expected target '%s', got '%s'", tc.expectedTarget, job.Target)
 			}
 		})
+	}
+}
+
+// TestInitializeAgentHeartbeat_ReconcilesStaleTarget reproduces the bd-hb
+// incident: the stable-ID job already exists (so the old code returned early)
+// but carries a target that no longer matches agent_heartbeat.alert_targets.
+// The job must be brought in line with config.
+func TestInitializeAgentHeartbeat_ReconcilesStaleTarget(t *testing.T) {
+	mockSched := newMockScheduler()
+	mockHBI := newMockHeartbeatIntegration(mockSched)
+	gateway := &Gateway{
+		scheduler: mockSched,
+		monitoring: &MonitoringService{
+			MetricsCollector:     newMockMetricsCollector(),
+			HeartbeatIntegration: mockHBI,
+		},
+	}
+
+	// Stale job on disk: wrong chat, and it is the thing the heartbeat
+	// actually delivers to.
+	stale := &scheduler.Job{
+		ID:       "agent_heartbeat_main",
+		Name:     "Heartbeat Task Execution",
+		Schedule: "0 */10 * * * *",
+		Type:     scheduler.JobTypeGo,
+		Command:  "heartbeat",
+		Target:   "telegram:1111111111",
+		Enabled:  true,
+	}
+	if err := mockSched.AddJob(stale); err != nil {
+		t.Fatalf("seed stale job: %v", err)
+	}
+
+	// A reconcile must not depend on g.config being set (the live path uses
+	// currentConfig()).
+	cfg := &config.Config{
+		AgentHeartbeat: config.AgentHeartbeatConfig{
+			Enabled:         true,
+			IntervalMinutes: 10,
+			AlertTargets: []config.AlertTarget{
+				{Type: "telegram", Config: map[string]string{"chat_id": "4242424242"}},
+			},
+		},
+	}
+
+	if err := gateway.initializeAgentHeartbeat(cfg); err != nil {
+		t.Fatalf("initializeAgentHeartbeat: %v", err)
+	}
+
+	job, _ := mockSched.GetJob("agent_heartbeat_main")
+	if job == nil {
+		t.Fatal("expected the stable-ID job to still exist")
+	}
+	if job.Target != "telegram:4242424242" {
+		t.Errorf("target not reconciled: got %q, want %q", job.Target, "telegram:4242424242")
+	}
+	if job.Schedule != "0 */10 * * * *" {
+		t.Errorf("schedule must not change: got %q", job.Schedule)
+	}
+	if !job.Enabled {
+		t.Error("job must stay enabled")
+	}
+	if mockHBI.jobCount != 0 {
+		t.Errorf("reconcile must not register a new job via ScheduleHeartbeatJob (got %d)", mockHBI.jobCount)
+	}
+}
+
+// TestReconcileAgentHeartbeatJob_FailedUpsertLeavesJobUntouched: the
+// reconcile builds a corrected copy and upserts it. If the upsert fails,
+// the live job must not be left half-mutated (e.g. target changed in memory
+// but neither persisted nor re-cronned). Regression guard for the
+// copy-on-write in reconcileAgentHeartbeatJob.
+func TestReconcileAgentHeartbeatJob_FailedUpsertLeavesJobUntouched(t *testing.T) {
+	mockSched := newMockScheduler()
+	mockSched.failAddJob = true // every upsert fails
+	gateway := &Gateway{scheduler: mockSched}
+
+	live := &scheduler.Job{
+		ID:       agentHeartbeatJobID,
+		Schedule: "0 */10 * * * *",
+		Target:   "telegram:1111111111",
+		Enabled:  true,
+	}
+
+	changed, err := gateway.reconcileAgentHeartbeatJob(live, "0 */10 * * * *", "telegram:4242424242", "", true)
+	if err == nil {
+		t.Error("expected the upsert failure to surface")
+	}
+	if !changed {
+		t.Error("a target difference is a change even when the upsert fails")
+	}
+	if live.Target != "telegram:1111111111" {
+		t.Errorf("live job mutated despite failed upsert: target=%q", live.Target)
+	}
+}
+
+// TestReconcileAgentHeartbeatJob_NoopKeepsJobIdentity: when config already
+// matches, nothing is upserted, so run history and the cron entry are
+// left completely alone.
+func TestReconcileAgentHeartbeatJob_NoopKeepsJobIdentity(t *testing.T) {
+	mockSched := newMockScheduler()
+	gateway := &Gateway{scheduler: mockSched}
+	job := &scheduler.Job{
+		ID:       agentHeartbeatJobID,
+		Schedule: "0 */10 * * * *",
+		Target:   "telegram:4242424242",
+		Model:    "",
+		Enabled:  true,
+		RunCount: 3,
+	}
+	mockSched.jobs[job.ID] = job
+
+	changed, err := gateway.reconcileAgentHeartbeatJob(job, "0 */10 * * * *", "telegram:4242424242", "", true)
+	if err != nil || changed {
+		t.Fatalf("expected no-op, got changed=%v err=%v", changed, err)
+	}
+	if mockSched.addJobCalls != 0 {
+		t.Errorf("no-op reconcile upserted %d time(s); cron entry would have been reset", mockSched.addJobCalls)
+	}
+	if mockSched.jobs[job.ID] != job {
+		t.Error("no-op reconcile replaced the job pointer")
 	}
 }

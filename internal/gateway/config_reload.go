@@ -152,10 +152,14 @@ type liveKind struct {
 	pricing       bool
 	callLog       bool
 	subagentModel bool
+	// agentHeartbeat: a field of agent_heartbeat that the agent heartbeat
+	// job mirrors changed (alert_targets, interval_minutes, model). Applied
+	// by reconciling the running job in place.
+	agentHeartbeat bool
 }
 
 func (k liveKind) any() bool {
-	return len(k.providers) > 0 || len(k.routable) > 0 || k.pricing || k.callLog || k.subagentModel
+	return len(k.providers) > 0 || len(k.routable) > 0 || k.pricing || k.callLog || k.subagentModel || k.agentHeartbeat
 }
 
 // configPlan is a validated, not yet applied update.
@@ -266,6 +270,11 @@ func (g *Gateway) applyConfigUpdate(ctx context.Context, patch map[string]interf
 	if plan.live.subagentModel {
 		next.AI.SubagentDefaultModel = plan.candidate.AI.SubagentDefaultModel
 	}
+	if plan.live.agentHeartbeat {
+		// The agent heartbeat job mirrors these fields; reconcile it against
+		// the new config after the change is persisted (Phase 3).
+		next.AgentHeartbeat = plan.candidate.AgentHeartbeat
+	}
 
 	// Phase 2: persist. The file must still hold what the plan was built on.
 	if g.reload.beforePersist != nil {
@@ -298,6 +307,14 @@ func (g *Gateway) applyConfigUpdate(ctx context.Context, patch map[string]interf
 				g.log().Warn("config update: closing previous call log", "error", err)
 			}
 			cancel()
+		}
+	}
+	if plan.live.agentHeartbeat {
+		// Reconcile the running job against the config just applied. Failure
+		// is logged, not fatal: the file is already persisted, so the next
+		// startup reconciles it anyway (initializeAgentHeartbeat).
+		if err := g.reconcileAgentHeartbeat(&next.AgentHeartbeat); err != nil {
+			g.log().Warn("config update: reconciling agent heartbeat job", "error", err)
 		}
 	}
 	if plan.live.any() {
@@ -431,6 +448,9 @@ func (g *Gateway) planConfigUpdate(patch map[string]interface{}) (*configPlan, e
 // classifyLive reports whether the change at path can be applied to the
 // running gateway, recording which subsystem it touches in k.
 func classifyLive(path []string, running, candidate *config.Config, k *liveKind) bool {
+	if classifyLiveAgentHeartbeat(path, k) {
+		return true
+	}
 	if len(path) < 2 || path[0] != "ai" {
 		return false
 	}
@@ -487,6 +507,24 @@ func classifyLive(path []string, running, candidate *config.Config, k *liveKind)
 			k.subagentModel = true
 			return true
 		}
+	}
+	return false
+}
+
+// classifyLiveAgentHeartbeat reports whether a change under agent_heartbeat
+// can be applied live. Only the fields the agent heartbeat job mirrors
+// in place qualify: alert_targets (the job's target), interval_minutes
+// (schedule) and model. Everything else there — enabled, which toggles the
+// job's existence, and the settings other components read once at startup
+// (quiet hours, retry policy, timeouts) — stays restart-required.
+func classifyLiveAgentHeartbeat(path []string, k *liveKind) bool {
+	if len(path) < 2 || path[0] != "agent_heartbeat" {
+		return false
+	}
+	switch path[1] {
+	case "alert_targets", "interval_minutes", "model":
+		k.agentHeartbeat = true
+		return true
 	}
 	return false
 }

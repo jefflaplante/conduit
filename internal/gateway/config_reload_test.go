@@ -15,6 +15,7 @@ import (
 
 	"conduit/internal/ai"
 	"conduit/internal/config"
+	"conduit/internal/scheduler"
 	"conduit/internal/sessions"
 	toolstypes "conduit/internal/tools/types"
 )
@@ -454,5 +455,257 @@ func TestConfigUpdate_RefusesToolPolicy(t *testing.T) {
 	}
 	if f.file(t) != f.orig {
 		t.Fatal("config file changed")
+	}
+}
+
+// withScheduler attaches a real, started scheduler to the fixture's gateway
+// and returns the path of its jobs file, so tests can assert on what was
+// persisted. Tests that don't call it keep the scheduler-free fixture.
+func (f *reloadFixture) withScheduler(t *testing.T) (*scheduler.Scheduler, string) {
+	t.Helper()
+	dir := t.TempDir()
+	jobsPath := filepath.Join(dir, "cron_jobs.json")
+	sched := scheduler.New(dir, func(context.Context, *scheduler.Job) error { return nil })
+	if err := sched.Start(); err != nil {
+		t.Fatalf("scheduler.Start: %v", err)
+	}
+	t.Cleanup(sched.Stop)
+	f.gw.scheduler = sched
+	// A heartbeat integration whose created job has the real shape (stable
+	// ID + heartbeat metadata), so the startup path under test creates the
+	// same job the incident left behind.
+	f.gw.monitoring = &MonitoringService{
+		MetricsCollector:     newMockMetricsCollector(),
+		HeartbeatIntegration: &stableIDHeartbeatIntegration{sched: sched},
+	}
+	return sched, jobsPath
+}
+
+// stableIDHeartbeatIntegration creates the agent heartbeat job exactly as
+// heartbeat.GatewayIntegration.ScheduleHeartbeatJob does.
+type stableIDHeartbeatIntegration struct {
+	sched *scheduler.Scheduler
+}
+
+func (s *stableIDHeartbeatIntegration) ExecuteHeartbeat(ctx context.Context, job *scheduler.Job) error {
+	return nil
+}
+
+func (s *stableIDHeartbeatIntegration) ScheduleHeartbeatJob(schedule, target, model string, enabled bool) error {
+	return s.sched.AddJob(&scheduler.Job{
+		ID:       "agent_heartbeat_main",
+		Name:     "Heartbeat Task Execution",
+		Schedule: schedule,
+		Type:     scheduler.JobTypeGo,
+		Command:  "heartbeat",
+		Model:    model,
+		Target:   target,
+		Enabled:  enabled,
+		Metadata: map[string]interface{}{"heartbeat": true, "version": "1.0"},
+	})
+}
+
+func (s *stableIDHeartbeatIntegration) GetHeartbeatJobCount() int { return 0 }
+
+func (s *stableIDHeartbeatIntegration) RemoveHeartbeatJobs() error { return nil }
+
+// reloadHeartbeatConfigJSON is reloadConfigJSON plus an enabled agent
+// heartbeat aimed at a stale chat ID (synthetic), the state the incident
+// left behind.
+const reloadHeartbeatConfigJSON = `{
+  "port": 18789,
+  "agent_heartbeat": {
+    "enabled": true,
+    "interval_minutes": 10,
+    "alert_targets": [
+      {"name": "owner", "type": "telegram", "severity": ["critical"], "config": {"chat_id": "1111111111"}}
+    ],
+    "alert_retry_policy": {"max_retries": 3, "retry_interval": 30, "backoff_factor": 2.0}
+  },
+  "ai": {
+    "default_provider": "z-ai",
+    "providers": [
+      {
+        "name": "z-ai",
+        "type": "openai",
+        "api_key": "${CONDUIT_TEST_ZAI_KEY}",
+        "base_url": "BASEURL",
+        "model": "glm-5.3",
+        "timeout_seconds": 300,
+        "max_concurrent": 2
+      }
+    ],
+    "smart_routing": {"enabled": false}
+  },
+  "tools": {"enabled_tools": ["Read"], "max_tool_chains": 25}
+}
+`
+
+// TestApplyConfigUpdate_AgentHeartbeatTargetReconcilesJobLive covers the
+// bd-hb incident end to end: the owner changes the alert chat through
+// update_config and the running heartbeat job follows immediately — no
+// restart, no hand-edit of cron_jobs.json. (Before: agent_heartbeat.* was
+// classified restart-required AND the startup path skipped the existing
+// job, so no path ever reconciled it.)
+func TestApplyConfigUpdate_AgentHeartbeatTargetReconcilesJobLive(t *testing.T) {
+	f := newReloadFixtureFrom(t, reloadHeartbeatConfigJSON)
+	sched, jobsPath := f.withScheduler(t)
+	gw := f.gw
+
+	// Startup state: the stable-ID job exists with the old chat, as left by
+	// the incident. It carries some run history a reconcile must preserve.
+	if err := gw.initializeAgentHeartbeat(gw.config); err != nil {
+		t.Fatalf("initializeAgentHeartbeat: %v", err)
+	}
+	seed, _ := sched.GetJob("agent_heartbeat_main")
+	if seed == nil {
+		t.Fatal("precondition: heartbeat job should have been auto-created")
+	}
+	seed.RunCount = 7
+	seed.LastError = "stale error"
+	if err := sched.AddJob(seed); err != nil {
+		t.Fatalf("seed run history: %v", err)
+	}
+
+	// The fix, as the owner would apply it.
+	res, err := gw.ApplyConfigUpdate(context.Background(), map[string]interface{}{
+		"agent_heartbeat.alert_targets": []interface{}{
+			map[string]interface{}{
+				"name":     "owner",
+				"type":     "telegram",
+				"severity": []interface{}{"critical"},
+				"config":   map[string]interface{}{"chat_id": "4242424242"},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("ApplyConfigUpdate: %v", err)
+	}
+	if m := changeModes(res)["agent_heartbeat.alert_targets"]; m != toolstypes.ConfigChangeLive {
+		t.Errorf("alert_targets mode = %q, want %q (live)", m, toolstypes.ConfigChangeLive)
+	}
+	sec := map[string]bool{}
+	for _, k := range res.SecurityKeys() {
+		sec[k] = true
+	}
+	if !sec["agent_heartbeat.alert_targets"] {
+		t.Error("alert_targets must stay security-sensitive")
+	}
+	if got := gw.currentConfig().AgentHeartbeat.AlertTargets[0].Config["chat_id"]; got != "4242424242" {
+		t.Errorf("currentConfig not updated: chat_id=%q", got)
+	}
+	job, _ := sched.GetJob("agent_heartbeat_main")
+	if job == nil {
+		t.Fatal("heartbeat job vanished during reconcile")
+	}
+	if job.Target != "telegram:4242424242" {
+		t.Errorf("live job target = %q, want telegram:4242424242", job.Target)
+	}
+	if job.RunCount != 7 || job.LastError != "stale error" {
+		t.Errorf("reconcile clobbered run history: RunCount=%d LastError=%q", job.RunCount, job.LastError)
+	}
+	// Persisted too, so a restart does not resurrect the stale one.
+	b, err := os.ReadFile(jobsPath)
+	if err != nil {
+		t.Fatalf("read jobs file: %v", err)
+	}
+	var persisted []scheduler.Job
+	if err := json.Unmarshal(b, &persisted); err != nil {
+		t.Fatalf("decode jobs file: %v", err)
+	}
+	var onDisk *scheduler.Job
+	for i := range persisted {
+		if persisted[i].ID == "agent_heartbeat_main" {
+			onDisk = &persisted[i]
+		}
+	}
+	if onDisk == nil || onDisk.Target != "telegram:4242424242" {
+		j := "<absent>"
+		if onDisk != nil {
+			j = onDisk.Target
+		}
+		t.Errorf("persisted job target = %q, want telegram:4242424242", j)
+	}
+}
+
+// TestApplyConfigUpdate_AgentHeartbeatIntervalReconcilesJobLive: changing
+// interval_minutes re-crons the running job without a restart.
+func TestApplyConfigUpdate_AgentHeartbeatIntervalReconcilesJobLive(t *testing.T) {
+	f := newReloadFixtureFrom(t, reloadHeartbeatConfigJSON)
+	sched, _ := f.withScheduler(t)
+	gw := f.gw
+	if err := gw.initializeAgentHeartbeat(gw.config); err != nil {
+		t.Fatalf("initializeAgentHeartbeat: %v", err)
+	}
+
+	res, err := gw.ApplyConfigUpdate(context.Background(), map[string]interface{}{
+		"agent_heartbeat.interval_minutes": 5.0,
+	})
+	if err != nil {
+		t.Fatalf("ApplyConfigUpdate: %v", err)
+	}
+	if m := changeModes(res)["agent_heartbeat.interval_minutes"]; m != toolstypes.ConfigChangeLive {
+		t.Errorf("interval_minutes mode = %q, want live", m)
+	}
+	job, _ := sched.GetJob("agent_heartbeat_main")
+	if job == nil {
+		t.Fatal("heartbeat job vanished")
+	}
+	if job.Schedule != "0 */5 * * * *" {
+		t.Errorf("live job schedule = %q, want 0 */5 * * * *", job.Schedule)
+	}
+}
+
+// TestApplyConfigUpdate_AgentHeartbeatEnabledStaysRestart: toggling
+// agent_heartbeat.enabled changes whether the job exists at all. That is
+// deliberately NOT live — it stays restart-required, and no reconcile
+// touches the job.
+func TestApplyConfigUpdate_AgentHeartbeatEnabledStaysRestart(t *testing.T) {
+	f := newReloadFixtureFrom(t, reloadHeartbeatConfigJSON)
+	sched, _ := f.withScheduler(t)
+	gw := f.gw
+	if err := gw.initializeAgentHeartbeat(gw.config); err != nil {
+		t.Fatalf("initializeAgentHeartbeat: %v", err)
+	}
+
+	res, err := gw.ApplyConfigUpdate(context.Background(), map[string]interface{}{
+		"agent_heartbeat.enabled": false,
+	})
+	if err != nil {
+		t.Fatalf("ApplyConfigUpdate: %v", err)
+	}
+	if m := changeModes(res)["agent_heartbeat.enabled"]; m != toolstypes.ConfigChangeRestart {
+		t.Errorf("enabled mode = %q, want requires_restart", m)
+	}
+	if gw.currentConfig().AgentHeartbeat.Enabled != true {
+		t.Error("restart-only enabled flag leaked into the running config")
+	}
+	if job, _ := sched.GetJob("agent_heartbeat_main"); job == nil {
+		t.Error("restart-only toggle removed the running job")
+	}
+}
+
+// TestApplyConfigUpdate_AgentHeartbeatReconcileNeedsNoScheduler: the live
+// reconcile must not panic when the gateway has no scheduler (fixture
+// without one) or no heartbeat job.
+func TestApplyConfigUpdate_AgentHeartbeatReconcileNeedsNoScheduler(t *testing.T) {
+	f := newReloadFixture(t)
+	res, err := f.gw.ApplyConfigUpdate(context.Background(), map[string]interface{}{
+		"agent_heartbeat.alert_targets": []interface{}{
+			map[string]interface{}{
+				"name":     "owner",
+				"type":     "telegram",
+				"severity": []interface{}{"critical"},
+				"config":   map[string]interface{}{"chat_id": "4242424242"},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("ApplyConfigUpdate without scheduler: %v", err)
+	}
+	// Guard against passing vacuously: the change must have been classified
+	// live, i.e. it took the reconcile branch that hit the nil scheduler.
+	if m := changeModes(res)["agent_heartbeat.alert_targets"]; m != toolstypes.ConfigChangeLive {
+		t.Errorf("mode = %q, want live (test would otherwise not exercise the reconcile branch)", m)
 	}
 }
