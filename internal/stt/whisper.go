@@ -120,6 +120,12 @@ func filenameForMIME(mimeType string) string {
 		return "voice.wav"
 	case "audio/ogg":
 		return "voice.ogg"
+	case "audio/mp4", "audio/m4a", "audio/x-m4a", "audio/aac":
+		return "voice.m4a" // what Apple clients record
+	case "audio/webm":
+		return "voice.webm"
+	case "audio/flac":
+		return "voice.flac"
 	default:
 		return "voice.ogg"
 	}
