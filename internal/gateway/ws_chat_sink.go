@@ -116,6 +116,28 @@ func (s *wsTurnSink) streamEnd(content string, res *TurnResult) {
 		end.CompletionTokens = res.Usage.CompletionTokens
 		end.TotalTokens = res.Usage.TotalTokens
 		end.Model = res.Model
+		if s.g.ai != nil {
+			// The model's window, so a client can show how full the
+			// context is without asking (the TUI path already sends it).
+			provider := ""
+			if s.g.sessions != nil {
+				if session, err := s.g.sessions.GetSession(s.sessionKey); err == nil && session != nil {
+					provider = session.Context["provider"]
+				}
+			}
+			if provider == "" && res.Model != "" {
+				provider = s.g.ai.ResolveProviderForModel(res.Model)
+			}
+			if provider == "" {
+				provider = s.g.ai.DefaultProviderName()
+			}
+			model := res.Model
+			if model == "" {
+				model = s.g.ai.DefaultModel()
+				end.Model = model
+			}
+			end.ContextWindow = s.g.contextWindowFor(provider, model)
+		}
 		end.RequestCost = res.RequestCost
 		end.SessionCost = res.SessionCost
 	}

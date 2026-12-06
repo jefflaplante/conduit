@@ -46,13 +46,18 @@ func (s *slowSynthesizer) Synthesize(ctx context.Context, req speech.Request) (*
 
 func newVoiceSpeakServer(t *testing.T, synth speech.Synthesizer, writeTimeout time.Duration) *httptest.Server {
 	t.Helper()
-	g := &Gateway{
+	return newVoiceServer(t, &Gateway{
 		config:      &config.Config{},
 		logger:      slog.New(slog.DiscardHandler),
 		synthesizer: synth,
-	}
+	}, writeTimeout)
+}
+
+func newVoiceServer(t *testing.T, g *Gateway, writeTimeout time.Duration) *httptest.Server {
+	t.Helper()
 	mux := http.NewServeMux()
 	mux.Handle("/api/voice/speak", http.HandlerFunc(g.handleVoiceSpeak))
+	mux.Handle("/api/voice/transcribe", http.HandlerFunc(g.handleVoiceTranscribe))
 	// Configure before Start: the server goroutine reads srv.Config fields,
 	// so writing WriteTimeout after Start races with it (caught by -race).
 	srv := httptest.NewUnstartedServer(mux)
@@ -135,5 +140,40 @@ func TestVoiceSpeakRejectsBadFormat(t *testing.T) {
 	}
 	if synth.calls != 0 {
 		t.Fatalf("synthesizer called %d times for an invalid request", synth.calls)
+	}
+}
+
+// slowTranscriber answers after a pause longer than the server's
+// WriteTimeout.
+type slowTranscriber struct{ pause time.Duration }
+
+func (s slowTranscriber) Transcribe(ctx context.Context, audio []byte, mimeType string) (string, error) {
+	select {
+	case <-ctx.Done():
+		return "", ctx.Err()
+	case <-time.After(s.pause):
+	}
+	return " hello there ", nil
+}
+
+// A transcription slower than the server's WriteTimeout still reaches the
+// client: the handler gives the answer its own write deadline.
+func TestVoiceTranscribeSurvivesServerWriteTimeout(t *testing.T) {
+	srv := newVoiceServer(t, &Gateway{
+		config:      &config.Config{},
+		logger:      slog.New(slog.DiscardHandler),
+		transcriber: slowTranscriber{pause: 300 * time.Millisecond},
+	}, 50*time.Millisecond)
+	resp, err := srv.Client().Post(srv.URL+"/api/voice/transcribe", "audio/wav", bytes.NewReader([]byte("RIFF")))
+	if err != nil {
+		t.Fatalf("POST /api/voice/transcribe: %v", err)
+	}
+	defer resp.Body.Close()
+	got, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read body: %v", err)
+	}
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(got), `"hello there"`) {
+		t.Fatalf("status %d body %q, want 200 with the transcript", resp.StatusCode, got)
 	}
 }

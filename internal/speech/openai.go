@@ -34,7 +34,18 @@ type OpenAIOptions struct {
 	Voice   string // default "alloy"
 	Format  string // default "mp3"
 	Client  *http.Client
+	// HeaderTimeout bounds the wait for the provider's response headers.
+	// A server that synthesizes the whole utterance before answering (a
+	// local model with streaming off) sends them only when it is done, so
+	// this has to outlast a full synthesis. Default DefaultHeaderTimeout.
+	// Ignored when Client is set.
+	HeaderTimeout time.Duration
 }
+
+// DefaultHeaderTimeout is how long a synthesizer waits for response
+// headers unless told otherwise. It used to be 30s, which a local CPU
+// model exceeds on a long reply when it does not stream.
+const DefaultHeaderTimeout = 5 * time.Minute
 
 // NewOpenAISynthesizer builds a synthesizer from opts.
 func NewOpenAISynthesizer(opts OpenAIOptions) *OpenAISynthesizer {
@@ -59,11 +70,15 @@ func NewOpenAISynthesizer(opts OpenAIOptions) *OpenAISynthesizer {
 		s.format = "mp3"
 	}
 	if s.client == nil {
+		headerTimeout := opts.HeaderTimeout
+		if headerTimeout <= 0 {
+			headerTimeout = DefaultHeaderTimeout
+		}
 		// No overall timeout: the body is streamed to the caller, whose
 		// context bounds the request. Bound only the wait for headers.
 		s.client = &http.Client{Transport: &http.Transport{
 			Proxy:                 http.ProxyFromEnvironment,
-			ResponseHeaderTimeout: 30 * time.Second,
+			ResponseHeaderTimeout: headerTimeout,
 			IdleConnTimeout:       90 * time.Second,
 		}}
 	}

@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestOpenAISynthesizeSendsExpectedRequest(t *testing.T) {
@@ -88,5 +89,37 @@ func TestContentTypeFor(t *testing.T) {
 		if got := ContentTypeFor(format); got != want {
 			t.Errorf("ContentTypeFor(%q) = %q, want %q", format, got, want)
 		}
+	}
+}
+
+// A server that answers only after the whole utterance is synthesized must
+// not be cut off by the header wait: it follows HeaderTimeout, and the
+// default is minutes, not the 30 seconds it used to be.
+func TestHeaderTimeoutIsConfigurable(t *testing.T) {
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(150 * time.Millisecond)
+		w.Header().Set("Content-Type", "audio/mpeg")
+		_, _ = w.Write([]byte("audio"))
+	}))
+	defer slow.Close()
+
+	impatient := NewOpenAISynthesizer(OpenAIOptions{BaseURL: slow.URL, HeaderTimeout: 20 * time.Millisecond})
+	if _, err := impatient.Synthesize(context.Background(), Request{Text: "hi"}); err == nil {
+		t.Fatal("a 20ms header wait should fail against a 150ms server")
+	}
+
+	patient := NewOpenAISynthesizer(OpenAIOptions{BaseURL: slow.URL, HeaderTimeout: 5 * time.Second})
+	audio, err := patient.Synthesize(context.Background(), Request{Text: "hi"})
+	if err != nil {
+		t.Fatalf("a 5s header wait should succeed: %v", err)
+	}
+	audio.Body.Close()
+
+	if DefaultHeaderTimeout < 2*time.Minute {
+		t.Fatalf("default header wait %v is too short for local synthesis", DefaultHeaderTimeout)
+	}
+	tr, ok := NewOpenAISynthesizer(OpenAIOptions{}).client.Transport.(*http.Transport)
+	if !ok || tr.ResponseHeaderTimeout != DefaultHeaderTimeout {
+		t.Fatalf("default transport header wait is not DefaultHeaderTimeout")
 	}
 }

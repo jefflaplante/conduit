@@ -91,11 +91,14 @@ asking:
 - `put` with `slot: "home"` and a built-in id fills or redesigns that tile.
 - `put` with `slot: "home"` and any other id adds a tile.
 - `order` sorts tiles, lowest first.
+- `span` makes a tile 1 to 4 columns of the client's home grid wide
+  (default 1). A `put` without it keeps the width. A client with fewer
+  columns than the span shows the tile at full width.
 - `put` with `hidden: true` takes a tile off the screen; `remove` brings a
   built-in tile back to its default.
 
 **The home screen belongs to the gateway, not to a session.** Home tiles
-are stored in `surface_home_widgets` (gateway DB, migration 15), so they
+are stored in `surface_home_widgets` (gateway DB, migrations 15 and 16), so they
 survive a restart and a session change; every owner connection that declares
 `surface.home.v1` is shown them, whatever session it is on; and any turn can
 update them, including a scheduled one. A session's own widgets (any other
@@ -146,6 +149,8 @@ All frames share the existing envelope (`type`, `id`, `timestamp`).
 | `surface_sync` | client → gateway | Ask for a `snapshot` (`scope: "home"` for the home screen). Send it after learning the session key and whenever `rev` skips. |
 | `surface_event` | client → gateway | `{action_id, widget_id?, request_id?}`: the user activated an `action` node. |
 
+| `session_info` | gateway → client | For clients declaring `session.info.v1`: `{session_key?, model, model_is_default, provider, context_window, context_tokens, message_count, session_cost, busy, models:[{alias, model, provider, current, unavailable}], commands:[{name, args, description, confirm}]}`. Sent after `client_hello` and after every slash command. |
+
 An op with `scope: "home"` belongs to the home screen: it has no session
 key and its own `rev` sequence, and a client keeps it apart from its
 session's surface. Only clients that declare `surface.home.v1` receive it.
@@ -160,6 +165,29 @@ action ids currently on that session's surface.
 
 Session scoping follows the existing token rules: a non-owner token can only
 attach to, sync or act on its own sessions.
+
+### Commands, model and context
+
+A rich client drives the session with the same slash commands as Telegram
+and the TUI, sent as ordinary chat text: `/model <alias>`, `/reset`,
+`/compact`, `/stop`, `/context`, `/status`, `/cost`, `/topic`, `/help`. The
+answer is a `command_response`. `session_info` gives the same state as data
+(the list of commands and switchable models, the model in use, the context
+window and how much of it the last prompt used), so a client can offer a
+command menu, a model picker and a context meter without parsing text.
+`stream_end` carries `model`, `prompt_tokens` and `context_window` for each
+turn in between.
+
+While a turn runs:
+
+- `/stop` cancels it. The client gets the `command_response` and no
+  `stream_end` for the cancelled request, so it should end its own
+  streaming state on a `/stop` response.
+- A chat message sent on the same connection is offered to the running
+  turn (steering). The client first gets a `command_response` with command
+  `queued` and the request id; then either `steered` (folded into the
+  running turn, whose reply answers it) or an ordinary `stream_start` once
+  the running turn has finished.
 
 ## Connecting a client
 
@@ -235,6 +263,13 @@ Audio is handled in memory and is not written to disk or the transcript.
   "tts": { "enabled": true, "base_url": "http://127.0.0.1:8880/v1", "model": "tts-1", "voice": "alloy" }
 }
 ```
+
+Timeouts for slow local synthesis: the gateway waits up to
+`voice.tts.response_timeout_seconds` (default 300) for the speech server to
+start answering, which matters when that server synthesizes the whole
+utterance before sending anything, and gives `/api/voice/speak` ten minutes
+to finish streaming. `/api/voice/transcribe` gets two minutes to answer
+once the audio is uploaded.
 
 ## Tailnet
 

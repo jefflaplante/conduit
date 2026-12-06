@@ -107,6 +107,10 @@ func (h *Hub) loadLocked() error {
 
 // ApplyHome validates, applies, saves and delivers one op on the home
 // screen. Only widget ops are meaningful there.
+// MaxHomeSpan is the widest a home tile can be, in columns of the client's
+// home grid. A client with fewer columns shows the tile at full width.
+const MaxHomeSpan = 4
+
 func (h *Hub) ApplyHome(op *Op) (*Result, error) {
 	if op == nil {
 		return nil, fmt.Errorf("surface: nil op")
@@ -135,6 +139,12 @@ func (h *Hub) ApplyHome(op *Op) (*Result, error) {
 		w.Slot = HomeScope
 		w.UpdatedAt = ""
 		prev := before[w.ID]
+		if w.Span < 0 || w.Span > MaxHomeSpan {
+			return nil, verr("widget.span", "is %d: a home tile is 1 to %d columns wide", w.Span, MaxHomeSpan)
+		}
+		if w.Span == 0 && prev != nil {
+			w.Span = prev.Span // a plain update keeps the width
+		}
 		switch {
 		case w.Refresh == nil && prev != nil:
 			w.Refresh = prev.Refresh // a plain update keeps the schedule

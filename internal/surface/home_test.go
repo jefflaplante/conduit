@@ -246,3 +246,44 @@ func TestRefreshSchedule(t *testing.T) {
 		}
 	}
 }
+
+func TestHomeTileSpan(t *testing.T) {
+	p := &memPersister{}
+	hub := NewHub(NewStore(DefaultLimits(), 0))
+	hub.SetHomePersister(p)
+
+	wide := homePut("markets", nil)
+	wide.Widget.Span = 2
+	if _, err := hub.ApplyHome(wide); err != nil {
+		t.Fatalf("put with span: %v", err)
+	}
+	// A plain update (no span) keeps the width.
+	if _, err := hub.ApplyHome(homePut("markets", nil)); err != nil {
+		t.Fatal(err)
+	}
+	if w, _ := hub.HomeWidget("markets"); w == nil || w.Span != 2 {
+		t.Fatalf("span after a plain update = %+v", w)
+	}
+	// An explicit span changes it.
+	narrow := homePut("markets", nil)
+	narrow.Widget.Span = 1
+	if _, err := hub.ApplyHome(narrow); err != nil {
+		t.Fatal(err)
+	}
+	if w, _ := hub.HomeWidget("markets"); w.Span != 1 {
+		t.Fatalf("span = %d, want 1", w.Span)
+	}
+	for _, bad := range []int{-1, MaxHomeSpan + 1} {
+		op := homePut("markets", nil)
+		op.Widget.Span = bad
+		if _, err := hub.ApplyHome(op); err == nil {
+			t.Errorf("span %d was accepted", bad)
+		}
+	}
+	// The width survives a restart.
+	again := NewHub(NewStore(DefaultLimits(), 0))
+	again.SetHomePersister(p)
+	if snap, err := again.HomeSnapshot(); err != nil || len(snap.Widgets) != 1 || snap.Widgets[0].Span != 1 {
+		t.Fatalf("after restart: %+v, %v", snap, err)
+	}
+}

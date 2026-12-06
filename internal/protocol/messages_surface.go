@@ -10,6 +10,58 @@ const (
 	TypeSurfaceEvent MessageType = "surface_event" // client -> gateway: the user activated an action node
 )
 
+// CapabilitySessionInfoV1 is declared by clients that want session_info:
+// the model in use, context usage, switchable models and the slash
+// commands, as data. It does not depend on the surface.
+const CapabilitySessionInfoV1 = "session.info.v1"
+
+// TypeSessionInfo is gateway -> client: the state of the client's session.
+const TypeSessionInfo MessageType = "session_info"
+
+// SessionInfo tells a rich client what its session is running on. It is
+// sent after client_hello and after every slash command. Between those,
+// stream_end carries the per-turn numbers.
+type SessionInfo struct {
+	BaseMessage
+	// SessionKey is empty when the client has no session yet; the rest
+	// then describes what a new session would start with.
+	SessionKey     string `json:"session_key,omitempty"`
+	Model          string `json:"model,omitempty"`
+	ModelIsDefault bool   `json:"model_is_default,omitempty"`
+	Provider       string `json:"provider,omitempty"`
+	// ContextWindow is the model's window in tokens; ContextTokens is the
+	// prompt size of the last turn (0 before the first turn or after a
+	// reset).
+	ContextWindow int     `json:"context_window,omitempty"`
+	ContextTokens int     `json:"context_tokens,omitempty"`
+	MessageCount  int     `json:"message_count,omitempty"`
+	SessionCost   float64 `json:"session_cost,omitempty"`
+	// Busy is true while a turn is running in the session.
+	Busy     bool             `json:"busy,omitempty"`
+	Models   []SessionModel   `json:"models,omitempty"`
+	Commands []SessionCommand `json:"commands,omitempty"`
+}
+
+// SessionModel is one model the user can switch to with "/model <alias>".
+type SessionModel struct {
+	Alias       string `json:"alias"`
+	Model       string `json:"model,omitempty"` // empty = the provider default
+	Provider    string `json:"provider,omitempty"`
+	Current     bool   `json:"current,omitempty"`
+	Unavailable bool   `json:"unavailable,omitempty"`
+}
+
+// SessionCommand is one slash command. The client runs it by sending the
+// name (and arguments) as chat text.
+type SessionCommand struct {
+	Name        string `json:"name"`
+	Args        string `json:"args,omitempty"`
+	Description string `json:"description"`
+	// Confirm marks commands that discard something; a client should ask
+	// before sending one from a menu.
+	Confirm bool `json:"confirm,omitempty"`
+}
+
 // CapabilitySurfaceV1 is declared by clients that render surface ops.
 const CapabilitySurfaceV1 = "surface.v1"
 

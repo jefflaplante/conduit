@@ -162,9 +162,11 @@ func (g *Gateway) sendSurfaceSnapshot(client *Client, sessionKey string) {
 // handleClientHello records a rich client's capabilities and, when it
 // names a session it may see, attaches it and sends the current surface.
 func (g *Gateway) handleClientHello(client *Client, msg *protocol.ClientHello) {
-	capable, home := false, false
+	capable, home, info := false, false, false
 	for _, c := range msg.Capabilities {
 		switch c {
+		case protocol.CapabilitySessionInfoV1:
+			info = true
 		case protocol.CapabilitySurfaceV1:
 			capable = true
 		case protocol.CapabilitySurfaceHomeV1:
@@ -183,7 +185,10 @@ func (g *Gateway) handleClientHello(client *Client, msg *protocol.ClientHello) {
 	g.logger.Info("client hello", "client_id", client.ID, "client", msg.Client,
 		"version", msg.Version, "surface", client.SurfaceCapable(), "templates", len(client.offeredTemplates()))
 
+	client.setSessionInfoCapable(info)
 	if !client.SurfaceCapable() {
+		// Session info does not depend on the surface.
+		g.sendSessionInfo(client, msg.SessionKey)
 		return
 	}
 	// The home screen does not depend on the session, so it is sent even
@@ -191,12 +196,14 @@ func (g *Gateway) handleClientHello(client *Client, msg *protocol.ClientHello) {
 	g.sendHomeSnapshot(client)
 	key, ok := g.surfaceSessionFor(client, msg.SessionKey)
 	if !ok {
+		g.sendSessionInfo(client, "")
 		return
 	}
 	if msg.SessionKey != "" {
 		client.SetSessionKey(key)
 	}
 	g.sendSurfaceSnapshot(client, key)
+	g.sendSessionInfo(client, key)
 }
 
 // handleSurfaceSync answers a snapshot request (attach, session change,

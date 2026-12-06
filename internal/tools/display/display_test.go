@@ -233,6 +233,29 @@ func TestHomeTiles(t *testing.T) {
 		t.Fatalf("home tile stored on the session (%d widgets)", n)
 	}
 
+	// A tile's width: set with span, kept by a put that omits it, refused
+	// out of range and on widgets that are not home tiles.
+	scene := map[string]interface{}{"type": "metric", "label": "Now", "value": "12"}
+	res, _ = widget.Execute(ctx, map[string]interface{}{"action": "put", "id": "markets", "slot": "home", "span": float64(2), "root": scene})
+	if !res.Success {
+		t.Fatalf("put with span: %+v", res)
+	}
+	res, _ = widget.Execute(ctx, map[string]interface{}{"action": "put", "id": "markets", "slot": "home", "root": scene})
+	if w, ok := hub.HomeWidget("markets"); !res.Success || !ok || w.Span != 2 {
+		t.Fatalf("span not kept: %+v %+v", res, w)
+	}
+	res, _ = widget.Execute(ctx, map[string]interface{}{"action": "put", "id": "markets", "slot": "home", "span": float64(9), "root": scene})
+	if res.Success || !strings.Contains(res.Error, "1 to 4") {
+		t.Fatalf("span 9: %+v", res)
+	}
+	res, _ = widget.Execute(ctx, map[string]interface{}{"action": "put", "id": "dock-one", "span": float64(2), "root": scene})
+	if res.Success || !strings.Contains(res.Error, "home tiles") {
+		t.Fatalf("span on a dock widget: %+v", res)
+	}
+	if _, err := hub.ApplyHome(&surface.Op{Op: surface.OpWidgetRemove, WidgetID: "markets"}); err != nil {
+		t.Fatal(err)
+	}
+
 	// Hiding a built-in tile needs no scene.
 	res, _ = widget.Execute(ctx, map[string]interface{}{"action": "put", "id": "news", "slot": "home", "hidden": true})
 	if !res.Success || !strings.Contains(res.Content, "hidden") {

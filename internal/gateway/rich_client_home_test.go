@@ -36,8 +36,12 @@ func TestHomeScreenSurvivesRestart(t *testing.T) {
 	hub.SetRefreshScheduler(nopRefresher{})
 	put := func(id string, order int, hidden bool, refresh *surface.Refresh) {
 		t.Helper()
+		span := 0
+		if id == "weather" {
+			span = 3
+		}
 		res, err := hub.ApplyHome(&surface.Op{Op: surface.OpWidgetPut, Widget: &surface.Widget{
-			ID: id, Title: "Tile " + id, Order: order, Hidden: hidden, Refresh: refresh,
+			ID: id, Title: "Tile " + id, Order: order, Hidden: hidden, Refresh: refresh, Span: span,
 			Root: surface.Node{"type": "metric", "label": "Now", "value": "12"},
 		}})
 		if err != nil || len(res.Warnings) != 0 {
@@ -65,7 +69,7 @@ func TestHomeScreenSurvivesRestart(t *testing.T) {
 		byID[w.ID] = w
 	}
 	w := byID["weather"]
-	if w == nil || w.Title != "Tile weather" || w.Order != 2 || w.Hidden || w.Slot != surface.HomeScope ||
+	if w == nil || w.Title != "Tile weather" || w.Order != 2 || w.Span != 3 || w.Hidden || w.Slot != surface.HomeScope ||
 		w.Refresh == nil || w.Refresh.Every != "30m" || w.Refresh.Instructions != "Forecast for the user's town" ||
 		w.UpdatedAt == "" || w.Root["value"] != "12" {
 		t.Fatalf("weather restored as %+v", w)

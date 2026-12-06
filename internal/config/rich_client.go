@@ -1,6 +1,9 @@
 package config
 
-import "fmt"
+import (
+	"fmt"
+	"time"
+)
 
 // SurfaceConfig controls the declarative canvas/widget surface used by rich
 // clients. Off by default: with it off the Canvas and Widget tools are not
@@ -33,6 +36,19 @@ type TTSConfig struct {
 	Format   string `json:"format,omitempty"` // mp3 (default), wav, opus, aac, flac, pcm
 	// MaxTextChars caps one utterance. Default 4000.
 	MaxTextChars int `json:"max_text_chars,omitempty"`
+	// ResponseTimeoutSeconds bounds the wait for the speech server to
+	// start answering. Default 300: a local model that does not stream
+	// answers only once the whole utterance is synthesized.
+	ResponseTimeoutSeconds int `json:"response_timeout_seconds,omitempty"`
+}
+
+// GetResponseTimeout returns the wait for the speech server's first
+// response bytes, or the default.
+func (c *TTSConfig) GetResponseTimeout() time.Duration {
+	if c.ResponseTimeoutSeconds <= 0 {
+		return 300 * time.Second
+	}
+	return time.Duration(c.ResponseTimeoutSeconds) * time.Second
 }
 
 // GetMaxAudioBytes returns the upload cap, or the default.

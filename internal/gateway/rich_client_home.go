@@ -96,7 +96,7 @@ func (s homeStore) LoadHome() ([]*surface.Widget, error) {
 	if db == nil {
 		return nil, errors.New("the gateway database is not open")
 	}
-	rows, err := db.Query(`SELECT id, title, ord, hidden, refresh_every, refresh_instructions, updated_at, root
+	rows, err := db.Query(`SELECT id, title, ord, hidden, refresh_every, refresh_instructions, updated_at, root, span
 		FROM surface_home_widgets ORDER BY id`)
 	if err != nil {
 		return nil, err
@@ -110,7 +110,7 @@ func (s homeStore) LoadHome() ([]*surface.Widget, error) {
 			every, instr string
 			root         string
 		)
-		if err := rows.Scan(&w.ID, &w.Title, &w.Order, &hidden, &every, &instr, &w.UpdatedAt, &root); err != nil {
+		if err := rows.Scan(&w.ID, &w.Title, &w.Order, &hidden, &every, &instr, &w.UpdatedAt, &root, &w.Span); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(root), &w.Root); err != nil {
@@ -154,9 +154,9 @@ func (s homeStore) SaveHome(widgets []*surface.Widget) error {
 			every, instr = w.Refresh.Every, w.Refresh.Instructions
 		}
 		if _, err := tx.Exec(`INSERT INTO surface_home_widgets
-			(id, title, ord, hidden, refresh_every, refresh_instructions, updated_at, root)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-			w.ID, w.Title, w.Order, hidden, every, instr, w.UpdatedAt, string(root)); err != nil {
+			(id, title, ord, hidden, refresh_every, refresh_instructions, updated_at, root, span)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			w.ID, w.Title, w.Order, hidden, every, instr, w.UpdatedAt, string(root), w.Span); err != nil {
 			return fmt.Errorf("tile %s: %w", w.ID, err)
 		}
 	}

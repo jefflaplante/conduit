@@ -329,7 +329,28 @@ func GetMigrations() []Migration {
 				);
 			`,
 		},
+		{
+			// A home tile's width in columns of the client's home grid
+			// (0 = the client's default). Checks the column first, so a
+			// replay is a no-op.
+			Version: 16,
+			Name:    "add_surface_home_widgets_span",
+			Func:    addHomeWidgetSpan,
+		},
 	}
+}
+
+// addHomeWidgetSpan is migration 16.
+func addHomeWidgetSpan(tx *sql.Tx) error {
+	var n int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('surface_home_widgets') WHERE name = 'span'`).Scan(&n); err != nil {
+		return err
+	}
+	if n > 0 {
+		return nil
+	}
+	_, err := tx.Exec(`ALTER TABLE surface_home_widgets ADD COLUMN span INTEGER NOT NULL DEFAULT 0`)
+	return err
 }
 
 // addTopicsOwner is migration 14. Like migration 12 it checks each column

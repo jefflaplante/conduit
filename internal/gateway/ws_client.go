@@ -44,14 +44,15 @@ type Client struct {
 	// shutdown breadcrumb, so it lives behind mu. Use SessionKey() /
 	// SetSessionKey() (ws_client.go). done is closed when the read loop
 	// exits so the send-pump stops instead of leaking until shutdown.
-	mu         sync.Mutex
-	sessionKey string
-	surface    bool               // declared surface.v1 in client_hello (rich_client.go)
-	templates  []surface.Template // layouts the client offered in client_hello (rich_client.go)
-	home       bool               // owner client that declared surface.home.v1 (rich_client_home.go)
-	clientName string             // what the client called itself in client_hello, sanitized (rich_client_display.go)
-	done       chan struct{}
-	doneOnce   sync.Once
+	mu          sync.Mutex
+	sessionKey  string
+	surface     bool               // declared surface.v1 in client_hello (rich_client.go)
+	templates   []surface.Template // layouts the client offered in client_hello (rich_client.go)
+	home        bool               // owner client that declared surface.home.v1 (rich_client_home.go)
+	sessionInfo bool               // declared session.info.v1 in client_hello (rich_client_session.go)
+	clientName  string             // what the client called itself in client_hello, sanitized (rich_client_display.go)
+	done        chan struct{}
+	doneOnce    sync.Once
 }
 
 // conduit-31jg.25: synchronized accessors and lifecycle signal for Client.

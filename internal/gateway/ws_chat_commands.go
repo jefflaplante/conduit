@@ -62,6 +62,15 @@ func (g *Gateway) handleWebSocketCommand(ctx context.Context, client *Client, ms
 func (g *Gateway) handleWebSocketCommandFromChat(ctx context.Context, client *Client, channelID, userID, sessionKey, text string) {
 	text = strings.TrimSpace(text)
 	command := strings.Fields(text)[0]
+	// A command can change the model, the context or the session itself:
+	// tell clients that show those (session.info.v1) where things stand.
+	defer func() {
+		key := sessionKey
+		if current := client.SessionKey(); current != "" && (command == "/topic" || command == "/home") {
+			key = current
+		}
+		g.sendSessionInfo(client, key)
+	}()
 
 	sendResponse := func(response string) {
 		g.sendToClient(client, &protocol.CommandResponse{

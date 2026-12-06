@@ -36,6 +36,9 @@ func (g *Gateway) initVoice(transcriber stt.Transcriber) {
 			Model:   tts.Model,
 			Voice:   tts.Voice,
 			Format:  tts.Format,
+			// A local model with streaming off answers only when the whole
+			// utterance is done (conduit-voice-write-deadline-dw6x).
+			HeaderTimeout: tts.GetResponseTimeout(),
 		})
 	default:
 		g.logger.Error("voice.tts disabled: unknown provider", "provider", provider)
@@ -93,6 +96,13 @@ func (g *Gateway) handleVoiceTranscribe(w http.ResponseWriter, r *http.Request) 
 		writeJSONError(w, http.StatusBadRequest, "empty audio")
 		return
 	}
+	// The write deadline started when the request headers arrived, so a
+	// slow upload plus the transcriber's own time limit can use up the
+	// server's 60s WriteTimeout before the answer is written. Give the
+	// answer its own budget, as handleVoiceSpeak does.
+	if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(voiceTranscribeBudget())); err != nil {
+		g.logger.Warn("voice transcribe: cannot extend write deadline", "error", err)
+	}
 	text, err := g.transcriber.Transcribe(r.Context(), audio, mediaType)
 	if err != nil {
 		g.logger.Warn("voice transcription failed", "error", err, "bytes", len(audio))
@@ -100,6 +110,13 @@ func (g *Gateway) handleVoiceTranscribe(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"text": strings.TrimSpace(text)})
+}
+
+// voiceTranscribeBudget is the write deadline handleVoiceTranscribe grants
+// once the audio has been read. The transcriber bounds itself (30s today);
+// this only has to outlast it.
+func voiceTranscribeBudget() time.Duration {
+	return 2 * time.Minute
 }
 
 // voiceSpeakBudget is the write deadline handleVoiceSpeak grants a

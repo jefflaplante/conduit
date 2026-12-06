@@ -41,6 +41,9 @@ type Widget struct {
 	// Hidden asks the client not to show the tile with this id. It is how
 	// the agent removes one of the client's built-in home tiles.
 	Hidden bool `json:"hidden,omitempty"`
+	// Span is set only on home tiles: how many columns of the home grid
+	// the tile takes (1 to MaxHomeSpan; 0 = the client's default, one).
+	Span int `json:"span,omitempty"`
 	// Refresh is set only on home tiles: how often the gateway re-runs the
 	// agent to bring the tile up to date (see home.go).
 	Refresh *Refresh `json:"refresh,omitempty"`
@@ -231,7 +234,7 @@ func (s *Store) Apply(sessionKey string, op *Op) (*Stats, error) {
 		}
 		stats = vs
 		st.widgets[w.ID] = &Widget{
-			ID: w.ID, Title: w.Title, Slot: w.Slot, Order: w.Order, Hidden: w.Hidden,
+			ID: w.ID, Title: w.Title, Slot: w.Slot, Order: w.Order, Hidden: w.Hidden, Span: w.Span,
 			Refresh: w.Refresh, UpdatedAt: s.stamp(), Root: w.Root,
 		}
 
