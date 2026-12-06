@@ -8,6 +8,7 @@ import (
 	"conduit/internal/config"
 	"conduit/internal/sessions"
 	"conduit/internal/skills"
+	"conduit/internal/surface"
 	"conduit/internal/tools/debuglog"
 	"conduit/internal/tools/schema"
 )
@@ -42,6 +43,7 @@ type ToolServices struct {
 	REMCycle      REMCycleRunner    // Optional REM sleep cycle runner
 	Reflection    ReflectionService // Optional SPAR reflection store
 	Vision        VisionAnalyzer    // Optional multimodal image analysis (Anthropic vision, etc.)
+	Surface       *surface.Hub      // Optional rich-client canvas/widget surface (nil = disabled)
 
 	// Approvals gates risky tool operations behind a human "YES <code>"
 	// reply on the originating channel (conduit-c8ct, conduit-w3l7). Nil

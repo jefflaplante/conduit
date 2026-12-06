@@ -111,12 +111,21 @@ func (g *Gateway) buildHTTPServer() *http.Server {
 	mux.Handle("/dashboard/brain", dashboard.BrainHandler())
 	mux.Handle("/dashboard/assets/", http.StripPrefix("/dashboard/assets/", dashboard.AssetsHandler()))
 
+	// Voice endpoints for rich clients (rich_client_voice.go). Registered
+	// unconditionally; handlers return 503 when the backend is not
+	// configured.
+	mux.Handle("/api/voice/capabilities", protect(http.HandlerFunc(g.handleVoiceCapabilities)))
+	mux.Handle("/api/voice/transcribe", protect(
+		limitRequestBody(http.HandlerFunc(g.handleVoiceTranscribe), g.config.Voice.GetMaxAudioBytes())))
+	mux.Handle("/api/voice/speak", protect(
+		limitRequestBody(http.HandlerFunc(g.handleVoiceSpeak), MaxRequestBodySize)))
+
 	// Inject request_id into every HTTP request so auth and rate-limit logs
 	// can be correlated across the entire request lifecycle.
 	requestIDMiddleware := middleware.NewRequestIDMiddleware()
 
 	return &http.Server{
-		Addr:           fmt.Sprintf(":%d", g.config.Port),
+		Addr:           g.config.HTTPListenAddr(),
 		Handler:        requestIDMiddleware.Wrap(mux),
 		MaxHeaderBytes: serverMaxHeaderBytes,
 		ReadTimeout:    serverReadTimeout,
@@ -335,6 +344,15 @@ func (g *Gateway) Start(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("failed to bind HTTP listener on %s: %w", server.Addr, err)
 	}
+
+	// Join the tailnet (when configured) before anything else starts, so a
+	// gateway that is meant to be tailnet-only never runs without it.
+	stopTailnet, err := g.startTailnet(ctx, server.Handler)
+	if err != nil {
+		_ = listener.Close()
+		return fmt.Errorf("failed to start tailnet listener: %w", err)
+	}
+	defer stopTailnet()
 
 	// Start channel manager
 	if err := g.startChannels(ctx); err != nil {

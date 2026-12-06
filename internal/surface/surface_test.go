@@ -1,0 +1,292 @@
+package surface
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+)
+
+func mustNode(t *testing.T, raw string) Node {
+	t.Helper()
+	var n Node
+	if err := json.Unmarshal([]byte(raw), &n); err != nil {
+		t.Fatalf("bad test JSON: %v", err)
+	}
+	return n
+}
+
+const dashboard = `{
+  "type": "stack", "axis": "v", "gap": 12, "children": [
+    {"type": "text", "value": "Cluster alpha", "style": "title"},
+    {"type": "grid", "columns": 3, "children": [
+      {"type": "gauge", "id": "cpu", "label": "CPU", "value": 61, "max": 100, "unit": "%", "tone": "ok"},
+      {"type": "metric", "id": "p99", "label": "p99", "value": "182", "unit": "ms", "trend": "up", "tone": "warn"},
+      {"type": "spark", "label": "rps", "values": [1, 2, 3, 5, 8]}
+    ]},
+    {"type": "status_list", "items": [
+      {"label": "api", "state": "ok"},
+      {"label": "worker", "state": "crit", "detail": "CrashLoopBackOff"}
+    ]},
+    {"type": "action", "action_id": "restart-worker", "label": "Restart worker", "confirm": "Restart?"}
+  ]
+}`
+
+func TestValidateAcceptsDashboard(t *testing.T) {
+	st, err := Validate(mustNode(t, dashboard), DefaultLimits())
+	if err != nil {
+		t.Fatalf("Validate: %v", err)
+	}
+	if st.Nodes != 8 {
+		t.Errorf("Nodes = %d, want 8", st.Nodes)
+	}
+	if st.Depth != 3 {
+		t.Errorf("Depth = %d, want 3", st.Depth)
+	}
+	if len(st.Actions) != 1 || st.Actions[0] != "restart-worker" {
+		t.Errorf("Actions = %v", st.Actions)
+	}
+}
+
+func TestValidateRejections(t *testing.T) {
+	cases := []struct {
+		name, raw, want string
+	}{
+		{"unknown type", `{"type":"iframe"}`, "unknown node type"},
+		{"missing type", `{"value":"x"}`, `missing string "type"`},
+		{"unknown prop", `{"type":"text","value":"x","html":"<b>"}`, "unknown property"},
+		{"missing required", `{"type":"gauge","label":"x"}`, "root.value: is required"},
+		{"bad enum", `{"type":"text","value":"x","style":"huge"}`, "must be one of"},
+		{"bad tone", `{"type":"text","value":"x","tone":"#ff0000"}`, "root.tone"},
+		{"children on leaf", `{"type":"text","value":"x","children":[]}`, "cannot have children"},
+		{"range", `{"type":"progress","value":1.5}`, "between 0 and 1"},
+		{"dup id", `{"type":"stack","children":[{"type":"divider","id":"a"},{"type":"divider","id":"a"}]}`, "duplicate node id"},
+		{"bad id", `{"type":"divider","id":"has space"}`, "root.id"},
+		{"table shape", `{"type":"table","columns":["a","b"],"rows":[["1"]]}`, "expected 2"},
+		{"item field", `{"type":"status_list","items":[{"label":"x","state":"ok","url":"y"}]}`, "unknown field"},
+		{"item required", `{"type":"status_list","items":[{"label":"x"}]}`, "items[0].state: is required"},
+		{"non-number series", `{"type":"spark","values":[1,"2"]}`, "values[1]"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := Validate(mustNode(t, tc.raw), DefaultLimits())
+			if err == nil {
+				t.Fatalf("expected error containing %q", tc.want)
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error %q does not contain %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestValidateLimits(t *testing.T) {
+	lim := DefaultLimits()
+	lim.MaxDepth = 2
+	deep := `{"type":"stack","children":[{"type":"stack","children":[{"type":"divider"}]}]}`
+	if _, err := Validate(mustNode(t, deep), lim); err == nil || !strings.Contains(err.Error(), "deeper") {
+		t.Fatalf("depth limit not enforced: %v", err)
+	}
+
+	lim = DefaultLimits()
+	lim.MaxNodes = 2
+	wide := `{"type":"stack","children":[{"type":"divider"},{"type":"divider"}]}`
+	if _, err := Validate(mustNode(t, wide), lim); err == nil || !strings.Contains(err.Error(), "more than 2 nodes") {
+		t.Fatalf("node limit not enforced: %v", err)
+	}
+
+	lim = DefaultLimits()
+	lim.MaxStringLen = 3
+	if _, err := Validate(mustNode(t, `{"type":"text","value":"toolong"}`), lim); err == nil {
+		t.Fatal("string limit not enforced")
+	}
+}
+
+func TestStoreCanvasLifecycle(t *testing.T) {
+	s := NewStore(DefaultLimits(), 0)
+
+	if _, err := s.Apply("s1", &Op{Op: OpCanvasPatch, NodeID: "cpu", Node: mustNode(t, `{"type":"divider"}`)}); err == nil {
+		t.Fatal("patch on empty canvas should fail")
+	}
+
+	set := &Op{Op: OpCanvasSet, Canvas: &Canvas{Title: "Overview", Root: mustNode(t, dashboard)}}
+	if _, err := s.Apply("s1", set); err != nil {
+		t.Fatalf("set: %v", err)
+	}
+	if set.Rev != 1 {
+		t.Fatalf("rev = %d, want 1", set.Rev)
+	}
+	if !s.HasAction("s1", "restart-worker") {
+		t.Fatal("action not indexed")
+	}
+
+	patch := &Op{Op: OpCanvasPatch, NodeID: "cpu", Node: mustNode(t, `{"type":"gauge","value":93,"max":100,"tone":"crit"}`)}
+	if _, err := s.Apply("s1", patch); err != nil {
+		t.Fatalf("patch: %v", err)
+	}
+	if patch.Rev != 2 {
+		t.Fatalf("rev = %d, want 2", patch.Rev)
+	}
+
+	snap := s.Snapshot("s1")
+	raw, _ := json.Marshal(snap)
+	if !strings.Contains(string(raw), `"value":93`) {
+		t.Fatalf("patch not visible in snapshot: %s", raw)
+	}
+	// The replacement inherits the patched id so it can be patched again.
+	again := &Op{Op: OpCanvasPatch, NodeID: "cpu", Node: mustNode(t, `{"type":"gauge","value":12}`)}
+	if _, err := s.Apply("s1", again); err != nil {
+		t.Fatalf("second patch: %v", err)
+	}
+
+	missing := &Op{Op: OpCanvasPatch, NodeID: "nope", Node: mustNode(t, `{"type":"divider"}`)}
+	if _, err := s.Apply("s1", missing); err == nil || !strings.Contains(err.Error(), "ids present") {
+		t.Fatalf("missing id should list ids: %v", err)
+	}
+
+	// A rejected op must not advance the revision.
+	if got := s.Snapshot("s1").Rev; got != 3 {
+		t.Fatalf("rev after rejected op = %d, want 3", got)
+	}
+
+	if _, err := s.Apply("s1", &Op{Op: OpCanvasClear}); err != nil {
+		t.Fatalf("clear: %v", err)
+	}
+	if s.HasAction("s1", "restart-worker") {
+		t.Fatal("action survived clear")
+	}
+	if s.Snapshot("s1").Canvas != nil {
+		t.Fatal("canvas survived clear")
+	}
+}
+
+func TestStorePatchDoesNotMutateOnInvalidReplacement(t *testing.T) {
+	s := NewStore(DefaultLimits(), 0)
+	if _, err := s.Apply("s1", &Op{Op: OpCanvasSet, Canvas: &Canvas{Root: mustNode(t, dashboard)}}); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := json.Marshal(s.Snapshot("s1"))
+	bad := &Op{Op: OpCanvasPatch, NodeID: "cpu", Node: mustNode(t, `{"type":"gauge"}`)}
+	if _, err := s.Apply("s1", bad); err == nil {
+		t.Fatal("invalid replacement accepted")
+	}
+	after, _ := json.Marshal(s.Snapshot("s1"))
+	if string(before) != string(after) {
+		t.Fatal("state changed after a rejected patch")
+	}
+}
+
+func TestStoreWidgets(t *testing.T) {
+	lim := DefaultLimits()
+	lim.MaxWidgets = 2
+	s := NewStore(lim, 0)
+	put := func(id string) error {
+		_, err := s.Apply("s1", &Op{Op: OpWidgetPut, Widget: &Widget{
+			ID: id, Title: id, Slot: "dock",
+			Root: mustNode(t, `{"type":"metric","id":"m","label":"l","value":"1"}`),
+		}})
+		return err
+	}
+	if err := put("a"); err != nil {
+		t.Fatal(err)
+	}
+	if err := put("b"); err != nil {
+		t.Fatal(err)
+	}
+	if err := put("c"); err == nil {
+		t.Fatal("widget limit not enforced")
+	}
+	if err := put("a"); err != nil {
+		t.Fatalf("replacing an existing widget must be allowed at the limit: %v", err)
+	}
+	if _, err := s.Apply("s1", &Op{Op: OpWidgetPut, Widget: &Widget{ID: "x", Slot: "moon", Root: mustNode(t, `{"type":"divider"}`)}}); err == nil {
+		t.Fatal("bad slot accepted")
+	}
+	if _, err := s.Apply("s1", &Op{Op: OpWidgetPatch, WidgetID: "a", NodeID: "m", Node: mustNode(t, `{"type":"metric","label":"l","value":"2"}`)}); err != nil {
+		t.Fatalf("widget patch: %v", err)
+	}
+	if _, err := s.Apply("s1", &Op{Op: OpWidgetRemove, WidgetID: "zzz"}); err == nil {
+		t.Fatal("removing unknown widget should fail")
+	}
+	if _, err := s.Apply("s1", &Op{Op: OpWidgetRemove, WidgetID: "b"}); err != nil {
+		t.Fatal(err)
+	}
+	snap := s.Snapshot("s1")
+	if len(snap.Widgets) != 1 || snap.Widgets[0].ID != "a" {
+		t.Fatalf("widgets = %+v", snap.Widgets)
+	}
+}
+
+func TestStoreSessionsAreIsolatedAndEvicted(t *testing.T) {
+	s := NewStore(DefaultLimits(), 2)
+	for _, k := range []string{"a", "b", "c"} {
+		if _, err := s.Apply(k, &Op{Op: OpCanvasSet, Canvas: &Canvas{Root: mustNode(t, `{"type":"divider"}`)}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(s.sessions) != 2 {
+		t.Fatalf("sessions = %d, want 2 after eviction", len(s.sessions))
+	}
+	if s.Snapshot("zzz").Rev != 0 {
+		t.Fatal("unknown session should snapshot at rev 0")
+	}
+	if _, err := s.Apply("", &Op{Op: OpCanvasClear}); err == nil {
+		t.Fatal("empty session key accepted")
+	}
+}
+
+func TestStoreEncodedSizeLimit(t *testing.T) {
+	lim := DefaultLimits()
+	lim.MaxEncodedSize = 64
+	s := NewStore(lim, 0)
+	big := &Op{Op: OpCanvasSet, Canvas: &Canvas{Root: mustNode(t, `{"type":"text","value":"`+strings.Repeat("x", 200)+`"}`)}}
+	if _, err := s.Apply("s1", big); err == nil || !strings.Contains(err.Error(), "bytes") {
+		t.Fatalf("size limit not enforced: %v", err)
+	}
+}
+
+func TestHubDelivers(t *testing.T) {
+	h := NewHub(NewStore(DefaultLimits(), 0))
+	res, err := h.Apply("s1", &Op{Op: OpCanvasSet, Canvas: &Canvas{Root: mustNode(t, dashboard)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Delivered != 0 || res.Rev != 1 || res.Nodes != 8 {
+		t.Fatalf("result without deliverer = %+v", res)
+	}
+
+	var gotKey string
+	var gotRev uint64
+	h.SetDeliverer(func(key string, op *Op) int {
+		gotKey, gotRev = key, op.Rev
+		return 2
+	})
+	res, err = h.Apply("s1", &Op{Op: OpCanvasClear})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Delivered != 2 || gotKey != "s1" || gotRev != 2 {
+		t.Fatalf("delivery: res=%+v key=%q rev=%d", res, gotKey, gotRev)
+	}
+
+	// Rejected ops are never delivered.
+	called := false
+	h.SetDeliverer(func(string, *Op) int { called = true; return 1 })
+	if _, err := h.Apply("s1", &Op{Op: "nope"}); err == nil || called {
+		t.Fatalf("rejected op delivered (err=%v called=%v)", err, called)
+	}
+}
+
+func TestSchemaDocIsDeterministicAndComplete(t *testing.T) {
+	a, b := SchemaDoc(), SchemaDoc()
+	if a != b {
+		t.Fatal("SchemaDoc is not deterministic")
+	}
+	for _, name := range NodeTypes() {
+		if !strings.Contains(a, "- "+name) {
+			t.Errorf("SchemaDoc is missing %q", name)
+		}
+	}
+	if !strings.Contains(a, "value*=number") {
+		t.Errorf("required marker missing:\n%s", a)
+	}
+}

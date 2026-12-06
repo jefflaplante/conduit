@@ -1,0 +1,149 @@
+package display
+
+import (
+	"context"
+
+	"conduit/internal/surface"
+	"conduit/internal/tools/types"
+)
+
+// CanvasTool draws the large work area of a rich client.
+type CanvasTool struct {
+	hub *surface.Hub
+}
+
+// NewCanvasTool returns the Canvas tool, or nil when the surface service is
+// off (the registry skips nil tools).
+func NewCanvasTool(services *types.ToolServices) types.Tool {
+	if services == nil || services.Surface == nil {
+		return nil
+	}
+	return &CanvasTool{hub: services.Surface}
+}
+
+func (t *CanvasTool) Name() string { return "Canvas" }
+
+func (t *CanvasTool) Description() string {
+	return "Draw on the user's canvas: the large visual work area of a rich client. " +
+		"Use it for anything better seen than read (dashboards, topologies, timelines, incident views, comparisons). " +
+		"You describe a scene as typed nodes; the client renders them in its own visual style, so never send colors, HTML or code. " +
+		"`set` replaces the whole canvas, `patch` swaps one node by id (cheap live updates), `clear` empties it, `get` returns what is shown. " +
+		"The canvas is a view, not a record: keep conclusions in your text reply too.\n\n" +
+		surface.SchemaDoc()
+}
+
+func (t *CanvasTool) Parameters() map[string]interface{} {
+	return map[string]interface{}{
+		"type": "object",
+		"properties": map[string]interface{}{
+			"action": map[string]interface{}{
+				"type":        "string",
+				"enum":        []string{"set", "patch", "clear", "get"},
+				"description": "set: replace the canvas with `root`. patch: replace the node `node_id` with `node`. clear: empty the canvas. get: return the current canvas.",
+			},
+			"title": map[string]interface{}{
+				"type":        "string",
+				"description": "Canvas title (set only).",
+			},
+			"root": map[string]interface{}{
+				"type":        "object",
+				"description": "Root node of the scene (set only). Give ids to nodes you intend to patch.",
+			},
+			"node_id": map[string]interface{}{
+				"type":        "string",
+				"description": "Id of the node to replace (patch only).",
+			},
+			"node": map[string]interface{}{
+				"type":        "object",
+				"description": "Replacement node (patch only). It keeps node_id unless it sets its own id.",
+			},
+		},
+		"required": []string{"action"},
+	}
+}
+
+func (t *CanvasTool) Execute(ctx context.Context, args map[string]interface{}) (*types.ToolResult, error) {
+	switch action := stringArg(args, "action"); action {
+	case "set":
+		root, err := nodeArg(args, "root")
+		if err != nil {
+			return failure("invalid_parameter", err.Error()), nil
+		}
+		if root == nil {
+			return failure("missing_parameter", "root is required for set"), nil
+		}
+		return apply(ctx, t.hub, "Canvas set", &surface.Op{
+			Op:     surface.OpCanvasSet,
+			Canvas: &surface.Canvas{Title: stringArg(args, "title"), Root: root},
+		}), nil
+
+	case "patch":
+		node, err := nodeArg(args, "node")
+		if err != nil {
+			return failure("invalid_parameter", err.Error()), nil
+		}
+		nodeID := stringArg(args, "node_id")
+		if node == nil || nodeID == "" {
+			return failure("missing_parameter", "node_id and node are required for patch"), nil
+		}
+		return apply(ctx, t.hub, "Canvas node "+nodeID+" updated", &surface.Op{
+			Op: surface.OpCanvasPatch, NodeID: nodeID, Node: node,
+		}), nil
+
+	case "clear":
+		return apply(ctx, t.hub, "Canvas cleared", &surface.Op{Op: surface.OpCanvasClear}), nil
+
+	case "get":
+		return snapshotResult(ctx, t.hub, func(snap *surface.Op) interface{} {
+			return map[string]interface{}{"rev": snap.Rev, "canvas": snap.Canvas}
+		}), nil
+
+	default:
+		return failure("invalid_parameter", "action must be one of: set, patch, clear, get").
+			WithParameter("action", action).
+			WithAvailableValues([]string{"set", "patch", "clear", "get"}), nil
+	}
+}
+
+// GetUsageExamples implements types.UsageExampleProvider.
+func (t *CanvasTool) GetUsageExamples() []types.ToolExample {
+	return []types.ToolExample{
+		{
+			Name:        "Service overview",
+			Description: "Replace the canvas with a small dashboard",
+			Args: map[string]interface{}{
+				"action": "set",
+				"title":  "Service alpha",
+				"root": map[string]interface{}{
+					"type": "stack", "axis": "v", "gap": 12,
+					"children": []interface{}{
+						map[string]interface{}{"type": "grid", "columns": 2, "children": []interface{}{
+							map[string]interface{}{"type": "gauge", "id": "cpu", "label": "CPU", "value": 61, "max": 100, "unit": "%"},
+							map[string]interface{}{"type": "metric", "id": "p99", "label": "p99 latency", "value": "182", "unit": "ms", "trend": "up", "tone": "warn"},
+						}},
+						map[string]interface{}{"type": "status_list", "items": []interface{}{
+							map[string]interface{}{"label": "api", "state": "ok"},
+							map[string]interface{}{"label": "worker", "state": "crit", "detail": "restarting"},
+						}},
+					},
+				},
+			},
+			Expected: "The client renders the dashboard",
+		},
+		{
+			Name:        "Live update",
+			Description: "Change one gauge without resending the scene",
+			Args: map[string]interface{}{
+				"action":  "patch",
+				"node_id": "cpu",
+				"node":    map[string]interface{}{"type": "gauge", "label": "CPU", "value": 93, "max": 100, "unit": "%", "tone": "crit"},
+			},
+			Expected: "Only the cpu gauge changes",
+		},
+	}
+}
+
+// SelfTest implements types.SelfTester.
+func (t *CanvasTool) SelfTest(_ context.Context, _ *types.SelfTestOptions) *types.SelfTestResult {
+	return selfTest(t.hub, "Canvas", []string{"set", "patch", "clear", "get"})
+}

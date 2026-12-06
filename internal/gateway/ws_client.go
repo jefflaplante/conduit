@@ -45,6 +45,7 @@ type Client struct {
 	// exits so the send-pump stops instead of leaking until shutdown.
 	mu         sync.Mutex
 	sessionKey string
+	surface    bool // declared surface.v1 in client_hello (rich_client.go)
 	done       chan struct{}
 	doneOnce   sync.Once
 }
@@ -310,6 +311,12 @@ func (g *Gateway) handleClientRead(ctx context.Context, client *Client) {
 			go g.handleWebSocketCommand(ctx, client, msg)
 		case *protocol.SessionSwitch:
 			go g.handleWebSocketSessionSwitch(client, msg)
+		case *protocol.ClientHello:
+			g.handleClientHello(client, msg)
+		case *protocol.SurfaceSync:
+			g.handleSurfaceSync(client, msg)
+		case *protocol.SurfaceEvent:
+			g.handleSurfaceEvent(ctx, client, msg)
 		case *protocol.HealthCheck:
 			g.sendToClient(client, &protocol.HealthCheck{
 				BaseMessage: protocol.BaseMessage{

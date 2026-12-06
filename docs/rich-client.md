@@ -1,0 +1,114 @@
+# Rich clients: surface, voice, tailnet
+
+Support for native clients that render more than text. Three independent,
+opt-in pieces. With none of them configured the gateway behaves exactly as
+before: no new tools, no prompt change, same listener.
+
+| Piece | Config | What it adds |
+|---|---|---|
+| Surface | `surface.enabled` | `Canvas` and `Widget` tools; `surface_*` WebSocket frames |
+| Voice | `stt` (existing), `voice.tts` | `/api/voice/*` endpoints |
+| Tailnet | `tailnet.enabled` + build tag `with_tailnet` | Embedded Tailscale listener |
+
+## Surface
+
+The agent draws by sending a **declarative scene graph**: typed nodes
+(`gauge`, `chart`, `status_list`, `graph`, ...) that the client renders in its
+own visual style. The agent never sends colors, markup or code, so a
+compromised or confused model cannot execute anything on the client; the worst
+it can do is draw a misleading picture.
+
+- `internal/surface` is the schema, validator and per-session store
+  (standard library only). `surface.SchemaDoc()` generates the node vocabulary
+  in the tool description from the same table the validator uses.
+- `Canvas` is the large transient work area (`set`, `patch`, `clear`, `get`).
+- `Widget` pins small persistent tiles (`put`, `patch`, `remove`, `clear`,
+  `list`).
+- Add both to `tools.enabled_tools` to expose them to the model.
+
+State is in memory only (a surface is a view, not a record) and is kept per
+session so a client that attaches late gets one snapshot.
+
+### Wire protocol
+
+All frames share the existing envelope (`type`, `id`, `timestamp`).
+
+| Frame | Direction | Purpose |
+|---|---|---|
+| `client_hello` | client → gateway | `{client, version, capabilities:["surface.v1"], session_key?}`. Clients that never send it get the plain chat protocol. |
+| `surface_op` | gateway → client | `{session_key, op, rev, ...}`; `op` is `canvas.set`, `canvas.patch`, `canvas.clear`, `widget.put`, `widget.patch`, `widget.remove`, `widget.clear` or `snapshot`. |
+| `surface_sync` | client → gateway | Ask for a `snapshot`. Send it after learning the session key and whenever `rev` skips. |
+| `surface_event` | client → gateway | `{action_id, widget_id?, request_id?}`: the user activated an `action` node. |
+
+`rev` increases by one per applied op. A client that sees a gap (the gateway
+drops frames for a client whose send buffer is full) sends `surface_sync`.
+
+A `surface_event` becomes an ordinary user turn with the text
+`[surface action] <action_id>`, so the turn lock, approvals, steering and the
+transcript behave as if the user had typed it. Events are accepted only for
+action ids currently on that session's surface.
+
+Session scoping follows the existing token rules: a non-owner token can only
+attach to, sync or act on its own sessions.
+
+## Voice
+
+Clients are expected to recognize and speak on-device by default. These
+endpoints are the server half of a hybrid setup. All require a token.
+
+| Endpoint | Body | Response |
+|---|---|---|
+| `GET /api/voice/capabilities` | | `{stt, tts, tts_format, max_audio_bytes, max_text_chars, surface}` |
+| `POST /api/voice/transcribe` | raw audio, `Content-Type: audio/*` | `{"text": "..."}` |
+| `POST /api/voice/speak` | `{"text", "voice"?, "format"?, "speed"?}` | audio stream |
+
+Audio is handled in memory and is not written to disk or the transcript.
+`voice.tts` speaks to any OpenAI-compatible `/audio/speech` endpoint; point
+`base_url` at a local server to keep synthesis on your own hardware.
+
+```json
+"voice": {
+  "tts": { "enabled": true, "base_url": "http://127.0.0.1:8880/v1", "model": "tts-1", "voice": "alloy" }
+}
+```
+
+## Tailnet
+
+Makes the gateway its own node on a tailnet (embedded Tailscale, `tsnet`) and
+serves the same HTTP/WebSocket API there, behind the same token auth and rate
+limits.
+
+```json
+"tailnet": {
+  "enabled": true,
+  "hostname": "conduit",
+  "auth_key": "${TS_AUTHKEY}",
+  "only": true,
+  "allowed_tags": ["tag:aegis"]
+}
+```
+
+- `only: true` binds the regular listener to loopback, so other machines can
+  reach the gateway through the tailnet and no other way. Local tooling (TUI,
+  CLI, `/health`) keeps working.
+- `allowed_logins` / `allowed_tags` are checked per connection (WhoIs) before
+  token auth. Both empty means any peer your tailnet ACLs allow. An
+  unidentifiable peer is refused.
+- `tls` (default true) serves HTTPS on 443 with the tailnet certificate for
+  the node's MagicDNS name; HTTPS must be enabled for the tailnet.
+- `auth_key` is needed only for the first start. Without one the login URL is
+  logged. The node key lives in `state_dir` (default `<data_dir>/tailnet`,
+  mode 0700).
+- Changing anything under `tailnet` is classified as security-sensitive by
+  `config.KeyRisk`.
+
+The dependency is not in the default build. To enable it:
+
+```bash
+go get tailscale.com@latest   # may raise the go directive; pick a release that suits your toolchain
+go mod tidy
+go build -tags with_tailnet -o bin/conduit ./cmd/gateway
+```
+
+A binary built without the tag refuses to start when `tailnet.enabled` is
+set, rather than silently running without it.

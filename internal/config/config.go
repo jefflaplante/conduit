@@ -46,6 +46,9 @@ type Config struct {
 	Brain          BrainConfig                  `json:"brain,omitempty"`
 	Reflection     *reflection.ReflectionConfig `json:"reflection,omitempty"`
 	STT            STTConfig                    `json:"stt,omitempty"`
+	Surface        SurfaceConfig                `json:"surface,omitempty"`     // rich-client canvas/widgets
+	Voice          VoiceConfig                  `json:"voice,omitempty"`       // rich-client voice endpoints
+	Tailnet        TailnetConfig                `json:"tailnet,omitempty"`     // embedded Tailscale listener
 	MCP            MCPConfig                    `json:"mcp,omitempty"`         // conduit-31jg.8
 	Maintenance    MaintenanceConfig            `json:"maintenance,omitempty"` // conduit-2cxu: `conduit maintenance` CLI only
 	ToolPolicy     ToolPolicyConfig             `json:"tool_policy,omitempty"` // conduit-25lt.2

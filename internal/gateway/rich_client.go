@@ -1,0 +1,213 @@
+package gateway
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"conduit/internal/config"
+	"conduit/internal/protocol"
+	"conduit/internal/surface"
+)
+
+// Rich-client support: the canvas/widget surface. A rich client (a native
+// app rather than the TUI) declares capabilities in client_hello; only
+// those clients receive surface ops. Everything here is inert unless
+// config.surface.enabled is set.
+
+// initSurface builds the surface hub when enabled and returns it for
+// ToolServices (nil when disabled, which also keeps the Canvas and Widget
+// tools unregistered).
+func (g *Gateway) initSurface(cfg *config.Config) *surface.Hub {
+	if !cfg.Surface.Enabled {
+		return nil
+	}
+	lim := surface.DefaultLimits()
+	if cfg.Surface.MaxNodes > 0 {
+		lim.MaxNodes = cfg.Surface.MaxNodes
+	}
+	if cfg.Surface.MaxWidgets > 0 {
+		lim.MaxWidgets = cfg.Surface.MaxWidgets
+	}
+	hub := surface.NewHub(surface.NewStore(lim, cfg.Surface.MaxSessions))
+	hub.SetDeliverer(g.deliverSurfaceOp)
+	g.surface = hub
+	return hub
+}
+
+// SurfaceCapable reports whether the client declared surface.v1.
+func (c *Client) SurfaceCapable() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.surface
+}
+
+func (c *Client) setSurfaceCapable(v bool) {
+	c.mu.Lock()
+	c.surface = v
+	c.mu.Unlock()
+}
+
+func surfaceOpMessage(sessionKey string, op *surface.Op) *protocol.SurfaceOp {
+	now := time.Now()
+	return &protocol.SurfaceOp{
+		BaseMessage: protocol.BaseMessage{
+			Type:      protocol.TypeSurfaceOp,
+			ID:        fmt.Sprintf("so_%d", now.UnixNano()),
+			Timestamp: now,
+		},
+		SessionKey: sessionKey,
+		Op:         *op,
+	}
+}
+
+// deliverSurfaceOp sends op to every surface-capable client whose active
+// session is sessionKey. A client whose send buffer is full misses the op,
+// sees the revision gap on the next one and asks for a snapshot.
+func (g *Gateway) deliverSurfaceOp(sessionKey string, op *surface.Op) int {
+	if g.ws == nil {
+		return 0
+	}
+	g.ws.ClientMu.RLock()
+	targets := make([]*Client, 0, 2)
+	for _, c := range g.ws.Clients {
+		if c.SurfaceCapable() && c.SessionKey() == sessionKey {
+			targets = append(targets, c)
+		}
+	}
+	g.ws.ClientMu.RUnlock()
+
+	if len(targets) == 0 {
+		return 0
+	}
+	msg := surfaceOpMessage(sessionKey, op)
+	for _, c := range targets {
+		g.sendToClient(c, msg)
+	}
+	return len(targets)
+}
+
+// surfaceSessionFor resolves the session a surface request refers to and
+// checks that client may see it. requested may be empty (use the client's
+// active session). The returned key is empty when the client has no session
+// yet, which is not an error.
+func (g *Gateway) surfaceSessionFor(client *Client, requested string) (string, bool) {
+	key := requested
+	if key == "" {
+		key = client.SessionKey()
+	}
+	if key == "" {
+		return "", true
+	}
+	session, err := g.sessions.GetSession(key)
+	if err != nil || session == nil || !wsCanAccessSession(client, session) {
+		// One answer for "missing" and "not yours": do not confirm which
+		// session keys exist.
+		g.logger.Warn("surface session access denied", "client", client.Role, "session_key", key)
+		g.sendErrorToClient(client, key, "forbidden", "This token cannot access that session")
+		return "", false
+	}
+	return key, true
+}
+
+func (g *Gateway) sendSurfaceSnapshot(client *Client, sessionKey string) {
+	if g.surface == nil || sessionKey == "" {
+		g.sendToClient(client, surfaceOpMessage(sessionKey, &surface.Op{Op: surface.OpSnapshot}))
+		return
+	}
+	g.sendToClient(client, surfaceOpMessage(sessionKey, g.surface.Store().Snapshot(sessionKey)))
+}
+
+// handleClientHello records a rich client's capabilities and, when it
+// names a session it may see, attaches it and sends the current surface.
+func (g *Gateway) handleClientHello(client *Client, msg *protocol.ClientHello) {
+	capable := false
+	for _, c := range msg.Capabilities {
+		if c == protocol.CapabilitySurfaceV1 {
+			capable = true
+		}
+	}
+	client.setSurfaceCapable(capable && g.surface != nil)
+	g.logger.Info("client hello", "client_id", client.ID, "client", msg.Client,
+		"version", msg.Version, "surface", client.SurfaceCapable())
+
+	if !client.SurfaceCapable() {
+		return
+	}
+	key, ok := g.surfaceSessionFor(client, msg.SessionKey)
+	if !ok {
+		return
+	}
+	if msg.SessionKey != "" {
+		client.SetSessionKey(key)
+	}
+	g.sendSurfaceSnapshot(client, key)
+}
+
+// handleSurfaceSync answers a snapshot request (attach, session change,
+// or a revision gap on the client).
+func (g *Gateway) handleSurfaceSync(client *Client, msg *protocol.SurfaceSync) {
+	if !client.SurfaceCapable() {
+		return
+	}
+	key, ok := g.surfaceSessionFor(client, msg.SessionKey)
+	if !ok {
+		return
+	}
+	g.sendSurfaceSnapshot(client, key)
+}
+
+// handleSurfaceEvent turns an activated "action" node into an ordinary user
+// turn, so the turn lock, approvals, steering and the transcript apply
+// exactly as if the user had typed it. Only actions currently on the
+// session's surface are accepted: a stale or invented action id is dropped.
+func (g *Gateway) handleSurfaceEvent(ctx context.Context, client *Client, msg *protocol.SurfaceEvent) {
+	if g.surface == nil || !client.SurfaceCapable() {
+		return
+	}
+	if !surface.ValidID(msg.ActionID) || (msg.WidgetID != "" && !surface.ValidID(msg.WidgetID)) {
+		g.sendErrorToClient(client, msg.SessionKey, "invalid_request", "Malformed surface event")
+		return
+	}
+	key, ok := g.surfaceSessionFor(client, msg.SessionKey)
+	if !ok {
+		return
+	}
+	if key == "" || !g.surface.Store().HasAction(key, msg.ActionID) {
+		g.sendErrorToClient(client, key, "stale_action", "That control is no longer on screen")
+		return
+	}
+
+	text := fmt.Sprintf("[surface action] %s", msg.ActionID)
+	if msg.WidgetID != "" {
+		text += fmt.Sprintf(" (widget %s)", msg.WidgetID)
+	}
+	chat := &protocol.ChatMessage{
+		BaseMessage: protocol.BaseMessage{
+			Type:      protocol.TypeChatMessage,
+			ID:        msg.ID,
+			Timestamp: time.Now(),
+		},
+		SessionKey: key,
+		RequestID:  msg.RequestID,
+		Text:       text,
+	}
+
+	// Same admission rules as a typed chat message (see handleClientRead).
+	if g.shutdownMgr != nil && g.shutdownMgr.IsDraining() {
+		g.sendToClient(client, map[string]string{
+			"type":    "system",
+			"content": "Gateway is restarting — not accepting new requests.",
+		})
+		return
+	}
+	select {
+	case g.ws.MsgSemaphore <- struct{}{}:
+		go func() {
+			defer func() { <-g.ws.MsgSemaphore }()
+			g.handleWebSocketChat(ctx, client, chat)
+		}()
+	default:
+		g.recordWebSocketDrop(client, chat, "msg_semaphore_full")
+	}
+}

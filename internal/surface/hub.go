@@ -1,0 +1,59 @@
+package surface
+
+import "sync"
+
+// Deliverer pushes an applied op to every attached client showing
+// sessionKey and returns how many received it. The gateway provides it;
+// the hub never touches a connection itself.
+type Deliverer func(sessionKey string, op *Op) int
+
+// Result is what a tool learns from applying an op.
+type Result struct {
+	Rev       uint64
+	Delivered int // clients that received the op (0 = stored only)
+	Nodes     int
+	Actions   []string
+}
+
+// Hub is the entry point tools use: validate, store, deliver.
+type Hub struct {
+	store *Store
+
+	mu      sync.RWMutex
+	deliver Deliverer
+}
+
+// NewHub creates a hub over store.
+func NewHub(store *Store) *Hub { return &Hub{store: store} }
+
+// SetDeliverer installs the delivery callback. Safe for concurrent use.
+func (h *Hub) SetDeliverer(d Deliverer) {
+	h.mu.Lock()
+	h.deliver = d
+	h.mu.Unlock()
+}
+
+// Store exposes the underlying store (snapshots, action checks).
+func (h *Hub) Store() *Store { return h.store }
+
+// Apply validates and stores op, then delivers it. A session with no
+// attached surface client still stores the op, so the client sees it when
+// it attaches; Result.Delivered is 0 in that case.
+func (h *Hub) Apply(sessionKey string, op *Op) (*Result, error) {
+	stats, err := h.store.Apply(sessionKey, op)
+	if err != nil {
+		return nil, err
+	}
+	res := &Result{Rev: op.Rev}
+	if stats != nil {
+		res.Nodes = stats.Nodes
+		res.Actions = stats.Actions
+	}
+	h.mu.RLock()
+	d := h.deliver
+	h.mu.RUnlock()
+	if d != nil {
+		res.Delivered = d(sessionKey, op)
+	}
+	return res, nil
+}
