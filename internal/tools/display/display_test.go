@@ -81,7 +81,7 @@ func TestCanvasErrorsAreActionable(t *testing.T) {
 		t.Fatalf("missing root: %+v", res)
 	}
 	res, _ = canvas.Execute(ctx, map[string]interface{}{"action": "explode"})
-	if res.Success || res.ErrorDetails == nil || len(res.ErrorDetails.AvailableValues) != 4 {
+	if res.Success || res.ErrorDetails == nil || len(res.ErrorDetails.AvailableValues) != 5 {
 		t.Fatalf("bad action: %+v", res)
 	}
 	res, _ = canvas.Execute(ctx, map[string]interface{}{"action": "set", "root": "not json"})
