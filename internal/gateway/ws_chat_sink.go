@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"encoding/json"
 	"context"
 	"fmt"
 	"log"
@@ -92,7 +93,7 @@ func (s *wsTurnSink) ToolEvent(_ context.Context, event tools.ToolEventInfo) {
 		RequestID:  s.requestID,
 		ToolName:   event.ToolName,
 		EventType:  event.EventType,
-		Args:       fmt.Sprintf("%v", event.Args),
+		Args:       toolEventArgs(event.Args),
 		Result:     event.Result,
 		Error:      event.Error,
 		Duration:   event.Duration,
@@ -149,4 +150,17 @@ func (s *wsTurnSink) Finish(_ context.Context, res *TurnResult) {
 	}
 	// Sanitize internal markers — TUI doesn't support reply threading
 	s.streamEnd(channels.SanitizeOutgoingText(res.Content), res)
+}
+
+// toolEventArgs renders a tool call's arguments for a client's activity
+// view: JSON, so a client can pretty-print or parse them. Go's %v form is
+// the fallback for the rare value JSON cannot encode.
+func toolEventArgs(args map[string]interface{}) string {
+	if len(args) == 0 {
+		return ""
+	}
+	if raw, err := json.Marshal(args); err == nil {
+		return string(raw)
+	}
+	return fmt.Sprintf("%v", args)
 }
