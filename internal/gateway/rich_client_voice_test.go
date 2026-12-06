@@ -45,7 +45,7 @@ func (s *slowSynthesizer) Synthesize(ctx context.Context, req speech.Request) (*
 	return &speech.Audio{Body: pr, ContentType: "audio/mpeg"}, nil
 }
 
-func newVoiceSpeakServer(t *testing.T, synth speech.Synthesizer) *httptest.Server {
+func newVoiceSpeakServer(t *testing.T, synth speech.Synthesizer, writeTimeout time.Duration) *httptest.Server {
 	t.Helper()
 	g := &Gateway{
 		config:      &config.Config{},
@@ -54,7 +54,11 @@ func newVoiceSpeakServer(t *testing.T, synth speech.Synthesizer) *httptest.Serve
 	}
 	mux := http.NewServeMux()
 	mux.Handle("/api/voice/speak", http.HandlerFunc(g.handleVoiceSpeak))
-	srv := httptest.NewServer(mux)
+	// Configure before Start: the server goroutine reads srv.Config fields,
+	// so writing WriteTimeout after Start races with it (caught by -race).
+	srv := httptest.NewUnstartedServer(mux)
+	srv.Config.WriteTimeout = writeTimeout
+	srv.Start()
 	t.Cleanup(srv.Close)
 	return srv
 }
@@ -98,16 +102,14 @@ func quoteJSON(s string) string {
 // still receives the complete audio.
 func TestVoiceSpeakSurvivesServerWriteTimeout(t *testing.T) {
 	synth := &slowSynthesizer{chunk: bytes.Repeat([]byte{0xFF, 0xFB, 0x90, 0x00}, 64), pause: 50 * time.Millisecond, chunks: 8}
-	srv := newVoiceSpeakServer(t, synth)
-	srv.Config.WriteTimeout = 50 * time.Millisecond
-
+	srv := newVoiceSpeakServer(t, synth, 50*time.Millisecond)
 	resp, got := voiceSpeakBody(t, srv, "a reply long enough to need real synthesis")
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("status %d, want 200: %s", resp.StatusCode, got)
 	}
 	want := bytes.Repeat(synth.chunk, synth.chunks)
 	if !bytes.Equal(got, want) {
-		t.Fatalf("got %d bytes after a %v-limited server, want the full %d", len(got), srv.Config.WriteTimeout, len(want))
+		t.Fatalf("got %d bytes after a %v-limited server, want the full %d", len(got), 50*time.Millisecond, len(want))
 	}
 	if resp.Header.Get("Content-Type") != "audio/mpeg" {
 		t.Fatalf("Content-Type %q, want audio/mpeg", resp.Header.Get("Content-Type"))
@@ -118,7 +120,7 @@ func TestVoiceSpeakSurvivesServerWriteTimeout(t *testing.T) {
 // unknown format is rejected before any synthesis happens.
 func TestVoiceSpeakRejectsBadFormat(t *testing.T) {
 	synth := &slowSynthesizer{}
-	srv := newVoiceSpeakServer(t, synth)
+	srv := newVoiceSpeakServer(t, synth, 0)
 	body := bytes.NewBufferString(`{"text":"hello","format":"wma"}`)
 	resp, err := srv.Client().Post(srv.URL+"/api/voice/speak", "application/json", body)
 	if err != nil {
