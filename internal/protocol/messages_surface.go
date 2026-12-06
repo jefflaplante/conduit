@@ -21,6 +21,9 @@ type ClientHello struct {
 	Version      string   `json:"version,omitempty"`     // client build
 	Capabilities []string `json:"capabilities"`          // e.g. ["surface.v1"]
 	SessionKey   string   `json:"session_key,omitempty"` // session to attach to, if already known
+	// Templates are layouts the client offers as optional shortcuts. The
+	// agent can always describe its own layout instead.
+	Templates []surface.Template `json:"templates,omitempty"`
 }
 
 // SurfaceOp carries one surface.Op for a session. The op fields are inlined

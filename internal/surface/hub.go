@@ -19,8 +19,9 @@ type Result struct {
 type Hub struct {
 	store *Store
 
-	mu      sync.RWMutex
-	deliver Deliverer
+	mu        sync.RWMutex
+	deliver   Deliverer
+	templates TemplateLister
 }
 
 // NewHub creates a hub over store.

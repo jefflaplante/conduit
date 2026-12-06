@@ -146,3 +146,47 @@ func TestDescriptionsCarrySchema(t *testing.T) {
 		t.Errorf("selftest = %+v", st)
 	}
 }
+
+func TestCanvasTemplatesAndFreeLayout(t *testing.T) {
+	canvas, _, hub := newTools(t)
+	ctx := sessionCtx()
+
+	res, _ := canvas.Execute(ctx, map[string]interface{}{"action": "templates"})
+	if !res.Success || !strings.Contains(res.Content, `"templates":[]`) {
+		t.Fatalf("templates with no client = %q", res.Content)
+	}
+
+	hub.SetTemplateLister(func(key string) []surface.Template {
+		if key != "sess-1" {
+			return nil
+		}
+		return []surface.Template{{Name: "incident", Slots: []surface.TemplateSlot{{Name: "headline"}}}}
+	})
+	res, _ = canvas.Execute(ctx, map[string]interface{}{"action": "templates"})
+	if !res.Success || !strings.Contains(res.Content, `"name":"incident"`) || !strings.Contains(res.Content, "optional") {
+		t.Fatalf("templates = %q", res.Content)
+	}
+
+	// A template the client never offered is still accepted: the client
+	// falls back to stacking the children.
+	res, _ = canvas.Execute(ctx, map[string]interface{}{
+		"action": "set",
+		"root":   `{"type":"template","name":"unknown-layout","children":[{"type":"text","value":"x","slot":"a"}]}`,
+	})
+	if !res.Success {
+		t.Fatalf("template set: %+v", res)
+	}
+
+	// Every usage example must validate, including the free-layout one.
+	for _, ex := range canvas.(*CanvasTool).GetUsageExamples() {
+		if ex.Args["action"] != "set" {
+			continue
+		}
+		if r, _ := canvas.Execute(ctx, ex.Args); !r.Success {
+			t.Errorf("example %q rejected: %+v", ex.Name, r)
+		}
+	}
+	if !strings.Contains(canvas.Description(), "span=") || !strings.Contains(canvas.Description(), "- template") {
+		t.Error("Canvas description is missing the layout properties or the template node")
+	}
+}

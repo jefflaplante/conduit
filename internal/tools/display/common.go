@@ -94,6 +94,27 @@ func snapshotResult(ctx context.Context, hub *surface.Hub, pick func(*surface.Op
 	return &types.ToolResult{Success: true, Content: string(raw)}
 }
 
+// templatesResult lists the ready-made layouts offered by the clients
+// attached to the calling session.
+func templatesResult(ctx context.Context, hub *surface.Hub) *types.ToolResult {
+	sessionKey := types.RequestSessionKey(ctx)
+	if sessionKey == "" {
+		return failure("no_session", "this call is not bound to a session")
+	}
+	list := hub.Templates(sessionKey)
+	if list == nil {
+		list = []surface.Template{}
+	}
+	raw, err := json.Marshal(map[string]interface{}{
+		"templates": list,
+		"note":      "Templates are optional shortcuts offered by the attached client. Use one only when it fits; otherwise describe your own layout with stack, grid and panel.",
+	})
+	if err != nil {
+		return failure("internal", "could not encode the template list: "+err.Error())
+	}
+	return &types.ToolResult{Success: true, Content: string(raw)}
+}
+
 func selfTest(hub *surface.Hub, name string, caps []string) *types.SelfTestResult {
 	start := time.Now()
 	res := &types.SelfTestResult{

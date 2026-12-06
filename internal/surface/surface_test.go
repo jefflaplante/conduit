@@ -290,3 +290,102 @@ func TestSchemaDocIsDeterministicAndComplete(t *testing.T) {
 		t.Errorf("required marker missing:\n%s", a)
 	}
 }
+
+func TestLayoutPropsOnAnyNode(t *testing.T) {
+	scene := `{"type":"grid","columns":12,"gap":8,"children":[
+	  {"type":"panel","title":"Main","span":8,"children":[
+	    {"type":"stack","axis":"h","pad":8,"children":[
+	      {"type":"gauge","value":3,"width":120,"height":120,"place":"center"},
+	      {"type":"spark","values":[1,2,3],"grow":2},
+	      {"type":"text","value":"x","grow":0,"place":"end"}
+	    ]}
+	  ]},
+	  {"type":"log","span":4,"height":300,"lines":[{"text":"hello"}]},
+	  {"type":"grid","min_cell":160,"span":12,"children":[{"type":"metric","label":"a","value":"1"}]}
+	]}`
+	if _, err := Validate(mustNode(t, scene), DefaultLimits()); err != nil {
+		t.Fatalf("Validate: %v", err)
+	}
+	for name, raw := range map[string]string{
+		"span range":  `{"type":"text","value":"x","span":13}`,
+		"grow range":  `{"type":"text","value":"x","grow":-1}`,
+		"place enum":  `{"type":"text","value":"x","place":"middle"}`,
+		"slot id":     `{"type":"text","value":"x","slot":"not ok"}`,
+		"width range": `{"type":"text","value":"x","width":2}`,
+	} {
+		if _, err := Validate(mustNode(t, raw), DefaultLimits()); err == nil {
+			t.Errorf("%s: accepted, want rejection", name)
+		}
+	}
+	// path keeps its own required width and height.
+	if _, err := Validate(mustNode(t, `{"type":"path","shapes":[{"d":"M0 0"}]}`), DefaultLimits()); err == nil {
+		t.Error("path without width/height was accepted")
+	}
+}
+
+func TestTemplateNode(t *testing.T) {
+	scene := `{"type":"template","name":"incident","children":[
+	  {"type":"text","value":"api down","slot":"headline"},
+	  {"type":"timeline","slot":"timeline","events":[{"label":"paged"}]},
+	  {"type":"action","slot":"actions","action_id":"ack","label":"Ack"}
+	]}`
+	st, err := Validate(mustNode(t, scene), DefaultLimits())
+	if err != nil {
+		t.Fatalf("Validate: %v", err)
+	}
+	if len(st.Actions) != 1 || st.Actions[0] != "ack" {
+		t.Errorf("Actions = %v, want [ack]", st.Actions)
+	}
+	if _, err := Validate(mustNode(t, `{"type":"template","children":[]}`), DefaultLimits()); err == nil {
+		t.Error("template without a name was accepted")
+	}
+
+	// Slotted children are ordinary children: patch and action lookup see them.
+	s := NewStore(DefaultLimits(), 0)
+	if _, err := s.Apply("k", &Op{Op: OpCanvasSet, Canvas: &Canvas{Root: mustNode(t, scene)}}); err != nil {
+		t.Fatalf("set: %v", err)
+	}
+	if !s.HasAction("k", "ack") {
+		t.Error("action inside a template slot is not indexed")
+	}
+}
+
+func TestSanitizeTemplatesAndHubLister(t *testing.T) {
+	long := strings.Repeat("x", 500)
+	got := SanitizeTemplates([]Template{
+		{Name: "incident", Description: long, Slots: []TemplateSlot{{Name: "headline"}, {Name: "headline"}, {Name: "bad name"}, {Name: "body", Description: long}}},
+		{Name: "bad name"},
+		{Name: "incident"},
+		{Name: "split"},
+	})
+	if len(got) != 2 || got[0].Name != "incident" || got[1].Name != "split" {
+		t.Fatalf("names = %+v", got)
+	}
+	if n := len([]rune(got[0].Description)); n != maxTemplateDescription {
+		t.Errorf("description length = %d, want %d", n, maxTemplateDescription)
+	}
+	if len(got[0].Slots) != 2 || got[0].Slots[1].Name != "body" {
+		t.Errorf("slots = %+v", got[0].Slots)
+	}
+	many := make([]Template, 100)
+	for i := range many {
+		many[i].Name = "t" + strings.Repeat("a", i%5) + string(rune('a'+i%26)) + string(rune('a'+i/26))
+	}
+	if n := len(SanitizeTemplates(many)); n != maxTemplates {
+		t.Errorf("kept %d templates, want %d", n, maxTemplates)
+	}
+
+	hub := NewHub(NewStore(DefaultLimits(), 0))
+	if hub.Templates("k") != nil {
+		t.Error("Templates without a lister should be nil")
+	}
+	hub.SetTemplateLister(func(key string) []Template {
+		if key == "k" {
+			return got
+		}
+		return nil
+	})
+	if len(hub.Templates("k")) != 2 || hub.Templates("other") != nil {
+		t.Error("lister result not passed through")
+	}
+}

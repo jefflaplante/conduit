@@ -103,14 +103,21 @@ var specs = map[string]nodeSpec{
 		"axis":  enum("v", "h", "z"),
 		"gap":   rng(false, 0, 64),
 		"align": enum("start", "center", "end", "stretch"),
+		"pad":   rng(false, 0, 64),
 	}},
 	"grid": {container: true, props: map[string]propSpec{
-		"columns": rng(false, 1, 6),
-		"gap":     rng(false, 0, 64),
+		"columns":  rng(false, 1, 12),
+		"min_cell": rng(false, 40, 800),
+		"gap":      rng(false, 0, 64),
 	}},
 	"panel": {container: true, props: map[string]propSpec{
 		"title":    str(false),
 		"subtitle": str(false),
+	}},
+	// A template is a layout the client already knows, filled by children
+	// that name a "slot". It is optional: see template.go.
+	"template": {container: true, props: map[string]propSpec{
+		"name": {kind: kindID, required: true},
 	}},
 	"spacer":  {props: map[string]propSpec{"size": rng(false, 0, 256)}},
 	"divider": {props: map[string]propSpec{}},
@@ -218,6 +225,19 @@ var specs = map[string]nodeSpec{
 		"label":     str(true),
 		"confirm":   str(false),
 	}},
+}
+
+// layoutProps are accepted on every node, like "id" and "tone". They are
+// how the agent sizes and places a node inside its parent, so the layout is
+// the agent's to describe. A node type's own property of the same name
+// (path.width, path.height) takes precedence.
+var layoutProps = map[string]propSpec{
+	"span":   rng(false, 1, 12),                      // grid columns this node covers
+	"grow":   rng(false, 0, 10),                      // share of spare room along the parent stack's axis
+	"width":  rng(false, 8, 4096),                    // fixed width in points
+	"height": rng(false, 8, 4096),                    // fixed height in points
+	"place":  enum("start", "center", "end", "fill"), // position inside the node's cell
+	"slot":   {kind: kindID},                         // which slot of the parent template this node fills
 }
 
 // NodeTypes returns the accepted node type names, sorted.
@@ -336,6 +356,9 @@ func (v *validator) node(n Node, path string, depth int) error {
 		}
 		ps, known := spec.props[key]
 		if !known {
+			ps, known = layoutProps[key]
+		}
+		if !known {
 			return verr(path+"."+key, "unknown property for %q (allowed: %s)", typ, allowedProps(spec))
 		}
 		if err := v.prop(ps, val, path+"."+key); err != nil {
@@ -374,6 +397,11 @@ func allowedProps(spec nodeSpec) string {
 	}
 	for k := range spec.props {
 		names = append(names, k)
+	}
+	for k := range layoutProps {
+		if _, own := spec.props[k]; !own {
+			names = append(names, k)
+		}
 	}
 	sort.Strings(names)
 	return strings.Join(names, ", ")

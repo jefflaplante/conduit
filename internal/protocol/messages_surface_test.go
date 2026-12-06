@@ -50,6 +50,14 @@ func TestParseRichClientMessages(t *testing.T) {
 		t.Fatalf("hello = %#v", hello)
 	}
 
+	withTemplates, err := ParseMessage([]byte(`{"type":"client_hello","client":"aegis-macos","capabilities":["surface.v1"],"templates":[{"name":"incident","description":"d","slots":[{"name":"headline"}]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h, ok := withTemplates.(*ClientHello); !ok || len(h.Templates) != 1 || h.Templates[0].Name != "incident" || len(h.Templates[0].Slots) != 1 {
+		t.Fatalf("hello with templates = %#v", withTemplates)
+	}
+
 	ev, err := ParseMessage([]byte(`{"type":"surface_event","action_id":"restart","widget_id":"pods"}`))
 	if err != nil {
 		t.Fatal(err)

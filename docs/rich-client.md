@@ -21,7 +21,8 @@ it can do is draw a misleading picture.
 - `internal/surface` is the schema, validator and per-session store
   (standard library only). `surface.SchemaDoc()` generates the node vocabulary
   in the tool description from the same table the validator uses.
-- `Canvas` is the large transient work area (`set`, `patch`, `clear`, `get`).
+- `Canvas` is the large transient work area (`set`, `patch`, `clear`, `get`,
+  `templates`).
 - `Widget` pins small persistent tiles (`put`, `patch`, `remove`, `clear`,
   `list`).
 - Add both to `tools.enabled_tools` to expose them to the model.
@@ -29,13 +30,40 @@ it can do is draw a misleading picture.
 State is in memory only (a surface is a view, not a record) and is kept per
 session so a client that attaches late gets one snapshot.
 
+### Layout
+
+The agent describes the layout; the client does not impose one. It nests
+`stack`, `grid` and `panel`, and sizes or places any node inside its parent
+with properties every node accepts:
+
+| Property | Meaning |
+|---|---|
+| `span` | Grid columns the node covers (grids go up to 12 columns, or use `min_cell` to fit as many as the width allows) |
+| `grow` | Share of the spare room along the parent stack's axis; 0 keeps natural size |
+| `width`, `height` | Fixed size in points |
+| `place` | `start`, `center`, `end` or `fill` within the node's cell |
+| `slot` | Which slot of the parent `template` the node fills |
+
+A client may reflow on a narrow screen (a phone collapses wide grids), so
+these are strong hints, not pixel guarantees.
+
+**Templates are optional.** A client can offer ready-made layouts by listing
+them in `client_hello` (`templates: [{name, description, slots: [{name,
+description}]}]`). The agent sees them through `Canvas` `action=templates`
+and uses one with `{"type":"template","name":...,"children":[...]}`, each
+child carrying `slot`. The gateway does not check the name against the list:
+a client that lacks the template stacks the children in order, so a scene
+never depends on one. The advertised list is client-supplied text shown to
+the model, so the gateway drops invalid names and caps counts and
+description lengths (`surface.SanitizeTemplates`).
+
 ### Wire protocol
 
 All frames share the existing envelope (`type`, `id`, `timestamp`).
 
 | Frame | Direction | Purpose |
 |---|---|---|
-| `client_hello` | client → gateway | `{client, version, capabilities:["surface.v1"], session_key?}`. Clients that never send it get the plain chat protocol. |
+| `client_hello` | client → gateway | `{client, version, capabilities:["surface.v1"], session_key?, templates?}`. Clients that never send it get the plain chat protocol. |
 | `surface_op` | gateway → client | `{session_key, op, rev, ...}`; `op` is `canvas.set`, `canvas.patch`, `canvas.clear`, `widget.put`, `widget.patch`, `widget.remove`, `widget.clear` or `snapshot`. |
 | `surface_sync` | client → gateway | Ask for a `snapshot`. Send it after learning the session key and whenever `rev` skips. |
 | `surface_event` | client → gateway | `{action_id, widget_id?, request_id?}`: the user activated an `action` node. |

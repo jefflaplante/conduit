@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"fmt"
+	"sort"
 	"time"
 
 	"conduit/internal/config"
@@ -31,6 +32,7 @@ func (g *Gateway) initSurface(cfg *config.Config) *surface.Hub {
 	}
 	hub := surface.NewHub(surface.NewStore(lim, cfg.Surface.MaxSessions))
 	hub.SetDeliverer(g.deliverSurfaceOp)
+	hub.SetTemplateLister(g.surfaceTemplates)
 	g.surface = hub
 	return hub
 }
@@ -46,6 +48,44 @@ func (c *Client) setSurfaceCapable(v bool) {
 	c.mu.Lock()
 	c.surface = v
 	c.mu.Unlock()
+}
+
+func (c *Client) setTemplates(t []surface.Template) {
+	c.mu.Lock()
+	c.templates = t
+	c.mu.Unlock()
+}
+
+func (c *Client) offeredTemplates() []surface.Template {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.templates
+}
+
+// surfaceTemplates lists the layouts offered by the surface-capable clients
+// showing sessionKey, first client to offer a name wins.
+func (g *Gateway) surfaceTemplates(sessionKey string) []surface.Template {
+	if g.ws == nil || sessionKey == "" {
+		return nil
+	}
+	g.ws.ClientMu.RLock()
+	defer g.ws.ClientMu.RUnlock()
+	var out []surface.Template
+	seen := map[string]struct{}{}
+	for _, c := range g.ws.Clients {
+		if !c.SurfaceCapable() || c.SessionKey() != sessionKey {
+			continue
+		}
+		for _, t := range c.offeredTemplates() {
+			if _, dup := seen[t.Name]; dup {
+				continue
+			}
+			seen[t.Name] = struct{}{}
+			out = append(out, t)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
 }
 
 func surfaceOpMessage(sessionKey string, op *surface.Op) *protocol.SurfaceOp {
@@ -128,8 +168,13 @@ func (g *Gateway) handleClientHello(client *Client, msg *protocol.ClientHello) {
 		}
 	}
 	client.setSurfaceCapable(capable && g.surface != nil)
+	if client.SurfaceCapable() {
+		client.setTemplates(surface.SanitizeTemplates(msg.Templates))
+	} else {
+		client.setTemplates(nil)
+	}
 	g.logger.Info("client hello", "client_id", client.ID, "client", msg.Client,
-		"version", msg.Version, "surface", client.SurfaceCapable())
+		"version", msg.Version, "surface", client.SurfaceCapable(), "templates", len(client.offeredTemplates()))
 
 	if !client.SurfaceCapable() {
 		return

@@ -27,7 +27,8 @@ func (t *CanvasTool) Description() string {
 	return "Draw on the user's canvas: the large visual work area of a rich client. " +
 		"Use it for anything better seen than read (dashboards, topologies, timelines, incident views, comparisons). " +
 		"You describe a scene as typed nodes; the client renders them in its own visual style, so never send colors, HTML or code. " +
-		"`set` replaces the whole canvas, `patch` swaps one node by id (cheap live updates), `clear` empties it, `get` returns what is shown. " +
+		"You decide the layout: arrange and size the nodes however best fits what you are showing. " +
+		"`set` replaces the whole canvas, `patch` swaps one node by id (cheap live updates), `clear` empties it, `get` returns what is shown, `templates` lists optional ready-made layouts the client offers. " +
 		"The canvas is a view, not a record: keep conclusions in your text reply too.\n\n" +
 		surface.SchemaDoc()
 }
@@ -38,8 +39,8 @@ func (t *CanvasTool) Parameters() map[string]interface{} {
 		"properties": map[string]interface{}{
 			"action": map[string]interface{}{
 				"type":        "string",
-				"enum":        []string{"set", "patch", "clear", "get"},
-				"description": "set: replace the canvas with `root`. patch: replace the node `node_id` with `node`. clear: empty the canvas. get: return the current canvas.",
+				"enum":        []string{"set", "patch", "clear", "get", "templates"},
+				"description": "set: replace the canvas with `root`. patch: replace the node `node_id` with `node`. clear: empty the canvas. get: return the current canvas. templates: list the client's optional ready-made layouts.",
 			},
 			"title": map[string]interface{}{
 				"type":        "string",
@@ -98,10 +99,13 @@ func (t *CanvasTool) Execute(ctx context.Context, args map[string]interface{}) (
 			return map[string]interface{}{"rev": snap.Rev, "canvas": snap.Canvas}
 		}), nil
 
+	case "templates":
+		return templatesResult(ctx, t.hub), nil
+
 	default:
-		return failure("invalid_parameter", "action must be one of: set, patch, clear, get").
+		return failure("invalid_parameter", "action must be one of: set, patch, clear, get, templates").
 			WithParameter("action", action).
-			WithAvailableValues([]string{"set", "patch", "clear", "get"}), nil
+			WithAvailableValues([]string{"set", "patch", "clear", "get", "templates"}), nil
 	}
 }
 
@@ -131,6 +135,30 @@ func (t *CanvasTool) GetUsageExamples() []types.ToolExample {
 			Expected: "The client renders the dashboard",
 		},
 		{
+			Name:        "Your own layout",
+			Description: "A wide chart beside a narrow log, sized with span and height",
+			Args: map[string]interface{}{
+				"action": "set",
+				"title":  "Deploy alpha",
+				"root": map[string]interface{}{
+					"type": "grid", "columns": 12, "gap": 12,
+					"children": []interface{}{
+						map[string]interface{}{"type": "chart", "span": 8, "height": 260, "kind": "area", "title": "Requests",
+							"series": []interface{}{map[string]interface{}{"name": "rps", "values": []interface{}{12, 18, 31, 27, 40}}}},
+						map[string]interface{}{"type": "log", "span": 4, "height": 260, "lines": []interface{}{
+							map[string]interface{}{"level": "info", "text": "rollout started"},
+						}},
+						map[string]interface{}{"type": "stack", "axis": "h", "span": 12, "gap": 12, "children": []interface{}{
+							map[string]interface{}{"type": "metric", "grow": 1, "label": "Errors", "value": "0.2", "unit": "%"},
+							map[string]interface{}{"type": "metric", "grow": 1, "label": "p99", "value": "182", "unit": "ms"},
+							map[string]interface{}{"type": "action", "action_id": "rollback", "label": "Roll back", "confirm": "Roll back the deploy?"},
+						}},
+					},
+				},
+			},
+			Expected: "The client lays the scene out as described, reflowing on a narrow screen",
+		},
+		{
 			Name:        "Live update",
 			Description: "Change one gauge without resending the scene",
 			Args: map[string]interface{}{
@@ -145,5 +173,5 @@ func (t *CanvasTool) GetUsageExamples() []types.ToolExample {
 
 // SelfTest implements types.SelfTester.
 func (t *CanvasTool) SelfTest(_ context.Context, _ *types.SelfTestOptions) *types.SelfTestResult {
-	return selfTest(t.hub, "Canvas", []string{"set", "patch", "clear", "get"})
+	return selfTest(t.hub, "Canvas", []string{"set", "patch", "clear", "get", "templates"})
 }

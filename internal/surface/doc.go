@@ -12,7 +12,11 @@ func SchemaDoc() string {
 	var b strings.Builder
 	b.WriteString("Every node is an object with \"type\", optional \"id\" (needed to patch it later) and optional \"tone\" (")
 	b.WriteString(strings.Join(Tones, "|"))
-	b.WriteString("). Container nodes take \"children\". Node types:\n")
+	b.WriteString("). Container nodes take \"children\".\n")
+	b.WriteString("The layout is yours to design: nest stack, grid and panel however best shows the information, and size or place any node inside its parent with these optional properties: ")
+	b.WriteString(describeProps(layoutProps))
+	b.WriteString(". span = grid columns covered; grow = share of the spare room along the parent stack's axis (0 keeps natural size); width/height = fixed points; place = position in its cell. The client may reflow on a narrow screen.\n")
+	b.WriteString("Node types:\n")
 	for _, name := range NodeTypes() {
 		spec := specs[name]
 		b.WriteString("- ")
@@ -26,7 +30,7 @@ func SchemaDoc() string {
 		}
 		b.WriteString("\n")
 	}
-	b.WriteString("Notes: a `*` marks a required property. path.shapes[].d is SVG path data limited to the commands M L H V C Q Z (absolute or relative), drawn in a width x height box. action emits its action_id back to you as a user turn when the user activates it.\n")
+	b.WriteString("Notes: a `*` marks a required property. path.shapes[].d is SVG path data limited to the commands M L H V C Q Z (absolute or relative), drawn in a width x height box. action emits its action_id back to you as a user turn when the user activates it. grid uses `columns`, or `min_cell` (points) to fit as many columns as the width allows. template is optional: it asks the client for one of its own ready-made layouts by `name` and fills it with children that each carry `slot`; Canvas action=templates lists what the attached client offers. A client that lacks the template just stacks the children, so never depend on one.\n")
 	return b.String()
 }
 

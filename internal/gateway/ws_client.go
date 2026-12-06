@@ -9,6 +9,7 @@ import (
 
 	"conduit/internal/auth"
 	"conduit/internal/protocol"
+	"conduit/internal/surface"
 	"conduit/internal/version"
 
 	"github.com/gorilla/websocket"
@@ -45,7 +46,8 @@ type Client struct {
 	// exits so the send-pump stops instead of leaking until shutdown.
 	mu         sync.Mutex
 	sessionKey string
-	surface    bool // declared surface.v1 in client_hello (rich_client.go)
+	surface    bool               // declared surface.v1 in client_hello (rich_client.go)
+	templates  []surface.Template // layouts the client offered in client_hello (rich_client.go)
 	done       chan struct{}
 	doneOnce   sync.Once
 }
