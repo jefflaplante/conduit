@@ -106,12 +106,64 @@ func (c *TailnetConfig) GetPort() int {
 	return 80
 }
 
-// HTTPListenAddr is the address of the regular (non-tailnet) listener.
-// With tailnet.only it is loopback, which keeps local tooling (TUI, health
-// checks, the CLI) working while closing every other interface.
+// HTTPListenAddr is the address of the regular, unencrypted listener.
+// With tailnet.only, or with TLS on (unless tls.keep_plain), it is
+// loopback: local tooling (TUI, health checks, the CLI) keeps working
+// while every other interface is closed, so remote clients have to come
+// in over the tailnet or TLS.
 func (c *Config) HTTPListenAddr() string {
-	if c.Tailnet.Enabled && c.Tailnet.Only {
+	if (c.Tailnet.Enabled && c.Tailnet.Only) || (c.TLS.Enabled && !c.TLS.KeepPlain) {
 		return fmt.Sprintf("127.0.0.1:%d", c.Port)
 	}
 	return fmt.Sprintf(":%d", c.Port)
+}
+
+// DefaultTLSPort is the HTTPS listener's port when tls.port is unset: one
+// above the default plain port.
+const DefaultTLSPort = 18790
+
+// TLSListenerConfig turns on an HTTPS listener beside the plain one, so
+// clients on other machines get an encrypted connection without a tailnet.
+// The certificate comes from one of three places (Mode):
+//
+//   - "self_signed" (default): the gateway makes its own certificate on
+//     first start and keeps it under <data_dir>/tls. Clients trust it by
+//     fingerprint; `conduit tls show` prints it.
+//   - "files": CertFile and KeyFile, re-read when the certificate changes.
+//   - "acme": obtained and renewed automatically (see ACME).
+type TLSListenerConfig struct {
+	Enabled bool `json:"enabled"`
+	// Port of the HTTPS listener. Default 18790. ACME's challenge needs 443.
+	Port int `json:"port,omitempty"`
+	// Mode is self_signed, files or acme.
+	Mode string `json:"mode,omitempty"`
+	// Hosts are extra names and addresses to put on the self-signed
+	// certificate (localhost and the machine's host name are always there).
+	// They take effect when the certificate is created or regenerated.
+	Hosts    []string   `json:"hosts,omitempty"`
+	CertFile string     `json:"cert_file,omitempty" cfg:"path"`
+	KeyFile  string     `json:"key_file,omitempty" cfg:"path"`
+	ACME     ACMEConfig `json:"acme,omitempty"`
+	// KeepPlain leaves the unencrypted listener open on every interface.
+	// By default, turning TLS on confines it to loopback.
+	KeepPlain bool `json:"keep_plain,omitempty"`
+}
+
+// ACMEConfig is automatic certificate management. The challenge used
+// (TLS-ALPN-01) is answered on the HTTPS listener and requires the
+// certificate authority to reach it on port 443 under each domain.
+type ACMEConfig struct {
+	Domains []string `json:"domains,omitempty"`
+	Email   string   `json:"email,omitempty"`
+	// DirectoryURL selects the certificate authority. Empty is Let's
+	// Encrypt; set it for a private ACME authority.
+	DirectoryURL string `json:"directory_url,omitempty"`
+}
+
+// ListenPort returns the HTTPS port.
+func (c *TLSListenerConfig) ListenPort() int {
+	if c.Port > 0 {
+		return c.Port
+	}
+	return DefaultTLSPort
 }

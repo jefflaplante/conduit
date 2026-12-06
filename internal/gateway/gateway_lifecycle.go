@@ -354,6 +354,17 @@ func (g *Gateway) Start(ctx context.Context) error {
 	}
 	defer stopTailnet()
 
+	// HTTPS listener (when configured). Like the tailnet, a gateway that
+	// was told to serve TLS must not come up without it: with TLS on, the
+	// plain listener is loopback-only, so remote clients would be locked
+	// out silently.
+	stopTLS, err := g.startTLS(server.Handler)
+	if err != nil {
+		_ = listener.Close()
+		return fmt.Errorf("failed to start TLS listener: %w", err)
+	}
+	defer stopTLS()
+
 	// Start channel manager
 	if err := g.startChannels(ctx); err != nil {
 		_ = listener.Close()

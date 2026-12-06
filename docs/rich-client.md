@@ -137,6 +137,60 @@ action ids currently on that session's surface.
 Session scoping follows the existing token rules: a non-owner token can only
 attach to, sync or act on its own sessions.
 
+## Connecting a client
+
+1. Build from this branch and enable the surface in the config:
+
+   ```json
+   "surface": { "enabled": true },
+   "tools":   { "enabled_tools": ["Canvas", "Widget"] },
+   "tls":     { "enabled": true }
+   ```
+
+   Add `Canvas` and `Widget` to the existing `enabled_tools` list. Run
+   `conduit config accept`, then start the gateway.
+2. Create a token for the device: `conduit token create --client-name
+   aegis-mac --role owner`. The token is printed once. An `owner` token sees
+   the home screen and may approve; an `automation` token is confined to its
+   own sessions.
+3. Read the certificate fingerprint: `conduit tls show`.
+4. In the client, enter `https://<gateway host>:18790` and the token. On
+   first connection it shows the certificate's fingerprint; compare it with
+   step 3 and trust it.
+
+Ports: `port` (default 18789) is the plain HTTP and WebSocket listener;
+`tls.port` (default 18790) is HTTPS and secure WebSocket. A client on the
+same machine can use `http://localhost:18789` with no TLS at all.
+
+## TLS
+
+`tls.enabled` adds an HTTPS listener beside the plain one and, unless
+`tls.keep_plain` is set, confines the plain listener to loopback, so other
+machines can only connect encrypted. Local tools (the TUI, health checks)
+keep using the plain port on loopback.
+
+| `tls.mode` | Certificate | Client trust |
+|---|---|---|
+| `self_signed` (default) | Made by the gateway on first start, kept in `<data_dir>/tls` (key 0600), valid ten years | The client pins its SHA-256 fingerprint |
+| `files` | `tls.cert_file` and `tls.key_file`; re-read within a minute of the certificate file changing | Whatever authority issued it |
+| `acme` | Issued and renewed automatically for `tls.acme.domains` | The ACME authority |
+
+- `tls.hosts` adds names and addresses to the self-signed certificate
+  (`localhost` and the host name are always included). A pinning client does
+  not check names, so this matters only to other clients. It applies when
+  the certificate is created; `conduit tls regenerate --yes` makes a new one,
+  which every client then has to trust again.
+- The self-signed certificate is never replaced on its own before it
+  expires, because clients pin it.
+- **ACME needs the certificate authority to reach the HTTPS listener on port
+  443 under each domain** (the TLS-ALPN-01 challenge). With Let's Encrypt
+  that means a gateway reachable from the internet. For a private gateway
+  either set `tls.acme.directory_url` to a private ACME authority on your
+  network, or use `files` with certificates renewed by another tool (a
+  DNS-challenge client, or `tailscale cert`). DNS challenges are not built
+  in.
+- The listener speaks HTTP/1.1 only, which the WebSocket upgrade requires.
+
 ## Voice
 
 Clients are expected to recognize and speak on-device by default. These

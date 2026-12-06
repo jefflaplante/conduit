@@ -129,6 +129,7 @@ func init() {
 	rootCmd.AddCommand(CronRootCmd())   // conduit-31jg.60
 	rootCmd.AddCommand(PolicyRootCmd()) // conduit-25lt.2
 	rootCmd.AddCommand(ConfigRootCmd())
+	rootCmd.AddCommand(TLSRootCmd())
 
 	// If no command is specified, default to server
 	rootCmd.RunE = func(cmd *cobra.Command, args []string) error {

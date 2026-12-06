@@ -87,6 +87,7 @@ The binary is `bin/conduit`. Default behavior (no subcommand) starts the server.
 - `policy` — Tool action policy decisions (report)
 - `eval` — Run the eval corpus in replay mode (run: markdown/JSONL reports, --baseline regression check)
 - `config` — `config accept`: approve the config file after a hand edit (key diff, type yes or --yes); the server refuses to start on an unapproved config (config.VerifyApproved)
+- `tls` — HTTPS listener certificate: `show` (mode, port, fingerprint to pin; creates the self-signed certificate if absent), `regenerate --yes`
 - `loadtest` — Load test against the AI provider using a mock backend
 - `metrics` — Start the metrics dashboard HTTP server
 - `restart` / `stop` / `status` — Signal or check a running Conduit process (signals, not HTTP)
@@ -161,6 +162,7 @@ The binary is `bin/conduit`. Default behavior (no subcommand) starts the server.
 - internal/procutil/ — Process-execution helpers shared by the Bash tool and others (process groups, platform splits)
 - internal/redact/ — Scrubs credentials (e.g. Telegram bot tokens) from strings, errors and log output; NewWriter wraps stderr
 - internal/sandbox/ — Single file-path containment check shared by file tools, plus the protected-file set (protected.go: the gateway's config.json, its .bak and approved snapshot, registered by Gateway.SetConfigPath). Write/Edit/scp_download call `sandbox.CheckWrite`; Bash runs the best-effort `protectedPathDenial` (tools/bash_protect.go). The config changes only via update_config (classifier `config.KeyRisk`, approval-weakening warnings, `config_file` full-file mode); startup refuses a config that differs from `.<config>.approved` (hash recorded in <data_dir>/config) until `conduit config accept` (config/approved.go, cmd/gateway/config_accept.go); Bash commands carry CONDUIT_TOOL_SHELL=1 and accept refuses to run there
+- internal/tlscert/ — Certificate sources for the optional HTTPS listener (config `tls`, gateway/tls_listener.go): self-signed kept under <data_dir>/tls and pinned by clients, operator files with reload, or ACME (autocert, TLS-ALPN-01). With TLS on, the plain listener is loopback-only unless `tls.keep_plain`. See docs/rich-client.md
 - internal/stt/ — Speech-to-text (Transcriber interface, Whisper backend)
 - internal/vecgo/ — Optional VecGo vector/semantic search service and indexer (module replaced from ./vecgo)
 - internal/workspace/ — Workspace context loading and caching (core files, daily memory, beads, security, summaries)
