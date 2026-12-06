@@ -19,11 +19,10 @@ import (
 // synthesizer that takes longer to produce a long reply than the server's
 // WriteTimeout allows.
 type slowSynthesizer struct {
-	chunk   []byte
-	pause   time.Duration
-	chunks  int
-	calls   int
-	seconds int // synthetic per-chunk elapsed-time signal (unused in audio)
+	chunk  []byte
+	pause  time.Duration
+	chunks int
+	calls  int
 }
 
 func (s *slowSynthesizer) Synthesize(ctx context.Context, req speech.Request) (*speech.Audio, error) {
