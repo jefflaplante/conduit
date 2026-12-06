@@ -15,7 +15,7 @@ func SchemaDoc() string {
 	b.WriteString("). Container nodes take \"children\".\n")
 	b.WriteString("The layout is yours to design: nest stack, grid and panel however best shows the information, and size or place any node inside its parent with these optional properties: ")
 	b.WriteString(describeProps(layoutProps))
-	b.WriteString(". span = grid columns covered; grow = share of the spare room along the parent stack's axis (0 keeps natural size); width/height = fixed points; place = position in its cell. The client may reflow on a narrow screen.\n")
+	b.WriteString(". span = grid columns covered; grow = share of the spare room along the parent stack's axis (0 keeps natural size); width/height = fixed points (content taller than a fixed height scrolls inside it, so give long text, logs and lists a height when they should not push the layout down); place = position in its cell. The client may reflow on a narrow screen.\n")
 	b.WriteString("Node types:\n")
 	for _, name := range NodeTypes() {
 		spec := specs[name]

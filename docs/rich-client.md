@@ -40,7 +40,7 @@ with properties every node accepts:
 |---|---|
 | `span` | Grid columns the node covers (grids go up to 12 columns, or use `min_cell` to fit as many as the width allows) |
 | `grow` | Share of the spare room along the parent stack's axis; 0 keeps natural size |
-| `width`, `height` | Fixed size in points |
+| `width`, `height` | Fixed size in points. Content taller than a fixed `height` scrolls inside it |
 | `place` | `start`, `center`, `end` or `fill` within the node's cell |
 | `slot` | Which slot of the parent `template` the node fills |
 
