@@ -21,6 +21,7 @@ type Limits struct {
 	MaxNodes       int // nodes per tree
 	MaxDepth       int // nesting depth per tree
 	MaxStringLen   int // characters per string property
+	MaxTextLen     int // characters per long-text property (text.value, markdown.value)
 	MaxItems       int // entries per object/string array (rows, items, events)
 	MaxNumbers     int // entries per numeric series
 	MaxWidgets     int // pinned widgets per session
@@ -33,6 +34,7 @@ func DefaultLimits() Limits {
 		MaxNodes:       400,
 		MaxDepth:       10,
 		MaxStringLen:   2000,
+		MaxTextLen:     20000,
 		MaxItems:       500,
 		MaxNumbers:     2000,
 		MaxWidgets:     24,
@@ -47,6 +49,7 @@ type propKind int
 
 const (
 	kindString propKind = iota
+	kindText            // a string allowed to be long (prose)
 	kindNumber
 	kindBool
 	kindEnum
@@ -80,10 +83,12 @@ var idPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.\-]{0,63}$`)
 // ValidID reports whether s is usable as a node, widget or action id.
 func ValidID(s string) bool { return idPattern.MatchString(s) }
 
-func str(required bool) propSpec   { return propSpec{kind: kindString, required: required} }
-func num(required bool) propSpec   { return propSpec{kind: kindNumber, required: required} }
-func tone() propSpec               { return propSpec{kind: kindEnum, enum: Tones} }
-func enum(vals ...string) propSpec { return propSpec{kind: kindEnum, enum: vals} }
+func str(required bool) propSpec      { return propSpec{kind: kindString, required: required} }
+func longText(required bool) propSpec { return propSpec{kind: kindText, required: required} }
+func boolean() propSpec               { return propSpec{kind: kindBool} }
+func num(required bool) propSpec      { return propSpec{kind: kindNumber, required: required} }
+func tone() propSpec                  { return propSpec{kind: kindEnum, enum: Tones} }
+func enum(vals ...string) propSpec    { return propSpec{kind: kindEnum, enum: vals} }
 func reqEnum(vals ...string) propSpec {
 	return propSpec{kind: kindEnum, enum: vals, required: true}
 }
@@ -124,8 +129,17 @@ var specs = map[string]nodeSpec{
 
 	// Content
 	"text": {props: map[string]propSpec{
-		"value": str(true),
-		"style": enum("display", "title", "body", "caption", "mono", "label"),
+		"value":  longText(true),
+		"style":  enum("display", "title", "body", "caption", "mono", "label"),
+		"size":   enum("xs", "s", "m", "l", "xl"),
+		"weight": enum("regular", "medium", "bold"),
+		"italic": boolean(),
+		"align":  enum("start", "center", "end"),
+	}},
+	// Markdown is prose with structure: the client renders headings,
+	// lists, quotes, code, tables and inline emphasis in its own style.
+	"markdown": {props: map[string]propSpec{
+		"value": longText(true),
 	}},
 	"metric": {props: map[string]propSpec{
 		"label": str(true),
@@ -415,6 +429,18 @@ func (v *validator) prop(ps propSpec, val interface{}, path string) error {
 			return verr(path, "must be a string")
 		}
 		return v.strLen(s, path)
+	case kindText:
+		s, ok := val.(string)
+		if !ok {
+			return verr(path, "must be a string")
+		}
+		limit := v.lim.MaxTextLen
+		if limit <= 0 {
+			limit = v.lim.MaxStringLen
+		}
+		if n := len([]rune(s)); n > limit {
+			return verr(path, "is %d characters, limit is %d; split it across nodes or shorten it", n, limit)
+		}
 	case kindID:
 		s, ok := val.(string)
 		if !ok || !ValidID(s) {

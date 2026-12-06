@@ -109,6 +109,7 @@ func (pb *PromptBuilder) buildSectionListWithParams(ctx context.Context, session
 	// Ordering principle: data/context before instructions (per Anthropic prompt engineering guidelines).
 	wakeSource := types.WakeSource(ctx)
 	topicPrompt := types.TopicPrompt(ctx)
+	displayPrompt := types.DisplayPrompt(ctx)
 
 	raw := []promptSection{
 		// P1 — Critical: identity and runtime facts (never dropped)
@@ -118,6 +119,7 @@ func (pb *PromptBuilder) buildSectionListWithParams(ctx context.Context, session
 		}},
 		{name: "Wake Context", priority: 1, dynamic: true, build: func() string { return buildWakeContextSection(wakeSource) }},
 		{name: "Topic", priority: 1, dynamic: true, build: func() string { return buildTopicSection(topicPrompt) }}, // conduit-43vk
+		{name: "Display", priority: 1, dynamic: true, build: func() string { return buildDisplaySection(displayPrompt) }},
 		// bd-3ia: static (byte-stable: age in whole days), never dropped.
 		{name: "Session State", priority: 1, build: func() string { return pb.buildSessionStateSection(session) }},
 

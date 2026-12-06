@@ -30,7 +30,7 @@ func SchemaDoc() string {
 		}
 		b.WriteString("\n")
 	}
-	b.WriteString("Notes: a `*` marks a required property. path.shapes[].d is SVG path data limited to the commands M L H V C Q Z (absolute or relative), drawn in a width x height box. action emits its action_id back to you as a user turn when the user activates it. grid uses `columns`, or `min_cell` (points) to fit as many columns as the width allows. template is optional: it asks the client for one of its own ready-made layouts by `name` and fills it with children that each carry `slot`; Canvas action=templates lists what the attached client offers. A client that lacks the template just stacks the children, so never depend on one.\n")
+	b.WriteString("Notes: a `*` marks a required property. path.shapes[].d is SVG path data limited to the commands M L H V C Q Z (absolute or relative), drawn in a width x height box. action emits its action_id back to you as a user turn when the user activates it. For prose use markdown: one node holds a whole answer (headings, bullet and numbered lists, block quotes, fenced code, tables, rules, **bold**, *italic*, `code`, links; images are not loaded) and the client typesets it. Use text for a single line or label, shaped with style, size, weight, italic and align. Properties of kind `text` may be long; plain `string` properties are short. grid uses `columns`, or `min_cell` (points) to fit as many columns as the width allows. template is optional: it asks the client for one of its own ready-made layouts by `name` and fills it with children that each carry `slot`; Canvas action=templates lists what the attached client offers. A client that lacks the template just stacks the children, so never depend on one.\n")
 	return b.String()
 }
 
@@ -57,6 +57,8 @@ func describeKind(ps propSpec) string {
 	switch ps.kind {
 	case kindString:
 		return "string"
+	case kindText:
+		return "text"
 	case kindID:
 		return "id"
 	case kindBool:

@@ -96,6 +96,7 @@ func TestValidateLimits(t *testing.T) {
 
 	lim = DefaultLimits()
 	lim.MaxStringLen = 3
+	lim.MaxTextLen = 3 // text.value is long text, with its own limit
 	if _, err := Validate(mustNode(t, `{"type":"text","value":"toolong"}`), lim); err == nil {
 		t.Fatal("string limit not enforced")
 	}
@@ -387,5 +388,39 @@ func TestSanitizeTemplatesAndHubLister(t *testing.T) {
 	})
 	if len(hub.Templates("k")) != 2 || hub.Templates("other") != nil {
 		t.Error("lister result not passed through")
+	}
+}
+
+func TestMarkdownAndTextFormatting(t *testing.T) {
+	long := strings.Repeat("word ", 3000) // 15000 characters: long prose is allowed
+	scene := Node{"type": "stack", "children": []interface{}{
+		map[string]interface{}{"type": "markdown", "value": "# Title\n\n- one\n- two\n\n" + long},
+		map[string]interface{}{"type": "text", "value": "Centered", "style": "title", "size": "xl", "weight": "bold", "italic": true, "align": "center"},
+	}}
+	if _, err := Validate(scene, DefaultLimits()); err != nil {
+		t.Fatalf("Validate: %v", err)
+	}
+	for name, raw := range map[string]string{
+		"markdown without value": `{"type":"markdown"}`,
+		"bad weight":             `{"type":"text","value":"x","weight":"heavy"}`,
+		"bad size":               `{"type":"text","value":"x","size":"huge"}`,
+		"italic not a bool":      `{"type":"text","value":"x","italic":"yes"}`,
+		"bad align":              `{"type":"text","value":"x","align":"justify"}`,
+	} {
+		if _, err := Validate(mustNode(t, raw), DefaultLimits()); err == nil {
+			t.Errorf("%s: accepted, want rejection", name)
+		}
+	}
+	// Long text has its own, larger limit; short strings keep theirs.
+	tooLong := Node{"type": "markdown", "value": strings.Repeat("x", DefaultLimits().MaxTextLen+1)}
+	if _, err := Validate(tooLong, DefaultLimits()); err == nil {
+		t.Error("markdown over the text limit was accepted")
+	}
+	label := Node{"type": "metric", "label": strings.Repeat("x", DefaultLimits().MaxStringLen+1), "value": "1"}
+	if _, err := Validate(label, DefaultLimits()); err == nil {
+		t.Error("a short-string property took long text")
+	}
+	if doc := SchemaDoc(); !strings.Contains(doc, "- markdown: value*=text") || !strings.Contains(doc, "weight=regular|medium|bold") {
+		t.Error("SchemaDoc does not describe markdown and text formatting")
 	}
 }

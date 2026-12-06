@@ -172,6 +172,7 @@ func (g *Gateway) handleClientHello(client *Client, msg *protocol.ClientHello) {
 		}
 	}
 	client.setSurfaceCapable(capable && g.surface != nil)
+	client.setClientName(msg.Client)
 	// The home screen is the owner's: other tokens never receive it.
 	client.setHomeCapable(home && client.Owner && client.SurfaceCapable())
 	if client.SurfaceCapable() {

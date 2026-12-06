@@ -57,6 +57,30 @@ never depends on one. The advertised list is client-supplied text shown to
 the model, so the gateway drops invalid names and caps counts and
 description lengths (`surface.SanitizeTemplates`).
 
+### Text and Markdown
+
+- `markdown` holds prose with structure, up to 20,000 characters in one
+  node: headings, bullet and numbered lists, block quotes, fenced code,
+  tables, rules, and inline bold, italic, code and links. The client
+  typesets it natively. Images are not loaded.
+- `text` is one line or label, shaped with `style`, `size` (`xs` to `xl`),
+  `weight`, `italic` and `align`.
+
+### Knowing whether a canvas is attached
+
+The `Canvas` and `Widget` tools are registered whenever the surface is
+enabled, so having them says nothing about whether anyone is looking. Each
+turn the gateway checks which rich clients are attached to that turn's
+session and, if there is one, adds a `Display` section to the system prompt:
+which client, that the canvas is available, and whether the home screen is.
+A turn from Telegram, the TUI or a scheduled job gets no such section, and
+its prompt is byte-identical to before. The section is dynamic, so it does
+not invalidate the cached static prompt.
+
+The client's name in that section is what it sent in `client_hello`, and is
+used only if it is a plain identifier (letters, digits, `. _ -`, at most 40
+characters); anything else is dropped rather than shown to the model.
+
 ### Home screen
 
 A rich client opens on a home screen of tiles. The client ships built-in

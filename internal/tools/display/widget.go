@@ -27,6 +27,7 @@ func (t *WidgetTool) Name() string { return "Widget" }
 
 func (t *WidgetTool) Description() string {
 	return "Pin small, persistent widgets to the user's interface (a rich client's dock). " +
+		"A Display section in your instructions says when a rich client is attached to this conversation and whether it shows the home screen; home tiles can be updated either way, because they are saved. " +
 		"Use a widget for something worth keeping in view across turns: an on-call status, a deploy's progress, a number being watched. " +
 		"Widgets stay until removed, so keep them few and current, and remove one when it stops being useful. " +
 		"`put` creates or replaces a widget by id, `patch` swaps one node inside it, `remove` unpins it, `clear` unpins all, `list` shows what is pinned. " +

@@ -119,6 +119,9 @@ func (r *TurnRunner) runLocked(ctx, parentCtx context.Context, req TurnRequest, 
 	// Turn context.
 	ctx = types.WithRequestContext(ctx, req.ChannelID, req.UserID, key)
 	ctx = types.WithTopicPrompt(ctx, topicPrompt)
+	if r.displayPrompt != nil {
+		ctx = types.WithDisplayPrompt(ctx, r.displayPrompt(session))
+	}
 	// conduit-31jg.88: tools cap their timeout once a drain begins.
 	ctx = types.WithDrainDeadline(ctx, r.drainDeadline)
 	if req.Origin != nil {

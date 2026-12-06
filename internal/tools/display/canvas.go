@@ -29,7 +29,9 @@ func (t *CanvasTool) Description() string {
 		"You describe a scene as typed nodes; the client renders them in its own visual style, so never send colors, HTML or code. " +
 		"You decide the layout: arrange and size the nodes however best fits what you are showing. " +
 		"`set` replaces the whole canvas, `patch` swaps one node by id (cheap live updates), `clear` empties it, `get` returns what is shown, `templates` lists optional ready-made layouts the client offers. " +
-		"The canvas is a view, not a record: keep conclusions in your text reply too.\n\n" +
+		"The canvas is a view, not a record: keep conclusions in your text reply too. " +
+		"Whether anyone is looking: when a canvas is attached to the conversation you are answering, your instructions contain a Display section saying so. " +
+		"Without that section nobody is watching a canvas right now (a scene you set is kept and shown if a client connects later), so answer in text.\n\n" +
 		surface.SchemaDoc()
 }
 
