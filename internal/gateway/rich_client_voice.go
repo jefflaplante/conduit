@@ -7,6 +7,7 @@ import (
 	"mime"
 	"net/http"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"conduit/internal/speech"
@@ -101,6 +102,14 @@ func (g *Gateway) handleVoiceTranscribe(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, map[string]string{"text": strings.TrimSpace(text)})
 }
 
+// voiceSpeakBudget is the write deadline handleVoiceSpeak grants a
+// synthesis. Local CPU synthesis of long replies can run minutes; the
+// deadline must outlive it (bd-tgy6: same fix for long AI turns).
+func voiceSpeakBudget() time.Duration {
+	return 10 * time.Minute
+}
+
+// voiceSpeakRequest is the body of POST /api/voice/speak.
 type voiceSpeakRequest struct {
 	Text   string  `json:"text"`
 	Voice  string  `json:"voice,omitempty"`
@@ -139,6 +148,18 @@ func (g *Gateway) handleVoiceSpeak(w http.ResponseWriter, r *http.Request) {
 	if req.Speed != 0 && (req.Speed < 0.25 || req.Speed > 4) {
 		writeJSONError(w, http.StatusBadRequest, "speed must be between 0.25 and 4")
 		return
+	}
+
+	// Voice synthesis runs on local CPU and can take far longer than the
+	// server's 60s WriteTimeout for long replies; the deadline covers the
+	// entire streamed response. Without this, the server closes the
+	// connection mid-flight, the client gets truncated audio it cannot
+	// play, and falls back to on-device speech (bd-tgy6's failure mode,
+	// on the voice path). The budget far exceeds any observed synthesis.
+	if rc := http.NewResponseController(w); rc != nil {
+		if err := rc.SetWriteDeadline(time.Now().Add(voiceSpeakBudget())); err != nil {
+			g.logger.Warn("voice speak: cannot extend write deadline", "error", err)
+		}
 	}
 
 	audio, err := g.synthesizer.Synthesize(r.Context(), speech.Request{

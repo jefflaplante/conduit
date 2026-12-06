@@ -1,0 +1,138 @@
+package gateway
+
+import (
+	"bytes"
+	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"conduit/internal/config"
+	"conduit/internal/speech"
+	"log/slog"
+)
+
+// slowSynthesizer drips audio chunks with pauses, mimicking a local CPU
+// synthesizer that takes longer to produce a long reply than the server's
+// WriteTimeout allows.
+type slowSynthesizer struct {
+	chunk   []byte
+	pause   time.Duration
+	chunks  int
+	calls   int
+	seconds int // synthetic per-chunk elapsed-time signal (unused in audio)
+}
+
+func (s *slowSynthesizer) Synthesize(ctx context.Context, req speech.Request) (*speech.Audio, error) {
+	s.calls++
+	pr, pw := io.Pipe()
+	go func() {
+		defer pw.Close()
+		for i := 0; i < s.chunks; i++ {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(s.pause):
+			}
+			if _, err := pw.Write(s.chunk); err != nil {
+				return
+			}
+		}
+	}()
+	return &speech.Audio{Body: pr, ContentType: "audio/mpeg"}, nil
+}
+
+func newVoiceSpeakServer(t *testing.T, synth speech.Synthesizer) *httptest.Server {
+	t.Helper()
+	g := &Gateway{
+		config:      &config.Config{},
+		logger:      slog.New(slog.DiscardHandler),
+		synthesizer: synth,
+	}
+	mux := http.NewServeMux()
+	mux.Handle("/api/voice/speak", http.HandlerFunc(g.handleVoiceSpeak))
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func voiceSpeakBody(t *testing.T, srv *httptest.Server, text string) (*http.Response, []byte) {
+	t.Helper()
+	body := bytes.NewBufferString(`{"text":` + quoteJSON(text) + `,"format":"mp3"}`)
+	resp, err := srv.Client().Post(srv.URL+"/api/voice/speak", "application/json", body)
+	if err != nil {
+		t.Fatalf("POST /api/voice/speak: %v", err)
+	}
+	t.Cleanup(func() { resp.Body.Close() })
+	got, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read body: %v", err)
+	}
+	return resp, got
+}
+
+// quoteJSON encodes s as a JSON string without importing encoding/json in
+// two places.
+func quoteJSON(s string) string {
+	var b bytes.Buffer
+	b.WriteByte('"')
+	for _, r := range s {
+		switch r {
+		case '"':
+			b.WriteString(`\"`)
+		case '\\':
+			b.WriteString(`\\`)
+		default:
+			b.WriteRune(r)
+		}
+	}
+	b.WriteByte('"')
+	return b.String()
+}
+
+// The write deadline must not truncate a slow synthesis: with a 50ms
+// server WriteTimeout and a synthesizer that drips for ~400ms, the client
+// still receives the complete audio.
+func TestVoiceSpeakSurvivesServerWriteTimeout(t *testing.T) {
+	synth := &slowSynthesizer{chunk: bytes.Repeat([]byte{0xFF, 0xFB, 0x90, 0x00}, 64), pause: 50 * time.Millisecond, chunks: 8}
+	srv := newVoiceSpeakServer(t, synth)
+	srv.Config.WriteTimeout = 50 * time.Millisecond
+
+	resp, got := voiceSpeakBody(t, srv, "a reply long enough to need real synthesis")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status %d, want 200: %s", resp.StatusCode, got)
+	}
+	want := bytes.Repeat(synth.chunk, synth.chunks)
+	if !bytes.Equal(got, want) {
+		t.Fatalf("got %d bytes after a %v-limited server, want the full %d", len(got), srv.Config.WriteTimeout, len(want))
+	}
+	if resp.Header.Get("Content-Type") != "audio/mpeg" {
+		t.Fatalf("Content-Type %q, want audio/mpeg", resp.Header.Get("Content-Type"))
+	}
+}
+
+// Beyond the deadline extension, the handler keeps its validation: an
+// unknown format is rejected before any synthesis happens.
+func TestVoiceSpeakRejectsBadFormat(t *testing.T) {
+	synth := &slowSynthesizer{}
+	srv := newVoiceSpeakServer(t, synth)
+	body := bytes.NewBufferString(`{"text":"hello","format":"wma"}`)
+	resp, err := srv.Client().Post(srv.URL+"/api/voice/speak", "application/json", body)
+	if err != nil {
+		t.Fatalf("POST: %v", err)
+	}
+	defer resp.Body.Close()
+	got, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("status %d, want 400", resp.StatusCode)
+	}
+	if !strings.Contains(string(got), "unsupported format") {
+		t.Fatalf("body %q, want unsupported-format error", got)
+	}
+	if synth.calls != 0 {
+		t.Fatalf("synthesizer called %d times for an invalid request", synth.calls)
+	}
+}
