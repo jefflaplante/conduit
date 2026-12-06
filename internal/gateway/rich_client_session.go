@@ -77,8 +77,8 @@ func (g *Gateway) sendSessionInfo(client *Client, sessionKey string) {
 
 // buildSessionInfo describes session (nil = a session that does not exist
 // yet) without touching the connection.
-func (g *Gateway) buildSessionInfo(session *sessions.Session) *protocol.SessionInfo {
-	info := &protocol.SessionInfo{Commands: sessionInfoCommands}
+func (g *Gateway) buildSessionInfo(session *sessions.Session) *protocol.SessionState {
+	info := &protocol.SessionState{Commands: sessionInfoCommands}
 	var ctx map[string]string
 	if session != nil {
 		ctx = session.Context

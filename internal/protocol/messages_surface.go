@@ -18,10 +18,11 @@ const CapabilitySessionInfoV1 = "session.info.v1"
 // TypeSessionInfo is gateway -> client: the state of the client's session.
 const TypeSessionInfo MessageType = "session_info"
 
-// SessionInfo tells a rich client what its session is running on. It is
-// sent after client_hello and after every slash command. Between those,
-// stream_end carries the per-turn numbers.
-type SessionInfo struct {
+// SessionState is the session_info frame: it tells a rich client what its
+// session is running on. It is sent after client_hello and after every
+// slash command. Between those, stream_end carries the per-turn numbers.
+// (SessionInfo is the entry type of the older session list.)
+type SessionState struct {
 	BaseMessage
 	// SessionKey is empty when the client has no session yet; the rest
 	// then describes what a new session would start with.
