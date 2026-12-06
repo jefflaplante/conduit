@@ -57,6 +57,24 @@ never depends on one. The advertised list is client-supplied text shown to
 the model, so the gateway drops invalid names and caps counts and
 description lengths (`surface.SanitizeTemplates`).
 
+### Home screen
+
+A rich client opens on a home screen of tiles. The client ships built-in
+tiles (`weather`, `calendar`, `markets`, `news`, `system`); the agent
+arranges the screen through the `Widget` tool, so the user customizes it by
+asking:
+
+- `put` with `slot: "home"` and a built-in id fills or redesigns that tile.
+- `put` with `slot: "home"` and any other id adds a tile.
+- `order` sorts tiles, lowest first.
+- `put` with `hidden: true` takes a tile off the screen; `remove` brings a
+  built-in tile back to its default.
+
+Limits to know: surface state is per session and in memory, so home tiles
+do not survive a gateway restart or a new session, and a cron or heartbeat
+turn draws on its own session's surface, not the user's. A durable,
+session-independent home surface is not built yet.
+
 ### Wire protocol
 
 All frames share the existing envelope (`type`, `id`, `timestamp`).

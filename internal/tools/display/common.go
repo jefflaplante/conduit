@@ -41,6 +41,19 @@ func stringArg(args map[string]interface{}, key string) string {
 	return strings.TrimSpace(s)
 }
 
+// intArg reads an integer argument; JSON numbers arrive as float64.
+func intArg(args map[string]interface{}, key string) int {
+	switch v := args[key].(type) {
+	case float64:
+		return int(v)
+	case int:
+		return v
+	case int64:
+		return int(v)
+	}
+	return 0
+}
+
 func failure(errType, msg string, suggestions ...string) *types.ToolResult {
 	res := types.NewErrorResult(errType, msg)
 	if len(suggestions) > 0 {

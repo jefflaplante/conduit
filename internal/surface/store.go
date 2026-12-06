@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 )
@@ -21,7 +22,8 @@ const (
 )
 
 // Widget slots tell the client where a pinned widget prefers to live.
-var WidgetSlots = []string{"dock", "left", "right", "overlay"}
+// "home" puts the widget on the client's home screen as a tile.
+var WidgetSlots = []string{"dock", "left", "right", "overlay", "home"}
 
 // Canvas is the large, transient work area.
 type Canvas struct {
@@ -34,7 +36,12 @@ type Widget struct {
 	ID    string `json:"id"`
 	Title string `json:"title,omitempty"`
 	Slot  string `json:"slot,omitempty"`
-	Root  Node   `json:"root"`
+	// Order sorts tiles within a slot, lowest first (0 = unset).
+	Order int `json:"order,omitempty"`
+	// Hidden asks the client not to show the tile with this id. It is how
+	// the agent removes one of the client's built-in home tiles.
+	Hidden bool `json:"hidden,omitempty"`
+	Root   Node `json:"root"`
 }
 
 // Op is one mutation of a session's surface. Rev increases by one per
@@ -157,7 +164,10 @@ func (s *Store) Apply(sessionKey string, op *Op) (*Stats, error) {
 			return nil, verr("widget.id", "must match [A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
 		}
 		if w.Slot != "" && !contains(WidgetSlots, w.Slot) {
-			return nil, verr("widget.slot", "must be one of: dock, left, right, overlay")
+			return nil, verr("widget.slot", "must be one of: %s", strings.Join(WidgetSlots, ", "))
+		}
+		if w.Order < -1000 || w.Order > 1000 {
+			return nil, verr("widget.order", "must be between -1000 and 1000")
 		}
 		if _, exists := st.widgets[w.ID]; !exists && len(st.widgets) >= s.lim.MaxWidgets {
 			return nil, fmt.Errorf("surface: %d widgets are already pinned (limit); remove one first", len(st.widgets))
@@ -167,7 +177,7 @@ func (s *Store) Apply(sessionKey string, op *Op) (*Stats, error) {
 			return nil, err
 		}
 		stats = vs
-		st.widgets[w.ID] = &Widget{ID: w.ID, Title: w.Title, Slot: w.Slot, Root: w.Root}
+		st.widgets[w.ID] = &Widget{ID: w.ID, Title: w.Title, Slot: w.Slot, Order: w.Order, Hidden: w.Hidden, Root: w.Root}
 
 	case OpWidgetPatch:
 		w, ok := st.widgets[op.WidgetID]

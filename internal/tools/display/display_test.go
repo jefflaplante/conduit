@@ -190,3 +190,47 @@ func TestCanvasTemplatesAndFreeLayout(t *testing.T) {
 		t.Error("Canvas description is missing the layout properties or the template node")
 	}
 }
+
+func TestHomeTiles(t *testing.T) {
+	_, widget, hub := newTools(t)
+	ctx := sessionCtx()
+
+	res, _ := widget.Execute(ctx, map[string]interface{}{
+		"action": "put", "id": "weather", "slot": "home", "order": float64(2), "title": "Weather",
+		"root": map[string]interface{}{"type": "metric", "label": "Now", "value": "12", "unit": "C"},
+	})
+	if !res.Success {
+		t.Fatalf("home put: %+v", res)
+	}
+	// Hiding a built-in tile needs no scene.
+	res, _ = widget.Execute(ctx, map[string]interface{}{"action": "put", "id": "news", "slot": "home", "hidden": true})
+	if !res.Success || !strings.Contains(res.Content, "hidden") {
+		t.Fatalf("hide: %+v", res)
+	}
+	snap := hub.Store().Snapshot("sess-1")
+	if len(snap.Widgets) != 2 {
+		t.Fatalf("widgets = %d, want 2", len(snap.Widgets))
+	}
+	for _, w := range snap.Widgets {
+		switch w.ID {
+		case "weather":
+			if w.Slot != "home" || w.Order != 2 || w.Hidden {
+				t.Errorf("weather = %+v", w)
+			}
+		case "news":
+			if !w.Hidden || w.Slot != "home" {
+				t.Errorf("news = %+v", w)
+			}
+		}
+	}
+	res, _ = widget.Execute(ctx, map[string]interface{}{
+		"action": "put", "id": "x", "slot": "home", "order": float64(5000),
+		"root": map[string]interface{}{"type": "divider"},
+	})
+	if res.Success {
+		t.Error("out-of-range order was accepted")
+	}
+	if !strings.Contains(widget.Description(), "home screen") {
+		t.Error("Widget description does not explain home tiles")
+	}
+}

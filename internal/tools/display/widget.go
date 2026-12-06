@@ -2,6 +2,7 @@ package display
 
 import (
 	"context"
+	"strings"
 
 	"conduit/internal/surface"
 	"conduit/internal/tools/types"
@@ -28,8 +29,14 @@ func (t *WidgetTool) Description() string {
 		"Use a widget for something worth keeping in view across turns: an on-call status, a deploy's progress, a number being watched. " +
 		"Widgets stay until removed, so keep them few and current, and remove one when it stops being useful. " +
 		"`put` creates or replaces a widget by id, `patch` swaps one node inside it, `remove` unpins it, `clear` unpins all, `list` shows what is pinned. " +
-		"Widget scenes use the same node types as the Canvas tool; keep them compact (a metric, a gauge, a short status_list)."
+		"Widget scenes use the same node types as the Canvas tool; keep them compact (a metric, a gauge, a short status_list). " +
+		"The home screen is yours to arrange when the user asks: a widget with slot `home` is a tile on the client's home screen. " +
+		"The client starts with built-in tiles whose ids are " + strings.Join(HomeTileIDs, ", ") + "; put a widget with one of those ids to fill or redesign that tile, put any other id to add a tile, set `order` to arrange tiles (lowest first), and put with `hidden` true to take a tile off the home screen (remove the widget to bring a built-in tile back)."
 }
+
+// HomeTileIDs are the built-in home-screen tiles a rich client starts with.
+// A home-slot widget with one of these ids takes that tile over.
+var HomeTileIDs = []string{"weather", "calendar", "markets", "news", "system"}
 
 func (t *WidgetTool) Parameters() map[string]interface{} {
 	return map[string]interface{}{
@@ -51,7 +58,15 @@ func (t *WidgetTool) Parameters() map[string]interface{} {
 			"slot": map[string]interface{}{
 				"type":        "string",
 				"enum":        surface.WidgetSlots,
-				"description": "Preferred placement (put only). Default dock.",
+				"description": "Preferred placement (put only). Default dock. home = a tile on the home screen.",
+			},
+			"order": map[string]interface{}{
+				"type":        "integer",
+				"description": "Position among tiles in the same slot, lowest first (put only).",
+			},
+			"hidden": map[string]interface{}{
+				"type":        "boolean",
+				"description": "Hide the tile with this id instead of showing it (put only); `root` may be omitted.",
 			},
 			"root": map[string]interface{}{
 				"type":        "object",
@@ -78,13 +93,23 @@ func (t *WidgetTool) Execute(ctx context.Context, args map[string]interface{}) (
 		if err != nil {
 			return failure("invalid_parameter", err.Error()), nil
 		}
+		hidden, _ := args["hidden"].(bool)
+		if root == nil && hidden {
+			// A hidden tile shows nothing; give it the smallest valid scene.
+			root = surface.Node{"type": "spacer", "size": float64(0)}
+		}
 		if id == "" || root == nil {
 			return failure("missing_parameter", "id and root are required for put"), nil
 		}
-		return apply(ctx, t.hub, "Widget "+id+" pinned", &surface.Op{
+		what := "Widget " + id + " pinned"
+		if hidden {
+			what = "Tile " + id + " hidden"
+		}
+		return apply(ctx, t.hub, what, &surface.Op{
 			Op: surface.OpWidgetPut,
 			Widget: &surface.Widget{
-				ID: id, Title: stringArg(args, "title"), Slot: stringArg(args, "slot"), Root: root,
+				ID: id, Title: stringArg(args, "title"), Slot: stringArg(args, "slot"),
+				Order: intArg(args, "order"), Hidden: hidden, Root: root,
 			},
 		}), nil
 
