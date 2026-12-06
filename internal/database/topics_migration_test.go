@@ -162,8 +162,8 @@ func TestMigration14_TopicsOwner(t *testing.T) {
 	if err := RunMigrations(db); err != nil {
 		t.Fatalf("RunMigrations: %v", err)
 	}
-	if v, err := getCurrentVersion(db); err != nil || v != 14 {
-		t.Fatalf("version = %d, %v; want 14", v, err)
+	if v, err := getCurrentVersion(db); err != nil || v < 14 {
+		t.Fatalf("version = %d, %v; want at least 14", v, err)
 	}
 	cols = topicsColumns(t, db, "topics")
 	if !cols["owner_channel"] || !cols["owner_user"] {

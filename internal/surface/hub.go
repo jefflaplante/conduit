@@ -13,6 +13,9 @@ type Result struct {
 	Delivered int // clients that received the op (0 = stored only)
 	Nodes     int
 	Actions   []string
+	// Warnings are problems that did not stop the op (home scope only):
+	// the tile changed but could not be saved, or its refresh job failed.
+	Warnings []string
 }
 
 // Hub is the entry point tools use: validate, store, deliver.
@@ -22,10 +25,16 @@ type Hub struct {
 	mu        sync.RWMutex
 	deliver   Deliverer
 	templates TemplateLister
+
+	home homeState // the session-independent home screen (home.go)
 }
 
 // NewHub creates a hub over store.
-func NewHub(store *Store) *Hub { return &Hub{store: store} }
+func NewHub(store *Store) *Hub {
+	h := &Hub{store: store}
+	h.home.store = NewStore(store.lim, 1)
+	return h
+}
 
 // SetDeliverer installs the delivery callback. Safe for concurrent use.
 func (h *Hub) SetDeliverer(d Deliverer) {

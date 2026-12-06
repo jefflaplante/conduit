@@ -70,11 +70,47 @@ asking:
 - `put` with `hidden: true` takes a tile off the screen; `remove` brings a
   built-in tile back to its default.
 
-Limits to know: surface state is per session and in memory, so home tiles
-do not survive a gateway restart or a new session, and a cron or heartbeat
-turn draws on its own session's surface, not the user's. A durable,
-session-independent home surface is not built yet.
+**The home screen belongs to the gateway, not to a session.** Home tiles
+are stored in `surface_home_widgets` (gateway DB, migration 15), so they
+survive a restart and a session change; every owner connection that declares
+`surface.home.v1` is shown them, whatever session it is on; and any turn can
+update them, including a scheduled one. A session's own widgets (any other
+slot) stay in memory with the session as before.
 
+Who may change it: a live owner turn, or one of the gateway's own scheduled
+turns (`cron`, `heartbeat`). A non-owner token's turn, or a turn of unknown
+origin, is refused. Non-owner connections are never sent the home screen.
+
+#### Refresh
+
+A home tile can keep itself current. `Widget put` takes `refresh_every` and
+`refresh_instructions`:
+
+| `refresh_every` | Meaning |
+|---|---|
+| `5m` `10m` `15m` `20m` `30m` | Every N minutes |
+| `1h` `2h` `3h` `4h` `6h` `8h` `12h` | Every N hours |
+| `1d` | Once a day, shortly after 06:00 in the scheduler's time zone |
+| five-field cron | For example `0 7 * * 1-5`; at most every 5 minutes |
+| `off` | Stop refreshing |
+
+The gateway turns the interval into a cron expression (spread over the hour
+by a hash of the tile id, so tiles do not all fire together) and keeps one
+in-process scheduler job per tile, id `home-refresh-<tile id>`. The job's
+prompt asks the agent to fetch the data described by `refresh_instructions`
+and `put` the tile again. It has no target, so its reply goes nowhere.
+
+- The schedule lives with the tile: hiding or removing the tile, or `off`,
+  removes the job. A `put` without `refresh_every` leaves it as it is, so
+  the refreshing turn does not need to restate it.
+- The schedule is saved with the tile and the job is re-created at startup
+  if the scheduler's own file has lost it.
+- The jobs are ordinary cron jobs: they appear in the `Cron` tool and get
+  the scheduler's failure tracking.
+- Every refresh is a full agent turn with its token cost. Five tiles on
+  `30m` is 240 turns a day.
+
+### Wire protocol
 ### Wire protocol
 
 All frames share the existing envelope (`type`, `id`, `timestamp`).
@@ -82,9 +118,13 @@ All frames share the existing envelope (`type`, `id`, `timestamp`).
 | Frame | Direction | Purpose |
 |---|---|---|
 | `client_hello` | client → gateway | `{client, version, capabilities:["surface.v1"], session_key?, templates?}`. Clients that never send it get the plain chat protocol. |
-| `surface_op` | gateway → client | `{session_key, op, rev, ...}`; `op` is `canvas.set`, `canvas.patch`, `canvas.clear`, `widget.put`, `widget.patch`, `widget.remove`, `widget.clear` or `snapshot`. |
-| `surface_sync` | client → gateway | Ask for a `snapshot`. Send it after learning the session key and whenever `rev` skips. |
+| `surface_op` | gateway → client | `{session_key, scope?, op, rev, ...}`; `op` is `canvas.set`, `canvas.patch`, `canvas.clear`, `widget.put`, `widget.patch`, `widget.remove`, `widget.clear` or `snapshot`. |
+| `surface_sync` | client → gateway | Ask for a `snapshot` (`scope: "home"` for the home screen). Send it after learning the session key and whenever `rev` skips. |
 | `surface_event` | client → gateway | `{action_id, widget_id?, request_id?}`: the user activated an `action` node. |
+
+An op with `scope: "home"` belongs to the home screen: it has no session
+key and its own `rev` sequence, and a client keeps it apart from its
+session's surface. Only clients that declare `surface.home.v1` receive it.
 
 `rev` increases by one per applied op. A client that sees a gap (the gateway
 drops frames for a client whose send buffer is full) sends `surface_sync`.

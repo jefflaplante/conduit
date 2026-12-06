@@ -33,6 +33,7 @@ func (g *Gateway) initSurface(cfg *config.Config) *surface.Hub {
 	hub := surface.NewHub(surface.NewStore(lim, cfg.Surface.MaxSessions))
 	hub.SetDeliverer(g.deliverSurfaceOp)
 	hub.SetTemplateLister(g.surfaceTemplates)
+	g.initSurfaceHome(hub)
 	g.surface = hub
 	return hub
 }
@@ -161,13 +162,18 @@ func (g *Gateway) sendSurfaceSnapshot(client *Client, sessionKey string) {
 // handleClientHello records a rich client's capabilities and, when it
 // names a session it may see, attaches it and sends the current surface.
 func (g *Gateway) handleClientHello(client *Client, msg *protocol.ClientHello) {
-	capable := false
+	capable, home := false, false
 	for _, c := range msg.Capabilities {
-		if c == protocol.CapabilitySurfaceV1 {
+		switch c {
+		case protocol.CapabilitySurfaceV1:
 			capable = true
+		case protocol.CapabilitySurfaceHomeV1:
+			home = true
 		}
 	}
 	client.setSurfaceCapable(capable && g.surface != nil)
+	// The home screen is the owner's: other tokens never receive it.
+	client.setHomeCapable(home && client.Owner && client.SurfaceCapable())
 	if client.SurfaceCapable() {
 		client.setTemplates(surface.SanitizeTemplates(msg.Templates))
 	} else {
@@ -179,6 +185,9 @@ func (g *Gateway) handleClientHello(client *Client, msg *protocol.ClientHello) {
 	if !client.SurfaceCapable() {
 		return
 	}
+	// The home screen does not depend on the session, so it is sent even
+	// when the session below is refused.
+	g.sendHomeSnapshot(client)
 	key, ok := g.surfaceSessionFor(client, msg.SessionKey)
 	if !ok {
 		return
@@ -193,6 +202,10 @@ func (g *Gateway) handleClientHello(client *Client, msg *protocol.ClientHello) {
 // or a revision gap on the client).
 func (g *Gateway) handleSurfaceSync(client *Client, msg *protocol.SurfaceSync) {
 	if !client.SurfaceCapable() {
+		return
+	}
+	if msg.Scope == surface.HomeScope {
+		g.sendHomeSnapshot(client)
 		return
 	}
 	key, ok := g.surfaceSessionFor(client, msg.SessionKey)
@@ -218,7 +231,10 @@ func (g *Gateway) handleSurfaceEvent(ctx context.Context, client *Client, msg *p
 	if !ok {
 		return
 	}
-	if key == "" || !g.surface.Store().HasAction(key, msg.ActionID) {
+	// A button on a home tile counts for clients that are shown the home
+	// screen; the turn still runs in the client's own session.
+	onHome := client.HomeCapable() && g.surface.HomeHasAction(msg.ActionID)
+	if key == "" || !(onHome || g.surface.Store().HasAction(key, msg.ActionID)) {
 		g.sendErrorToClient(client, key, "stale_action", "That control is no longer on screen")
 		return
 	}

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"conduit/internal/approval"
 	"conduit/internal/surface"
 	"conduit/internal/tools/types"
 )
@@ -81,6 +82,57 @@ func apply(ctx context.Context, hub *surface.Hub, what string, op *surface.Op) *
 			"delivered": res.Delivered,
 			"nodes":     res.Nodes,
 			"actions":   res.Actions,
+		},
+	}
+}
+
+// homeWriteAllowed reports whether this turn may change the home screen.
+// The home screen is the owner's, shared across their devices, so it takes
+// a live owner turn or one of the gateway's own scheduled turns. Anything
+// else (an automation token, an unknown origin) is refused.
+func homeWriteAllowed(ctx context.Context) bool {
+	origin, ok := approval.OriginFrom(ctx)
+	if !ok {
+		return false
+	}
+	return origin.Interactive || origin.Source == "cron" || origin.Source == "heartbeat"
+}
+
+// applyHome runs one op on the saved, session-independent home screen.
+func applyHome(ctx context.Context, hub *surface.Hub, what string, op *surface.Op) *types.ToolResult {
+	if !homeWriteAllowed(ctx) {
+		return failure("forbidden", "the home screen can only be changed from the owner's own conversation or a scheduled job",
+			"Use a widget without slot \"home\" to pin something to this conversation instead.")
+	}
+	res, err := hub.ApplyHome(op)
+	if err != nil {
+		return failure("invalid_scene", err.Error(), "Fix the reported problem and resend; nothing was changed.")
+	}
+	content := fmt.Sprintf("%s (home rev %d). ", what, res.Rev)
+	switch res.Delivered {
+	case 0:
+		content += "Saved; no device is showing the home screen right now, it will appear when one connects."
+	case 1:
+		content += "Saved and shown on 1 device."
+	default:
+		content += fmt.Sprintf("Saved and shown on %d devices.", res.Delivered)
+	}
+	if op.Op == surface.OpWidgetPut && op.Widget != nil && op.Widget.Refresh != nil && !op.Widget.Hidden {
+		content += " Refresh: " + op.Widget.Refresh.Every + "."
+	}
+	for _, w := range res.Warnings {
+		content += " WARNING: " + w + "."
+	}
+	return &types.ToolResult{
+		Success: true,
+		Content: content,
+		Data: map[string]interface{}{
+			"rev":       res.Rev,
+			"delivered": res.Delivered,
+			"nodes":     res.Nodes,
+			"actions":   res.Actions,
+			"warnings":  res.Warnings,
+			"scope":     surface.HomeScope,
 		},
 	}
 }

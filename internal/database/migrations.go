@@ -308,6 +308,27 @@ func GetMigrations() []Migration {
 			Name:    "add_topics_owner",
 			Func:    addTopicsOwner,
 		},
+		{
+			// The rich-client home screen: tiles that belong to the gateway
+			// rather than to a session, so they survive restarts. One row
+			// per tile; root is the tile's scene as JSON. refresh_* is the
+			// tile's refresh schedule ('' = none); the job itself lives in
+			// the scheduler and is re-created from these rows on start.
+			Version: 15,
+			Name:    "create_surface_home_widgets",
+			SQL: `
+				CREATE TABLE IF NOT EXISTS surface_home_widgets (
+					id                   TEXT PRIMARY KEY,
+					title                TEXT NOT NULL DEFAULT '',
+					ord                  INTEGER NOT NULL DEFAULT 0,
+					hidden               INTEGER NOT NULL DEFAULT 0,
+					refresh_every        TEXT NOT NULL DEFAULT '',
+					refresh_instructions TEXT NOT NULL DEFAULT '',
+					updated_at           TEXT NOT NULL DEFAULT '',
+					root                 TEXT NOT NULL
+				);
+			`,
+		},
 	}
 }
 

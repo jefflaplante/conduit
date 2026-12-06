@@ -41,7 +41,13 @@ type Widget struct {
 	// Hidden asks the client not to show the tile with this id. It is how
 	// the agent removes one of the client's built-in home tiles.
 	Hidden bool `json:"hidden,omitempty"`
-	Root   Node `json:"root"`
+	// Refresh is set only on home tiles: how often the gateway re-runs the
+	// agent to bring the tile up to date (see home.go).
+	Refresh *Refresh `json:"refresh,omitempty"`
+	// UpdatedAt is when the widget's content last changed (RFC 3339, UTC).
+	// The store stamps it; a value sent by a tool is ignored.
+	UpdatedAt string `json:"updated_at,omitempty"`
+	Root      Node   `json:"root"`
 }
 
 // Op is one mutation of a session's surface. Rev increases by one per
@@ -96,6 +102,53 @@ func (s *Store) state(sessionKey string) *sessionState {
 	}
 	st.lastUsed = s.now()
 	return st
+}
+
+// stamp is the current time as stored on a widget.
+func (s *Store) stamp() string { return s.now().UTC().Format(time.RFC3339) }
+
+// restore loads widgets saved earlier into sessionKey without stamping
+// them. Each is validated again (the schema may have changed since it was
+// saved); the ids of widgets that no longer validate are returned.
+func (s *Store) restore(sessionKey string, widgets []*Widget) (dropped []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st := s.state(sessionKey)
+	for _, w := range widgets {
+		if w == nil || !ValidID(w.ID) || len(st.widgets) >= s.lim.MaxWidgets {
+			if w != nil {
+				dropped = append(dropped, w.ID)
+			}
+			continue
+		}
+		if _, err := Validate(w.Root, s.lim); err != nil {
+			dropped = append(dropped, w.ID)
+			continue
+		}
+		copy := *w
+		st.widgets[w.ID] = &copy
+	}
+	if len(st.widgets) > 0 && st.rev == 0 {
+		st.rev = 1
+	}
+	s.reindexActions(st)
+	return dropped
+}
+
+// widget returns a copy of one widget of a session, if present.
+func (s *Store) widget(sessionKey, id string) (*Widget, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st, ok := s.sessions[sessionKey]
+	if !ok {
+		return nil, false
+	}
+	w, ok := st.widgets[id]
+	if !ok {
+		return nil, false
+	}
+	copy := *w
+	return &copy, true
 }
 
 func (s *Store) evictOldest() {
@@ -177,7 +230,10 @@ func (s *Store) Apply(sessionKey string, op *Op) (*Stats, error) {
 			return nil, err
 		}
 		stats = vs
-		st.widgets[w.ID] = &Widget{ID: w.ID, Title: w.Title, Slot: w.Slot, Order: w.Order, Hidden: w.Hidden, Root: w.Root}
+		st.widgets[w.ID] = &Widget{
+			ID: w.ID, Title: w.Title, Slot: w.Slot, Order: w.Order, Hidden: w.Hidden,
+			Refresh: w.Refresh, UpdatedAt: s.stamp(), Root: w.Root,
+		}
 
 	case OpWidgetPatch:
 		w, ok := st.widgets[op.WidgetID]
@@ -190,6 +246,7 @@ func (s *Store) Apply(sessionKey string, op *Op) (*Stats, error) {
 		}
 		stats = vs
 		w.Root = root
+		w.UpdatedAt = s.stamp()
 
 	case OpWidgetRemove:
 		if _, ok := st.widgets[op.WidgetID]; !ok {

@@ -48,6 +48,7 @@ type Client struct {
 	sessionKey string
 	surface    bool               // declared surface.v1 in client_hello (rich_client.go)
 	templates  []surface.Template // layouts the client offered in client_hello (rich_client.go)
+	home       bool               // owner client that declared surface.home.v1 (rich_client_home.go)
 	done       chan struct{}
 	doneOnce   sync.Once
 }

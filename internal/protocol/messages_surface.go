@@ -13,6 +13,12 @@ const (
 // CapabilitySurfaceV1 is declared by clients that render surface ops.
 const CapabilitySurfaceV1 = "surface.v1"
 
+// CapabilitySurfaceHomeV1 is declared by clients that keep a separate home
+// screen: they receive surface ops whose scope is "home" (the gateway-wide,
+// saved home tiles) alongside their session's ops. Only owner connections
+// are sent the home screen.
+const CapabilitySurfaceHomeV1 = "surface.home.v1"
+
 // ClientHello is the first frame a rich client sends. Clients that never
 // send it (the TUI) keep the plain chat protocol and receive no surface ops.
 type ClientHello struct {
@@ -31,6 +37,9 @@ type ClientHello struct {
 type SurfaceOp struct {
 	BaseMessage
 	SessionKey string `json:"session_key"`
+	// Scope is "home" for an op on the home screen, which has its own
+	// revision sequence and no session; empty for a session's surface.
+	Scope string `json:"scope,omitempty"`
 	surface.Op
 }
 
@@ -38,6 +47,7 @@ type SurfaceOp struct {
 type SurfaceSync struct {
 	BaseMessage
 	SessionKey string `json:"session_key,omitempty"`
+	Scope      string `json:"scope,omitempty"` // "home" asks for the home screen
 }
 
 // SurfaceEvent reports that the user activated an "action" node. The

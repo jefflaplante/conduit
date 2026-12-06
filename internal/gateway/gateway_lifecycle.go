@@ -371,6 +371,14 @@ func (g *Gateway) Start(ctx context.Context) error {
 		}
 	}
 
+	// Home tiles own their refresh jobs: restore any the scheduler's file
+	// lost (after Start, so existing jobs are loaded first).
+	if schedulerReady && g.surface != nil {
+		if err := g.surface.ReconcileRefresh(); err != nil {
+			g.logger.Warn("home tile refresh jobs not fully restored", "error", err)
+		}
+	}
+
 	// Auto-create agent heartbeat job if enabled (MUST be after scheduler.Start() so
 	// existing jobs are loaded from disk before we check for duplicates and potentially save)
 	if schedulerReady {

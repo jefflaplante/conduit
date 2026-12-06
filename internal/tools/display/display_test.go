@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"conduit/internal/approval"
 	"conduit/internal/surface"
 	"conduit/internal/tools/types"
 )
@@ -191,38 +192,78 @@ func TestCanvasTemplatesAndFreeLayout(t *testing.T) {
 	}
 }
 
+func ownerCtx() context.Context {
+	return approval.WithInteractiveOrigin(sessionCtx(), approval.Origin{Source: "test"})
+}
+
+type memHome struct{ saved []*surface.Widget }
+
+func (m *memHome) LoadHome() ([]*surface.Widget, error) { return m.saved, nil }
+func (m *memHome) SaveHome(w []*surface.Widget) error   { m.saved = w; return nil }
+
+type refreshLog struct{ set, cleared []string }
+
+func (r *refreshLog) SetRefresh(w *surface.Widget, cron string) error {
+	r.set = append(r.set, w.ID+" "+cron)
+	return nil
+}
+func (r *refreshLog) ClearRefresh(id string) error { r.cleared = append(r.cleared, id); return nil }
+
 func TestHomeTiles(t *testing.T) {
 	_, widget, hub := newTools(t)
-	ctx := sessionCtx()
+	store := &memHome{}
+	jobs := &refreshLog{}
+	hub.SetHomePersister(store)
+	hub.SetRefreshScheduler(jobs)
+	ctx := ownerCtx()
 
 	res, _ := widget.Execute(ctx, map[string]interface{}{
 		"action": "put", "id": "weather", "slot": "home", "order": float64(2), "title": "Weather",
-		"root": map[string]interface{}{"type": "metric", "label": "Now", "value": "12", "unit": "C"},
+		"refresh_every": "30m", "refresh_instructions": "Forecast for the user's town",
+		"root": map[string]interface{}{"type": "metric", "id": "now", "label": "Now", "value": "12", "unit": "C"},
 	})
-	if !res.Success {
+	if !res.Success || !strings.Contains(res.Content, "Refresh: 30m") {
 		t.Fatalf("home put: %+v", res)
 	}
+	if len(jobs.set) != 1 || len(store.saved) != 1 {
+		t.Fatalf("jobs=%v saved=%d", jobs.set, len(store.saved))
+	}
+	// Home tiles are not this conversation's widgets.
+	if n := len(hub.Store().Snapshot("sess-1").Widgets); n != 0 {
+		t.Fatalf("home tile stored on the session (%d widgets)", n)
+	}
+
 	// Hiding a built-in tile needs no scene.
 	res, _ = widget.Execute(ctx, map[string]interface{}{"action": "put", "id": "news", "slot": "home", "hidden": true})
 	if !res.Success || !strings.Contains(res.Content, "hidden") {
 		t.Fatalf("hide: %+v", res)
 	}
-	snap := hub.Store().Snapshot("sess-1")
-	if len(snap.Widgets) != 2 {
-		t.Fatalf("widgets = %d, want 2", len(snap.Widgets))
+
+	// Patch and remove find a home tile by id without being told the slot.
+	res, _ = widget.Execute(ctx, map[string]interface{}{
+		"action": "patch", "id": "weather", "node_id": "now",
+		"node": map[string]interface{}{"type": "metric", "label": "Now", "value": "9", "unit": "C"},
+	})
+	if !res.Success || !strings.Contains(res.Content, "Home tile weather updated") {
+		t.Fatalf("home patch: %+v", res)
 	}
-	for _, w := range snap.Widgets {
-		switch w.ID {
-		case "weather":
-			if w.Slot != "home" || w.Order != 2 || w.Hidden {
-				t.Errorf("weather = %+v", w)
-			}
-		case "news":
-			if !w.Hidden || w.Slot != "home" {
-				t.Errorf("news = %+v", w)
-			}
-		}
+
+	res, _ = widget.Execute(ctx, map[string]interface{}{"action": "list"})
+	if !res.Success || !strings.Contains(res.Content, `"home":[`) || !strings.Contains(res.Content, `"every":"30m"`) || !strings.Contains(res.Content, `"value":"9"`) {
+		t.Fatalf("list = %q", res.Content)
 	}
+
+	// Clearing the conversation's widgets leaves the home screen alone.
+	res, _ = widget.Execute(ctx, map[string]interface{}{"action": "clear"})
+	if snap, _ := hub.HomeSnapshot(); !res.Success || len(snap.Widgets) != 2 {
+		t.Fatalf("clear touched the home screen: %+v", res)
+	}
+
+	res, _ = widget.Execute(ctx, map[string]interface{}{"action": "remove", "id": "weather"})
+	if !res.Success || len(jobs.cleared) != 1 || jobs.cleared[0] != "weather" {
+		t.Fatalf("home remove: %+v cleared=%v", res, jobs.cleared)
+	}
+
 	res, _ = widget.Execute(ctx, map[string]interface{}{
 		"action": "put", "id": "x", "slot": "home", "order": float64(5000),
 		"root": map[string]interface{}{"type": "divider"},
@@ -230,7 +271,49 @@ func TestHomeTiles(t *testing.T) {
 	if res.Success {
 		t.Error("out-of-range order was accepted")
 	}
-	if !strings.Contains(widget.Description(), "home screen") {
-		t.Error("Widget description does not explain home tiles")
+	res, _ = widget.Execute(ctx, map[string]interface{}{
+		"action": "put", "id": "dock-thing", "refresh_every": "1h", "refresh_instructions": "x",
+		"root": map[string]interface{}{"type": "divider"},
+	})
+	if res.Success {
+		t.Error("refresh was accepted on a widget that is not a home tile")
+	}
+	if !strings.Contains(widget.Description(), "home screen") || !strings.Contains(widget.Description(), "refresh_every") {
+		t.Error("Widget description does not explain home tiles and refresh")
+	}
+}
+
+func TestHomeWritesNeedTheOwnerOrAScheduledJob(t *testing.T) {
+	_, widget, hub := newTools(t)
+	put := map[string]interface{}{
+		"action": "put", "id": "weather", "slot": "home",
+		"root": map[string]interface{}{"type": "divider"},
+	}
+	for name, ctx := range map[string]context.Context{
+		"unknown origin":   sessionCtx(),
+		"automation token": approval.WithNonInteractive(sessionCtx(), "websocket_automation"),
+	} {
+		if res, _ := widget.Execute(ctx, put); res.Success {
+			t.Errorf("%s changed the home screen", name)
+		}
+	}
+	if snap, _ := hub.HomeSnapshot(); len(snap.Widgets) != 0 {
+		t.Fatal("a refused write reached the home screen")
+	}
+	for name, ctx := range map[string]context.Context{
+		"owner":     ownerCtx(),
+		"cron":      approval.WithNonInteractive(sessionCtx(), "cron"),
+		"heartbeat": approval.WithNonInteractive(sessionCtx(), "heartbeat"),
+	} {
+		if res, _ := widget.Execute(ctx, put); !res.Success {
+			t.Errorf("%s was refused: %+v", name, res)
+		}
+	}
+	// A conversation's own widgets need no such origin.
+	res, _ := widget.Execute(sessionCtx(), map[string]interface{}{
+		"action": "put", "id": "mine", "root": map[string]interface{}{"type": "divider"},
+	})
+	if !res.Success {
+		t.Errorf("session widget refused: %+v", res)
 	}
 }

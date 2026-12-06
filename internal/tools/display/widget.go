@@ -2,6 +2,7 @@ package display
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 
 	"conduit/internal/surface"
@@ -31,7 +32,10 @@ func (t *WidgetTool) Description() string {
 		"`put` creates or replaces a widget by id, `patch` swaps one node inside it, `remove` unpins it, `clear` unpins all, `list` shows what is pinned. " +
 		"Widget scenes use the same node types as the Canvas tool; keep them compact (a metric, a gauge, a short status_list). " +
 		"The home screen is yours to arrange when the user asks: a widget with slot `home` is a tile on the client's home screen. " +
-		"The client starts with built-in tiles whose ids are " + strings.Join(HomeTileIDs, ", ") + "; put a widget with one of those ids to fill or redesign that tile, put any other id to add a tile, set `order` to arrange tiles (lowest first), and put with `hidden` true to take a tile off the home screen (remove the widget to bring a built-in tile back)."
+		"Home tiles belong to the gateway, not to this conversation: they are saved, survive restarts and show on all of the owner's devices. " +
+		"The client starts with built-in tiles whose ids are " + strings.Join(HomeTileIDs, ", ") + "; put a widget with one of those ids to fill or redesign that tile, put any other id to add a tile, set `order` to arrange tiles (lowest first), and put with `hidden` true to take a tile off the home screen (remove the widget to bring a built-in tile back). " +
+		"To keep a home tile current, pass `refresh_every` (5m, 10m, 15m, 20m, 30m, 1h, 2h, 3h, 4h, 6h, 8h, 12h, 1d, or a five-field cron expression) with `refresh_instructions` saying what to fetch and how to show it; the gateway then re-runs you on that schedule to update the tile. " +
+		"Each refresh is a full turn, so choose the slowest interval that keeps the tile useful. `refresh_every` \"off\" stops it; a put without it leaves the schedule as it is."
 }
 
 // HomeTileIDs are the built-in home-screen tiles a rich client starts with.
@@ -58,7 +62,7 @@ func (t *WidgetTool) Parameters() map[string]interface{} {
 			"slot": map[string]interface{}{
 				"type":        "string",
 				"enum":        surface.WidgetSlots,
-				"description": "Preferred placement (put only). Default dock. home = a tile on the home screen.",
+				"description": "Preferred placement. Default dock. home = a tile on the saved home screen; also pass it with patch, remove or clear to act on home tiles.",
 			},
 			"order": map[string]interface{}{
 				"type":        "integer",
@@ -67,6 +71,14 @@ func (t *WidgetTool) Parameters() map[string]interface{} {
 			"hidden": map[string]interface{}{
 				"type":        "boolean",
 				"description": "Hide the tile with this id instead of showing it (put only); `root` may be omitted.",
+			},
+			"refresh_every": map[string]interface{}{
+				"type":        "string",
+				"description": "Home tiles only (put): how often the gateway refreshes the tile. An interval, a five-field cron expression, or \"off\".",
+			},
+			"refresh_instructions": map[string]interface{}{
+				"type":        "string",
+				"description": "Home tiles only (put): what the refreshing turn should fetch and how the tile should show it. Required the first time refresh_every is set.",
 			},
 			"root": map[string]interface{}{
 				"type":        "object",
@@ -87,6 +99,7 @@ func (t *WidgetTool) Parameters() map[string]interface{} {
 
 func (t *WidgetTool) Execute(ctx context.Context, args map[string]interface{}) (*types.ToolResult, error) {
 	id := stringArg(args, "id")
+	slot := stringArg(args, "slot")
 	switch action := stringArg(args, "action"); action {
 	case "put":
 		root, err := nodeArg(args, "root")
@@ -105,13 +118,26 @@ func (t *WidgetTool) Execute(ctx context.Context, args map[string]interface{}) (
 		if hidden {
 			what = "Tile " + id + " hidden"
 		}
-		return apply(ctx, t.hub, what, &surface.Op{
-			Op: surface.OpWidgetPut,
-			Widget: &surface.Widget{
-				ID: id, Title: stringArg(args, "title"), Slot: stringArg(args, "slot"),
-				Order: intArg(args, "order"), Hidden: hidden, Root: root,
-			},
-		}), nil
+		widget := &surface.Widget{
+			ID: id, Title: stringArg(args, "title"), Slot: slot,
+			Order: intArg(args, "order"), Hidden: hidden, Root: root,
+		}
+		every := stringArg(args, "refresh_every")
+		if slot != surface.HomeScope {
+			if every != "" || stringArg(args, "refresh_instructions") != "" {
+				return failure("invalid_parameter", "refresh_every and refresh_instructions apply only to home tiles (slot \"home\")"), nil
+			}
+			return apply(ctx, t.hub, what, &surface.Op{Op: surface.OpWidgetPut, Widget: widget}), nil
+		}
+		if every != "" {
+			widget.Refresh = &surface.Refresh{Every: every, Instructions: stringArg(args, "refresh_instructions")}
+		} else if stringArg(args, "refresh_instructions") != "" {
+			return failure("missing_parameter", "refresh_instructions was given without refresh_every"), nil
+		}
+		if !hidden {
+			what = "Home tile " + id + " saved"
+		}
+		return applyHome(ctx, t.hub, what, &surface.Op{Op: surface.OpWidgetPut, Widget: widget}), nil
 
 	case "patch":
 		node, err := nodeArg(args, "node")
@@ -122,33 +148,78 @@ func (t *WidgetTool) Execute(ctx context.Context, args map[string]interface{}) (
 		if id == "" || nodeID == "" || node == nil {
 			return failure("missing_parameter", "id, node_id and node are required for patch"), nil
 		}
-		return apply(ctx, t.hub, "Widget "+id+" updated", &surface.Op{
-			Op: surface.OpWidgetPatch, WidgetID: id, NodeID: nodeID, Node: node,
-		}), nil
+		op := &surface.Op{Op: surface.OpWidgetPatch, WidgetID: id, NodeID: nodeID, Node: node}
+		if t.onHome(ctx, slot, id) {
+			return applyHome(ctx, t.hub, "Home tile "+id+" updated", op), nil
+		}
+		return apply(ctx, t.hub, "Widget "+id+" updated", op), nil
 
 	case "remove":
 		if id == "" {
 			return failure("missing_parameter", "id is required for remove"), nil
 		}
-		return apply(ctx, t.hub, "Widget "+id+" removed", &surface.Op{Op: surface.OpWidgetRemove, WidgetID: id}), nil
+		op := &surface.Op{Op: surface.OpWidgetRemove, WidgetID: id}
+		if t.onHome(ctx, slot, id) {
+			return applyHome(ctx, t.hub, "Home tile "+id+" removed", op), nil
+		}
+		return apply(ctx, t.hub, "Widget "+id+" removed", op), nil
 
 	case "clear":
-		return apply(ctx, t.hub, "All widgets removed", &surface.Op{Op: surface.OpWidgetClear}), nil
+		if slot == surface.HomeScope {
+			return applyHome(ctx, t.hub, "All home tiles removed", &surface.Op{Op: surface.OpWidgetClear}), nil
+		}
+		return apply(ctx, t.hub, "All widgets of this conversation removed (home tiles are untouched)", &surface.Op{Op: surface.OpWidgetClear}), nil
 
 	case "list":
-		return snapshotResult(ctx, t.hub, func(snap *surface.Op) interface{} {
-			widgets := snap.Widgets
-			if widgets == nil {
-				widgets = []*surface.Widget{}
-			}
-			return map[string]interface{}{"rev": snap.Rev, "widgets": widgets}
-		}), nil
+		sessionKey := types.RequestSessionKey(ctx)
+		if sessionKey == "" {
+			return failure("no_session", "this call is not bound to a session"), nil
+		}
+		snap := t.hub.Store().Snapshot(sessionKey)
+		widgets := snap.Widgets
+		if widgets == nil {
+			widgets = []*surface.Widget{}
+		}
+		home := []*surface.Widget{}
+		if homeSnap, err := t.hub.HomeSnapshot(); err != nil {
+			return failure("internal", err.Error()), nil
+		} else if homeSnap.Widgets != nil {
+			home = homeSnap.Widgets
+		}
+		raw, err := json.Marshal(map[string]interface{}{
+			"rev": snap.Rev, "widgets": widgets,
+			"home":           home,
+			"home_built_ins": HomeTileIDs,
+		})
+		if err != nil {
+			return failure("internal", "could not encode the widget list: "+err.Error()), nil
+		}
+		return &types.ToolResult{Success: true, Content: string(raw)}, nil
 
 	default:
 		return failure("invalid_parameter", "action must be one of: put, patch, remove, clear, list").
 			WithParameter("action", action).
 			WithAvailableValues([]string{"put", "patch", "remove", "clear", "list"}), nil
 	}
+}
+
+// onHome decides whether a patch or remove is aimed at a home tile: when
+// the call says so, or when this conversation has no widget with that id
+// and the home screen does.
+func (t *WidgetTool) onHome(ctx context.Context, slot, id string) bool {
+	if slot == surface.HomeScope {
+		return true
+	}
+	if slot != "" {
+		return false
+	}
+	for _, w := range t.hub.Store().Snapshot(types.RequestSessionKey(ctx)).Widgets {
+		if w.ID == id {
+			return false
+		}
+	}
+	_, ok := t.hub.HomeWidget(id)
+	return ok
 }
 
 // GetUsageExamples implements types.UsageExampleProvider.
