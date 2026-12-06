@@ -33,6 +33,7 @@ func TestHomeScreenSurvivesRestart(t *testing.T) {
 
 	hub := surface.NewHub(surface.NewStore(surface.DefaultLimits(), 0))
 	hub.SetHomePersister(store)
+	hub.SetRefreshScheduler(nopRefresher{})
 	put := func(id string, order int, hidden bool, refresh *surface.Refresh) {
 		t.Helper()
 		res, err := hub.ApplyHome(&surface.Op{Op: surface.OpWidgetPut, Widget: &surface.Widget{
@@ -73,6 +74,11 @@ func TestHomeScreenSurvivesRestart(t *testing.T) {
 		t.Fatalf("news restored as %+v", n)
 	}
 }
+
+type nopRefresher struct{}
+
+func (nopRefresher) SetRefresh(*surface.Widget, string) error { return nil }
+func (nopRefresher) ClearRefresh(string) error                { return nil }
 
 func TestHomeStoreWithoutDatabase(t *testing.T) {
 	store := homeStore{db: func() *sql.DB { return nil }}
