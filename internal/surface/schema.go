@@ -141,6 +141,20 @@ var specs = map[string]nodeSpec{
 	"markdown": {props: map[string]propSpec{
 		"value": longText(true),
 	}},
+	// A picture: a file in the workspace (path) or on the web (url). The
+	// gateway stores it and fills in media, media_type, w and h; the
+	// client fetches the bytes from the gateway (image.go).
+	"image": {props: map[string]propSpec{
+		"path":       str(false),
+		"url":        str(false),
+		"alt":        str(false),
+		"caption":    str(false),
+		"fit":        enum("contain", "cover"),
+		"media":      str(false),
+		"media_type": str(false),
+		"w":          num(false),
+		"h":          num(false),
+	}},
 	"metric": {props: map[string]propSpec{
 		"label": str(true),
 		"value": str(true),

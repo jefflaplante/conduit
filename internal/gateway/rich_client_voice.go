@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"conduit/internal/media"
 	"conduit/internal/speech"
 	"conduit/internal/stt"
 )
@@ -63,6 +64,9 @@ func (g *Gateway) handleVoiceCapabilities(w http.ResponseWriter, r *http.Request
 		"max_audio_bytes": g.config.Voice.GetMaxAudioBytes(),
 		"max_text_chars":  g.config.Voice.TTS.GetMaxTextChars(),
 		"surface":         g.surface != nil,
+		// Whether this gateway takes image uploads and serves images.
+		"media":           g.media != nil,
+		"max_image_bytes": media.DefaultMaxBytes,
 	})
 }
 

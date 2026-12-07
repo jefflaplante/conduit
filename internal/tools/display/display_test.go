@@ -2,6 +2,7 @@ package display
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -338,5 +339,68 @@ func TestHomeWritesNeedTheOwnerOrAScheduledJob(t *testing.T) {
 	})
 	if !res.Success {
 		t.Errorf("session widget refused: %+v", res)
+	}
+}
+
+type stubImages struct{}
+
+func (stubImages) ImportPath(_ context.Context, path string) (*surface.ImageRef, error) {
+	if path != "charts/ok.png" {
+		return nil, errors.New("no file at \"" + path + "\"")
+	}
+	return &surface.ImageRef{ID: "0123456789abcdef0123456789abcdef", MediaType: "image/png", Width: 8, Height: 4}, nil
+}
+
+func (stubImages) ImportURL(context.Context, string) (*surface.ImageRef, error) {
+	return nil, errors.New("offline")
+}
+
+func (stubImages) Lookup(string) (*surface.ImageRef, bool) { return nil, false }
+
+func TestCanvasShowsImages(t *testing.T) {
+	canvas, widget, hub := newTools(t)
+	hub.SetDeliverer(func(string, *surface.Op) int { return 1 })
+	ctx := sessionCtx()
+	scene := func(path string) map[string]interface{} {
+		return map[string]interface{}{"type": "stack", "children": []interface{}{
+			map[string]interface{}{"type": "image", "id": "pic", "path": path, "alt": "A chart"},
+		}}
+	}
+
+	// No media store: the tool says so instead of drawing a broken image.
+	res, _ := canvas.Execute(ctx, map[string]interface{}{"action": "set", "root": scene("charts/ok.png")})
+	if res.Success || !strings.Contains(res.Error, "media store") {
+		t.Fatalf("without a store: %+v", res)
+	}
+
+	hub.SetImageImporter(stubImages{})
+	res, _ = canvas.Execute(ctx, map[string]interface{}{"action": "set", "root": scene("charts/ok.png")})
+	if !res.Success {
+		t.Fatalf("set with an image: %+v", res)
+	}
+	res, _ = canvas.Execute(ctx, map[string]interface{}{"action": "get"})
+	if !strings.Contains(res.Content, `"media":"0123456789abcdef0123456789abcdef"`) || !strings.Contains(res.Content, `"w":8`) {
+		t.Fatalf("get = %s", res.Content)
+	}
+
+	// A file that is not there fails the call and names the node.
+	res, _ = canvas.Execute(ctx, map[string]interface{}{"action": "set", "root": scene("charts/missing.png")})
+	if res.Success || !strings.Contains(res.Error, "image pic") {
+		t.Fatalf("missing file: %+v", res)
+	}
+	res, _ = canvas.Execute(ctx, map[string]interface{}{
+		"action": "patch", "node_id": "pic",
+		"node": map[string]interface{}{"type": "image", "id": "pic", "url": "https://example.com/a.png"},
+	})
+	if res.Success {
+		t.Fatalf("a failed fetch was accepted: %+v", res)
+	}
+	// Widgets take images the same way.
+	res, _ = widget.Execute(ctx, map[string]interface{}{"action": "put", "id": "badge", "root": scene("charts/ok.png")})
+	if !res.Success {
+		t.Fatalf("widget with an image: %+v", res)
+	}
+	if !strings.Contains(canvas.Description(), "image") {
+		t.Error("the Canvas description does not mention images")
 	}
 }

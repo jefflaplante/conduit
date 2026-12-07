@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"conduit/internal/ai"
 	"conduit/internal/approval"
 	"conduit/internal/protocol"
 	"conduit/internal/sessions"
@@ -117,6 +118,9 @@ func (g *Gateway) handleWebSocketChat(ctx context.Context, client *Client, msg *
 		g.sendErrorToClient(client, session.Key, "ai_error", "AI is not available")
 		return
 	}
+	if text == "" && len(msg.Attachments) == 0 {
+		return // nothing to answer
+	}
 
 	requestID := msg.RequestID
 	if requestID == "" {
@@ -126,12 +130,35 @@ func (g *Gateway) handleWebSocketChat(ctx context.Context, client *Client, msg *
 	// conduit-31jg.35: the shared TurnRunner owns the turn lock, transcript
 	// persistence (inside the lock, conduit-31jg.22), /stop registration
 	// (conduit-31jg.23), SPAR reflection, cost and compaction.
+	// Images sent with the message (rich clients). Same treatment as a
+	// Telegram photo: the model sees the picture when its provider takes
+	// images, a transcription otherwise; the transcript stores a marker.
+	turnText, storeText := msg.Text, ""
+	var attachments []ai.Attachment
+	var ingestUsage ai.Usage
+	if len(msg.Attachments) > 0 {
+		if !client.Owner {
+			g.sendErrorToClient(client, session.Key, "forbidden", "Image attachments need an owner token")
+			return
+		}
+		var attErr error
+		attachments, turnText, storeText, attErr = g.chatAttachments(msg.Attachments, msg.Text)
+		if attErr != nil {
+			g.sendErrorToClient(client, session.Key, "invalid_request", attErr.Error())
+			return
+		}
+		turnText, attachments, ingestUsage = g.preparePhotoAttachments(ctx, session, turnText, attachments)
+	}
+
 	origin, nonInteractive := g.wsTurnOrigin(client, session, userID) // conduit-31jg.43/.55
 	g.turns().Run(ctx, TurnRequest{
 		Session:              session,
 		ChannelID:            session.ChannelID,
 		UserID:               userID,
-		Text:                 msg.Text,
+		Text:                 turnText,
+		StoreText:            storeText,
+		Attachments:          attachments,
+		IngestSideCalls:      ingestUsage,
 		Origin:               origin,
 		NonInteractiveSource: nonInteractive,
 		SanitizeStored:       true,

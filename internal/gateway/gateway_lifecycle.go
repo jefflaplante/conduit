@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"conduit/internal/gateway/dashboard"
+	"conduit/internal/media"
 	"conduit/internal/middleware"
 	internalssh "conduit/internal/ssh"
 	"conduit/internal/tui"
@@ -119,6 +120,13 @@ func (g *Gateway) buildHTTPServer() *http.Server {
 		limitRequestBody(http.HandlerFunc(g.handleVoiceTranscribe), g.config.Voice.GetMaxAudioBytes())))
 	mux.Handle("/api/voice/speak", protect(
 		limitRequestBody(http.HandlerFunc(g.handleVoiceSpeak), MaxRequestBodySize)))
+
+	// Images for rich clients (rich_client_media.go): GET /api/media/<id>
+	// serves a stored image, POST /api/media accepts an upload (owner
+	// tokens only). The upload body is capped at the store's limit.
+	mediaHandler := protect(limitRequestBody(http.HandlerFunc(g.handleMedia), media.DefaultMaxBytes))
+	mux.Handle("/api/media", mediaHandler)
+	mux.Handle("/api/media/", mediaHandler)
 
 	// Inject request_id into every HTTP request so auth and rate-limit logs
 	// can be correlated across the entire request lifecycle.
@@ -385,6 +393,7 @@ func (g *Gateway) Start(ctx context.Context) error {
 	// Home tiles own their refresh jobs: restore any the scheduler's file
 	// lost (after Start, so existing jobs are loaded first).
 	if schedulerReady && g.surface != nil {
+		g.pruneMedia()
 		if err := g.surface.ReconcileRefresh(); err != nil {
 			g.logger.Warn("home tile refresh jobs not fully restored", "error", err)
 		}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"sync"
 	"time"
 
@@ -20,6 +21,7 @@ import (
 	"conduit/internal/heartbeat"
 	"conduit/internal/logging"
 	"conduit/internal/mcp"
+	"conduit/internal/media"
 	"conduit/internal/middleware"
 	"conduit/internal/mqtt"
 	"conduit/internal/mqttevents"
@@ -95,9 +97,14 @@ type Gateway struct {
 
 	// Rich-client subsystems (rich_client.go): the canvas/widget surface
 	// and the voice endpoints. All nil when not configured.
-	surface     *surface.Hub
-	transcriber stt.Transcriber
-	synthesizer speech.Synthesizer
+	surface *surface.Hub
+	// media stores images for rich clients (rich_client_media.go); nil
+	// when the store could not be opened. mediaHTTPClient replaces the
+	// SSRF-guarded client for image URLs in tests.
+	media           *media.Store
+	mediaHTTPClient *http.Client
+	transcriber     stt.Transcriber
+	synthesizer     speech.Synthesizer
 
 	// ctx is the gateway-lifecycle context, bound by Start. It is shared with
 	// WebSocketService but also used by sibling goroutines (subagents,

@@ -151,6 +151,9 @@ type ChatMessage struct {
 	UserID     string `json:"user_id,omitempty"`
 	RequestID  string `json:"request_id,omitempty"` // For correlating stream responses
 	Text       string `json:"text"`
+	// Attachments are ids of images uploaded with POST /api/media, to go
+	// with this message (rich clients).
+	Attachments []string `json:"attachments,omitempty"`
 }
 
 // CommandMessage represents a slash command from a TUI/SSH client

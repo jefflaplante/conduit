@@ -66,6 +66,59 @@ description lengths (`surface.SanitizeTemplates`).
 - `text` is one line or label, shaped with `style`, `size` (`xs` to `xl`),
   `weight`, `italic` and `align`.
 
+### Images
+
+An `image` node shows a picture: PNG, JPEG, GIF, WebP, TIFF or SVG, up to
+20 MB. The agent gives `path` (a file inside its sandbox; relative paths
+resolve from the workspace) or `url`, plus `alt`, an optional `caption`,
+`fit` (`contain`, the default, or `cover`) and the usual layout properties
+(`height` bounds it).
+
+```json
+{"type": "image", "path": "charts/latency.png", "alt": "p99 latency, last hour", "height": 320}
+```
+
+A scene is JSON and a picture is not, so the gateway copies the bytes into
+its media store (`<data_dir>/media`, files named by the hash of their
+content) and sends the client a node carrying `media` (the store id),
+`media_type` and, when it can read them, `w` and `h`. The client fetches
+`GET /api/media/<id>` with its token.
+
+- A `url` is fetched by the gateway through the same SSRF guard as
+  WebFetch, at the time of the tool call. The client is never sent to an
+  address the agent chose.
+- The type is read from the bytes, not from a file name or header.
+  Anything that is not one of the six types is refused.
+- An SVG is delivered as a picture: the response carries a sandboxing
+  Content-Security-Policy, and a client must render it as an image (no
+  scripts, no external loads).
+- Fetching needs a valid token and the id. The id is a content hash, so
+  it cannot be guessed without having the picture, but any token that
+  learns an id can fetch that picture.
+- Stored files that are older than 7 days and not used by a saved home
+  tile are deleted when the gateway starts.
+
+### Images from the user
+
+A rich client sends a picture in two steps:
+
+1. `POST /api/media` with the image as the raw body (owner tokens only;
+   optional `X-Filename`). The answer is
+   `{id, media_type, bytes, width, height, path}`.
+2. A `chat` frame with `attachments: ["<id>", ...]` (up to 6) next to its
+   `text`, which may be empty.
+
+The turn then runs like a Telegram photo: a provider that takes images
+gets the picture, a text-only provider gets a transcription from the
+vision side call, and the transcript stores a `[Photo]` marker instead of
+the bytes. Each upload is also copied to `uploads/<day>/<id>.<ext>` in the
+workspace and named in the message, so the agent can open, convert or show
+it with its tools. TIFF and SVG are not vision input: the agent gets the
+file path only. Uploads are not cleaned out of the workspace.
+
+Both need `surface.enabled`; `GET /api/voice/capabilities` reports
+`media: true` and `max_image_bytes` when the store is up.
+
 ### Knowing whether a canvas is attached
 
 The `Canvas` and `Widget` tools are registered whenever the surface is
@@ -144,6 +197,7 @@ All frames share the existing envelope (`type`, `id`, `timestamp`).
 
 | Frame | Direction | Purpose |
 |---|---|---|
+| `chat` | client → gateway | The existing chat frame; rich clients may add `attachments: [media id, ...]` (see Images from the user). |
 | `client_hello` | client → gateway | `{client, version, capabilities:["surface.v1"], session_key?, templates?}`. Clients that never send it get the plain chat protocol. |
 | `surface_op` | gateway → client | `{session_key, scope?, op, rev, ...}`; `op` is `canvas.set`, `canvas.patch`, `canvas.clear`, `widget.put`, `widget.patch`, `widget.remove`, `widget.clear` or `snapshot`. |
 | `surface_sync` | client → gateway | Ask for a `snapshot` (`scope: "home"` for the home screen). Send it after learning the session key and whenever `rev` skips. |

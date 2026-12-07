@@ -1,7 +1,9 @@
 package surface
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 )
@@ -422,5 +424,89 @@ func TestMarkdownAndTextFormatting(t *testing.T) {
 	}
 	if doc := SchemaDoc(); !strings.Contains(doc, "- markdown: value*=text") || !strings.Contains(doc, "weight=regular|medium|bold") {
 		t.Error("SchemaDoc does not describe markdown and text formatting")
+	}
+}
+
+type fakeImages struct {
+	paths, urls []string
+	fail        error
+}
+
+func (f *fakeImages) ImportPath(_ context.Context, path string) (*ImageRef, error) {
+	f.paths = append(f.paths, path)
+	if f.fail != nil {
+		return nil, f.fail
+	}
+	return &ImageRef{ID: "0123456789abcdef0123456789abcdef", MediaType: "image/png", Width: 40, Height: 30}, nil
+}
+
+func (f *fakeImages) ImportURL(_ context.Context, url string) (*ImageRef, error) {
+	f.urls = append(f.urls, url)
+	return &ImageRef{ID: "fedcba9876543210fedcba9876543210", MediaType: "image/svg+xml"}, nil
+}
+
+func (f *fakeImages) Lookup(id string) (*ImageRef, bool) {
+	if id == "0123456789abcdef0123456789abcdef" {
+		return &ImageRef{ID: id, MediaType: "image/png", Width: 40, Height: 30}, true
+	}
+	return nil, false
+}
+
+func TestImageNodesAreResolvedAndValidate(t *testing.T) {
+	hub := NewHub(NewStore(DefaultLimits(), 0))
+	scene := Node{"type": "stack", "children": []interface{}{
+		map[string]interface{}{"type": "image", "path": "charts/latency.png", "alt": "Latency"},
+		map[string]interface{}{"type": "panel", "title": "Logo", "children": []interface{}{
+			map[string]interface{}{"type": "image", "url": "https://example.com/logo.svg", "w": float64(9), "h": float64(9)},
+		}},
+	}}
+
+	// Without a media store an image is refused, not silently dropped.
+	if _, err := hub.ResolveImages(context.Background(), scene); err == nil {
+		t.Fatal("images were accepted without an importer")
+	}
+
+	images := &fakeImages{}
+	hub.SetImageImporter(images)
+	n, err := hub.ResolveImages(context.Background(), scene)
+	if err != nil || n != 2 {
+		t.Fatalf("resolve = %d, %v", n, err)
+	}
+	if len(images.paths) != 1 || images.paths[0] != "charts/latency.png" || len(images.urls) != 1 {
+		t.Fatalf("imports: %+v", images)
+	}
+	first := scene["children"].([]interface{})[0].(map[string]interface{})
+	if first["media"] != "0123456789abcdef0123456789abcdef" || first["media_type"] != "image/png" || first["w"] != float64(40) || first["h"] != float64(30) {
+		t.Fatalf("first image = %v", first)
+	}
+	// An unknown size is not invented, and a size the agent wrote is dropped.
+	second := scene["children"].([]interface{})[1].(map[string]interface{})["children"].([]interface{})[0].(map[string]interface{})
+	if _, has := second["w"]; has || second["media_type"] != "image/svg+xml" {
+		t.Fatalf("second image = %v", second)
+	}
+	if _, err := Validate(scene, DefaultLimits()); err != nil {
+		t.Fatalf("a resolved scene does not validate: %v", err)
+	}
+	if ids := MediaIDs(scene); len(ids) != 2 {
+		t.Fatalf("MediaIDs = %v", ids)
+	}
+
+	// A node sent back with only its media id is kept when the store has it.
+	kept := Node{"type": "image", "media": "0123456789abcdef0123456789abcdef"}
+	if _, err := hub.ResolveImages(context.Background(), kept); err != nil || kept["w"] != float64(40) {
+		t.Fatalf("known media: %v %v", kept, err)
+	}
+	for name, bad := range map[string]Node{
+		"gone":    {"type": "image", "media": "ffffffffffffffffffffffffffffffff"},
+		"both":    {"type": "image", "path": "a.png", "url": "https://example.com/a.png"},
+		"neither": {"type": "image", "alt": "nothing"},
+	} {
+		if _, err := hub.ResolveImages(context.Background(), bad); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	images.fail = errors.New("no such file")
+	if _, err := hub.ResolveImages(context.Background(), Node{"type": "image", "id": "pic", "path": "missing.png"}); err == nil || !strings.Contains(err.Error(), "image pic") {
+		t.Fatalf("import failure = %v", err)
 	}
 }

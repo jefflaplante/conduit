@@ -25,6 +25,7 @@ type Hub struct {
 	mu        sync.RWMutex
 	deliver   Deliverer
 	templates TemplateLister
+	images    ImageImporter // behind image nodes (image.go)
 
 	home homeState // the session-independent home screen (home.go)
 }

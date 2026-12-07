@@ -29,6 +29,7 @@ func (t *CanvasTool) Description() string {
 		"You describe a scene as typed nodes; the client renders them in its own visual style, so never send colors, HTML or code. " +
 		"You decide the layout: arrange and size the nodes however best fits what you are showing. " +
 		"`set` replaces the whole canvas, `patch` swaps one node by id (cheap live updates), `clear` empties it, `get` returns what is shown, `templates` lists optional ready-made layouts the client offers. " +
+		"To show a picture (a chart you rendered, a screenshot, a photo, a diagram, an SVG) put an `image` node on the canvas with `path` to the file in your workspace, or `url`. " +
 		"The canvas is a view, not a record: keep conclusions in your text reply too. " +
 		"Whether anyone is looking: when a canvas is attached to the conversation you are answering, your instructions contain a Display section saying so. " +
 		"Without that section nobody is watching a canvas right now (a scene you set is kept and shown if a client connects later), so answer in text.\n\n" +
@@ -75,6 +76,9 @@ func (t *CanvasTool) Execute(ctx context.Context, args map[string]interface{}) (
 		if root == nil {
 			return failure("missing_parameter", "root is required for set"), nil
 		}
+		if res := resolveImages(ctx, t.hub, root); res != nil {
+			return res, nil
+		}
 		return apply(ctx, t.hub, "Canvas set", &surface.Op{
 			Op:     surface.OpCanvasSet,
 			Canvas: &surface.Canvas{Title: stringArg(args, "title"), Root: root},
@@ -88,6 +92,9 @@ func (t *CanvasTool) Execute(ctx context.Context, args map[string]interface{}) (
 		nodeID := stringArg(args, "node_id")
 		if node == nil || nodeID == "" {
 			return failure("missing_parameter", "node_id and node are required for patch"), nil
+		}
+		if res := resolveImages(ctx, t.hub, node); res != nil {
+			return res, nil
 		}
 		return apply(ctx, t.hub, "Canvas node "+nodeID+" updated", &surface.Op{
 			Op: surface.OpCanvasPatch, NodeID: nodeID, Node: node,

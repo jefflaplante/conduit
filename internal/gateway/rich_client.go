@@ -33,6 +33,8 @@ func (g *Gateway) initSurface(cfg *config.Config) *surface.Hub {
 	hub := surface.NewHub(surface.NewStore(lim, cfg.Surface.MaxSessions))
 	hub.SetDeliverer(g.deliverSurfaceOp)
 	hub.SetTemplateLister(g.surfaceTemplates)
+	g.initMedia(cfg)
+	hub.SetImageImporter(mediaImporter{g: g})
 	g.initSurfaceHome(hub)
 	g.surface = hub
 	return hub

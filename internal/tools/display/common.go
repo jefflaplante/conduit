@@ -37,6 +37,17 @@ func nodeArg(args map[string]interface{}, key string) (surface.Node, error) {
 	return nil, fmt.Errorf("%s must be a node object", key)
 }
 
+// resolveImages imports the pictures a scene names (surface/image.go). It
+// returns a failure result when one cannot be shown, nil otherwise.
+func resolveImages(ctx context.Context, hub *surface.Hub, node surface.Node) *types.ToolResult {
+	if _, err := hub.ResolveImages(ctx, node); err != nil {
+		return failure("invalid_image", err.Error(),
+			"`path` must be a PNG, JPEG, GIF, WebP, TIFF or SVG file inside the workspace; write the file before showing it",
+			"or give `url` for an image on the web")
+	}
+	return nil
+}
+
 func stringArg(args map[string]interface{}, key string) string {
 	s, _ := args[key].(string)
 	return strings.TrimSpace(s)

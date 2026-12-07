@@ -122,6 +122,9 @@ func (t *WidgetTool) Execute(ctx context.Context, args map[string]interface{}) (
 		if id == "" || root == nil {
 			return failure("missing_parameter", "id and root are required for put"), nil
 		}
+		if res := resolveImages(ctx, t.hub, root); res != nil {
+			return res, nil
+		}
 		what := "Widget " + id + " pinned"
 		if hidden {
 			what = "Tile " + id + " hidden"
@@ -163,6 +166,9 @@ func (t *WidgetTool) Execute(ctx context.Context, args map[string]interface{}) (
 		nodeID := stringArg(args, "node_id")
 		if id == "" || nodeID == "" || node == nil {
 			return failure("missing_parameter", "id, node_id and node are required for patch"), nil
+		}
+		if res := resolveImages(ctx, t.hub, node); res != nil {
+			return res, nil
 		}
 		op := &surface.Op{Op: surface.OpWidgetPatch, WidgetID: id, NodeID: nodeID, Node: node}
 		if t.onHome(ctx, slot, id) {
