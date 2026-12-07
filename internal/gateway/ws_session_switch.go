@@ -84,6 +84,83 @@ func (g *Gateway) handleWebSocketSessionSwitch(client *Client, msg *protocol.Ses
 			CreatedAt:  session.CreatedAt,
 			History:    history,
 		})
+		// A client that shows session state learns where the session
+		// stands, including whether a turn is still running in it: that
+		// is how a client that reconnects picks its work back up.
+		g.sendSessionInfo(client, session.Key)
+
+	case "history", "watch":
+		// Read a session's recent messages without moving to it. A rich
+		// client uses it to show a sub-agent's transcript: the sub-agent
+		// has its own session, and the client's active session must stay
+		// where it is.
+		//
+		// "watch" also opens the session on this connection (its canvas
+		// ops and session info are delivered here from then on) and
+		// reports where it stands. A client with several conversations
+		// sends it for each after reconnecting: unlike "switch" it leaves
+		// the connection's active session alone, so the order the answers
+		// are handled in does not matter.
+		if msg.SessionKey == "" {
+			g.sendErrorToClient(client, "", "invalid_request", "Session key required for history")
+			return
+		}
+		session, err := g.sessions.GetSession(msg.SessionKey)
+		if err != nil {
+			g.sendErrorToClient(client, "", "session_error", "Session not found")
+			return
+		}
+		if !wsCanAccessSession(client, session) {
+			g.logger.Warn("websocket session history denied", "client", client.Role, "session_key", msg.SessionKey)
+			g.sendErrorToClient(client, "", "forbidden", "This token cannot access that session")
+			return
+		}
+		answer := "history"
+		if msg.Action == "watch" {
+			client.Watch(session.Key)
+			answer = "watched"
+		}
+		messages, _ := g.sessions.GetMessages(session.Key, 200)
+		history := make([]protocol.MessageInfo, 0, len(messages))
+		for _, m := range messages {
+			history = append(history, protocol.MessageInfo{Role: m.Role, Content: m.Content, Timestamp: m.Timestamp})
+		}
+		g.sendToClient(client, &protocol.SessionSwitch{
+			BaseMessage: protocol.BaseMessage{
+				Type:      protocol.TypeSessionSwitch,
+				ID:        fmt.Sprintf("ss_%d", time.Now().UnixNano()),
+				Timestamp: time.Now(),
+			},
+			SessionKey: session.Key,
+			Action:     answer,
+			RequestID:  msg.RequestID,
+			History:    history,
+		})
+		if msg.Action == "watch" {
+			g.sendSessionInfo(client, session.Key)
+		}
+
+	case "policy":
+		// Stop the session's work when no client has had it open for a
+		// while. Off unless a client asks: by default a turn outlives the
+		// connection that started it.
+		if msg.SessionKey == "" {
+			g.sendErrorToClient(client, "", "invalid_request", "Session key required for policy")
+			return
+		}
+		session, err := g.sessions.GetSession(msg.SessionKey)
+		if err != nil {
+			g.sendErrorToClient(client, "", "session_error", "Session not found")
+			return
+		}
+		if !wsCanAccessSession(client, session) {
+			g.sendErrorToClient(client, "", "forbidden", "This token cannot access that session")
+			return
+		}
+		if msg.StopOnDisconnect != nil {
+			g.ws.disconnect.set(session.Key, *msg.StopOnDisconnect, msg.GraceSeconds)
+		}
+		g.sendSessionInfo(client, session.Key)
 
 	case "list":
 		// Get all sessions for this user

@@ -14,3 +14,17 @@ func buildTopicSection(prompt string) string {
 	}
 	return "## Topic\n" + prompt
 }
+
+// buildDisplaySection renders the note the gateway attaches when a rich
+// client is showing the conversation (types.DisplayPrompt): which display
+// surfaces the agent can draw on right now. Like the topic section it is
+// dynamic and vanishes when there is nothing to say, so the cached static
+// prompt is untouched and a turn without a canvas is byte-identical to one
+// from before this section existed.
+func buildDisplaySection(prompt string) string {
+	prompt = strings.TrimSpace(prompt)
+	if prompt == "" {
+		return ""
+	}
+	return "## Display\n" + prompt
+}

@@ -9,6 +9,7 @@ import (
 
 	"conduit/internal/auth"
 	"conduit/internal/protocol"
+	"conduit/internal/surface"
 	"conduit/internal/version"
 
 	"github.com/gorilla/websocket"
@@ -43,10 +44,16 @@ type Client struct {
 	// shutdown breadcrumb, so it lives behind mu. Use SessionKey() /
 	// SetSessionKey() (ws_client.go). done is closed when the read loop
 	// exits so the send-pump stops instead of leaking until shutdown.
-	mu         sync.Mutex
-	sessionKey string
-	done       chan struct{}
-	doneOnce   sync.Once
+	mu          sync.Mutex
+	sessionKey  string
+	watched     []string           // sessions this connection has open, newest last (Watches)
+	surface     bool               // declared surface.v1 in client_hello (rich_client.go)
+	templates   []surface.Template // layouts the client offered in client_hello (rich_client.go)
+	home        bool               // owner client that declared surface.home.v1 (rich_client_home.go)
+	sessionInfo bool               // declared session.info.v1 in client_hello (rich_client_session.go)
+	clientName  string             // what the client called itself in client_hello, sanitized (rich_client_display.go)
+	done        chan struct{}
+	doneOnce    sync.Once
 }
 
 // conduit-31jg.25: synchronized accessors and lifecycle signal for Client.
@@ -62,7 +69,67 @@ func (c *Client) SessionKey() string {
 func (c *Client) SetSessionKey(key string) {
 	c.mu.Lock()
 	c.sessionKey = key
+	c.watchLocked(key)
 	c.mu.Unlock()
+}
+
+// Watch opens a session on the connection without making it the active
+// one.
+func (c *Client) Watch(key string) {
+	c.mu.Lock()
+	c.watchLocked(key)
+	c.mu.Unlock()
+}
+
+// maxWatchedSessions bounds how many sessions one connection keeps open.
+const maxWatchedSessions = 16
+
+// watchLocked records that the connection has key open. A client that
+// keeps several conversations going at once (threads in a rich client,
+// tabs in the TUI) has several; the active key is only the one it used
+// last. The oldest is forgotten beyond maxWatchedSessions.
+func (c *Client) watchLocked(key string) {
+	if key == "" {
+		return
+	}
+	for i, k := range c.watched {
+		if k == key {
+			c.watched = append(c.watched[:i], c.watched[i+1:]...)
+			break
+		}
+	}
+	c.watched = append(c.watched, key)
+	if len(c.watched) > maxWatchedSessions {
+		c.watched = c.watched[len(c.watched)-maxWatchedSessions:]
+	}
+}
+
+// WatchedSessions returns the sessions the connection has open.
+func (c *Client) WatchedSessions() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]string(nil), c.watched...)
+}
+
+// Watches reports whether the connection has the session open: it is the
+// active one, or one the connection used earlier and may still be showing
+// (a background thread). Surface ops and session info for a watched
+// session are delivered to the connection, which sorts them by session.
+func (c *Client) Watches(key string) bool {
+	if key == "" {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.sessionKey == key {
+		return true
+	}
+	for _, k := range c.watched {
+		if k == key {
+			return true
+		}
+	}
+	return false
 }
 
 // Done returns a channel that is closed once the client's read loop has
@@ -252,6 +319,10 @@ func (g *Gateway) handleClientRead(ctx context.Context, client *Client) {
 		clientCount := len(g.ws.Clients)
 		g.ws.ClientMu.Unlock()
 
+		// Sessions this connection asked to be stopped when nobody has
+		// them open start their grace period now.
+		g.armDisconnectStops(client)
+
 		// Decrement active WebSocket connection count
 		g.ws.WSConnCount.Add(-1)
 
@@ -310,6 +381,12 @@ func (g *Gateway) handleClientRead(ctx context.Context, client *Client) {
 			go g.handleWebSocketCommand(ctx, client, msg)
 		case *protocol.SessionSwitch:
 			go g.handleWebSocketSessionSwitch(client, msg)
+		case *protocol.ClientHello:
+			g.handleClientHello(client, msg)
+		case *protocol.SurfaceSync:
+			g.handleSurfaceSync(client, msg)
+		case *protocol.SurfaceEvent:
+			g.handleSurfaceEvent(ctx, client, msg)
 		case *protocol.HealthCheck:
 			g.sendToClient(client, &protocol.HealthCheck{
 				BaseMessage: protocol.BaseMessage{

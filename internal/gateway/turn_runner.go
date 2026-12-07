@@ -71,6 +71,9 @@ type TurnRunner struct {
 	// topicPrompt, when set, renders the topic prefix for a session's turn
 	// ("" for home); it rides the turn ctx to prompt build (conduit-43vk).
 	topicPrompt func(*sessions.Session) string
+	// displayPrompt, when set, says which display surfaces (canvas, home
+	// screen) are attached to a session right now ("" when none).
+	displayPrompt func(*sessions.Session) string
 	// topicProfile, when set, returns the session a turn builds its prompt
 	// from with the topic's prompt profile applied (conduit-331g).
 	topicProfile func(*sessions.Session) *sessions.Session
@@ -314,6 +317,14 @@ func (r *TurnRunner) Busy(sessionKey string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.busyLocked(sessionKey)
+}
+
+// HasQueued reports whether a turn is waiting behind the session's running
+// one.
+func (r *TurnRunner) HasQueued(sessionKey string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.queued[sessionKey]) > 0
 }
 
 func (r *TurnRunner) busyLocked(sessionKey string) bool {

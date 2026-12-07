@@ -1,0 +1,113 @@
+package gateway
+
+import (
+	"sort"
+	"strings"
+
+	"conduit/internal/sessions"
+)
+
+// Telling the agent what it can draw on. The Canvas and Widget tools are
+// registered whenever the surface is enabled, so their presence says
+// nothing about whether anyone is looking. Each turn, the gateway checks
+// which rich clients are attached to the turn's session and, when there is
+// one, adds a short "Display" section to the prompt. No section means no
+// canvas is being watched: the agent should answer in text.
+
+// maxClientNameLen bounds the client's self-reported name.
+const maxClientNameLen = 40
+
+// sanitizeClientName keeps a client's self-reported name only if it is a
+// plain identifier. The name reaches the model, so free text is refused
+// rather than cleaned up.
+func sanitizeClientName(name string) string {
+	name = strings.TrimSpace(name)
+	if name == "" || len(name) > maxClientNameLen {
+		return ""
+	}
+	for _, r := range name {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_', r == '.':
+		default:
+			return ""
+		}
+	}
+	return name
+}
+
+func (c *Client) setClientName(name string) {
+	c.mu.Lock()
+	c.clientName = sanitizeClientName(name)
+	c.mu.Unlock()
+}
+
+// ClientName returns the sanitized name from client_hello ("" if none).
+func (c *Client) ClientName() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.clientName
+}
+
+// attachedDisplays describes the rich clients showing one session.
+type attachedDisplays struct {
+	names []string // distinct client names, sorted; may be empty
+	count int      // clients attached with a canvas
+	home  bool     // at least one of them is shown the home screen
+}
+
+func (g *Gateway) displaysFor(sessionKey string) attachedDisplays {
+	var out attachedDisplays
+	if g.surface == nil || g.ws == nil || sessionKey == "" {
+		return out
+	}
+	seen := map[string]struct{}{}
+	g.ws.ClientMu.RLock()
+	for _, c := range g.ws.Clients {
+		if !c.SurfaceCapable() || !c.Watches(sessionKey) {
+			continue
+		}
+		out.count++
+		if c.HomeCapable() {
+			out.home = true
+		}
+		if name := c.ClientName(); name != "" {
+			if _, dup := seen[name]; !dup {
+				seen[name] = struct{}{}
+				out.names = append(out.names, name)
+			}
+		}
+	}
+	g.ws.ClientMu.RUnlock()
+	sort.Strings(out.names)
+	return out
+}
+
+// displayPromptFor is the note for a session's turn, or "" when no rich
+// client is attached to it.
+func (g *Gateway) displayPromptFor(session *sessions.Session) string {
+	if session == nil {
+		return ""
+	}
+	return renderDisplayPrompt(g.displaysFor(session.Key))
+}
+
+func renderDisplayPrompt(d attachedDisplays) string {
+	if d.count == 0 {
+		return ""
+	}
+	who := "A rich client"
+	if len(d.names) > 0 {
+		who += " (" + strings.Join(d.names, ", ") + ")"
+	}
+	var b strings.Builder
+	b.WriteString(who)
+	b.WriteString(" is showing this conversation right now, so the user can see what you draw:\n")
+	b.WriteString("- Canvas: available. The Canvas tool draws on it and the result is seen immediately.\n")
+	if d.home {
+		b.WriteString("- Home screen: available. The Widget tool with slot \"home\" arranges its tiles.\n")
+	} else {
+		b.WriteString("- Home screen: not available to this client. The Widget tool still pins widgets to this conversation.\n")
+	}
+	b.WriteString("When this section is absent, no canvas is being watched: answer in text.")
+	return b.String()
+}

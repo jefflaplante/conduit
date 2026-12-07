@@ -142,6 +142,7 @@ func (g *Gateway) buildToolServices(
 		REMCycle:      remCycleRunner,
 		Reflection:    reflectionSvc,
 		Vision:        visionAnalyzer,
+		Surface:       g.initSurface(cfg),
 		// SchemaBuilder is left unset: Registry.SetServices builds it
 		// (conduit-5y17 — the single construction path).
 		DebugLog:      debugBuffer,

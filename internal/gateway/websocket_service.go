@@ -54,6 +54,10 @@ type WebSocketService struct {
 	// the session's turn lock (queued turns are tracked by the runner), for
 	// channel, WebSocket, TUI (DirectClient built with Turns), wake and HTTP
 	// turns alike.
+	// disconnect holds the sessions whose work stops when no client has
+	// them open (ws_disconnect_policy.go).
+	disconnect disconnectPolicies
+
 	ActiveRequests   map[string]context.CancelFunc
 	ActiveRequestsMu sync.RWMutex
 

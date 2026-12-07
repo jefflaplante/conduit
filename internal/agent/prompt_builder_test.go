@@ -265,12 +265,12 @@ func TestPromptSectionPriorities(t *testing.T) {
 		counts[sec.priority]++
 	}
 
-	// P1: Identity, Runtime, Wake Context, Topic, Session State (critical,
-	// never dropped; Wake Context, Topic and Session State render to the empty
-	// string on non-wake / home turns / without a state file but still live in
-	// the section list).
-	if counts[1] != 5 {
-		t.Errorf("expected 5 P1 sections, got %d", counts[1])
+	// P1: Identity, Runtime, Wake Context, Topic, Display, Session State
+	// (critical, never dropped; Wake Context, Topic, Display and Session State
+	// render to the empty string on non-wake / home turns / with no display
+	// attached / without a state file but still live in the section list).
+	if counts[1] != 6 {
+		t.Errorf("expected 6 P1 sections, got %d", counts[1])
 	}
 	// P2: Grounding data and reference (Project Context, Memory, Tooling, etc.)
 	if counts[2] < 8 {

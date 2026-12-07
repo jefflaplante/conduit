@@ -316,6 +316,7 @@ func (s *directTurnSink) Finish(_ context.Context, res *TurnResult) {
 		end.PromptTokens = res.Usage.PromptTokens
 		end.CompletionTokens = res.Usage.CompletionTokens
 		end.TotalTokens = res.Usage.TotalTokens
+		end.ContextTokens = res.Usage.Context()
 	}
 	if res.Delivered() {
 		// Sanitize internal markers before sending to TUI
@@ -398,6 +399,7 @@ func (c *DirectClient) handleCommand(sessionKey, text string) {
 			"/context - Show context window usage\n" +
 			"/cost - Show detailed cost breakdown\n" +
 			"/stop - Stop current operation\n" +
+			"/stop <label> - Stop one sub-agent\n" +
 			"/quit - Exit TUI\n\n" +
 			"Alt+Enter: Insert new line"
 		sendResponse(help)
@@ -565,7 +567,13 @@ func (c *DirectClient) handleCommand(sessionKey, text string) {
 			sendResponse(fmt.Sprintf("Unknown model alias: %s\n\nAvailable: %s", requested, formatAliasKeys(c.modelAliases)))
 		}
 
-	case text == "/stop":
+	case text == "/stop" || strings.HasPrefix(text, "/stop "):
+		if target := stopTarget(text); target != "" {
+			// One sub-agent of this session, by label or session key.
+			resp, _ := stopSubAgentResponse(c.turns, sessionKey, target)
+			sendResponse(resp)
+			return
+		}
 		// conduit-31jg.23: running turn + queued turns (TurnRunner.Stop).
 		resp, _ := stopResponse(c.turns.StopTree(sessionKey)) // conduit-31jg.84: + sub-agents
 		sendResponse(resp)

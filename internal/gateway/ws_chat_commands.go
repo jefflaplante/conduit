@@ -62,6 +62,15 @@ func (g *Gateway) handleWebSocketCommand(ctx context.Context, client *Client, ms
 func (g *Gateway) handleWebSocketCommandFromChat(ctx context.Context, client *Client, channelID, userID, sessionKey, text string) {
 	text = strings.TrimSpace(text)
 	command := strings.Fields(text)[0]
+	// A command can change the model, the context or the session itself:
+	// tell clients that show those (session.info.v1) where things stand.
+	defer func() {
+		key := sessionKey
+		if current := client.SessionKey(); current != "" && (command == "/topic" || command == "/home") {
+			key = current
+		}
+		g.sendSessionInfo(client, key)
+	}()
 
 	sendResponse := func(response string) {
 		g.sendToClient(client, &protocol.CommandResponse{
@@ -158,6 +167,7 @@ func (g *Gateway) handleWebSocketCommandFromChat(ctx context.Context, client *Cl
 			"/cost - Show detailed cost breakdown\n" +
 			"/compact - Compact context by summarizing older messages\n" +
 			"/stop - Stop current operation\n" +
+			"/stop <label> - Stop one sub-agent\n" +
 			"/topic [slug|home|park|close|rename|persona|stitch] - List/switch/manage topics\n" +
 			"/home - Back to the home session\n" +
 			"/quit - Exit TUI"
@@ -339,7 +349,13 @@ func (g *Gateway) handleWebSocketCommandFromChat(ctx context.Context, client *Cl
 			sendResponse(fmt.Sprintf("Unknown model alias: %s\n\nAvailable: %s", requested, formatAliasKeys(aliases)))
 		}
 
-	case text == "/stop":
+	case text == "/stop" || strings.HasPrefix(text, "/stop "):
+		if target := stopTarget(text); target != "" {
+			// One sub-agent of this session, by label or session key.
+			resp, _ := stopSubAgentResponse(g.turns(), sessionKey, target)
+			sendResponse(resp)
+			return
+		}
 		// conduit-31jg.23: running turn + queued turns (TurnRunner.Stop).
 		resp, _ := stopResponse(g.turns().StopTree(sessionKey)) // conduit-31jg.84: + sub-agents
 		sendResponse(resp)

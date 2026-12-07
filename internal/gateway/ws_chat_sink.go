@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log"
 	"time"
@@ -92,7 +93,7 @@ func (s *wsTurnSink) ToolEvent(_ context.Context, event tools.ToolEventInfo) {
 		RequestID:  s.requestID,
 		ToolName:   event.ToolName,
 		EventType:  event.EventType,
-		Args:       fmt.Sprintf("%v", event.Args),
+		Args:       toolEventArgs(event.Args),
 		Result:     event.Result,
 		Error:      event.Error,
 		Duration:   event.Duration,
@@ -114,7 +115,30 @@ func (s *wsTurnSink) streamEnd(content string, res *TurnResult) {
 		end.PromptTokens = res.Usage.PromptTokens
 		end.CompletionTokens = res.Usage.CompletionTokens
 		end.TotalTokens = res.Usage.TotalTokens
+		end.ContextTokens = res.Usage.Context()
 		end.Model = res.Model
+		if s.g.ai != nil {
+			// The model's window, so a client can show how full the
+			// context is without asking (the TUI path already sends it).
+			provider := ""
+			if s.g.sessions != nil {
+				if session, err := s.g.sessions.GetSession(s.sessionKey); err == nil && session != nil {
+					provider = session.Context["provider"]
+				}
+			}
+			if provider == "" && res.Model != "" {
+				provider = s.g.ai.ResolveProviderForModel(res.Model)
+			}
+			if provider == "" {
+				provider = s.g.ai.DefaultProviderName()
+			}
+			model := res.Model
+			if model == "" {
+				model = s.g.ai.DefaultModel()
+				end.Model = model
+			}
+			end.ContextWindow = s.g.contextWindowFor(provider, model)
+		}
 		end.RequestCost = res.RequestCost
 		end.SessionCost = res.SessionCost
 	}
@@ -122,6 +146,13 @@ func (s *wsTurnSink) streamEnd(content string, res *TurnResult) {
 }
 
 func (s *wsTurnSink) Finish(_ context.Context, res *TurnResult) {
+	// Other connections that have the session open learn that the turn is
+	// over. One of them may be the same app after a reconnect: the stream
+	// went to the connection that started the turn, which is gone, so this
+	// is its cue to read the stored reply.
+	if !res.Dropped && !res.Steered {
+		defer s.g.notifySessionWatchers(s.sessionKey, s.client, true)
+	}
 	switch {
 	case res.Dropped:
 		return // stopped while queued; nothing was started
@@ -138,6 +169,7 @@ func (s *wsTurnSink) Finish(_ context.Context, res *TurnResult) {
 		s.g.sendErrorToClient(s.client, s.sessionKey, "ai_error", ai.UserFriendlyError(res.Err))
 		// Send StreamEnd with empty content to signal completion
 		s.streamEnd("", nil)
+		s.sessionInfo()
 		return
 	}
 	if !res.Delivered() {
@@ -145,8 +177,32 @@ func (s *wsTurnSink) Finish(_ context.Context, res *TurnResult) {
 		// streaming state.
 		log.Printf("Silent response detected in WS chat (%d chars), suppressing", len(res.Raw))
 		s.streamEnd("", res)
+		s.sessionInfo()
 		return
 	}
 	// Sanitize internal markers — TUI doesn't support reply threading
 	s.streamEnd(channels.SanitizeOutgoingText(res.Content), res)
+	s.sessionInfo()
+}
+
+// sessionInfo tells a client that shows the session's state (model,
+// context meter; session.info.v1) where it stands after the turn. The
+// numbers come from the session store, which the router has updated by
+// now, so the meter agrees with /context even when the turn reported no
+// usage of its own.
+func (s *wsTurnSink) sessionInfo() {
+	s.g.sendSessionInfoState(s.client, s.sessionKey, true)
+}
+
+// toolEventArgs renders a tool call's arguments for a client's activity
+// view: JSON, so a client can pretty-print or parse them. Go's %v form is
+// the fallback for the rare value JSON cannot encode.
+func toolEventArgs(args map[string]interface{}) string {
+	if len(args) == 0 {
+		return ""
+	}
+	if raw, err := json.Marshal(args); err == nil {
+		return string(raw)
+	}
+	return fmt.Sprintf("%v", args)
 }

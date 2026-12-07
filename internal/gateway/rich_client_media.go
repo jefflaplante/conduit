@@ -1,0 +1,370 @@
+package gateway
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"conduit/internal/ai"
+	"conduit/internal/config"
+	"conduit/internal/datadir"
+	"conduit/internal/httpsafe"
+	"conduit/internal/media"
+	"conduit/internal/sandbox"
+	"conduit/internal/surface"
+)
+
+// Images for rich clients (docs/rich-client.md, "Images"):
+//
+//   - the agent shows a picture with a canvas `image` node; the bytes are
+//     copied into the media store and the client fetches them from
+//     GET /api/media/<id>;
+//   - the user sends pictures with POST /api/media and names the returned
+//     ids in a chat message's `attachments`.
+//
+// The store lives under <data_dir>/media. Ids are content hashes, so
+// fetching one needs a valid token and the id.
+
+const (
+	// mediaPruneAge is how long a stored file nothing refers to is kept.
+	mediaPruneAge = 7 * 24 * time.Hour
+	// mediaFetchTimeout bounds fetching an image the agent named by URL.
+	mediaFetchTimeout = 20 * time.Second
+	// maxChatAttachments bounds the images on one chat message.
+	maxChatAttachments = 6
+	// uploadsDirName is where uploads are copied inside the workspace, so
+	// the agent's file tools can open them.
+	uploadsDirName = "uploads"
+)
+
+// initMedia opens the media store. A failure leaves images off (the
+// endpoints answer 503 and image nodes are refused) without stopping the
+// gateway.
+func (g *Gateway) initMedia(cfg *config.Config) {
+	dd, err := datadir.New(cfg.DataDir)
+	if err != nil {
+		g.logger.Error("media store disabled: cannot resolve the data directory", "error", err)
+		return
+	}
+	store, err := media.NewStore(filepath.Join(dd.Root(), "media"), 0)
+	if err != nil {
+		g.logger.Error("media store disabled", "error", err)
+		return
+	}
+	g.media = store
+}
+
+// pruneMedia drops stored files that are old and that no saved home tile
+// shows. The canvas does not survive a restart, so at startup the home
+// tiles are the only scenes that can still refer to a file.
+func (g *Gateway) pruneMedia() {
+	if g.media == nil {
+		return
+	}
+	keep := map[string]bool{}
+	if g.surface != nil {
+		for _, id := range g.surface.HomeMediaIDs() {
+			keep[id] = true
+		}
+	}
+	n, err := g.media.Prune(mediaPruneAge, func(id string) bool { return keep[id] })
+	if err != nil {
+		g.logger.Warn("media prune failed", "error", err)
+		return
+	}
+	if n > 0 {
+		g.logger.Info("media store pruned", "removed", n, "kept_for_home_tiles", len(keep))
+	}
+}
+
+// mediaImporter is the surface's way into the media store.
+type mediaImporter struct{ g *Gateway }
+
+func imageRef(item *media.Item) *surface.ImageRef {
+	return &surface.ImageRef{ID: item.ID, MediaType: item.MediaType, Width: item.Width, Height: item.Height}
+}
+
+func (m mediaImporter) Lookup(id string) (*surface.ImageRef, bool) {
+	if m.g.media == nil {
+		return nil, false
+	}
+	item, err := m.g.media.Stat(id)
+	if err != nil {
+		return nil, false
+	}
+	return imageRef(item), true
+}
+
+// ImportPath stores a file the agent named. The path goes through the
+// same sandbox as the Read tool: relative paths resolve from the
+// workspace, symlinks are followed before the check, and anything outside
+// the allowed roots is refused.
+func (m mediaImporter) ImportPath(_ context.Context, path string) (*surface.ImageRef, error) {
+	g := m.g
+	if g.media == nil {
+		return nil, errors.New("the media store is not available")
+	}
+	resolved := path
+	if !filepath.IsAbs(resolved) {
+		base := g.config.Workspace.ContextDir
+		if base == "" {
+			base = g.config.Tools.Sandbox.WorkspaceDir
+		}
+		resolved = filepath.Join(base, path)
+	}
+	real, err := sandbox.FromConfig(g.config.Tools.Sandbox).Resolve(resolved)
+	if err != nil {
+		return nil, fmt.Errorf("path %q is not readable from the sandbox", path)
+	}
+	info, err := os.Stat(real)
+	if err != nil || info.IsDir() {
+		return nil, fmt.Errorf("no file at %q", path)
+	}
+	if info.Size() > g.media.MaxBytes() {
+		return nil, fmt.Errorf("%q is %d bytes; the limit for an image is %d", path, info.Size(), g.media.MaxBytes())
+	}
+	data, err := os.ReadFile(real)
+	if err != nil {
+		return nil, fmt.Errorf("cannot read %q", path)
+	}
+	item, err := g.media.Put(data, filepath.Base(real), false)
+	if err != nil {
+		return nil, mediaPutError(path, err)
+	}
+	return imageRef(item), nil
+}
+
+// ImportURL fetches an image the agent named by address. The gateway
+// fetches it, not the client, so the client is never sent to an address
+// the agent chose; the fetch goes through the same SSRF guard as WebFetch.
+func (m mediaImporter) ImportURL(ctx context.Context, rawURL string) (*surface.ImageRef, error) {
+	g := m.g
+	if g.media == nil {
+		return nil, errors.New("the media store is not available")
+	}
+	if !strings.HasPrefix(rawURL, "https://") && !strings.HasPrefix(rawURL, "http://") {
+		return nil, fmt.Errorf("url must start with http:// or https://")
+	}
+	policy := httpsafe.Policy{
+		BlockPrivate: g.config.Tools.Web.BlockPrivateNetworks,
+		AllowedHosts: append([]string(nil), g.config.Tools.Web.AllowedHosts...),
+	}
+	client := g.mediaHTTPClient
+	if client == nil {
+		client = httpsafe.NewClient(policy, mediaFetchTimeout, nil)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return nil, fmt.Errorf("url is not valid")
+	}
+	req.Header.Set("Accept", "image/*")
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("could not fetch the image: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("the image address answered %d", resp.StatusCode)
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, g.media.MaxBytes()+1))
+	if err != nil {
+		return nil, fmt.Errorf("could not read the image: %v", err)
+	}
+	item, err := g.media.Put(data, "", false)
+	if err != nil {
+		return nil, mediaPutError(rawURL, err)
+	}
+	return imageRef(item), nil
+}
+
+func mediaPutError(source string, err error) error {
+	switch {
+	case errors.Is(err, media.ErrUnsupported):
+		return fmt.Errorf("%q is not a PNG, JPEG, GIF, WebP, TIFF or SVG image", source)
+	case errors.Is(err, media.ErrTooLarge):
+		return fmt.Errorf("%q is too large for an image (limit %d MB)", source, media.DefaultMaxBytes>>20)
+	case errors.Is(err, media.ErrEmpty):
+		return fmt.Errorf("%q is empty", source)
+	}
+	return fmt.Errorf("could not store %q", source)
+}
+
+// handleMedia serves GET /api/media/<id> and accepts POST /api/media.
+func (g *Gateway) handleMedia(w http.ResponseWriter, r *http.Request) {
+	if g.media == nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "the media store is not available")
+		return
+	}
+	id := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/media"), "/")
+	switch {
+	case r.Method == http.MethodGet && id != "":
+		g.serveMedia(w, r, id)
+	case r.Method == http.MethodPost && id == "":
+		g.requireOwnerRole(http.HandlerFunc(g.acceptUpload)).ServeHTTP(w, r)
+	default:
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+	}
+}
+
+func (g *Gateway) serveMedia(w http.ResponseWriter, r *http.Request, id string) {
+	item, data, err := g.media.Read(id)
+	if err != nil {
+		writeJSONError(w, http.StatusNotFound, "no such image")
+		return
+	}
+	h := w.Header()
+	h.Set("Content-Type", item.MediaType)
+	// The bytes are a picture and nothing else: no sniffing, and an SVG
+	// opened directly gets no scripts, no plugins and no network.
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")
+	h.Set("Content-Disposition", "inline")
+	// The id is the hash of the content, so it never changes.
+	h.Set("Cache-Control", "private, max-age=31536000, immutable")
+	h.Set("ETag", `"`+item.ID+`"`)
+	if match := r.Header.Get("If-None-Match"); match == `"`+item.ID+`"` {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	h.Set("Content-Length", fmt.Sprint(len(data)))
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(data)
+}
+
+// acceptUpload stores one image sent as the raw request body. The type is
+// read from the bytes; Content-Type is not trusted. The file is also
+// copied into the workspace so the agent's tools can open it.
+func (g *Gateway) acceptUpload(w http.ResponseWriter, r *http.Request) {
+	data, err := io.ReadAll(r.Body)
+	if err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			writeJSONError(w, http.StatusRequestEntityTooLarge, "the image exceeds the upload limit")
+			return
+		}
+		writeJSONError(w, http.StatusBadRequest, "could not read the upload")
+		return
+	}
+	item, err := g.media.Put(data, r.Header.Get("X-Filename"), true)
+	switch {
+	case errors.Is(err, media.ErrUnsupported):
+		writeJSONError(w, http.StatusUnsupportedMediaType, "not a PNG, JPEG, GIF, WebP, TIFF or SVG image")
+		return
+	case errors.Is(err, media.ErrTooLarge):
+		writeJSONError(w, http.StatusRequestEntityTooLarge, "the image exceeds the upload limit")
+		return
+	case errors.Is(err, media.ErrEmpty):
+		writeJSONError(w, http.StatusBadRequest, "empty upload")
+		return
+	case err != nil:
+		g.logger.Error("media upload failed", "error", err)
+		writeJSONError(w, http.StatusInternalServerError, "could not store the image")
+		return
+	}
+	rel, err := g.saveUploadToWorkspace(item, data)
+	if err != nil {
+		// The model can still see the picture; only file tools cannot.
+		g.logger.Warn("upload not copied to the workspace", "error", err)
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{
+		"id": item.ID, "media_type": item.MediaType, "bytes": item.Bytes,
+		"width": item.Width, "height": item.Height, "path": rel,
+	})
+}
+
+// uploadRelPath is where an upload is copied inside the workspace:
+// uploads/<day>/<short id><ext>. It depends only on the item, so the chat
+// path can name the file without having saved it itself.
+func uploadRelPath(item *media.Item) string {
+	day := "undated"
+	if len(item.CreatedAt) >= 10 {
+		day = item.CreatedAt[:10]
+	}
+	return filepath.ToSlash(filepath.Join(uploadsDirName, day, item.ID[:12]+media.Extension(item.MediaType)))
+}
+
+func (g *Gateway) workspaceDir() string {
+	if dir := g.config.Workspace.ContextDir; dir != "" {
+		return dir
+	}
+	return g.config.Tools.Sandbox.WorkspaceDir
+}
+
+func (g *Gateway) saveUploadToWorkspace(item *media.Item, data []byte) (string, error) {
+	root := g.workspaceDir()
+	if root == "" {
+		return "", errors.New("no workspace directory is configured")
+	}
+	rel := uploadRelPath(item)
+	full := filepath.Join(root, filepath.FromSlash(rel))
+	if _, err := os.Stat(full); err == nil {
+		return rel, nil
+	}
+	if err := os.MkdirAll(filepath.Dir(full), 0o700); err != nil {
+		return "", err
+	}
+	if err := os.WriteFile(full, data, 0o600); err != nil {
+		return "", err
+	}
+	return rel, nil
+}
+
+// chatAttachments turns the media ids on a chat message into what a turn
+// needs: the images the model can look at, a note naming the files for
+// the agent's tools, and the transcript form of the message.
+//
+// Only ids that were uploaded are accepted: an id of a picture the agent
+// showed cannot be replayed as if the user had sent it.
+func (g *Gateway) chatAttachments(ids []string, text string) (attachments []ai.Attachment, textForAI, storeText string, err error) {
+	if len(ids) > maxChatAttachments {
+		return nil, "", "", fmt.Errorf("at most %d images can be attached to one message", maxChatAttachments)
+	}
+	if g.media == nil {
+		return nil, "", "", errors.New("the media store is not available")
+	}
+	var notes []string
+	for _, id := range ids {
+		item, data, readErr := g.media.Read(id)
+		if readErr != nil || !item.Upload {
+			return nil, "", "", errors.New("an attached image is not on the gateway; upload it again")
+		}
+		rel := uploadRelPath(item)
+		if _, statErr := os.Stat(filepath.Join(g.workspaceDir(), filepath.FromSlash(rel))); statErr != nil {
+			rel = ""
+		}
+		name := item.Name
+		if name == "" {
+			name = "image" + media.Extension(item.MediaType)
+		}
+		note := fmt.Sprintf("[Attached image: %s, %s", name, item.MediaType)
+		if rel != "" {
+			note += ", saved at " + rel
+		}
+		if media.ModelReadable(item.MediaType) {
+			attachments = append(attachments, ai.Attachment{Type: "image", MediaType: item.MediaType, Data: data})
+		} else {
+			// TIFF and SVG are not vision input: the file is what the
+			// agent has.
+			note += "; not shown to you directly, open the file with your tools"
+		}
+		notes = append(notes, note+"]")
+	}
+	block := strings.Join(notes, "\n")
+	textForAI = block
+	if text != "" {
+		textForAI = text + "\n\n" + block
+	}
+	if text == "" {
+		storeText = "[Sent a photo]"
+	} else {
+		storeText = "[Photo] " + text
+	}
+	storeText += "\n" + block
+	return attachments, textForAI, storeText, nil
+}

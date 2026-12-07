@@ -14,6 +14,7 @@ import (
 	"conduit/internal/sandbox"
 	"conduit/internal/tools/communication"
 	"conduit/internal/tools/core"
+	"conduit/internal/tools/display"
 	"conduit/internal/tools/scheduling"
 	"conduit/internal/tools/schema"
 	"conduit/internal/tools/types"
@@ -239,6 +240,13 @@ func (r *Registry) registerAllTools() {
 	// NOTE: Optional tools (Datadog, K8s, PagerDuty, MQTT, SSH, UniFi, SRE)
 	// are now registered via build tags and RegisterOptional().
 	// See internal/tools/<tool>/register.go for each tool's registration.
+
+	// Rich-client surface tools (nil, and so skipped, when the surface
+	// service is off).
+	allTools = append(allTools,
+		display.NewCanvasTool(r.services),
+		display.NewWidgetTool(r.services),
+	)
 
 	// Debug log tool (optional - requires ring buffer)
 	if r.services.DebugLog != nil {

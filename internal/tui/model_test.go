@@ -309,6 +309,40 @@ func TestModel_Update_StreamEndMsg(t *testing.T) {
 	assert.Equal(t, "claude-3-opus", m.sidebar.Model)
 }
 
+// The context bar follows occupancy, not the turn's uncached input: with
+// prompt caching a long conversation reports a handful of prompt tokens.
+func TestModel_Update_StreamEndMsg_ContextBarUsesOccupancy(t *testing.T) {
+	model := NewModel(ModelConfig{Client: &mockGatewayClient{connected: true}, UserID: "testuser"})
+	model.sessions[0].Key = "session-123"
+	model.sessions[0].Chat.StartStreaming()
+
+	newModel, _ := model.Update(StreamEndMsg{
+		SessionKey:       "session-123",
+		Content:          "ok",
+		PromptTokens:     12,
+		CompletionTokens: 2000,
+		TotalTokens:      2012,
+		ContextTokens:    50000,
+		Model:            "claude-3-opus",
+		ContextWindow:    200000,
+	})
+	m := newModel.(Model)
+	assert.InDelta(t, 25.0, m.statusBar.ContextPercent, 0.001)
+	assert.InDelta(t, 26.0, m.statusBar.ContextProjected, 0.001)
+	assert.InDelta(t, 25.0, m.sidebar.ContextPercent, 0.001)
+	assert.InDelta(t, 25.0, m.sessions[0].ContextPercent, 0.001)
+	// The token lines still show what the turn used.
+	assert.Equal(t, 12, m.sidebar.PromptTokens)
+
+	// A gateway that sends no occupancy: the prompt count, as before.
+	newModel, _ = m.Update(StreamEndMsg{
+		SessionKey: "session-123", Content: "ok",
+		PromptTokens: 20000, CompletionTokens: 100, TotalTokens: 20100,
+		Model: "claude-3-opus", ContextWindow: 200000,
+	})
+	assert.InDelta(t, 10.0, newModel.(Model).statusBar.ContextPercent, 0.001)
+}
+
 func TestModel_Update_ErrorMsg(t *testing.T) {
 	client := &mockGatewayClient{connected: true}
 	config := ModelConfig{

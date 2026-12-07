@@ -1,0 +1,434 @@
+# Rich clients: surface, voice, tailnet
+
+Support for native clients that render more than text. Three independent,
+opt-in pieces. With none of them configured the gateway behaves exactly as
+before: no new tools, no prompt change, same listener.
+
+| Piece | Config | What it adds |
+|---|---|---|
+| Surface | `surface.enabled` | `Canvas` and `Widget` tools; `surface_*` WebSocket frames |
+| Voice | `stt` (existing), `voice.tts` | `/api/voice/*` endpoints |
+| Tailnet | `tailnet.enabled` + build tag `with_tailnet` | Embedded Tailscale listener |
+
+## Surface
+
+The agent draws by sending a **declarative scene graph**: typed nodes
+(`gauge`, `chart`, `status_list`, `graph`, ...) that the client renders in its
+own visual style. The agent never sends colors, markup or code, so a
+compromised or confused model cannot execute anything on the client; the worst
+it can do is draw a misleading picture.
+
+- `internal/surface` is the schema, validator and per-session store
+  (standard library only). `surface.SchemaDoc()` generates the node vocabulary
+  in the tool description from the same table the validator uses.
+- `Canvas` is the large transient work area (`set`, `patch`, `clear`, `get`,
+  `templates`).
+- `Widget` pins small persistent tiles (`put`, `patch`, `remove`, `clear`,
+  `list`).
+- Add both to `tools.enabled_tools` to expose them to the model.
+
+State is in memory only (a surface is a view, not a record) and is kept per
+session so a client that attaches late gets one snapshot.
+
+### Layout
+
+The agent describes the layout; the client does not impose one. It nests
+`stack`, `grid` and `panel`, and sizes or places any node inside its parent
+with properties every node accepts:
+
+| Property | Meaning |
+|---|---|
+| `span` | Grid columns the node covers (grids go up to 12 columns, or use `min_cell` to fit as many as the width allows) |
+| `grow` | Share of the spare room along the parent stack's axis; 0 keeps natural size |
+| `width`, `height` | Fixed size in points. Content taller than a fixed `height` scrolls inside it |
+| `place` | `start`, `center`, `end` or `fill` within the node's cell |
+| `slot` | Which slot of the parent `template` the node fills |
+
+A client may reflow on a narrow screen (a phone collapses wide grids), so
+these are strong hints, not pixel guarantees.
+
+**Templates are optional.** A client can offer ready-made layouts by listing
+them in `client_hello` (`templates: [{name, description, slots: [{name,
+description}]}]`). The agent sees them through `Canvas` `action=templates`
+and uses one with `{"type":"template","name":...,"children":[...]}`, each
+child carrying `slot`. The gateway does not check the name against the list:
+a client that lacks the template stacks the children in order, so a scene
+never depends on one. The advertised list is client-supplied text shown to
+the model, so the gateway drops invalid names and caps counts and
+description lengths (`surface.SanitizeTemplates`).
+
+### Text and Markdown
+
+- `markdown` holds prose with structure, up to 20,000 characters in one
+  node: headings, bullet and numbered lists, block quotes, fenced code,
+  tables, rules, and inline bold, italic, code and links. The client
+  typesets it natively. Images are not loaded.
+- `text` is one line or label, shaped with `style`, `size` (`xs` to `xl`),
+  `weight`, `italic` and `align`.
+
+### Links
+
+Any node takes `href`: a full `http` or `https` address the client opens
+in the user's browser when the node is activated. A `link` node is a line
+made for it (`label`, `href`, optional `detail` for the source or date).
+`timeline` events, `status_list` items and `kv` pairs take their own
+`href`, a `table` takes `row_links` (one per row, `""` for none), and
+Markdown links work as written.
+
+```json
+{"type": "link", "label": "Acme ships the alpha", "href": "https://news.example.com/acme-alpha", "detail": "Example News, today"}
+```
+
+The gateway rejects anything that is not absolute http or https (no
+`file:`, `javascript:`, custom schemes, credentials in the host or
+relative paths). A client must apply the same check before opening an
+address and must hand it to the system browser, not load it itself.
+
+### Images
+
+An `image` node shows a picture: PNG, JPEG, GIF, WebP, TIFF or SVG, up to
+20 MB. The agent gives `path` (a file inside its sandbox; relative paths
+resolve from the workspace) or `url`, plus `alt`, an optional `caption`,
+`fit` (`contain`, the default, or `cover`) and the usual layout properties
+(`height` bounds it).
+
+```json
+{"type": "image", "path": "charts/latency.png", "alt": "p99 latency, last hour", "height": 320}
+```
+
+A scene is JSON and a picture is not, so the gateway copies the bytes into
+its media store (`<data_dir>/media`, files named by the hash of their
+content) and sends the client a node carrying `media` (the store id),
+`media_type` and, when it can read them, `w` and `h`. The client fetches
+`GET /api/media/<id>` with its token.
+
+- A `url` is fetched by the gateway through the same SSRF guard as
+  WebFetch, at the time of the tool call. The client is never sent to an
+  address the agent chose.
+- The type is read from the bytes, not from a file name or header.
+  Anything that is not one of the six types is refused.
+- An SVG is delivered as a picture: the response carries a sandboxing
+  Content-Security-Policy, and a client must render it as an image (no
+  scripts, no external loads).
+- Fetching needs a valid token and the id. The id is a content hash, so
+  it cannot be guessed without having the picture, but any token that
+  learns an id can fetch that picture.
+- Stored files that are older than 7 days and not used by a saved home
+  tile are deleted when the gateway starts.
+
+### Images from the user
+
+A rich client sends a picture in two steps:
+
+1. `POST /api/media` with the image as the raw body (owner tokens only;
+   optional `X-Filename`). The answer is
+   `{id, media_type, bytes, width, height, path}`.
+2. A `chat_message` frame with `attachments: ["<id>", ...]` (up to 6) next to its
+   `text`, which may be empty.
+
+The turn then runs like a Telegram photo: a provider that takes images
+gets the picture, a text-only provider gets a transcription from the
+vision side call, and the transcript stores a `[Photo]` marker instead of
+the bytes. Each upload is also copied to `uploads/<day>/<id>.<ext>` in the
+workspace and named in the message, so the agent can open, convert or show
+it with its tools. TIFF and SVG are not vision input: the agent gets the
+file path only. Uploads are not cleaned out of the workspace.
+
+Both need `surface.enabled`; `GET /api/voice/capabilities` reports
+`media: true` and `max_image_bytes` when the store is up.
+
+### Knowing whether a canvas is attached
+
+The `Canvas` and `Widget` tools are registered whenever the surface is
+enabled, so having them says nothing about whether anyone is looking. Each
+turn the gateway checks which rich clients are attached to that turn's
+session and, if there is one, adds a `Display` section to the system prompt:
+which client, that the canvas is available, and whether the home screen is.
+A turn from Telegram, the TUI or a scheduled job gets no such section, and
+its prompt is byte-identical to before. The section is dynamic, so it does
+not invalidate the cached static prompt.
+
+The client's name in that section is what it sent in `client_hello`, and is
+used only if it is a plain identifier (letters, digits, `. _ -`, at most 40
+characters); anything else is dropped rather than shown to the model.
+
+### Home screen
+
+A rich client opens on a home screen of tiles. The client ships built-in
+tiles (`weather`, `calendar`, `markets`, `news`, `system`); the agent
+arranges the screen through the `Widget` tool, so the user customizes it by
+asking:
+
+- `put` with `slot: "home"` and a built-in id fills or redesigns that tile.
+- `put` with `slot: "home"` and any other id adds a tile.
+- `order` sorts tiles, lowest first.
+- `span` makes a tile 1 to 4 columns of the client's home grid wide
+  (default 1). A `put` without it keeps the width. A client with fewer
+  columns than the span shows the tile at full width.
+- `put` with `hidden: true` takes a tile off the screen; `remove` brings a
+  built-in tile back to its default.
+
+**The home screen belongs to the gateway, not to a session.** Home tiles
+are stored in `surface_home_widgets` (gateway DB, migrations 15 and 16), so they
+survive a restart and a session change; every owner connection that declares
+`surface.home.v1` is shown them, whatever session it is on; and any turn can
+update them, including a scheduled one. A session's own widgets (any other
+slot) stay in memory with the session as before.
+
+Who may change it: a live owner turn, or one of the gateway's own scheduled
+turns (`cron`, `heartbeat`). A non-owner token's turn, or a turn of unknown
+origin, is refused. Non-owner connections are never sent the home screen.
+
+#### Refresh
+
+A home tile can keep itself current. `Widget put` takes `refresh_every` and
+`refresh_instructions`:
+
+| `refresh_every` | Meaning |
+|---|---|
+| `5m` `10m` `15m` `20m` `30m` | Every N minutes |
+| `1h` `2h` `3h` `4h` `6h` `8h` `12h` | Every N hours |
+| `1d` | Once a day, shortly after 06:00 in the scheduler's time zone |
+| five-field cron | For example `0 7 * * 1-5`; at most every 5 minutes |
+| `off` | Stop refreshing |
+
+The gateway turns the interval into a cron expression (spread over the hour
+by a hash of the tile id, so tiles do not all fire together) and keeps one
+in-process scheduler job per tile, id `home-refresh-<tile id>`. The job's
+prompt asks the agent to fetch the data described by `refresh_instructions`
+and `put` the tile again. It has no target, so its reply goes nowhere.
+
+- The schedule lives with the tile: hiding or removing the tile, or `off`,
+  removes the job. A `put` without `refresh_every` leaves it as it is, so
+  the refreshing turn does not need to restate it.
+- The schedule is saved with the tile and the job is re-created at startup
+  if the scheduler's own file has lost it.
+- The jobs are ordinary cron jobs: they appear in the `Cron` tool and get
+  the scheduler's failure tracking.
+- Every refresh is a full agent turn with its token cost. Five tiles on
+  `30m` is 240 turns a day.
+
+### Wire protocol
+### Wire protocol
+
+All frames share the existing envelope (`type`, `id`, `timestamp`).
+
+| Frame | Direction | Purpose |
+|---|---|---|
+| `chat_message` | client → gateway | The existing chat frame; rich clients may add `attachments: [media id, ...]` (see Images from the user). |
+| `client_hello` | client → gateway | `{client, version, capabilities:["surface.v1"], session_key?, templates?}`. Clients that never send it get the plain chat protocol. |
+| `surface_op` | gateway → client | `{session_key, scope?, op, rev, ...}`; `op` is `canvas.set`, `canvas.patch`, `canvas.clear`, `widget.put`, `widget.patch`, `widget.remove`, `widget.clear` or `snapshot`. |
+| `surface_sync` | client → gateway | Ask for a `snapshot` (`scope: "home"` for the home screen). Send it after learning the session key and whenever `rev` skips. |
+| `surface_event` | client → gateway | `{action_id, widget_id?, request_id?}`: the user activated an `action` node. |
+
+| `session_info` | gateway → client | For clients declaring `session.info.v1`: `{session_key?, model, model_is_default, provider, context_window, context_tokens, message_count, session_cost, busy, models:[{alias, model, provider, current, unavailable}], commands:[{name, args, description, confirm}]}`. Sent after `client_hello` and after every slash command. |
+
+An op with `scope: "home"` belongs to the home screen: it has no session
+key and its own `rev` sequence, and a client keeps it apart from its
+session's surface. Only clients that declare `surface.home.v1` receive it.
+
+`rev` increases by one per applied op. A client that sees a gap (the gateway
+drops frames for a client whose send buffer is full) sends `surface_sync`.
+
+A `surface_event` becomes an ordinary user turn with the text
+`[surface action] <action_id>`, so the turn lock, approvals, steering and the
+transcript behave as if the user had typed it. Events are accepted only for
+action ids currently on that session's surface.
+
+Session scoping follows the existing token rules: a non-owner token can only
+attach to, sync or act on its own sessions.
+
+### Commands, model and context
+
+A rich client drives the session with the same slash commands as Telegram
+and the TUI, sent as ordinary chat text: `/model <alias>`, `/reset`,
+`/compact`, `/stop`, `/context`, `/status`, `/cost`, `/topic`, `/help`. The
+answer is a `command_response`. `session_info` gives the same state as data
+(the list of commands and switchable models, the model in use, the context
+window and how much of it the last prompt used), so a client can offer a
+command menu, a model picker and a context meter without parsing text.
+`session_info` is sent again after every turn, and `stream_end` carries
+`model`, `context_tokens` and `context_window` for the turn. Use
+`context_tokens` for a context meter: it is the full prompt of the turn's
+last round trip, cached part included. `prompt_tokens` is the turn's sum of
+uncached input, which stays small under prompt caching.
+
+**Several conversations at once.** A connection may keep more than one
+session going, the way the TUI keeps tabs: `session_switch` with action
+`create` makes a new session (the answer, action `created`, carries its
+key), and a `chat_message` that names a `session_key` runs in that session.
+Turns in different sessions run in parallel; only turns in the same session
+queue behind each other. Every frame the gateway sends for a turn carries
+its `session_key`, so the client sorts them. A session the connection has
+used stays open on it (the last 16): its canvas ops and its `session_info`
+keep arriving while the client shows another one, and the Display section
+of its turns still says a canvas is attached.
+
+**Sub-agents.** `session_info.subagents` lists the sub-agents the session
+spawned (`session_key`, `label`, `task`, `model`, `status`, `started_at`,
+`ended_at`), running ones and those finished in the last hour, and is sent
+again whenever one starts or ends. `/stop` in the session stops them with
+the running turn; `/stop <label or session key>` stops one of them (and
+any below it) and leaves the rest running. A sub-agent has its own
+session: `session_switch` with action `history` and its `session_key`
+returns its last 200 messages (answer action `history`, `request_id`
+passed through) without moving the connection to that session.
+
+### When the client goes away
+
+A turn runs on the gateway's lifecycle, not on the connection. If the
+client quits, crashes or loses the network, nothing is cancelled: the
+turn, its tools and its sub-agents finish and the reply is stored in the
+session. Stream frames for a connection that is gone are dropped. A client
+that comes back reads what it missed with `session_switch` `switch` or
+`history`. `watch` is `history` that also opens the session on the connection
+(answer action `watched`) without making it the active one: a client with
+several conversations sends it for each after reconnecting. `switch` and
+`watch` are followed by a `session_info` whose `busy` says
+whether a turn is still running, and when a turn ends every other
+connection that has the session open gets a `session_info` with `busy`
+false: the cue to read the stored reply.
+
+A client can ask for the opposite, per session: `session_switch` with
+action `policy`, the `session_key`, `stop_on_disconnect` true and optional
+`grace_seconds` (default 60, at most 3600). Once no connection has had
+the session open for that long, its running turn, queued turns and
+sub-agents are stopped as `/stop` would. Reconnecting and opening the
+session inside the grace period keeps the work. `session_info` reports
+`stop_on_disconnect` and `disconnect_grace_seconds`, and, once, on the
+first info after such a stop, `disconnect_stopped_at`. The setting is held
+in memory: state it again after a gateway restart.
+
+While a turn runs:
+
+- `/stop` cancels it. The client gets the `command_response` and no
+  `stream_end` for the cancelled request, so it should end its own
+  streaming state on a `/stop` response.
+- A chat message sent on the same connection is offered to the running
+  turn (steering). The client first gets a `command_response` with command
+  `queued` and the request id; then either `steered` (folded into the
+  running turn, whose reply answers it) or an ordinary `stream_start` once
+  the running turn has finished.
+
+## Connecting a client
+
+1. Build from this branch and enable the surface in the config:
+
+   ```json
+   "surface": { "enabled": true },
+   "tools":   { "enabled_tools": ["Canvas", "Widget"] },
+   "tls":     { "enabled": true }
+   ```
+
+   Add `Canvas` and `Widget` to the existing `enabled_tools` list. Run
+   `conduit config accept`, then start the gateway.
+2. Create a token for the device: `conduit token create --client-name
+   aegis-mac --role owner`. The token is printed once. An `owner` token sees
+   the home screen and may approve; an `automation` token is confined to its
+   own sessions.
+3. Read the certificate fingerprint: `conduit tls show`.
+4. In the client, enter `https://<gateway host>:18790` and the token. On
+   first connection it shows the certificate's fingerprint; compare it with
+   step 3 and trust it.
+
+Ports: `port` (default 18789) is the plain HTTP and WebSocket listener;
+`tls.port` (default 18790) is HTTPS and secure WebSocket. A client on the
+same machine can use `http://localhost:18789` with no TLS at all.
+
+## TLS
+
+`tls.enabled` adds an HTTPS listener beside the plain one and, unless
+`tls.keep_plain` is set, confines the plain listener to loopback, so other
+machines can only connect encrypted. Local tools (the TUI, health checks)
+keep using the plain port on loopback.
+
+| `tls.mode` | Certificate | Client trust |
+|---|---|---|
+| `self_signed` (default) | Made by the gateway on first start, kept in `<data_dir>/tls` (key 0600), valid ten years | The client pins its SHA-256 fingerprint |
+| `files` | `tls.cert_file` and `tls.key_file`; re-read within a minute of the certificate file changing | Whatever authority issued it |
+| `acme` | Issued and renewed automatically for `tls.acme.domains` | The ACME authority |
+
+- `tls.hosts` adds names and addresses to the self-signed certificate
+  (`localhost` and the host name are always included). A pinning client does
+  not check names, so this matters only to other clients. It applies when
+  the certificate is created; `conduit tls regenerate --yes` makes a new one,
+  which every client then has to trust again.
+- The self-signed certificate is never replaced on its own before it
+  expires, because clients pin it.
+- **ACME needs the certificate authority to reach the HTTPS listener on port
+  443 under each domain** (the TLS-ALPN-01 challenge). With Let's Encrypt
+  that means a gateway reachable from the internet. For a private gateway
+  either set `tls.acme.directory_url` to a private ACME authority on your
+  network, or use `files` with certificates renewed by another tool (a
+  DNS-challenge client, or `tailscale cert`). DNS challenges are not built
+  in.
+- The listener speaks HTTP/1.1 only, which the WebSocket upgrade requires.
+
+## Voice
+
+Clients are expected to recognize and speak on-device by default. These
+endpoints are the server half of a hybrid setup. All require a token.
+
+| Endpoint | Body | Response |
+|---|---|---|
+| `GET /api/voice/capabilities` | | `{stt, tts, tts_format, max_audio_bytes, max_text_chars, surface}` |
+| `POST /api/voice/transcribe` | raw audio, `Content-Type: audio/*` | `{"text": "..."}` |
+| `POST /api/voice/speak` | `{"text", "voice"?, "format"?, "speed"?}` | audio stream |
+
+Audio is handled in memory and is not written to disk or the transcript.
+`voice.tts` speaks to any OpenAI-compatible `/audio/speech` endpoint; point
+`base_url` at a local server to keep synthesis on your own hardware.
+
+```json
+"voice": {
+  "tts": { "enabled": true, "base_url": "http://127.0.0.1:8880/v1", "model": "tts-1", "voice": "alloy" }
+}
+```
+
+Timeouts for slow local synthesis: the gateway waits up to
+`voice.tts.response_timeout_seconds` (default 300) for the speech server to
+start answering, which matters when that server synthesizes the whole
+utterance before sending anything, and gives `/api/voice/speak` ten minutes
+to finish streaming. `/api/voice/transcribe` gets two minutes to answer
+once the audio is uploaded.
+
+## Tailnet
+
+Makes the gateway its own node on a tailnet (embedded Tailscale, `tsnet`) and
+serves the same HTTP/WebSocket API there, behind the same token auth and rate
+limits.
+
+```json
+"tailnet": {
+  "enabled": true,
+  "hostname": "conduit",
+  "auth_key": "${TS_AUTHKEY}",
+  "only": true,
+  "allowed_tags": ["tag:aegis"]
+}
+```
+
+- `only: true` binds the regular listener to loopback, so other machines can
+  reach the gateway through the tailnet and no other way. Local tooling (TUI,
+  CLI, `/health`) keeps working.
+- `allowed_logins` / `allowed_tags` are checked per connection (WhoIs) before
+  token auth. Both empty means any peer your tailnet ACLs allow. An
+  unidentifiable peer is refused.
+- `tls` (default true) serves HTTPS on 443 with the tailnet certificate for
+  the node's MagicDNS name; HTTPS must be enabled for the tailnet.
+- `auth_key` is needed only for the first start. Without one the login URL is
+  logged. The node key lives in `state_dir` (default `<data_dir>/tailnet`,
+  mode 0700).
+- Changing anything under `tailnet` is classified as security-sensitive by
+  `config.KeyRisk`.
+
+The dependency is not in the default build. To enable it:
+
+```bash
+go get tailscale.com@latest   # may raise the go directive; pick a release that suits your toolchain
+go mod tidy
+go build -tags with_tailnet -o bin/conduit ./cmd/gateway
+```
+
+A binary built without the tag refuses to start when `tailnet.enabled` is
+set, rather than silently running without it.

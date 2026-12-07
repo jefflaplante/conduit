@@ -151,6 +151,9 @@ type ChatMessage struct {
 	UserID     string `json:"user_id,omitempty"`
 	RequestID  string `json:"request_id,omitempty"` // For correlating stream responses
 	Text       string `json:"text"`
+	// Attachments are ids of images uploaded with POST /api/media, to go
+	// with this message (rich clients).
+	Attachments []string `json:"attachments,omitempty"`
 }
 
 // CommandMessage represents a slash command from a TUI/SSH client
@@ -179,16 +182,21 @@ type StreamDelta struct {
 // StreamEnd signals the completion of a streaming response
 type StreamEnd struct {
 	BaseMessage
-	SessionKey       string  `json:"session_key"`
-	RequestID        string  `json:"request_id"`
-	Content          string  `json:"content"`                     // final complete content
-	PromptTokens     int     `json:"prompt_tokens,omitempty"`     // tokens used for prompt/context
-	CompletionTokens int     `json:"completion_tokens,omitempty"` // tokens used for completion
-	TotalTokens      int     `json:"total_tokens,omitempty"`      // total tokens used
-	Model            string  `json:"model,omitempty"`             // model that generated the response
-	ContextWindow    int     `json:"context_window,omitempty"`    // model's context window size in tokens
-	RequestCost      float64 `json:"request_cost,omitempty"`      // cost of this request in USD
-	SessionCost      float64 `json:"session_cost,omitempty"`      // cumulative session cost in USD
+	SessionKey       string `json:"session_key"`
+	RequestID        string `json:"request_id"`
+	Content          string `json:"content"`                     // final complete content
+	PromptTokens     int    `json:"prompt_tokens,omitempty"`     // tokens used for prompt/context
+	CompletionTokens int    `json:"completion_tokens,omitempty"` // tokens used for completion
+	TotalTokens      int    `json:"total_tokens,omitempty"`      // total tokens used
+	Model            string `json:"model,omitempty"`             // model that generated the response
+	ContextWindow    int    `json:"context_window,omitempty"`    // model's context window size in tokens
+	// ContextTokens is how much of the window the conversation occupies:
+	// the full prompt of the turn's last round trip, cached part included.
+	// PromptTokens is not that: it is the turn's sum of uncached input, so
+	// with prompt caching it stays small however long the conversation is.
+	ContextTokens int     `json:"context_tokens,omitempty"`
+	RequestCost   float64 `json:"request_cost,omitempty"` // cost of this request in USD
+	SessionCost   float64 `json:"session_cost,omitempty"` // cumulative session cost in USD
 }
 
 // ToolEvent represents a tool execution lifecycle event
@@ -209,12 +217,17 @@ type SessionSwitch struct {
 	BaseMessage
 	SessionKey string        `json:"session_key,omitempty"`
 	UserID     string        `json:"user_id,omitempty"`
-	Action     string        `json:"action"`               // "create", "switch", "list"
+	Action     string        `json:"action"`               // "create", "switch", "list", "history", "watch", "policy"
 	RequestID  string        `json:"request_id,omitempty"` // For correlating responses with specific tabs
 	Model      string        `json:"model,omitempty"`
 	CreatedAt  time.Time     `json:"created_at,omitempty"`
 	Sessions   []SessionInfo `json:"sessions,omitempty"`
 	History    []MessageInfo `json:"history,omitempty"`
+	// Action "policy": what happens to the session's work when no client
+	// has it open any more. StopOnDisconnect nil leaves the setting as it
+	// is; GraceSeconds 0 means the default.
+	StopOnDisconnect *bool `json:"stop_on_disconnect,omitempty"`
+	GraceSeconds     int   `json:"grace_seconds,omitempty"`
 }
 
 // MessageInfo is a lightweight message representation for session history
@@ -385,6 +398,34 @@ func ParseMessage(data []byte) (interface{}, error) {
 
 	case TypeGatewayInfo:
 		var msg GatewayInfo
+		if err := json.Unmarshal(data, &msg); err != nil {
+			return nil, err
+		}
+		return &msg, nil
+
+	case TypeClientHello:
+		var msg ClientHello
+		if err := json.Unmarshal(data, &msg); err != nil {
+			return nil, err
+		}
+		return &msg, nil
+
+	case TypeSurfaceOp:
+		var msg SurfaceOp
+		if err := json.Unmarshal(data, &msg); err != nil {
+			return nil, err
+		}
+		return &msg, nil
+
+	case TypeSurfaceSync:
+		var msg SurfaceSync
+		if err := json.Unmarshal(data, &msg); err != nil {
+			return nil, err
+		}
+		return &msg, nil
+
+	case TypeSurfaceEvent:
+		var msg SurfaceEvent
 		if err := json.Unmarshal(data, &msg); err != nil {
 			return nil, err
 		}

@@ -1,0 +1,76 @@
+package protocol
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"conduit/internal/surface"
+)
+
+func TestSurfaceOpWireShape(t *testing.T) {
+	msg := &SurfaceOp{
+		BaseMessage: BaseMessage{Type: TypeSurfaceOp, ID: "so_1"},
+		SessionKey:  "sess",
+		Op: surface.Op{
+			Op:     surface.OpCanvasSet,
+			Rev:    7,
+			Canvas: &surface.Canvas{Title: "T", Root: surface.Node{"type": "divider"}},
+		},
+	}
+	raw, err := json.Marshal(msg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"type":"surface_op"`, `"session_key":"sess"`, `"op":"canvas.set"`, `"rev":7`, `"canvas":{`} {
+		if !strings.Contains(string(raw), want) {
+			t.Errorf("frame %s is missing %s", raw, want)
+		}
+	}
+
+	parsed, err := ParseMessage(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, ok := parsed.(*SurfaceOp)
+	if !ok {
+		t.Fatalf("parsed as %T", parsed)
+	}
+	if got.Rev != 7 || got.Op.Op != surface.OpCanvasSet || got.Canvas == nil || got.SessionKey != "sess" {
+		t.Fatalf("round trip lost fields: %+v", got)
+	}
+}
+
+func TestParseRichClientMessages(t *testing.T) {
+	hello, err := ParseMessage([]byte(`{"type":"client_hello","client":"aegis-macos","capabilities":["surface.v1"]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h, ok := hello.(*ClientHello); !ok || len(h.Capabilities) != 1 || h.Capabilities[0] != CapabilitySurfaceV1 {
+		t.Fatalf("hello = %#v", hello)
+	}
+
+	withTemplates, err := ParseMessage([]byte(`{"type":"client_hello","client":"aegis-macos","capabilities":["surface.v1"],"templates":[{"name":"incident","description":"d","slots":[{"name":"headline"}]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h, ok := withTemplates.(*ClientHello); !ok || len(h.Templates) != 1 || h.Templates[0].Name != "incident" || len(h.Templates[0].Slots) != 1 {
+		t.Fatalf("hello with templates = %#v", withTemplates)
+	}
+
+	ev, err := ParseMessage([]byte(`{"type":"surface_event","action_id":"restart","widget_id":"pods"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e, ok := ev.(*SurfaceEvent); !ok || e.ActionID != "restart" || e.WidgetID != "pods" {
+		t.Fatalf("event = %#v", ev)
+	}
+
+	sync, err := ParseMessage([]byte(`{"type":"surface_sync","session_key":"s"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s, ok := sync.(*SurfaceSync); !ok || s.SessionKey != "s" {
+		t.Fatalf("sync = %#v", sync)
+	}
+}

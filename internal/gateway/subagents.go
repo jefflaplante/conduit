@@ -124,6 +124,7 @@ func (g *Gateway) spawnSubAgent(ctx context.Context, task, agentId, model, label
 		Model:            modelToUse,
 		Task:             turnPreview(task),
 	}, cancel)
+	g.notifySubAgentChange(parentSessionKey) // rich clients list a session's sub-agents
 
 	// Run the sub-agent in a goroutine
 	go func() {
@@ -241,6 +242,7 @@ func (g *Gateway) finishSubAgent(sessionKey string, sp subAgentSpawn, out subAge
 		status = info.Status
 	}
 	g.recordSubAgentEnd(sessionKey, status, info.CanceledBy)
+	g.notifySubAgentChange(info.ParentSessionKey)
 
 	// conduit-38cz: never wake a parent that is itself a canceled
 	// sub-agent — the wake would start a fresh turn on it.

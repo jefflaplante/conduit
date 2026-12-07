@@ -1,0 +1,247 @@
+package gateway
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+
+	"conduit/internal/scheduler"
+	"conduit/internal/surface"
+)
+
+// The home screen: tiles that belong to the gateway rather than to a
+// session (surface/home.go). This file gives the hub its three gateway
+// dependencies: storage in the gateway DB, delivery to owner clients, and
+// the scheduler jobs behind tile refresh.
+
+// homeRefreshJobPrefix starts the id of every tile refresh job.
+const homeRefreshJobPrefix = "home-refresh-"
+
+func (g *Gateway) initSurfaceHome(hub *surface.Hub) {
+	hub.SetHomePersister(homeStore{db: func() *sql.DB {
+		if g.sessions == nil {
+			return nil
+		}
+		return g.sessions.DB()
+	}})
+	hub.SetHomeDeliverer(g.deliverHomeOp)
+	hub.SetRefreshScheduler(homeRefresher{g: g})
+}
+
+// HomeCapable reports whether the client is shown the home screen.
+func (c *Client) HomeCapable() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.home
+}
+
+func (c *Client) setHomeCapable(v bool) {
+	c.mu.Lock()
+	c.home = v
+	c.mu.Unlock()
+}
+
+func homeOpMessage(op *surface.Op) interface{} {
+	msg := surfaceOpMessage("", op)
+	msg.Scope = surface.HomeScope
+	return msg
+}
+
+// deliverHomeOp sends a home op to every client that is shown the home
+// screen, whatever session it is on.
+func (g *Gateway) deliverHomeOp(op *surface.Op) int {
+	if g.ws == nil {
+		return 0
+	}
+	g.ws.ClientMu.RLock()
+	targets := make([]*Client, 0, 2)
+	for _, c := range g.ws.Clients {
+		if c.HomeCapable() {
+			targets = append(targets, c)
+		}
+	}
+	g.ws.ClientMu.RUnlock()
+	if len(targets) == 0 {
+		return 0
+	}
+	msg := homeOpMessage(op)
+	for _, c := range targets {
+		g.sendToClient(c, msg)
+	}
+	return len(targets)
+}
+
+func (g *Gateway) sendHomeSnapshot(client *Client) {
+	if g.surface == nil || !client.HomeCapable() {
+		return
+	}
+	snap, err := g.surface.HomeSnapshot()
+	if err != nil {
+		g.logger.Warn("home screen unavailable", "error", err)
+	}
+	g.sendToClient(client, homeOpMessage(snap))
+}
+
+// homeStore keeps the home tiles in surface_home_widgets (migration 15).
+// The table is small (the widget limit bounds it), so a save rewrites it
+// in one transaction.
+type homeStore struct {
+	db func() *sql.DB
+}
+
+func (s homeStore) LoadHome() ([]*surface.Widget, error) {
+	db := s.db()
+	if db == nil {
+		return nil, errors.New("the gateway database is not open")
+	}
+	rows, err := db.Query(`SELECT id, title, ord, hidden, refresh_every, refresh_instructions, updated_at, root, span
+		FROM surface_home_widgets ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*surface.Widget
+	for rows.Next() {
+		var (
+			w            surface.Widget
+			hidden       int
+			every, instr string
+			root         string
+		)
+		if err := rows.Scan(&w.ID, &w.Title, &w.Order, &hidden, &every, &instr, &w.UpdatedAt, &root, &w.Span); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal([]byte(root), &w.Root); err != nil {
+			// One unreadable tile must not take the home screen down.
+			continue
+		}
+		w.Slot = surface.HomeScope
+		w.Hidden = hidden != 0
+		if every != "" {
+			w.Refresh = &surface.Refresh{Every: every, Instructions: instr}
+		}
+		out = append(out, &w)
+	}
+	return out, rows.Err()
+}
+
+func (s homeStore) SaveHome(widgets []*surface.Widget) error {
+	db := s.db()
+	if db == nil {
+		return errors.New("the gateway database is not open")
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.Exec(`DELETE FROM surface_home_widgets`); err != nil {
+		return err
+	}
+	for _, w := range widgets {
+		root, err := json.Marshal(w.Root)
+		if err != nil {
+			return fmt.Errorf("tile %s: %w", w.ID, err)
+		}
+		hidden := 0
+		if w.Hidden {
+			hidden = 1
+		}
+		var every, instr string
+		if w.Refresh != nil {
+			every, instr = w.Refresh.Every, w.Refresh.Instructions
+		}
+		if _, err := tx.Exec(`INSERT INTO surface_home_widgets
+			(id, title, ord, hidden, refresh_every, refresh_instructions, updated_at, root, span)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			w.ID, w.Title, w.Order, hidden, every, instr, w.UpdatedAt, string(root), w.Span); err != nil {
+			return fmt.Errorf("tile %s: %w", w.ID, err)
+		}
+	}
+	return tx.Commit()
+}
+
+// homeRefresher keeps one scheduler job per refreshing tile. The job is an
+// ordinary in-process cron job whose prompt tells the agent to update the
+// tile, so it gets the scheduler's persistence, time zone and failure
+// tracking, and shows up in the Cron tool like any other job.
+type homeRefresher struct {
+	g *Gateway
+}
+
+func homeRefreshJobID(widgetID string) string { return homeRefreshJobPrefix + widgetID }
+
+func oneLine(s string) string {
+	return strings.Join(strings.Fields(strings.Map(func(r rune) rune {
+		if r == 0 {
+			return -1
+		}
+		return r
+	}, s)), " ")
+}
+
+// homeRefreshPrompt is what the scheduled turn is asked to do.
+func homeRefreshPrompt(w *surface.Widget) string {
+	title := oneLine(w.Title)
+	if title == "" {
+		title = w.ID
+	}
+	instructions := ""
+	if w.Refresh != nil {
+		instructions = strings.ReplaceAll(w.Refresh.Instructions, "\x00", "")
+	}
+	return fmt.Sprintf(`Scheduled refresh of the home-screen tile %q (%s). Nobody is watching this turn.
+
+What the tile should show:
+%s
+
+Do this:
+1. Get the current data with your tools.
+2. Call Widget with action "list" to see the tile's present design, then Widget with action "put", slot "home", id %q and the updated root. Keep the layout and title as they are unless the note above says otherwise. Do not pass refresh_every or refresh_instructions.
+3. If the data cannot be fetched, leave the tile unchanged.
+
+Do not message anyone. Finish with one short line saying what changed or why nothing did.`,
+		w.ID, title, instructions, w.ID)
+}
+
+func (r homeRefresher) SetRefresh(w *surface.Widget, cron string) error {
+	sched := r.g.scheduler
+	if sched == nil {
+		return errors.New("the scheduler is not running")
+	}
+	title := oneLine(w.Title)
+	if title == "" {
+		title = w.ID
+	}
+	job := &scheduler.Job{
+		ID:       homeRefreshJobID(w.ID),
+		Name:     "Home tile: " + title,
+		Schedule: cron,
+		Type:     scheduler.JobTypeGo,
+		Command:  homeRefreshPrompt(w),
+		Enabled:  true,
+		Metadata: map[string]interface{}{"home_tile": w.ID},
+	}
+	// Leave an identical job alone, so restoring jobs at startup does not
+	// reset run counts and failure streaks.
+	if existing, err := sched.GetJob(job.ID); err == nil && existing != nil &&
+		existing.Command == job.Command && existing.Name == job.Name &&
+		(existing.Schedule == cron || existing.Schedule == "0 "+cron) {
+		return nil
+	}
+	return sched.AddJob(job)
+}
+
+func (r homeRefresher) ClearRefresh(widgetID string) error {
+	sched := r.g.scheduler
+	if sched == nil {
+		return nil
+	}
+	id := homeRefreshJobID(widgetID)
+	if job, err := sched.GetJob(id); err != nil || job == nil {
+		return nil // already gone
+	}
+	return sched.RemoveJob(id)
+}

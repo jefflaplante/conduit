@@ -317,6 +317,7 @@ func (c *WSClient) readPump() {
 				PromptTokens:     msg.PromptTokens,
 				CompletionTokens: msg.CompletionTokens,
 				TotalTokens:      msg.TotalTokens,
+				ContextTokens:    msg.ContextTokens,
 				Model:            msg.Model,
 				ContextWindow:    msg.ContextWindow,
 				RequestCost:      msg.RequestCost,

@@ -126,3 +126,25 @@ func TopicPrompt(ctx context.Context) string {
 	}
 	return ""
 }
+
+type ctxKeyDisplayPrompt struct{}
+
+// WithDisplayPrompt attaches a note saying that a rich client (a canvas,
+// and perhaps the home screen) is showing this conversation right now. The
+// gateway renders it per turn. An empty note is a no-op, so a turn nobody
+// is watching on a canvas carries nothing and its prompt is unchanged.
+func WithDisplayPrompt(ctx context.Context, prompt string) context.Context {
+	if prompt == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, ctxKeyDisplayPrompt{}, prompt)
+}
+
+// DisplayPrompt returns the display note from ctx, or "" when no rich
+// client is attached to the conversation.
+func DisplayPrompt(ctx context.Context) string {
+	if v, ok := ctx.Value(ctxKeyDisplayPrompt{}).(string); ok {
+		return v
+	}
+	return ""
+}

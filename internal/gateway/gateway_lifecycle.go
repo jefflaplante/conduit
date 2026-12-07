@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"conduit/internal/gateway/dashboard"
+	"conduit/internal/media"
 	"conduit/internal/middleware"
 	internalssh "conduit/internal/ssh"
 	"conduit/internal/tui"
@@ -111,12 +112,28 @@ func (g *Gateway) buildHTTPServer() *http.Server {
 	mux.Handle("/dashboard/brain", dashboard.BrainHandler())
 	mux.Handle("/dashboard/assets/", http.StripPrefix("/dashboard/assets/", dashboard.AssetsHandler()))
 
+	// Voice endpoints for rich clients (rich_client_voice.go). Registered
+	// unconditionally; handlers return 503 when the backend is not
+	// configured.
+	mux.Handle("/api/voice/capabilities", protect(http.HandlerFunc(g.handleVoiceCapabilities)))
+	mux.Handle("/api/voice/transcribe", protect(
+		limitRequestBody(http.HandlerFunc(g.handleVoiceTranscribe), g.config.Voice.GetMaxAudioBytes())))
+	mux.Handle("/api/voice/speak", protect(
+		limitRequestBody(http.HandlerFunc(g.handleVoiceSpeak), MaxRequestBodySize)))
+
+	// Images for rich clients (rich_client_media.go): GET /api/media/<id>
+	// serves a stored image, POST /api/media accepts an upload (owner
+	// tokens only). The upload body is capped at the store's limit.
+	mediaHandler := protect(limitRequestBody(http.HandlerFunc(g.handleMedia), media.DefaultMaxBytes))
+	mux.Handle("/api/media", mediaHandler)
+	mux.Handle("/api/media/", mediaHandler)
+
 	// Inject request_id into every HTTP request so auth and rate-limit logs
 	// can be correlated across the entire request lifecycle.
 	requestIDMiddleware := middleware.NewRequestIDMiddleware()
 
 	return &http.Server{
-		Addr:           fmt.Sprintf(":%d", g.config.Port),
+		Addr:           g.config.HTTPListenAddr(),
 		Handler:        requestIDMiddleware.Wrap(mux),
 		MaxHeaderBytes: serverMaxHeaderBytes,
 		ReadTimeout:    serverReadTimeout,
@@ -336,6 +353,26 @@ func (g *Gateway) Start(ctx context.Context) error {
 		return fmt.Errorf("failed to bind HTTP listener on %s: %w", server.Addr, err)
 	}
 
+	// Join the tailnet (when configured) before anything else starts, so a
+	// gateway that is meant to be tailnet-only never runs without it.
+	stopTailnet, err := g.startTailnet(ctx, server.Handler)
+	if err != nil {
+		_ = listener.Close()
+		return fmt.Errorf("failed to start tailnet listener: %w", err)
+	}
+	defer stopTailnet()
+
+	// HTTPS listener (when configured). Like the tailnet, a gateway that
+	// was told to serve TLS must not come up without it: with TLS on, the
+	// plain listener is loopback-only, so remote clients would be locked
+	// out silently.
+	stopTLS, err := g.startTLS(server.Handler)
+	if err != nil {
+		_ = listener.Close()
+		return fmt.Errorf("failed to start TLS listener: %w", err)
+	}
+	defer stopTLS()
+
 	// Start channel manager
 	if err := g.startChannels(ctx); err != nil {
 		_ = listener.Close()
@@ -350,6 +387,15 @@ func (g *Gateway) Start(ctx context.Context) error {
 			g.logger.Warn("skipping heartbeat initialization to avoid wiping cron_jobs.json")
 		} else {
 			schedulerReady = true
+		}
+	}
+
+	// Home tiles own their refresh jobs: restore any the scheduler's file
+	// lost (after Start, so existing jobs are loaded first).
+	if schedulerReady && g.surface != nil {
+		g.pruneMedia()
+		if err := g.surface.ReconcileRefresh(); err != nil {
+			g.logger.Warn("home tile refresh jobs not fully restored", "error", err)
 		}
 	}
 

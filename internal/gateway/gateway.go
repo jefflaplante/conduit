@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"sync"
 	"time"
 
@@ -20,13 +21,16 @@ import (
 	"conduit/internal/heartbeat"
 	"conduit/internal/logging"
 	"conduit/internal/mcp"
+	"conduit/internal/media"
 	"conduit/internal/middleware"
 	"conduit/internal/mqtt"
 	"conduit/internal/mqttevents"
 	"conduit/internal/scheduler"
 	"conduit/internal/sessions"
 	"conduit/internal/skills"
+	"conduit/internal/speech"
 	"conduit/internal/stt"
+	"conduit/internal/surface"
 	"conduit/internal/tools"
 	"conduit/internal/tools/debuglog"
 	"conduit/internal/topics"
@@ -90,6 +94,17 @@ type Gateway struct {
 	// used by per-connection goroutines. Extracted into WebSocketService to
 	// break the Gateway god-object.
 	ws *WebSocketService
+
+	// Rich-client subsystems (rich_client.go): the canvas/widget surface
+	// and the voice endpoints. All nil when not configured.
+	surface *surface.Hub
+	// media stores images for rich clients (rich_client_media.go); nil
+	// when the store could not be opened. mediaHTTPClient replaces the
+	// SSRF-guarded client for image URLs in tests.
+	media           *media.Store
+	mediaHTTPClient *http.Client
+	transcriber     stt.Transcriber
+	synthesizer     speech.Synthesizer
 
 	// ctx is the gateway-lifecycle context, bound by Start. It is shared with
 	// WebSocketService but also used by sibling goroutines (subagents,
@@ -395,6 +410,7 @@ func New(cfg *config.Config) (*Gateway, error) {
 		transcriber = stt.NewWhisperTranscriber(gw.config.STT.APIKey, gw.config.STT.Model)
 	}
 	gw.channelManager.RegisterFactory(telegram.NewFactoryWithDB(sessionStore.DB(), transcriber))
+	gw.initVoice(transcriber)
 	gw.channelManager.RegisterFactory(tuiAdapter.NewFactory(nil)) // TUI factory for dynamic adapter creation
 
 	// Now inject dependencies into tools registry to break the cycle
