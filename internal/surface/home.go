@@ -112,6 +112,32 @@ func (h *Hub) loadLocked() error {
 const MaxHomeSpan = 4
 
 func (h *Hub) ApplyHome(op *Op) (*Result, error) {
+	return h.applyHome(op, false)
+}
+
+// DismissHome closes a home tile on the user's behalf, without an agent
+// turn. A tile with a refresh schedule is kept, with its schedule, and
+// marked Dismissed: clients stop showing it until its content next
+// changes. Any other tile is removed. kept reports which happened.
+func (h *Hub) DismissHome(id string) (res *Result, kept bool, err error) {
+	w, ok := h.HomeWidget(id)
+	if !ok {
+		return nil, false, fmt.Errorf("surface: no home tile %q", id)
+	}
+	if w.Refresh == nil || w.Hidden {
+		res, err = h.ApplyHome(&Op{Op: OpWidgetRemove, WidgetID: id})
+		return res, false, err
+	}
+	closed := *w
+	closed.Dismissed = true
+	res, err = h.applyHome(&Op{Op: OpWidgetPut, Widget: &closed}, true)
+	return res, true, err
+}
+
+// applyHome is ApplyHome; dismissed is the Dismissed flag a put stores
+// (true only from DismissHome, so a tool cannot set it and every other
+// put clears it).
+func (h *Hub) applyHome(op *Op, dismissed bool) (*Result, error) {
 	if op == nil {
 		return nil, fmt.Errorf("surface: nil op")
 	}
@@ -138,6 +164,7 @@ func (h *Hub) ApplyHome(op *Op) (*Result, error) {
 		w := *op.Widget
 		w.Slot = HomeScope
 		w.UpdatedAt = ""
+		w.Dismissed = dismissed
 		prev := before[w.ID]
 		if w.Span < 0 || w.Span > MaxHomeSpan {
 			return nil, verr("widget.span", "is %d: a home tile is 1 to %d columns wide", w.Span, MaxHomeSpan)
