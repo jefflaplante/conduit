@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"fmt"
+	"strings"
 )
 
 // Stop cancels the running turn for sessionKey and drops every turn queued
@@ -72,4 +73,58 @@ func subAgentsLine(n int) string {
 		return ""
 	}
 	return fmt.Sprintf(" (%d sub-agent(s) stopped)", n)
+}
+
+// StopSubAgent is "/stop <target>": it stops one running sub-agent of
+// parentKey (and the sub-agents below it), leaving the parent's own turn
+// and its other sub-agents alone. target is the sub-agent's session key or
+// its label; it must be a descendant of parentKey, so a command in one
+// conversation cannot reach another conversation's sub-agents.
+//
+// The parent is woken with the cancellation, as it is when a tool cancels
+// a sub-agent: an agent waiting on the sub-agent has to learn it is gone.
+func (r *TurnRunner) StopSubAgent(parentKey, target string) (SubAgentInfo, int, error) {
+	if parentKey == "" || target == "" {
+		return SubAgentInfo{}, 0, fmt.Errorf("name the sub-agent to stop: /stop <label>")
+	}
+	info, ok := r.SubAgent(target)
+	if ok && !r.subagents.isAncestor(parentKey, info.SessionKey) {
+		ok = false // someone else's sub-agent: treated as not found
+	}
+	if !ok {
+		info, ok = r.subagents.findByLabel(parentKey, target)
+	}
+	if !ok {
+		return SubAgentInfo{}, 0, fmt.Errorf("no sub-agent %q in this conversation", target)
+	}
+	if info.Status != SubAgentRunning {
+		return info, 0, fmt.Errorf("sub-agent %s already %s", subAgentName(info), info.Status)
+	}
+	n := r.CancelSubAgent(info.SessionKey, "owner (/stop)", false)
+	return info, n, nil
+}
+
+func subAgentName(info SubAgentInfo) string {
+	if info.Label != "" {
+		return info.Label
+	}
+	return info.SessionKey
+}
+
+// stopSubAgentResponse runs "/stop <target>" and words the outcome.
+func stopSubAgentResponse(r *TurnRunner, parentKey, target string) (string, bool) {
+	info, n, err := r.StopSubAgent(parentKey, target)
+	if err != nil {
+		return err.Error(), false
+	}
+	if n > 1 {
+		return fmt.Sprintf("Stopping sub-agent %s and %d below it...", subAgentName(info), n-1), true
+	}
+	return fmt.Sprintf("Stopping sub-agent %s...", subAgentName(info)), true
+}
+
+// stopTarget returns the argument of "/stop <target>", or "" for a bare
+// "/stop".
+func stopTarget(text string) string {
+	return strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(text), "/stop"))
 }

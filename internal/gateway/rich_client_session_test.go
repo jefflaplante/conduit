@@ -239,3 +239,92 @@ func TestSessionInfoListsSubAgentsAndFollowsThem(t *testing.T) {
 		t.Fatal("session info went to a connection that does not have the session open")
 	}
 }
+
+func TestStopOneSubAgent(t *testing.T) {
+	gw, store, _ := newTestGatewayWithRouter(t)
+	parent, err := store.GetOrCreateSession("user1", "ws_test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner := gw.turns()
+	canceled := map[string]bool{}
+	register := func(key, parentKey, label string) {
+		runner.RegisterSubAgent(SubAgentInfo{SessionKey: key, ParentSessionKey: parentKey, Label: label, StartedAt: time.Now()},
+			func() { canceled[key] = true })
+	}
+	register("sub_a", parent.Key, "survey")
+	register("sub_b", parent.Key, "compare")
+	register("sub_a_child", "sub_a", "dig")
+	register("sub_other", "someone-else", "theirs")
+
+	// By label: the sub-agent and the one below it, nothing else.
+	resp, ok := stopSubAgentResponse(runner, parent.Key, "survey")
+	if !ok || !canceled["sub_a"] || !canceled["sub_a_child"] || canceled["sub_b"] || canceled["sub_other"] {
+		t.Fatalf("stop by label: %q ok=%v canceled=%v", resp, ok, canceled)
+	}
+	// By session key.
+	if _, ok := stopSubAgentResponse(runner, parent.Key, "sub_b"); !ok || !canceled["sub_b"] {
+		t.Fatalf("stop by key: canceled=%v", canceled)
+	}
+	// Another conversation's sub-agent is out of reach, by key or label.
+	for _, target := range []string{"sub_other", "theirs", "nothing"} {
+		if resp, ok := stopSubAgentResponse(runner, parent.Key, target); ok || canceled["sub_other"] {
+			t.Fatalf("stop %q: %q ok=%v", target, resp, ok)
+		}
+	}
+	// Twice is an error that says so, not a second cancel.
+	if info, _ := runner.SubAgent("sub_b"); info.Status != SubAgentRunning {
+		if resp, ok := stopSubAgentResponse(runner, parent.Key, "sub_b"); ok {
+			t.Fatalf("stopping a stopped sub-agent succeeded: %q", resp)
+		}
+	}
+
+	if stopTarget("/stop") != "" || stopTarget("/stop  survey ") != "survey" {
+		t.Fatal("stopTarget")
+	}
+
+	// Over the WebSocket: "/stop <label>" answers and does not stop the tree.
+	register("sub_c", parent.Key, "third")
+	client := newTestWSClient("rich")
+	gw.handleWebSocketCommandFromChat(context.Background(), client, "ws_test", "user1", parent.Key, "/stop third")
+	msg := drainClientMessage(t, client)
+	if msg["command"] != "/stop" || !canceled["sub_c"] {
+		t.Fatalf("ws /stop third: %v canceled=%v", msg, canceled)
+	}
+}
+
+func TestSessionHistoryDoesNotMoveTheClient(t *testing.T) {
+	gw, store, _ := newTestGatewayWithRouter(t)
+	mine, _ := store.GetOrCreateSession("user1", "ws_test")
+	sub, _ := store.GetOrCreateSession("user1", "subagent_x")
+	if _, err := store.AddMessage(sub.Key, "user", "Survey the alpha logs", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.AddMessage(sub.Key, "assistant", "Three things stand out.", nil); err != nil {
+		t.Fatal(err)
+	}
+
+	client := newTestWSClient("rich")
+	client.SetSessionKey(mine.Key)
+	gw.handleWebSocketSessionSwitch(client, &protocol.SessionSwitch{Action: "history", SessionKey: sub.Key, RequestID: "sub-1"})
+	msg := nextOfType(t, client, string(protocol.TypeSessionSwitch))
+	history, _ := msg["history"].([]interface{})
+	if msg["action"] != "history" || msg["request_id"] != "sub-1" || msg["session_key"] != sub.Key || len(history) != 2 {
+		t.Fatalf("history answer = %v", msg)
+	}
+	if first := history[0].(map[string]interface{}); first["role"] != "user" || first["content"] != "Survey the alpha logs" {
+		t.Fatalf("first message = %v", first)
+	}
+	if client.SessionKey() != mine.Key {
+		t.Fatalf("reading history moved the client to %q", client.SessionKey())
+	}
+
+	// A token that does not own the session cannot read it.
+	other := newTestWSClient("other")
+	other.Owner = false
+	other.UserID = "someone-else"
+	gw.handleWebSocketSessionSwitch(other, &protocol.SessionSwitch{Action: "history", SessionKey: sub.Key})
+	if msg := drainClientMessage(t, other); msg["type"] != string(protocol.TypeErrorResponse) || msg["code"] != "forbidden" {
+		t.Fatalf("history for another user's session = %v", msg)
+	}
+}

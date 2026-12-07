@@ -120,6 +120,16 @@ func (g *Gateway) handleCommand(ctx context.Context, msg *protocol.IncomingMessa
 	}
 
 	// Check for /stop command
+	if target := stopTarget(text); target != "" && strings.HasPrefix(text, "/stop ") {
+		// One sub-agent of this session, by label or session key.
+		resp, stopped := stopSubAgentResponse(g.turns(), session.Key, target)
+		if stopped {
+			g.sendCommandResponse(msg, "🛑 "+resp)
+		} else {
+			g.sendCommandResponse(msg, "ℹ️ "+resp)
+		}
+		return true
+	}
 	if text == "/stop" {
 		// conduit-31jg.23: cancels the RUNNING turn and drops turns queued
 		// behind it (see TurnRunner.Stop).
@@ -210,6 +220,7 @@ func (g *Gateway) handleHelpCommand(msg *protocol.IncomingMessage) {
 /cost - Show detailed cost breakdown
 /compact - Compact context by summarizing older messages
 /stop - Stop current operation
+/stop <label> - Stop one sub-agent
 /ring - Show debug ring buffer activity
 /topic - List topics; /topic <slug> switches (creates if new)
 /topic park|close <slug> - Summarize and park / archive a topic

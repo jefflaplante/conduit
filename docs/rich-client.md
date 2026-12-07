@@ -250,7 +250,11 @@ of its turns still says a canvas is attached.
 spawned (`session_key`, `label`, `task`, `model`, `status`, `started_at`,
 `ended_at`), running ones and those finished in the last hour, and is sent
 again whenever one starts or ends. `/stop` in the session stops them with
-the running turn.
+the running turn; `/stop <label or session key>` stops one of them (and
+any below it) and leaves the rest running. A sub-agent has its own
+session: `session_switch` with action `history` and its `session_key`
+returns its last 200 messages (answer action `history`, `request_id`
+passed through) without moving the connection to that session.
 
 While a turn runs:
 

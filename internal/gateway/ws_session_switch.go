@@ -85,6 +85,42 @@ func (g *Gateway) handleWebSocketSessionSwitch(client *Client, msg *protocol.Ses
 			History:    history,
 		})
 
+	case "history":
+		// Read a session's recent messages without moving to it. A rich
+		// client uses it to show a sub-agent's transcript: the sub-agent
+		// has its own session, and the client's active session must stay
+		// where it is.
+		if msg.SessionKey == "" {
+			g.sendErrorToClient(client, "", "invalid_request", "Session key required for history")
+			return
+		}
+		session, err := g.sessions.GetSession(msg.SessionKey)
+		if err != nil {
+			g.sendErrorToClient(client, "", "session_error", "Session not found")
+			return
+		}
+		if !wsCanAccessSession(client, session) {
+			g.logger.Warn("websocket session history denied", "client", client.Role, "session_key", msg.SessionKey)
+			g.sendErrorToClient(client, "", "forbidden", "This token cannot access that session")
+			return
+		}
+		messages, _ := g.sessions.GetMessages(session.Key, 200)
+		history := make([]protocol.MessageInfo, 0, len(messages))
+		for _, m := range messages {
+			history = append(history, protocol.MessageInfo{Role: m.Role, Content: m.Content, Timestamp: m.Timestamp})
+		}
+		g.sendToClient(client, &protocol.SessionSwitch{
+			BaseMessage: protocol.BaseMessage{
+				Type:      protocol.TypeSessionSwitch,
+				ID:        fmt.Sprintf("ss_%d", time.Now().UnixNano()),
+				Timestamp: time.Now(),
+			},
+			SessionKey: session.Key,
+			Action:     "history",
+			RequestID:  msg.RequestID,
+			History:    history,
+		})
+
 	case "list":
 		// Get all sessions for this user
 		sessions, err := g.sessions.GetSessionsByUser(userID, 50)

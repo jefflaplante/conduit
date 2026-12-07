@@ -27,7 +27,7 @@ var sessionInfoCommands = []protocol.SessionCommand{
 	{Name: "/context", Description: "Show context window usage"},
 	{Name: "/compact", Description: "Summarize older messages to free context"},
 	{Name: "/reset", Description: "Clear the conversation and start fresh", Confirm: true},
-	{Name: "/stop", Description: "Stop the current operation"},
+	{Name: "/stop", Args: "[sub-agent]", Description: "Stop the current operation, or one sub-agent by label"},
 	{Name: "/status", Description: "Show session info"},
 	{Name: "/cost", Description: "Show the cost breakdown"},
 	{Name: "/topic", Args: "[slug|home|park|close|rename|persona|stitch]", Description: "List, switch or manage topics"},
