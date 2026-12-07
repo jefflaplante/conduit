@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"conduit/internal/ai"
 	"conduit/internal/protocol"
 )
 
@@ -102,5 +103,52 @@ func TestSessionInfoFollowsCommandsForClientsThatAskedForIt(t *testing.T) {
 	})
 	if got := nextOfType(t, hello, string(protocol.TypeSessionInfo)); got["session_key"] != sess.Key {
 		t.Fatalf("hello session_info = %v", got)
+	}
+}
+
+// The context meter follows the conversation: stream_end reports how much
+// of the window is occupied (cached prompt included), not the turn's
+// uncached input, and a client that asked for session info gets it again
+// after every turn.
+func TestTurnEndReportsContextOccupancy(t *testing.T) {
+	gw, store, _ := newTestGatewayWithRouter(t)
+	sess, err := store.GetOrCreateSession("user1", "ws_test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// What the router records for the turn: occupancy, not the uncached sum.
+	_ = store.SetSessionContext(sess.Key, "last_prompt_tokens", "41250")
+
+	client := newTestWSClient("rich")
+	client.setSessionInfoCapable(true)
+	sink := &wsTurnSink{g: gw, client: client, sessionKey: sess.Key, requestID: "r1"}
+	sink.Finish(context.Background(), &TurnResult{
+		Content: "done", Raw: "done",
+		// With prompt caching almost all of the prompt is a cache read.
+		Usage: &ai.Usage{PromptTokens: 12, CompletionTokens: 300, CacheReadInputTokens: 41000, CacheCreationInputTokens: 238},
+	})
+
+	end := nextOfType(t, client, string(protocol.TypeStreamEnd))
+	if end["context_tokens"] != float64(41250) || end["prompt_tokens"] != float64(12) || end["context_window"] != float64(8000) {
+		t.Fatalf("stream_end = %v", end)
+	}
+	info := nextOfType(t, client, string(protocol.TypeSessionInfo))
+	if info["context_tokens"] != float64(41250) || info["session_key"] != sess.Key {
+		t.Fatalf("session_info after the turn = %v", info)
+	}
+
+	// A turn that reports no usage still refreshes the meter from the store.
+	_ = store.SetSessionContext(sess.Key, "last_prompt_tokens", "52000")
+	sink.Finish(context.Background(), &TurnResult{Content: "again", Raw: "again"})
+	if info := nextOfType(t, client, string(protocol.TypeSessionInfo)); info["context_tokens"] != float64(52000) {
+		t.Fatalf("session_info without usage = %v", info)
+	}
+
+	// A client that did not ask gets the stream end and nothing more.
+	plain := newTestWSClient("plain")
+	(&wsTurnSink{g: gw, client: plain, sessionKey: sess.Key, requestID: "r2"}).Finish(
+		context.Background(), &TurnResult{Content: "x", Raw: "x"})
+	if msg := drainClientMessage(t, plain); msg["type"] != string(protocol.TypeStreamEnd) || len(plain.Send) != 0 {
+		t.Fatalf("plain client: %v, %d more queued", msg["type"], len(plain.Send))
 	}
 }

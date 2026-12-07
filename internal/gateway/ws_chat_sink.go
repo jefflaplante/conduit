@@ -115,6 +115,7 @@ func (s *wsTurnSink) streamEnd(content string, res *TurnResult) {
 		end.PromptTokens = res.Usage.PromptTokens
 		end.CompletionTokens = res.Usage.CompletionTokens
 		end.TotalTokens = res.Usage.TotalTokens
+		end.ContextTokens = res.Usage.Context()
 		end.Model = res.Model
 		if s.g.ai != nil {
 			// The model's window, so a client can show how full the
@@ -161,6 +162,7 @@ func (s *wsTurnSink) Finish(_ context.Context, res *TurnResult) {
 		s.g.sendErrorToClient(s.client, s.sessionKey, "ai_error", ai.UserFriendlyError(res.Err))
 		// Send StreamEnd with empty content to signal completion
 		s.streamEnd("", nil)
+		s.sessionInfo()
 		return
 	}
 	if !res.Delivered() {
@@ -168,10 +170,21 @@ func (s *wsTurnSink) Finish(_ context.Context, res *TurnResult) {
 		// streaming state.
 		log.Printf("Silent response detected in WS chat (%d chars), suppressing", len(res.Raw))
 		s.streamEnd("", res)
+		s.sessionInfo()
 		return
 	}
 	// Sanitize internal markers — TUI doesn't support reply threading
 	s.streamEnd(channels.SanitizeOutgoingText(res.Content), res)
+	s.sessionInfo()
+}
+
+// sessionInfo tells a client that shows the session's state (model,
+// context meter; session.info.v1) where it stands after the turn. The
+// numbers come from the session store, which the router has updated by
+// now, so the meter agrees with /context even when the turn reported no
+// usage of its own.
+func (s *wsTurnSink) sessionInfo() {
+	s.g.sendSessionInfo(s.client, s.sessionKey)
 }
 
 // toolEventArgs renders a tool call's arguments for a client's activity

@@ -229,8 +229,11 @@ answer is a `command_response`. `session_info` gives the same state as data
 (the list of commands and switchable models, the model in use, the context
 window and how much of it the last prompt used), so a client can offer a
 command menu, a model picker and a context meter without parsing text.
-`stream_end` carries `model`, `prompt_tokens` and `context_window` for each
-turn in between.
+`session_info` is sent again after every turn, and `stream_end` carries
+`model`, `context_tokens` and `context_window` for the turn. Use
+`context_tokens` for a context meter: it is the full prompt of the turn's
+last round trip, cached part included. `prompt_tokens` is the turn's sum of
+uncached input, which stays small under prompt caching.
 
 While a turn runs:
 
