@@ -453,6 +453,39 @@ func TestHTMLNode(t *testing.T) {
 	}
 }
 
+func TestWeatherIcons(t *testing.T) {
+	scene := Node{"type": "stack", "children": []interface{}{
+		map[string]interface{}{"type": "icon", "name": "partly-cloudy-night", "size": "xl", "label": "Partly cloudy"},
+		map[string]interface{}{"type": "metric", "label": "Springfield", "value": "11", "unit": "°C", "icon": "rain"},
+		map[string]interface{}{"type": "kv", "pairs": []interface{}{
+			map[string]interface{}{"k": "Tomorrow", "v": "10° / 4°", "icon": "clear-day"},
+		}},
+	}}
+	if _, err := Validate(scene, DefaultLimits()); err != nil {
+		t.Fatalf("Validate: %v", err)
+	}
+	for name, raw := range map[string]string{
+		"no name":        `{"type":"icon"}`,
+		"unknown name":   `{"type":"icon","name":"meteor-shower"}`,
+		"bad size":       `{"type":"icon","name":"rain","size":"huge"}`,
+		"metric unknown": `{"type":"metric","label":"x","value":"1","icon":"meteor-shower"}`,
+	} {
+		if _, err := Validate(mustNode(t, raw), DefaultLimits()); err == nil {
+			t.Errorf("%s: accepted, want rejection", name)
+		}
+	}
+	seen := map[string]bool{}
+	for _, name := range WeatherIcons {
+		if seen[name] {
+			t.Errorf("icon %q is listed twice", name)
+		}
+		seen[name] = true
+	}
+	if doc := SchemaDoc(); !strings.Contains(doc, "- icon: ") || !strings.Contains(doc, "thunderstorm") {
+		t.Error("SchemaDoc does not list the icon names")
+	}
+}
+
 // An html node's pictures are stored like image nodes, and the saved scene
 // keeps their media ids alive.
 func TestHTMLNodeImages(t *testing.T) {

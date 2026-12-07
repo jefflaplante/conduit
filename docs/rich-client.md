@@ -68,6 +68,19 @@ description lengths (`surface.SanitizeTemplates`).
 - `text` is one line or label, shaped with `style`, `size` (`xs` to `xl`),
   `weight`, `italic` and `align`.
 
+### Icons
+
+An `icon` node draws a symbol by `name` in the client's own artwork (`size`
+`s` to `xl`, optional `label`; default colors unless `tone` is set).
+`metric` and `kv` pairs take `icon` too, drawn beside the value. The names
+are a closed list (`surface.WeatherIcons`), so an unknown one is refused
+before it reaches a client: `clear-day`, `clear-night`,
+`partly-cloudy-day`, `partly-cloudy-night`, `cloudy`, `fog`, `haze`,
+`smoke`, `drizzle`, `rain`, `heavy-rain`, `showers-day`, `showers-night`,
+`thunderstorm`, `snow`, `sleet`, `hail`, `wind`, `tornado`, `hurricane`,
+`hot`, `cold`, `sunrise`, `sunset`, `humidity`, `umbrella`, `rainbow`,
+`moon`.
+
 ### HTML
 
 An `html` node carries the agent's own HTML and CSS (`value`, up to 100,000

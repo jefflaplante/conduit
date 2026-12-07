@@ -45,6 +45,20 @@ func DefaultLimits() Limits {
 	}
 }
 
+// WeatherIcons are the names an icon can have: weather conditions, day
+// and night where they differ, plus a few readings that sit beside them.
+// The client owns the artwork; an unknown name never reaches it.
+var WeatherIcons = []string{
+	"clear-day", "clear-night",
+	"partly-cloudy-day", "partly-cloudy-night",
+	"cloudy", "fog", "haze", "smoke",
+	"drizzle", "rain", "heavy-rain", "showers-day", "showers-night",
+	"thunderstorm", "snow", "sleet", "hail",
+	"wind", "tornado", "hurricane",
+	"hot", "cold", "sunrise", "sunset",
+	"humidity", "umbrella", "rainbow", "moon",
+}
+
 // Node is one scene-graph node as decoded from JSON.
 type Node = map[string]interface{}
 
@@ -193,6 +207,13 @@ var specs = map[string]nodeSpec{
 		"unit":  str(false),
 		"delta": str(false),
 		"trend": enum("up", "down", "flat"),
+		"icon":  enum(WeatherIcons...), // drawn beside the value
+	}},
+	// A symbol the client draws in its own style, chosen by name.
+	"icon": {props: map[string]propSpec{
+		"name":  reqEnum(WeatherIcons...),
+		"size":  enum("s", "m", "l", "xl"),
+		"label": str(false), // what it means, for a caption and for assistive technology
 	}},
 	"gauge": {props: map[string]propSpec{
 		"label": str(false),
@@ -256,6 +277,7 @@ var specs = map[string]nodeSpec{
 			"v":    str(true),
 			"tone": tone(),
 			"href": link(false),
+			"icon": enum(WeatherIcons...),
 		}),
 	}},
 	"graph": {props: map[string]propSpec{
