@@ -105,7 +105,7 @@ A rich client sends a picture in two steps:
 1. `POST /api/media` with the image as the raw body (owner tokens only;
    optional `X-Filename`). The answer is
    `{id, media_type, bytes, width, height, path}`.
-2. A `chat` frame with `attachments: ["<id>", ...]` (up to 6) next to its
+2. A `chat_message` frame with `attachments: ["<id>", ...]` (up to 6) next to its
    `text`, which may be empty.
 
 The turn then runs like a Telegram photo: a provider that takes images
@@ -197,7 +197,7 @@ All frames share the existing envelope (`type`, `id`, `timestamp`).
 
 | Frame | Direction | Purpose |
 |---|---|---|
-| `chat` | client → gateway | The existing chat frame; rich clients may add `attachments: [media id, ...]` (see Images from the user). |
+| `chat_message` | client → gateway | The existing chat frame; rich clients may add `attachments: [media id, ...]` (see Images from the user). |
 | `client_hello` | client → gateway | `{client, version, capabilities:["surface.v1"], session_key?, templates?}`. Clients that never send it get the plain chat protocol. |
 | `surface_op` | gateway → client | `{session_key, scope?, op, rev, ...}`; `op` is `canvas.set`, `canvas.patch`, `canvas.clear`, `widget.put`, `widget.patch`, `widget.remove`, `widget.clear` or `snapshot`. |
 | `surface_sync` | client → gateway | Ask for a `snapshot` (`scope: "home"` for the home screen). Send it after learning the session key and whenever `rev` skips. |
