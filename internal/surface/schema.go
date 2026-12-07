@@ -148,12 +148,24 @@ var specs = map[string]nodeSpec{
 	"markdown": {props: map[string]propSpec{
 		"value": longText(true),
 	}},
-	// HTML and CSS, drawn by the client in a locked-down web view: page
-	// scripts do not run and nothing is fetched (see doc.go and
-	// docs/rich-client.md). The gateway bounds the size and does not
-	// rewrite the markup; containment is the client's job.
+	// HTML and CSS, drawn by the client in a locked-down web view (see
+	// doc.go and docs/rich-client.md). Nothing is fetched from the network.
+	// `scripts` lets the page's own inline scripts run; `images` are
+	// pictures the gateway stores (like an image node) and the markup
+	// shows with <img src="media:NAME">. The gateway bounds the size and
+	// does not rewrite the markup; containment is the client's job.
 	"html": {props: map[string]propSpec{
-		"value": markup(true),
+		"value":   markup(true),
+		"scripts": boolean(),
+		"images": objects(false, map[string]propSpec{
+			"name":       str(true),
+			"path":       str(false),
+			"url":        str(false),
+			"media":      str(false),
+			"media_type": str(false),
+			"w":          num(false),
+			"h":          num(false),
+		}),
 	}},
 	// A picture: a file in the workspace (path) or on the web (url). The
 	// gateway stores it and fills in media, media_type, w and h; the

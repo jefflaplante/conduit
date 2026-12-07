@@ -71,20 +71,40 @@ description lengths (`surface.SanitizeTemplates`).
 ### HTML
 
 An `html` node carries the agent's own HTML and CSS (`value`, up to 100,000
-characters; a fragment or a whole document) for layouts the other nodes
-cannot express. It is as tall as its content, or scrolls inside `height`.
+characters; a fragment or a whole document) for layouts and interactive
+screens the other nodes cannot express. It is as tall as its content, or
+scrolls inside `height`.
+
+- `scripts: true` lets the page's own inline scripts and event handlers
+  run. Without it the page is static.
+- `images` lists pictures as `[{name, path | url}]`. The gateway stores
+  each one exactly as it does for an `image` node (sandbox check for
+  `path`, SSRF guard for `url`) and fills in `media` and `media_type`. The
+  markup shows one with `<img src="media:NAME">`; the client answers that
+  address from the gateway's media store with its own token. They count
+  toward the limit of 24 pictures per scene.
 
 The gateway bounds the size and passes the markup through unchanged.
 **Containment is the client's job**, and a client that renders `html` must
 do all of this (Aegis does):
 
-- page scripts do not run (inline, `on…` attributes, `javascript:` links);
-- nothing is fetched: a content policy of `default-src 'none'` with only
-  inline styles and `data:` images and fonts allowed, no frames, no
-  `<base>`, no form submission;
-- no navigation: an `http`/`https` link opens in the user's browser, like
-  any other link, and every other navigation is refused;
-- no cookies or storage shared with anything else.
+- nothing is fetched from the network, with or without scripts: a content
+  policy of `default-src 'none'` that allows only inline styles, `data:`
+  and `media:` images, `data:` fonts and, when `scripts` is set, inline
+  scripts. No `connect-src`, so no fetch, XHR, WebSocket or beacon; no
+  frames, no `<base>`, no form submission;
+- page scripts are off entirely unless `scripts` is set;
+- no navigation: every navigation after the first load is refused. A link
+  to an `http`/`https` address opens in the user's browser; from a page
+  with scripts the user is asked first, with the full address shown,
+  because a script can follow a link by itself and the address could
+  carry what is on the page;
+- no bridge from the page to the app or the agent, no camera or
+  microphone, no cookies or storage shared with anything else.
+
+What scripts can still do: use the device's CPU and memory, and read
+whatever the agent put in that page. So a page with `scripts` should not
+embed text copied from an untrusted source as markup.
 
 The client supplies the page's starting look (transparent background, its
 own text color and font) and CSS variables for its theme: `--text`, `--dim`,
@@ -92,7 +112,9 @@ own text color and font) and CSS variables for its theme: `--text`, `--dim`,
 `--panel`. A client without a web view shows a placeholder.
 
 ```json
-{"type": "html", "value": "<style>.card{border:1px solid var(--line);padding:12px}</style><div class=\"card\"><h2>Rollout</h2><p>3 of 3 pods ready.</p></div>"}
+{"type": "html", "scripts": true,
+ "images": [{"name": "chart", "path": "charts/restarts.png"}],
+ "value": "<style>.card{border:1px solid var(--line);padding:12px}</style><div class=\"card\"><img src=\"media:chart\"><button onclick=\"this.textContent='3 of 3 pods ready'\">Show status</button></div>"}
 ```
 
 ### Links

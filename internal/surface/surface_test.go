@@ -447,8 +447,57 @@ func TestHTMLNode(t *testing.T) {
 			t.Errorf("%s: accepted, want rejection", name)
 		}
 	}
-	if doc := SchemaDoc(); !strings.Contains(doc, "- html: value*=html") || !strings.Contains(doc, "scripts do not run") {
-		t.Error("SchemaDoc does not describe the html node")
+	doc := SchemaDoc()
+	if !strings.Contains(doc, "value*=html") || !strings.Contains(doc, "scripts=bool") || !strings.Contains(doc, "media:NAME") {
+		t.Errorf("SchemaDoc does not describe the html node")
+	}
+}
+
+// An html node's pictures are stored like image nodes, and the saved scene
+// keeps their media ids alive.
+func TestHTMLNodeImages(t *testing.T) {
+	hub := NewHub(NewStore(DefaultLimits(), 0))
+	images := &fakeImages{}
+	hub.SetImageImporter(images)
+	scene := Node{"type": "stack", "children": []interface{}{
+		map[string]interface{}{
+			"type": "html", "scripts": true,
+			"value": "<img src=\"media:chart\"><img src=\"media:logo\">",
+			"images": []interface{}{
+				map[string]interface{}{"name": "chart", "path": "charts/restarts.png"},
+				map[string]interface{}{"name": "logo", "url": "https://example.com/logo.png"},
+			},
+		},
+		map[string]interface{}{"type": "image", "path": "charts/other.png"},
+	}}
+	n, err := hub.ResolveImages(context.Background(), scene)
+	if err != nil || n != 3 {
+		t.Fatalf("ResolveImages = %d, %v; want 3 images", n, err)
+	}
+	if _, err := Validate(scene, DefaultLimits()); err != nil {
+		t.Fatalf("the resolved scene does not validate: %v", err)
+	}
+	html := scene["children"].([]interface{})[0].(map[string]interface{})
+	for _, entry := range html["images"].([]interface{}) {
+		img := entry.(map[string]interface{})
+		if id, _ := img["media"].(string); id == "" || img["media_type"] == nil {
+			t.Fatalf("picture %v was not stored", img)
+		}
+	}
+	if ids := MediaIDs(scene); len(ids) != 3 {
+		t.Fatalf("MediaIDs = %v, want 3", ids)
+	}
+
+	for name, entries := range map[string][]interface{}{
+		"bad name":     {map[string]interface{}{"name": "not a name!", "path": "a.png"}},
+		"name twice":   {map[string]interface{}{"name": "a", "path": "a.png"}, map[string]interface{}{"name": "a", "path": "b.png"}},
+		"no source":    {map[string]interface{}{"name": "a"}},
+		"path and url": {map[string]interface{}{"name": "a", "path": "a.png", "url": "https://example.com/a.png"}},
+	} {
+		bad := Node{"type": "html", "value": "<p>x</p>", "images": entries}
+		if _, err := hub.ResolveImages(context.Background(), bad); err == nil {
+			t.Errorf("%s: accepted, want rejection", name)
+		}
 	}
 }
 
