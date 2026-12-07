@@ -50,10 +50,24 @@ func TestAcceptNew_MalformedKnownHostsFailsClosed(t *testing.T) {
 		c.Close()
 		t.Fatal("accept-new connected despite known_hosts pinning a different key")
 	}
-	assert.Contains(t, err.Error(), "known_hosts")
+	// Either the file is refused as a whole (older x/crypto, which fails
+	// to parse the bad line) or the bad line is skipped and the pin still
+	// holds (newer x/crypto). Both are closed; what must not happen is the
+	// connection above succeeding.
+	msg := err.Error()
+	assert.True(t, strings.Contains(msg, "known_hosts") || strings.Contains(msg, "key mismatch"),
+		"unexpected refusal: %s", msg)
 
-	_, err = buildHostKeyCallback(acceptNewPool(kh))
-	assert.Error(t, err, "an unparseable known_hosts must not yield an accept-anything callback")
+	cb, err := buildHostKeyCallback(acceptNewPool(kh))
+	if err == nil {
+		// The callback was built from the lines that do parse. It must
+		// still refuse a key other than the pinned one: an unparseable
+		// known_hosts must not yield an accept-anything callback.
+		remote, rerr := net.ResolveTCPAddr("tcp", srv.addr)
+		require.NoError(t, rerr)
+		assert.Error(t, cb(srv.addr, remote, otherHostKey(t)),
+			"a key that is not the pinned one was accepted")
+	}
 
 	// The bad file was left as it was: nothing got appended.
 	data, rerr := os.ReadFile(kh)

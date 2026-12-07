@@ -34,7 +34,7 @@ func appliedSecret() *corev1.Secret {
 			Annotations: map[string]string{lastAppliedKey: last, "owner": "team-alpha"},
 			ManagedFields: []metav1.ManagedFieldsEntry{{
 				Manager: "kubectl-client-side-apply", Operation: metav1.ManagedFieldsOperationUpdate,
-				FieldsType: "FieldsV1", FieldsV1: &metav1.FieldsV1{Raw: []byte(`{"f:data":{"f:password":{}}}`)},
+				FieldsType: "FieldsV1", FieldsV1: managedFields(`{"f:data":{"f:password":{}}}`),
 			}},
 		},
 		Data:       map[string][]byte{"password": []byte("s3cr3t-b64-value")},
@@ -125,4 +125,14 @@ func TestK8sTool_SecretValuesNeverReturned(t *testing.T) {
 		require.True(t, res.Success, "%v: %s", args, res.Error)
 		assertNoSecretValues(t, res)
 	}
+}
+
+// managedFields builds a FieldsV1 through its JSON form: the Raw field is
+// deprecated in newer apimachinery.
+func managedFields(raw string) *metav1.FieldsV1 {
+	fields := &metav1.FieldsV1{}
+	if err := fields.UnmarshalJSON([]byte(raw)); err != nil {
+		panic(err)
+	}
+	return fields
 }
