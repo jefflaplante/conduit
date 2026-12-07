@@ -68,6 +68,15 @@ description lengths (`surface.SanitizeTemplates`).
 - `text` is one line or label, shaped with `style`, `size` (`xs` to `xl`),
   `weight`, `italic` and `align`.
 
+### Checklists
+
+A `checklist` node is a to-do list: `items` of `{id, label, done?, detail?,
+href?}`. On a home tile the client draws a checkbox per item and the user
+ticks them off; each tick is a `surface_check` frame the gateway applies
+without an agent turn. The agent is not told, so the schema notes ask it to
+read the tile before rewriting it and to keep each item's `done`. On a
+canvas or a pinned widget the list is shown and cannot be ticked.
+
 ### Icons
 
 An `icon` node draws a symbol by `name` in the client's own artwork (`size`
@@ -284,6 +293,7 @@ All frames share the existing envelope (`type`, `id`, `timestamp`).
 | `surface_op` | gateway → client | `{session_key, scope?, op, rev, ...}`; `op` is `canvas.set`, `canvas.patch`, `canvas.clear`, `widget.put`, `widget.patch`, `widget.remove`, `widget.clear` or `snapshot`. |
 | `surface_sync` | client → gateway | Ask for a `snapshot` (`scope: "home"` for the home screen). Send it after learning the session key and whenever `rev` skips. |
 | `surface_event` | client → gateway | `{action_id, widget_id?, request_id?}`: the user activated an `action` node. |
+| `surface_check` | client → gateway | `{scope: "home", widget_id, item_id, done}`: the user ticked or unticked an item of a `checklist` on a home tile. Applied at once, without an agent turn: the tile is stored with that flag changed (schedule, width and place kept) and every home client gets the `widget.put`. Owner connections only. An unknown tile or item is answered with a home `snapshot`. |
 | `surface_dismiss` | client → gateway | `{scope: "home", widget_id}`: the user closed a home tile. Applied at once, without an agent turn. A tile with a refresh schedule keeps it and is marked `dismissed` (a `widget.put` with `dismissed: true`): clients hide it until its next change, which clears the flag. A tile without a schedule is removed (`widget.remove`). Owner connections only. An unknown id is answered with a home `snapshot`. |
 
 | `session_info` | gateway → client | For clients declaring `session.info.v1`: `{session_key?, model, model_is_default, provider, context_window, context_tokens, message_count, session_cost, busy, models:[{alias, model, provider, current, unavailable}], commands:[{name, args, description, confirm}]}`. Sent after `client_hello` and after every slash command. |

@@ -10,6 +10,8 @@ const (
 	TypeSurfaceEvent MessageType = "surface_event" // client -> gateway: the user activated an action node
 	// client -> gateway: the user dismissed a home tile in the client
 	TypeSurfaceDismiss MessageType = "surface_dismiss"
+	// client -> gateway: the user ticked or unticked a checklist item on a home tile
+	TypeSurfaceCheck MessageType = "surface_check"
 )
 
 // CapabilitySessionInfoV1 is declared by clients that want session_info:
@@ -148,4 +150,15 @@ type SurfaceDismiss struct {
 	BaseMessage
 	Scope    string `json:"scope,omitempty"` // "home"; the only scope so far
 	WidgetID string `json:"widget_id"`
+}
+
+// SurfaceCheck ticks or unticks one item of a checklist on a home tile.
+// Like SurfaceDismiss it is applied directly, without an agent turn, and
+// only connections that are shown the home screen may send it.
+type SurfaceCheck struct {
+	BaseMessage
+	Scope    string `json:"scope,omitempty"` // "home"; the only scope so far
+	WidgetID string `json:"widget_id"`
+	ItemID   string `json:"item_id"`
+	Done     bool   `json:"done"`
 }

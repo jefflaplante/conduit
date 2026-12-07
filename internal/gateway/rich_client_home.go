@@ -122,6 +122,39 @@ func (g *Gateway) handleSurfaceDismiss(client *Client, msg *protocol.SurfaceDism
 	}
 }
 
+// handleSurfaceCheck ticks or unticks a checklist item on a home tile for
+// the user. No agent turn is involved: the tile is stored with the new
+// flag and every client showing the home screen gets it. A tile or item
+// that is no longer there is answered with a home snapshot.
+func (g *Gateway) handleSurfaceCheck(client *Client, msg *protocol.SurfaceCheck) {
+	if g.surface == nil {
+		return
+	}
+	if !client.HomeCapable() {
+		g.sendErrorToClient(client, "", "forbidden", "This connection cannot change the home screen")
+		return
+	}
+	if msg.Scope != "" && msg.Scope != surface.HomeScope {
+		g.sendErrorToClient(client, "", "invalid_request", "Only checklists on home tiles can be ticked")
+		return
+	}
+	if !surface.ValidID(msg.WidgetID) || !surface.ValidID(msg.ItemID) {
+		g.sendErrorToClient(client, "", "invalid_request", "Malformed tile or item id")
+		return
+	}
+	res, changed, err := g.surface.CheckHome(msg.WidgetID, msg.ItemID, msg.Done)
+	if err != nil {
+		g.sendHomeSnapshot(client)
+		return
+	}
+	if !changed {
+		return
+	}
+	for _, w := range res.Warnings {
+		g.logger.Warn("checklist item ticked", "widget", msg.WidgetID, "warning", w)
+	}
+}
+
 // homeStore keeps the home tiles in surface_home_widgets (migration 15).
 // The table is small (the widget limit bounds it), so a save rewrites it
 // in one transaction.

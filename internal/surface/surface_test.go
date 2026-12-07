@@ -453,6 +453,29 @@ func TestHTMLNode(t *testing.T) {
 	}
 }
 
+func TestChecklist(t *testing.T) {
+	list := Node{"type": "checklist", "items": []interface{}{
+		map[string]interface{}{"id": "milk", "label": "Buy milk", "detail": "2 litres"},
+		map[string]interface{}{"id": "call", "label": "Call the plumber", "done": true, "href": "https://example.com/plumber"},
+	}}
+	if _, err := Validate(list, DefaultLimits()); err != nil {
+		t.Fatalf("Validate: %v", err)
+	}
+	for name, raw := range map[string]string{
+		"no items":      `{"type":"checklist"}`,
+		"item no id":    `{"type":"checklist","items":[{"label":"x"}]}`,
+		"item no label": `{"type":"checklist","items":[{"id":"a"}]}`,
+		"done a string": `{"type":"checklist","items":[{"id":"a","label":"x","done":"yes"}]}`,
+	} {
+		if _, err := Validate(mustNode(t, raw), DefaultLimits()); err == nil {
+			t.Errorf("%s: accepted, want rejection", name)
+		}
+	}
+	if doc := SchemaDoc(); !strings.Contains(doc, "- checklist: ") {
+		t.Error("SchemaDoc does not describe checklist")
+	}
+}
+
 func TestWeatherIcons(t *testing.T) {
 	scene := Node{"type": "stack", "children": []interface{}{
 		map[string]interface{}{"type": "icon", "name": "partly-cloudy-night", "size": "xl", "label": "Partly cloudy"},

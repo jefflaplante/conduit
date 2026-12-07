@@ -340,3 +340,85 @@ func TestUserDismissesHomeTile(t *testing.T) {
 		t.Fatalf("refresh jobs cleared = %v, want none", refresher.cleared)
 	}
 }
+
+// Ticking a checklist item on a home tile takes no agent turn, keeps the
+// tile's schedule, and is for owner connections only.
+func TestUserTicksChecklistItem(t *testing.T) {
+	gw, _, _ := newTestGatewayWithRouter(t)
+	hub := surface.NewHub(surface.NewStore(surface.DefaultLimits(), 0))
+	refresher := &recordingRefresher{}
+	hub.SetRefreshScheduler(refresher)
+	gw.surface = hub
+	if _, err := hub.ApplyHome(&surface.Op{Op: surface.OpWidgetPut, Widget: &surface.Widget{
+		ID: "todo", Title: "To do", Span: 2,
+		Refresh: &surface.Refresh{Every: "1d", Instructions: "Bring the list up to date"},
+		Root: surface.Node{"type": "stack", "children": []interface{}{
+			map[string]interface{}{"type": "checklist", "items": []interface{}{
+				map[string]interface{}{"id": "milk", "label": "Buy milk"},
+				map[string]interface{}{"id": "call", "label": "Call the plumber", "done": true},
+			}},
+		}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	// "id=done" for every item, in order.
+	state := func() string {
+		w, ok := hub.HomeWidget("todo")
+		if !ok {
+			t.Fatal("the tile is gone")
+		}
+		if w.Span != 2 || w.Refresh == nil || w.Refresh.Every != "1d" {
+			t.Fatalf("the tile lost its width or schedule: %+v", w)
+		}
+		list := w.Root["children"].([]interface{})[0].(map[string]interface{})
+		var out []string
+		for _, entry := range list["items"].([]interface{}) {
+			item := entry.(map[string]interface{})
+			done, _ := item["done"].(bool)
+			out = append(out, fmt.Sprintf("%s=%v", item["id"], done))
+		}
+		return strings.Join(out, ",")
+	}
+	check := func(c *Client, widget, item string, done bool) {
+		gw.handleSurfaceCheck(c, &protocol.SurfaceCheck{Scope: "home", WidgetID: widget, ItemID: item, Done: done})
+	}
+
+	stranger := newTestWSClient("stranger")
+	check(stranger, "todo", "milk", true)
+	if msg := drainClientMessage(t, stranger); msg["type"] != "error_response" {
+		t.Fatalf("a non-home client got %v, want an error", msg)
+	}
+	if got := state(); got != "milk=false,call=true" {
+		t.Fatalf("after a refused tick: %q", got)
+	}
+
+	owner := newTestWSClient("owner")
+	owner.setSurfaceCapable(true)
+	owner.setHomeCapable(true)
+	check(owner, "todo", "milk", true)
+	check(owner, "todo", "call", false)
+	if got := state(); got != "milk=true,call=false" {
+		t.Fatalf("after two ticks: %q", got)
+	}
+	// The same state again changes nothing and sends nothing.
+	check(owner, "todo", "milk", true)
+	if got := state(); got != "milk=true,call=false" {
+		t.Fatalf("after a repeated tick: %q", got)
+	}
+	select {
+	case data := <-owner.Send:
+		t.Fatalf("unexpected frame: %s", data)
+	default:
+	}
+	// An item or tile that is not there: the client is brought up to date.
+	check(owner, "todo", "gone", true)
+	check(owner, "nothing", "milk", true)
+	for i := 0; i < 2; i++ {
+		if msg := nextOfType(t, owner, "surface_op"); msg["op"] != "snapshot" {
+			t.Fatalf("got %v, want a home snapshot", msg)
+		}
+	}
+	if len(refresher.cleared) != 0 {
+		t.Fatalf("a tick removed the refresh job: %v", refresher.cleared)
+	}
+}

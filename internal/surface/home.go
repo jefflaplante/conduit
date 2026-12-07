@@ -1,6 +1,7 @@
 package surface
 
 import (
+	"encoding/json"
 	"fmt"
 	"hash/fnv"
 	"regexp"
@@ -132,6 +133,86 @@ func (h *Hub) DismissHome(id string) (res *Result, kept bool, err error) {
 	closed.Dismissed = true
 	res, err = h.applyHome(&Op{Op: OpWidgetPut, Widget: &closed}, true)
 	return res, true, err
+}
+
+// CheckHome ticks or unticks one item of a checklist on a home tile, on
+// the user's behalf and without an agent turn. The tile is stored again
+// with that one flag changed; its schedule, width and place are kept. It
+// reports whether anything changed (false when the item already had that
+// state).
+func (h *Hub) CheckHome(widgetID, itemID string, done bool) (*Result, bool, error) {
+	w, ok := h.HomeWidget(widgetID)
+	if !ok {
+		return nil, false, fmt.Errorf("surface: no home tile %q", widgetID)
+	}
+	root, err := deepCloneNode(w.Root)
+	if err != nil {
+		return nil, false, err
+	}
+	found, changed := setChecked(root, itemID, done, 0)
+	if !found {
+		return nil, false, fmt.Errorf("surface: tile %q has no checklist item %q", widgetID, itemID)
+	}
+	if !changed {
+		return &Result{}, false, nil
+	}
+	next := *w
+	next.Root = root
+	res, err := h.applyHome(&Op{Op: OpWidgetPut, Widget: &next}, w.Dismissed)
+	return res, err == nil, err
+}
+
+// deepCloneNode copies a whole tree, so a change to the copy cannot reach
+// the stored node.
+func deepCloneNode(n Node) (Node, error) {
+	raw, err := json.Marshal(n)
+	if err != nil {
+		return nil, err
+	}
+	var out Node
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// setChecked finds the first checklist item with itemID under v and sets
+// its done flag. It reports whether the item exists and whether the flag
+// changed.
+func setChecked(v interface{}, itemID string, done bool, depth int) (found, changed bool) {
+	if depth > 64 {
+		return false, false
+	}
+	switch t := v.(type) {
+	case map[string]interface{}:
+		if typ, _ := t["type"].(string); typ == "checklist" {
+			items, _ := t["items"].([]interface{})
+			for _, entry := range items {
+				item, ok := entry.(map[string]interface{})
+				if !ok {
+					continue
+				}
+				if id, _ := item["id"].(string); id == itemID {
+					was, _ := item["done"].(bool)
+					item["done"] = done
+					return true, was != done
+				}
+			}
+			return false, false
+		}
+		for _, child := range t {
+			if f, c := setChecked(child, itemID, done, depth+1); f {
+				return f, c
+			}
+		}
+	case []interface{}:
+		for _, child := range t {
+			if f, c := setChecked(child, itemID, done, depth+1); f {
+				return f, c
+			}
+		}
+	}
+	return false, false
 }
 
 // applyHome is ApplyHome; dismissed is the Dismissed flag a put stores
