@@ -197,12 +197,16 @@ clean:
 	rm -f coverage.out coverage.html
 	rm -f conduit.db *.db
 
-# Download Go dependencies
+# Download Go dependencies.
+# No `go get ./...` or `go mod tidy` here: both resolve imports inside
+# tag-gated files too (e.g. with_tailnet's tailscale.com/tsnet, which
+# requires go >= 1.27.4) and would rewrite go.mod/go.sum. This target
+# only fetches what the module files already pin; run `go mod tidy`
+# by hand when dependencies intentionally change.
 deps:
 	@echo "Downloading Go dependencies..."
-	$(GOGET) -d ./...
-	go mod tidy
-	go mod verify
+	$(GOCMD) mod download
+	$(GOCMD) mod verify
 
 # Install channel adapter dependencies (if any TypeScript adapters exist)
 channel-deps:
