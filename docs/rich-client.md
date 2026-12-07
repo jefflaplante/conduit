@@ -438,13 +438,19 @@ limits.
 - Changing anything under `tailnet` is classified as security-sensitive by
   `config.KeyRisk`.
 
-The dependency is not in the default build. To enable it:
+The embedded node is not in the default build (it adds the Tailscale
+client to the binary). `tailscale.com` is already pinned in `go.mod`; build
+with the tag:
 
 ```bash
-go get tailscale.com@latest   # may raise the go directive; pick a release that suits your toolchain
-go mod tidy
-go build -tags with_tailnet -o bin/conduit ./cmd/gateway
+make build-full                                  # every optional tool plus the tailnet
+make build-custom TOOLS="tailnet"                # the default tools plus the tailnet
+make build-custom TOOLS="datadog k8s tailnet"    # a chosen set
+./install.sh                                     # deploys bin/conduit as usual
 ```
+
+The `full` container image includes it. CI builds, vets, tests and lints
+the tagged file with the rest.
 
 A binary built without the tag refuses to start when `tailnet.enabled` is
 set, rather than silently running without it.

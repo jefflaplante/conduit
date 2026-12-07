@@ -19,10 +19,11 @@ GOTEST=$(GOCMD) test
 GOGET=$(GOCMD) get
 GOFMT=gofmt
 GOLINT=golint
-# Pinned staticcheck (2026.1). v0.7.0 is the newest release whose go.mod
-# accepts Go 1.25; v0.8.x requires Go 1.26. GOTOOLCHAIN=local stops `go run`
-# from silently downloading a newer toolchain.
-STATICCHECK_VERSION=v0.7.0
+# Pinned staticcheck (2026.2). v0.8.x is the first line that reads Go 1.27
+# export data; v0.7.0 fails on it with "export data version 5 is greater
+# than maximum supported". GOTOOLCHAIN=local stops `go run` from silently
+# downloading a newer toolchain. Bump this together with the go directive.
+STATICCHECK_VERSION=v0.8.2
 STATICCHECK=GOTOOLCHAIN=local $(GOCMD) run honnef.co/go/tools/cmd/staticcheck@$(STATICCHECK_VERSION)
 
 # Version information
@@ -76,7 +77,10 @@ build-prod:
 # Optional Tool Build Variants
 # =============================================================================
 # Build tags for optional tools
-OPTIONAL_TOOLS := datadog k8s pagerduty sre mqtt ssh unifi
+# "tailnet" is not a tool: with_tailnet compiles the embedded Tailscale
+# listener (gateway/tailnet_tsnet.go). It is in this list so the full build,
+# vet, race tests and staticcheck cover that file too.
+OPTIONAL_TOOLS := datadog k8s pagerduty sre mqtt ssh unifi tailnet
 SRE_TOOLS := datadog pagerduty sre
 IOT_TOOLS := mqtt unifi
 
@@ -199,8 +203,7 @@ clean:
 
 # Download Go dependencies.
 # No `go get ./...` or `go mod tidy` here: both resolve imports inside
-# tag-gated files too (e.g. with_tailnet's tailscale.com/tsnet, which
-# requires go >= 1.27.4) and would rewrite go.mod/go.sum. This target
+# tag-gated files too and would rewrite go.mod/go.sum. This target
 # only fetches what the module files already pin; run `go mod tidy`
 # by hand when dependencies intentionally change.
 deps:

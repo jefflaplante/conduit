@@ -31,7 +31,7 @@ jobs:
             build_tags: ""
             suffix: ""
           - name: full
-            build_tags: "with_datadog,with_k8s,with_pagerduty,with_sre,with_mqtt,with_ssh,with_unifi"
+            build_tags: "with_datadog,with_k8s,with_pagerduty,with_sre,with_mqtt,with_ssh,with_unifi,with_tailnet"
             suffix: "-full"
           - name: sre
             build_tags: "with_datadog,with_pagerduty,with_sre"
