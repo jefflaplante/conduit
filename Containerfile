@@ -7,7 +7,12 @@
 # The release line go.mod names (the image sets GOTOOLCHAIN=local, so an
 # older one refuses to build). The tag follows 1.27.x patch releases; bump
 # it together with the go directive.
-FROM docker.io/library/golang:1.27-alpine AS builder
+#
+# The builder always runs on the build machine's own architecture
+# (BUILDPLATFORM) and cross-compiles for the target (GOARCH below, no cgo).
+# Without --platform a multi-platform build runs the Go compiler for arm64
+# under QEMU emulation, which took the full image past 35 minutes.
+FROM --platform=$BUILDPLATFORM docker.io/library/golang:1.27-alpine AS builder
 
 # Install build dependencies
 RUN apk add --no-cache git make ca-certificates tzdata

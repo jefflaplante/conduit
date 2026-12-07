@@ -95,8 +95,13 @@ jobs:
           load: true
           push: false
           tags: conduit-smoke:${{ matrix.variant.name }}
+          # The same build args as the published build below, so its amd64
+          # compile step is a cache hit instead of a second compile.
           build-args: |
             VERSION=${{ steps.version.outputs.version }}
+            GIT_COMMIT=${{ steps.version.outputs.git_commit }}
+            GIT_TAG=${{ steps.version.outputs.git_tag }}
+            BUILD_DATE=${{ steps.version.outputs.build_date }}
             BUILD_TAGS=${{ matrix.variant.build_tags }}
           cache-from: type=gha,scope=${{ matrix.variant.name }}
           platforms: linux/amd64
