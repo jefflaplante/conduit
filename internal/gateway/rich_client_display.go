@@ -63,7 +63,7 @@ func (g *Gateway) displaysFor(sessionKey string) attachedDisplays {
 	seen := map[string]struct{}{}
 	g.ws.ClientMu.RLock()
 	for _, c := range g.ws.Clients {
-		if !c.SurfaceCapable() || c.SessionKey() != sessionKey {
+		if !c.SurfaceCapable() || !c.Watches(sessionKey) {
 			continue
 		}
 		out.count++

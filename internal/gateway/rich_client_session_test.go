@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"testing"
+	"time"
 
 	"conduit/internal/ai"
 	"conduit/internal/protocol"
@@ -150,5 +151,91 @@ func TestTurnEndReportsContextOccupancy(t *testing.T) {
 		context.Background(), &TurnResult{Content: "x", Raw: "x"})
 	if msg := drainClientMessage(t, plain); msg["type"] != string(protocol.TypeStreamEnd) || len(plain.Send) != 0 {
 		t.Fatalf("plain client: %v, %d more queued", msg["type"], len(plain.Send))
+	}
+}
+
+// A connection can have several sessions open (threads). Each stays
+// watched after the client moves on, so its canvas and its session info
+// still reach the connection.
+func TestClientWatchesEverySessionItOpened(t *testing.T) {
+	c := newTestWSClient("threads")
+	if c.Watches("") || c.Watches("a") {
+		t.Fatal("a new client watches nothing")
+	}
+	c.SetSessionKey("a")
+	c.SetSessionKey("b")
+	if c.SessionKey() != "b" || !c.Watches("a") || !c.Watches("b") || c.Watches("c") {
+		t.Fatalf("after two sessions: active=%q", c.SessionKey())
+	}
+	// Bounded: the oldest is forgotten, the active one never is.
+	for i := 0; i < maxWatchedSessions; i++ {
+		c.SetSessionKey("s" + string(rune('A'+i)))
+	}
+	if c.Watches("a") || c.Watches("b") || !c.Watches(c.SessionKey()) {
+		t.Fatal("the watch list is not bounded as intended")
+	}
+	// Coming back to a session moves it to the front of the line.
+	c.SetSessionKey("sA")
+	for i := 0; i < maxWatchedSessions-1; i++ {
+		c.SetSessionKey("t" + string(rune('A'+i)))
+	}
+	if !c.Watches("sA") {
+		t.Fatal("a re-opened session was evicted as if it were the oldest")
+	}
+}
+
+func TestSessionInfoListsSubAgentsAndFollowsThem(t *testing.T) {
+	gw, store, _ := newTestGatewayWithRouter(t)
+	parent, err := store.GetOrCreateSession("user1", "ws_test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := newTestWSClient("rich")
+	client.setSessionInfoCapable(true)
+	client.SetSessionKey(parent.Key)
+	// The client has moved to another thread; the parent is still open.
+	client.SetSessionKey("another-thread")
+	gw.ws.ClientMu.Lock()
+	gw.ws.Clients[client.ID] = client
+	gw.ws.ClientMu.Unlock()
+
+	gw.sendSessionInfo(client, parent.Key)
+	info := nextOfType(t, client, string(protocol.TypeSessionInfo))
+	if list, ok := info["subagents"].([]interface{}); !ok || len(list) != 0 {
+		t.Fatalf("subagents without any = %v", info["subagents"])
+	}
+
+	gw.turns().RegisterSubAgent(SubAgentInfo{
+		SessionKey: "subagent_1", ParentSessionKey: parent.Key, Label: "survey",
+		Task: "Survey the alpha logs", Status: SubAgentRunning, StartedAt: time.Now(),
+	}, func() {})
+	gw.notifySubAgentChange(parent.Key)
+	info = nextOfType(t, client, string(protocol.TypeSessionInfo))
+	list, _ := info["subagents"].([]interface{})
+	if len(list) != 1 {
+		t.Fatalf("subagents = %v", info["subagents"])
+	}
+	sub := list[0].(map[string]interface{})
+	if sub["label"] != "survey" || sub["status"] != "running" || sub["task"] != "Survey the alpha logs" || info["session_key"] != parent.Key {
+		t.Fatalf("subagent = %v", sub)
+	}
+
+	gw.turns().finishSubAgent("subagent_1", SubAgentCompleted)
+	gw.notifySubAgentChange(parent.Key)
+	info = nextOfType(t, client, string(protocol.TypeSessionInfo))
+	sub = info["subagents"].([]interface{})[0].(map[string]interface{})
+	if sub["status"] != "completed" || sub["ended_at"] == nil {
+		t.Fatalf("finished subagent = %v", sub)
+	}
+
+	// A connection that never opened the parent is not told.
+	other := newTestWSClient("other")
+	other.setSessionInfoCapable(true)
+	gw.ws.ClientMu.Lock()
+	gw.ws.Clients[other.ID] = other
+	gw.ws.ClientMu.Unlock()
+	gw.notifySubAgentChange(parent.Key)
+	if len(other.Send) != 0 {
+		t.Fatal("session info went to a connection that does not have the session open")
 	}
 }

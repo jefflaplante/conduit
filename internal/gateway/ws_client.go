@@ -46,6 +46,7 @@ type Client struct {
 	// exits so the send-pump stops instead of leaking until shutdown.
 	mu          sync.Mutex
 	sessionKey  string
+	watched     []string           // sessions this connection has open, newest last (Watches)
 	surface     bool               // declared surface.v1 in client_hello (rich_client.go)
 	templates   []surface.Template // layouts the client offered in client_hello (rich_client.go)
 	home        bool               // owner client that declared surface.home.v1 (rich_client_home.go)
@@ -68,7 +69,52 @@ func (c *Client) SessionKey() string {
 func (c *Client) SetSessionKey(key string) {
 	c.mu.Lock()
 	c.sessionKey = key
+	c.watchLocked(key)
 	c.mu.Unlock()
+}
+
+// maxWatchedSessions bounds how many sessions one connection keeps open.
+const maxWatchedSessions = 16
+
+// watchLocked records that the connection has key open. A client that
+// keeps several conversations going at once (threads in a rich client,
+// tabs in the TUI) has several; the active key is only the one it used
+// last. The oldest is forgotten beyond maxWatchedSessions.
+func (c *Client) watchLocked(key string) {
+	if key == "" {
+		return
+	}
+	for i, k := range c.watched {
+		if k == key {
+			c.watched = append(c.watched[:i], c.watched[i+1:]...)
+			break
+		}
+	}
+	c.watched = append(c.watched, key)
+	if len(c.watched) > maxWatchedSessions {
+		c.watched = c.watched[len(c.watched)-maxWatchedSessions:]
+	}
+}
+
+// Watches reports whether the connection has the session open: it is the
+// active one, or one the connection used earlier and may still be showing
+// (a background thread). Surface ops and session info for a watched
+// session are delivered to the connection, which sorts them by session.
+func (c *Client) Watches(key string) bool {
+	if key == "" {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.sessionKey == key {
+		return true
+	}
+	for _, k := range c.watched {
+		if k == key {
+			return true
+		}
+	}
+	return false
 }
 
 // Done returns a channel that is closed once the client's read loop has

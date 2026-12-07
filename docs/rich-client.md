@@ -235,6 +235,23 @@ command menu, a model picker and a context meter without parsing text.
 last round trip, cached part included. `prompt_tokens` is the turn's sum of
 uncached input, which stays small under prompt caching.
 
+**Several conversations at once.** A connection may keep more than one
+session going, the way the TUI keeps tabs: `session_switch` with action
+`create` makes a new session (the answer, action `created`, carries its
+key), and a `chat_message` that names a `session_key` runs in that session.
+Turns in different sessions run in parallel; only turns in the same session
+queue behind each other. Every frame the gateway sends for a turn carries
+its `session_key`, so the client sorts them. A session the connection has
+used stays open on it (the last 16): its canvas ops and its `session_info`
+keep arriving while the client shows another one, and the Display section
+of its turns still says a canvas is attached.
+
+**Sub-agents.** `session_info.subagents` lists the sub-agents the session
+spawned (`session_key`, `label`, `task`, `model`, `status`, `started_at`,
+`ended_at`), running ones and those finished in the last hour, and is sent
+again whenever one starts or ends. `/stop` in the session stops them with
+the running turn.
+
 While a turn runs:
 
 - `/stop` cancels it. The client gets the `command_response` and no

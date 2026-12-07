@@ -68,11 +68,44 @@ func (g *Gateway) sendSessionInfo(client *Client, sessionKey string) {
 		ID:        fmt.Sprintf("si_%d", time.Now().UnixNano()),
 		Timestamp: time.Now(),
 	}
+	info.SubAgents = []protocol.SessionSubAgent{}
 	if session != nil {
 		info.SessionKey = session.Key
-		info.Busy = g.ws != nil && g.turns().Busy(session.Key)
+		if g.ws != nil {
+			info.Busy = g.turns().Busy(session.Key)
+			for _, sub := range g.turns().SubAgents(session.Key) {
+				entry := protocol.SessionSubAgent{
+					SessionKey: sub.SessionKey, Label: sub.Label, Task: sub.Task, Model: sub.Model,
+					Status: string(sub.Status), StartedAt: sub.StartedAt.UTC().Format(time.RFC3339),
+				}
+				if !sub.EndedAt.IsZero() {
+					entry.EndedAt = sub.EndedAt.UTC().Format(time.RFC3339)
+				}
+				info.SubAgents = append(info.SubAgents, entry)
+			}
+		}
 	}
 	g.sendToClient(client, info)
+}
+
+// notifySubAgentChange tells every connection that has the parent session
+// open, and shows session state, that its sub-agents changed (one was
+// spawned, finished, failed or was canceled).
+func (g *Gateway) notifySubAgentChange(parentSessionKey string) {
+	if g.ws == nil || parentSessionKey == "" {
+		return
+	}
+	g.ws.ClientMu.RLock()
+	var targets []*Client
+	for _, c := range g.ws.Clients {
+		if c.SessionInfoCapable() && c.Watches(parentSessionKey) {
+			targets = append(targets, c)
+		}
+	}
+	g.ws.ClientMu.RUnlock()
+	for _, c := range targets {
+		g.sendSessionInfo(c, parentSessionKey)
+	}
 }
 
 // buildSessionInfo describes session (nil = a session that does not exist

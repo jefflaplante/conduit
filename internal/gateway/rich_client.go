@@ -76,7 +76,7 @@ func (g *Gateway) surfaceTemplates(sessionKey string) []surface.Template {
 	var out []surface.Template
 	seen := map[string]struct{}{}
 	for _, c := range g.ws.Clients {
-		if !c.SurfaceCapable() || c.SessionKey() != sessionKey {
+		if !c.SurfaceCapable() || !c.Watches(sessionKey) {
 			continue
 		}
 		for _, t := range c.offeredTemplates() {
@@ -114,7 +114,7 @@ func (g *Gateway) deliverSurfaceOp(sessionKey string, op *surface.Op) int {
 	g.ws.ClientMu.RLock()
 	targets := make([]*Client, 0, 2)
 	for _, c := range g.ws.Clients {
-		if c.SurfaceCapable() && c.SessionKey() == sessionKey {
+		if c.SurfaceCapable() && c.Watches(sessionKey) {
 			targets = append(targets, c)
 		}
 	}

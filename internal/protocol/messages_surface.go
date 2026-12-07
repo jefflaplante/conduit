@@ -41,6 +41,21 @@ type SessionState struct {
 	Busy     bool             `json:"busy,omitempty"`
 	Models   []SessionModel   `json:"models,omitempty"`
 	Commands []SessionCommand `json:"commands,omitempty"`
+	// SubAgents are the sub-agents this session spawned: the running ones
+	// and those that finished within the last hour, oldest first. The
+	// field is always present for a session, so an empty list means none.
+	SubAgents []SessionSubAgent `json:"subagents"`
+}
+
+// SessionSubAgent is one sub-agent of a session, for display.
+type SessionSubAgent struct {
+	SessionKey string `json:"session_key"`
+	Label      string `json:"label,omitempty"`
+	Task       string `json:"task,omitempty"` // a preview of what it was asked
+	Model      string `json:"model,omitempty"`
+	Status     string `json:"status"` // running, completed, failed, canceled
+	StartedAt  string `json:"started_at,omitempty"`
+	EndedAt    string `json:"ended_at,omitempty"`
 }
 
 // SessionModel is one model the user can switch to with "/model <alias>".
