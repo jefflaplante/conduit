@@ -217,12 +217,17 @@ type SessionSwitch struct {
 	BaseMessage
 	SessionKey string        `json:"session_key,omitempty"`
 	UserID     string        `json:"user_id,omitempty"`
-	Action     string        `json:"action"`               // "create", "switch", "list"
+	Action     string        `json:"action"`               // "create", "switch", "list", "history", "policy"
 	RequestID  string        `json:"request_id,omitempty"` // For correlating responses with specific tabs
 	Model      string        `json:"model,omitempty"`
 	CreatedAt  time.Time     `json:"created_at,omitempty"`
 	Sessions   []SessionInfo `json:"sessions,omitempty"`
 	History    []MessageInfo `json:"history,omitempty"`
+	// Action "policy": what happens to the session's work when no client
+	// has it open any more. StopOnDisconnect nil leaves the setting as it
+	// is; GraceSeconds 0 means the default.
+	StopOnDisconnect *bool `json:"stop_on_disconnect,omitempty"`
+	GraceSeconds     int   `json:"grace_seconds,omitempty"`
 }
 
 // MessageInfo is a lightweight message representation for session history

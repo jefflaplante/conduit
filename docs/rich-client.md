@@ -66,6 +66,24 @@ description lengths (`surface.SanitizeTemplates`).
 - `text` is one line or label, shaped with `style`, `size` (`xs` to `xl`),
   `weight`, `italic` and `align`.
 
+### Links
+
+Any node takes `href`: a full `http` or `https` address the client opens
+in the user's browser when the node is activated. A `link` node is a line
+made for it (`label`, `href`, optional `detail` for the source or date).
+`timeline` events, `status_list` items and `kv` pairs take their own
+`href`, a `table` takes `row_links` (one per row, `""` for none), and
+Markdown links work as written.
+
+```json
+{"type": "link", "label": "Acme ships the alpha", "href": "https://news.example.com/acme-alpha", "detail": "Example News, today"}
+```
+
+The gateway rejects anything that is not absolute http or https (no
+`file:`, `javascript:`, custom schemes, credentials in the host or
+relative paths). A client must apply the same check before opening an
+address and must hand it to the system browser, not load it itself.
+
 ### Images
 
 An `image` node shows a picture: PNG, JPEG, GIF, WebP, TIFF or SVG, up to
@@ -255,6 +273,25 @@ any below it) and leaves the rest running. A sub-agent has its own
 session: `session_switch` with action `history` and its `session_key`
 returns its last 200 messages (answer action `history`, `request_id`
 passed through) without moving the connection to that session.
+
+### When the client goes away
+
+A turn runs on the gateway's lifecycle, not on the connection. If the
+client quits, crashes or loses the network, nothing is cancelled: the
+turn, its tools and its sub-agents finish and the reply is stored in the
+session. Stream frames for a connection that is gone are dropped. A client
+that comes back reads what it missed with `session_switch` `switch` or
+`history`, and `session_info.busy` says whether a turn is still running.
+
+A client can ask for the opposite, per session: `session_switch` with
+action `policy`, the `session_key`, `stop_on_disconnect` true and optional
+`grace_seconds` (default 60, at most 3600). Once no connection has had
+the session open for that long, its running turn, queued turns and
+sub-agents are stopped as `/stop` would. Reconnecting and opening the
+session inside the grace period keeps the work. `session_info` reports
+`stop_on_disconnect` and `disconnect_grace_seconds`, and, once, on the
+first info after such a stop, `disconnect_stopped_at`. The setting is held
+in memory: state it again after a gateway restart.
 
 While a turn runs:
 

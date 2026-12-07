@@ -73,6 +73,15 @@ func (g *Gateway) sendSessionInfo(client *Client, sessionKey string) {
 		info.SessionKey = session.Key
 		if g.ws != nil {
 			info.Busy = g.turns().Busy(session.Key)
+			if grace, on, stoppedAt := g.ws.disconnect.report(session.Key); on || !stoppedAt.IsZero() {
+				info.StopOnDisconnect = on
+				if on {
+					info.DisconnectGraceSeconds = int(grace / time.Second)
+				}
+				if !stoppedAt.IsZero() {
+					info.DisconnectStoppedAt = stoppedAt.UTC().Format(time.RFC3339)
+				}
+			}
 			for _, sub := range g.turns().SubAgents(session.Key) {
 				entry := protocol.SessionSubAgent{
 					SessionKey: sub.SessionKey, Label: sub.Label, Task: sub.Task, Model: sub.Model,

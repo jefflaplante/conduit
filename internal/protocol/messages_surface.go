@@ -38,7 +38,15 @@ type SessionState struct {
 	MessageCount  int     `json:"message_count,omitempty"`
 	SessionCost   float64 `json:"session_cost,omitempty"`
 	// Busy is true while a turn is running in the session.
-	Busy     bool             `json:"busy,omitempty"`
+	Busy bool `json:"busy,omitempty"`
+	// StopOnDisconnect is true when the session's work is stopped once no
+	// client has had it open for DisconnectGraceSeconds (session_switch
+	// action "policy"). DisconnectStoppedAt is set, once, on the first
+	// info sent after such a stop.
+	StopOnDisconnect       bool   `json:"stop_on_disconnect,omitempty"`
+	DisconnectGraceSeconds int    `json:"disconnect_grace_seconds,omitempty"`
+	DisconnectStoppedAt    string `json:"disconnect_stopped_at,omitempty"`
+
 	Models   []SessionModel   `json:"models,omitempty"`
 	Commands []SessionCommand `json:"commands,omitempty"`
 	// SubAgents are the sub-agents this session spawned: the running ones

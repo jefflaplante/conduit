@@ -12,7 +12,7 @@ func SchemaDoc() string {
 	var b strings.Builder
 	b.WriteString("Every node is an object with \"type\", optional \"id\" (needed to patch it later) and optional \"tone\" (")
 	b.WriteString(strings.Join(Tones, "|"))
-	b.WriteString("). Container nodes take \"children\".\n")
+	b.WriteString("), and optional \"href\" (a full http or https address: the node opens that page in the user's browser when clicked). Container nodes take \"children\".\n")
 	b.WriteString("The layout is yours to design: nest stack, grid and panel however best shows the information, and size or place any node inside its parent with these optional properties: ")
 	b.WriteString(describeProps(layoutProps))
 	b.WriteString(". span = grid columns covered; grow = share of the spare room along the parent stack's axis (0 keeps natural size); width/height = fixed points (content taller than a fixed height scrolls inside it, so give long text, logs and lists a height when they should not push the layout down); place = position in its cell. The client may reflow on a narrow screen.\n")
@@ -30,7 +30,7 @@ func SchemaDoc() string {
 		}
 		b.WriteString("\n")
 	}
-	b.WriteString("Notes: a `*` marks a required property. path.shapes[].d is SVG path data limited to the commands M L H V C Q Z (absolute or relative), drawn in a width x height box. action emits its action_id back to you as a user turn when the user activates it. image shows a picture: give `path` (a file in your workspace: PNG, JPEG, GIF, WebP, TIFF or SVG, up to 20 MB) or `url`, plus `alt`; the gateway stores it and fills in media, media_type, w and h, which you leave alone. Set `height` to bound it, `fit` cover to crop instead of letterbox. To show a chart or diagram you made, write the file first, then put an image node on the canvas. For prose use markdown: one node holds a whole answer (headings, bullet and numbered lists, block quotes, fenced code, tables, rules, **bold**, *italic*, `code`, links; images are not loaded) and the client typesets it. Use text for a single line or label, shaped with style, size, weight, italic and align. Properties of kind `text` may be long; plain `string` properties are short. grid uses `columns`, or `min_cell` (points) to fit as many columns as the width allows. template is optional: it asks the client for one of its own ready-made layouts by `name` and fills it with children that each carry `slot`; Canvas action=templates lists what the attached client offers. A client that lacks the template just stacks the children, so never depend on one.\n")
+	b.WriteString("Notes: a `*` marks a required property. path.shapes[].d is SVG path data limited to the commands M L H V C Q Z (absolute or relative), drawn in a width x height box. action emits its action_id back to you as a user turn when the user activates it. image shows a picture: give `path` (a file in your workspace: PNG, JPEG, GIF, WebP, TIFF or SVG, up to 20 MB) or `url`, plus `alt`; the gateway stores it and fills in media, media_type, w and h, which you leave alone. Set `height` to bound it, `fit` cover to crop instead of letterbox. To show a chart or diagram you made, write the file first, then put an image node on the canvas. Links: whenever what you show came from a web page the user may want to read (a news story, a ticket, a dashboard, a document, a source), link it. Use a `link` node for a headline or reference (label, href, optional detail such as the source and date), `href` on any other node or on a timeline event, status_list item or kv pair, `row_links` on a table, or an ordinary [text](https://...) link inside markdown. Only http and https addresses are accepted; use the real address of the page you read, never a guessed one. For prose use markdown: one node holds a whole answer (headings, bullet and numbered lists, block quotes, fenced code, tables, rules, **bold**, *italic*, `code`, links; images are not loaded) and the client typesets it. Use text for a single line or label, shaped with style, size, weight, italic and align. Properties of kind `text` may be long; plain `string` properties are short. grid uses `columns`, or `min_cell` (points) to fit as many columns as the width allows. template is optional: it asks the client for one of its own ready-made layouts by `name` and fills it with children that each carry `slot`; Canvas action=templates lists what the attached client offers. A client that lacks the template just stacks the children, so never depend on one.\n")
 	return b.String()
 }
 
@@ -61,6 +61,8 @@ func describeKind(ps propSpec) string {
 		return "text"
 	case kindID:
 		return "id"
+	case kindLink:
+		return "url"
 	case kindBool:
 		return "bool"
 	case kindNumber:

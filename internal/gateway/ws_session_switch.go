@@ -121,6 +121,28 @@ func (g *Gateway) handleWebSocketSessionSwitch(client *Client, msg *protocol.Ses
 			History:    history,
 		})
 
+	case "policy":
+		// Stop the session's work when no client has had it open for a
+		// while. Off unless a client asks: by default a turn outlives the
+		// connection that started it.
+		if msg.SessionKey == "" {
+			g.sendErrorToClient(client, "", "invalid_request", "Session key required for policy")
+			return
+		}
+		session, err := g.sessions.GetSession(msg.SessionKey)
+		if err != nil {
+			g.sendErrorToClient(client, "", "session_error", "Session not found")
+			return
+		}
+		if !wsCanAccessSession(client, session) {
+			g.sendErrorToClient(client, "", "forbidden", "This token cannot access that session")
+			return
+		}
+		if msg.StopOnDisconnect != nil {
+			g.ws.disconnect.set(session.Key, *msg.StopOnDisconnect, msg.GraceSeconds)
+		}
+		g.sendSessionInfo(client, session.Key)
+
 	case "list":
 		// Get all sessions for this user
 		sessions, err := g.sessions.GetSessionsByUser(userID, 50)

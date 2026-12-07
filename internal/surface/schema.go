@@ -10,6 +10,7 @@ package surface
 import (
 	"fmt"
 	"math"
+	"net/url"
 	"regexp"
 	"sort"
 	"strings"
@@ -58,6 +59,7 @@ const (
 	kindObjects
 	kindRows
 	kindID
+	kindLink // an http or https address the client opens in the user's browser
 )
 
 type propSpec struct {
@@ -85,6 +87,7 @@ func ValidID(s string) bool { return idPattern.MatchString(s) }
 
 func str(required bool) propSpec      { return propSpec{kind: kindString, required: required} }
 func longText(required bool) propSpec { return propSpec{kind: kindText, required: required} }
+func link(required bool) propSpec     { return propSpec{kind: kindLink, required: required} }
 func boolean() propSpec               { return propSpec{kind: kindBool} }
 func num(required bool) propSpec      { return propSpec{kind: kindNumber, required: required} }
 func tone() propSpec                  { return propSpec{kind: kindEnum, enum: Tones} }
@@ -155,6 +158,12 @@ var specs = map[string]nodeSpec{
 		"w":          num(false),
 		"h":          num(false),
 	}},
+	// A line that opens a web page: a headline, a reference, "read more".
+	"link": {props: map[string]propSpec{
+		"label":  str(true),
+		"href":   link(true),
+		"detail": str(false), // a second, quieter line: the source, a date
+	}},
 	"metric": {props: map[string]propSpec{
 		"label": str(true),
 		"value": str(true),
@@ -193,6 +202,7 @@ var specs = map[string]nodeSpec{
 			"label":  str(true),
 			"state":  reqEnum("ok", "warn", "crit", "unknown", "busy"),
 			"detail": str(false),
+			"href":   link(false),
 		}),
 	}},
 	"timeline": {props: map[string]propSpec{
@@ -201,6 +211,7 @@ var specs = map[string]nodeSpec{
 			"label":  str(true),
 			"detail": str(false),
 			"tone":   tone(),
+			"href":   link(false),
 		}),
 	}},
 	"log": {props: map[string]propSpec{
@@ -213,12 +224,15 @@ var specs = map[string]nodeSpec{
 	"table": {props: map[string]propSpec{
 		"columns": {kind: kindStrings, required: true},
 		"rows":    {kind: kindRows, required: true},
+		// One address per row ("" for a row without one).
+		"row_links": {kind: kindStrings},
 	}},
 	"kv": {props: map[string]propSpec{
 		"pairs": objects(true, map[string]propSpec{
 			"k":    str(true),
 			"v":    str(true),
 			"tone": tone(),
+			"href": link(false),
 		}),
 	}},
 	"graph": {props: map[string]propSpec{
@@ -253,6 +267,23 @@ var specs = map[string]nodeSpec{
 		"label":     str(true),
 		"confirm":   str(false),
 	}},
+}
+
+// linkProp is accepted on every node, like "id" and "tone": the whole node
+// opens that web page when the user activates it.
+var linkProp = link(false)
+
+// ValidLink reports whether s is an address a client may open: absolute
+// http or https with a host, and no control characters or spaces.
+func ValidLink(s string) bool {
+	if s == "" || len(s) > 2000 || strings.ContainsAny(s, " \t\r\n\"<>") {
+		return false
+	}
+	u, err := url.Parse(s)
+	if err != nil || u.Host == "" || u.User != nil {
+		return false
+	}
+	return u.Scheme == "http" || u.Scheme == "https"
 }
 
 // layoutProps are accepted on every node, like "id" and "tone". They are
@@ -363,6 +394,13 @@ func (v *validator) node(n Node, path string, depth int) error {
 				return err
 			}
 			continue
+		case "href":
+			if _, own := spec.props["href"]; !own {
+				if err := v.prop(linkProp, val, path+".href"); err != nil {
+					return err
+				}
+				continue
+			}
 		case "children":
 			if !spec.container {
 				return verr(path+".children", "%q cannot have children", typ)
@@ -414,12 +452,22 @@ func (v *validator) node(n Node, path string, depth int) error {
 				return verr(fmt.Sprintf("%s.rows[%d]", path, i), "has %d cells, expected %d (one per column)", len(cells), len(cols))
 			}
 		}
+		if links, ok := n["row_links"].([]interface{}); ok {
+			if len(links) != len(rows) {
+				return verr(path+".row_links", "has %d entries, expected %d (one per row, \"\" for none)", len(links), len(rows))
+			}
+			for i, l := range links {
+				if s, _ := l.(string); s != "" && !ValidLink(s) {
+					return verr(fmt.Sprintf("%s.row_links[%d]", path, i), "must be a full http:// or https:// address, or \"\"")
+				}
+			}
+		}
 	}
 	return nil
 }
 
 func allowedProps(spec nodeSpec) string {
-	names := []string{"id", "tone"}
+	names := []string{"id", "tone", "href"}
 	if spec.container {
 		names = append(names, "children")
 	}
@@ -459,6 +507,11 @@ func (v *validator) prop(ps propSpec, val interface{}, path string) error {
 		s, ok := val.(string)
 		if !ok || !ValidID(s) {
 			return verr(path, "must match [A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
+		}
+	case kindLink:
+		s, ok := val.(string)
+		if !ok || !ValidLink(s) {
+			return verr(path, "must be a full http:// or https:// address")
 		}
 	case kindBool:
 		if _, ok := val.(bool); !ok {

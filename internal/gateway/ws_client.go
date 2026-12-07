@@ -96,6 +96,13 @@ func (c *Client) watchLocked(key string) {
 	}
 }
 
+// WatchedSessions returns the sessions the connection has open.
+func (c *Client) WatchedSessions() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]string(nil), c.watched...)
+}
+
 // Watches reports whether the connection has the session open: it is the
 // active one, or one the connection used earlier and may still be showing
 // (a background thread). Surface ops and session info for a watched
@@ -303,6 +310,10 @@ func (g *Gateway) handleClientRead(ctx context.Context, client *Client) {
 		delete(g.ws.Clients, client.ID)
 		clientCount := len(g.ws.Clients)
 		g.ws.ClientMu.Unlock()
+
+		// Sessions this connection asked to be stopped when nobody has
+		// them open start their grace period now.
+		g.armDisconnectStops(client)
 
 		// Decrement active WebSocket connection count
 		g.ws.WSConnCount.Add(-1)

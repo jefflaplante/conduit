@@ -33,6 +33,7 @@ func (t *WidgetTool) Description() string {
 		"Widgets stay until removed, so keep them few and current, and remove one when it stops being useful. " +
 		"`put` creates or replaces a widget by id, `patch` swaps one node inside it, `remove` unpins it, `clear` unpins all, `list` shows what is pinned. " +
 		"Widget scenes use the same node types as the Canvas tool; keep them compact (a metric, a gauge, a short status_list). " +
+		"Link what a tile shows to its source: a news tile is a stack of `link` nodes (headline as label, the story's own address as href, the outlet as detail), and any node, timeline event, status_list item or table row can carry an address the user opens in their browser. " +
 		"The home screen is yours to arrange when the user asks: a widget with slot `home` is a tile on the client's home screen. " +
 		"Home tiles belong to the gateway, not to this conversation: they are saved, survive restarts and show on all of the owner's devices. " +
 		"The client starts with built-in tiles whose ids are " + strings.Join(HomeTileIDs, ", ") + "; put a widget with one of those ids to fill or redesign that tile, put any other id to add a tile, set `order` to arrange tiles (lowest first), set `span` to make a tile 2, 3 or 4 columns wide when its content needs the room (a table with several columns, a list of long lines; a tile is one column, roughly 40 characters, by default), and put with `hidden` true to take a tile off the home screen (remove the widget to bring a built-in tile back). " +

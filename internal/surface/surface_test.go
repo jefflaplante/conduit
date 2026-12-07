@@ -510,3 +510,49 @@ func TestImageNodesAreResolvedAndValidate(t *testing.T) {
 		t.Fatalf("import failure = %v", err)
 	}
 }
+
+func TestLinks(t *testing.T) {
+	scene := Node{"type": "stack", "children": []interface{}{
+		map[string]interface{}{"type": "link", "label": "Acme ships the alpha", "href": "https://news.example.com/acme-alpha", "detail": "Example News, today"},
+		map[string]interface{}{"type": "metric", "label": "Open tickets", "value": "12", "href": "https://tickets.example.com/open"},
+		map[string]interface{}{"type": "image", "url": "https://example.com/a.png", "href": "https://example.com/gallery"},
+		map[string]interface{}{"type": "timeline", "events": []interface{}{
+			map[string]interface{}{"label": "Deploy", "href": "https://ci.example.com/run/1"},
+		}},
+		map[string]interface{}{"type": "status_list", "items": []interface{}{
+			map[string]interface{}{"label": "api", "state": "ok", "href": "https://status.example.com/api"},
+		}},
+		map[string]interface{}{"type": "kv", "pairs": []interface{}{
+			map[string]interface{}{"k": "Runbook", "v": "open", "href": "https://docs.example.com/runbook"},
+		}},
+		map[string]interface{}{"type": "table", "columns": []interface{}{"Story"},
+			"rows":      []interface{}{[]interface{}{"One"}, []interface{}{"Two"}},
+			"row_links": []interface{}{"https://example.com/one", ""}},
+	}}
+	if _, err := Validate(scene, DefaultLimits()); err != nil {
+		t.Fatalf("Validate: %v", err)
+	}
+	for name, raw := range map[string]string{
+		"link without href":   `{"type":"link","label":"x"}`,
+		"relative address":    `{"type":"link","label":"x","href":"/story"}`,
+		"file address":        `{"type":"text","value":"x","href":"file:///etc/passwd"}`,
+		"script address":      `{"type":"text","value":"x","href":"javascript:alert(1)"}`,
+		"custom scheme":       `{"type":"link","label":"x","href":"myapp://open"}`,
+		"credentials in host": `{"type":"link","label":"x","href":"https://user:pw@example.com/"}`,
+		"space in address":    `{"type":"link","label":"x","href":"https://example.com/a b"}`,
+		"item bad address":    `{"type":"timeline","events":[{"label":"x","href":"ftp://example.com"}]}`,
+		"row_links count":     `{"type":"table","columns":["a"],"rows":[["1"],["2"]],"row_links":["https://example.com"]}`,
+		"row_links bad":       `{"type":"table","columns":["a"],"rows":[["1"]],"row_links":["nope"]}`,
+	} {
+		var n Node
+		if err := json.Unmarshal([]byte(raw), &n); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Validate(n, DefaultLimits()); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	if doc := SchemaDoc(); !strings.Contains(doc, "href*=url") || !strings.Contains(doc, "row_links") {
+		t.Errorf("SchemaDoc does not describe links")
+	}
+}
