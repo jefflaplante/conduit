@@ -92,7 +92,12 @@ func (r *TurnRunner) StopSubAgent(parentKey, target string) (SubAgentInfo, int, 
 		ok = false // someone else's sub-agent: treated as not found
 	}
 	if !ok {
+		// findByLabel prefers this conversation's children but falls back
+		// to any running sub-agent with the label, so check ownership again.
 		info, ok = r.subagents.findByLabel(parentKey, target)
+		if ok && !r.subagents.isAncestor(parentKey, info.SessionKey) {
+			ok = false
+		}
 	}
 	if !ok {
 		return SubAgentInfo{}, 0, fmt.Errorf("no sub-agent %q in this conversation", target)
