@@ -73,6 +73,14 @@ func (c *Client) SetSessionKey(key string) {
 	c.mu.Unlock()
 }
 
+// Watch opens a session on the connection without making it the active
+// one.
+func (c *Client) Watch(key string) {
+	c.mu.Lock()
+	c.watchLocked(key)
+	c.mu.Unlock()
+}
+
 // maxWatchedSessions bounds how many sessions one connection keeps open.
 const maxWatchedSessions = 16
 

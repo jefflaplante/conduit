@@ -155,4 +155,17 @@ func TestTurnEndReachesAReconnectedClient(t *testing.T) {
 	if msg := nextOfType(t, back, string(protocol.TypeSessionInfo)); msg["session_key"] != sess.Key {
 		t.Fatalf("no session_info after switch: %v", msg)
 	}
+
+	// "watch" opens a session on the connection without moving to it.
+	other, _ := store.GetOrCreateSession("user1", "ws_other")
+	gw.handleWebSocketSessionSwitch(back, &protocol.SessionSwitch{Action: "watch", SessionKey: other.Key, RequestID: "t1"})
+	if msg := nextOfType(t, back, string(protocol.TypeSessionSwitch)); msg["action"] != "watched" || msg["request_id"] != "t1" {
+		t.Fatalf("watch answer = %v", msg)
+	}
+	if msg := nextOfType(t, back, string(protocol.TypeSessionInfo)); msg["session_key"] != other.Key {
+		t.Fatalf("no session_info after watch: %v", msg)
+	}
+	if !back.Watches(other.Key) || !back.Watches(sess.Key) || back.SessionKey() != sess.Key {
+		t.Fatalf("watch moved the connection: active=%q", back.SessionKey())
+	}
 }

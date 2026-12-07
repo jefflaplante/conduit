@@ -89,11 +89,18 @@ func (g *Gateway) handleWebSocketSessionSwitch(client *Client, msg *protocol.Ses
 		// is how a client that reconnects picks its work back up.
 		g.sendSessionInfo(client, session.Key)
 
-	case "history":
+	case "history", "watch":
 		// Read a session's recent messages without moving to it. A rich
 		// client uses it to show a sub-agent's transcript: the sub-agent
 		// has its own session, and the client's active session must stay
 		// where it is.
+		//
+		// "watch" also opens the session on this connection (its canvas
+		// ops and session info are delivered here from then on) and
+		// reports where it stands. A client with several conversations
+		// sends it for each after reconnecting: unlike "switch" it leaves
+		// the connection's active session alone, so the order the answers
+		// are handled in does not matter.
 		if msg.SessionKey == "" {
 			g.sendErrorToClient(client, "", "invalid_request", "Session key required for history")
 			return
@@ -108,6 +115,11 @@ func (g *Gateway) handleWebSocketSessionSwitch(client *Client, msg *protocol.Ses
 			g.sendErrorToClient(client, "", "forbidden", "This token cannot access that session")
 			return
 		}
+		answer := "history"
+		if msg.Action == "watch" {
+			client.Watch(session.Key)
+			answer = "watched"
+		}
 		messages, _ := g.sessions.GetMessages(session.Key, 200)
 		history := make([]protocol.MessageInfo, 0, len(messages))
 		for _, m := range messages {
@@ -120,10 +132,13 @@ func (g *Gateway) handleWebSocketSessionSwitch(client *Client, msg *protocol.Ses
 				Timestamp: time.Now(),
 			},
 			SessionKey: session.Key,
-			Action:     "history",
+			Action:     answer,
 			RequestID:  msg.RequestID,
 			History:    history,
 		})
+		if msg.Action == "watch" {
+			g.sendSessionInfo(client, session.Key)
+		}
 
 	case "policy":
 		// Stop the session's work when no client has had it open for a

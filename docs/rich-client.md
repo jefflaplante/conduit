@@ -281,7 +281,10 @@ client quits, crashes or loses the network, nothing is cancelled: the
 turn, its tools and its sub-agents finish and the reply is stored in the
 session. Stream frames for a connection that is gone are dropped. A client
 that comes back reads what it missed with `session_switch` `switch` or
-`history`. `switch` is followed by a `session_info` whose `busy` says
+`history`. `watch` is `history` that also opens the session on the connection
+(answer action `watched`) without making it the active one: a client with
+several conversations sends it for each after reconnecting. `switch` and
+`watch` are followed by a `session_info` whose `busy` says
 whether a turn is still running, and when a turn ends every other
 connection that has the session open gets a `session_info` with `busy`
 false: the cue to read the stored reply.

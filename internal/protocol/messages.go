@@ -217,7 +217,7 @@ type SessionSwitch struct {
 	BaseMessage
 	SessionKey string        `json:"session_key,omitempty"`
 	UserID     string        `json:"user_id,omitempty"`
-	Action     string        `json:"action"`               // "create", "switch", "list", "history", "policy"
+	Action     string        `json:"action"`               // "create", "switch", "list", "history", "watch", "policy"
 	RequestID  string        `json:"request_id,omitempty"` // For correlating responses with specific tabs
 	Model      string        `json:"model,omitempty"`
 	CreatedAt  time.Time     `json:"created_at,omitempty"`
