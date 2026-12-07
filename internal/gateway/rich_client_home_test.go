@@ -164,3 +164,47 @@ func TestHomeRefresherManagesOneJobPerTile(t *testing.T) {
 		t.Error("SetRefresh without a scheduler should fail")
 	}
 }
+
+// The canvas and the pinned widgets of a session are kept in the gateway
+// DB: a store made after a restart serves them again.
+func TestSessionSurfaceSurvivesRestart(t *testing.T) {
+	db := openHomeDB(t)
+	disk := surfaceStore{db: func() *sql.DB { return db }}
+
+	first := surface.NewStore(surface.DefaultLimits(), 0)
+	first.SetPersister(disk)
+	root := surface.Node{"type": "stack", "children": []interface{}{
+		map[string]interface{}{"type": "text", "value": "Rollout report"},
+		map[string]interface{}{"type": "image", "media": "0123456789abcdef0123456789abcdef", "media_type": "image/png"},
+	}}
+	if _, err := first.Apply("s1", &surface.Op{Op: surface.OpCanvasSet, Canvas: &surface.Canvas{Title: "Report", Root: root}}); err != nil {
+		t.Fatal(err)
+	}
+
+	second := surface.NewStore(surface.DefaultLimits(), 0)
+	second.SetPersister(disk)
+	snap := second.Snapshot("s1")
+	if snap.Canvas == nil || snap.Canvas.Title != "Report" || snap.Rev != 1 {
+		t.Fatalf("restored canvas = %+v", snap)
+	}
+	// The image a saved canvas shows is not pruned from the media store.
+	if ids := disk.mediaIDs(); len(ids) != 1 || ids[0] != "0123456789abcdef0123456789abcdef" {
+		t.Fatalf("media ids of saved surfaces = %v", ids)
+	}
+
+	// A surface nobody has changed for a month is dropped; a fresh one stays.
+	if _, err := db.Exec(`UPDATE surface_sessions SET updated_at = '2020-01-01 00:00:00.000000000' WHERE session_key = 's1'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := first.Apply("s2", &surface.Op{Op: surface.OpCanvasSet, Canvas: &surface.Canvas{Root: surface.Node{"type": "text", "value": "new"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := disk.prune(); err != nil || n != 1 {
+		t.Fatalf("prune removed %d, err %v", n, err)
+	}
+	third := surface.NewStore(surface.DefaultLimits(), 0)
+	third.SetPersister(disk)
+	if third.Snapshot("s1").Canvas != nil || third.Snapshot("s2").Canvas == nil {
+		t.Fatal("prune kept the stale surface or dropped the fresh one")
+	}
+}

@@ -2,7 +2,7 @@
 
 .PHONY: build build-prod build-full build-prod-full build-sre build-iot build-custom \
         run test test-full test-coverage clean deps format lint \
-        install-deps channel-deps install init dev health help \
+        install-deps install init dev health help \
         container-core container-full container-sre container-iot \
         vet vet-full test-race test-race-full staticcheck staticcheck-report fmt-check ci hooks leak-check
 
@@ -208,17 +208,8 @@ deps:
 	$(GOCMD) mod download
 	$(GOCMD) mod verify
 
-# Install channel adapter dependencies (if any TypeScript adapters exist)
-channel-deps:
-	@if [ -f channels/adapters/package.json ]; then \
-		echo "Installing channel adapter dependencies..."; \
-		cd channels/adapters && npm install; \
-	else \
-		echo "No TypeScript channel adapters configured (skipping)"; \
-	fi
-
 # Install all dependencies
-install-deps: deps channel-deps
+install-deps: deps
 
 # Format Go code
 format:
@@ -268,7 +259,7 @@ init-config:
 	fi
 
 # Full initialization for new setup
-init: hooks deps channel-deps init-workspace init-config
+init: hooks deps init-workspace init-config
 	@echo ""
 	@echo "Conduit Gateway initialized!"
 	@echo ""

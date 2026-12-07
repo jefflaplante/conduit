@@ -82,8 +82,10 @@ func TestAdapterStop_WaitsForPoller(t *testing.T) {
 	go func() {
 		<-ctx.Done()
 		time.Sleep(50 * time.Millisecond) // simulate an in-flight handler
-		close(runDone)
+		// exited first: Stop returns as soon as runDone closes, and the
+		// check below must not race with this goroutine's last step.
 		close(exited)
+		close(runDone)
 	}()
 
 	if err := a.Stop(); err != nil {

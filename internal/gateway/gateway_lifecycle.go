@@ -116,9 +116,11 @@ func (g *Gateway) buildHTTPServer() *http.Server {
 	// unconditionally; handlers return 503 when the backend is not
 	// configured.
 	mux.Handle("/api/voice/capabilities", protect(http.HandlerFunc(g.handleVoiceCapabilities)))
-	mux.Handle("/api/voice/transcribe", protect(
+	// Transcription and speech spend the owner's compute or money, so they
+	// take owner tokens only; capabilities is a description and stays open.
+	mux.Handle("/api/voice/transcribe", ownerOnly(
 		limitRequestBody(http.HandlerFunc(g.handleVoiceTranscribe), g.config.Voice.GetMaxAudioBytes())))
-	mux.Handle("/api/voice/speak", protect(
+	mux.Handle("/api/voice/speak", ownerOnly(
 		limitRequestBody(http.HandlerFunc(g.handleVoiceSpeak), MaxRequestBodySize)))
 
 	// Images for rich clients (rich_client_media.go): GET /api/media/<id>
@@ -392,8 +394,11 @@ func (g *Gateway) Start(ctx context.Context) error {
 
 	// Home tiles own their refresh jobs: restore any the scheduler's file
 	// lost (after Start, so existing jobs are loaded first).
-	if schedulerReady && g.surface != nil {
+	if g.surface != nil {
 		g.pruneMedia()
+		go g.pruneMediaDaily(g.lifecycleCtx())
+	}
+	if schedulerReady && g.surface != nil {
 		if err := g.surface.ReconcileRefresh(); err != nil {
 			g.logger.Warn("home tile refresh jobs not fully restored", "error", err)
 		}

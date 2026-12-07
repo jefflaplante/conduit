@@ -218,7 +218,7 @@ func (r *REMReport) WriteLog(logPath string) error {
 	}
 
 	// Write to file
-	if err := os.WriteFile(fullPath, []byte(sb.String()), 0644); err != nil {
+	if err := os.WriteFile(fullPath, []byte(sb.String()), 0o600); err != nil {
 		return fmt.Errorf("failed to write report: %w", err)
 	}
 

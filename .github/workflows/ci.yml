@@ -72,6 +72,27 @@ jobs:
       - name: staticcheck
         run: make staticcheck
 
+  govulncheck:
+    name: govulncheck (known vulnerabilities in dependencies)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Reports, does not block: a finding here is in a dependency or the Go
+    # release, and the fix is an upgrade made on purpose. Make it blocking
+    # once the first run is clean.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: 'go.mod'
+
+      - name: govulncheck
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@latest
+          govulncheck ./...
+
   gofmt:
     name: gofmt (whole repo)
     runs-on: ubuntu-latest

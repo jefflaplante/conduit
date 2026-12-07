@@ -396,22 +396,32 @@ func (s *WebSocketService) RevokeClientByToken(tokenID string) int {
 				"token_id", tokenID)
 		}
 
-		// Hand off to the send-pump. Non-blocking: if the buffer is full
-		// (duplicate revoke) or the channel is nil (legacy test clients),
-		// fall through to Conn.Close() which is safe concurrently with the
-		// pump's writes per gorilla docs.
-		delivered := false
-		if c.CloseFrame != nil {
-			select {
-			case c.CloseFrame <- closeMsg:
-				delivered = true
-			default:
-			}
-		}
-		if !delivered && c.Conn != nil {
-			_ = c.Conn.Close()
-		}
+		closeClientWith(c, closeMsg)
 	}
 
 	return len(targets)
+}
+
+// closeClient asks a client's send-pump to close the connection with a
+// close frame carrying code and reason.
+func closeClient(c *Client, code int, reason string) {
+	closeClientWith(c, websocket.FormatCloseMessage(code, reason))
+}
+
+// closeClientWith hands a close frame to the send-pump. Non-blocking: if the
+// buffer is full (a close is already queued) or the channel is nil (test
+// clients without a pump), it falls through to Conn.Close(), which gorilla
+// documents as safe to call concurrently with the pump's writes.
+func closeClientWith(c *Client, closeMsg []byte) {
+	delivered := false
+	if c.CloseFrame != nil {
+		select {
+		case c.CloseFrame <- closeMsg:
+			delivered = true
+		default:
+		}
+	}
+	if !delivered && c.Conn != nil {
+		_ = c.Conn.Close()
+	}
 }

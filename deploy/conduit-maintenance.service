@@ -1,0 +1,16 @@
+[Unit]
+Description=Conduit database maintenance (session cleanup, FTS repair, optimize)
+Documentation=https://github.com/jefflaplante/conduit
+# Maintenance opens the gateway's SQLite files itself; it does not need the
+# gateway to be running, and is safe while it is (WAL, busy timeout).
+
+[Service]
+Type=oneshot
+User=conduit
+Group=conduit
+UMask=0077
+WorkingDirectory=/home/conduit/conduit
+EnvironmentFile=-/home/conduit/conduit/.conduit-secrets.env
+ExecStart=/home/conduit/conduit/bin/conduit maintenance run --config /home/conduit/conduit/config.json
+Nice=10
+IOSchedulingClass=idle

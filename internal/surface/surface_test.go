@@ -556,3 +556,103 @@ func TestLinks(t *testing.T) {
 		t.Errorf("SchemaDoc does not describe links")
 	}
 }
+
+// memSurfaceDisk keeps surfaces as JSON, as a database would.
+type memSurfaceDisk struct {
+	saved   map[string][]byte
+	deletes int
+}
+
+func (m *memSurfaceDisk) SaveSurface(key string, snap *Op) error {
+	raw, err := json.Marshal(snap)
+	if err != nil {
+		return err
+	}
+	m.saved[key] = raw
+	return nil
+}
+
+func (m *memSurfaceDisk) LoadSurface(key string) (*Op, error) {
+	raw, ok := m.saved[key]
+	if !ok {
+		return nil, nil
+	}
+	var op Op
+	if err := json.Unmarshal(raw, &op); err != nil {
+		return nil, err
+	}
+	return &op, nil
+}
+
+func (m *memSurfaceDisk) DeleteSurface(key string) error {
+	delete(m.saved, key)
+	m.deletes++
+	return nil
+}
+
+func TestSurfaceSurvivesARestart(t *testing.T) {
+	disk := &memSurfaceDisk{saved: map[string][]byte{}}
+	first := NewStore(DefaultLimits(), 0)
+	first.SetPersister(disk)
+
+	canvas := &Op{Op: OpCanvasSet, Canvas: &Canvas{Title: "Report", Root: Node{"type": "stack", "children": []interface{}{
+		map[string]interface{}{"type": "text", "id": "t1", "value": "before"},
+		map[string]interface{}{"type": "action", "action_id": "rerun", "label": "Run again"},
+	}}}}
+	if _, err := first.Apply("s1", canvas); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := first.Apply("s1", &Op{Op: OpWidgetPut, Widget: &Widget{ID: "w1", Root: Node{"type": "text", "value": "pinned"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := first.Apply("s1", &Op{Op: OpCanvasPatch, NodeID: "t1", Node: Node{"type": "text", "value": "after"}}); err != nil {
+		t.Fatal(err)
+	}
+
+	// A new store, as after a restart, reads the session when asked.
+	second := NewStore(DefaultLimits(), 0)
+	second.SetPersister(disk)
+	snap := second.Snapshot("s1")
+	if snap.Canvas == nil || snap.Canvas.Title != "Report" || len(snap.Widgets) != 1 || snap.Rev != 3 {
+		t.Fatalf("restored snapshot = %+v", snap)
+	}
+	raw, _ := json.Marshal(snap.Canvas.Root)
+	if !strings.Contains(string(raw), "after") || strings.Contains(string(raw), "before") {
+		t.Fatalf("the patch was not saved: %s", raw)
+	}
+	if !second.HasAction("s1", "rerun") {
+		t.Fatal("the restored canvas's action is not accepted")
+	}
+	// The next op is newer than anything a client saw before the restart.
+	next := &Op{Op: OpCanvasPatch, NodeID: "t1", Node: Node{"type": "text", "value": "later"}}
+	if _, err := second.Apply("s1", next); err != nil || next.Rev != 4 {
+		t.Fatalf("op after restart: rev %d, err %v", next.Rev, err)
+	}
+
+	// A session nobody drew on costs nothing and is not kept.
+	if snap := second.Snapshot("never"); snap.Rev != 0 || snap.Canvas != nil {
+		t.Fatalf("unknown session = %+v", snap)
+	}
+	if _, kept := disk.saved["never"]; kept {
+		t.Fatal("an empty session was saved")
+	}
+
+	// Clearing everything forgets the session on disk too.
+	if _, err := second.Apply("s1", &Op{Op: OpCanvasClear}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := second.Apply("s1", &Op{Op: OpWidgetClear}); err != nil {
+		t.Fatal(err)
+	}
+	if _, kept := disk.saved["s1"]; kept {
+		t.Fatal("an emptied session is still saved")
+	}
+
+	// What no longer validates is left out, not served.
+	disk.saved["old"] = []byte(`{"op":"snapshot","rev":7,"canvas":{"root":{"type":"no-such-node"}},"widgets":[{"id":"ok","root":{"type":"text","value":"fine"}}]}`)
+	third := NewStore(DefaultLimits(), 0)
+	third.SetPersister(disk)
+	if snap := third.Snapshot("old"); snap.Canvas != nil || len(snap.Widgets) != 1 || snap.Rev != 7 {
+		t.Fatalf("stale snapshot = %+v", snap)
+	}
+}

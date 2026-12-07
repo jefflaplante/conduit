@@ -56,6 +56,13 @@ type Adapter struct {
 	seenUpdates map[int64]time.Time
 	seenCalls   int64
 
+	// botID and botUsername are what getMe answered when the adapter came
+	// up. Status reports them from here: it must not call Telegram (it is
+	// called under the channel manager's lock, for every tool error message
+	// and status request).
+	botID       int64
+	botUsername string
+
 	// runDone is closed when the bot run goroutine started by Start exits
 	// (after bot.Start/StartWebhook return, i.e. no more handleUpdate calls
 	// from the poller). Stop waits on it. conduit-31jg.26.
@@ -293,9 +300,14 @@ func (a *Adapter) run(ctx context.Context, runDone chan struct{}, telegramBot *b
 func (a *Adapter) awaitBotReady(ctx context.Context, runDone chan struct{}, telegramBot *bot.Bot) bool {
 	for attempt := 1; ; attempt++ {
 		callCtx, cancel := context.WithTimeout(ctx, getMeTimeout)
-		_, err := telegramBot.GetMe(callCtx)
+		me, err := telegramBot.GetMe(callCtx)
 		cancel()
 		if err == nil {
+			if me != nil {
+				a.mutex.Lock()
+				a.botID, a.botUsername = me.ID, me.Username
+				a.mutex.Unlock()
+			}
 			if attempt > 1 {
 				log.Printf("[Telegram] Adapter %s: connected after %d attempts", a.Name(), attempt)
 			}
@@ -411,12 +423,11 @@ func (a *Adapter) Status() channels.ChannelStatus {
 		"message_count":  a.msgCount,
 	}
 
-	if a.bot != nil {
-		// Get bot info via GetMe method
-		if me, err := a.bot.GetMe(context.Background()); err == nil {
-			details["bot_id"] = me.ID
-			details["bot_username"] = me.Username
-		}
+	// The identity getMe answered at start (awaitBotReady). No network call
+	// here: Status runs under the manager's lock.
+	if a.botID != 0 {
+		details["bot_id"] = a.botID
+		details["bot_username"] = a.botUsername
 	}
 
 	return channels.ChannelStatus{

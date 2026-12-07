@@ -157,6 +157,14 @@ func (g *Gateway) handleWebSocketSessionSwitch(client *Client, msg *protocol.Ses
 			g.sendErrorToClient(client, "", "forbidden", "This token cannot access that session")
 			return
 		}
+		// Only a conversation that lives on WebSocket clients can be tied
+		// to them: a Telegram chat, a cron job or a sub-agent must not be
+		// stopped because an app went away.
+		if !strings.HasPrefix(session.ChannelID, "tui_") {
+			g.sendErrorToClient(client, "", "invalid_request",
+				"Stop-on-disconnect applies only to sessions started from a WebSocket or TUI client")
+			return
+		}
 		if msg.StopOnDisconnect != nil {
 			g.ws.disconnect.set(session.Key, *msg.StopOnDisconnect, msg.GraceSeconds)
 		}

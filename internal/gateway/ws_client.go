@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"runtime/debug"
 	"sync"
 	"time"
 
@@ -54,6 +55,67 @@ type Client struct {
 	clientName  string             // what the client called itself in client_hello, sanitized (rich_client_display.go)
 	done        chan struct{}
 	doneOnce    sync.Once
+	// overflowOnce guards closing a client that stopped reading (ws_chat.go).
+	overflowOnce sync.Once
+	// control bounds the session and command requests one connection may
+	// have in flight (runControl). nil on test clients: unbounded.
+	control chan struct{}
+}
+
+// maxControlInFlight is how many session_switch and command frames of one
+// connection are handled at once. Past that the read loop handles them
+// itself, which stops it reading more until one finishes.
+const maxControlInFlight = 8
+
+// Gone reports whether the connection's read loop has exited.
+func (c *Client) Gone() bool {
+	select {
+	case <-c.Done():
+		return true
+	default:
+		return false
+	}
+}
+
+// goSafe runs fn on its own goroutine and keeps a panic in it from ending
+// the process: a malformed frame from one client must not take down the
+// gateway that is also running cron jobs and other channels. The panic is
+// logged with its stack.
+func (g *Gateway) goSafe(what string, client *Client, fn func()) {
+	go g.runSafe(what, client, fn)
+}
+
+func (g *Gateway) runSafe(what string, client *Client, fn func()) {
+	defer func() {
+		if p := recover(); p != nil {
+			id := ""
+			if client != nil {
+				id = client.ID
+			}
+			g.logger.Error("websocket handler panicked", "handler", what, "client_id", id,
+				"panic", fmt.Sprint(p), "stack", string(debug.Stack()))
+		}
+	}()
+	fn()
+}
+
+// runControl handles one session or command frame: on its own goroutine
+// while the connection has fewer than maxControlInFlight in flight, inline
+// otherwise.
+func (g *Gateway) runControl(what string, client *Client, fn func()) {
+	if client.control == nil {
+		g.goSafe(what, client, fn)
+		return
+	}
+	select {
+	case client.control <- struct{}{}:
+		g.goSafe(what, client, func() {
+			defer func() { <-client.control }()
+			fn()
+		})
+	default:
+		g.runSafe(what, client, fn)
+	}
 }
 
 // conduit-31jg.25: synchronized accessors and lifecycle signal for Client.
@@ -219,6 +281,7 @@ func (g *Gateway) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 		Conn:       conn,
 		Send:       make(chan []byte, 256),
 		CloseFrame: make(chan []byte, 1),
+		control:    make(chan struct{}, maxControlInFlight),
 	}
 
 	g.ws.ClientMu.Lock()
@@ -370,17 +433,17 @@ func (g *Gateway) handleClientRead(ctx context.Context, client *Client) {
 			}
 			select {
 			case g.ws.MsgSemaphore <- struct{}{}:
-				go func() {
+				g.goSafe("chat", client, func() {
 					defer func() { <-g.ws.MsgSemaphore }()
 					g.handleWebSocketChat(ctx, client, msg)
-				}()
+				})
 			default:
 				g.recordWebSocketDrop(client, msg, "msg_semaphore_full")
 			}
 		case *protocol.CommandMessage:
-			go g.handleWebSocketCommand(ctx, client, msg)
+			g.runControl("command", client, func() { g.handleWebSocketCommand(ctx, client, msg) })
 		case *protocol.SessionSwitch:
-			go g.handleWebSocketSessionSwitch(client, msg)
+			g.runControl("session_switch", client, func() { g.handleWebSocketSessionSwitch(client, msg) })
 		case *protocol.ClientHello:
 			g.handleClientHello(client, msg)
 		case *protocol.SurfaceSync:

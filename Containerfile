@@ -51,7 +51,9 @@ RUN if [ -n "${BUILD_TAGS}" ]; then \
 # =============================================================================
 # Runtime Stage
 # =============================================================================
-FROM docker.io/library/alpine:latest
+# Pinned to a release line so a rebuild does not pick up a new Alpine by
+# surprise; bump it deliberately.
+FROM docker.io/library/alpine:3.22
 
 # Install runtime dependencies
 RUN apk add --no-cache ca-certificates tzdata

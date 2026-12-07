@@ -27,8 +27,10 @@ it can do is draw a misleading picture.
   `list`).
 - Add both to `tools.enabled_tools` to expose them to the model.
 
-State is in memory only (a surface is a view, not a record) and is kept per
-session so a client that attaches late gets one snapshot.
+The surface is kept per session, so a client that attaches late gets one
+snapshot. It is also saved in the gateway DB (`surface_sessions`, migration
+17), so a canvas and pinned widgets are still there after a gateway
+restart. A saved surface nobody has changed for 30 days is dropped.
 
 ### Layout
 
@@ -173,7 +175,7 @@ are stored in `surface_home_widgets` (gateway DB, migrations 15 and 16), so they
 survive a restart and a session change; every owner connection that declares
 `surface.home.v1` is shown them, whatever session it is on; and any turn can
 update them, including a scheduled one. A session's own widgets (any other
-slot) stay in memory with the session as before.
+slot) are saved with the session's surface.
 
 Who may change it: a live owner turn, or one of the gateway's own scheduled
 turns (`cron`, `heartbeat`). A non-owner token's turn, or a turn of unknown
@@ -289,6 +291,18 @@ whether a turn is still running, and when a turn ends every other
 connection that has the session open gets a `session_info` with `busy`
 false: the cue to read the stored reply.
 
+While a turn runs, its frames follow the session: if the connection that
+started the turn has gone, `stream_delta`, `tool_event` and `stream_end`
+go to the connections that have the session open now (the owner's, or the
+same user's), so a client that reconnects mid-turn picks the stream up
+where it is. `stream_end` carries the whole reply, so deltas missed in
+between do not matter.
+
+A client that does not read fast enough loses `stream_delta` frames
+quietly. If any other frame cannot be queued for it, the gateway closes
+the connection (close code 1013) instead of leaving it with a hole it
+cannot see; it reconnects and reads the session's state.
+
 A client can ask for the opposite, per session: `session_switch` with
 action `policy`, the `session_key`, `stop_on_disconnect` true and optional
 `grace_seconds` (default 60, at most 3600). Once no connection has had
@@ -297,7 +311,9 @@ sub-agents are stopped as `/stop` would. Reconnecting and opening the
 session inside the grace period keeps the work. `session_info` reports
 `stop_on_disconnect` and `disconnect_grace_seconds`, and, once, on the
 first info after such a stop, `disconnect_stopped_at`. The setting is held
-in memory: state it again after a gateway restart.
+in memory: state it again after a gateway restart. It applies only to
+sessions started from a WebSocket or TUI client; a Telegram chat, a cron
+job or a sub-agent cannot be tied to a client this way.
 
 While a turn runs:
 
@@ -372,8 +388,8 @@ endpoints are the server half of a hybrid setup. All require a token.
 | Endpoint | Body | Response |
 |---|---|---|
 | `GET /api/voice/capabilities` | | `{stt, tts, tts_format, max_audio_bytes, max_text_chars, surface}` |
-| `POST /api/voice/transcribe` | raw audio, `Content-Type: audio/*` | `{"text": "..."}` |
-| `POST /api/voice/speak` | `{"text", "voice"?, "format"?, "speed"?}` | audio stream |
+| `POST /api/voice/transcribe` (owner tokens) | raw audio, `Content-Type: audio/*` | `{"text": "..."}` |
+| `POST /api/voice/speak` (owner tokens) | `{"text", "voice"?, "format"?, "speed"?}` | audio stream |
 
 Audio is handled in memory and is not written to disk or the transcript.
 `voice.tts` speaks to any OpenAI-compatible `/audio/speech` endpoint; point
