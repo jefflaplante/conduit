@@ -249,6 +249,18 @@ var specs = map[string]nodeSpec{
 			"href":   link(false),
 		}),
 	}},
+	// A to-do list the user ticks off in the client. On a home tile a
+	// tick is applied by the gateway at once, without an agent turn
+	// (Hub.CheckHome); elsewhere the list is shown as it is.
+	"checklist": {props: map[string]propSpec{
+		"items": objects(true, map[string]propSpec{
+			"id":     {kind: kindID, required: true},
+			"label":  str(true),
+			"done":   boolean(),
+			"detail": str(false),
+			"href":   link(false),
+		}),
+	}},
 	"timeline": {props: map[string]propSpec{
 		"events": objects(true, map[string]propSpec{
 			"time":   str(false),
