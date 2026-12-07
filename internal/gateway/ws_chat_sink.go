@@ -146,6 +146,13 @@ func (s *wsTurnSink) streamEnd(content string, res *TurnResult) {
 }
 
 func (s *wsTurnSink) Finish(_ context.Context, res *TurnResult) {
+	// Other connections that have the session open learn that the turn is
+	// over. One of them may be the same app after a reconnect: the stream
+	// went to the connection that started the turn, which is gone, so this
+	// is its cue to read the stored reply.
+	if !res.Dropped && !res.Steered {
+		defer s.g.notifySessionWatchers(s.sessionKey, s.client, true)
+	}
 	switch {
 	case res.Dropped:
 		return // stopped while queued; nothing was started
@@ -184,7 +191,7 @@ func (s *wsTurnSink) Finish(_ context.Context, res *TurnResult) {
 // now, so the meter agrees with /context even when the turn reported no
 // usage of its own.
 func (s *wsTurnSink) sessionInfo() {
-	s.g.sendSessionInfo(s.client, s.sessionKey)
+	s.g.sendSessionInfoState(s.client, s.sessionKey, true)
 }
 
 // toolEventArgs renders a tool call's arguments for a client's activity

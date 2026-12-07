@@ -84,6 +84,10 @@ func (g *Gateway) handleWebSocketSessionSwitch(client *Client, msg *protocol.Ses
 			CreatedAt:  session.CreatedAt,
 			History:    history,
 		})
+		// A client that shows session state learns where the session
+		// stands, including whether a turn is still running in it: that
+		// is how a client that reconnects picks its work back up.
+		g.sendSessionInfo(client, session.Key)
 
 	case "history":
 		// Read a session's recent messages without moving to it. A rich

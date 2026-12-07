@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"context"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -117,5 +118,41 @@ func TestReconnectInsideTheGraceKeepsTheWork(t *testing.T) {
 	gw.ws.disconnect.set(session.Key, false, 0)
 	if _, on, _ := gw.ws.disconnect.report(session.Key); on {
 		t.Fatal("policy still on")
+	}
+}
+
+// The connection that started a turn is gone when it ends. Another
+// connection that has the session open (the same app, reconnected) is told
+// the turn is over, with busy false, so it can read the stored reply.
+func TestTurnEndReachesAReconnectedClient(t *testing.T) {
+	gw, store, _ := newTestGatewayWithRouter(t)
+	sess, _ := store.GetOrCreateSession("user1", "ws_test")
+
+	gone := newTestWSClient("gone")
+	back := newTestWSClient("back")
+	back.setSessionInfoCapable(true)
+	back.SetSessionKey(sess.Key)
+	stranger := newTestWSClient("stranger")
+	stranger.setSessionInfoCapable(true)
+	gw.ws.ClientMu.Lock()
+	gw.ws.Clients[back.ID] = back
+	gw.ws.Clients[stranger.ID] = stranger
+	gw.ws.ClientMu.Unlock()
+
+	sink := &wsTurnSink{g: gw, client: gone, sessionKey: sess.Key, requestID: "r1"}
+	sink.Finish(context.Background(), &TurnResult{Content: "done", Raw: "done"})
+
+	info := nextOfType(t, back, string(protocol.TypeSessionInfo))
+	if info["session_key"] != sess.Key || info["busy"] != nil {
+		t.Fatalf("session_info for the reconnected client = %v", info)
+	}
+	if len(stranger.Send) != 0 {
+		t.Fatal("a connection without the session open was told")
+	}
+
+	// Reopening a session reports where it stands.
+	gw.handleWebSocketSessionSwitch(back, &protocol.SessionSwitch{Action: "switch", SessionKey: sess.Key})
+	if msg := nextOfType(t, back, string(protocol.TypeSessionInfo)); msg["session_key"] != sess.Key {
+		t.Fatalf("no session_info after switch: %v", msg)
 	}
 }

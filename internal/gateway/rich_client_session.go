@@ -53,6 +53,14 @@ func (c *Client) setSessionInfoCapable(v bool) {
 // for it. An empty or unknown session key describes the defaults a new
 // session would start with.
 func (g *Gateway) sendSessionInfo(client *Client, sessionKey string) {
+	g.sendSessionInfoState(client, sessionKey, false)
+}
+
+// sendSessionInfoState is sendSessionInfo for a caller that knows the
+// session's running turn is finishing: a turn's sink reports from inside
+// the turn lock, where the turn still counts as running, so "busy" then
+// means only that another turn is queued behind it.
+func (g *Gateway) sendSessionInfoState(client *Client, sessionKey string, turnEnding bool) {
 	if client == nil || !client.SessionInfoCapable() || g.ai == nil {
 		return
 	}
@@ -72,7 +80,11 @@ func (g *Gateway) sendSessionInfo(client *Client, sessionKey string) {
 	if session != nil {
 		info.SessionKey = session.Key
 		if g.ws != nil {
-			info.Busy = g.turns().Busy(session.Key)
+			if turnEnding {
+				info.Busy = g.turns().HasQueued(session.Key)
+			} else {
+				info.Busy = g.turns().Busy(session.Key)
+			}
 			if grace, on, stoppedAt := g.ws.disconnect.report(session.Key); on || !stoppedAt.IsZero() {
 				info.StopOnDisconnect = on
 				if on {
@@ -101,19 +113,26 @@ func (g *Gateway) sendSessionInfo(client *Client, sessionKey string) {
 // open, and shows session state, that its sub-agents changed (one was
 // spawned, finished, failed or was canceled).
 func (g *Gateway) notifySubAgentChange(parentSessionKey string) {
-	if g.ws == nil || parentSessionKey == "" {
+	g.notifySessionWatchers(parentSessionKey, nil, false)
+}
+
+// notifySessionWatchers sends the session's info to every connection that
+// has it open and shows session state, except one (the connection that is
+// told directly, or nil). turnEnding is as for sendSessionInfoState.
+func (g *Gateway) notifySessionWatchers(sessionKey string, except *Client, turnEnding bool) {
+	if g.ws == nil || sessionKey == "" {
 		return
 	}
 	g.ws.ClientMu.RLock()
 	var targets []*Client
 	for _, c := range g.ws.Clients {
-		if c.SessionInfoCapable() && c.Watches(parentSessionKey) {
+		if c != except && c.SessionInfoCapable() && c.Watches(sessionKey) {
 			targets = append(targets, c)
 		}
 	}
 	g.ws.ClientMu.RUnlock()
 	for _, c := range targets {
-		g.sendSessionInfo(c, parentSessionKey)
+		g.sendSessionInfoState(c, sessionKey, turnEnding)
 	}
 }
 

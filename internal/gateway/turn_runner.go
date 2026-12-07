@@ -319,6 +319,14 @@ func (r *TurnRunner) Busy(sessionKey string) bool {
 	return r.busyLocked(sessionKey)
 }
 
+// HasQueued reports whether a turn is waiting behind the session's running
+// one.
+func (r *TurnRunner) HasQueued(sessionKey string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.queued[sessionKey]) > 0
+}
+
 func (r *TurnRunner) busyLocked(sessionKey string) bool {
 	if len(r.queued[sessionKey]) > 0 {
 		return true
