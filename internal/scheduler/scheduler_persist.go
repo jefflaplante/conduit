@@ -73,7 +73,7 @@ func (s *Scheduler) saveJobs() error {
 		return fmt.Errorf("refusing to save: jobs were not loaded from disk (would wipe existing data)")
 	}
 
-	if err := os.MkdirAll(filepath.Dir(s.jobsFile), 0755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(s.jobsFile), 0o700); err != nil {
 		return err
 	}
 
@@ -89,7 +89,7 @@ func (s *Scheduler) saveJobs() error {
 
 	// Atomic write: temp file + rename to prevent corruption on crash
 	tmpFile := s.jobsFile + ".tmp"
-	if err := os.WriteFile(tmpFile, data, 0644); err != nil {
+	if err := os.WriteFile(tmpFile, data, 0o600); err != nil {
 		return err
 	}
 	if err := os.Rename(tmpFile, s.jobsFile); err != nil {

@@ -15,9 +15,9 @@ func TestStopOnDisconnectIsOptInAndWaitsOutTheGrace(t *testing.T) {
 	t.Cleanup(func() { disconnectGraceUnit = old })
 
 	gw, store, _ := newTestGatewayWithRouter(t)
-	plain, _ := store.GetOrCreateSession("user1", "ws_plain")
-	guarded, _ := store.GetOrCreateSession("user1", "ws_guarded")
-	kept, _ := store.GetOrCreateSession("user1", "ws_kept")
+	plain, _ := store.GetOrCreateSession("user1", "tui_user1_plain")
+	guarded, _ := store.GetOrCreateSession("user1", "tui_user1_guarded")
+	kept, _ := store.GetOrCreateSession("user1", "tui_user1_kept")
 
 	var plainStopped, guardedStopped, keptStopped atomic.Bool
 	runner := gw.turns()
@@ -93,7 +93,7 @@ func TestReconnectInsideTheGraceKeepsTheWork(t *testing.T) {
 	t.Cleanup(func() { disconnectGraceUnit = old })
 
 	gw, store, _ := newTestGatewayWithRouter(t)
-	session, _ := store.GetOrCreateSession("user1", "ws_guarded")
+	session, _ := store.GetOrCreateSession("user1", "tui_user1_guarded")
 	var stopped atomic.Bool
 	gw.turns().RegisterSubAgent(SubAgentInfo{SessionKey: "sub", ParentSessionKey: session.Key, StartedAt: time.Now()},
 		func() { stopped.Store(true) })
@@ -167,5 +167,83 @@ func TestTurnEndReachesAReconnectedClient(t *testing.T) {
 	}
 	if !back.Watches(other.Key) || !back.Watches(sess.Key) || back.SessionKey() != sess.Key {
 		t.Fatalf("watch moved the connection: active=%q", back.SessionKey())
+	}
+}
+
+func TestStopOnDisconnectIsRefusedForOtherChannels(t *testing.T) {
+	gw, store, _ := newTestGatewayWithRouter(t)
+	chat, _ := store.GetOrCreateSession("user1", "telegram")
+	client := newTestWSClient("rich")
+	client.setSessionInfoCapable(true)
+	on := true
+	gw.handleWebSocketSessionSwitch(client, &protocol.SessionSwitch{Action: "policy", SessionKey: chat.Key, StopOnDisconnect: &on})
+	if msg := drainClientMessage(t, client); msg["type"] != string(protocol.TypeErrorResponse) {
+		t.Fatalf("policy on a Telegram session was not refused: %v", msg)
+	}
+	if _, set, _ := gw.ws.disconnect.report(chat.Key); set {
+		t.Fatal("policy was recorded for a session of another channel")
+	}
+}
+
+// A turn's frames follow the session: when the connection that started the
+// turn has gone, a connection that has the session open gets them.
+func TestTurnFramesReachTheConnectionThatCameBack(t *testing.T) {
+	gw, store, _ := newTestGatewayWithRouter(t)
+	sess, _ := store.GetOrCreateSession("user1", "tui_user1")
+
+	gone := newTestWSClient("gone")
+	gone.markDone()
+	back := newTestWSClient("back")
+	back.SetSessionKey(sess.Key)
+	elsewhere := newTestWSClient("elsewhere")
+	notMine := newTestWSClient("not-mine")
+	notMine.Owner = false
+	notMine.UserID = "someone-else"
+	notMine.SetSessionKey(sess.Key)
+	gw.ws.ClientMu.Lock()
+	for _, c := range []*Client{back, elsewhere, notMine} {
+		gw.ws.Clients[c.ID] = c
+	}
+	gw.ws.ClientMu.Unlock()
+
+	sink := &wsTurnSink{g: gw, client: gone, sessionKey: sess.Key, requestID: "r1"}
+	emit := sink.Begin(context.Background())
+	emit("hello", false)
+	if msg := nextOfType(t, back, string(protocol.TypeStreamStart)); msg["request_id"] != "r1" {
+		t.Fatalf("stream_start = %v", msg)
+	}
+	if msg := nextOfType(t, back, string(protocol.TypeStreamDelta)); msg["delta"] != "hello" {
+		t.Fatalf("stream_delta = %v", msg)
+	}
+	if len(gone.Send) != 0 || len(elsewhere.Send) != 0 || len(notMine.Send) != 0 {
+		t.Fatalf("frames went elsewhere: gone=%d elsewhere=%d notMine=%d", len(gone.Send), len(elsewhere.Send), len(notMine.Send))
+	}
+
+	// While the starting connection lives, it alone gets the stream.
+	alive := newTestWSClient("alive")
+	(&wsTurnSink{g: gw, client: alive, sessionKey: sess.Key, requestID: "r2"}).Begin(context.Background())
+	if len(alive.Send) != 1 || len(back.Send) != 0 {
+		t.Fatalf("live stream: alive=%d back=%d", len(alive.Send), len(back.Send))
+	}
+}
+
+// A client that stops reading loses streaming deltas quietly (stream_end
+// carries the whole reply) and is disconnected by any other frame it has
+// no room for.
+func TestSlowClientIsDisconnectedNotLeftWithAHole(t *testing.T) {
+	gw, _, _ := newTestGatewayWithRouter(t)
+	client := newTestWSClient("slow")
+	client.CloseFrame = make(chan []byte, 1)
+	for len(client.Send) < cap(client.Send) {
+		client.Send <- []byte("{}")
+	}
+	gw.sendToClient(client, &protocol.StreamDelta{Delta: "x"})
+	if len(client.CloseFrame) != 0 {
+		t.Fatal("a dropped delta closed the connection")
+	}
+	gw.sendToClient(client, &protocol.StreamEnd{Content: "done"})
+	gw.sendToClient(client, &protocol.StreamEnd{Content: "again"})
+	if len(client.CloseFrame) != 1 {
+		t.Fatalf("the slow client was not closed (%d close frames)", len(client.CloseFrame))
 	}
 }

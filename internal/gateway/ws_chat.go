@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gorilla/websocket"
+
 	"conduit/internal/ai"
 	"conduit/internal/approval"
 	"conduit/internal/protocol"
@@ -25,8 +27,27 @@ func (g *Gateway) sendToClient(client *Client, msg interface{}) {
 	select {
 	case client.Send <- data:
 	default:
-		log.Printf("Client %s send buffer full, dropping message", client.ID)
+		// The client is not keeping up. A streaming delta can be lost
+		// without harm: stream_end carries the whole reply. Any other
+		// frame leaves a hole the client cannot see (a missing stream_end
+		// shows a turn as running for ever), so the connection is closed
+		// instead: the client reconnects and reads the session's state
+		// afresh.
+		if _, delta := msg.(*protocol.StreamDelta); delta {
+			return
+		}
+		g.dropSlowClient(client)
 	}
+}
+
+// dropSlowClient closes the connection of a client whose send buffer is
+// full. Once per client; later frames for it are discarded quietly.
+func (g *Gateway) dropSlowClient(client *Client) {
+	client.overflowOnce.Do(func() {
+		g.logger.Warn("websocket client is not reading; closing the connection",
+			"client_id", client.ID, "buffered", len(client.Send))
+		closeClient(client, websocket.CloseTryAgainLater, "send buffer full")
+	})
 }
 
 // sendErrorToClient sends an error response to a WebSocket client

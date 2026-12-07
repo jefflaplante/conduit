@@ -1,0 +1,12 @@
+[Unit]
+Description=Run Conduit database maintenance nightly
+
+[Timer]
+# 03:30 local time, with up to 15 minutes of jitter. Persistent: a run
+# missed while the machine was off happens at the next boot.
+OnCalendar=*-*-* 03:30:00
+RandomizedDelaySec=15min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

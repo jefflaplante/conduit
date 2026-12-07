@@ -30,7 +30,11 @@ func (g *Gateway) initSurface(cfg *config.Config) *surface.Hub {
 	if cfg.Surface.MaxWidgets > 0 {
 		lim.MaxWidgets = cfg.Surface.MaxWidgets
 	}
-	hub := surface.NewHub(surface.NewStore(lim, cfg.Surface.MaxSessions))
+	store := surface.NewStore(lim, cfg.Surface.MaxSessions)
+	// Canvases and pinned widgets are kept in the gateway DB, so a restart
+	// does not lose what the agent drew (rich_client_surface_store.go).
+	store.SetPersister(g.surfaceStore())
+	hub := surface.NewHub(store)
 	hub.SetDeliverer(g.deliverSurfaceOp)
 	hub.SetTemplateLister(g.surfaceTemplates)
 	g.initMedia(cfg)
@@ -274,10 +278,10 @@ func (g *Gateway) handleSurfaceEvent(ctx context.Context, client *Client, msg *p
 	}
 	select {
 	case g.ws.MsgSemaphore <- struct{}{}:
-		go func() {
+		g.goSafe("surface_event", client, func() {
 			defer func() { <-g.ws.MsgSemaphore }()
 			g.handleWebSocketChat(ctx, client, chat)
-		}()
+		})
 	default:
 		g.recordWebSocketDrop(client, chat, "msg_semaphore_full")
 	}

@@ -27,9 +27,10 @@ func (c *Config) warnDeprecatedKeys() {
 	}
 	if c.AgentHeartbeat.AlertQueuePath != "" {
 		warnDeprecatedOnce("agent_heartbeat.alert_queue_path",
-			"agent_heartbeat.alert_queue_path is deprecated: the gateway no longer processes that queue "+
-				"(it belongs to alert-flush.sh and the HEARTBEAT.md prompt). Its directory is still used for "+
-				"deferred.json; remove the key to use the default memory/alerts/ (conduit-31jg.59)")
+			"agent_heartbeat.alert_queue_path is deprecated: the heartbeat no longer reads that queue "+
+				"(alert-flush.sh and the HEARTBEAT.md prompt sweep it). The path is still where MQTT event rules "+
+				"write queued alerts, and its directory is still used for deferred.json; remove the key to use "+
+				"the default memory/alerts/pending.json (conduit-31jg.59)")
 	}
 	for _, t := range c.AgentHeartbeat.AlertTargets {
 		if removedAlertTargetTypes[t.Type] {

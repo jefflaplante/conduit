@@ -5,8 +5,7 @@ End-to-end tests that exercise several packages together.
 - `auth_test.go` — token creation → gateway validation → API access → rate
   limiting → revocation, over HTTP and WebSocket.
 
-The `*.go.disabled` heartbeat loop tests are kept for reference and are not
-compiled.
+It carries no build tag, so `go test ./...` (and CI) runs it.
 
 ```bash
 go test -v ./test/integration/...

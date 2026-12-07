@@ -274,7 +274,7 @@ func (s *Scheduler) appendFailureLog(rec *failureLogRecord) {
 
 	s.logMu.Lock()
 	defer s.logMu.Unlock()
-	if err := os.MkdirAll(filepath.Dir(s.failureLog), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(s.failureLog), 0o700); err != nil {
 		log.Printf("[Scheduler] Failure log: %v", err)
 		return
 	}

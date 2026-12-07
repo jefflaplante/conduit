@@ -60,7 +60,7 @@ func NewAuditLogger(cfg config.SSHAuditConfig) (*AuditLogger, error) {
 	}
 
 	// Open the log file in append mode
-	file, err := os.OpenFile(cfg.LogPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+	file, err := os.OpenFile(cfg.LogPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open audit log file: %w", err)
 	}
@@ -185,7 +185,7 @@ func (l *AuditLogger) Cleanup() error {
 	}
 
 	// Reopen in truncate mode
-	file, err := os.OpenFile(l.config.LogPath, os.O_TRUNC|os.O_CREATE|os.O_WRONLY, 0644)
+	file, err := os.OpenFile(l.config.LogPath, os.O_TRUNC|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		return fmt.Errorf("failed to reopen audit log: %w", err)
 	}

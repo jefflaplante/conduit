@@ -33,6 +33,22 @@ sudo systemctl status conduit
 journalctl -u conduit -f  # Follow logs
 ```
 
+### 4. Nightly maintenance (optional)
+
+The gateway has no built-in maintenance schedule. `conduit-maintenance.timer`
+runs `conduit maintenance run` (prune automated sessions, repair the search
+index, optimize the database) every night at 03:30:
+
+```bash
+sudo cp conduit-maintenance.service conduit-maintenance.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now conduit-maintenance.timer
+systemctl list-timers conduit-maintenance.timer
+```
+
+Edit the paths in the service file if the gateway is not installed under
+`/home/conduit/conduit`.
+
 ## Configuration
 
 The service expects:

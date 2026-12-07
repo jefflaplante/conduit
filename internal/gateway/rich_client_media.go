@@ -60,15 +60,27 @@ func (g *Gateway) initMedia(cfg *config.Config) {
 	g.media = store
 }
 
-// pruneMedia drops stored files that are old and that no saved home tile
-// shows. The canvas does not survive a restart, so at startup the home
-// tiles are the only scenes that can still refer to a file.
+// mediaPruneInterval is how often a running gateway prunes.
+const mediaPruneInterval = 24 * time.Hour
+
+// pruneMedia drops session surfaces nobody has changed for a month, then
+// stored files that are old and that no saved home tile or session surface
+// shows. It runs at start and once a day after that.
 func (g *Gateway) pruneMedia() {
 	if g.media == nil {
 		return
 	}
 	keep := map[string]bool{}
 	if g.surface != nil {
+		saved := g.surfaceStore()
+		if n, err := saved.prune(); err != nil {
+			g.logger.Warn("saved surfaces not pruned", "error", err)
+		} else if n > 0 {
+			g.logger.Info("saved surfaces pruned", "removed", n)
+		}
+		for _, id := range saved.mediaIDs() {
+			keep[id] = true
+		}
 		for _, id := range g.surface.HomeMediaIDs() {
 			keep[id] = true
 		}
@@ -80,6 +92,20 @@ func (g *Gateway) pruneMedia() {
 	}
 	if n > 0 {
 		g.logger.Info("media store pruned", "removed", n, "kept_for_home_tiles", len(keep))
+	}
+}
+
+// pruneMediaDaily prunes until ctx ends.
+func (g *Gateway) pruneMediaDaily(ctx context.Context) {
+	ticker := time.NewTicker(mediaPruneInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			g.pruneMedia()
+		}
 	}
 }
 

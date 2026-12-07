@@ -75,14 +75,16 @@ type sessionState struct {
 }
 
 // Store keeps the current surface per session so a client that attaches
-// late (or reconnects) can be brought up to date with one snapshot. State
-// is in-memory only: a surface is a view, not a record.
+// late (or reconnects) can be brought up to date with one snapshot. It is
+// the working copy; with a Persister (persist.go) what it holds also
+// survives a restart.
 type Store struct {
 	mu          sync.Mutex
 	lim         Limits
 	maxSessions int
 	sessions    map[string]*sessionState
 	now         func() time.Time
+	persist     Persister
 }
 
 // NewStore creates a store. maxSessions bounds memory; the least recently
@@ -102,6 +104,7 @@ func (s *Store) state(sessionKey string) *sessionState {
 		}
 		st = &sessionState{widgets: map[string]*Widget{}, actions: map[string]struct{}{}}
 		s.sessions[sessionKey] = st
+		s.loadLocked(sessionKey, st)
 	}
 	st.lastUsed = s.now()
 	return st
@@ -142,7 +145,7 @@ func (s *Store) restore(sessionKey string, widgets []*Widget) (dropped []string)
 func (s *Store) widget(sessionKey, id string) (*Widget, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	st, ok := s.sessions[sessionKey]
+	st, ok := s.lookupLocked(sessionKey)
 	if !ok {
 		return nil, false
 	}
@@ -267,6 +270,7 @@ func (s *Store) Apply(sessionKey string, op *Op) (*Stats, error) {
 	st.rev++
 	op.Rev = st.rev
 	s.reindexActions(st)
+	s.saveLocked(sessionKey, st)
 	return stats, nil
 }
 
@@ -385,22 +389,12 @@ func (s *Store) widgetIDs(st *sessionState) []string {
 func (s *Store) Snapshot(sessionKey string) *Op {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	op := &Op{Op: OpSnapshot}
-	st, ok := s.sessions[sessionKey]
+	st, ok := s.lookupLocked(sessionKey)
 	if !ok {
-		return op
+		return &Op{Op: OpSnapshot}
 	}
 	st.lastUsed = s.now()
-	op.Rev = st.rev
-	if st.canvas != nil {
-		c := *st.canvas
-		op.Canvas = &c
-	}
-	for _, id := range s.widgetIDs(st) {
-		w := *st.widgets[id]
-		op.Widgets = append(op.Widgets, &w)
-	}
-	return op
+	return s.snapshotLocked(st)
 }
 
 // HasAction reports whether actionID is on the session's surface right now.
@@ -408,7 +402,7 @@ func (s *Store) Snapshot(sessionKey string) *Op {
 func (s *Store) HasAction(sessionKey, actionID string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	st, ok := s.sessions[sessionKey]
+	st, ok := s.lookupLocked(sessionKey)
 	if !ok {
 		return false
 	}
@@ -420,5 +414,8 @@ func (s *Store) HasAction(sessionKey, actionID string) bool {
 func (s *Store) Drop(sessionKey string) {
 	s.mu.Lock()
 	delete(s.sessions, sessionKey)
+	if s.persist != nil {
+		_ = s.persist.DeleteSurface(sessionKey)
+	}
 	s.mu.Unlock()
 }

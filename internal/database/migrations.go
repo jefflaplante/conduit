@@ -337,6 +337,22 @@ func GetMigrations() []Migration {
 			Name:    "add_surface_home_widgets_span",
 			Func:    addHomeWidgetSpan,
 		},
+		{
+			// A session's surface (its canvas and pinned widgets) as one
+			// JSON snapshot, so it survives a gateway restart. updated_at
+			// is in the canonical stored layout; rows that have not
+			// changed for a month are pruned at start.
+			Version: 17,
+			Name:    "create_surface_sessions",
+			SQL: `
+				CREATE TABLE IF NOT EXISTS surface_sessions (
+					session_key TEXT PRIMARY KEY,
+					snapshot    TEXT NOT NULL,
+					updated_at  TEXT NOT NULL DEFAULT ''
+				);
+				CREATE INDEX IF NOT EXISTS idx_surface_sessions_updated_at ON surface_sessions(updated_at);
+			`,
+		},
 	}
 }
 

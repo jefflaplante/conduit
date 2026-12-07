@@ -23,6 +23,41 @@ type wsTurnSink struct {
 	requestID  string
 }
 
+// send delivers one of the turn's frames. The turn belongs to the session,
+// not to the connection that started it: when that connection has gone
+// (the app was restarted, the network changed) the frame goes to whichever
+// connections have the session open now and may see it, so a client that
+// reconnects mid-turn picks the stream back up.
+func (s *wsTurnSink) send(msg interface{}) {
+	if s.client != nil && !s.client.Gone() {
+		s.g.sendToClient(s.client, msg)
+		return
+	}
+	for _, c := range s.heirs() {
+		s.g.sendToClient(c, msg)
+	}
+}
+
+// heirs are the live connections that have the session open and belong to
+// the owner or to the user who started the turn.
+func (s *wsTurnSink) heirs() []*Client {
+	if s.g.ws == nil || s.client == nil || s.sessionKey == "" {
+		return nil
+	}
+	s.g.ws.ClientMu.RLock()
+	defer s.g.ws.ClientMu.RUnlock()
+	var out []*Client
+	for _, c := range s.g.ws.Clients {
+		if c == s.client || c.Gone() || !c.Watches(s.sessionKey) {
+			continue
+		}
+		if c.Owner || wsIdentity(c) == wsIdentity(s.client) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
 // queuedNoticeText is the WS/TUI queued notice (conduit-31jg.66).
 const queuedNoticeText = "Queued — I'll handle this right after the current request."
 
@@ -40,7 +75,7 @@ func (s *wsTurnSink) Queued(ctx context.Context) {
 
 // notice sends a command_response tied to this sink's request.
 func (s *wsTurnSink) notice(command, text string) {
-	s.g.sendToClient(s.client, &protocol.CommandResponse{
+	s.send(&protocol.CommandResponse{
 		BaseMessage: protocol.BaseMessage{
 			Type:      protocol.TypeCommandResponse,
 			ID:        fmt.Sprintf("cr_%d", time.Now().UnixNano()),
@@ -54,7 +89,7 @@ func (s *wsTurnSink) notice(command, text string) {
 }
 
 func (s *wsTurnSink) Begin(context.Context) ai.StreamCallback {
-	s.g.sendToClient(s.client, &protocol.StreamStart{
+	s.send(&protocol.StreamStart{
 		BaseMessage: protocol.BaseMessage{
 			Type:      protocol.TypeStreamStart,
 			ID:        fmt.Sprintf("ss_%d", time.Now().UnixNano()),
@@ -67,7 +102,7 @@ func (s *wsTurnSink) Begin(context.Context) ai.StreamCallback {
 		if delta == "" {
 			return
 		}
-		s.g.sendToClient(s.client, &protocol.StreamDelta{
+		s.send(&protocol.StreamDelta{
 			BaseMessage: protocol.BaseMessage{
 				Type:      protocol.TypeStreamDelta,
 				ID:        fmt.Sprintf("sd_%d", time.Now().UnixNano()),
@@ -83,7 +118,7 @@ func (s *wsTurnSink) Begin(context.Context) ai.StreamCallback {
 func (s *wsTurnSink) Progress(string) {}
 
 func (s *wsTurnSink) ToolEvent(_ context.Context, event tools.ToolEventInfo) {
-	s.g.sendToClient(s.client, &protocol.ToolEvent{
+	s.send(&protocol.ToolEvent{
 		BaseMessage: protocol.BaseMessage{
 			Type:      protocol.TypeToolEvent,
 			ID:        fmt.Sprintf("te_%d", time.Now().UnixNano()),
@@ -142,7 +177,7 @@ func (s *wsTurnSink) streamEnd(content string, res *TurnResult) {
 		end.RequestCost = res.RequestCost
 		end.SessionCost = res.SessionCost
 	}
-	s.g.sendToClient(s.client, end)
+	s.send(end)
 }
 
 func (s *wsTurnSink) Finish(_ context.Context, res *TurnResult) {
