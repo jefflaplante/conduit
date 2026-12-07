@@ -41,6 +41,13 @@ type Widget struct {
 	// Hidden asks the client not to show the tile with this id. It is how
 	// the agent removes one of the client's built-in home tiles.
 	Hidden bool `json:"hidden,omitempty"`
+	// Dismissed is set on a home tile the user closed in a client while
+	// the tile has a refresh schedule: the tile and its schedule are kept,
+	// clients do not show it, and the next change to the tile (its next
+	// refresh, or any put or patch) clears the flag and shows it again.
+	// A tile without a schedule is removed instead. Set by the gateway
+	// only (Hub.DismissHome); a value sent by a tool is ignored there.
+	Dismissed bool `json:"dismissed,omitempty"`
 	// Span is set only on home tiles: how many columns of the home grid
 	// the tile takes (1 to MaxHomeSpan; 0 = the client's default, one).
 	Span int `json:"span,omitempty"`
@@ -238,7 +245,8 @@ func (s *Store) Apply(sessionKey string, op *Op) (*Stats, error) {
 		stats = vs
 		st.widgets[w.ID] = &Widget{
 			ID: w.ID, Title: w.Title, Slot: w.Slot, Order: w.Order, Hidden: w.Hidden, Span: w.Span,
-			Refresh: w.Refresh, UpdatedAt: s.stamp(), Root: w.Root,
+			Dismissed: w.Dismissed,
+			Refresh:   w.Refresh, UpdatedAt: s.stamp(), Root: w.Root,
 		}
 
 	case OpWidgetPatch:
@@ -252,6 +260,7 @@ func (s *Store) Apply(sessionKey string, op *Op) (*Stats, error) {
 		}
 		stats = vs
 		w.Root = root
+		w.Dismissed = false // new content brings a closed tile back
 		w.UpdatedAt = s.stamp()
 
 	case OpWidgetRemove:

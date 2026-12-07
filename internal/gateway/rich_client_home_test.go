@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"conduit/internal/database"
+	"conduit/internal/protocol"
 	"conduit/internal/scheduler"
 	"conduit/internal/surface"
 )
@@ -206,5 +207,136 @@ func TestSessionSurfaceSurvivesRestart(t *testing.T) {
 	third.SetPersister(disk)
 	if third.Snapshot("s1").Canvas != nil || third.Snapshot("s2").Canvas == nil {
 		t.Fatal("prune kept the stale surface or dropped the fresh one")
+	}
+}
+
+type recordingRefresher struct{ cleared []string }
+
+func (r *recordingRefresher) SetRefresh(*surface.Widget, string) error { return nil }
+func (r *recordingRefresher) ClearRefresh(id string) error {
+	r.cleared = append(r.cleared, id)
+	return nil
+}
+
+// Closing a tile in the client takes no agent turn. A tile with a refresh
+// schedule keeps it and is hidden until its next change; a tile without
+// one is removed. Owner connections that are shown the home screen only.
+func TestUserDismissesHomeTile(t *testing.T) {
+	gw, _, _ := newTestGatewayWithRouter(t)
+	db := openHomeDB(t)
+	store := homeStore{db: func() *sql.DB { return db }}
+	hub := surface.NewHub(surface.NewStore(surface.DefaultLimits(), 0))
+	hub.SetHomePersister(store)
+	refresher := &recordingRefresher{}
+	hub.SetRefreshScheduler(refresher)
+	gw.surface = hub
+	put := func(id string, refresh *surface.Refresh) {
+		t.Helper()
+		if _, err := hub.ApplyHome(&surface.Op{Op: surface.OpWidgetPut, Widget: &surface.Widget{
+			ID: id, Title: "Tile " + id, Refresh: refresh, Dismissed: true, // a tool cannot set the flag
+			Root: surface.Node{"type": "metric", "id": "now", "label": "Now", "value": "12"},
+		}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put("briefing", &surface.Refresh{Every: "1d", Instructions: "The day's briefing"})
+	put("note", nil)
+	// "id" or "id(dismissed)" for every tile, in id order.
+	state := func(h *surface.Hub) string {
+		snap, err := h.HomeSnapshot()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, w := range snap.Widgets {
+			name := w.ID
+			if w.Dismissed {
+				name += "(dismissed)"
+			}
+			if w.Refresh != nil {
+				name += "+" + w.Refresh.Every
+			}
+			out = append(out, name)
+		}
+		return strings.Join(out, ",")
+	}
+	dismiss := func(c *Client, scope, id string) {
+		gw.handleSurfaceDismiss(c, &protocol.SurfaceDismiss{Scope: scope, WidgetID: id})
+	}
+	if got := state(hub); got != "briefing+1d,note" {
+		t.Fatalf("start: %q", got)
+	}
+
+	// A connection that is not shown the home screen cannot change it.
+	stranger := newTestWSClient("stranger")
+	dismiss(stranger, "home", "briefing")
+	if msg := drainClientMessage(t, stranger); msg["type"] != "error_response" {
+		t.Fatalf("a non-home client got %v, want an error", msg)
+	}
+	if got := state(hub); got != "briefing+1d,note" {
+		t.Fatalf("after a refused dismiss: %q", got)
+	}
+
+	owner := newTestWSClient("owner")
+	owner.setSurfaceCapable(true)
+	owner.setHomeCapable(true)
+
+	// Another scope, or a malformed id, is refused.
+	dismiss(owner, "session", "briefing")
+	dismiss(owner, "home", "not a valid id!")
+	for i := 0; i < 2; i++ {
+		if msg := drainClientMessage(t, owner); msg["type"] != "error_response" {
+			t.Fatalf("got %v, want an error", msg)
+		}
+	}
+
+	// A scheduled tile: hidden, schedule and job untouched, and saved.
+	dismiss(owner, "home", "briefing")
+	if got := state(hub); got != "briefing(dismissed)+1d,note" {
+		t.Fatalf("after closing a scheduled tile: %q", got)
+	}
+	if len(refresher.cleared) != 0 {
+		t.Fatalf("the refresh job was removed: %v", refresher.cleared)
+	}
+	again := surface.NewHub(surface.NewStore(surface.DefaultLimits(), 0))
+	again.SetHomePersister(store)
+	if got := state(again); got != "briefing(dismissed)+1d,note" {
+		t.Fatalf("after a restart: %q", got)
+	}
+
+	// Its next refresh (a put that names no schedule) brings it back.
+	if _, err := hub.ApplyHome(&surface.Op{Op: surface.OpWidgetPut, Widget: &surface.Widget{
+		ID: "briefing", Title: "Tile briefing",
+		Root: surface.Node{"type": "metric", "id": "now", "label": "Now", "value": "13"},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := state(hub); got != "briefing+1d,note" {
+		t.Fatalf("after the next refresh: %q", got)
+	}
+	// So does a patch.
+	dismiss(owner, "home", "briefing")
+	if _, err := hub.ApplyHome(&surface.Op{Op: surface.OpWidgetPatch, WidgetID: "briefing", NodeID: "now",
+		Node: surface.Node{"type": "metric", "id": "now", "label": "Now", "value": "14"}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := state(hub); got != "briefing+1d,note" {
+		t.Fatalf("after a patch: %q", got)
+	}
+
+	// A tile without a schedule is removed.
+	dismiss(owner, "home", "note")
+	if got := state(hub); got != "briefing+1d" {
+		t.Fatalf("after closing an unscheduled tile: %q", got)
+	}
+
+	// A tile that is already gone: the client is brought up to date.
+	dismiss(owner, "", "note")
+	msg := nextOfType(t, owner, "surface_op")
+	if msg["op"] != "snapshot" || msg["scope"] != "home" {
+		t.Fatalf("stale dismiss answered with %v, want a home snapshot", msg)
+	}
+	if len(refresher.cleared) != 0 {
+		t.Fatalf("refresh jobs cleared = %v, want none", refresher.cleared)
 	}
 }

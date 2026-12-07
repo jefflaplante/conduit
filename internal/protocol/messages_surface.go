@@ -8,6 +8,8 @@ const (
 	TypeSurfaceOp    MessageType = "surface_op"    // gateway -> client: one scene-graph mutation or a snapshot
 	TypeSurfaceSync  MessageType = "surface_sync"  // client -> gateway: request a snapshot (attach, rev gap)
 	TypeSurfaceEvent MessageType = "surface_event" // client -> gateway: the user activated an action node
+	// client -> gateway: the user dismissed a home tile in the client
+	TypeSurfaceDismiss MessageType = "surface_dismiss"
 )
 
 // CapabilitySessionInfoV1 is declared by clients that want session_info:
@@ -135,4 +137,15 @@ type SurfaceEvent struct {
 	RequestID  string `json:"request_id,omitempty"`
 	ActionID   string `json:"action_id"`
 	WidgetID   string `json:"widget_id,omitempty"` // empty when the action is on the canvas
+}
+
+// SurfaceDismiss removes a home tile because the user closed it in the
+// client. It is applied directly, without an agent turn: the tile and its
+// refresh schedule are removed and every client showing the home screen is
+// told. Only connections that are shown the home screen (owner tokens) may
+// send it.
+type SurfaceDismiss struct {
+	BaseMessage
+	Scope    string `json:"scope,omitempty"` // "home"; the only scope so far
+	WidgetID string `json:"widget_id"`
 }

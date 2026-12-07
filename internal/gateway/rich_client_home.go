@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 
+	"conduit/internal/protocol"
 	"conduit/internal/scheduler"
 	"conduit/internal/surface"
 )
@@ -84,6 +85,43 @@ func (g *Gateway) sendHomeSnapshot(client *Client) {
 	g.sendToClient(client, homeOpMessage(snap))
 }
 
+// handleSurfaceDismiss closes a home tile the user closed in the client.
+// No agent turn is involved. A tile with a refresh schedule is hidden
+// until its next refresh and keeps the schedule; any other tile is
+// removed (Hub.DismissHome). Either way the change is saved and every
+// client showing the home screen gets the op, the sender included.
+func (g *Gateway) handleSurfaceDismiss(client *Client, msg *protocol.SurfaceDismiss) {
+	if g.surface == nil {
+		return
+	}
+	// The home screen is the owner's; HomeCapable is only ever true for an
+	// owner connection (handleClientHello).
+	if !client.HomeCapable() {
+		g.sendErrorToClient(client, "", "forbidden", "This connection cannot change the home screen")
+		return
+	}
+	if msg.Scope != "" && msg.Scope != surface.HomeScope {
+		g.sendErrorToClient(client, "", "invalid_request", "Only home tiles can be dismissed")
+		return
+	}
+	if !surface.ValidID(msg.WidgetID) {
+		g.sendErrorToClient(client, "", "invalid_request", "Malformed tile id")
+		return
+	}
+	res, kept, err := g.surface.DismissHome(msg.WidgetID)
+	if err != nil {
+		// Usually the tile is already gone (closed on another device, or
+		// removed by the agent meanwhile): bring this client up to date.
+		g.sendHomeSnapshot(client)
+		return
+	}
+	g.logger.Info("home tile dismissed by the user", "client_id", client.ID, "widget", msg.WidgetID,
+		"kept_for_next_refresh", kept)
+	for _, w := range res.Warnings {
+		g.logger.Warn("home tile dismissed", "widget", msg.WidgetID, "warning", w)
+	}
+}
+
 // homeStore keeps the home tiles in surface_home_widgets (migration 15).
 // The table is small (the widget limit bounds it), so a save rewrites it
 // in one transaction.
@@ -96,7 +134,7 @@ func (s homeStore) LoadHome() ([]*surface.Widget, error) {
 	if db == nil {
 		return nil, errors.New("the gateway database is not open")
 	}
-	rows, err := db.Query(`SELECT id, title, ord, hidden, refresh_every, refresh_instructions, updated_at, root, span
+	rows, err := db.Query(`SELECT id, title, ord, hidden, refresh_every, refresh_instructions, updated_at, root, span, dismissed
 		FROM surface_home_widgets ORDER BY id`)
 	if err != nil {
 		return nil, err
@@ -107,10 +145,11 @@ func (s homeStore) LoadHome() ([]*surface.Widget, error) {
 		var (
 			w            surface.Widget
 			hidden       int
+			dismissed    int
 			every, instr string
 			root         string
 		)
-		if err := rows.Scan(&w.ID, &w.Title, &w.Order, &hidden, &every, &instr, &w.UpdatedAt, &root, &w.Span); err != nil {
+		if err := rows.Scan(&w.ID, &w.Title, &w.Order, &hidden, &every, &instr, &w.UpdatedAt, &root, &w.Span, &dismissed); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(root), &w.Root); err != nil {
@@ -119,6 +158,7 @@ func (s homeStore) LoadHome() ([]*surface.Widget, error) {
 		}
 		w.Slot = surface.HomeScope
 		w.Hidden = hidden != 0
+		w.Dismissed = dismissed != 0
 		if every != "" {
 			w.Refresh = &surface.Refresh{Every: every, Instructions: instr}
 		}
@@ -149,14 +189,18 @@ func (s homeStore) SaveHome(widgets []*surface.Widget) error {
 		if w.Hidden {
 			hidden = 1
 		}
+		dismissed := 0
+		if w.Dismissed {
+			dismissed = 1
+		}
 		var every, instr string
 		if w.Refresh != nil {
 			every, instr = w.Refresh.Every, w.Refresh.Instructions
 		}
 		if _, err := tx.Exec(`INSERT INTO surface_home_widgets
-			(id, title, ord, hidden, refresh_every, refresh_instructions, updated_at, root, span)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			w.ID, w.Title, w.Order, hidden, every, instr, w.UpdatedAt, string(root), w.Span); err != nil {
+			(id, title, ord, hidden, refresh_every, refresh_instructions, updated_at, root, span, dismissed)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			w.ID, w.Title, w.Order, hidden, every, instr, w.UpdatedAt, string(root), w.Span, dismissed); err != nil {
 			return fmt.Errorf("tile %s: %w", w.ID, err)
 		}
 	}

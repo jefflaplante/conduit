@@ -353,7 +353,28 @@ func GetMigrations() []Migration {
 				CREATE INDEX IF NOT EXISTS idx_surface_sessions_updated_at ON surface_sessions(updated_at);
 			`,
 		},
+		{
+			// A home tile the user closed in a client while it has a
+			// refresh schedule: kept, not shown, until its next change.
+			// Checks the column first, so a replay is a no-op.
+			Version: 18,
+			Name:    "add_surface_home_widgets_dismissed",
+			Func:    addHomeWidgetDismissed,
+		},
 	}
+}
+
+// addHomeWidgetDismissed is migration 18.
+func addHomeWidgetDismissed(tx *sql.Tx) error {
+	var n int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('surface_home_widgets') WHERE name = 'dismissed'`).Scan(&n); err != nil {
+		return err
+	}
+	if n > 0 {
+		return nil
+	}
+	_, err := tx.Exec(`ALTER TABLE surface_home_widgets ADD COLUMN dismissed INTEGER NOT NULL DEFAULT 0`)
+	return err
 }
 
 // addHomeWidgetSpan is migration 16.
