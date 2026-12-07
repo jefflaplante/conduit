@@ -128,20 +128,30 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// Update context usage in status bar, sidebar, and per-tab state
 		m.sidebar.Model = msg.Model
 		m.statusBar.Model = msg.Model
-		if msg.PromptTokens > 0 {
+		// The context bar shows occupancy: the last round trip's full
+		// prompt, cached part included. The prompt-token count is the
+		// turn's uncached input, so under prompt caching it does not grow
+		// with the conversation; it is the fallback only for a gateway
+		// that does not send the occupancy.
+		occupied := msg.ContextTokens
+		if occupied <= 0 {
+			occupied = msg.PromptTokens
+		}
+		if occupied > 0 {
 			// Use context window from message (provider config), fall back to model-based detection
 			contextWindow := msg.ContextWindow
 			if contextWindow <= 0 {
 				contextWindow = ai.ContextWindowForModel(msg.Model)
 			}
 			contextWindowF := float64(contextWindow)
-			m.statusBar.ContextPercent = float64(msg.PromptTokens) / contextWindowF * 100
-			m.statusBar.ContextProjected = float64(msg.TotalTokens) / contextWindowF * 100
+			m.statusBar.ContextPercent = float64(occupied) / contextWindowF * 100
+			// Projected: what the next prompt will carry, this reply included.
+			m.statusBar.ContextProjected = float64(occupied+msg.CompletionTokens) / contextWindowF * 100
 			m.sidebar.PromptTokens = msg.PromptTokens
 			m.sidebar.CompletionTokens = msg.CompletionTokens
 			m.sidebar.TotalTokens = msg.TotalTokens
 			m.sidebar.ContextWindow = contextWindow
-			m.sidebar.ContextPercent = float64(msg.PromptTokens) / contextWindowF * 100
+			m.sidebar.ContextPercent = float64(occupied) / contextWindowF * 100
 		}
 		// Update cost in sidebar and status bar
 		m.sidebar.RequestCost = msg.RequestCost

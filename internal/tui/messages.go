@@ -42,10 +42,16 @@ type StreamEndMsg struct {
 	PromptTokens     int
 	CompletionTokens int
 	TotalTokens      int
-	Model            string
-	ContextWindow    int // model's context window size in tokens
-	RequestCost      float64
-	SessionCost      float64
+	// ContextTokens is how much of the window the conversation occupies
+	// after the turn (the last round trip's full prompt, cached part
+	// included). The context bar is drawn from it. PromptTokens is the
+	// turn's sum of uncached input, which under prompt caching stays small
+	// however long the conversation is.
+	ContextTokens int
+	Model         string
+	ContextWindow int // model's context window size in tokens
+	RequestCost   float64
+	SessionCost   float64
 }
 
 // ToolEventMsg wraps a tool execution lifecycle event

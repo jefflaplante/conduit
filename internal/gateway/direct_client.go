@@ -316,6 +316,7 @@ func (s *directTurnSink) Finish(_ context.Context, res *TurnResult) {
 		end.PromptTokens = res.Usage.PromptTokens
 		end.CompletionTokens = res.Usage.CompletionTokens
 		end.TotalTokens = res.Usage.TotalTokens
+		end.ContextTokens = res.Usage.Context()
 	}
 	if res.Delivered() {
 		// Sanitize internal markers before sending to TUI
