@@ -45,6 +45,9 @@ func (h *Hub) SetImageImporter(i ImageImporter) {
 // maxImagesPerScene bounds the imports one tool call can trigger.
 const maxImagesPerScene = 24
 
+// ResolveImages also prepares the pictures of html nodes (their `images`
+// entries), which count toward the same limit.
+//
 // ResolveImages prepares every image node under node for delivery: it
 // imports `path` or `url` and writes `media`, `media_type` and, when known,
 // `w` and `h` into the node. A node that already carries a valid `media`
@@ -72,6 +75,14 @@ func resolveImage(ctx context.Context, importer ImageImporter, img Node) error {
 	label := "image"
 	if id, _ := img["id"].(string); id != "" {
 		label = "image " + id
+	}
+	if _, isNode := img["type"]; !isNode {
+		// A picture of an html node, shown with <img src="media:NAME">.
+		name, _ := img["name"].(string)
+		if !ValidID(name) {
+			return verr("html image", "name %q must match [A-Za-z0-9][A-Za-z0-9_.-]{0,63}", name)
+		}
+		label = "html image " + name
 	}
 	path, _ := img["path"].(string)
 	url, _ := img["url"].(string)
@@ -131,8 +142,30 @@ func walkImages(v interface{}, depth int, fn func(Node) error) error {
 }
 
 func walkImageMap(m map[string]interface{}, depth int, fn func(Node) error) error {
-	if typ, _ := m["type"].(string); typ == "image" {
+	typ, _ := m["type"].(string)
+	if typ == "image" {
 		return fn(m)
+	}
+	if typ == "html" {
+		// An html node's pictures: entries of `images`, each stored like
+		// an image node. Names must be unique within the node.
+		entries, _ := m["images"].([]interface{})
+		seen := map[string]bool{}
+		for _, entry := range entries {
+			img, ok := entry.(map[string]interface{})
+			if !ok {
+				continue
+			}
+			name, _ := img["name"].(string)
+			if seen[name] {
+				return verr("html image", "name %q is used twice", name)
+			}
+			seen[name] = true
+			if err := fn(img); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
 	for _, child := range m {
 		if err := walkImages(child, depth+1, fn); err != nil {

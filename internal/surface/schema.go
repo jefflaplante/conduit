@@ -23,6 +23,7 @@ type Limits struct {
 	MaxDepth       int // nesting depth per tree
 	MaxStringLen   int // characters per string property
 	MaxTextLen     int // characters per long-text property (text.value, markdown.value)
+	MaxHTMLLen     int // characters of markup in one html node
 	MaxItems       int // entries per object/string array (rows, items, events)
 	MaxNumbers     int // entries per numeric series
 	MaxWidgets     int // pinned widgets per session
@@ -36,11 +37,26 @@ func DefaultLimits() Limits {
 		MaxDepth:       10,
 		MaxStringLen:   2000,
 		MaxTextLen:     20000,
+		MaxHTMLLen:     100000,
 		MaxItems:       500,
 		MaxNumbers:     2000,
 		MaxWidgets:     24,
 		MaxEncodedSize: 256 * 1024,
 	}
+}
+
+// WeatherIcons are the names an icon can have: weather conditions, day
+// and night where they differ, plus a few readings that sit beside them.
+// The client owns the artwork; an unknown name never reaches it.
+var WeatherIcons = []string{
+	"clear-day", "clear-night",
+	"partly-cloudy-day", "partly-cloudy-night",
+	"cloudy", "fog", "haze", "smoke",
+	"drizzle", "rain", "heavy-rain", "showers-day", "showers-night",
+	"thunderstorm", "snow", "sleet", "hail",
+	"wind", "tornado", "hurricane",
+	"hot", "cold", "sunrise", "sunset",
+	"humidity", "umbrella", "rainbow", "moon",
 }
 
 // Node is one scene-graph node as decoded from JSON.
@@ -51,6 +67,7 @@ type propKind int
 const (
 	kindString propKind = iota
 	kindText            // a string allowed to be long (prose)
+	kindHTML            // markup for the client's sandboxed web view
 	kindNumber
 	kindBool
 	kindEnum
@@ -87,6 +104,7 @@ func ValidID(s string) bool { return idPattern.MatchString(s) }
 
 func str(required bool) propSpec      { return propSpec{kind: kindString, required: required} }
 func longText(required bool) propSpec { return propSpec{kind: kindText, required: required} }
+func markup(required bool) propSpec   { return propSpec{kind: kindHTML, required: required} }
 func link(required bool) propSpec     { return propSpec{kind: kindLink, required: required} }
 func boolean() propSpec               { return propSpec{kind: kindBool} }
 func num(required bool) propSpec      { return propSpec{kind: kindNumber, required: required} }
@@ -144,6 +162,25 @@ var specs = map[string]nodeSpec{
 	"markdown": {props: map[string]propSpec{
 		"value": longText(true),
 	}},
+	// HTML and CSS, drawn by the client in a locked-down web view (see
+	// doc.go and docs/rich-client.md). Nothing is fetched from the network.
+	// `scripts` lets the page's own inline scripts run; `images` are
+	// pictures the gateway stores (like an image node) and the markup
+	// shows with <img src="media:NAME">. The gateway bounds the size and
+	// does not rewrite the markup; containment is the client's job.
+	"html": {props: map[string]propSpec{
+		"value":   markup(true),
+		"scripts": boolean(),
+		"images": objects(false, map[string]propSpec{
+			"name":       str(true),
+			"path":       str(false),
+			"url":        str(false),
+			"media":      str(false),
+			"media_type": str(false),
+			"w":          num(false),
+			"h":          num(false),
+		}),
+	}},
 	// A picture: a file in the workspace (path) or on the web (url). The
 	// gateway stores it and fills in media, media_type, w and h; the
 	// client fetches the bytes from the gateway (image.go).
@@ -170,6 +207,13 @@ var specs = map[string]nodeSpec{
 		"unit":  str(false),
 		"delta": str(false),
 		"trend": enum("up", "down", "flat"),
+		"icon":  enum(WeatherIcons...), // drawn beside the value
+	}},
+	// A symbol the client draws in its own style, chosen by name.
+	"icon": {props: map[string]propSpec{
+		"name":  reqEnum(WeatherIcons...),
+		"size":  enum("s", "m", "l", "xl"),
+		"label": str(false), // what it means, for a caption and for assistive technology
 	}},
 	"gauge": {props: map[string]propSpec{
 		"label": str(false),
@@ -233,6 +277,7 @@ var specs = map[string]nodeSpec{
 			"v":    str(true),
 			"tone": tone(),
 			"href": link(false),
+			"icon": enum(WeatherIcons...),
 		}),
 	}},
 	"graph": {props: map[string]propSpec{
@@ -502,6 +547,21 @@ func (v *validator) prop(ps propSpec, val interface{}, path string) error {
 		}
 		if n := len([]rune(s)); n > limit {
 			return verr(path, "is %d characters, limit is %d; split it across nodes or shorten it", n, limit)
+		}
+	case kindHTML:
+		s, ok := val.(string)
+		if !ok {
+			return verr(path, "must be a string")
+		}
+		limit := v.lim.MaxHTMLLen
+		if limit <= 0 {
+			limit = v.lim.MaxTextLen
+		}
+		if n := len([]rune(s)); n > limit {
+			return verr(path, "is %d characters, limit is %d; shorten the markup or split it across html nodes", n, limit)
+		}
+		if strings.TrimSpace(s) == "" {
+			return verr(path, "is empty")
 		}
 	case kindID:
 		s, ok := val.(string)
