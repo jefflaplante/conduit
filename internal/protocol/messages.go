@@ -182,21 +182,21 @@ type StreamDelta struct {
 // StreamEnd signals the completion of a streaming response
 type StreamEnd struct {
 	BaseMessage
-	SessionKey       string  `json:"session_key"`
-	RequestID        string  `json:"request_id"`
-	Content          string  `json:"content"`                     // final complete content
-	PromptTokens     int     `json:"prompt_tokens,omitempty"`     // tokens used for prompt/context
-	CompletionTokens int     `json:"completion_tokens,omitempty"` // tokens used for completion
-	TotalTokens      int     `json:"total_tokens,omitempty"`      // total tokens used
-	Model            string  `json:"model,omitempty"`             // model that generated the response
-	ContextWindow    int     `json:"context_window,omitempty"`    // model's context window size in tokens
+	SessionKey       string `json:"session_key"`
+	RequestID        string `json:"request_id"`
+	Content          string `json:"content"`                     // final complete content
+	PromptTokens     int    `json:"prompt_tokens,omitempty"`     // tokens used for prompt/context
+	CompletionTokens int    `json:"completion_tokens,omitempty"` // tokens used for completion
+	TotalTokens      int    `json:"total_tokens,omitempty"`      // total tokens used
+	Model            string `json:"model,omitempty"`             // model that generated the response
+	ContextWindow    int    `json:"context_window,omitempty"`    // model's context window size in tokens
 	// ContextTokens is how much of the window the conversation occupies:
 	// the full prompt of the turn's last round trip, cached part included.
 	// PromptTokens is not that: it is the turn's sum of uncached input, so
 	// with prompt caching it stays small however long the conversation is.
-	ContextTokens int `json:"context_tokens,omitempty"`
-	RequestCost      float64 `json:"request_cost,omitempty"`      // cost of this request in USD
-	SessionCost      float64 `json:"session_cost,omitempty"`      // cumulative session cost in USD
+	ContextTokens int     `json:"context_tokens,omitempty"`
+	RequestCost   float64 `json:"request_cost,omitempty"` // cost of this request in USD
+	SessionCost   float64 `json:"session_cost,omitempty"` // cumulative session cost in USD
 }
 
 // ToolEvent represents a tool execution lifecycle event
