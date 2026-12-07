@@ -19,7 +19,7 @@ import (
 	"conduit/internal/media"
 )
 
-func testPNG(t *testing.T, w, h int) []byte {
+func mediaTestPNG(t *testing.T, w, h int) []byte {
 	t.Helper()
 	var buf bytes.Buffer
 	if err := png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, w, h))); err != nil {
@@ -75,7 +75,7 @@ func upload(t *testing.T, srv *httptest.Server, data []byte, name string) (int, 
 func TestMediaUploadAndFetch(t *testing.T) {
 	g, workspace := newMediaGateway(t)
 	srv := mediaServer(t, g)
-	data := testPNG(t, 12, 8)
+	data := mediaTestPNG(t, 12, 8)
 
 	status, out := upload(t, srv, data, "chart.png")
 	if status != http.StatusOK {
@@ -143,7 +143,7 @@ func TestMediaUploadAndFetch(t *testing.T) {
 func TestChatAttachments(t *testing.T) {
 	g, _ := newMediaGateway(t)
 	srv := mediaServer(t, g)
-	_, pic := upload(t, srv, testPNG(t, 4, 4), "photo.png")
+	_, pic := upload(t, srv, mediaTestPNG(t, 4, 4), "photo.png")
 	_, svg := upload(t, srv, []byte(testSVG), "diagram.svg")
 	picID, svgID := pic["id"].(string), svg["id"].(string)
 
@@ -169,7 +169,7 @@ func TestChatAttachments(t *testing.T) {
 	}
 
 	// A picture the agent showed cannot be replayed as the user's.
-	shown, err := g.media.Put(testPNG(t, 5, 5), "shown.png", false)
+	shown, err := g.media.Put(mediaTestPNG(t, 5, 5), "shown.png", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,7 +196,7 @@ func TestImageImporter(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(workspace, "charts"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	_ = os.WriteFile(filepath.Join(workspace, "charts", "latency.png"), testPNG(t, 30, 20), 0o600)
+	_ = os.WriteFile(filepath.Join(workspace, "charts", "latency.png"), mediaTestPNG(t, 30, 20), 0o600)
 	_ = os.WriteFile(filepath.Join(workspace, "notes.txt"), []byte("not a picture"), 0o600)
 
 	ref, err := importer.ImportPath(ctx, "charts/latency.png")
@@ -213,7 +213,7 @@ func TestImageImporter(t *testing.T) {
 
 	// Outside the sandbox, missing, a directory, not an image.
 	outside := filepath.Join(t.TempDir(), "secret.png")
-	_ = os.WriteFile(outside, testPNG(t, 2, 2), 0o600)
+	_ = os.WriteFile(outside, mediaTestPNG(t, 2, 2), 0o600)
 	for name, path := range map[string]string{
 		"outside the sandbox": outside,
 		"parent traversal":    "../" + filepath.Base(filepath.Dir(outside)) + "/secret.png",
@@ -256,7 +256,7 @@ func TestImageImporter(t *testing.T) {
 
 func TestPruneMediaKeepsNothingItShouldNot(t *testing.T) {
 	g, _ := newMediaGateway(t)
-	item, _ := g.media.Put(testPNG(t, 3, 3), "", false)
+	item, _ := g.media.Put(mediaTestPNG(t, 3, 3), "", false)
 	g.pruneMedia() // recent: kept
 	if _, err := g.media.Stat(item.ID); err != nil {
 		t.Fatalf("a fresh item was pruned: %v", err)
