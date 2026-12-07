@@ -201,6 +201,7 @@ Use `/model <alias>` to switch models. The provider auto-resolves based on the m
 | [Channels](reference/channels.md) | Channel system and adapters |
 | [Topics](reference/topics.md) | Per-project sessions in one chat: `/topic`, `/home`, topic_* tools |
 | [API & Protocol](reference/api-protocol.md) | HTTP endpoints and WebSocket protocol |
+| [Rich Clients & Tailnet](docs/rich-client.md) | Surface, voice, TLS and the embedded Tailscale listener. Step-by-step tailnet setup for the gateway and the Mac client: [Aegis README](https://github.com/jefflaplante/aegis#over-the-tailnet) |
 | [Skills System](reference/skills.md) | Creating and using skills |
 | [Authentication](reference/authentication.md) | Token and OAuth setup |
 | [Brain & REM Sleep](reference/brain.md) | Cognitive memory system with tiered storage and offline consolidation |
