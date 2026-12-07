@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"conduit/internal/database"
+	"conduit/internal/protocol"
 	"conduit/internal/scheduler"
 	"conduit/internal/surface"
 )
@@ -206,5 +207,87 @@ func TestSessionSurfaceSurvivesRestart(t *testing.T) {
 	third.SetPersister(disk)
 	if third.Snapshot("s1").Canvas != nil || third.Snapshot("s2").Canvas == nil {
 		t.Fatal("prune kept the stale surface or dropped the fresh one")
+	}
+}
+
+type recordingRefresher struct{ cleared []string }
+
+func (r *recordingRefresher) SetRefresh(*surface.Widget, string) error { return nil }
+func (r *recordingRefresher) ClearRefresh(id string) error {
+	r.cleared = append(r.cleared, id)
+	return nil
+}
+
+// Closing a tile in the client removes it and its refresh job without an
+// agent turn, for owner connections that are shown the home screen only.
+func TestUserDismissesHomeTile(t *testing.T) {
+	gw, _, _ := newTestGatewayWithRouter(t)
+	hub := surface.NewHub(surface.NewStore(surface.DefaultLimits(), 0))
+	refresher := &recordingRefresher{}
+	hub.SetRefreshScheduler(refresher)
+	gw.surface = hub
+	for _, id := range []string{"briefing", "weather"} {
+		if _, err := hub.ApplyHome(&surface.Op{Op: surface.OpWidgetPut, Widget: &surface.Widget{
+			ID: id, Title: "Tile " + id,
+			Refresh: &surface.Refresh{Every: "30m", Instructions: "Bring the tile up to date"},
+			Root:    surface.Node{"type": "metric", "label": "Now", "value": "12"},
+		}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ids := func() string {
+		snap, err := hub.HomeSnapshot()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, w := range snap.Widgets {
+			out = append(out, w.ID)
+		}
+		return strings.Join(out, ",")
+	}
+	dismiss := func(c *Client, scope, id string) {
+		gw.handleSurfaceDismiss(c, &protocol.SurfaceDismiss{Scope: scope, WidgetID: id})
+	}
+
+	// A connection that is not shown the home screen cannot change it.
+	stranger := newTestWSClient("stranger")
+	dismiss(stranger, "home", "briefing")
+	if msg := drainClientMessage(t, stranger); msg["type"] != "error_response" {
+		t.Fatalf("a non-home client got %v, want an error", msg)
+	}
+	if got := ids(); got != "briefing,weather" || len(refresher.cleared) != 0 {
+		t.Fatalf("after a refused dismiss: tiles %q, cleared %v", got, refresher.cleared)
+	}
+
+	owner := newTestWSClient("owner")
+	owner.setSurfaceCapable(true)
+	owner.setHomeCapable(true)
+
+	// Another scope, or a malformed id, is refused.
+	dismiss(owner, "session", "briefing")
+	dismiss(owner, "home", "not a valid id!")
+	for i := 0; i < 2; i++ {
+		if msg := drainClientMessage(t, owner); msg["type"] != "error_response" {
+			t.Fatalf("got %v, want an error", msg)
+		}
+	}
+
+	dismiss(owner, "home", "briefing")
+	if got := ids(); got != "weather" {
+		t.Fatalf("tiles after dismiss = %q, want weather", got)
+	}
+	if len(refresher.cleared) != 1 || refresher.cleared[0] != "briefing" {
+		t.Fatalf("refresh jobs cleared = %v, want [briefing]", refresher.cleared)
+	}
+
+	// A tile that is already gone: the client is brought up to date.
+	dismiss(owner, "", "briefing")
+	msg := nextOfType(t, owner, "surface_op")
+	if msg["op"] != "snapshot" || msg["scope"] != "home" {
+		t.Fatalf("stale dismiss answered with %v, want a home snapshot", msg)
+	}
+	if got := ids(); got != "weather" || len(refresher.cleared) != 1 {
+		t.Fatalf("after a stale dismiss: tiles %q, cleared %v", got, refresher.cleared)
 	}
 }

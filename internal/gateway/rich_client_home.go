@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 
+	"conduit/internal/protocol"
 	"conduit/internal/scheduler"
 	"conduit/internal/surface"
 )
@@ -82,6 +83,42 @@ func (g *Gateway) sendHomeSnapshot(client *Client) {
 		g.logger.Warn("home screen unavailable", "error", err)
 	}
 	g.sendToClient(client, homeOpMessage(snap))
+}
+
+// handleSurfaceDismiss removes a home tile the user closed in the client.
+// No agent turn is involved. The removal goes through the same path as the
+// agent's own (ApplyHome), so it is saved, the tile's refresh job is
+// removed, and every client showing the home screen gets the op, the
+// sender included.
+func (g *Gateway) handleSurfaceDismiss(client *Client, msg *protocol.SurfaceDismiss) {
+	if g.surface == nil {
+		return
+	}
+	// The home screen is the owner's; HomeCapable is only ever true for an
+	// owner connection (handleClientHello).
+	if !client.HomeCapable() {
+		g.sendErrorToClient(client, "", "forbidden", "This connection cannot change the home screen")
+		return
+	}
+	if msg.Scope != "" && msg.Scope != surface.HomeScope {
+		g.sendErrorToClient(client, "", "invalid_request", "Only home tiles can be dismissed")
+		return
+	}
+	if !surface.ValidID(msg.WidgetID) {
+		g.sendErrorToClient(client, "", "invalid_request", "Malformed tile id")
+		return
+	}
+	res, err := g.surface.ApplyHome(&surface.Op{Op: surface.OpWidgetRemove, WidgetID: msg.WidgetID})
+	if err != nil {
+		// Usually the tile is already gone (closed on another device, or
+		// removed by the agent meanwhile): bring this client up to date.
+		g.sendHomeSnapshot(client)
+		return
+	}
+	g.logger.Info("home tile dismissed by the user", "client_id", client.ID, "widget", msg.WidgetID)
+	for _, w := range res.Warnings {
+		g.logger.Warn("home tile dismissed", "widget", msg.WidgetID, "warning", w)
+	}
 }
 
 // homeStore keeps the home tiles in surface_home_widgets (migration 15).
