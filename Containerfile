@@ -4,7 +4,11 @@
 # =============================================================================
 # Build Stage
 # =============================================================================
-FROM docker.io/library/golang:1.25-alpine AS builder
+# Built with the current Go release line, not the one go.mod names: a newer
+# toolchain builds an older module, and the 1.25 line no longer receives
+# every security fix (see the govulncheck job). The tag follows 1.26.x
+# patch releases.
+FROM docker.io/library/golang:1.26-alpine AS builder
 
 # Install build dependencies
 RUN apk add --no-cache git make ca-certificates tzdata
