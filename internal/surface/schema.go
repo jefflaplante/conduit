@@ -23,6 +23,7 @@ type Limits struct {
 	MaxDepth       int // nesting depth per tree
 	MaxStringLen   int // characters per string property
 	MaxTextLen     int // characters per long-text property (text.value, markdown.value)
+	MaxHTMLLen     int // characters of markup in one html node
 	MaxItems       int // entries per object/string array (rows, items, events)
 	MaxNumbers     int // entries per numeric series
 	MaxWidgets     int // pinned widgets per session
@@ -36,6 +37,7 @@ func DefaultLimits() Limits {
 		MaxDepth:       10,
 		MaxStringLen:   2000,
 		MaxTextLen:     20000,
+		MaxHTMLLen:     100000,
 		MaxItems:       500,
 		MaxNumbers:     2000,
 		MaxWidgets:     24,
@@ -51,6 +53,7 @@ type propKind int
 const (
 	kindString propKind = iota
 	kindText            // a string allowed to be long (prose)
+	kindHTML            // markup for the client's sandboxed web view
 	kindNumber
 	kindBool
 	kindEnum
@@ -87,6 +90,7 @@ func ValidID(s string) bool { return idPattern.MatchString(s) }
 
 func str(required bool) propSpec      { return propSpec{kind: kindString, required: required} }
 func longText(required bool) propSpec { return propSpec{kind: kindText, required: required} }
+func markup(required bool) propSpec   { return propSpec{kind: kindHTML, required: required} }
 func link(required bool) propSpec     { return propSpec{kind: kindLink, required: required} }
 func boolean() propSpec               { return propSpec{kind: kindBool} }
 func num(required bool) propSpec      { return propSpec{kind: kindNumber, required: required} }
@@ -143,6 +147,13 @@ var specs = map[string]nodeSpec{
 	// lists, quotes, code, tables and inline emphasis in its own style.
 	"markdown": {props: map[string]propSpec{
 		"value": longText(true),
+	}},
+	// HTML and CSS, drawn by the client in a locked-down web view: page
+	// scripts do not run and nothing is fetched (see doc.go and
+	// docs/rich-client.md). The gateway bounds the size and does not
+	// rewrite the markup; containment is the client's job.
+	"html": {props: map[string]propSpec{
+		"value": markup(true),
 	}},
 	// A picture: a file in the workspace (path) or on the web (url). The
 	// gateway stores it and fills in media, media_type, w and h; the
@@ -502,6 +513,21 @@ func (v *validator) prop(ps propSpec, val interface{}, path string) error {
 		}
 		if n := len([]rune(s)); n > limit {
 			return verr(path, "is %d characters, limit is %d; split it across nodes or shorten it", n, limit)
+		}
+	case kindHTML:
+		s, ok := val.(string)
+		if !ok {
+			return verr(path, "must be a string")
+		}
+		limit := v.lim.MaxHTMLLen
+		if limit <= 0 {
+			limit = v.lim.MaxTextLen
+		}
+		if n := len([]rune(s)); n > limit {
+			return verr(path, "is %d characters, limit is %d; shorten the markup or split it across html nodes", n, limit)
+		}
+		if strings.TrimSpace(s) == "" {
+			return verr(path, "is empty")
 		}
 	case kindID:
 		s, ok := val.(string)

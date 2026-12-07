@@ -427,6 +427,31 @@ func TestMarkdownAndTextFormatting(t *testing.T) {
 	}
 }
 
+func TestHTMLNode(t *testing.T) {
+	page := "<style>.card{border:1px solid var(--line);padding:8px}</style><div class=\"card\"><h2>Rollout</h2><p>Done.</p></div>"
+	scene := Node{"type": "stack", "children": []interface{}{
+		map[string]interface{}{"type": "html", "value": page, "height": 240},
+		// Longer than prose may be.
+		map[string]interface{}{"type": "html", "value": "<p>" + strings.Repeat("x", DefaultLimits().MaxTextLen+1) + "</p>"},
+	}}
+	if _, err := Validate(scene, DefaultLimits()); err != nil {
+		t.Fatalf("Validate: %v", err)
+	}
+	for name, node := range map[string]Node{
+		"no value":     {"type": "html"},
+		"empty":        {"type": "html", "value": "  \n "},
+		"not a string": {"type": "html", "value": 12},
+		"too long":     {"type": "html", "value": strings.Repeat("x", DefaultLimits().MaxHTMLLen+1)},
+	} {
+		if _, err := Validate(node, DefaultLimits()); err == nil {
+			t.Errorf("%s: accepted, want rejection", name)
+		}
+	}
+	if doc := SchemaDoc(); !strings.Contains(doc, "- html: value*=html") || !strings.Contains(doc, "scripts do not run") {
+		t.Error("SchemaDoc does not describe the html node")
+	}
+}
+
 type fakeImages struct {
 	paths, urls []string
 	fail        error

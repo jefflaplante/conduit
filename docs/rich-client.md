@@ -68,6 +68,33 @@ description lengths (`surface.SanitizeTemplates`).
 - `text` is one line or label, shaped with `style`, `size` (`xs` to `xl`),
   `weight`, `italic` and `align`.
 
+### HTML
+
+An `html` node carries the agent's own HTML and CSS (`value`, up to 100,000
+characters; a fragment or a whole document) for layouts the other nodes
+cannot express. It is as tall as its content, or scrolls inside `height`.
+
+The gateway bounds the size and passes the markup through unchanged.
+**Containment is the client's job**, and a client that renders `html` must
+do all of this (Aegis does):
+
+- page scripts do not run (inline, `on…` attributes, `javascript:` links);
+- nothing is fetched: a content policy of `default-src 'none'` with only
+  inline styles and `data:` images and fonts allowed, no frames, no
+  `<base>`, no form submission;
+- no navigation: an `http`/`https` link opens in the user's browser, like
+  any other link, and every other navigation is refused;
+- no cookies or storage shared with anything else.
+
+The client supplies the page's starting look (transparent background, its
+own text color and font) and CSS variables for its theme: `--text`, `--dim`,
+`--faint`, `--accent`, `--info`, `--ok`, `--warn`, `--crit`, `--line`,
+`--panel`. A client without a web view shows a placeholder.
+
+```json
+{"type": "html", "value": "<style>.card{border:1px solid var(--line);padding:12px}</style><div class=\"card\"><h2>Rollout</h2><p>3 of 3 pods ready.</p></div>"}
+```
+
 ### Links
 
 Any node takes `href`: a full `http` or `https` address the client opens
