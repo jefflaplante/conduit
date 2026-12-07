@@ -89,8 +89,11 @@ jobs:
           go-version-file: 'go.mod'
 
       - name: govulncheck
+        # The tool itself needs a newer Go than go.mod names, so it is built
+        # with whatever toolchain it asks for; the scan then runs against
+        # the Go this repository builds with.
         run: |
-          go install golang.org/x/vuln/cmd/govulncheck@latest
+          GOTOOLCHAIN=auto go install golang.org/x/vuln/cmd/govulncheck@latest
           govulncheck ./...
 
   gofmt:
