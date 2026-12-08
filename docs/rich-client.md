@@ -64,6 +64,29 @@ never depends on one. The advertised list is client-supplied text shown to
 the model, so the gateway drops invalid names and caps counts and
 description lengths (`surface.SanitizeTemplates`).
 
+### Gateway status
+
+`GET /api/status` (owner tokens, because it names the host) is for a client
+that wants to show how the gateway is doing without knowing any thresholds:
+
+- `status`: `healthy`, `degraded` (a check is `warn` or `crit`) or `draining`.
+- `build` (version, commit, date, Go) and `tools` (optional tools compiled in,
+  such as `tailnet`).
+- `uptime_seconds` of the gateway process; `host.uptime_seconds` of the machine.
+- `host`: hostname, OS, arch, kernel, CPUs, load averages, memory total and
+  available, and total and free space on the filesystem holding the data
+  directory. Read from `/proc` and `statfs` on Linux; on other systems only
+  the OS, arch, CPUs and hostname are filled.
+- `checks`: `load` (five-minute load per CPU over 1 warns, over 2 is critical),
+  `memory` and `disk` (under 15% available warns, under 5% is critical), and
+  `ai` when AI calls failed in the last hour. A check whose number could not
+  be read is left out. Each has a `detail` line written for a person.
+- `process` (memory, goroutines), `sessions`, `requests` (turns completed and
+  failed since start) and `tokens` (AI tokens over the last hour and day).
+
+The thresholds are rules of thumb for a small single-purpose host
+(`internal/hoststat`). `/metrics` and `/prometheus` remain the detailed views.
+
 ### Node types a client adds
 
 The built-in node types are compiled into the gateway. A client can add
@@ -522,6 +545,7 @@ endpoints are the server half of a hybrid setup. All require a token.
 | Endpoint | Body | Response |
 |---|---|---|
 | `GET /api/voice/capabilities` | | `{stt, tts, tts_format, max_audio_bytes, max_text_chars, surface}` |
+| `GET /api/status` | owner | Build, host and activity in one document, with health checks already judged: `{status, time, build, tools, uptime_seconds, host, checks:[{name, state, detail}], process, sessions, requests, tokens}`. See "Gateway status" |
 | `POST /api/voice/transcribe` (owner tokens) | raw audio, `Content-Type: audio/*` | `{"text": "..."}` |
 | `POST /api/voice/speak` (owner tokens) | `{"text", "voice"?, "format"?, "speed"?}` | audio stream |
 
