@@ -19,12 +19,17 @@ compromised or confused model cannot execute anything on the client; the worst
 it can do is draw a misleading picture.
 
 - `internal/surface` is the schema, validator and per-session store
-  (standard library only). `surface.SchemaDoc()` generates the node vocabulary
-  in the tool description from the same table the validator uses.
+  (standard library only). The node vocabulary the agent sees is generated
+  from the same table the validator uses, and disclosed in two steps so a turn
+  that draws nothing does not pay for all of it: `surface.SchemaIndex()` (one
+  line per node type, about 2,100 characters) goes in the tool description,
+  and the `describe` action returns the properties and usage notes of the node
+  types asked for, plus guides (`layout`, `links`, `prose`, `weather`).
+  `surface.SchemaDoc()` is the whole text (about 9,400 characters).
 - `Canvas` is the large transient work area (`set`, `patch`, `clear`, `get`,
-  `templates`).
+  `templates`, `describe`).
 - `Widget` pins small persistent tiles (`put`, `patch`, `remove`, `clear`,
-  `list`).
+  `list`, `describe`).
 - Add both to `tools.enabled_tools` to expose them to the model.
 
 The surface is kept per session, so a client that attaches late gets one

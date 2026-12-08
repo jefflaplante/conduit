@@ -48,6 +48,68 @@ func resolveImages(ctx context.Context, hub *surface.Hub, node surface.Node) *ty
 	return nil
 }
 
+// describeHint goes with every rejected scene: the tool description only
+// carries the index of node types, so the properties are one call away.
+const describeHint = "action=describe with `nodes` lists the properties a node type accepts."
+
+// describeParams are the arguments of the describe action, shared by the
+// Canvas and Widget tools.
+func describeParams(props map[string]interface{}) {
+	props["nodes"] = map[string]interface{}{
+		"type":        "array",
+		"items":       map[string]interface{}{"type": "string"},
+		"description": "Node types to describe (describe only), e.g. [\"metric\", \"forecast\"].",
+	}
+	props["guide"] = map[string]interface{}{
+		"type":        "string",
+		"enum":        surface.GuideNames(),
+		"description": "A guide to read (describe only): how to combine nodes for a purpose.",
+	}
+}
+
+// stringsArg reads a list of names; a model may send one name, a comma
+// separated string or a JSON array.
+func stringsArg(args map[string]interface{}, key string) []string {
+	var out []string
+	switch v := args[key].(type) {
+	case []interface{}:
+		for _, item := range v {
+			if s, ok := item.(string); ok {
+				out = append(out, s)
+			}
+		}
+	case []string:
+		out = append(out, v...)
+	case string:
+		text := strings.TrimSpace(v)
+		if strings.HasPrefix(text, "[") {
+			var list []string
+			if json.Unmarshal([]byte(text), &list) == nil {
+				return list
+			}
+		}
+		for _, part := range strings.Split(text, ",") {
+			if part = strings.TrimSpace(part); part != "" {
+				out = append(out, part)
+			}
+		}
+	}
+	return out
+}
+
+// describeResult answers the describe action: the properties and notes of
+// the node types asked for, and a guide. It reads no session and changes
+// nothing, so it works with no client attached.
+func describeResult(args map[string]interface{}) *types.ToolResult {
+	nodes := stringsArg(args, "nodes")
+	guide := stringArg(args, "guide")
+	return &types.ToolResult{
+		Success: true,
+		Content: surface.Describe(nodes, guide),
+		Data:    map[string]interface{}{"nodes": nodes, "guide": guide},
+	}
+}
+
 func stringArg(args map[string]interface{}, key string) string {
 	s, _ := args[key].(string)
 	return strings.TrimSpace(s)
@@ -83,7 +145,7 @@ func apply(ctx context.Context, hub *surface.Hub, what string, op *surface.Op) *
 	res, err := hub.Apply(sessionKey, op)
 	if err != nil {
 		return failure("invalid_scene", err.Error(),
-			"Fix the reported path and resend; nothing was changed.")
+			"Fix the reported path and resend; nothing was changed.", describeHint)
 	}
 	return &types.ToolResult{
 		Success: true,
@@ -117,7 +179,7 @@ func applyHome(ctx context.Context, hub *surface.Hub, what string, op *surface.O
 	}
 	res, err := hub.ApplyHome(op)
 	if err != nil {
-		return failure("invalid_scene", err.Error(), "Fix the reported problem and resend; nothing was changed.")
+		return failure("invalid_scene", err.Error(), "Fix the reported problem and resend; nothing was changed.", describeHint)
 	}
 	content := fmt.Sprintf("%s (home rev %d). ", what, res.Rev)
 	switch res.Delivered {

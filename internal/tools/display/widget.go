@@ -24,6 +24,8 @@ func NewWidgetTool(services *types.ToolServices) types.Tool {
 	return &WidgetTool{hub: services.Surface}
 }
 
+var widgetActions = []string{"put", "patch", "remove", "clear", "list", "describe"}
+
 func (t *WidgetTool) Name() string { return "Widget" }
 
 func (t *WidgetTool) Description() string {
@@ -33,6 +35,7 @@ func (t *WidgetTool) Description() string {
 		"Widgets stay until removed, so keep them few and current, and remove one when it stops being useful. " +
 		"`put` creates or replaces a widget by id, `patch` swaps one node inside it, `remove` unpins it, `clear` unpins all, `list` shows what is pinned. " +
 		"Widget scenes use the same node types as the Canvas tool; keep them compact (a metric, a gauge, a short status_list). " +
+		"`describe` returns the properties of the node types in `nodes` and the guide in `guide` (" + strings.Join(surface.GuideNames(), ", ") + "), exactly as on the Canvas tool: use it before you first build with a node type, and read guide `weather` before a weather tile. " +
 		"Link what a tile shows to its source: a news tile is a stack of `link` nodes (headline as label, the story's own address as href, the outlet as detail), and any node, timeline event, status_list item or table row can carry an address the user opens in their browser. " +
 		"The home screen is yours to arrange when the user asks: a widget with slot `home` is a tile on the client's home screen. " +
 		"Home tiles belong to the gateway, not to this conversation: they are saved, survive restarts and show on all of the owner's devices. " +
@@ -46,63 +49,65 @@ func (t *WidgetTool) Description() string {
 var HomeTileIDs = []string{"weather", "calendar", "markets", "news", "system"}
 
 func (t *WidgetTool) Parameters() map[string]interface{} {
-	return map[string]interface{}{
-		"type": "object",
-		"properties": map[string]interface{}{
-			"action": map[string]interface{}{
-				"type":        "string",
-				"enum":        []string{"put", "patch", "remove", "clear", "list"},
-				"description": "put: create or replace widget `id` with `root`. patch: replace node `node_id` inside widget `id` with `node`. remove: unpin widget `id`. clear: unpin all. list: return pinned widgets.",
-			},
-			"id": map[string]interface{}{
-				"type":        "string",
-				"description": "Stable widget id, e.g. \"deploy-status\" (put, patch, remove).",
-			},
-			"title": map[string]interface{}{
-				"type":        "string",
-				"description": "Short widget title (put only).",
-			},
-			"slot": map[string]interface{}{
-				"type":        "string",
-				"enum":        surface.WidgetSlots,
-				"description": "Preferred placement. Default dock. home = a tile on the saved home screen; also pass it with patch, remove or clear to act on home tiles.",
-			},
-			"order": map[string]interface{}{
-				"type":        "integer",
-				"description": "Position among tiles in the same slot, lowest first (put only).",
-			},
-			"span": map[string]interface{}{
-				"type":        "integer",
-				"minimum":     1,
-				"maximum":     surface.MaxHomeSpan,
-				"description": "Home tiles only (put): width in columns of the home grid, 1 (default) to 4. A put without it keeps the tile's width. A narrow screen shows a wide tile at full width.",
-			},
-			"hidden": map[string]interface{}{
-				"type":        "boolean",
-				"description": "Hide the tile with this id instead of showing it (put only); `root` may be omitted.",
-			},
-			"refresh_every": map[string]interface{}{
-				"type":        "string",
-				"description": "Home tiles only (put): how often the gateway refreshes the tile. An interval, a five-field cron expression, or \"off\".",
-			},
-			"refresh_instructions": map[string]interface{}{
-				"type":        "string",
-				"description": "Home tiles only (put): what the refreshing turn should fetch and how the tile should show it. Required the first time refresh_every is set.",
-			},
-			"root": map[string]interface{}{
-				"type":        "object",
-				"description": "Root node of the widget scene (put only).",
-			},
-			"node_id": map[string]interface{}{
-				"type":        "string",
-				"description": "Id of the node to replace (patch only).",
-			},
-			"node": map[string]interface{}{
-				"type":        "object",
-				"description": "Replacement node (patch only).",
-			},
+	props := map[string]interface{}{
+		"action": map[string]interface{}{
+			"type":        "string",
+			"enum":        widgetActions,
+			"description": "put: create or replace widget `id` with `root`. patch: replace node `node_id` inside widget `id` with `node`. remove: unpin widget `id`. clear: unpin all. list: return pinned widgets. describe: return the properties of the node types in `nodes` and the guide in `guide`.",
 		},
-		"required": []string{"action"},
+		"id": map[string]interface{}{
+			"type":        "string",
+			"description": "Stable widget id, e.g. \"deploy-status\" (put, patch, remove).",
+		},
+		"title": map[string]interface{}{
+			"type":        "string",
+			"description": "Short widget title (put only).",
+		},
+		"slot": map[string]interface{}{
+			"type":        "string",
+			"enum":        surface.WidgetSlots,
+			"description": "Preferred placement. Default dock. home = a tile on the saved home screen; also pass it with patch, remove or clear to act on home tiles.",
+		},
+		"order": map[string]interface{}{
+			"type":        "integer",
+			"description": "Position among tiles in the same slot, lowest first (put only).",
+		},
+		"span": map[string]interface{}{
+			"type":        "integer",
+			"minimum":     1,
+			"maximum":     surface.MaxHomeSpan,
+			"description": "Home tiles only (put): width in columns of the home grid, 1 (default) to 4. A put without it keeps the tile's width. A narrow screen shows a wide tile at full width.",
+		},
+		"hidden": map[string]interface{}{
+			"type":        "boolean",
+			"description": "Hide the tile with this id instead of showing it (put only); `root` may be omitted.",
+		},
+		"refresh_every": map[string]interface{}{
+			"type":        "string",
+			"description": "Home tiles only (put): how often the gateway refreshes the tile. An interval, a five-field cron expression, or \"off\".",
+		},
+		"refresh_instructions": map[string]interface{}{
+			"type":        "string",
+			"description": "Home tiles only (put): what the refreshing turn should fetch and how the tile should show it. Required the first time refresh_every is set.",
+		},
+		"root": map[string]interface{}{
+			"type":        "object",
+			"description": "Root node of the widget scene (put only).",
+		},
+		"node_id": map[string]interface{}{
+			"type":        "string",
+			"description": "Id of the node to replace (patch only).",
+		},
+		"node": map[string]interface{}{
+			"type":        "object",
+			"description": "Replacement node (patch only).",
+		},
+	}
+	describeParams(props)
+	return map[string]interface{}{
+		"type":       "object",
+		"properties": props,
+		"required":   []string{"action"},
 	}
 }
 
@@ -193,6 +198,9 @@ func (t *WidgetTool) Execute(ctx context.Context, args map[string]interface{}) (
 		}
 		return apply(ctx, t.hub, "All widgets of this conversation removed (home tiles are untouched)", &surface.Op{Op: surface.OpWidgetClear}), nil
 
+	case "describe":
+		return describeResult(args), nil
+
 	case "list":
 		sessionKey := types.RequestSessionKey(ctx)
 		if sessionKey == "" {
@@ -220,9 +228,9 @@ func (t *WidgetTool) Execute(ctx context.Context, args map[string]interface{}) (
 		return &types.ToolResult{Success: true, Content: string(raw)}, nil
 
 	default:
-		return failure("invalid_parameter", "action must be one of: put, patch, remove, clear, list").
+		return failure("invalid_parameter", "action must be one of: "+strings.Join(widgetActions, ", ")).
 			WithParameter("action", action).
-			WithAvailableValues([]string{"put", "patch", "remove", "clear", "list"}), nil
+			WithAvailableValues(widgetActions), nil
 	}
 }
 
@@ -281,5 +289,5 @@ func (t *WidgetTool) GetUsageExamples() []types.ToolExample {
 
 // SelfTest implements types.SelfTester.
 func (t *WidgetTool) SelfTest(_ context.Context, _ *types.SelfTestOptions) *types.SelfTestResult {
-	return selfTest(t.hub, "Widget", []string{"put", "patch", "remove", "clear", "list"})
+	return selfTest(t.hub, "Widget", widgetActions)
 }
