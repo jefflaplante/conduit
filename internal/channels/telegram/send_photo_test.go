@@ -75,8 +75,8 @@ func (m *mockBot) DeleteMessage(ctx context.Context, params *bot.DeleteMessagePa
 	return true, nil
 }
 
-func (m *mockBot) GetMe(ctx context.Context) (*models.User, error) {
-	return &models.User{ID: 1, Username: "testbot"}, nil
+func (m *mockBot) GetMe(ctx context.Context) (*models.BotFullInfo, error) {
+	return &models.BotFullInfo{ID: 1, Username: "testbot"}, nil
 }
 
 func (m *mockBot) AnswerCallbackQuery(ctx context.Context, params *bot.AnswerCallbackQueryParams) (bool, error) {

@@ -138,8 +138,8 @@ func (m *mockBotForMedia) EditMessageText(ctx context.Context, params *bot.EditM
 func (m *mockBotForMedia) DeleteMessage(ctx context.Context, params *bot.DeleteMessageParams) (bool, error) {
 	return true, nil
 }
-func (m *mockBotForMedia) GetMe(ctx context.Context) (*models.User, error) {
-	return &models.User{ID: 123, Username: "test_bot"}, nil
+func (m *mockBotForMedia) GetMe(ctx context.Context) (*models.BotFullInfo, error) {
+	return &models.BotFullInfo{ID: 123, Username: "test_bot"}, nil
 }
 func (m *mockBotForMedia) AnswerCallbackQuery(ctx context.Context, params *bot.AnswerCallbackQueryParams) (bool, error) {
 	return true, nil
