@@ -103,6 +103,11 @@ func writeTestConfig(t *testing.T, port int) string {
 func TestResolveStatusPort(t *testing.T) {
 	origCfgFile := cfgFile
 	t.Cleanup(func() { cfgFile = origCfgFile })
+	// The sidecar fallback reads {data_dir}/conduit.pid.port; the machine
+	// running the tests may have a live gateway's sidecar in ~/.conduit.
+	// Point the data dir at a temp dir so the fallback stays testable.
+	t.Setenv("RUNTIME_DIRECTORY", "")
+	t.Setenv(datadir.EnvVar, t.TempDir())
 
 	newCmd := func() *cobra.Command {
 		c := &cobra.Command{}
