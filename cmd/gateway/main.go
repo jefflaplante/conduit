@@ -130,6 +130,8 @@ func init() {
 	rootCmd.AddCommand(PolicyRootCmd()) // conduit-25lt.2
 	rootCmd.AddCommand(ConfigRootCmd())
 	rootCmd.AddCommand(TLSRootCmd())
+	// conduit-lp3j: scripts push home tiles over the WebSocket, no agent turn.
+	rootCmd.AddCommand(WidgetRootCmd())
 
 	// If no command is specified, default to server
 	rootCmd.RunE = func(cmd *cobra.Command, args []string) error {
