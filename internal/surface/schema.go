@@ -208,6 +208,19 @@ var specs = map[string]nodeSpec{
 		"delta": str(false),
 		"trend": enum("up", "down", "flat"),
 		"icon":  enum(WeatherIcons...), // drawn beside the value
+		"size":  enum("s", "m"),        // s: a compact reading, for a grid of several
+	}},
+	// The days (or hours) ahead, side by side: a label, a symbol, the
+	// high and low, and one more line. The client lays them out in equal
+	// columns and wraps them when the tile is narrow.
+	"forecast": {props: map[string]propSpec{
+		"days": objects(true, map[string]propSpec{
+			"label":  str(true),
+			"icon":   enum(WeatherIcons...),
+			"high":   str(false),
+			"low":    str(false),
+			"detail": str(false),
+		}),
 	}},
 	// A symbol the client draws in its own style, chosen by name.
 	"icon": {props: map[string]propSpec{

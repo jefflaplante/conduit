@@ -68,6 +68,16 @@ description lengths (`surface.SanitizeTemplates`).
 - `text` is one line or label, shaped with `style`, `size` (`xs` to `xl`),
   `weight`, `italic` and `align`.
 
+### Forecast and compact readings
+
+`forecast` shows the days (or hours) ahead side by side: `days` of
+`{label, icon?, high?, low?, detail?}`, laid out by the client in equal
+columns that wrap on a narrow tile. `metric` takes `size: "s"` for a compact
+reading, meant for a grid of several (humidity, wind, sunrise, ...). The
+schema notes give the agent a recipe for a weather tile built from one
+metric, a grid of small metrics and a forecast, and tell it not to assemble
+those from rows of `icon` and `text` nodes.
+
 ### Checklists
 
 A `checklist` node is a to-do list: `items` of `{id, label, done?, detail?,

@@ -453,6 +453,32 @@ func TestHTMLNode(t *testing.T) {
 	}
 }
 
+func TestForecastAndCompactMetric(t *testing.T) {
+	scene := Node{"type": "stack", "children": []interface{}{
+		map[string]interface{}{"type": "metric", "label": "Humidity", "value": "85%", "icon": "humidity", "size": "s"},
+		map[string]interface{}{"type": "forecast", "days": []interface{}{
+			map[string]interface{}{"label": "Mon", "icon": "rain", "high": "48°", "low": "42°", "detail": "45%"},
+			map[string]interface{}{"label": "Tue"},
+		}},
+	}}
+	if _, err := Validate(scene, DefaultLimits()); err != nil {
+		t.Fatalf("Validate: %v", err)
+	}
+	for name, raw := range map[string]string{
+		"no days":      `{"type":"forecast"}`,
+		"day no label": `{"type":"forecast","days":[{"icon":"rain"}]}`,
+		"unknown icon": `{"type":"forecast","days":[{"label":"Mon","icon":"meteor-shower"}]}`,
+		"metric size":  `{"type":"metric","label":"x","value":"1","size":"xl"}`,
+	} {
+		if _, err := Validate(mustNode(t, raw), DefaultLimits()); err == nil {
+			t.Errorf("%s: accepted, want rejection", name)
+		}
+	}
+	if doc := SchemaDoc(); !strings.Contains(doc, "- forecast: ") || !strings.Contains(doc, "A weather tile that reads well") {
+		t.Error("SchemaDoc does not describe forecast or the weather tile")
+	}
+}
+
 func TestChecklist(t *testing.T) {
 	list := Node{"type": "checklist", "items": []interface{}{
 		map[string]interface{}{"id": "milk", "label": "Buy milk", "detail": "2 litres"},
