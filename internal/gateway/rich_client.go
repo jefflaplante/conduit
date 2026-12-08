@@ -48,6 +48,7 @@ func (g *Gateway) initSurface(cfg *config.Config) *surface.Hub {
 	hub.SetTemplateLister(g.surfaceTemplates)
 	g.initMedia(cfg)
 	hub.SetImageImporter(mediaImporter{g: g})
+	g.initClientTools(cfg, hub)
 	g.initSurfaceHome(hub)
 	g.surface = hub
 	return hub
@@ -205,6 +206,7 @@ func (g *Gateway) handleClientHello(client *Client, msg *protocol.ClientHello) {
 			g.logger.Info("client node types", "client", client.ClientName(), "accepted", accepted, "rejected", rejected, "changed", changed)
 		}
 	}
+	g.declareClientTools(client, msg.Tools)
 	g.logger.Info("client hello", "client_id", client.ID, "client", msg.Client,
 		"version", msg.Version, "surface", client.SurfaceCapable(), "templates", len(client.offeredTemplates()))
 

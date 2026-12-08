@@ -64,6 +64,53 @@ never depends on one. The advertised list is client-supplied text shown to
 the model, so the gateway drops invalid names and caps counts and
 description lengths (`surface.SanitizeTemplates`).
 
+### Tools a client adds (the Device tool)
+
+A client is also something the agent can act through. It lists what it
+offers in `client_hello`, in the same spirit as node types:
+
+```json
+"tools": [{
+  "name": "notify",
+  "summary": "show the user a notification on this device",
+  "notes": "For things that cannot wait until they next look.",
+  "deliver": "all",
+  "params": [
+    {"name": "title", "kind": "string", "required": true},
+    {"name": "body", "kind": "text"},
+    {"name": "level", "kind": "enum", "values": ["info", "important", "critical"]}
+  ]
+}]
+```
+
+The agent reaches them through one tool, `Device` (add it to
+`enabled_tools`): `list`, `describe`, and `call` with `tool` and `args`. The
+gateway does not know what any device tool does. It keeps the declarations,
+checks a call's arguments against them, and passes the call on:
+
+- gateway → client: `client_call {call_id, tool, args}`
+- client → gateway: `client_result {call_id, ok, text?, error?}`
+
+Rules:
+
+- Parameters use the same plain kinds as declared nodes (`string`, `text`,
+  `number`, `bool`, `enum`, `strings`, `numbers`, one level of `objects`).
+- Only an owner connection may declare tools, and only owner connections are
+  called: the descriptions reach the model and a call acts on the user's
+  device.
+- `deliver: "one"` (default) sends a call to one connected client that offers
+  the tool, preferring one that shows the calling session. `"all"` sends it to
+  every one, as a notification wants.
+- A call only reaches clients connected at that moment. With none, `Device`
+  fails with `no_device` and says nothing was delivered, so the agent can use
+  another channel. Nothing is queued.
+- Each client has 15 seconds to answer; a result from a connection the call
+  was not sent to is ignored.
+- Declarations are saved in `<data_dir>/surface/client-tools.json`, so the
+  agent knows a tool exists while no client is connected. Like the node
+  index, the list in the `Device` description is the one known when the
+  gateway started; `list` and `describe` are always current.
+
 ### Gateway status
 
 `GET /api/status` (owner tokens, because it names the host) is for a client
@@ -373,7 +420,7 @@ All frames share the existing envelope (`type`, `id`, `timestamp`).
 | Frame | Direction | Purpose |
 |---|---|---|
 | `chat_message` | client → gateway | The existing chat frame; rich clients may add `attachments: [media id, ...]` (see Images from the user). |
-| `client_hello` | client → gateway | `{client, version, capabilities:["surface.v1"], session_key?, templates?, nodes?}`. Clients that never send it get the plain chat protocol. |
+| `client_hello` | client → gateway | `{client, version, capabilities:["surface.v1"], session_key?, templates?, nodes?, tools?}`. Clients that never send it get the plain chat protocol. |
 | `surface_op` | gateway → client | `{session_key, scope?, op, rev, ...}`; `op` is `canvas.set`, `canvas.patch`, `canvas.clear`, `widget.put`, `widget.patch`, `widget.remove`, `widget.clear` or `snapshot`. |
 | `surface_sync` | client → gateway | Ask for a `snapshot` (`scope: "home"` for the home screen). Send it after learning the session key and whenever `rev` skips. |
 | `surface_event` | client → gateway | `{action_id, widget_id?, request_id?}`: the user activated an `action` node. |

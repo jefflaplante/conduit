@@ -246,6 +246,7 @@ func (r *Registry) registerAllTools() {
 	allTools = append(allTools,
 		display.NewCanvasTool(r.services),
 		display.NewWidgetTool(r.services),
+		display.NewDeviceTool(r.services),
 	)
 
 	// Debug log tool (optional - requires ring buffer)

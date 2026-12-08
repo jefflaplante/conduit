@@ -12,6 +12,10 @@ const (
 	TypeSurfaceDismiss MessageType = "surface_dismiss"
 	// client -> gateway: the user ticked or unticked a checklist item on a home tile
 	TypeSurfaceCheck MessageType = "surface_check"
+	// gateway -> client: run one of the tools the client declared
+	TypeClientCall MessageType = "client_call"
+	// client -> gateway: the outcome of a client_call
+	TypeClientResult MessageType = "client_result"
 )
 
 // CapabilitySessionInfoV1 is declared by clients that want session_info:
@@ -115,6 +119,29 @@ type ClientHello struct {
 	// connection's list is used. Leaving it out withdraws what this client
 	// name declared before.
 	Nodes []surface.ClientNode `json:"nodes,omitempty"`
+	// Tools are things the agent can do through this client (notify the
+	// user, speak, ...), see surface/client_tools.go. Only an owner
+	// connection's list is used; leaving it out withdraws what this client
+	// name declared before.
+	Tools []surface.ClientTool `json:"tools,omitempty"`
+}
+
+// ClientCall asks a client to run one of the tools it declared. The client
+// answers with a ClientResult carrying the same CallID.
+type ClientCall struct {
+	BaseMessage
+	CallID string                 `json:"call_id"`
+	Tool   string                 `json:"tool"`
+	Args   map[string]interface{} `json:"args,omitempty"`
+}
+
+// ClientResult is a client's answer to a ClientCall.
+type ClientResult struct {
+	BaseMessage
+	CallID string `json:"call_id"`
+	OK     bool   `json:"ok"`
+	Text   string `json:"text,omitempty"`  // what was done, for the agent
+	Error  string `json:"error,omitempty"` // why not, when OK is false
 }
 
 // SurfaceOp carries one surface.Op for a session. The op fields are inlined

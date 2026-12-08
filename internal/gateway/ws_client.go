@@ -53,6 +53,7 @@ type Client struct {
 	home        bool               // owner client that declared surface.home.v1 (rich_client_home.go)
 	sessionInfo bool               // declared session.info.v1 in client_hello (rich_client_session.go)
 	clientName  string             // what the client called itself in client_hello, sanitized (rich_client_display.go)
+	clientTools []string           // tools it declared in client_hello and the gateway accepted (rich_client_calls.go)
 	done        chan struct{}
 	doneOnce    sync.Once
 	// overflowOnce guards closing a client that stopped reading (ws_chat.go).
@@ -452,6 +453,8 @@ func (g *Gateway) handleClientRead(ctx context.Context, client *Client) {
 			g.handleSurfaceEvent(ctx, client, msg)
 		case *protocol.SurfaceCheck:
 			g.runControl("surface_check", client, func() { g.handleSurfaceCheck(client, msg) })
+		case *protocol.ClientResult:
+			g.handleClientResult(client, msg)
 		case *protocol.SurfaceDismiss:
 			g.runControl("surface_dismiss", client, func() { g.handleSurfaceDismiss(client, msg) })
 		case *protocol.HealthCheck:
