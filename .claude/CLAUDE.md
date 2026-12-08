@@ -157,6 +157,7 @@ The binary is `bin/conduit`. Default behavior (no subcommand) starts the server.
 - internal/chain/ — Saved multi-tool chain definitions (variables, steps) behind the `chain` CLI and Chain tool
 - internal/constants/ — Shared constant values
 - internal/datadir/ — Single source of truth for data-directory paths (env overrides)
+- internal/hoststat/ — Host readings for `GET /api/status` (stdlib only): load, memory, data-disk space, kernel from /proc and statfs on Linux (other systems: runtime facts only), plus rule-of-thumb health checks (`Checks`, ok/warn/crit). The handler is gateway/status_api.go (owner tokens)
 - internal/httpsafe/ — Outbound-HTTP safety helpers: bounded body reads, SSRF checks
 - internal/logging/ — slog-based structured logging with request-context fields; stderr goes through redact.NewWriter
 - internal/mcp/ — MCP server exposing Conduit's tools to external MCP clients (bearer auth, calls via the ExecutionEngine)

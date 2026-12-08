@@ -90,6 +90,9 @@ func (g *Gateway) buildHTTPServer() *http.Server {
 	// limiting to prevent OOM attacks.
 	mux.Handle("/debug/prompt", ownerOnly(http.HandlerFunc(g.handleDebugPrompt)))
 	mux.Handle("/api/channels/status", protect(http.HandlerFunc(g.handleChannelStatus)))
+	// Build, host and activity in one document for rich clients (owner
+	// tokens: it names the host).
+	mux.Handle("/api/status", ownerOnly(http.HandlerFunc(g.handleStatus)))
 	mux.Handle("/api/test/message", protect(
 		limitRequestBody(http.HandlerFunc(g.handleTestMessage), MaxRequestBodySize)))
 
