@@ -577,11 +577,15 @@ client to the binary). `tailscale.com` is already pinned in `go.mod`; build
 with the tag:
 
 ```bash
-make build-full                                  # every optional tool plus the tailnet
-make build-custom TOOLS="tailnet"                # the default tools plus the tailnet
-make build-custom TOOLS="datadog k8s tailnet"    # a chosen set
-./install.sh                                     # deploys bin/conduit as usual
+echo 'TOOLS := tailnet' > local.mk   # once per checkout; not tracked
+make install                         # builds with the tag and deploys
 ```
+
+`TOOLS` is honored by `make build`, `build-prod`, `run` and `install`, and
+can be given on the command line instead (`make install TOOLS="datadog k8s
+tailnet"`). `make build-full` builds every optional tool plus the tailnet.
+A plain `make install` with no `TOOLS` deploys the default binary, which
+refuses to start while `tailnet.enabled` is set.
 
 The `full` container image includes it. CI builds, vets, tests and lints
 the tagged file with the rest.
