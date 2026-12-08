@@ -83,7 +83,7 @@ func TestCanvasErrorsAreActionable(t *testing.T) {
 		t.Fatalf("missing root: %+v", res)
 	}
 	res, _ = canvas.Execute(ctx, map[string]interface{}{"action": "explode"})
-	if res.Success || res.ErrorDetails == nil || len(res.ErrorDetails.AvailableValues) != 5 {
+	if res.Success || res.ErrorDetails == nil || len(res.ErrorDetails.AvailableValues) != 6 {
 		t.Fatalf("bad action: %+v", res)
 	}
 	res, _ = canvas.Execute(ctx, map[string]interface{}{"action": "set", "root": "not json"})
@@ -402,5 +402,46 @@ func TestCanvasShowsImages(t *testing.T) {
 	}
 	if !strings.Contains(canvas.Description(), "image") {
 		t.Error("the Canvas description does not mention images")
+	}
+}
+
+// The tool description carries only the index of node types; properties
+// and guides come from the describe action, which needs no session.
+func TestDescribeDisclosesNodesOnDemand(t *testing.T) {
+	canvas, widget, _ := newTools(t)
+	desc := canvas.Description()
+	if strings.Contains(desc, "value*=") || strings.Contains(desc, "A weather tile that reads well") {
+		t.Error("Canvas description still carries node properties or a guide")
+	}
+	if len(desc) > 5000 {
+		t.Errorf("Canvas description is %d characters; the index should stay small", len(desc))
+	}
+	if !strings.Contains(desc, "- forecast") || !strings.Contains(desc, "action=describe") {
+		t.Error("Canvas description does not index the node types or name describe")
+	}
+	ctx := context.Background()
+	for _, tool := range []types.Tool{canvas, widget} {
+		res, err := tool.Execute(ctx, map[string]interface{}{
+			"action": "describe", "nodes": []interface{}{"metric", "forecast", "nope"}, "guide": "weather",
+		})
+		if err != nil || !res.Success {
+			t.Fatalf("%s describe: %+v %v", tool.Name(), res, err)
+		}
+		for _, want := range []string{"- metric: ", "- forecast: ", "days", "Guide weather: ", "Not node types: nope"} {
+			if !strings.Contains(res.Content, want) {
+				t.Errorf("%s describe is missing %q", tool.Name(), want)
+			}
+		}
+		if strings.Contains(res.Content, "- html") {
+			t.Errorf("%s describe returned nodes that were not asked for", tool.Name())
+		}
+	}
+	res, _ := canvas.Execute(ctx, map[string]interface{}{"action": "describe", "nodes": "kv, table"})
+	if !strings.Contains(res.Content, "- kv: ") || !strings.Contains(res.Content, "- table: ") {
+		t.Errorf("describe does not take a comma separated list: %q", res.Content)
+	}
+	res, _ = canvas.Execute(ctx, map[string]interface{}{"action": "describe"})
+	if !strings.Contains(res.Content, "- html: ") || !strings.Contains(res.Content, "Guide links: ") {
+		t.Error("describe with nothing named does not return the whole vocabulary")
 	}
 }

@@ -2,6 +2,7 @@ package display
 
 import (
 	"context"
+	"strings"
 
 	"conduit/internal/surface"
 	"conduit/internal/tools/types"
@@ -21,6 +22,8 @@ func NewCanvasTool(services *types.ToolServices) types.Tool {
 	return &CanvasTool{hub: services.Surface}
 }
 
+var canvasActions = []string{"set", "patch", "clear", "get", "templates", "describe"}
+
 func (t *CanvasTool) Name() string { return "Canvas" }
 
 func (t *CanvasTool) Description() string {
@@ -28,41 +31,43 @@ func (t *CanvasTool) Description() string {
 		"Use it for anything better seen than read (dashboards, topologies, timelines, incident views, comparisons). " +
 		"You describe a scene as typed nodes; the client renders them in its own visual style, so never send colors, HTML or code. " +
 		"You decide the layout: arrange and size the nodes however best fits what you are showing. " +
-		"`set` replaces the whole canvas, `patch` swaps one node by id (cheap live updates), `clear` empties it, `get` returns what is shown, `templates` lists optional ready-made layouts the client offers. " +
+		"`set` replaces the whole canvas, `patch` swaps one node by id (cheap live updates), `clear` empties it, `get` returns what is shown, `templates` lists optional ready-made layouts the client offers, `describe` returns the properties of the node types you name and the guides (it draws nothing). " +
 		"To show a picture (a chart you rendered, a screenshot, a photo, a diagram, an SVG) put an `image` node on the canvas with `path` to the file in your workspace, or `url`. " +
 		"The canvas is a view, not a record: keep conclusions in your text reply too. " +
 		"Whether anyone is looking: when a canvas is attached to the conversation you are answering, your instructions contain a Display section saying so. " +
 		"Without that section nobody is watching a canvas right now (a scene you set is kept and shown if a client connects later), so answer in text.\n\n" +
-		surface.SchemaDoc()
+		surface.SchemaIndex()
 }
 
 func (t *CanvasTool) Parameters() map[string]interface{} {
-	return map[string]interface{}{
-		"type": "object",
-		"properties": map[string]interface{}{
-			"action": map[string]interface{}{
-				"type":        "string",
-				"enum":        []string{"set", "patch", "clear", "get", "templates"},
-				"description": "set: replace the canvas with `root`. patch: replace the node `node_id` with `node`. clear: empty the canvas. get: return the current canvas. templates: list the client's optional ready-made layouts.",
-			},
-			"title": map[string]interface{}{
-				"type":        "string",
-				"description": "Canvas title (set only).",
-			},
-			"root": map[string]interface{}{
-				"type":        "object",
-				"description": "Root node of the scene (set only). Give ids to nodes you intend to patch.",
-			},
-			"node_id": map[string]interface{}{
-				"type":        "string",
-				"description": "Id of the node to replace (patch only).",
-			},
-			"node": map[string]interface{}{
-				"type":        "object",
-				"description": "Replacement node (patch only). It keeps node_id unless it sets its own id.",
-			},
+	props := map[string]interface{}{
+		"action": map[string]interface{}{
+			"type":        "string",
+			"enum":        canvasActions,
+			"description": "set: replace the canvas with `root`. patch: replace the node `node_id` with `node`. clear: empty the canvas. get: return the current canvas. templates: list the client's optional ready-made layouts. describe: return the properties of the node types in `nodes` and the guide in `guide`.",
 		},
-		"required": []string{"action"},
+		"title": map[string]interface{}{
+			"type":        "string",
+			"description": "Canvas title (set only).",
+		},
+		"root": map[string]interface{}{
+			"type":        "object",
+			"description": "Root node of the scene (set only). Give ids to nodes you intend to patch.",
+		},
+		"node_id": map[string]interface{}{
+			"type":        "string",
+			"description": "Id of the node to replace (patch only).",
+		},
+		"node": map[string]interface{}{
+			"type":        "object",
+			"description": "Replacement node (patch only). It keeps node_id unless it sets its own id.",
+		},
+	}
+	describeParams(props)
+	return map[string]interface{}{
+		"type":       "object",
+		"properties": props,
+		"required":   []string{"action"},
 	}
 }
 
@@ -111,10 +116,13 @@ func (t *CanvasTool) Execute(ctx context.Context, args map[string]interface{}) (
 	case "templates":
 		return templatesResult(ctx, t.hub), nil
 
+	case "describe":
+		return describeResult(args), nil
+
 	default:
-		return failure("invalid_parameter", "action must be one of: set, patch, clear, get, templates").
+		return failure("invalid_parameter", "action must be one of: "+strings.Join(canvasActions, ", ")).
 			WithParameter("action", action).
-			WithAvailableValues([]string{"set", "patch", "clear", "get", "templates"}), nil
+			WithAvailableValues(canvasActions), nil
 	}
 }
 
@@ -182,5 +190,5 @@ func (t *CanvasTool) GetUsageExamples() []types.ToolExample {
 
 // SelfTest implements types.SelfTester.
 func (t *CanvasTool) SelfTest(_ context.Context, _ *types.SelfTestOptions) *types.SelfTestResult {
-	return selfTest(t.hub, "Canvas", []string{"set", "patch", "clear", "get", "templates"})
+	return selfTest(t.hub, "Canvas", canvasActions)
 }

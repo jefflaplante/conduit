@@ -812,3 +812,42 @@ func TestSurfaceSurvivesARestart(t *testing.T) {
 		t.Fatalf("stale snapshot = %+v", snap)
 	}
 }
+
+// Every node type has a line in the index, and the notes and guides name
+// only things that exist, so the index cannot drift from the schema.
+func TestSchemaIndexCoversEveryNode(t *testing.T) {
+	index := SchemaIndex()
+	if index != SchemaIndex() {
+		t.Fatal("SchemaIndex is not deterministic")
+	}
+	for _, name := range NodeTypes() {
+		if nodeSummaries[name] == "" {
+			t.Errorf("node type %q has no summary", name)
+		}
+		if !strings.Contains(index, "- "+name) {
+			t.Errorf("SchemaIndex is missing %q", name)
+		}
+	}
+	for name := range nodeSummaries {
+		if _, ok := specs[name]; !ok {
+			t.Errorf("summary for unknown node type %q", name)
+		}
+	}
+	for name := range nodeNotes {
+		if _, ok := specs[name]; !ok {
+			t.Errorf("notes for unknown node type %q", name)
+		}
+	}
+	for _, name := range GuideNames() {
+		if !strings.Contains(index, name) {
+			t.Errorf("SchemaIndex does not name guide %q", name)
+		}
+	}
+	if len(index)*2 > len(SchemaDoc()) {
+		t.Errorf("SchemaIndex (%d) should be well under half of SchemaDoc (%d)", len(index), len(SchemaDoc()))
+	}
+	got := Describe([]string{"gauge", " gauge ", "bogus"}, "nope")
+	if strings.Count(got, "- gauge: ") != 1 || !strings.Contains(got, "Not node types: bogus") || !strings.Contains(got, "No guide named nope") {
+		t.Errorf("Describe = %q", got)
+	}
+}
