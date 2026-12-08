@@ -136,3 +136,6 @@ client_secret*.json
 # Python bytecode
 __pycache__/
 *.pyc
+
+# Per-machine make settings (see Makefile)
+local.mk

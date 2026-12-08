@@ -40,6 +40,17 @@ LDFLAGS += -X 'conduit/internal/version.GitTag=$(GIT_TAG)'
 LDFLAGS += -X 'conduit/internal/version.GitDirty=$(GIT_DIRTY)'
 LDFLAGS += -X 'conduit/internal/version.BuildDate=$(BUILD_DATE)'
 
+# Per-machine settings that should survive `git pull`, such as the optional
+# tools this deployment is built with:  echo 'TOOLS := tailnet' > local.mk
+# The file is not tracked.
+-include local.mk
+
+# Optional tools compiled into `make build`, `make build-prod`, `make run`
+# and `make install`, e.g. TOOLS="tailnet" or TOOLS="datadog k8s tailnet".
+# Empty builds the default binary.
+TOOLS ?=
+BUILD_TAGS = $(if $(strip $(TOOLS)),$(call tags_for,$(TOOLS)),)
+
 # Default target
 all: deps build
 
@@ -61,16 +72,18 @@ leak-check:
 build: hooks
 	@echo "Building $(BINARY_NAME)..."
 	@echo "Version: $(VERSION)"
+	@echo "Tags: $(if $(BUILD_TAGS),$(BUILD_TAGS),none (set TOOLS or local.mk to add optional tools))"
 	@mkdir -p $(BUILD_DIR)
-	$(GOBUILD) -buildvcs=false -ldflags="$(LDFLAGS)" -o $(BUILD_DIR)/$(BINARY_NAME) $(MAIN_PATH)
+	$(GOBUILD) -buildvcs=false -tags "$(BUILD_TAGS)" -ldflags="$(LDFLAGS)" -o $(BUILD_DIR)/$(BINARY_NAME) $(MAIN_PATH)
 	@echo "Built $(BUILD_DIR)/$(BINARY_NAME)"
 
 # Build with optimizations for production
 build-prod:
 	@echo "Building $(BINARY_NAME) for production..."
 	@echo "Version: $(VERSION)"
+	@echo "Tags: $(if $(BUILD_TAGS),$(BUILD_TAGS),none)"
 	@mkdir -p $(BUILD_DIR)
-	$(GOBUILD) -buildvcs=false -ldflags="$(LDFLAGS) -s -w" -o $(BUILD_DIR)/$(BINARY_NAME) $(MAIN_PATH)
+	$(GOBUILD) -buildvcs=false -tags "$(BUILD_TAGS)" -ldflags="$(LDFLAGS) -s -w" -o $(BUILD_DIR)/$(BINARY_NAME) $(MAIN_PATH)
 	@echo "Built $(BUILD_DIR)/$(BINARY_NAME)"
 
 # =============================================================================
@@ -347,6 +360,7 @@ help:
 	@echo "  make build-sre       Build with SRE tools (Datadog+PagerDuty+SRE)"
 	@echo "  make build-iot       Build with IoT tools (MQTT+UniFi)"
 	@echo "  make build-custom    Build with custom tools: TOOLS=\"datadog mqtt\""
+	@echo "  TOOLS=\"tailnet\"      Also honored by build, build-prod, run and install; put it in local.mk to keep it"
 	@echo ""
 	@echo "Run & Test:"
 	@echo "  make run             Build and run the gateway"
