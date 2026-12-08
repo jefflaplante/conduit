@@ -29,7 +29,7 @@ type botAPI interface {
 	SendAudio(ctx context.Context, params *bot.SendAudioParams) (*models.Message, error)
 	EditMessageText(ctx context.Context, params *bot.EditMessageTextParams) (*models.Message, error)
 	DeleteMessage(ctx context.Context, params *bot.DeleteMessageParams) (bool, error)
-	GetMe(ctx context.Context) (*models.User, error)
+	GetMe(ctx context.Context) (*models.BotFullInfo, error)
 	AnswerCallbackQuery(ctx context.Context, params *bot.AnswerCallbackQueryParams) (bool, error)
 	SendChatAction(ctx context.Context, params *bot.SendChatActionParams) (bool, error)
 	SetMyCommands(ctx context.Context, params *bot.SetMyCommandsParams) (bool, error)
