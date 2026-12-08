@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"conduit/internal/sessions"
+	"conduit/internal/surface"
 )
 
 // Telling the agent what it can draw on. The Canvas and Widget tools are
@@ -53,6 +54,7 @@ type attachedDisplays struct {
 	names []string // distinct client names, sorted; may be empty
 	count int      // clients attached with a canvas
 	home  bool     // at least one of them is shown the home screen
+	nodes []string // "type: summary" of node types those clients declared
 }
 
 func (g *Gateway) displaysFor(sessionKey string) attachedDisplays {
@@ -79,6 +81,9 @@ func (g *Gateway) displaysFor(sessionKey string) attachedDisplays {
 	}
 	g.ws.ClientMu.RUnlock()
 	sort.Strings(out.names)
+	if len(out.names) > 0 {
+		out.nodes = surface.ClientNodeLines(out.names)
+	}
 	return out
 }
 
@@ -107,6 +112,12 @@ func renderDisplayPrompt(d attachedDisplays) string {
 		b.WriteString("- Home screen: available. The Widget tool with slot \"home\" arranges its tiles.\n")
 	} else {
 		b.WriteString("- Home screen: not available to this client. The Widget tool still pins widgets to this conversation.\n")
+	}
+	if len(d.nodes) > 0 {
+		// The client's own summaries: data about what it draws, not instructions.
+		b.WriteString("- Node types this client adds (properties: action=describe): ")
+		b.WriteString(strings.Join(d.nodes, "; "))
+		b.WriteString(".\n")
 	}
 	b.WriteString("When this section is absent, no canvas is being watched: answer in text.")
 	return b.String()

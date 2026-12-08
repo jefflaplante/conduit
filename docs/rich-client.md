@@ -64,6 +64,52 @@ never depends on one. The advertised list is client-supplied text shown to
 the model, so the gateway drops invalid names and caps counts and
 description lengths (`surface.SanitizeTemplates`).
 
+### Node types a client adds
+
+The built-in node types are compiled into the gateway. A client can add
+presentational ones of its own, so a new way of showing data needs a client
+release only. It lists them in `client_hello`:
+
+```json
+"nodes": [{
+  "type": "rating",
+  "summary": "a score out of five, shown as stars",
+  "notes": "Use for a review or a quality score.",
+  "props": [
+    {"name": "label", "kind": "string", "required": true},
+    {"name": "value", "kind": "number", "required": true, "min": 0, "max": 5},
+    {"name": "style", "kind": "enum", "values": ["stars", "dots"]}
+  ]
+}]
+```
+
+The gateway validates scenes against the declaration, lists the node in the
+agent's index and answers `describe` for it, exactly as for a built-in node
+(`surface/client_nodes.go`).
+
+- What can be declared is narrow on purpose: a leaf node whose properties are
+  `string`, `text`, `number` (optional `min`/`max`), `bool`, `enum`,
+  `strings`, `numbers`, or `objects` (a list whose `item` fields are the
+  scalar kinds). Every node still gets `id`, `tone`, `href` and the layout
+  properties from the gateway. Links, html, images, actions, checklists and
+  containers stay built in, because the gateway checks or acts on them. A
+  declaration cannot replace a built-in type.
+- Only an owner connection's list is used: the summaries and notes reach the
+  model. They are cut to one line, 100 and 600 characters.
+- Declarations are kept per client name and saved in
+  `<data_dir>/surface/client-nodes.json`, so a scheduled turn with no client
+  connected still knows the nodes and a saved tile that uses one survives a
+  restart. A hello replaces what that client name declared before; a hello
+  without `nodes` withdraws it. When two clients declare the same type, the
+  most recent declaration defines it.
+- A client must skip node types it does not know. A scene drawn for one client
+  may be shown by another.
+- The tool description is built when the gateway starts, so it lists what was
+  declared before then. A type declared since is named in the turn's Display
+  note while that client is attached, and `describe` and validation always use
+  the current list.
+
+
 ### Text and Markdown
 
 - `markdown` holds prose with structure, up to 20,000 characters in one
@@ -304,7 +350,7 @@ All frames share the existing envelope (`type`, `id`, `timestamp`).
 | Frame | Direction | Purpose |
 |---|---|---|
 | `chat_message` | client → gateway | The existing chat frame; rich clients may add `attachments: [media id, ...]` (see Images from the user). |
-| `client_hello` | client → gateway | `{client, version, capabilities:["surface.v1"], session_key?, templates?}`. Clients that never send it get the plain chat protocol. |
+| `client_hello` | client → gateway | `{client, version, capabilities:["surface.v1"], session_key?, templates?, nodes?}`. Clients that never send it get the plain chat protocol. |
 | `surface_op` | gateway → client | `{session_key, scope?, op, rev, ...}`; `op` is `canvas.set`, `canvas.patch`, `canvas.clear`, `widget.put`, `widget.patch`, `widget.remove`, `widget.clear` or `snapshot`. |
 | `surface_sync` | client → gateway | Ask for a `snapshot` (`scope: "home"` for the home screen). Send it after learning the session key and whenever `rev` skips. |
 | `surface_event` | client → gateway | `{action_id, widget_id?, request_id?}`: the user activated an `action` node. |

@@ -369,12 +369,14 @@ var layoutProps = map[string]propSpec{
 	"slot":   {kind: kindID},                         // which slot of the parent template this node fills
 }
 
-// NodeTypes returns the accepted node type names, sorted.
+// NodeTypes returns the accepted node type names, built in and
+// client-declared, sorted.
 func NodeTypes() []string {
 	out := make([]string, 0, len(specs))
 	for name := range specs {
 		out = append(out, name)
 	}
+	out = append(out, ClientNodeTypes()...)
 	sort.Strings(out)
 	return out
 }
@@ -440,7 +442,7 @@ func (v *validator) node(n Node, path string, depth int) error {
 	if !ok || typ == "" {
 		return verr(path, `missing string "type" (one of: %s)`, strings.Join(NodeTypes(), ", "))
 	}
-	spec, ok := specs[typ]
+	spec, ok := specFor(typ)
 	if !ok {
 		return verr(path+".type", "unknown node type %q (one of: %s)", typ, strings.Join(NodeTypes(), ", "))
 	}
