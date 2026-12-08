@@ -170,6 +170,36 @@ func TestWidgetMessageRoundTripsThroughTheProtocol(t *testing.T) {
 	}
 }
 
+// The subcommand spelling (`conduit widget put ...`) and the --action
+// spelling (`conduit widget --action put ...`) accept the same flags and
+// resolve to the same op inputs, so a crontab can use either form.
+func TestWidgetSubcommandFormMatchesActionFlagForm(t *testing.T) {
+	scene := `{"type":"metric","label":"Up","value":"3"}`
+	parse := func(t *testing.T, args ...string) *widgetOpts {
+		t.Helper()
+		root := WidgetRootCmd()
+		cmd, flags, err := root.Find(args)
+		if err != nil {
+			t.Fatalf("find %v: %v", args, err)
+		}
+		if err := cmd.ParseFlags(flags); err != nil {
+			t.Fatalf("parse %v: %v", args, err)
+		}
+		return widgetFlags(cmd)
+	}
+	sub := parse(t, "put", "--id", "pods", "--span", "2", "--scene", scene)
+	flag := parse(t, "--action", "put", "--id", "pods", "--span", "2", "--scene", scene)
+	if sub.action != "put" || sub.id != "pods" || sub.span != 2 || sub.scene != scene {
+		t.Fatalf("subcommand opts = %+v", sub)
+	}
+	if mustJSON(t, sub) != mustJSON(t, flag) {
+		t.Fatalf("subcommand form = %+v, --action form = %+v", sub, flag)
+	}
+	if got := parse(t, "clear").action; got != "clear" {
+		t.Fatalf("clear subcommand resolved action = %q", got)
+	}
+}
+
 func TestWidgetSlotDefaultsToHome(t *testing.T) {
 	// A script has no conversation, so its widgets are home tiles unless it
 	// says otherwise.
