@@ -454,6 +454,8 @@ func (g *Gateway) handleClientRead(ctx context.Context, client *Client) {
 			g.runControl("surface_check", client, func() { g.handleSurfaceCheck(client, msg) })
 		case *protocol.SurfaceDismiss:
 			g.runControl("surface_dismiss", client, func() { g.handleSurfaceDismiss(client, msg) })
+		case *protocol.SurfaceWidget:
+			g.runControl("surface_widget", client, func() { g.handleSurfaceWidget(client, msg) })
 		case *protocol.HealthCheck:
 			g.sendToClient(client, &protocol.HealthCheck{
 				BaseMessage: protocol.BaseMessage{

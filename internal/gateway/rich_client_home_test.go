@@ -422,3 +422,247 @@ func TestUserTicksChecklistItem(t *testing.T) {
 		t.Fatalf("a tick removed the refresh job: %v", refresher.cleared)
 	}
 }
+
+// A script pushes a home tile over the WebSocket without an agent turn: the
+// scene is validated, saved, scheduled and delivered exactly as the Widget
+// tool's put would be. Owner connections that are shown the home screen only.
+func TestClientPutsHomeTileWithoutAgentTurn(t *testing.T) {
+	gw, _, _ := newTestGatewayWithRouter(t)
+	db := openHomeDB(t)
+	store := homeStore{db: func() *sql.DB { return db }}
+	hub := surface.NewHub(surface.NewStore(surface.DefaultLimits(), 0))
+	hub.SetHomePersister(store)
+	refresher := &recordingRefresher{}
+	hub.SetRefreshScheduler(refresher)
+	// Delivery goes through the gateway, as initSurfaceHome wires it, so
+	// this test exercises what other devices actually receive.
+	hub.SetHomeDeliverer(gw.deliverHomeOp)
+	gw.surface = hub
+	// homeClient registers a connection that is shown the home screen, the
+	// way handleClientHello would have set it up.
+	homeClient := func(id string) *Client {
+		c := newTestWSClient(id)
+		c.setSurfaceCapable(true)
+		c.setHomeCapable(true)
+		gw.ws.ClientMu.Lock()
+		gw.ws.Clients[c.ID] = c
+		gw.ws.ClientMu.Unlock()
+		t.Cleanup(func() {
+			gw.ws.ClientMu.Lock()
+			delete(gw.ws.Clients, c.ID)
+			gw.ws.ClientMu.Unlock()
+		})
+		return c
+	}
+
+	tile := func() surface.Op {
+		return surface.Op{Op: surface.OpWidgetPut, Widget: &surface.Widget{
+			ID: "pods", Title: "Pods", Span: 2,
+			Root: surface.Node{"type": "metric", "id": "up", "label": "Up", "value": "3"},
+		}}
+	}
+
+	// A connection that is not shown the home screen cannot change it.
+	stranger := newTestWSClient("stranger")
+	gw.handleSurfaceWidget(stranger, &protocol.SurfaceWidget{Scope: "home", Op: tile()})
+	if msg := drainClientMessage(t, stranger); msg["type"] != "error_response" || msg["code"] != "forbidden" {
+		t.Fatalf("a non-home client got %v, want a forbidden error", msg)
+	}
+	if _, ok := hub.HomeWidget("pods"); ok {
+		t.Fatal("a non-home connection changed the home screen")
+	}
+
+	// A surface-capable owner that did not declare surface.home.v1 is refused
+	// too: the home screen is only for connections that are shown it.
+	docked := newTestWSClient("docked")
+	docked.setSurfaceCapable(true)
+	gw.handleSurfaceWidget(docked, &protocol.SurfaceWidget{Scope: "home", Op: tile()})
+	if msg := drainClientMessage(t, docked); msg["type"] != "error_response" || msg["code"] != "forbidden" {
+		t.Fatalf("a dock-only client got %v, want a forbidden error", msg)
+	}
+
+	owner := homeClient("owner")
+	// The same owner on another device, also showing the home screen.
+	phone := homeClient("phone")
+
+	// refused sends op on the owner's connection and checks that it is
+	// answered with exactly one error, and that nothing reaches any other
+	// device: a refused op must not change what anyone sees.
+	refused := func(code string, op surface.Op) {
+		t.Helper()
+		gw.handleSurfaceWidget(owner, &protocol.SurfaceWidget{Scope: "home", Op: op})
+		if msg := drainClientMessage(t, owner); msg["type"] != "error_response" || msg["code"] != code {
+			t.Fatalf("owner got %v, want a single %s error", msg, code)
+		}
+		if len(owner.Send) != 0 {
+			t.Fatalf("the sender got %d extra frame(s) for a refused op", len(owner.Send))
+		}
+		if len(phone.Send) != 0 {
+			t.Fatalf("another device got %d frame(s) for a refused op", len(phone.Send))
+		}
+	}
+
+	// Another scope is refused: session widgets are the agent's, not a script's.
+	sessionScoped := tile()
+	gw.handleSurfaceWidget(owner, &protocol.SurfaceWidget{Scope: "session", Op: sessionScoped})
+	if msg := drainClientMessage(t, owner); msg["type"] != "error_response" || msg["code"] != "invalid_request" {
+		t.Fatalf("a session-scoped widget got %v, want an invalid_request error", msg)
+	}
+	if len(owner.Send) != 0 || len(phone.Send) != 0 {
+		t.Fatalf("a session-scoped widget reached a device: owner=%d phone=%d", len(owner.Send), len(phone.Send))
+	}
+	// A canvas op has no business on the home screen.
+	refused("invalid_request", surface.Op{Op: surface.OpCanvasSet, Canvas: &surface.Canvas{Root: surface.Node{"type": "text", "value": "x"}}})
+	// A put without a usable tile id never reaches the validator.
+	refused("invalid_request", surface.Op{Op: surface.OpWidgetPut, Widget: &surface.Widget{Root: surface.Node{"type": "text", "value": "x"}}})
+	refused("invalid_request", surface.Op{Op: surface.OpWidgetPut})
+
+	// An invalid scene is refused with the validator's own path, and nothing
+	// is stored: the same validation the Widget tool gets.
+	gw.handleSurfaceWidget(owner, &protocol.SurfaceWidget{Scope: "home", Op: surface.Op{Op: surface.OpWidgetPut, Widget: &surface.Widget{
+		ID: "pods", Root: surface.Node{"type": "metric", "label": "Up", "value": "3", "bogus": "x"},
+	}}})
+	msg := drainClientMessage(t, owner)
+	if msg["code"] != "invalid_scene" || !strings.Contains(msg["message"].(string), "bogus") {
+		t.Fatalf("an invalid scene got %v, want invalid_scene naming the bad property", msg)
+	}
+	if len(owner.Send) != 0 || len(phone.Send) != 0 {
+		t.Fatalf("an invalid scene reached a device: owner=%d phone=%d", len(owner.Send), len(phone.Send))
+	}
+	if _, ok := hub.HomeWidget("pods"); ok {
+		t.Fatal("an invalid scene was stored")
+	}
+
+	// applied sends op from the owner's connection and returns what the
+	// owner and the other device were sent, after checking that each got
+	// exactly the frames a stored op produces: the op on every home screen,
+	// and a receipt for the sender only.
+	applied := func(op surface.Op) (sender, other map[string]interface{}) {
+		t.Helper()
+		gw.handleSurfaceWidget(owner, &protocol.SurfaceWidget{BaseMessage: protocol.BaseMessage{ID: "req"}, Scope: "home", Op: op})
+		sender, other = drainClientMessage(t, owner), drainClientMessage(t, phone)
+		if receipt := drainClientMessage(t, owner); receipt["type"] != "surface_result" || receipt["id"] != "req" {
+			t.Fatalf("sender's receipt = %v", receipt)
+		} else if n, want := receipt["rev"], sender["rev"]; n != want {
+			t.Fatalf("receipt rev = %v, op rev = %v", n, want)
+		}
+		if len(owner.Send) != 0 {
+			t.Fatalf("the sender got %d extra frame(s)", len(owner.Send))
+		}
+		if len(phone.Send) != 0 {
+			t.Fatalf("the other device got %d frame(s) beyond the op: %s", len(phone.Send), <-phone.Send)
+		}
+		return sender, other
+	}
+
+	// The good put: stored with its width, delivered to every home screen and
+	// saved, and no agent turn was started.
+	msg, elsewhere := applied(tile())
+	if msg["op"] != "widget.put" || msg["scope"] != "home" || msg["rev"] != float64(1) || msg["widget"].(map[string]interface{})["id"] != "pods" {
+		t.Fatalf("owner got %v, want the home widget.put at rev 1", msg)
+	}
+	if elsewhere["op"] != "widget.put" || elsewhere["rev"] != float64(1) {
+		t.Fatalf("the other device got %v, want the same widget.put", elsewhere)
+	}
+	w, ok := hub.HomeWidget("pods")
+	if !ok || w.Title != "Pods" || w.Span != 2 || w.Slot != surface.HomeScope || w.UpdatedAt == "" || w.Root["value"] != "3" {
+		t.Fatalf("stored tile = %+v", w)
+	}
+	again := surface.NewHub(surface.NewStore(surface.DefaultLimits(), 0))
+	again.SetHomePersister(store)
+	if restored, ok := again.HomeWidget("pods"); !ok || restored.Title != "Pods" {
+		t.Fatalf("after a restart: %+v", restored)
+	}
+
+	// A patch and a remove go through the same way.
+	if msg, _ = applied(surface.Op{
+		Op: surface.OpWidgetPatch, WidgetID: "pods", NodeID: "up", Node: surface.Node{"type": "metric", "id": "up", "label": "Up", "value": "9"},
+	}); msg["op"] != "widget.patch" || msg["rev"] != float64(2) {
+		t.Fatalf("patch: owner got %v", msg)
+	}
+	if w, _ = hub.HomeWidget("pods"); w.Root["value"] != "9" || w.Span != 2 {
+		t.Fatalf("patched tile = %+v", w)
+	}
+	if msg, _ = applied(surface.Op{Op: surface.OpWidgetRemove, WidgetID: "pods"}); msg["op"] != "widget.remove" || msg["rev"] != float64(3) {
+		t.Fatalf("remove: owner got %v", msg)
+	}
+	if _, ok := hub.HomeWidget("pods"); ok {
+		t.Fatal("the tile was not removed")
+	}
+	// clear is accepted on an empty home screen and reports the new revision.
+	if msg, _ = applied(surface.Op{Op: surface.OpWidgetClear}); msg["op"] != "widget.clear" || msg["rev"] != float64(4) {
+		t.Fatalf("clear: owner got %v", msg)
+	}
+
+	// An op on a tile that is not there is refused, not silently ignored.
+	refused("invalid_scene", surface.Op{Op: surface.OpWidgetRemove, WidgetID: "pods"})
+	refused("invalid_scene", surface.Op{Op: surface.OpWidgetPatch, WidgetID: "pods", NodeID: "up", Node: surface.Node{"type": "text", "value": "x"}})
+	if len(refresher.cleared) != 0 {
+		t.Fatalf("refresh jobs cleared = %v, want none", refresher.cleared)
+	}
+}
+
+// A put with a refresh schedule creates the tile's job, exactly as the Widget
+// tool's put does, so a script can install a refreshing tile in one call.
+func TestClientPutHomeTileSchedulesRefresh(t *testing.T) {
+	gw, _, _ := newTestGatewayWithRouter(t)
+	hub := surface.NewHub(surface.NewStore(surface.DefaultLimits(), 0))
+	set := &recordingRefresher{}
+	hub.SetRefreshScheduler(set)
+	gw.surface = hub
+	owner := newTestWSClient("owner")
+	owner.setSurfaceCapable(true)
+	owner.setHomeCapable(true)
+
+	msg := &protocol.SurfaceWidget{BaseMessage: protocol.BaseMessage{ID: "sw_req"}, Scope: "home", Op: surface.Op{
+		Op: surface.OpWidgetPut,
+		Widget: &surface.Widget{
+			ID: "pods", Title: "Pods", Refresh: &surface.Refresh{Every: "30m", Instructions: "Count the pods"},
+			Root: surface.Node{"type": "metric", "label": "Up", "value": "3"},
+		},
+	}}
+	gw.handleSurfaceWidget(owner, msg)
+	w, ok := hub.HomeWidget("pods")
+	if !ok || w.Refresh == nil || w.Refresh.Every != "30m" {
+		t.Fatalf("tile = %+v", w)
+	}
+	// The received frame is left as it was: the hub stamps the revision and
+	// the stored tile onto its own copy, never onto what the client sent.
+	if msg.Rev != 0 || msg.Widget.UpdatedAt != "" || msg.Widget.Slot != "" {
+		t.Fatalf("the handler changed the frame it was given: rev=%d widget=%+v", msg.Rev, msg.Widget)
+	}
+	// No device is showing the home screen here, so the only frame is the
+	// receipt: it answers the request by id, reports the new revision and
+	// says that nothing was delivered.
+	if receipt := drainClientMessage(t, owner); receipt["type"] != "surface_result" || receipt["id"] != "sw_req" || receipt["rev"] != float64(1) {
+		t.Fatalf("receipt = %v", receipt)
+	} else if _, has := receipt["delivered"]; has {
+		t.Fatalf("a stored-only op must not report deliveries: %v", receipt)
+	} else if _, has := receipt["warnings"]; has {
+		t.Fatalf("a clean op must not carry warnings: %v", receipt)
+	}
+	if len(owner.Send) != 0 {
+		t.Fatalf("the sender got %d extra frame(s)", len(owner.Send))
+	}
+	// Removing the tile removes the job with it.
+	gw.handleSurfaceWidget(owner, &protocol.SurfaceWidget{Scope: "home", Op: surface.Op{Op: surface.OpWidgetRemove, WidgetID: "pods"}})
+	drainClientMessage(t, owner) // the receipt
+	if len(set.cleared) != 1 || set.cleared[0] != "pods" {
+		t.Fatalf("refresh jobs cleared = %v, want [pods]", set.cleared)
+	}
+}
+
+// With the surface off there is nothing to draw on; the handler says so
+// rather than panicking on a nil hub.
+func TestClientPutHomeTileWithoutSurface(t *testing.T) {
+	gw, _, _ := newTestGatewayWithRouter(t)
+	owner := newTestWSClient("owner")
+	owner.setSurfaceCapable(true)
+	owner.setHomeCapable(true)
+	gw.handleSurfaceWidget(owner, &protocol.SurfaceWidget{Scope: "home", Op: surface.Op{
+		Op: surface.OpWidgetPut, Widget: &surface.Widget{ID: "pods", Root: surface.Node{"type": "text", "value": "x"}},
+	}})
+	if msg := drainClientMessage(t, owner); msg["type"] != "error_response" {
+		t.Fatalf("got %v, want an error", msg)
+	}
+}

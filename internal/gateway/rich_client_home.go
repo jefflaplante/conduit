@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"conduit/internal/protocol"
 	"conduit/internal/scheduler"
@@ -321,4 +322,67 @@ func (r homeRefresher) ClearRefresh(widgetID string) error {
 		return nil // already gone
 	}
 	return sched.RemoveJob(id)
+}
+
+// handleSurfaceWidget applies one widget op to the home screen for a script
+// (`conduit widget put`), without an agent turn. The op is the same one the
+// Widget tool builds and goes through the same door (Hub.ApplyHome), so it
+// gets the same validation, is saved and delivered the same way, and keeps
+// the tile's refresh schedule in step. The home screen is the owner's: only
+// a connection that is shown it may change it (HomeCapable, which
+// handleClientHello grants to owner connections that declared
+// surface.home.v1).
+//
+// Unlike a dismiss, the caller is told how the op went, because a script has
+// nothing else to go on. A refused or invalid op gets an error_response that
+// says why. A stored op gets a surface_result carrying the hub's warnings,
+// so a script can tell a tile that is on screen but was not saved from one
+// that will survive a restart.
+func (g *Gateway) handleSurfaceWidget(client *Client, msg *protocol.SurfaceWidget) {
+	if g.surface == nil {
+		g.sendErrorToClient(client, "", "unavailable", "The surface is not enabled on this gateway")
+		return
+	}
+	// The home screen is the owner's; HomeCapable is only ever true for an
+	// owner connection (handleClientHello).
+	if !client.HomeCapable() {
+		g.sendErrorToClient(client, "", "forbidden", "This connection cannot change the home screen")
+		return
+	}
+	if msg.Scope != "" && msg.Scope != surface.HomeScope {
+		g.sendErrorToClient(client, "", "invalid_request", "Only home tiles can be changed this way")
+		return
+	}
+	switch msg.Op.Op {
+	case surface.OpWidgetPut, surface.OpWidgetPatch, surface.OpWidgetRemove, surface.OpWidgetClear:
+	default:
+		g.sendErrorToClient(client, "", "invalid_request", "Only widget ops apply to the home screen")
+		return
+	}
+	if msg.Op.Op == surface.OpWidgetPut && (msg.Widget == nil || !surface.ValidID(msg.Widget.ID)) {
+		g.sendErrorToClient(client, "", "invalid_request", "widget.put needs a widget with a valid id")
+		return
+	}
+	// The hub stamps the revision and the stored tile onto the op it is
+	// given, so it gets a copy and the received frame stays as it was.
+	op := msg.Op
+	res, err := g.surface.ApplyHome(&op)
+	if err != nil {
+		g.sendErrorToClient(client, "", "invalid_scene", err.Error())
+		return
+	}
+	if res == nil {
+		return
+	}
+	result := &protocol.SurfaceResult{
+		BaseMessage: protocol.BaseMessage{
+			Type:      protocol.TypeSurfaceResult,
+			ID:        msg.ID, // the request's id, so the caller can match them
+			Timestamp: time.Now(),
+		},
+		Rev:       res.Rev,
+		Delivered: res.Delivered,
+		Warnings:  res.Warnings,
+	}
+	g.sendToClient(client, result)
 }

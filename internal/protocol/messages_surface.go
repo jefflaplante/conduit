@@ -12,6 +12,10 @@ const (
 	TypeSurfaceDismiss MessageType = "surface_dismiss"
 	// client -> gateway: the user ticked or unticked a checklist item on a home tile
 	TypeSurfaceCheck MessageType = "surface_check"
+	// client -> gateway: a script puts, patches, removes or clears a home tile
+	TypeSurfaceWidget MessageType = "surface_widget"
+	// gateway -> client: the receipt for a surface_widget
+	TypeSurfaceResult MessageType = "surface_result"
 )
 
 // CapabilitySessionInfoV1 is declared by clients that want session_info:
@@ -166,4 +170,32 @@ type SurfaceCheck struct {
 	WidgetID string `json:"widget_id"`
 	ItemID   string `json:"item_id"`
 	Done     bool   `json:"done"`
+}
+
+// SurfaceWidget carries one widget op for the home screen, sent by a script
+// (`conduit widget put`) rather than by the Widget tool. It is applied
+// directly, without an agent turn, and gets the same validation the tool's
+// op gets. The op fields are inlined like SurfaceOp's, so the frame reads
+// {"type":"surface_widget","scope":"home","op":"widget.put","widget":{...}}.
+// Only connections that are shown the home screen (owner tokens) may send
+// it; anything but the home scope is refused.
+type SurfaceWidget struct {
+	BaseMessage
+	Scope string `json:"scope,omitempty"` // "home"; the only scope so far
+	surface.Op
+}
+
+// SurfaceResult is the gateway's receipt for a SurfaceWidget: it repeats the
+// request's id and says how the op went. Rev is the scope's new revision
+// (0 when the op changed nothing). Delivered is how many clients were sent
+// the op, the sender included; 0 means the change is stored and will appear
+// when a client connects. Warnings are problems that did not stop the op:
+// the tile changed but could not be saved, or its refresh job was not
+// scheduled. A refused or invalid op is answered with an error_response
+// instead.
+type SurfaceResult struct {
+	BaseMessage
+	Rev       uint64   `json:"rev,omitempty"`
+	Delivered int      `json:"delivered,omitempty"`
+	Warnings  []string `json:"warnings,omitempty"`
 }
