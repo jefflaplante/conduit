@@ -97,10 +97,15 @@ func SchemaIndex() string {
 	for _, name := range NodeTypes() {
 		b.WriteString("- ")
 		b.WriteString(name)
-		if specs[name].container {
+		spec, _ := specFor(name)
+		if spec.container {
 			b.WriteString(" [container]")
 		}
-		if summary := nodeSummaries[name]; summary != "" {
+		summary := nodeSummaries[name]
+		if info, ok := clientNodeFor(name); ok {
+			summary = info.summary
+		}
+		if summary != "" {
 			b.WriteString(": ")
 			b.WriteString(summary)
 		}
@@ -113,7 +118,7 @@ func SchemaIndex() string {
 }
 
 func describeNode(b *strings.Builder, name string) {
-	spec := specs[name]
+	spec, _ := specFor(name)
 	b.WriteString("- ")
 	b.WriteString(name)
 	if spec.container {
@@ -124,7 +129,13 @@ func describeNode(b *strings.Builder, name string) {
 		b.WriteString(describeProps(spec.props))
 	}
 	b.WriteString("\n")
-	if note := nodeNotes[name]; note != "" {
+	note := nodeNotes[name]
+	if info, ok := clientNodeFor(name); ok {
+		// Declared by a client: say which, since another client skips it.
+		note = strings.TrimSpace(info.summary + ". " + info.notes)
+		note += " Drawn by " + strings.Join(info.clients, ", ") + "; a client that does not know this node shows nothing for it."
+	}
+	if note != "" {
 		b.WriteString("  ")
 		b.WriteString(note)
 		b.WriteString("\n")
@@ -150,7 +161,7 @@ func Describe(nodes []string, guide string) string {
 				continue
 			}
 			seen[name] = true
-			if _, ok := specs[name]; !ok {
+			if _, ok := specFor(name); !ok {
 				unknown = append(unknown, name)
 				continue
 			}

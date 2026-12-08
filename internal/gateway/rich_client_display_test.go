@@ -18,6 +18,13 @@ func TestDisplayPromptSaysWhatIsAttached(t *testing.T) {
 			t.Errorf("owner note lacks %q:\n%s", want, owner)
 		}
 	}
+	if strings.Contains(owner, "Node types this client adds") {
+		t.Errorf("a client that declares no node types must not change the note:\n%s", owner)
+	}
+	adds := renderDisplayPrompt(attachedDisplays{count: 1, names: []string{"aegis-macos"}, nodes: []string{"rating: a score out of five"}})
+	if !strings.Contains(adds, "Node types this client adds (properties: action=describe): rating: a score out of five.") {
+		t.Errorf("declared node types are missing from the note:\n%s", adds)
+	}
 	other := renderDisplayPrompt(attachedDisplays{count: 2})
 	if !strings.Contains(other, "A rich client is showing") || !strings.Contains(other, "Home screen: not available") {
 		t.Errorf("non-owner note = %q", other)

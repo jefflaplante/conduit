@@ -3,10 +3,12 @@ package gateway
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"sort"
 	"time"
 
 	"conduit/internal/config"
+	"conduit/internal/datadir"
 	"conduit/internal/protocol"
 	"conduit/internal/surface"
 )
@@ -29,6 +31,13 @@ func (g *Gateway) initSurface(cfg *config.Config) *surface.Hub {
 	}
 	if cfg.Surface.MaxWidgets > 0 {
 		lim.MaxWidgets = cfg.Surface.MaxWidgets
+	}
+	// Node types declared by clients must be known before any saved scene
+	// is loaded, or a scene that uses one would be dropped as invalid.
+	if dd, err := datadir.New(cfg.DataDir); err != nil {
+		g.logger.Error("client node declarations are not saved: cannot resolve the data directory", "error", err)
+	} else if err := surface.UseClientNodeFile(filepath.Join(dd.Root(), "surface", "client-nodes.json")); err != nil {
+		g.logger.Error("client node declarations were not loaded", "error", err)
 	}
 	store := surface.NewStore(lim, cfg.Surface.MaxSessions)
 	// Canvases and pinned widgets are kept in the gateway DB, so a restart
@@ -187,6 +196,14 @@ func (g *Gateway) handleClientHello(client *Client, msg *protocol.ClientHello) {
 		client.setTemplates(surface.SanitizeTemplates(msg.Templates))
 	} else {
 		client.setTemplates(nil)
+	}
+	// Node types the client can draw beyond the built-in ones. They change
+	// what the agent is told, so only the owner's clients may declare them.
+	if client.Owner && client.SurfaceCapable() {
+		accepted, rejected, changed := surface.DeclareClientNodes(client.ClientName(), msg.Nodes)
+		if changed || len(rejected) > 0 {
+			g.logger.Info("client node types", "client", client.ClientName(), "accepted", accepted, "rejected", rejected, "changed", changed)
+		}
 	}
 	g.logger.Info("client hello", "client_id", client.ID, "client", msg.Client,
 		"version", msg.Version, "surface", client.SurfaceCapable(), "templates", len(client.offeredTemplates()))

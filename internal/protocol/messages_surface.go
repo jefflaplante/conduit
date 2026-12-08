@@ -110,6 +110,11 @@ type ClientHello struct {
 	// Templates are layouts the client offers as optional shortcuts. The
 	// agent can always describe its own layout instead.
 	Templates []surface.Template `json:"templates,omitempty"`
+	// Nodes are presentational node types this client can draw beyond the
+	// gateway's built-in ones (surface/client_nodes.go). Only an owner
+	// connection's list is used. Leaving it out withdraws what this client
+	// name declared before.
+	Nodes []surface.ClientNode `json:"nodes,omitempty"`
 }
 
 // SurfaceOp carries one surface.Op for a session. The op fields are inlined
