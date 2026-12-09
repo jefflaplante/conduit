@@ -54,6 +54,11 @@ type ClientCallResult struct {
 	// unreached: the client cannot have acted on the call, or its
 	// connection ended before it answered. Another client may be tried.
 	unreached bool
+	// noAnswer: the call was sent and no answer came in time. The client
+	// may or may not have acted on it.
+	noAnswer bool
+	// callID is the id the call went out under.
+	callID string
 }
 
 // ErrNoClient: no connected client offers the tool, so nothing was done.
@@ -170,8 +175,22 @@ func (h *Hub) CallClients(ctx context.Context, sessionKey, tool string, args map
 			if !info.queue || connected[name] || checkClientArgs(info, args, h.store.lim) != nil {
 				continue
 			}
-			enqueueClientCall(name, tool, args, now)
+			enqueueClientCall(name, "", tool, args, now)
 			queued = append(queued, ClientCallResult{Client: name, Queued: true})
+		}
+		// A client that connected between the look above and the call
+		// being kept has already been handed its queue: hand it this one.
+		if len(queued) > 0 && dispatch != nil {
+			justQueued := map[string]bool{}
+			for _, q := range queued {
+				justQueued[q.Client] = true
+			}
+			for _, target := range dispatch.Targets(tool, sessionKey) {
+				if justQueued[target.Name] {
+					delete(justQueued, target.Name)
+					h.DeliverQueued(target)
+				}
+			}
 		}
 	}
 	if len(accepted) == 0 {
@@ -200,6 +219,7 @@ func (h *Hub) CallClients(ctx context.Context, sessionKey, tool string, args map
 			}(i, target)
 		}
 		wg.Wait()
+		h.keepUnanswered(results, tool, args)
 		return append(append(results, queued...), refused...), nil
 	}
 
@@ -213,7 +233,43 @@ func (h *Hub) CallClients(ctx context.Context, sessionKey, tool string, args map
 			break
 		}
 	}
-	return []ClientCallResult{last}, nil
+	one := []ClientCallResult{last}
+	h.keepUnanswered(one, tool, args)
+	return one, nil
+}
+
+// keepUnanswered queues a call for each client that was sent it and
+// neither answered nor can have: typically a phone whose app the system
+// suspended, which the gateway still counts as connected until a ping goes
+// unanswered. Only for a tool that client declared with queue, and not
+// when another connection of the same name did answer. The call keeps its
+// id, since the client may have acted on it without the answer arriving.
+func (h *Hub) keepUnanswered(results []ClientCallResult, tool string, args map[string]interface{}) {
+	answered := map[string]bool{}
+	for _, r := range results {
+		if !r.unreached && !r.noAnswer {
+			answered[r.Client] = true
+		}
+	}
+	kept := map[string]bool{}
+	now := time.Now()
+	for i, r := range results {
+		if !r.unreached && !r.noAnswer {
+			continue
+		}
+		if answered[r.Client] {
+			continue
+		}
+		info, ok := clientToolOf(r.Client, tool)
+		if !ok || !info.queue {
+			continue
+		}
+		if !kept[r.Client] {
+			kept[r.Client] = true
+			enqueueClientCall(r.Client, r.callID, tool, args, now)
+		}
+		results[i] = ClientCallResult{Client: r.Client, Queued: true}
+	}
 }
 
 func joinOrNone(names []string) string {
@@ -243,16 +299,17 @@ func (h *Hub) callOne(ctx context.Context, dispatch ClientDispatcher, target Cli
 	}()
 
 	if !dispatch.Send(target, OutgoingCall{ID: id, Tool: tool, Args: args}) {
-		return ClientCallResult{Client: target.Name, Error: "could not be reached", unreached: true}
+		return ClientCallResult{Client: target.Name, Error: "could not be reached", unreached: true, callID: id}
 	}
 	timer := time.NewTimer(ClientCallTimeout)
 	defer timer.Stop()
 	select {
 	case res := <-call.answer:
 		res.Client = target.Name
+		res.callID = id
 		return res
 	case <-timer.C:
-		return ClientCallResult{Client: target.Name, Error: "no answer"}
+		return ClientCallResult{Client: target.Name, Error: "no answer", noAnswer: true, callID: id}
 	case <-ctx.Done():
 		return ClientCallResult{Client: target.Name, Error: "cancelled"}
 	}

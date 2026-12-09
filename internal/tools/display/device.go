@@ -150,10 +150,10 @@ func deviceResult(tool string, results []surface.ClientCallResult) *types.ToolRe
 	if len(done) > 0 {
 		content = tool + " done on " + strings.Join(done, ", ") + "."
 	} else {
-		content = tool + " has not happened yet: no device that offers it is connected."
+		content = tool + " has not happened yet: no device that offers it answered."
 	}
 	if len(queued) > 0 {
-		content += " Queued for " + strings.Join(queued, ", ") + ": delivered when that device next connects, which may be hours away."
+		content += " Queued for " + strings.Join(queued, ", ") + ": kept and delivered when that device next connects, which may be hours away."
 		if len(done) == 0 {
 			content += " If this cannot wait, also reach the user another way, for example the Message tool."
 		}

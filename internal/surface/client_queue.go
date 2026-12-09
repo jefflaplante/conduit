@@ -27,6 +27,10 @@ const (
 )
 
 type queuedCall struct {
+	// ID is the call's id when it was first sent to a client that did not
+	// answer: the same id goes out again, so a client that did act on it
+	// the first time can tell and skip it. Empty for a call never sent.
+	ID       string                 `json:"id,omitempty"`
 	Tool     string                 `json:"tool"`
 	Args     map[string]interface{} `json:"args,omitempty"`
 	QueuedAt time.Time              `json:"queued_at"`
@@ -83,7 +87,18 @@ func freshCalls(calls []queuedCall, now time.Time) []queuedCall {
 	return kept
 }
 
+// saveClientQueueLocked writes the queue, without what has expired for any
+// client (one that never comes back would otherwise keep its calls in the
+// file for good).
 func saveClientQueueLocked() {
+	now := time.Now()
+	for client, calls := range clientQueue.byClient {
+		if kept := freshCalls(calls, now); len(kept) > 0 {
+			clientQueue.byClient[client] = kept
+		} else {
+			delete(clientQueue.byClient, client)
+		}
+	}
 	if clientQueue.path == "" {
 		return
 	}
@@ -102,11 +117,12 @@ func saveClientQueueLocked() {
 }
 
 // enqueueClientCall keeps a call for client. The oldest is dropped when
-// the client already has the most it may hold.
-func enqueueClientCall(client, tool string, args map[string]interface{}, now time.Time) {
+// the client already has the most it may hold. id is the id the call was
+// already sent under, or "".
+func enqueueClientCall(client, id, tool string, args map[string]interface{}, now time.Time) {
 	clientQueue.Lock()
 	defer clientQueue.Unlock()
-	calls := append(clientQueue.byClient[client], queuedCall{Tool: tool, Args: args, QueuedAt: now})
+	calls := append(clientQueue.byClient[client], queuedCall{ID: id, Tool: tool, Args: args, QueuedAt: now})
 	clientQueue.byClient[client] = freshCalls(calls, now)
 	saveClientQueueLocked()
 }
@@ -148,6 +164,10 @@ func QueuedClientCalls(client string) int {
 // tools) the calls kept for its name. A call for a tool the client no
 // longer declares, or whose arguments its declaration no longer takes, is
 // dropped. Nobody waits for the answers. It returns how many were sent.
+//
+// Delivery is at least once: a call kept because a connected client did
+// not answer may have been carried out after all, and goes out again under
+// the same call id.
 func (h *Hub) DeliverQueued(target ClientTarget) int {
 	h.calls.mu.Lock()
 	dispatch := h.calls.dispatch
@@ -163,7 +183,11 @@ func (h *Hub) DeliverQueued(target ClientTarget) int {
 		if !ok || !info.queue || checkClientArgs(info, call.Args, h.store.lim) != nil {
 			continue
 		}
-		out := OutgoingCall{ID: newCallID(), Tool: call.Tool, Args: call.Args, QueuedAt: call.QueuedAt}
+		id := call.ID
+		if id == "" {
+			id = newCallID()
+		}
+		out := OutgoingCall{ID: id, Tool: call.Tool, Args: call.Args, QueuedAt: call.QueuedAt}
 		if !dispatch.Send(target, out) {
 			// The connection went away again: keep this one and the rest.
 			putBackQueuedCalls(target.Name, calls[i:], now)

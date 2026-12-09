@@ -125,6 +125,14 @@ Rules:
   `<data_dir>/surface/client-queue.json` (private: it holds what the agent
   wanted to say). Nobody waits for a queued call's answer. A call that goes
   to one client is not queued when a connected client takes it.
+  A call is also kept for a client that was sent it and did not answer in
+  time, or whose connection closed first (a phone the system suspended still
+  counts as connected until a ping goes unanswered). That client may have
+  acted on it, so delivery is **at least once**: the repeat carries the same
+  `call_id`, and a client should skip a `call_id` it has already carried out.
+  The queue is per client name, not per device: with two devices of one name,
+  the first to connect takes it, and nothing is queued for the name while
+  either is connected and answering.
 - **Tool policy.** Every call is classified `device.call.<tool>` (target: the
   tool name) and recorded like other outward actions, so `conduit policy
   report` shows them and a `tool_policy` entry for `device.call` or one tool
