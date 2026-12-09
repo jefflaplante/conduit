@@ -19,7 +19,7 @@ func TestAreaFromEntityThenDevice(t *testing.T) {
 		{EntityID: "sensor.desk_plug_power", UniqueID: "u-3", DeviceID: "d2"},
 	}
 	devices := []Device{{ID: "d1", Name: "Thermostat", AreaID: "kitchen"}, {ID: "d2", Name: "Plug"}}
-	areas := []Area{{ID: "hall", Name: "Hall"}, {ID: "kitchen", Name: "Kitchen​\n"}}
+	areas := []Area{{ID: "hall", Name: "Hall"}, {ID: "kitchen", Name: "Kitchen\u200b\n"}}
 	must(t, setRegs(s, entries, devices, areas))
 	must(t, s.SetStates([]StateEvent{
 		st("climate.hallway", "heat", nil), st("sensor.water_flow", "3.5", nil), st("sensor.desk_plug_power", "12", nil),

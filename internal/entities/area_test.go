@@ -11,7 +11,7 @@ import (
 func TestMappingArea(t *testing.T) {
 	reg := newReg(t, RegistryOptions{})
 	_, err := NewMappings("", []MappingConfig{
-		{ID: "sensor.water_flow", Name: "Water flow", Area: "  Kitchen‮\x00  ", Topic: "home/water"},
+		{ID: "sensor.water_flow", Name: "Water flow", Area: "  Kitchen\u202e\x00  ", Topic: "home/water"},
 		{ID: "sensor.water_temp", Name: "Water temperature", Topic: "home/temp"},
 	}, reg, 0, nil)
 	must(t, err)
