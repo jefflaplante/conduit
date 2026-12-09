@@ -90,6 +90,7 @@
     "id": "light.kitchen_ceiling",
     "domain": "light",
     "name": "Kitchen ceiling",
+    "area": "Kitchen",
     "state": "on",
     "attributes": {
       "brightness": 62,

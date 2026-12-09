@@ -44,6 +44,13 @@ func (g *Gateway) initSurface(cfg *config.Config) *surface.Hub {
 		if err := surface.UseClientNodeFile(filepath.Join(dir, "client-nodes.json")); err != nil {
 			g.logger.Error("client node declarations were not loaded", "error", err)
 		}
+		// A saved declaration that no longer passes the checks (a
+		// property name reserved since, such as "source") is left out:
+		// say which, so the client can be updated.
+		for _, u := range surface.UnusableClientNodes() {
+			g.logger.Warn("a saved client node declaration is not usable and is left out; the client must declare it again",
+				"client", u.Client, "node_type", u.Type, "reason", u.Reason)
+		}
 		if err := surface.UseClientToolFile(filepath.Join(dir, "client-tools.json")); err != nil {
 			g.logger.Error("client tool declarations were not loaded", "error", err)
 		}

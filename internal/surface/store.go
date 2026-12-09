@@ -83,6 +83,11 @@ type sessionState struct {
 	// whenever that set does (entity_node.go).
 	entities  map[string]struct{}
 	entityGen uint64
+	// sources are the entity ids visible nodes reference through
+	// `source` (state only, never commands); sparkState those a visible
+	// spark is bound to by state (source_binding.go).
+	sources    map[string]struct{}
+	sparkState map[string]struct{}
 }
 
 // Store keeps the current surface per session so a client that attaches

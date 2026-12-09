@@ -133,8 +133,8 @@ func (g *Gateway) runEntityCommand(h *homeEntities, tap entityTap, req entities.
 		g.refuseEntity(tap, "draining", entities.CodeUnavailable, "The gateway is restarting; nothing was sent.", "")
 		return
 	}
-	shown := idSet(g.shownEntities(tap.client))
-	req.Shown = func(id string) bool { _, ok := shown[id]; return ok }
+	shown := g.commandableEntities(tap.client)
+	req.Shown = shown.has
 	if req.Shown(tap.entity) {
 		switch g.entityPolicy(tap.client, tap.class(), tap.entity) {
 		case policy.Deny:

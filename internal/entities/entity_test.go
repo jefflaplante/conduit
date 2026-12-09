@@ -38,7 +38,7 @@ func TestEntityGoldenJSON(t *testing.T) {
 			State: "on", Attributes: map[string]any{"color_temp_k": 3000.0, "brightness": 62.0},
 			Capabilities: []string{"brightness", "color_temp", "on_off"}, Available: true, Controllable: true,
 			Tier: TierDirect, UpdatedAt: ts, Identity: "zigbee:0x1",
-		}, `{"id":"light.kitchen_ceiling","domain":"light","name":"Kitchen ceiling","state":"on","attributes":{"brightness":62,"color_temp_k":3000},"capabilities":["brightness","color_temp","on_off"],"available":true,"controllable":true,"tier":"direct","ts":"2026-01-01T09:00:00Z"}`},
+		}, `{"id":"light.kitchen_ceiling","domain":"light","name":"Kitchen ceiling","area":"Kitchen","state":"on","attributes":{"brightness":62,"color_temp_k":3000},"capabilities":["brightness","color_temp","on_off"],"available":true,"controllable":true,"tier":"direct","ts":"2026-01-01T09:00:00Z"}`},
 		{"cover", Entity{
 			ID: "cover.garage_door", Domain: "cover", Name: "Garage door", State: "closed",
 			Attributes: map[string]any{"position": 0.0}, Capabilities: []string{"position", "stop"},
@@ -51,6 +51,10 @@ func TestEntityGoldenJSON(t *testing.T) {
 		}, `{"id":"sensor.water_flow","domain":"sensor","name":"Water flow","state":"3.5","attributes":{"device_class":"volume_flow_rate","unit":"L/min"},"available":true,"controllable":false,"tier":"direct","ts":"2026-01-01T09:00:00Z"}`},
 		{"placeholder", Placeholder("climate.hallway"),
 			`{"id":"climate.hallway","domain":"climate","name":"","state":"unknown","available":false,"controllable":false,"tier":"direct"}`},
+		{"history", Entity{ID: "sensor.desk_plug_power", Domain: "sensor", State: "12", Available: true, History: []float64{10, 11.5, 12}},
+			`{"id":"sensor.desk_plug_power","domain":"sensor","name":"","state":"12","available":true,"controllable":false,"tier":"direct","history":[10,11.5,12]}`},
+		{"empty history and area omitted", Entity{ID: "sensor.desk_plug_power", Domain: "sensor", State: "12", History: []float64{}},
+			`{"id":"sensor.desk_plug_power","domain":"sensor","name":"","state":"12","available":false,"controllable":false,"tier":"direct"}`},
 		{"empty attributes omitted", Entity{ID: "switch.desk_lamp", Domain: "switch", State: "off", Attributes: map[string]any{}, Capabilities: []string{}},
 			`{"id":"switch.desk_lamp","domain":"switch","name":"","state":"off","available":false,"controllable":false,"tier":"direct"}`},
 	}

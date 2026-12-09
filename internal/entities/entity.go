@@ -65,8 +65,10 @@ type Entity struct {
 	ID     string
 	Domain string
 	Name   string
-	// Area and Device are informational for the gateway and the agent; they
-	// are not part of the wire contract and are never marshaled.
+	// Area is the cleaned name of the room the source puts the entity in
+	// ("" when unknown); it is sent as the entry's optional "area" (home
+	// contract v1.3). Device is informational for the gateway and the
+	// agent and is never marshaled.
 	Area   string
 	Device string
 	State  string
@@ -90,6 +92,14 @@ type Entity struct {
 	// address>", so a later Home Assistant source can join its entity to
 	// the zigbee2mqtt one by producing the same identity.
 	Identity string
+
+	// History is the recent numeric readings of the state, oldest first,
+	// sent as the entry's optional "history" (home contract v1.3/v1.4).
+	// Only the gateway's pusher sets it, on the copies it puts in a
+	// snapshot frame for a spark bound to the state (History type). The
+	// registry never holds it: sanitize drops it, so a source cannot set
+	// it and a delta never carries it.
+	History []float64
 }
 
 // Command is one request to change an entity.
@@ -118,6 +128,7 @@ type entityJSON struct {
 	ID           string         `json:"id"`
 	Domain       string         `json:"domain"`
 	Name         string         `json:"name"`
+	Area         string         `json:"area,omitempty"`
 	State        string         `json:"state"`
 	Attributes   map[string]any `json:"attributes,omitempty"`
 	Capabilities []string       `json:"capabilities,omitempty"`
@@ -125,13 +136,14 @@ type entityJSON struct {
 	Controllable bool           `json:"controllable"`
 	Tier         Tier           `json:"tier"`
 	TS           string         `json:"ts,omitempty"`
+	History      []float64      `json:"history,omitempty"`
 }
 
 // MarshalJSON writes the contract's entity_state entry. Map keys are sorted
 // by encoding/json and capabilities are kept sorted, so output is stable.
 func (e Entity) MarshalJSON() ([]byte, error) {
 	j := entityJSON{
-		ID: e.ID, Domain: e.Domain, Name: e.Name, State: e.State,
+		ID: e.ID, Domain: e.Domain, Name: e.Name, Area: e.Area, State: e.State,
 		Available: e.Available, Controllable: e.Controllable, Tier: e.Tier,
 	}
 	if j.Tier == "" {
@@ -142,6 +154,9 @@ func (e Entity) MarshalJSON() ([]byte, error) {
 	}
 	if len(e.Capabilities) > 0 {
 		j.Capabilities = e.Capabilities
+	}
+	if len(e.History) > 0 {
+		j.History = e.History
 	}
 	if !e.UpdatedAt.IsZero() {
 		j.TS = e.UpdatedAt.UTC().Format(time.RFC3339)
@@ -199,6 +214,9 @@ func (e Entity) clone() Entity {
 	if e.Capabilities != nil {
 		e.Capabilities = append([]string(nil), e.Capabilities...)
 	}
+	if e.History != nil {
+		e.History = append([]float64(nil), e.History...)
+	}
 	return e
 }
 
@@ -251,6 +269,7 @@ func sanitize(e Entity) (Entity, bool) {
 		return Entity{}, false
 	}
 	e.Domain = DomainOf(e.ID)
+	e.History = nil // the pusher's alone (see Entity.History)
 	e.Name = cleanText(e.Name, maxNameRunes)
 	e.Area = cleanText(e.Area, maxNameRunes)
 	e.Device = cleanText(e.Device, maxNameRunes)

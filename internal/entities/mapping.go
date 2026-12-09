@@ -26,6 +26,7 @@ const (
 type MappingConfig struct {
 	ID          string         `json:"id"` // sensor.* or binary_sensor.*
 	Name        string         `json:"name,omitempty"`
+	Area        string         `json:"area,omitempty"` // room shown beside the name; cleaned like names
 	Topic       string         `json:"topic"`          // exact topic, no wildcards
 	Path        string         `json:"path,omitempty"` // dot path into a JSON payload; empty = whole payload
 	Unit        string         `json:"unit,omitempty"`
@@ -295,7 +296,7 @@ func (m *Mappings) entityAt(mp *mapping, now time.Time) Entity {
 	if st := time.Duration(mp.cfg.StaleAfter); avail && st > 0 && now.Sub(mp.last) > st {
 		avail = false
 	}
-	return Entity{ID: mp.cfg.ID, Name: mp.cfg.Name, State: mp.state, Attributes: attrs, Available: avail,
+	return Entity{ID: mp.cfg.ID, Name: mp.cfg.Name, Area: mp.cfg.Area, State: mp.state, Attributes: attrs, Available: avail,
 		Identity: "mqtt:" + mp.cfg.Topic + "#" + mp.cfg.Path}
 }
 

@@ -182,6 +182,21 @@ func TestClientNodesSurviveRestartAndMergeAcrossClients(t *testing.T) {
 	if got := strings.Join(ClientNodeTypes(), ","); got != "fine_one" {
 		t.Errorf("after a hand edit: %s", got)
 	}
+	if u := UnusableClientNodes(); len(u) != 1 || u[0].Client != "x" || u[0].Type != "html" {
+		t.Errorf("unusable = %+v", u)
+	}
+	// A declaration saved before "source" was reserved is reported, not
+	// dropped silently; the type is sanitized for the log.
+	if err := os.WriteFile(path, []byte(`{"order":["client-a"],"clients":{"client-a":[{"type":"reading","summary":"r","props":[{"name":"source","kind":"string"}]},{"type":"bad\u202etype","summary":"x"}]}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := UseClientNodeFile(path); err != nil {
+		t.Fatal(err)
+	}
+	u := UnusableClientNodes()
+	if len(u) != 2 || u[0].Type != "bad?type" || u[1].Type != "reading" || !strings.Contains(u[1].Reason, "reserved") {
+		t.Errorf("unusable = %+v", u)
+	}
 	if err := UseClientNodeFile(filepath.Join(t.TempDir(), "missing.json")); err != nil {
 		t.Errorf("a missing file should not be an error: %v", err)
 	}

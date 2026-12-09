@@ -40,6 +40,12 @@ import (
 // holds the pusher's lock while calling into the surface store or
 // sending.
 //
+// Snapshot entries of entities a visible spark is bound to by state carry
+// "history" (rich_client_entities_history.go); deltas never do. History
+// counts toward the frame cap: an entry that fits only without it is sent
+// without it (the client then starts from the current reading), never
+// dropped.
+//
 // A delta computed from changes the registry dispatched just before a
 // snapshot may, in a narrow race, briefly show an older state than that
 // snapshot; the newer change follows on the next tick.
@@ -64,6 +70,14 @@ type entityPusher struct {
 	interval time.Duration
 	now      func() time.Time
 	maxBytes int
+
+	// hist keeps the readings of entities sparks are bound to; refAt is
+	// when the pusher last told it what is referenced (pusher goroutine
+	// only).
+	hist  *entities.History
+	refAt time.Time
+	// encodeWarned: an unencodable entity was logged (fit).
+	encodeWarned bool
 
 	mu      sync.Mutex
 	pending map[string]entities.Entity
@@ -90,15 +104,20 @@ type entityClient struct {
 	stale     bool                // a delta was not sent: catch-up snapshot due
 	lastStale time.Time           // when the last catch-up snapshot went out
 	remainder []string            // shown ids of the snapshot not sent yet, in order
+	sparks    map[string]struct{} // state-bound spark ids when last checked
 	split     bool                // the oversized-snapshot warning was logged
 }
 
 func newEntityPusher(g *Gateway, reg *entities.Registry) *entityPusher {
-	return &entityPusher{
+	p := &entityPusher{
 		g: g, reg: reg, interval: entityPushInterval, now: time.Now, maxBytes: maxEntitySnapshotBytes,
 		pending: map[string]entities.Entity{}, clients: map[string]*entityClient{},
 		stopCh: make(chan struct{}), done: make(chan struct{}),
 	}
+	// The history reads the pusher's clock, so a test that sets p.now
+	// drives the grace period too.
+	p.hist = entities.NewHistory(entities.HistoryOptions{Now: func() time.Time { return p.now() }})
+	return p
 }
 
 // start runs the tick loop until stop.
@@ -129,8 +148,11 @@ func (p *entityPusher) stop() {
 	}
 }
 
-// onChange is the registry subscriber: it records and returns.
+// onChange is the registry subscriber: it records and returns. The history
+// records whether or not a client is connected, so a home tile's trend is
+// there when the client comes back.
 func (p *entityPusher) onChange(ch entities.Change) {
+	p.hist.Record(ch.Entities)
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if len(p.clients) == 0 || p.resync {
@@ -214,6 +236,7 @@ func (p *entityPusher) tick() {
 	}
 	p.mu.Unlock()
 
+	p.referenceSparks(work)
 	for _, w := range work {
 		p.serve(w, pending)
 	}
@@ -246,11 +269,15 @@ func (p *entityPusher) serve(w entityWork, pending map[string]entities.Entity) {
 	ec.owed, ec.recheck = false, false
 
 	if forced || catchUp || check {
-		home, session := p.g.shownEntityGroups(c)
-		ordered := append(append([]string(nil), home...), session...)
-		set := idSet(ordered)
-		if forced || catchUp || !sameIDs(set, ec.shown) {
-			ok := p.sendSnapshot(ec, ordered)
+		shown := p.g.stateEntities(c)
+		set := idSet(shown.ordered)
+		// A spark newly bound to the state of an entity already shown
+		// changes no id but needs a snapshot to bring its history; a
+		// spark that goes away needs none.
+		gained := gainsAny(shown.sparks, ec.sparks)
+		ec.sparks = shown.sparks
+		if forced || catchUp || gained || !sameIDs(set, ec.shown) {
+			ok := p.sendSnapshot(ec, shown)
 			ec.shown = set
 			if catchUp || !ok {
 				ec.lastStale = now // catch-ups (and retries) at most once a second
@@ -284,15 +311,14 @@ func (p *entityPusher) serve(w entityWork, pending map[string]entities.Entity) {
 	var list []entities.Entity
 	used := 0
 	if len(ec.remainder) > 0 {
-		rest := p.reg.Snapshot(ec.remainder)
-		n := p.fit(rest, 0) // at least one: the remainder always advances
-		list = rest[:n]
-		ec.remainder = entityIDs(rest[n:])
+		in, rest := p.fit(p.reg.Snapshot(ec.remainder), 0) // the remainder always advances
+		list = in
+		ec.remainder = entityIDs(rest)
 		used, _ = p.size(list)
 	}
-	k := p.fit(changes, used)
-	list = append(list, changes[:k]...)
-	ec.remainder = append(ec.remainder, entityIDs(changes[k:])...)
+	in, rest := p.fit(changes, used)
+	list = append(list, in...)
+	ec.remainder = append(ec.remainder, entityIDs(rest)...)
 	if len(list) == 0 {
 		return
 	}
@@ -324,65 +350,31 @@ func (p *entityPusher) hasShown(ec *entityClient, pending map[string]entities.En
 	return false
 }
 
-// sendSnapshot queues a snapshot of ids (in the order given) and reports
-// whether it was queued. When it would exceed the cap, the frame holds the
-// first entities that fit and the rest go out as deltas on the next ticks
-// (ec.remainder).
-func (p *entityPusher) sendSnapshot(ec *entityClient, ids []string) bool {
+// sendSnapshot queues a snapshot of shown.ordered (in that order), with
+// history for shown.sparks, and reports whether it was queued. When it
+// would exceed the cap, the frame holds the first entities that fit and
+// the rest go out as deltas on the next ticks (ec.remainder).
+func (p *entityPusher) sendSnapshot(ec *entityClient, shown stateShown) bool {
+	ids := shown.ordered
 	list := p.reg.Snapshot(ids)
-	n := p.fit(list, 0)
-	ec.remainder = nil
-	if n < len(list) {
-		ec.remainder = ids[n:]
-		if !ec.split {
-			ec.split = true
-			p.g.logger.Warn("entity snapshot over the frame cap: sending it in parts over the next ticks",
-				"component", "home", "client_id", ec.client.ID, "entities", len(list), "first_frame", n, "cap_bytes", p.maxBytes)
+	for i := range list {
+		if _, spark := shown.sparks[list[i].ID]; spark {
+			list[i].History = p.hist.Points(list[i].ID)
 		}
 	}
-	data, err := p.frame(true, list[:n])
+	in, rest := p.fit(list, 0)
+	ec.remainder = entityIDs(rest)
+	if len(rest) > 0 && !ec.split {
+		ec.split = true
+		p.g.logger.Warn("entity snapshot over the frame cap: sending it in parts over the next ticks",
+			"component", "home", "client_id", ec.client.ID, "entities", len(list), "first_frame", len(in), "cap_bytes", p.maxBytes)
+	}
+	data, err := p.frame(true, in)
 	if err != nil {
 		p.g.logger.Error("entity_state not sent", "component", "home", "client_id", ec.client.ID, "error", err)
 		return false
 	}
 	return trySend(ec.client, data)
-}
-
-// frameOverhead is room left for a frame's own fields.
-const frameOverhead = 256
-
-// size is the encoded size of list's entries and whether it fits the cap.
-func (p *entityPusher) size(list []entities.Entity) (int, bool) {
-	total := 0
-	for _, e := range list {
-		b, err := json.Marshal(e)
-		if err != nil {
-			return 0, false
-		}
-		total += len(b) + 1
-	}
-	return total, total <= p.maxBytes-frameOverhead
-}
-
-// fit returns how many leading entries of list fit in a frame beside used
-// bytes of others. It is at least one when nothing else is in the frame,
-// so a sequence always makes progress (a single entry is far below the
-// cap).
-func (p *entityPusher) fit(list []entities.Entity, used int) int {
-	budget := p.maxBytes - frameOverhead - used
-	n := 0
-	for i, e := range list {
-		b, err := json.Marshal(e)
-		if err != nil {
-			break
-		}
-		budget -= len(b) + 1
-		if budget < 0 && !(i == 0 && used == 0) {
-			break
-		}
-		n = i + 1
-	}
-	return n
 }
 
 func (p *entityPusher) frame(snapshot bool, list []entities.Entity) ([]byte, error) {
