@@ -33,8 +33,9 @@ func (b *bucket) refill(now time.Time, burst, perMinute int) float64 {
 	return b.tokens
 }
 
-// limiter is a token-bucket limiter with one bucket per entity and one
-// global bucket. A request takes one token from both or from neither.
+// limiter is a token-bucket limiter with one bucket per key and an
+// optional global bucket (used when GlobalBurst > 0). A request takes one
+// token from both or from neither.
 type limiter struct {
 	mu        sync.Mutex
 	global    bucket
@@ -54,12 +55,15 @@ func (l *limiter) allow(id string, rc RateConfig, now time.Time) bool {
 		b = &bucket{}
 		l.perEntity[id] = b
 	}
+	global := rc.GlobalBurst > 0
 	if b.refill(now, rc.PerEntityBurst, rc.PerEntityPerMinute) < 1 ||
-		l.global.refill(now, rc.GlobalBurst, rc.GlobalPerMinute) < 1 {
+		global && l.global.refill(now, rc.GlobalBurst, rc.GlobalPerMinute) < 1 {
 		return false
 	}
 	b.tokens--
-	l.global.tokens--
+	if global {
+		l.global.tokens--
+	}
 	return true
 }
 

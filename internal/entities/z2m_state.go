@@ -21,8 +21,10 @@ func applyState(e *z2mEntity, m map[string]any) {
 		if f, ok := number(m, e.brightProp); ok {
 			attrs["brightness"] = float64(brightnessToPct(f, e.brightMax))
 		}
-		if f, ok := number(m, e.ctProp); ok && f > 0 {
-			attrs["color_temp_k"] = float64(miredToKelvin(f))
+		if f, ok := number(m, e.ctProp); ok {
+			if k, ok := miredToKelvin(f); ok {
+				attrs["color_temp_k"] = float64(k)
+			}
 		}
 	case kindCover:
 		pos, hasPos := number(m, e.posProp)
@@ -71,7 +73,7 @@ func applyState(e *z2mEntity, m map[string]any) {
 			}
 		}
 	case kindSensor:
-		if f, ok := number(m, e.prop); ok {
+		if f, ok := number(m, e.prop); ok && math.Abs(f) <= maxSensorMagnitude {
 			if e.prop == "battery" {
 				f = math.Max(0, math.Min(100, math.Round(f)))
 			}
@@ -164,13 +166,26 @@ func pctToBrightness(pct, max float64) int {
 	return r
 }
 
-// miredToKelvin converts and rounds to the nearest 10 K.
-func miredToKelvin(m float64) int {
-	return int(math.Round(1e6/m/10)) * 10
+// maxSensorMagnitude bounds a sensor reading; anything larger (or NaN or
+// Inf, which toFloat already refuses) is dropped and the last value kept.
+const maxSensorMagnitude = 1e12
+
+// miredToKelvin converts a reported colour temperature and rounds to the
+// nearest 10 K. Readings outside minMired..maxMired are refused.
+func miredToKelvin(m float64) (int, bool) {
+	if math.IsNaN(m) || m < minMired || m > maxMired {
+		return 0, false
+	}
+	return int(math.Round(1e6/m/10)) * 10, true
 }
 
-// kelvinToMired converts and clamps to the device's range.
+// kelvinToMired converts and clamps to the device's range, which
+// derivePrimary keeps inside minMired..maxMired. k must be positive; the
+// caller validated it to minColorTempK..maxColorTempK.
 func kelvinToMired(k, min, max float64) int {
+	if !(k > 0) || math.IsInf(k, 0) {
+		return int(max)
+	}
 	m := math.Round(1e6 / k)
 	return int(math.Max(min, math.Min(max, m)))
 }

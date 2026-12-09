@@ -3,9 +3,7 @@ package entities
 import (
 	"context"
 	"encoding/json"
-	"fmt"
-	"sort"
-	"strings"
+	"errors"
 	"time"
 )
 
@@ -19,7 +17,8 @@ const (
 	OriginTap Origin = iota
 	// OriginAgent is the agent's tool call. The caller's approval gate does
 	// the confirming (use Describe for its prompt); the commander still
-	// enforces controllability, validity, rate limits and the disarm code.
+	// enforces controllability, validity and rate limits, and refuses
+	// disarm.
 	OriginAgent
 )
 
@@ -36,11 +35,17 @@ const (
 	NeedsCode    = "code"
 )
 
+// Confirmation issuing is rate-limited per connection.
+const (
+	issueBurst     = 10
+	issuePerMinute = 30
+)
+
 // Request is one command attempt.
 type Request struct {
 	Origin Origin
 	// Conn identifies the client connection; confirmation tokens are bound
-	// to it. Opaque to the commander.
+	// to it. Required for OriginTap. Opaque to the commander.
 	Conn string
 	// Shown reports whether the entity is on a scene this client is shown.
 	// Required for OriginTap (nil means nothing is shown); ignored for
@@ -54,12 +59,16 @@ type Request struct {
 
 // Result is the outcome, shaped like the contract's entity_result.
 type Result struct {
-	OK           bool
-	Code         string // contract code when !OK and Needs == ""
-	Error        string
-	Needs        string // "", NeedsConfirm or NeedsCode
+	OK    bool
+	Code  string // contract code when !OK and Needs == ""
+	Error string // safe to send: generic per code for taps
+	Needs string // "", NeedsConfirm or NeedsCode
+	// Prompt is written by the gateway from the registry's name and id.
 	Prompt       string
 	ConfirmToken string
+	// Internal is the underlying error, for the gateway's log only. Never
+	// send it to a client. It never contains the alarm code.
+	Internal error
 }
 
 // AuditEvent records one decision. It never carries command values, so an
@@ -71,13 +80,16 @@ type AuditEvent struct {
 	Action string
 	Origin Origin
 	Tier   Tier
-	// Result is "ok", "needs_confirm", "needs_code" or a contract code.
+	// Result is "ok", "needs_confirm", "needs_code", "wrong_code",
+	// "code_lockout" or a contract code.
 	Result string
+	// Detail is the underlying error text, if any (never the code).
+	Detail string
 }
 
 // CommanderOptions configures a Commander.
 type CommanderOptions struct {
-	Audit func(AuditEvent) // nil: no audit
+	Audit func(AuditEvent) // nil: no audit; called synchronously from Do
 	Now   func() time.Time // nil: time.Now
 }
 
@@ -88,105 +100,150 @@ type Commander struct {
 	audit  func(AuditEvent)
 	now    func() time.Time
 	tokens tokenStore
-	limits *limiter
+	limits *limiter // commands, per entity and global
+	issues *limiter // confirmation tokens, per connection
+	codes  codeGuard
 }
 
 // NewCommander returns a Commander over reg.
 func NewCommander(reg *Registry, opts CommanderOptions) *Commander {
-	c := &Commander{reg: reg, audit: opts.Audit, now: opts.Now, limits: newLimiter()}
+	c := &Commander{reg: reg, audit: opts.Audit, now: opts.Now, limits: newLimiter(), issues: newLimiter()}
 	if c.now == nil {
 		c.now = time.Now
 	}
 	return c
 }
 
-// Do checks and, when everything passes, executes a command. For a tap the
-// checks run in this order: entity known and available (unavailable),
-// shown to this client (not_shown), controllable (not_controllable), action
-// and value valid (invalid), rate limits (rate_limited), then confirmation.
+// Do checks and, when everything passes, executes a command.
+//
+// For a tap the checks run in this order: valid id and a connection key
+// (invalid), shown to this client (not_shown, checked before the registry
+// is consulted so a client learns nothing about entities it is not
+// shown), known and available (unavailable), controllable
+// (not_controllable), action and value (invalid), then confirmation.
 // Confirmation applies to every confirm- and locked-tier command, to
 // unlock, and to disarm, which also needs a code; without a valid token
-// (and code) the result asks for them with a fresh token.
+// (and code) the result asks for them with a fresh token. Issuing tokens is
+// rate-limited per connection; the per-entity and global command limits
+// are charged only when a command is about to execute (a token spent on a
+// rate-limited execution is gone; the client asks again).
+//
+// Error text in a tap's Result is generic per code and never names an
+// entity; the detail is in Result.Internal and the audit event.
 func (c *Commander) Do(ctx context.Context, r Request) Result {
 	cmd := r.Command
+	if len(cmd.Value) == 0 {
+		cmd.Value = nil // {} and absent bind the same
+	}
 	now := c.now()
-	ev := AuditEvent{Time: now, Entity: cmd.Entity, Domain: DomainOf(cmd.Entity), Action: cmd.Action, Origin: r.Origin}
-	fail := func(code, msg string) Result {
-		ev.Result = code
-		c.record(ev)
-		return Result{Code: code, Error: msg}
+	tap := r.Origin == OriginTap
+	ev := AuditEvent{Time: now, Entity: cmd.Entity, Domain: DomainOf(cmd.Entity), Action: clipForError(cmd.Action), Origin: r.Origin}
+	fail := func(code string, detail error) Result {
+		return c.fail(ev, tap, code, detail, r.Code)
 	}
 	if !ValidID(cmd.Entity) {
 		ev.Entity, ev.Domain = clipForError(cmd.Entity), ""
-		return fail(CodeInvalid, "invalid entity id")
+		return fail(CodeInvalid, errors.New("invalid entity id"))
+	}
+	if tap && r.Conn == "" {
+		return fail(CodeInvalid, errors.New("tap request without a connection key"))
+	}
+	if tap && (r.Shown == nil || !r.Shown(cmd.Entity)) {
+		return fail(CodeNotShown, errors.New("entity not shown to this connection"))
 	}
 	e, src, ok := c.reg.commandTarget(cmd.Entity)
 	if !ok {
-		return fail(CodeUnavailable, cmd.Entity+" is not known")
+		return fail(CodeUnavailable, errf(CodeUnavailable, "%s is not known", cmd.Entity))
 	}
 	ev.Tier = e.Tier
 	if !e.Available {
-		return fail(CodeUnavailable, displayName(e)+" is unavailable")
-	}
-	if r.Origin == OriginTap && (r.Shown == nil || !r.Shown(e.ID)) {
-		return fail(CodeNotShown, e.ID+" is not shown to this client")
+		return fail(CodeUnavailable, errf(CodeUnavailable, "%s is unavailable", e.ID))
 	}
 	if !e.Controllable || src == nil {
-		return fail(CodeNotControllable, displayName(e)+" cannot be controlled")
+		return fail(CodeNotControllable, errf(CodeNotControllable, "%s cannot be controlled", e.ID))
 	}
 	cmd, err := resolveToggle(e, cmd)
 	if err == nil {
 		err = validateCommand(e, cmd)
 	}
 	if err != nil {
-		return fail(CodeInvalid, err.Error())
+		return fail(CodeInvalid, err)
 	}
 	ev.Action = cmd.Action
-	if !c.limits.allow(e.ID, c.reg.Policy().Rate(), now) {
-		return fail(CodeRateLimited, "too many commands; try again shortly")
-	}
 
-	needsCode := cmd.Action == ActionDisarm
-	if r.Origin == OriginTap && (e.Tier != TierDirect || cmd.Action == ActionUnlock || needsCode) {
-		binding, err := bindingOf(r.Conn, cmd)
+	disarm := cmd.Action == ActionDisarm
+	if disarm {
+		if !tap {
+			// A code typed into a chat would be kept in the transcript.
+			return fail(CodeDenied, errf(CodeDenied, "disarm is only possible from a device, with the code"))
+		}
+		if c.codes.locked(e.ID, now) {
+			ev.Result = "code_lockout"
+			return fail(CodeRateLimited, errf(CodeRateLimited, "%s: too many wrong codes", e.ID))
+		}
+	}
+	if tap && (e.Tier != TierDirect || cmd.Action == ActionUnlock || disarm) {
+		binding, err := bindingOf(r.Conn, e.Identity, cmd)
 		if err != nil {
-			return fail(CodeInvalid, "value cannot be encoded")
+			return fail(CodeInvalid, err)
 		}
 		valid := c.tokens.consume(r.ConfirmToken, binding, now)
-		if !valid || needsCode && r.Code == "" {
-			tok, err := c.tokens.issue(binding, now)
+		if !valid || disarm && r.Code == "" {
+			if !c.issues.allow(r.Conn, RateConfig{PerEntityBurst: issueBurst, PerEntityPerMinute: issuePerMinute}, now) {
+				return fail(CodeRateLimited, errors.New("confirmation requests rate-limited for this connection"))
+			}
+			tok, err := c.tokens.issue(r.Conn, binding, now)
 			if err != nil {
-				return fail(CodeFailed, "could not issue a confirmation")
+				return fail(CodeFailed, err)
 			}
 			res := Result{Needs: NeedsConfirm, Prompt: promptFor(e, cmd.Action), ConfirmToken: tok}
 			ev.Result = "needs_confirm"
-			if needsCode {
+			if disarm {
 				res.Needs, ev.Result = NeedsCode, "needs_code"
 			}
 			c.record(ev)
 			return res
 		}
 	}
-	if needsCode && r.Code == "" { // agent path
-		ev.Result = "needs_code"
-		c.record(ev)
-		return Result{Code: CodeInvalid, Needs: NeedsCode, Error: "disarm needs the alarm code"}
+	if !c.limits.allow(e.ID, c.reg.Policy().Rate(), now) {
+		return fail(CodeRateLimited, errf(CodeRateLimited, "%s: command rate limit", e.ID))
 	}
 
 	execCtx := ctx
-	if needsCode {
+	if disarm {
 		execCtx = withCode(ctx, r.Code)
 	}
 	if err := src.Execute(execCtx, e, cmd); err != nil {
-		msg := err.Error()
-		if r.Code != "" && strings.Contains(msg, r.Code) {
-			msg = "the command failed" // never echo a code a source leaked
+		if errors.Is(err, ErrWrongCode) {
+			c.codes.fail(e.ID, now)
+			ev.Result = "wrong_code"
+			return fail(CodeDenied, err)
 		}
-		return fail(CodeOf(err), msg)
+		return fail(CodeOf(err), err)
+	}
+	if disarm {
+		c.codes.reset(e.ID)
 	}
 	ev.Result = "ok"
 	c.record(ev)
 	return Result{OK: true}
+}
+
+// fail builds a failed Result and records it. ev.Result, when already set,
+// is kept (it is more specific than the code).
+func (c *Commander) fail(ev AuditEvent, tap bool, code string, detail error, secret string) Result {
+	text := scrub(detail.Error(), secret)
+	if ev.Result == "" {
+		ev.Result = code
+	}
+	ev.Detail = text
+	c.record(ev)
+	res := Result{Code: code, Error: genericMessage(code), Internal: errors.New(text)}
+	var e *Error
+	if !tap && errors.As(detail, &e) {
+		res.Error = scrub(e.Msg, secret) // the agent gets the source's own words
+	}
+	return res
 }
 
 func (c *Commander) record(ev AuditEvent) {
@@ -195,73 +252,10 @@ func (c *Commander) record(ev AuditEvent) {
 	}
 }
 
-// bindingOf is the canonical form a token is bound to. encoding/json sorts
-// map keys, so equal values give equal bindings.
-func bindingOf(conn string, cmd Command) (string, error) {
-	b, err := json.Marshal([]any{conn, cmd.Entity, cmd.Action, cmd.Value})
+// bindingOf is the canonical form a token is bound to: connection, the
+// identity of the device behind the id, entity, resolved action and value.
+// encoding/json sorts map keys, so equal values give equal bindings.
+func bindingOf(conn, identity string, cmd Command) (string, error) {
+	b, err := json.Marshal([]any{conn, identity, cmd.Entity, cmd.Action, cmd.Value})
 	return string(b), err
-}
-
-var verbs = map[string]string{
-	ActionTurnOn: "Turn on", ActionTurnOff: "Turn off", ActionSet: "Change",
-	ActionOpen: "Open", ActionClose: "Close", ActionStop: "Stop",
-	ActionLock: "Lock", ActionUnlock: "Unlock", ActionArm: "Arm", ActionDisarm: "Disarm",
-}
-
-// promptFor is built only from the registry's name and a fixed verb, so a
-// scene label can never put words in a confirmation.
-func promptFor(e Entity, action string) string {
-	if action == ActionDisarm {
-		return "Enter the code to disarm " + displayName(e)
-	}
-	return verbs[action] + " " + displayName(e) + "?"
-}
-
-func displayName(e Entity) string {
-	if e.Name != "" {
-		return e.Name
-	}
-	return e.ID
-}
-
-// Describe validates cmd against the current registry and returns a
-// one-line description for an approval prompt, with the entity's tier. It
-// does not execute, rate-limit or audit. toggle is described as the
-// explicit action it would resolve to now.
-func (c *Commander) Describe(cmd Command) (string, Tier, error) {
-	if !ValidID(cmd.Entity) {
-		return "", "", errf(CodeInvalid, "invalid entity id")
-	}
-	e, ok := c.reg.Get(cmd.Entity)
-	if !ok {
-		return "", "", errf(CodeUnavailable, "%s is not known", cmd.Entity)
-	}
-	if !e.Controllable {
-		return "", e.Tier, errf(CodeNotControllable, "%s cannot be controlled", displayName(e))
-	}
-	cmd, err := resolveToggle(e, cmd)
-	if err == nil {
-		err = validateCommand(e, cmd)
-	}
-	if err != nil {
-		return "", e.Tier, err
-	}
-	s := fmt.Sprintf("%s %s (%s)", verbs[cmd.Action], displayName(e), e.ID)
-	if len(cmd.Value) > 0 {
-		keys := make([]string, 0, len(cmd.Value))
-		for k := range cmd.Value {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		parts := make([]string, len(keys))
-		for i, k := range keys {
-			v := cmd.Value[k]
-			if f, ok := toFloat(v); ok {
-				v = shortNumber(f)
-			}
-			parts[i] = fmt.Sprintf("%s %v", k, v)
-		}
-		s += ", " + strings.Join(parts, ", ")
-	}
-	return s, e.Tier, nil
 }

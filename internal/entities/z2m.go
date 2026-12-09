@@ -2,6 +2,7 @@ package entities
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -11,8 +12,11 @@ import (
 // Payload caps: bridge/devices lists every device with its exposes and can
 // be large; anything else is one device's state.
 const (
-	maxDevicesPayload = 256 << 10
-	maxStatePayload   = 16 << 10
+	// DefaultMaxDevicesBytes is the default cap on bridge/devices. A real
+	// entry carries options, endpoints, bindings and reporting config, so
+	// a few hundred devices take megabytes.
+	DefaultMaxDevicesBytes = 8 << 20
+	maxStatePayload        = 16 << 10
 	// maxPending bounds the state/availability messages kept for friendly
 	// names not (yet) in bridge/devices. Retained state often arrives before
 	// the retained device list on (re)connect.
@@ -24,6 +28,10 @@ type Z2MConfig struct {
 	BaseTopic string `json:"base_topic,omitempty"` // default "zigbee2mqtt"
 	Name      string `json:"name,omitempty"`       // source name, default "zigbee2mqtt"
 	Priority  int    `json:"priority,omitempty"`
+	// MaxDevicesBytes caps the bridge/devices payload; 0 means
+	// DefaultMaxDevicesBytes. An over-cap list is refused and the previous
+	// device set is kept.
+	MaxDevicesBytes int `json:"max_devices_bytes,omitempty"`
 }
 
 // Z2M is the zigbee2mqtt source. Feed it every message under BaseTopic with
@@ -31,10 +39,11 @@ type Z2MConfig struct {
 // and availability, and compiles commands into <base>/<name>/set messages
 // sent through the Publisher. It holds no MQTT client.
 type Z2M struct {
-	base string
-	name string
-	reg  *Registry
-	pub  Publisher
+	base       string
+	name       string
+	maxDevices int
+	reg        *Registry
+	pub        Publisher
 
 	// mu serializes message handling, including the registry Apply each
 	// message ends with, so updates reach the registry in arrival order.
@@ -57,7 +66,8 @@ type allocation struct{ base, id string }
 
 type z2mTarget struct {
 	ent    *z2mEntity // only the immutable property fields are read
-	device string
+	device string     // friendly name
+	ieee   string
 }
 
 // NewZ2M creates the source and registers it with reg. pub may be nil, in
@@ -74,8 +84,15 @@ func NewZ2M(cfg Z2MConfig, reg *Registry, pub Publisher) (*Z2M, error) {
 	if name == "" {
 		name = "zigbee2mqtt"
 	}
+	if cfg.MaxDevicesBytes < 0 {
+		return nil, fmt.Errorf("entities: zigbee2mqtt max_devices_bytes must not be negative")
+	}
+	maxDevices := cfg.MaxDevicesBytes
+	if maxDevices == 0 {
+		maxDevices = DefaultMaxDevicesBytes
+	}
 	z := &Z2M{
-		base: base, name: name, reg: reg, pub: pub,
+		base: base, name: name, maxDevices: maxDevices, reg: reg, pub: pub,
 		devices: map[string]*z2mDevice{}, alloc: map[string]allocation{},
 		pending: map[string][]byte{}, pendAvail: map[string]bool{},
 		byID: map[string]z2mTarget{}, devAvail: map[string]bool{}, bridgeOnline: true,
@@ -105,7 +122,7 @@ func (z *Z2M) HandleMessage(topic string, payload []byte, retained bool) error {
 	}
 	limit := maxStatePayload
 	if rest == "bridge/devices" {
-		limit = maxDevicesPayload
+		limit = z.maxDevices
 	}
 	if len(payload) > limit {
 		return fmt.Errorf("zigbee2mqtt: %d-byte payload on %s exceeds %d bytes", len(payload), clipForError(topic), limit)
@@ -198,9 +215,9 @@ func (z *Z2M) remember(name string, payload []byte, online *bool) {
 
 // handleDevices rebuilds the device set from bridge/devices.
 func (z *Z2M) handleDevices(payload []byte) error {
-	devs, ok := parseDevices(payload)
+	devs, skipped, ok := parseDevices(payload)
 	if !ok {
-		return fmt.Errorf("zigbee2mqtt: bridge/devices is not a JSON array")
+		return fmt.Errorf("zigbee2mqtt: bridge/devices is not a well-formed JSON array; keeping the previous device list")
 	}
 	old := map[string]*z2mEntity{}
 	for _, d := range z.devices {
@@ -226,7 +243,7 @@ func (z *Z2M) handleDevices(payload []byte) error {
 				}
 				e.attrs = merged
 			}
-			byID[e.id] = z2mTarget{ent: e, device: d.name}
+			byID[e.id] = z2mTarget{ent: e, device: d.name, ieee: d.ieee}
 		}
 	}
 	var remove []string
@@ -277,7 +294,14 @@ func (z *Z2M) handleDevices(payload []byte) error {
 			up = append(up, z.entity(d, e))
 		}
 	}
-	return z.reg.Apply(z.name, up, remove)
+	err := z.reg.Apply(z.name, up, remove)
+	if len(skipped) > 0 {
+		if len(skipped) > 10 {
+			skipped = append(skipped[:10], fmt.Sprintf("and %d more", len(skipped)-10))
+		}
+		err = errors.Join(err, fmt.Errorf("zigbee2mqtt: skipped devices with unusable friendly names: %s", strings.Join(skipped, "; ")))
+	}
+	return err
 }
 
 // allocate assigns ids. A key keeps its previous id while its base id is
@@ -321,9 +345,12 @@ func (z *Z2M) entity(d *z2mDevice, e *z2mEntity) Entity {
 	return Entity{
 		ID: e.id, Name: e.name, Device: d.name, State: e.state, Attributes: attrs,
 		Capabilities: e.caps, Available: z.bridgeOnline && (online || !ok),
-		Controllable: e.settable && z.pub != nil, ieee: d.ieee,
+		Controllable: e.settable && z.pub != nil, Identity: identityOf(d.ieee),
 	}
 }
+
+// identityOf is the Entity.Identity of a zigbee device.
+func identityOf(ieee string) string { return "zigbee:" + ieee }
 
 func (z *Z2M) publish(d *z2mDevice) error {
 	up := make([]Entity, 0, len(d.entities))
@@ -354,7 +381,7 @@ func (z *Z2M) Execute(ctx context.Context, e Entity, c Command) error {
 	if z.pub == nil {
 		return errf(CodeNotControllable, "%s has no command path", e.ID)
 	}
-	msg, err := z.Compile(e.ID, c)
+	msg, err := z.Compile(e, c)
 	if err != nil {
 		return err
 	}

@@ -148,7 +148,7 @@ func (c *fakeClock) Add(d time.Duration) {
 func newZ2MFixture(t *testing.T, policy *Policy) (*Registry, *Z2M, *fakePublisher, *fakeClock) {
 	t.Helper()
 	clock := newClock()
-	reg := NewRegistry(RegistryOptions{Policy: policy, Now: clock.Now})
+	reg := newReg(t, RegistryOptions{Policy: policy, Now: clock.Now})
 	pub := &fakePublisher{}
 	z, err := NewZ2M(Z2MConfig{}, reg, pub)
 	if err != nil {
@@ -195,6 +195,18 @@ func (f *fakeSource) Execute(ctx context.Context, _ Entity, c Command) error {
 	return f.err
 }
 
+func (f *fakeSource) setErr(err error) {
+	f.mu.Lock()
+	f.err = err
+	f.mu.Unlock()
+}
+
+func (f *fakeSource) lastCode() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.code
+}
+
 func (f *fakeSource) calls() []Command {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -210,4 +222,51 @@ func jsonOf(t *testing.T, v any) string {
 		t.Fatal(err)
 	}
 	return string(b)
+}
+
+// newReg returns a registry that is closed when the test ends.
+func newReg(t *testing.T, opts RegistryOptions) *Registry {
+	t.Helper()
+	r := NewRegistry(opts)
+	t.Cleanup(r.Close)
+	return r
+}
+
+// batchRec records subscriber batches; all() waits for delivery first.
+type batchRec struct {
+	mu  sync.Mutex
+	b   [][]Entity
+	reg *Registry
+}
+
+func recordBatches(t *testing.T, reg *Registry) *batchRec {
+	t.Helper()
+	reg.disp.flush() // only changes from now on
+	r := &batchRec{reg: reg}
+	cancel := reg.Subscribe(func(c []Entity) {
+		r.mu.Lock()
+		r.b = append(r.b, c)
+		r.mu.Unlock()
+	})
+	t.Cleanup(cancel)
+	return r
+}
+
+func (r *batchRec) all() [][]Entity {
+	r.reg.disp.flush()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([][]Entity(nil), r.b...)
+}
+
+// compile runs Compile for the entity the registry holds under id (or a
+// bare Entity for an unknown id).
+func compile(t *testing.T, reg *Registry, z *Z2M, id string, c Command) (MQTTPublish, error) {
+	t.Helper()
+	e, ok := reg.Get(id)
+	if !ok {
+		e = Entity{ID: id}
+	}
+	c.Entity = id
+	return z.Compile(e, c)
 }

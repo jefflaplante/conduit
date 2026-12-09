@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"sync"
@@ -278,7 +279,8 @@ func (m *Mappings) entityAt(mp *mapping, now time.Time) Entity {
 	if st := time.Duration(mp.cfg.StaleAfter); avail && st > 0 && now.Sub(mp.last) > st {
 		avail = false
 	}
-	return Entity{ID: mp.cfg.ID, Name: mp.cfg.Name, State: mp.state, Attributes: attrs, Available: avail}
+	return Entity{ID: mp.cfg.ID, Name: mp.cfg.Name, State: mp.state, Attributes: attrs, Available: avail,
+		Identity: "mqtt:" + mp.cfg.Topic + "#" + mp.cfg.Path}
 }
 
 // extract renders the value at path as a short string. An empty path takes
@@ -317,6 +319,9 @@ func extract(payload []byte, path []string) (string, bool) {
 	case bool:
 		return strconv.FormatBool(x), true
 	case float64:
+		if math.Abs(x) > maxSensorMagnitude {
+			return "", false
+		}
 		return shortNumber(x), true
 	}
 	return "", false

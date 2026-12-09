@@ -6,14 +6,16 @@
 // knows nothing about MQTT clients, HTTP or the gateway: transports are
 // injected interfaces.
 //
-// The pieces:
+// # Model
 //
 //   - Entity is the normalized view a client sees. Its JSON is exactly one
-//     entry of the wire contract's entity_state message (ids like
-//     light.kitchen_ceiling, state "on"/"off", brightness 0-100, ...).
-//   - Registry stores entities by id, bounds everything a source supplies
-//     (broker data is untrusted), computes Tier and Controllable from the
-//     Policy, and notifies subscribers of real changes only.
+//     entry of the wire contract's entity_state message. Entity.Identity
+//     names the physical device behind the id; it is never sent.
+//   - Registry stores entities by id, bounds and cleans everything a
+//     source supplies (broker data is untrusted: names lose control,
+//     format and line-separator characters), computes Tier and
+//     Controllable from the Policy, and delivers real changes only to
+//     subscribers.
 //   - Source owns entities and carries their commands. Z2M derives
 //     entities from zigbee2mqtt's bridge/devices and state topics and
 //     compiles commands into <base>/<name>/set messages sent through a
@@ -26,17 +28,52 @@
 //     alarm_control_panel are always locked, locked entities are only
 //     controllable when allow-listed, sensors are never controllable,
 //     unlock and every confirm/locked command need a confirmation, and
-//     disarm always needs a code.
-//   - Commander.Do is the single entry point for commands. For a client
-//     tap it checks, in order: availability, that the entity is shown to
-//     that client, controllability, the action and value, rate limits, and
-//     then the two-step confirmation with single-use tokens bound to the
-//     connection, entity, action and value. For the agent the caller's
-//     approval gate replaces the confirmation step (Describe writes its
-//     prompt). Every decision goes to an audit callback without values.
+//     disarm always needs a code and is never available to the agent.
+//   - Commander.Do is the single entry point for commands; see its doc for
+//     the order of checks. Confirmation tokens are single use, expire after
+//     60 s and are bound to the connection, the entity's Identity, the
+//     action and the value. Confirmation prompts and Describe quote the
+//     registry name and always name the id. Errors sent to clients are
+//     generic per code. Every decision goes to an audit callback without
+//     values.
 //
-// Concurrency: all exported types are safe for concurrent use. Subscribers
-// are called synchronously, without the registry lock, in change order;
-// they must not call back into Registry.Apply, Registry.SetPolicy or a
-// source's HandleMessage.
+// # Limits and behaviour worth knowing
+//
+//   - Fans are on/off only (no percentage from zigbee2mqtt yet).
+//     zigbee2mqtt climate exposes produce no entity yet.
+//   - Entity ids come from zigbee2mqtt friendly names, so renaming a device
+//     in zigbee2mqtt changes its entity id (state carries over; scenes
+//     that name the old id show it as unknown). Ids are otherwise stable:
+//     collision suffixes do not move when other devices come and go.
+//   - Friendly names that cannot be used in an MQTT topic (wildcards,
+//     control characters, empty segments, a "bridge" first segment, a
+//     "set"/"get"/"availability" last segment) are skipped with an error.
+//   - Rate limits, token expiry and the wrong-code lockout use the injected
+//     clock. If the wall clock jumps backwards, buckets do not refill and
+//     tokens live longer until it catches up; nothing is granted early.
+//   - Subscribers are called on the registry's dispatcher goroutine. A
+//     subscriber cancelled while a batch is being delivered may receive
+//     that one batch.
+//
+// # For the wiring code
+//
+//   - Create one Registry (with the Policy built from the "control" config
+//     by NewPolicy; on a config change call SetPolicy) and Close it on
+//     shutdown. Treat control.* config keys as high risk: they decide what
+//     the agent and clients may switch.
+//   - Create the sources with NewZ2M and NewMappings (they register
+//     themselves). Subscribe the MQTT client to Z2M.Subscription() and
+//     Mappings.Topics(), and call HandleMessage from the MQTT callback; it
+//     is cheap, never blocks on subscribers, and its error is for a log
+//     line. Start Mappings.Run(ctx) on its own goroutine for stale_after.
+//   - The Publisher must publish with retain=false and honour the ctx.
+//   - Call Commander.Do from the WebSocket handler (OriginTap, with the
+//     connection key and the client's shown-set) or the agent tool
+//     (OriginAgent, after the approval gate, using Describe for its text).
+//     Do publishes synchronously, so pass a ctx with a timeout (a few
+//     seconds). Send Result.Error to clients, log Result.Internal.
+//   - Subscribe to send entity_state deltas. Subscribers run on the
+//     dispatcher goroutine, may call back into the registry and the
+//     commander, and must not block for long: hand off to per-connection
+//     send queues. Report OnSubscriberPanic in the log.
 package entities

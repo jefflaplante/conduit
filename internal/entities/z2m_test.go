@@ -2,6 +2,7 @@ package entities
 
 import (
 	"fmt"
+	"math"
 	"reflect"
 	"strings"
 	"testing"
@@ -49,7 +50,7 @@ func TestZ2MDerivesEntities(t *testing.T) {
 			t.Errorf("%s attrs: got %v want %v", c.id, e.Attributes, c.attrs)
 		}
 	}
-	if e := mustGet(t, reg, "light.kitchen_ceiling"); e.ieee != "0x00000000000000a1" || e.Device != "Kitchen ceiling" {
+	if e := mustGet(t, reg, "light.kitchen_ceiling"); e.Identity != "zigbee:0x00000000000000a1" || e.Device != "Kitchen ceiling" {
 		t.Errorf("meta: %+v", e)
 	}
 	if strings.Contains(jsonOf(t, mustGet(t, reg, "light.kitchen_ceiling")), "0x00") {
@@ -120,8 +121,15 @@ func TestBrightnessConversion(t *testing.T) {
 	if brightnessToPct(0, 254) != 0 || pctToBrightness(0, 254) != 0 || pctToBrightness(100, 254) != 254 {
 		t.Error("endpoints")
 	}
-	if miredToKelvin(153) != 6540 || miredToKelvin(454) != 2200 {
-		t.Errorf("mired: %d %d", miredToKelvin(153), miredToKelvin(454))
+	for _, c := range []struct {
+		mired float64
+		k     int
+		ok    bool
+	}{{153, 6540, true}, {454, 2200, true}, {50, 20000, true}, {1000, 1000, true}, {49, 0, false}, {1001, 0, false},
+		{0, 0, false}, {-5, 0, false}, {math.NaN(), 0, false}, {math.Inf(1), 0, false}, {1e308, 0, false}} {
+		if k, ok := miredToKelvin(c.mired); k != c.k || ok != c.ok {
+			t.Errorf("miredToKelvin(%v) = %d, %v", c.mired, k, ok)
+		}
 	}
 	if kelvinToMired(2700, 153, 454) != 370 || kelvinToMired(10000, 153, 454) != 153 || kelvinToMired(1500, 153, 454) != 454 {
 		t.Error("kelvin clamp")
@@ -159,8 +167,7 @@ func TestZ2MAvailability(t *testing.T) {
 
 func TestZ2MIgnoredTopics(t *testing.T) {
 	reg, z, _, _ := newZ2MFixture(t, nil)
-	var n int
-	reg.Subscribe(func([]Entity) { n++ })
+	rec := recordBatches(t, reg)
 	for _, topic := range []string{
 		"zigbee2mqtt/Desk lamp/set", "zigbee2mqtt/Desk lamp/get", "zigbee2mqtt/Desk lamp/set/state",
 		"zigbee2mqtt/bridge/info", "zigbee2mqtt/bridge/logging", "zigbee2mqtt/bridge/response/device/rename",
@@ -170,7 +177,7 @@ func TestZ2MIgnoredTopics(t *testing.T) {
 			t.Errorf("%s: %v", topic, err)
 		}
 	}
-	if n != 0 || mustGet(t, reg, "switch.desk_lamp").State != StateUnknown {
+	if n := len(rec.all()); n != 0 || mustGet(t, reg, "switch.desk_lamp").State != StateUnknown {
 		t.Errorf("ignored topics changed state (%d notifications)", n)
 	}
 }
@@ -179,7 +186,6 @@ func TestZ2MGarbageInput(t *testing.T) {
 	reg, z, _, _ := newZ2MFixture(t, nil)
 	before := jsonOf(t, reg.List(Filter{}))
 	huge := strings.Repeat("x", maxStatePayload+1)
-	hugeDevices := "[" + strings.Repeat(`{"a":1},`, maxDevicesPayload/8) + "{}]"
 	cases := []struct {
 		topic, payload string
 		wantErr        bool
@@ -196,7 +202,6 @@ func TestZ2MGarbageInput(t *testing.T) {
 		{"zigbee2mqtt/Desk lamp", huge, true},
 		{"zigbee2mqtt/Desk lamp/availability", "sideways", true},
 		{"zigbee2mqtt/Desk lamp/availability", `{"state":`, true},
-		{"zigbee2mqtt/bridge/devices", hugeDevices, true},
 		{"zigbee2mqtt/bridge/devices", `{"not":"an array"}`, true},
 		{"zigbee2mqtt/bridge/devices", `[`, true},
 		{"zigbee2mqtt/Desk lamp", "{\"state\":\"ON\"\x00}", true},
@@ -248,7 +253,7 @@ func device(ieee, name string) string {
 }
 
 func TestZ2MSlugCollisionsAreStable(t *testing.T) {
-	reg := NewRegistry(RegistryOptions{})
+	reg := newReg(t, RegistryOptions{})
 	z, err := NewZ2M(Z2MConfig{BaseTopic: "z2m"}, reg, &fakePublisher{})
 	if err != nil {
 		t.Fatal(err)
@@ -274,8 +279,9 @@ func TestZ2MSlugCollisionsAreStable(t *testing.T) {
 func TestZ2MRenameAndRemove(t *testing.T) {
 	reg, z, _, _ := newZ2MFixture(t, nil)
 	send(t, z, "zigbee2mqtt/Desk lamp", `{"state":"ON"}`)
-	var batches [][]Entity
-	reg.Subscribe(func(c []Entity) { batches = append(batches, c) })
+	rec := recordBatches(t, reg)
+	rec.all() // drain the state update above
+	base := len(rec.all())
 	renamed := strings.Replace(devicesFixture, `"friendly_name":"Desk lamp"`, `"friendly_name":"Office lamp"`, 1)
 	// and drop Garage door entirely
 	start := strings.Index(renamed, `{"ieee_address":"0x00000000000000a7"`)
@@ -293,6 +299,7 @@ func TestZ2MRenameAndRemove(t *testing.T) {
 	if e.State != "on" || e.Name != "Office lamp" {
 		t.Errorf("renamed entity lost state or name: %+v", e)
 	}
+	batches := rec.all()[base:]
 	if len(batches) != 1 {
 		t.Fatalf("%d batches", len(batches))
 	}
@@ -311,15 +318,15 @@ func TestZ2MRenameAndRemove(t *testing.T) {
 		t.Error("state did not follow the rename")
 	}
 	// Re-sending the same list changes nothing.
-	n := len(batches)
+	n := len(rec.all())
 	send(t, z, "zigbee2mqtt/bridge/devices", renamed)
-	if len(batches) != n {
+	if len(rec.all()) != n {
 		t.Error("identical device list notified")
 	}
 }
 
 func TestZ2MStateBeforeDeviceList(t *testing.T) {
-	reg := NewRegistry(RegistryOptions{})
+	reg := newReg(t, RegistryOptions{})
 	z, err := NewZ2M(Z2MConfig{}, reg, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -347,7 +354,7 @@ func TestZ2MStateBeforeDeviceList(t *testing.T) {
 }
 
 func TestZ2MConfig(t *testing.T) {
-	reg := NewRegistry(RegistryOptions{})
+	reg := newReg(t, RegistryOptions{})
 	if _, err := NewZ2M(Z2MConfig{BaseTopic: "z2m/#"}, reg, nil); err == nil {
 		t.Error("wildcard base accepted")
 	}

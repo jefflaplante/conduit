@@ -14,8 +14,12 @@ import (
 // Execute is only called by the Commander, after the command has been
 // checked against the entity's capabilities, the policy and the rate
 // limits, and with toggle already resolved to turn_on or turn_off. A source
-// returns an *Error to pick the result code; any other error is reported as
-// "failed".
+// returns an *Error to pick the result code (ErrWrongCode for a rejected
+// alarm code); any other error is reported as "failed" with generic text.
+//
+// Execute must refuse with CodeUnavailable when the id no longer refers to
+// the device e.Identity names: the registry may have changed between the
+// commander's checks and the call.
 type Source interface {
 	Name() string
 	Execute(ctx context.Context, e Entity, c Command) error
@@ -55,6 +59,11 @@ func (e *Error) Error() string { return e.Msg }
 func errf(code, format string, args ...any) *Error {
 	return &Error{Code: code, Msg: fmt.Sprintf(format, args...)}
 }
+
+// ErrWrongCode is what a source returns (directly or wrapped) when the
+// alarm rejected the code. It reaches the client as "denied"; the
+// commander counts it and locks disarm out after repeated failures.
+var ErrWrongCode = &Error{Code: CodeDenied, Msg: "wrong code"}
 
 // CodeOf returns the contract code for err: the code of an *Error in its
 // chain, or "failed".

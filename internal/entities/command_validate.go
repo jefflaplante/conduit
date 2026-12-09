@@ -2,6 +2,7 @@ package entities
 
 import (
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -150,8 +151,12 @@ func checkKey(e Entity, c Command, k string, v any) error {
 		if !hasCap(e, CapHVACMode) {
 			return errf(CodeInvalid, "%s has no hvac_mode", e.ID)
 		}
-		if s, ok := v.(string); !ok || !hvacModes[s] {
+		s, ok := v.(string)
+		if !ok || !hvacModes[s] {
 			return errf(CodeInvalid, "hvac_mode must be off, heat, cool, heat_cool or auto")
+		}
+		if supported, ok := e.Attributes["hvac_modes"].([]string); ok && !slices.Contains(supported, s) {
+			return errf(CodeInvalid, "%s does not support hvac_mode %s", e.ID, s)
 		}
 		return nil
 	}

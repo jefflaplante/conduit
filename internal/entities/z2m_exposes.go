@@ -1,7 +1,11 @@
 package entities
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
 	"sort"
 	"strings"
 )
@@ -19,6 +23,10 @@ const (
 	maxSlugLen          = 60
 	maxSuffixLen        = 24
 	maxBaseIDLen        = MaxIDLength - 4 // room for a collision suffix "_999"
+	// Colour temperature bounds a device may declare, in mireds
+	// (20000 K .. 1000 K). Anything outside is replaced by the default.
+	minMired, maxMired               = 50, 1000
+	defaultMinMired, defaultMaxMired = 150, 500
 )
 
 // z2mDeviceJSON is one entry of <base>/bridge/devices.
@@ -62,7 +70,7 @@ const (
 
 // z2mEntity is a derived entity and the device properties behind it.
 type z2mEntity struct {
-	key    string // ieee|role, stable across renames
+	key    string // ieee|domain|endpoint|property, stable across renames
 	base   string // id before collision suffix
 	id     string
 	domain string
@@ -70,15 +78,18 @@ type z2mEntity struct {
 	name   string
 	caps   []string
 
-	settable bool
+	settable bool // any command path at all
 	// on/off, cover, lock
 	stateProp         string
+	stateSettable     bool
+	coverStop         bool // the state enum takes STOP
 	valueOn, valueOff any
 	brightProp        string
 	brightMax         float64
 	ctProp            string
 	ctMin, ctMax      float64
 	posProp           string
+	posSettable       bool
 	lockStateProp     string
 	// sensor / binary sensor
 	prop        string
@@ -114,13 +125,15 @@ var binarySensors = map[string]string{ // property -> device_class
 
 // deriveDevice turns one bridge/devices entry into entities. It returns nil
 // for devices that should not be shown (coordinator, disabled, no
-// definition, no ieee or name, nothing worth showing).
+// definition, no ieee or name, nothing worth showing). The friendly name
+// must already have passed checkFriendlyName.
 func deriveDevice(d z2mDeviceJSON) *z2mDevice {
 	if d.Type == "Coordinator" || d.Disabled || d.Definition == nil || d.IEEE == "" ||
-		d.FriendlyName == "" || len(d.FriendlyName) > 256 || len(d.IEEE) > 64 {
+		d.FriendlyName == "" || len(d.IEEE) > 64 {
 		return nil
 	}
 	dev := &z2mDevice{ieee: d.IEEE, name: d.FriendlyName}
+	display := cleanText(d.FriendlyName, maxNameRunes)
 	slug := slugify(d.FriendlyName, maxSlugLen)
 	if slug == "" {
 		slug = "device_" + slugify(d.IEEE, maxSlugLen)
@@ -146,14 +159,14 @@ func deriveDevice(d z2mDeviceJSON) *z2mDevice {
 			battery = true
 		case x.Type == "numeric" && numericSensors[x.Name] != "":
 			sensors = append(sensors, &z2mEntity{
-				key: dev.ieee + "|sensor|" + x.Property, domain: DomainSensor, kind: kindSensor,
-				base: idBase(DomainSensor, slug, x.Property), name: d.FriendlyName + " " + humanize(x.Property),
+				key: dev.ieee + "|sensor|" + x.Endpoint + "|" + x.Property, domain: DomainSensor, kind: kindSensor,
+				base: idBase(DomainSensor, slug, x.Property), name: display + " " + humanize(x.Property),
 				prop: x.Property, unit: x.Unit, deviceClass: numericSensors[x.Name],
 			})
 		case x.Type == "binary" && binarySensors[x.Name] != "":
 			sensors = append(sensors, &z2mEntity{
-				key: dev.ieee + "|binary|" + x.Property, domain: DomainBinarySensor, kind: kindBinary,
-				base: idBase(DomainBinarySensor, slug, x.Property), name: d.FriendlyName + " " + humanize(x.Property),
+				key: dev.ieee + "|binary|" + x.Endpoint + "|" + x.Property, domain: DomainBinarySensor, kind: kindBinary,
+				base: idBase(DomainBinarySensor, slug, x.Property), name: display + " " + humanize(x.Property),
 				prop: x.Property, deviceClass: binarySensors[x.Name], invert: x.Name == "contact",
 				valueOn: defaultValue(x.ValueOn, true), valueOff: defaultValue(x.ValueOff, false),
 			})
@@ -162,7 +175,7 @@ func deriveDevice(d z2mDeviceJSON) *z2mDevice {
 
 	var primaries []*z2mEntity
 	for _, x := range specifics {
-		if p := derivePrimary(dev, d.FriendlyName, slug, x, len(specifics) > 1); p != nil {
+		if p := derivePrimary(dev, display, slug, x, len(specifics) > 1); p != nil {
 			primaries = append(primaries, p)
 		}
 	}
@@ -173,14 +186,22 @@ func deriveDevice(d z2mDeviceJSON) *z2mDevice {
 			}
 		} else {
 			sensors = append(sensors, &z2mEntity{
-				key: dev.ieee + "|sensor|battery", domain: DomainSensor, kind: kindSensor,
-				base: idBase(DomainSensor, slug, "battery"), name: d.FriendlyName + " battery",
+				key: dev.ieee + "|sensor||battery", domain: DomainSensor, kind: kindSensor,
+				base: idBase(DomainSensor, slug, "battery"), name: display + " battery",
 				prop: "battery", unit: "%", deviceClass: "battery",
 			})
 		}
 	}
 	dev.entities = append(primaries, sensors...)
+	// Keys must be unique so allocation and state carry-over cannot mix
+	// two entities up; exposes that repeat a key exactly get "#2", "#3"
+	// in expose order (they compile to the same payload anyway).
+	seen := map[string]int{}
 	for _, e := range dev.entities {
+		seen[e.key]++
+		if n := seen[e.key]; n > 1 {
+			e.key = fmt.Sprintf("%s#%d", e.key, n)
+		}
 		e.state = StateUnknown
 		e.attrs = map[string]any{}
 		if e.kind == kindSensor && e.unit != "" {
@@ -197,11 +218,11 @@ func deriveDevice(d z2mDeviceJSON) *z2mDevice {
 }
 
 // derivePrimary builds the light/switch/fan/cover/lock entity of one
-// specific expose. multi says the device has several, so the endpoint
-// becomes part of the id and name.
-func derivePrimary(dev *z2mDevice, friendly, slug string, x z2mExpose, multi bool) *z2mEntity {
+// specific expose. multi says the device has several, so the endpoint (or,
+// without one, the state property) becomes part of the id and name.
+func derivePrimary(dev *z2mDevice, display, slug string, x z2mExpose, multi bool) *z2mEntity {
 	domain := specificDomains[x.Type]
-	e := &z2mEntity{domain: domain, name: friendly}
+	e := &z2mEntity{domain: domain}
 	switch domain {
 	case DomainCover:
 		e.kind = kindCover
@@ -210,16 +231,6 @@ func derivePrimary(dev *z2mDevice, friendly, slug string, x z2mExpose, multi boo
 	default:
 		e.kind = kindOnOff
 	}
-	role := domain
-	suffix := ""
-	if multi && x.Endpoint != "" {
-		suffix = x.Endpoint
-		role += "|" + x.Endpoint
-		e.name = friendly + " " + strings.ToUpper(cleanText(x.Endpoint, 8))
-	}
-	e.key = dev.ieee + "|" + role
-	e.base = idBase(domain, slug, suffix)
-
 	caps := map[string]bool{}
 	walkFeatures(x.Features, 0, func(f z2mExpose) {
 		if f.Property == "" {
@@ -228,50 +239,48 @@ func derivePrimary(dev *z2mDevice, friendly, slug string, x z2mExpose, multi boo
 		set := f.Access&accessSet != 0
 		switch f.Name {
 		case "state":
-			e.stateProp = f.Property
+			e.stateProp, e.stateSettable = f.Property, set
 			switch e.kind {
 			case kindOnOff:
 				e.valueOn, e.valueOff = defaultValue(f.ValueOn, "ON"), defaultValue(f.ValueOff, "OFF")
-				if set {
-					caps[CapOnOff] = true
-				}
+				caps[CapOnOff] = set
 			case kindLock:
 				e.valueOn, e.valueOff = defaultValue(f.ValueOn, "LOCK"), defaultValue(f.ValueOff, "UNLOCK")
-				if set {
-					caps[CapLock] = true
-				}
+				caps[CapLock] = set
 			case kindCover:
 				for _, v := range f.Values {
-					if v == "STOP" && set {
-						caps[CapStop] = true
+					if v == "STOP" {
+						e.coverStop = true
 					}
 				}
+				caps[CapStop] = set && e.coverStop
 			}
-			e.settable = e.settable || set
 		case "brightness":
 			if e.kind == kindOnOff {
 				e.brightProp, e.brightMax = f.Property, 254
-				if f.ValueMax != nil && *f.ValueMax > 0 && *f.ValueMax <= 65535 {
-					e.brightMax = *f.ValueMax
+				if f.ValueMax != nil && *f.ValueMax >= 1 && *f.ValueMax <= 65535 {
+					e.brightMax = math.Round(*f.ValueMax)
 				}
 				caps[CapBrightness] = set
 			}
 		case "color_temp":
 			if e.kind == kindOnOff {
-				e.ctProp, e.ctMin, e.ctMax = f.Property, 150, 500
-				if f.ValueMin != nil && *f.ValueMin > 0 {
+				e.ctProp, e.ctMin, e.ctMax = f.Property, defaultMinMired, defaultMaxMired
+				if f.ValueMin != nil && *f.ValueMin >= minMired && *f.ValueMin <= maxMired {
 					e.ctMin = *f.ValueMin
 				}
-				if f.ValueMax != nil && *f.ValueMax > e.ctMin {
+				if f.ValueMax != nil && *f.ValueMax >= minMired && *f.ValueMax <= maxMired {
 					e.ctMax = *f.ValueMax
+				}
+				if e.ctMin >= e.ctMax {
+					e.ctMin, e.ctMax = defaultMinMired, defaultMaxMired
 				}
 				caps[CapColorTemp] = set
 			}
 		case "position":
 			if e.kind == kindCover {
-				e.posProp = f.Property
+				e.posProp, e.posSettable = f.Property, set
 				caps[CapPosition] = set
-				e.settable = e.settable || set
 			}
 		case "lock_state":
 			if e.kind == kindLock {
@@ -282,6 +291,29 @@ func derivePrimary(dev *z2mDevice, friendly, slug string, x z2mExpose, multi boo
 	if e.stateProp == "" && e.posProp == "" {
 		return nil
 	}
+	// A light's or lock's command path is its settable state; a cover can
+	// also be driven by a settable position alone.
+	e.settable = e.stateSettable || e.posSettable && e.kind == kindCover
+	prop := e.stateProp
+	if prop == "" {
+		prop = e.posProp
+	}
+	e.key = dev.ieee + "|" + domain + "|" + x.Endpoint + "|" + prop
+	e.name = display
+	suffix := ""
+	if multi {
+		suffix = x.Endpoint
+		if suffix == "" {
+			suffix = strings.TrimPrefix(prop, "state_")
+			if suffix == "state" || suffix == "position" {
+				suffix = ""
+			}
+		}
+	}
+	if suffix != "" {
+		e.name = display + " " + strings.ToUpper(cleanText(suffix, 12))
+	}
+	e.base = idBase(domain, slug, suffix)
 	for c, ok := range caps {
 		if ok {
 			e.caps = append(e.caps, c)
@@ -352,29 +384,43 @@ func humanize(prop string) string {
 	return strings.ReplaceAll(cleanText(prop, 40), "_", " ")
 }
 
-// parseDevices decodes bridge/devices one entry at a time, so one malformed
-// device does not hide the others. It returns nil, false when the payload
-// is not a JSON array at all.
-func parseDevices(payload []byte) ([]*z2mDevice, bool) {
-	var raw []json.RawMessage
-	if err := json.Unmarshal(payload, &raw); err != nil {
-		return nil, false
+// parseDevices decodes bridge/devices one entry at a time from a token
+// stream, so the payload is not held twice and one malformed device does
+// not hide the others. Devices whose friendly name cannot be used in a
+// topic are skipped and listed in skipped. ok is false when the payload is
+// not a well-formed JSON array.
+func parseDevices(payload []byte) (devs []*z2mDevice, skipped []string, ok bool) {
+	dec := json.NewDecoder(bytes.NewReader(payload))
+	if t, err := dec.Token(); err != nil || t != json.Delim('[') {
+		return nil, nil, false
 	}
-	var out []*z2mDevice
 	seenIEEE := map[string]bool{}
 	seenName := map[string]bool{}
-	for _, r := range raw {
+	for dec.More() {
 		var d z2mDeviceJSON
-		if json.Unmarshal(r, &d) != nil {
-			continue
+		if err := dec.Decode(&d); err != nil {
+			var typeErr *json.UnmarshalTypeError
+			if errors.As(err, &typeErr) {
+				continue // the decoder has consumed the value; skip this entry
+			}
+			return nil, nil, false
+		}
+		if d.FriendlyName != "" && d.Type != "Coordinator" {
+			if err := checkFriendlyName(d.FriendlyName); err != nil {
+				skipped = append(skipped, fmt.Sprintf("%q (%v)", clipForError(d.FriendlyName), err))
+				continue
+			}
 		}
 		dev := deriveDevice(d)
 		if dev == nil || seenIEEE[dev.ieee] || seenName[dev.name] {
 			continue
 		}
 		seenIEEE[dev.ieee], seenName[dev.name] = true, true
-		out = append(out, dev)
+		devs = append(devs, dev)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].ieee < out[j].ieee })
-	return out, true
+	if _, err := dec.Token(); err != nil { // the closing ]
+		return nil, nil, false
+	}
+	sort.Slice(devs, func(i, j int) bool { return devs[i].ieee < devs[j].ieee })
+	return devs, skipped, true
 }

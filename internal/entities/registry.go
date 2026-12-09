@@ -15,9 +15,14 @@ type RegistryOptions struct {
 	Policy      *Policy          // nil: DefaultPolicy()
 	MaxEntities int              // 0: DefaultMaxEntities
 	Now         func() time.Time // nil: time.Now
+	// OnSubscriberPanic is called (on the dispatcher goroutine) with the
+	// value a subscriber panicked with. The subscriber is skipped for that
+	// batch; the others still run. nil: the panic is dropped silently.
+	OnSubscriberPanic func(recovered any)
 }
 
-// Registry is the thread-safe store of entities, keyed by id.
+// Registry is the thread-safe store of entities, keyed by id. It owns one
+// dispatcher goroutine; call Close when done with it.
 //
 // Sources write through Apply. Several sources may report the same id (for
 // example a zigbee2mqtt light and, later, the Home Assistant entity for the
@@ -30,10 +35,7 @@ type RegistryOptions struct {
 // Tier and Controllable on the stored view are always computed here from
 // the Policy; a source only says whether it has a command path.
 type Registry struct {
-	// notifyMu serializes Apply/SetPolicy so subscribers see changes in the
-	// order they were made. It is taken before mu and held while
-	// subscribers run; mu is not.
-	notifyMu sync.Mutex
+	disp *dispatcher
 
 	mu      sync.RWMutex
 	policy  *Policy
@@ -75,8 +77,14 @@ func NewRegistry(opts RegistryOptions) *Registry {
 	if r.now == nil {
 		r.now = time.Now
 	}
+	r.disp = newDispatcher(r.subscribers, opts.OnSubscriberPanic)
 	return r
 }
+
+// Close stops the dispatcher goroutine. Changes not yet delivered are
+// dropped and later changes are not delivered; reads and Apply keep
+// working. Safe to call more than once.
+func (r *Registry) Close() { r.disp.close() }
 
 // Register adds a source. Names must be unique and non-empty.
 func (r *Registry) Register(s Source, priority int) error {
@@ -93,19 +101,12 @@ func (r *Registry) Register(s Source, priority int) error {
 	return nil
 }
 
-// Apply upserts and removes entities for one source in one step, then
-// notifies subscribers of the entities whose visible view changed (a
-// removed entity is reported as its Placeholder). Entities with an invalid
-// id are skipped, as are new ids once the registry is full; both are
-// reported in the returned error after everything else has been applied.
-//
-// Subscribers run on the caller's goroutine, so a source must not hold a
-// lock that a subscriber might take while calling Apply, and subscribers
-// must not call Apply or SetPolicy themselves.
+// Apply upserts and removes entities for one source in one step and queues
+// the entities whose visible view changed for subscribers (a removed
+// entity is reported as its Placeholder). Entities with an invalid id are
+// skipped, as are new ids once the registry is full; both are reported in
+// the returned error after everything else has been applied.
 func (r *Registry) Apply(source string, upsert []Entity, remove []string) error {
-	r.notifyMu.Lock()
-	defer r.notifyMu.Unlock()
-
 	r.mu.Lock()
 	if _, ok := r.sources[source]; !ok {
 		r.mu.Unlock()
@@ -152,24 +153,21 @@ func (r *Registry) Apply(source string, upsert []Entity, remove []string) error 
 			changed = append(changed, c)
 		}
 	}
-	subs := r.subscribers()
+	r.disp.enqueue(changed) // under mu, so queue order is change order
 	r.mu.Unlock()
 
-	notify(subs, changed)
 	if badIDs > 0 || full > 0 {
 		return fmt.Errorf("entities: source %q: skipped %d entities with invalid ids and %d over the limit of %d", source, badIDs, full, r.max)
 	}
 	return nil
 }
 
-// SetPolicy replaces the policy and notifies subscribers of every entity
-// whose tier or controllability changed.
+// SetPolicy replaces the policy and queues every entity whose tier or
+// controllability changed for subscribers.
 func (r *Registry) SetPolicy(p *Policy) {
 	if p == nil {
 		p = DefaultPolicy()
 	}
-	r.notifyMu.Lock()
-	defer r.notifyMu.Unlock()
 	r.mu.Lock()
 	r.policy = p
 	now := r.now()
@@ -179,10 +177,8 @@ func (r *Registry) SetPolicy(p *Policy) {
 			changed = append(changed, c)
 		}
 	}
-	subs := r.subscribers()
+	r.disp.enqueue(changed)
 	r.mu.Unlock()
-	sort.Slice(changed, func(i, j int) bool { return changed[i].ID < changed[j].ID })
-	notify(subs, changed)
 }
 
 // Policy returns the current policy.
@@ -216,9 +212,14 @@ func (r *Registry) refresh(rec *record, now time.Time) (Entity, bool) {
 	return e.clone(), true
 }
 
-// Subscribe registers fn to receive every batch of changed entities. fn is
-// called without the registry lock held, in change order, never with an
-// empty batch. The returned cancel is idempotent.
+// Subscribe registers fn to receive batches of changed entities. Batches
+// are delivered by one dispatcher goroutine, outside every lock, sorted by
+// id and never empty. Changes are coalesced while a delivery is pending,
+// so fn sees the latest view of each entity, and never an older view of an
+// entity after a newer one. fn may call any Registry, Commander or source
+// method. A panic in fn is recovered (see OnSubscriberPanic). The returned
+// cancel is idempotent; a batch already being delivered when cancel is
+// called may still reach fn once.
 func (r *Registry) Subscribe(fn func(changed []Entity)) (cancel func()) {
 	r.mu.Lock()
 	id := r.nextSub
@@ -236,6 +237,8 @@ func (r *Registry) Subscribe(fn func(changed []Entity)) (cancel func()) {
 }
 
 func (r *Registry) subscribers() []func([]Entity) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	ids := make([]int, 0, len(r.subs))
 	for id := range r.subs {
 		ids = append(ids, id)
@@ -246,22 +249,6 @@ func (r *Registry) subscribers() []func([]Entity) {
 		out[i] = r.subs[id]
 	}
 	return out
-}
-
-func notify(subs []func([]Entity), changed []Entity) {
-	if len(changed) == 0 {
-		return
-	}
-	for i, fn := range subs {
-		batch := changed
-		if i < len(subs)-1 { // every subscriber gets its own copies
-			batch = make([]Entity, len(changed))
-			for j, e := range changed {
-				batch[j] = e.clone()
-			}
-		}
-		fn(batch)
-	}
 }
 
 // Get returns a copy of the entity with this id.

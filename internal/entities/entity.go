@@ -54,6 +54,9 @@ const (
 	maxAttrKeyLen      = 40
 	maxAttrStringRunes = 256
 	maxCapabilities    = 16
+	maxIdentityLen     = 128
+	maxListItems       = 8
+	maxListItemRunes   = 24
 )
 
 // Entity is the normalized view of one controllable thing or sensor. Its
@@ -67,7 +70,8 @@ type Entity struct {
 	Area   string
 	Device string
 	State  string
-	// Attributes hold strings, bools and float64 numbers only (see sanitize).
+	// Attributes hold strings, bools, float64 numbers and short string
+	// lists ([]string, e.g. hvac_modes) only (see sanitize).
 	Attributes   map[string]any
 	Capabilities []string
 	Available    bool
@@ -78,10 +82,14 @@ type Entity struct {
 	Tier      Tier
 	UpdatedAt time.Time
 
-	// ieee is the zigbee IEEE address of the device behind a zigbee2mqtt
-	// entity. It is never sent to clients. It exists so a later Home
-	// Assistant source can join its entity with the zigbee2mqtt one.
-	ieee string
+	// Identity names the physical thing behind the id, as the source sees
+	// it; it is never sent to clients. Every source sets it, and it changes
+	// when the id comes to mean a different device (a zigbee2mqtt rename
+	// swap). Confirmation tokens are bound to it and a source refuses to
+	// execute when it no longer matches. zigbee2mqtt uses "zigbee:<ieee
+	// address>", so a later Home Assistant source can join its entity to
+	// the zigbee2mqtt one by producing the same identity.
+	Identity string
 }
 
 // Command is one request to change an entity.
@@ -181,6 +189,9 @@ func (e Entity) clone() Entity {
 	if e.Attributes != nil {
 		a := make(map[string]any, len(e.Attributes))
 		for k, v := range e.Attributes {
+			if l, ok := v.([]string); ok {
+				v = append([]string(nil), l...)
+			}
 			a[k] = v
 		}
 		e.Attributes = a
@@ -195,7 +206,7 @@ func (e Entity) clone() Entity {
 // UpdatedAt is deliberately not compared.
 func sameView(a, b Entity) bool {
 	if a.ID != b.ID || a.Domain != b.Domain || a.Name != b.Name || a.Area != b.Area ||
-		a.Device != b.Device || a.State != b.State || a.Available != b.Available ||
+		a.Device != b.Device || a.Identity != b.Identity || a.State != b.State || a.Available != b.Available ||
 		a.Controllable != b.Controllable || a.Tier != b.Tier ||
 		len(a.Attributes) != len(b.Attributes) || len(a.Capabilities) != len(b.Capabilities) {
 		return false
@@ -207,11 +218,30 @@ func sameView(a, b Entity) bool {
 	}
 	for k, av := range a.Attributes {
 		bv, ok := b.Attributes[k]
-		if !ok || av != bv { // values are scalars after sanitize, so == is safe
+		if !ok || !attrEqual(av, bv) {
 			return false
 		}
 	}
 	return true
+}
+
+// attrEqual compares two sanitized attribute values. Lists are compared
+// element-wise; comparing them with == would panic.
+func attrEqual(a, b any) bool {
+	al, aList := a.([]string)
+	bl, bList := b.([]string)
+	if aList || bList {
+		if !aList || !bList || len(al) != len(bl) {
+			return false
+		}
+		for i := range al {
+			if al[i] != bl[i] {
+				return false
+			}
+		}
+		return true
+	}
+	return a == b
 }
 
 // sanitize bounds everything a source supplies. It returns false when the
@@ -224,6 +254,9 @@ func sanitize(e Entity) (Entity, bool) {
 	e.Name = cleanText(e.Name, maxNameRunes)
 	e.Area = cleanText(e.Area, maxNameRunes)
 	e.Device = cleanText(e.Device, maxNameRunes)
+	if len(e.Identity) > maxIdentityLen {
+		e.Identity = e.Identity[:maxIdentityLen]
+	}
 	e.State = cleanText(e.State, maxStateRunes)
 	if e.State == "" {
 		e.State = StateUnknown
@@ -233,26 +266,41 @@ func sanitize(e Entity) (Entity, bool) {
 	return e, true
 }
 
-// cleanText drops invalid UTF-8 and control characters, trims spaces and
-// clips to max runes.
+// cleanText makes untrusted text safe to show and to put in a prompt: it
+// drops invalid UTF-8 and every control (Cc), format (Cf: zero-width
+// characters, bidi overrides and isolates), line-separator (Zl) and
+// paragraph-separator (Zp) character, collapses whitespace runs to one
+// space, trims, and clips to max runes.
 func cleanText(s string, max int) string {
 	if s == "" {
 		return s
 	}
-	s = strings.ToValidUTF8(s, "")
 	var b strings.Builder
 	n := 0
-	for _, r := range s {
-		if unicode.IsControl(r) || r == utf8.RuneError {
+	space := false
+	for _, r := range strings.ToValidUTF8(s, "") {
+		if r == utf8.RuneError || unicode.In(r, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp) {
 			continue
 		}
-		if n == max {
+		if unicode.IsSpace(r) {
+			space = n > 0
+			continue
+		}
+		if space {
+			if n+1 >= max {
+				break
+			}
+			b.WriteByte(' ')
+			n++
+			space = false
+		}
+		if n >= max {
 			break
 		}
 		b.WriteRune(r)
 		n++
 	}
-	return strings.TrimSpace(b.String())
+	return b.String()
 }
 
 func cleanAttributes(in map[string]any) map[string]any {
@@ -293,10 +341,22 @@ func validAttrKey(k string) bool {
 	return true
 }
 
-// cleanScalar keeps strings, bools and finite numbers (as float64) and drops
-// everything else, including nested maps and slices.
+// cleanScalar keeps strings, bools, finite numbers (as float64) and short
+// string lists, and drops everything else, including nested maps.
 func cleanScalar(v any) (any, bool) {
 	switch x := v.(type) {
+	case []string:
+		return cleanList(x)
+	case []any:
+		l := make([]string, 0, len(x))
+		for _, it := range x {
+			s, ok := it.(string)
+			if !ok {
+				return nil, false
+			}
+			l = append(l, s)
+		}
+		return cleanList(l)
 	case string:
 		return cleanText(x, maxAttrStringRunes), true
 	case bool:
@@ -308,6 +368,23 @@ func cleanScalar(v any) (any, bool) {
 		}
 		return f, true
 	}
+}
+
+// cleanList keeps at most maxListItems non-empty cleaned strings.
+func cleanList(in []string) (any, bool) {
+	out := make([]string, 0, min(len(in), maxListItems))
+	for _, s := range in {
+		if len(out) == maxListItems {
+			break
+		}
+		if c := cleanText(s, maxListItemRunes); c != "" {
+			out = append(out, c)
+		}
+	}
+	if len(out) == 0 {
+		return nil, false
+	}
+	return out, true
 }
 
 // toFloat converts the numeric types a source or a caller may hand in.

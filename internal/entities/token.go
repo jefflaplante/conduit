@@ -10,16 +10,19 @@ import (
 
 // Confirmation tokens. A token is bound to the connection, the entity, the
 // (resolved) action and the canonical JSON of the value; it is single use
-// and expires after tokenTTL. At most maxTokens are outstanding; issuing
-// one more evicts the oldest.
+// and expires after tokenTTL. A connection holds at most maxConnTokens
+// (issuing one more evicts that connection's oldest), and at most
+// maxTokens are outstanding overall (evicting the oldest).
 const (
-	tokenTTL     = 60 * time.Second
-	maxTokens    = 256
-	tokenPrefix  = "ct_"
-	tokenEntropy = 16 // bytes
+	tokenTTL      = 60 * time.Second
+	maxTokens     = 256
+	maxConnTokens = 8 // per connection, so one client cannot evict another's
+	tokenPrefix   = "ct_"
+	tokenEntropy  = 16 // bytes
 )
 
 type pendingToken struct {
+	conn    string
 	token   string
 	binding string
 	expires time.Time
@@ -31,7 +34,7 @@ type tokenStore struct {
 }
 
 // issue returns a fresh token for binding.
-func (s *tokenStore) issue(binding string, now time.Time) (string, error) {
+func (s *tokenStore) issue(conn, binding string, now time.Time) (string, error) {
 	var b [tokenEntropy]byte
 	if _, err := rand.Read(b[:]); err != nil {
 		return "", err
@@ -40,10 +43,22 @@ func (s *tokenStore) issue(binding string, now time.Time) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.prune(now)
+	n, oldest := 0, -1
+	for i, p := range s.list {
+		if p.conn == conn {
+			if oldest < 0 {
+				oldest = i
+			}
+			n++
+		}
+	}
+	if n >= maxConnTokens {
+		s.list = append(s.list[:oldest], s.list[oldest+1:]...)
+	}
 	if len(s.list) >= maxTokens {
 		s.list = append(s.list[:0], s.list[len(s.list)-maxTokens+1:]...)
 	}
-	s.list = append(s.list, pendingToken{token: tok, binding: binding, expires: now.Add(tokenTTL)})
+	s.list = append(s.list, pendingToken{conn: conn, token: tok, binding: binding, expires: now.Add(tokenTTL)})
 	return tok, nil
 }
 

@@ -37,7 +37,7 @@ func TestEntityGoldenJSON(t *testing.T) {
 			ID: "light.kitchen_ceiling", Domain: "light", Name: "Kitchen ceiling", Area: "Kitchen", Device: "Kitchen ceiling",
 			State: "on", Attributes: map[string]any{"color_temp_k": 3000.0, "brightness": 62.0},
 			Capabilities: []string{"brightness", "color_temp", "on_off"}, Available: true, Controllable: true,
-			Tier: TierDirect, UpdatedAt: ts, ieee: "0x1",
+			Tier: TierDirect, UpdatedAt: ts, Identity: "zigbee:0x1",
 		}, `{"id":"light.kitchen_ceiling","domain":"light","name":"Kitchen ceiling","state":"on","attributes":{"brightness":62,"color_temp_k":3000},"capabilities":["brightness","color_temp","on_off"],"available":true,"controllable":true,"tier":"direct","ts":"2026-01-01T09:00:00Z"}`},
 		{"cover", Entity{
 			ID: "cover.garage_door", Domain: "cover", Name: "Garage door", State: "closed",
@@ -107,5 +107,53 @@ func TestSanitize(t *testing.T) {
 	e2, _ := sanitize(Entity{ID: "light.x", Attributes: attrs})
 	if !sameView(Entity{ID: "light.x", Attributes: e.Attributes}, Entity{ID: "light.x", Attributes: e2.Attributes}) {
 		t.Error("attribute cap is not deterministic")
+	}
+}
+
+func TestCleanTextAndLists(t *testing.T) {
+	cases := map[string]string{
+		"  a \t\n b  ":            "a b",
+		"zero\u200bwidth":         "zerowidth",
+		"bidi\u202Eevil\u202C":    "bidievil",
+		"isolate\u2066x\u2069":    "isolatex",
+		"line\u2028para\u2029end": "lineparaend",
+		"nbsp\u00a0\u00a0run":     "nbsp run",
+		"bom\ufeff":               "bom",
+		"ctl\x00\x1b[31mred":      "ctl[31mred",
+		"ok name":                 "ok name",
+		"\u200b \u200b":           "",
+	}
+	for in, want := range cases {
+		if got := cleanText(in, 80); got != want {
+			t.Errorf("cleanText(%q) = %q want %q", in, got, want)
+		}
+	}
+	if got := cleanText("ab cd", 3); got != "ab" {
+		t.Errorf("clip at a space: %q", got)
+	}
+	e, _ := sanitize(Entity{ID: "climate.a", Attributes: map[string]any{
+		"hvac_modes": []any{"heat", "", "cool", strings.Repeat("x", 30), "a", "b", "c", "d", "e", "f"},
+		"mixed":      []any{"heat", 1},
+		"strs":       []string{"off\u200b"},
+		"empty":      []string{},
+	}})
+	modes := e.Attributes["hvac_modes"].([]string)
+	if len(modes) != maxListItems || modes[2] != strings.Repeat("x", maxListItemRunes) || modes[1] != "cool" {
+		t.Errorf("list %q", modes)
+	}
+	if _, ok := e.Attributes["mixed"]; ok {
+		t.Error("list with a non-string kept")
+	}
+	if _, ok := e.Attributes["empty"]; ok {
+		t.Error("empty list kept")
+	}
+	if e.Attributes["strs"].([]string)[0] != "off" {
+		t.Errorf("list items not cleaned: %v", e.Attributes["strs"])
+	}
+	if !strings.Contains(jsonOf(t, e), `"hvac_modes":["heat","cool",`) {
+		t.Errorf("JSON %s", jsonOf(t, e))
+	}
+	if attrEqual([]string{"a"}, "a") || !attrEqual([]string{"a"}, []string{"a"}) || attrEqual([]string{"a"}, []string{"b"}) {
+		t.Error("attrEqual")
 	}
 }

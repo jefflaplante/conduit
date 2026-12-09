@@ -28,13 +28,13 @@ func TestMappingValidation(t *testing.T) {
 		{MappingConfig{ID: "sensor.flow", Topic: "a", StaleAfter: Duration(-time.Second)}, "negative"},
 	}
 	for _, c := range bad {
-		_, err := NewMappings("", []MappingConfig{c.cfg}, NewRegistry(RegistryOptions{}), 0, nil)
+		_, err := NewMappings("", []MappingConfig{c.cfg}, newReg(t, RegistryOptions{}), 0, nil)
 		if err == nil || !strings.Contains(err.Error(), c.msg) {
 			t.Errorf("%+v: err %v want %q", c.cfg, err, c.msg)
 		}
 	}
 	dup := []MappingConfig{{ID: "sensor.a", Topic: "x"}, {ID: "sensor.a", Topic: "y"}}
-	if _, err := NewMappings("", dup, NewRegistry(RegistryOptions{}), 0, nil); err == nil || !strings.Contains(err.Error(), "duplicate") {
+	if _, err := NewMappings("", dup, newReg(t, RegistryOptions{}), 0, nil); err == nil || !strings.Contains(err.Error(), "duplicate") {
 		t.Errorf("duplicate id: %v", err)
 	}
 	var cfg MappingConfig
@@ -54,7 +54,7 @@ func TestMappingValidation(t *testing.T) {
 
 func TestMappingSource(t *testing.T) {
 	clock := newClock()
-	reg := NewRegistry(RegistryOptions{Now: clock.Now})
+	reg := newReg(t, RegistryOptions{Now: clock.Now})
 	cfgs := []MappingConfig{
 		{ID: "sensor.water_flow", Name: "Water flow", Topic: "home/water", Path: "flow", Unit: "L/min", DeviceClass: "volume_flow_rate", StaleAfter: Duration(5 * time.Minute)},
 		{ID: "sensor.water_temp", Name: "Water temperature", Topic: "home/water", Path: "probes.1.t", Unit: "°C"},
@@ -91,7 +91,7 @@ func TestMappingSource(t *testing.T) {
 	}
 	// Unusable payloads leave state alone and say so.
 	for _, c := range []struct{ topic, payload string }{
-		{"home/leak", `"maybe"`}, {"home/water", `{"flow":{"x":1}}`}, {"home/water", `not json`}, {"home/water", `{"probes":[]}`},
+		{"home/leak", `"maybe"`}, {"home/water", `{"flow":{"x":1}}`}, {"home/water", `{"flow":1e13,"probes":[{},{"t":1e300}]}`}, {"home/water", `not json`}, {"home/water", `{"probes":[]}`},
 	} {
 		if err := m.HandleMessage(c.topic, []byte(c.payload), false); err == nil {
 			t.Errorf("%s %s: no error", c.topic, c.payload)

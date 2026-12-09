@@ -6,7 +6,7 @@ import (
 )
 
 func TestZ2MCompile(t *testing.T) {
-	_, z, _, _ := newZ2MFixture(t, nil)
+	reg, z, _, _ := newZ2MFixture(t, nil)
 	cases := []struct {
 		id      string
 		cmd     Command
@@ -46,7 +46,7 @@ func TestZ2MCompile(t *testing.T) {
 		{"switch.nope", Command{Action: ActionTurnOn}, "", "", CodeUnavailable},
 	}
 	for i, c := range cases {
-		msg, err := z.Compile(c.id, c.cmd)
+		msg, err := compile(t, reg, z, c.id, c.cmd)
 		if c.code != "" {
 			if err == nil || CodeOf(err) != c.code {
 				t.Errorf("case %d: err %v, want code %s", i, err, c.code)
@@ -67,14 +67,14 @@ func TestZ2MCompile(t *testing.T) {
 }
 
 func TestZ2MCompileRespectsValueOnOff(t *testing.T) {
-	reg := NewRegistry(RegistryOptions{})
+	reg := newReg(t, RegistryOptions{})
 	z, err := NewZ2M(Z2MConfig{}, reg, &fakePublisher{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	send(t, z, "zigbee2mqtt/bridge/devices", `[{"ieee_address":"0x1","friendly_name":"Relay","definition":{"exposes":[
 	 {"type":"switch","features":[{"type":"binary","name":"state","property":"relay","access":7,"value_on":true,"value_off":false}]}]}}]`)
-	msg, err := z.Compile("switch.relay", Command{Action: ActionTurnOn})
+	msg, err := compile(t, reg, z, "switch.relay", Command{Action: ActionTurnOn})
 	if err != nil || string(msg.Payload) != `{"relay":true}` {
 		t.Fatalf("%s %v", msg.Payload, err)
 	}

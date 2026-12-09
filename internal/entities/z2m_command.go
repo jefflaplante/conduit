@@ -6,11 +6,15 @@ import (
 )
 
 // Compile turns a validated command for one of this source's entities into
-// the zigbee2mqtt set message. It re-checks what only the device knows
-// (which properties exist, colour temperature range) and refuses anything
-// it cannot express exactly; toggle must already be resolved. The payload
-// is built with encoding/json.
-func (z *Z2M) Compile(id string, c Command) (MQTTPublish, error) {
+// the zigbee2mqtt set message. e is the entity as the commander checked
+// it: when its id now belongs to a different device (Identity differs),
+// Compile refuses with unavailable rather than command that device. It
+// re-checks what only the device knows (which properties exist and are
+// settable, colour temperature range) and refuses anything it cannot
+// express exactly; toggle must already be resolved. The payload is built
+// with encoding/json.
+func (z *Z2M) Compile(e Entity, c Command) (MQTTPublish, error) {
+	id := e.ID
 	z.specMu.RLock()
 	t, ok := z.byID[id]
 	online, known := z.devAvail[t.device]
@@ -19,11 +23,14 @@ func (z *Z2M) Compile(id string, c Command) (MQTTPublish, error) {
 	if !ok {
 		return MQTTPublish{}, errf(CodeUnavailable, "%s is not a zigbee2mqtt entity", id)
 	}
+	if identityOf(t.ieee) != e.Identity {
+		return MQTTPublish{}, errf(CodeUnavailable, "%s now refers to a different device", id)
+	}
 	if !bridge || known && !online {
 		return MQTTPublish{}, errf(CodeUnavailable, "%s is offline", id)
 	}
-	e := t.ent
-	if !e.settable {
+	spec := t.ent
+	if !spec.settable {
 		return MQTTPublish{}, errf(CodeNotControllable, "%s is read-only", id)
 	}
 	body := map[string]any{}
@@ -32,67 +39,72 @@ func (z *Z2M) Compile(id string, c Command) (MQTTPublish, error) {
 	}
 	switch c.Action {
 	case ActionTurnOn, ActionTurnOff:
-		if e.kind != kindOnOff || e.stateProp == "" || !slices.Contains(e.caps, CapOnOff) {
+		if spec.kind != kindOnOff || !spec.stateSettable || !slices.Contains(spec.caps, CapOnOff) {
 			return bad()
 		}
 		if c.Action == ActionTurnOff {
 			if len(c.Value) > 0 {
 				return MQTTPublish{}, errf(CodeInvalid, "turn_off takes no value")
 			}
-			body[e.stateProp] = e.valueOff
+			body[spec.stateProp] = spec.valueOff
 			break
 		}
-		body[e.stateProp] = e.valueOn
-		if err := z.lightValues(e, c, body, 1); err != nil {
+		body[spec.stateProp] = spec.valueOn
+		if err := z.lightValues(spec, c, body, 1); err != nil {
 			return MQTTPublish{}, err
 		}
 	case ActionSet:
 		if len(c.Value) == 0 {
 			return MQTTPublish{}, errf(CodeInvalid, "set needs a value")
 		}
-		switch e.kind {
+		switch spec.kind {
 		case kindOnOff:
-			if err := z.lightValues(e, c, body, 0); err != nil {
+			if err := z.lightValues(spec, c, body, 0); err != nil {
 				return MQTTPublish{}, err
 			}
 			// set brightness 0 means off; anything else also switches on.
-			if b, ok := body[e.brightProp]; ok && e.stateProp != "" {
+			if b, ok := body[spec.brightProp]; ok && spec.stateSettable {
 				if b == 0 {
-					delete(body, e.brightProp)
-					body[e.stateProp] = e.valueOff
+					delete(body, spec.brightProp)
+					body[spec.stateProp] = spec.valueOff
 				} else {
-					body[e.stateProp] = e.valueOn
+					body[spec.stateProp] = spec.valueOn
 				}
 			}
 		case kindCover:
 			p, ok := c.Value["position"]
-			if len(c.Value) != 1 || !ok || e.posProp == "" || !slices.Contains(e.caps, CapPosition) {
+			if len(c.Value) != 1 || !ok || !spec.posSettable || !slices.Contains(spec.caps, CapPosition) {
 				return bad()
 			}
 			f, ok := toFloat(p)
 			if !ok || f < 0 || f > 100 {
 				return MQTTPublish{}, errf(CodeInvalid, "position must be between 0 and 100")
 			}
-			body[e.posProp] = int(f + 0.5)
+			body[spec.posProp] = int(f + 0.5)
 		default:
 			return bad()
 		}
 	case ActionOpen, ActionClose, ActionStop:
-		if e.kind != kindCover || e.stateProp == "" || len(c.Value) > 0 {
+		if spec.kind != kindCover || len(c.Value) > 0 {
 			return bad()
 		}
-		if c.Action == ActionStop && !slices.Contains(e.caps, CapStop) {
+		switch {
+		case spec.stateSettable && (c.Action != ActionStop || spec.coverStop):
+			body[spec.stateProp] = map[string]string{ActionOpen: "OPEN", ActionClose: "CLOSE", ActionStop: "STOP"}[c.Action]
+		case spec.posSettable && c.Action != ActionStop:
+			// Only the position is settable: open and close are 100 and 0.
+			body[spec.posProp] = map[string]int{ActionOpen: 100, ActionClose: 0}[c.Action]
+		default:
 			return bad()
 		}
-		body[e.stateProp] = map[string]string{ActionOpen: "OPEN", ActionClose: "CLOSE", ActionStop: "STOP"}[c.Action]
 	case ActionLock, ActionUnlock:
-		if e.kind != kindLock || e.stateProp == "" || len(c.Value) > 0 || !slices.Contains(e.caps, CapLock) {
+		if spec.kind != kindLock || !spec.stateSettable || len(c.Value) > 0 || !slices.Contains(spec.caps, CapLock) {
 			return bad()
 		}
 		if c.Action == ActionLock {
-			body[e.stateProp] = e.valueOn
+			body[spec.stateProp] = spec.valueOn
 		} else {
-			body[e.stateProp] = e.valueOff
+			body[spec.stateProp] = spec.valueOff
 		}
 	default:
 		return bad()
@@ -101,7 +113,11 @@ func (z *Z2M) Compile(id string, c Command) (MQTTPublish, error) {
 	if err != nil {
 		return MQTTPublish{}, errf(CodeInvalid, "cannot encode command for %s", id)
 	}
-	return MQTTPublish{Topic: z.base + "/" + t.device + "/set", Payload: payload}, nil
+	topic := z.base + "/" + t.device + "/set"
+	if !safePublishTopic(topic) { // names are checked on intake; this is the second line
+		return MQTTPublish{}, errf(CodeNotControllable, "%s has an unusable topic", id)
+	}
+	return MQTTPublish{Topic: topic, Payload: payload}, nil
 }
 
 // lightValues adds brightness and color_temp from c.Value to body.
