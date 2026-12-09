@@ -27,7 +27,7 @@ func TestNormalizeSceneAndScript(t *testing.T) {
 		{"scene unavailable", "scene", "unavailable", "", "unknown", false, nil},
 		{"script running", "script", "on", `{"last_triggered":"2026-01-01T09:59:58.5+00:00","mode":"single","current":1}`, "running", true, "2026-01-01T09:59:58Z"},
 		{"script idle", "script", "off", `{"last_triggered":null}`, "idle", true, nil},
-		{"script bad last_triggered", "script", "off", `{"last_triggered":"‮2026"}`, "idle", true, nil},
+		{"script bad last_triggered", "script", "off", "{\"last_triggered\":\"\u202e2026\"}", "idle", true, nil},
 		{"script number last_triggered", "script", "off", `{"last_triggered":12}`, "idle", true, nil},
 		{"script unknown", "script", "unknown", "", "unknown", false, nil},
 		{"script unavailable", "script", "unavailable", "", "unknown", false, nil},
