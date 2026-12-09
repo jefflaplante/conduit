@@ -63,6 +63,9 @@ func KeyRisk(path []string) string {
 	// by update_config outright (HomeSafetyChanged); classified here too
 	// so every prompt that shows the key flags it.
 	if IsHomeSafetyKey(path) {
+		if len(path) > 1 && strings.EqualFold(path[1], "home_assistant") {
+			return "home device control: the Home Assistant connection and device selection (where the token and every command go, which devices can be switched; the owner edits it in the config file)"
+		}
 		return "home device safety policy (what may be switched without asking; the owner edits it in the config file)"
 	}
 	if r, ok := riskSections[strings.ToLower(path[0])]; ok {

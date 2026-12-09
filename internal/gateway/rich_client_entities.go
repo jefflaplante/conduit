@@ -61,9 +61,21 @@ type homeEntities struct {
 	cmd  *entities.Commander
 	z2m  *entities.Z2M      // nil without home.zigbee2mqtt
 	maps *entities.Mappings // nil without home.mappings
-	// readOnly: mqtt.publish_allowed is off, so no source has a command
-	// path and every entity is drawn read-only.
+	// usesMQTT: a source reads MQTT (zigbee2mqtt, mappings, or no Home
+	// Assistant source at all). Without it the broker is not needed.
+	usesMQTT bool
+	// readOnly: an MQTT source is configured and mqtt.publish_allowed is
+	// off, so the MQTT sources have no command path and their entities
+	// are drawn read-only.
 	readOnly bool
+	// ha is the Home Assistant source (rich_client_entities_ha.go); nil
+	// without home.home_assistant. haErr says why it failed to start.
+	ha    *haWiring
+	haErr string
+	// cmdTimeout bounds one command; slowTimeout one to a Home Assistant
+	// lock, cover, alarm panel or thermostat (commandTimeout).
+	cmdTimeout, slowTimeout time.Duration
+
 	push     *entityPusher
 	logger   *slog.Logger
 	dropLogs *ratelimit.TokenBuckets
@@ -93,12 +105,13 @@ func (g *Gateway) initHomeEntities(cfg *config.Config) {
 	if !cfg.Home.Enabled {
 		return
 	}
-	if g.mqttService == nil {
+	usesMQTT := cfg.Home.NeedsMQTT()
+	if usesMQTT && g.mqttService == nil {
 		g.logger.Error("home devices disabled: the MQTT service is not configured", "component", "home")
 		return
 	}
 	var pub entities.Publisher
-	if cfg.MQTT.PublishAllowed {
+	if usesMQTT && cfg.MQTT.PublishAllowed {
 		pub = entityPublisher{svc: mqtt.NewServiceAdapter(g.mqttService)}
 	}
 	h, err := newHomeEntities(cfg.Home, pub, g.logger, g.auditEntityEvent)
@@ -109,20 +122,31 @@ func (g *Gateway) initHomeEntities(cfg *config.Config) {
 	h.push = newEntityPusher(g, h.reg)
 	h.unsubscribe = h.reg.Subscribe(h.push.onChange)
 
-	var filters []string
-	if h.z2m != nil {
-		filters = append(filters, h.z2m.Subscription())
+	var added []string
+	if usesMQTT {
+		var filters []string
+		if h.z2m != nil {
+			filters = append(filters, h.z2m.Subscription())
+		}
+		if h.maps != nil {
+			topics := h.maps.Topics()
+			sort.Strings(topics)
+			filters = append(filters, topics...)
+		}
+		added = g.mqttService.AddSubscriptions(filters...)
+		// OnAllEvents, not OnEvent: the sources need the feed-only traffic,
+		// which every other consumer (the MQTT tool, the event rules) must
+		// not see.
+		g.mqttService.OnAllEvents(func(e mqtt.Event) { h.handleMessage(e.Topic, e.Payload, e.Retained) })
 	}
-	if h.maps != nil {
-		topics := h.maps.Topics()
-		sort.Strings(topics)
-		filters = append(filters, topics...)
+	if cfg.Home.HomeAssistantEnabled() {
+		// A failure here leaves the other sources running; the health
+		// check reports it.
+		if err := h.startHomeAssistant(cfg.Home, g.logger); err != nil {
+			h.haErr = err.Error()
+			g.logger.Error("home assistant source disabled", "component", "home", "error", err)
+		}
 	}
-	added := g.mqttService.AddSubscriptions(filters...)
-	// OnAllEvents, not OnEvent: the sources need the feed-only traffic,
-	// which every other consumer (the MQTT tool, the event rules) must not
-	// see.
-	g.mqttService.OnAllEvents(func(e mqtt.Event) { h.handleMessage(e.Topic, e.Payload, e.Retained) })
 
 	h.startSweep()
 	h.push.start()
@@ -134,7 +158,7 @@ func (g *Gateway) initHomeEntities(cfg *config.Config) {
 	}
 	g.warnHomePolicy()
 	g.logger.Info("home devices enabled", "component", "home", "zigbee2mqtt", h.z2m != nil,
-		"mappings", len(cfg.Home.Mappings), "read_only", h.readOnly, "subscriptions_added", added)
+		"mappings", len(cfg.Home.Mappings), "home_assistant", h.ha != nil, "read_only", h.readOnly, "subscriptions_added", added)
 	if h.readOnly {
 		g.logger.Warn("home devices are read-only: mqtt.publish_allowed is off", "component", "home")
 	}
@@ -148,12 +172,15 @@ func newHomeEntities(hc config.HomeConfig, pub entities.Publisher, logger *slog.
 		return nil, err
 	}
 	h := &homeEntities{
-		readOnly:  pub == nil,
-		startedAt: time.Now(),
-		mapTopics: map[string]struct{}{},
-		logger:    logger,
-		dropLogs:  ratelimit.NewTokenBuckets(homeDropLogBurst, homeDropLogRate, 1),
-		quietLogs: ratelimit.NewTokenBuckets(homeDropLogBurst, homeDropLogRate, 1),
+		usesMQTT:    hc.NeedsMQTT(),
+		readOnly:    hc.NeedsMQTT() && pub == nil,
+		cmdTimeout:  entityCommandTimeout,
+		slowTimeout: haSlowCommandTimeout,
+		startedAt:   time.Now(),
+		mapTopics:   map[string]struct{}{},
+		logger:      logger,
+		dropLogs:    ratelimit.NewTokenBuckets(homeDropLogBurst, homeDropLogRate, 1),
+		quietLogs:   ratelimit.NewTokenBuckets(homeDropLogBurst, homeDropLogRate, 1),
 	}
 	h.reg = entities.NewRegistry(entities.RegistryOptions{
 		Policy: policyCfg,
@@ -262,8 +289,13 @@ func (g *Gateway) warnHomePolicy() {
 	if eng == nil {
 		return
 	}
+	probe := homePolicyProbe
+	if h := g.homeEntities; h != nil && h.ha != nil {
+		// Home Assistant brings alarm panels that can be armed.
+		probe = append(append([]string(nil), probe...), "home.alarm_control_panel.arm")
+	}
 	var refused []string
-	for _, r := range eng.Evaluate(tapContext(&Client{}, ""), probeActions()) {
+	for _, r := range eng.Evaluate(tapContext(&Client{}, ""), probeActions(probe)) {
 		if r.Decision != policy.Allow {
 			refused = append(refused, r.Class+"="+string(r.Decision))
 		}
@@ -275,17 +307,21 @@ func (g *Gateway) warnHomePolicy() {
 	}
 }
 
-func probeActions() []policy.Action {
-	out := make([]policy.Action, 0, len(homePolicyProbe))
-	for _, c := range homePolicyProbe {
+func probeActions(classes []string) []policy.Action {
+	out := make([]policy.Action, 0, len(classes))
+	for _, c := range classes {
 		out = append(out, policy.Action{Class: c})
 	}
 	return out
 }
 
-// stop ends the pusher, the sweep and the registry. Called after the MQTT
-// service has stopped, so no message arrives meanwhile.
+// stop ends the Home Assistant transport, the pusher, the sweep and the
+// registry. Called after the MQTT service has stopped, so no message
+// arrives meanwhile.
 func (h *homeEntities) stop() {
+	if h.ha != nil {
+		h.ha.stop(h.logger)
+	}
 	if h.unsubscribe != nil {
 		h.unsubscribe()
 	}

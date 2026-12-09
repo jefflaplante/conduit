@@ -47,7 +47,10 @@ type fakeHome struct {
 	src *recSource
 
 	disabled, readOnly, disconnected bool
-	exempt                           map[string]bool // entity id -> the MQTT tool would not ask
+	// mqttUnused and hass shape a Home Assistant setup.
+	mqttUnused bool
+	hass       *types.HomeAssistantStatus
+	exempt     map[string]bool // entity id -> the MQTT tool would not ask
 
 	mu     sync.Mutex
 	audits []auditRec
@@ -111,7 +114,7 @@ func (f *fakeHome) HomeStatus() types.HomeStatus {
 	if f.disabled {
 		return types.HomeStatus{}
 	}
-	st := types.HomeStatus{Enabled: true, ReadOnly: f.readOnly, Connected: !f.disconnected}
+	st := types.HomeStatus{Enabled: true, ReadOnly: f.readOnly, Connected: !f.disconnected, MQTTUnused: f.mqttUnused, HomeAssistant: f.hass}
 	st.Entities, st.Available, st.Controllable = f.reg.Counts()
 	return st
 }

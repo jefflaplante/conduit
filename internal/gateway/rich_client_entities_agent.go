@@ -37,9 +37,12 @@ func (g *Gateway) HomeStatus() types.HomeStatus {
 	if h == nil {
 		return types.HomeStatus{}
 	}
-	st := types.HomeStatus{Enabled: true, ReadOnly: h.readOnly, Zigbee2MQTT: h.z2m != nil}
+	st := types.HomeStatus{Enabled: true, ReadOnly: h.readOnly, Zigbee2MQTT: h.z2m != nil, MQTTUnused: !h.usesMQTT}
 	if svc := g.actionMQTT.svc; svc != nil {
 		st.Connected = svc.Status().Connected
+	}
+	if h.ha != nil {
+		st.HomeAssistant = &types.HomeAssistantStatus{Connected: h.ha.src.Connected(), ReadOnly: h.ha.readOnly}
 	}
 	st.Entities, st.Available, st.Controllable = h.reg.Counts()
 	if h.z2m != nil {
@@ -67,7 +70,8 @@ func (g *Gateway) HomeGet(id string) (entities.Entity, bool) {
 // HomePrepare implements types.HomeService. For a command the zigbee2mqtt
 // source carries, the compiled topic is judged with the MQTT tool's own
 // exemption check, so the Home tool never asks less than the MQTT tool
-// would for the same publish.
+// would for the same publish. Any other source (Home Assistant, a
+// mapping) has no topic and is never exempt: the tool always asks.
 func (g *Gateway) HomePrepare(cmd entities.Command) (types.HomePrepared, error) {
 	h := g.homeEntities
 	if h == nil {
@@ -102,7 +106,7 @@ func (g *Gateway) HomeExecute(ctx context.Context, p entities.Prepared, caller t
 		g.auditAgentEntity(p.Command.Entity, p.Command.Action, string(p.Tier), "draining", "", caller)
 		return entities.Result{Code: entities.CodeUnavailable, Error: "the gateway is restarting; nothing was sent"}
 	}
-	ctx, cancel := context.WithTimeout(ctx, entityCommandTimeout)
+	ctx, cancel := context.WithTimeout(ctx, h.commandTimeout(p.Command.Entity))
 	defer cancel()
 	return h.cmd.Do(ctx, entities.Request{
 		Origin: entities.OriginAgent, Command: p.Command, Identity: p.Identity, Caller: caller,

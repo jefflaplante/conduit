@@ -3,6 +3,7 @@ package config
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -279,8 +280,14 @@ func Parse(data []byte) (*Config, error) {
 	return &cfg, nil
 }
 
-// Save saves the configuration to a file
+// Save saves the configuration to a file. It is meant for a generated
+// default config only: it writes the parsed struct, so ${ENV} references
+// would be lost and a Home Assistant token written as the redaction
+// placeholder (ha.Config.MarshalJSON). It refuses a config holding one.
 func (c *Config) Save(path string) error {
+	if c.Home.HomeAssistant != nil && c.Home.HomeAssistant.Token != "" {
+		return errors.New("refusing to write the config file from a parsed config with a home_assistant token: it would be replaced by the redaction placeholder; edit the file instead")
+	}
 	data, err := json.MarshalIndent(c, "", "  ")
 	if err != nil {
 		return fmt.Errorf("failed to marshal config: %w", err)

@@ -94,6 +94,14 @@
       {"id": "sensor.water_flow", "name": "Water flow", "topic": "acme/water/state", "path": "flow", "unit": "L/min", "stale_after": "10m"},
       {"id": "binary_sensor.shed_door", "name": "Shed door", "topic": "acme/shed/door", "binary": {"on": "open", "off": "closed"}}
     ],
+    "home_assistant": {
+      "enabled": false,
+      "url": "${HA_URL}",
+      "token": "${HA_TOKEN}",
+      "zigbee": "zigbee2mqtt",
+      "exclude": ["sensor.*_linkquality"],
+      "read_only": false
+    },
     "control": {
       "tiers": {"direct": ["light", "switch", "fan"], "confirm": ["cover", "climate", "valve"]},
       "entities": {"switch.coffee_plug": {"tier": "confirm"}},

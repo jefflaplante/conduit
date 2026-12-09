@@ -155,25 +155,50 @@ func (t *Tool) SelfTest(_ context.Context, _ *types.SelfTestOptions) *types.Self
 		st = t.svc.HomeStatus()
 	}
 	approver := t.services != nil && t.services.Approvals != nil
+	hass := st.HomeAssistant
 	res.Dependencies = []types.DependencyStatus{
 		{Name: "HomeRegistry", Required: true, Available: st.Enabled},
-		{Name: "MQTTBroker", Required: true, Available: st.Connected},
+		{Name: "MQTTBroker", Required: !st.MQTTUnused, Available: st.Connected},
 		{Name: "Approvals", Required: false, Available: approver},
+	}
+	if hass != nil {
+		res.Dependencies = append(res.Dependencies, types.DependencyStatus{Name: "HomeAssistant", Required: true, Available: hass.Connected})
 	}
 	if !st.Enabled {
 		res.Status, res.Message, res.Capabilities = types.SelfTestStatusFailed, "home devices are not running", []string{"describe"}
 		res.UnavailableCapabilities = []string{"list", "get", "act"}
-		res.Suggestions = []string{`Set "home": {"enabled": true} with "mqtt": {"enabled": true} in the gateway config, then check the gateway log for "home devices"`}
+		res.Suggestions = []string{`Set "home": {"enabled": true} with "mqtt": {"enabled": true} (or a "home_assistant" section) in the gateway config, then check the gateway log for "home devices"`}
 		return res
 	}
 	var problems []string
-	if st.ReadOnly {
-		problems = append(problems, "read-only: mqtt.publish_allowed is off")
-		res.Suggestions = append(res.Suggestions, `Set "mqtt": {"publish_allowed": true} to let commands be sent`)
+	// canAct: some configured source can send a command now.
+	canAct := false
+	if !st.MQTTUnused {
+		mqttOK := true
+		if st.ReadOnly {
+			mqttOK = false
+			problems = append(problems, "read-only: mqtt.publish_allowed is off")
+			res.Suggestions = append(res.Suggestions, `Set "mqtt": {"publish_allowed": true} to let commands be sent`)
+		}
+		if !st.Connected {
+			mqttOK = false
+			problems = append(problems, "the MQTT broker is not connected")
+			res.Suggestions = append(res.Suggestions, "Check mqtt.broker_url and that the broker is running")
+		}
+		canAct = canAct || mqttOK
 	}
-	if !st.Connected {
-		problems = append(problems, "the MQTT broker is not connected")
-		res.Suggestions = append(res.Suggestions, "Check mqtt.broker_url and that the broker is running")
+	if hass != nil {
+		haOK := true
+		if hass.ReadOnly {
+			haOK = false
+			problems = append(problems, "Home Assistant is read-only (home.home_assistant.read_only)")
+		}
+		if !hass.Connected {
+			haOK = false
+			problems = append(problems, "Home Assistant is not connected")
+			res.Suggestions = append(res.Suggestions, "Check home.home_assistant.url and token, and the home check of GET /api/status")
+		}
+		canAct = canAct || haOK
 	}
 	if !approver {
 		res.Suggestions = append(res.Suggestions, "No approval channel: every command that needs approval is refused")
@@ -181,8 +206,10 @@ func (t *Tool) SelfTest(_ context.Context, _ *types.SelfTestOptions) *types.Self
 	if len(problems) > 0 {
 		res.Status = types.SelfTestStatusDegraded
 		res.Message = "Home is degraded: " + strings.Join(problems, "; ")
-		res.Capabilities = []string{"list", "get", "describe"}
-		res.UnavailableCapabilities = []string{"act"}
+		if !canAct {
+			res.Capabilities = []string{"list", "get", "describe"}
+			res.UnavailableCapabilities = []string{"act"}
+		}
 	}
 	res.Details = map[string]interface{}{
 		"entities": st.Entities, "available": st.Available, "controllable": st.Controllable,

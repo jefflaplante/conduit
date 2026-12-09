@@ -10,7 +10,7 @@ import (
 
 // The "home" check of GET /api/status (status_api.go), present when home
 // devices are on. It says whether device state can be trusted and commands
-// can go out:
+// can go out. For the MQTT sources (zigbee2mqtt, mappings):
 //
 //   - crit: the MQTT broker is disconnected, or the registry's dispatcher
 //     has stopped (no state reaches any client);
@@ -19,8 +19,12 @@ import (
 //     homeDevicesGrace of startup;
 //   - ok otherwise (also while that grace period runs).
 //
+// The Home Assistant source adds its own facts (homeAssistantFacts); with
+// both, the level is the worse of the two and each source has its own
+// part of the detail.
+//
 // The detail carries counts and the age of the last message from the
-// sources only, never a device name.
+// sources only, never a device name or the Home Assistant host.
 
 // homeDevicesGrace is how long after startup a missing zigbee2mqtt device
 // list is not yet a warning (it is retained and normally arrives at once).
@@ -43,7 +47,7 @@ func (g *Gateway) homeCheck(now time.Time) (hoststat.Check, bool) {
 	}
 	st := g.HomeStatus()
 	var crit, warn []string
-	if !st.Connected {
+	if h.usesMQTT && !st.Connected {
 		crit = append(crit, "MQTT broker disconnected")
 	}
 	select {
@@ -62,6 +66,12 @@ func (g *Gateway) homeCheck(now time.Time) (hoststat.Check, bool) {
 			waiting = true // not yet a problem
 		}
 	}
+	var haDetail string
+	if h.ha != nil || h.haErr != "" {
+		f := h.homeAssistantFacts(now)
+		crit, warn = append(crit, f.crit...), append(warn, f.warn...)
+		haDetail = f.detail
+	}
 	c := hoststat.Check{Name: "home", State: hoststat.OK}
 	reasons := warn
 	switch {
@@ -75,11 +85,19 @@ func (g *Gateway) homeCheck(now time.Time) (hoststat.Check, bool) {
 		parts = append(parts, "waiting for the zigbee2mqtt device list")
 	}
 	parts = append(parts, fmt.Sprintf("%d entities, %d available, %d controllable", st.Entities, st.Available, st.Controllable))
-	if last := h.lastSource.Load(); last > 0 {
-		age := max(now.Sub(time.Unix(0, last)), 0)
-		parts = append(parts, "last message "+age.Round(time.Second).String()+" ago")
-	} else {
-		parts = append(parts, "no message yet")
+	if h.usesMQTT {
+		mqttPart := "no message yet"
+		if last := h.lastSource.Load(); last > 0 {
+			age := max(now.Sub(time.Unix(0, last)), 0)
+			mqttPart = "last message " + age.Round(time.Second).String() + " ago"
+		}
+		if haDetail != "" {
+			mqttPart = "mqtt: " + mqttPart
+		}
+		parts = append(parts, mqttPart)
+	}
+	if haDetail != "" {
+		parts = append(parts, haDetail)
 	}
 	c.Detail = strings.Join(parts, "; ")
 	return c, true

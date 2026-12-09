@@ -41,16 +41,31 @@ type HomeService interface {
 type HomeStatus struct {
 	// Enabled: home.enabled is on and the registry is running.
 	Enabled bool
-	// ReadOnly: mqtt.publish_allowed is off, so nothing can be commanded.
+	// ReadOnly: mqtt.publish_allowed is off, so the MQTT sources'
+	// entities (zigbee2mqtt) cannot be commanded. Always false when
+	// MQTTUnused.
 	ReadOnly bool
 	// Connected: the MQTT broker is connected.
 	Connected bool
+	// MQTTUnused: no source reads MQTT (Home Assistant only), so the
+	// broker and ReadOnly do not matter.
+	MQTTUnused bool
+	// HomeAssistant is the Home Assistant source; nil when none runs.
+	HomeAssistant *HomeAssistantStatus
 	// Counts of entities in the registry.
 	Entities, Available, Controllable int
 	// Zigbee2MQTT: a zigbee2mqtt source is configured. DevicesAt is when
 	// its device list last arrived (zero: not yet).
 	Zigbee2MQTT bool
 	DevicesAt   time.Time
+}
+
+// HomeAssistantStatus is the state of the Home Assistant source.
+type HomeAssistantStatus struct {
+	// Connected: the WebSocket is up; commands need it.
+	Connected bool
+	// ReadOnly: home.home_assistant.read_only, so nothing is commanded.
+	ReadOnly bool
 }
 
 // HomePrepared is a frozen command and what the approval gate needs.
