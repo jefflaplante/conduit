@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"conduit/internal/policy"
 	"conduit/internal/surface"
 	"conduit/internal/tools/types"
 )
@@ -71,6 +72,21 @@ func TestDeviceTool(t *testing.T) {
 	}
 	if res := run(map[string]interface{}{"action": "call"}); res.Success {
 		t.Error("call without a tool succeeded")
+	}
+
+	// Every call is classified for the tool policy; reading is not.
+	classifier, ok := device.(policy.Classifier)
+	if !ok {
+		t.Fatal("Device does not implement policy.Classifier")
+	}
+	if got := classifier.ClassifyActions(ctx, call); len(got) != 1 || got[0].Class != "device.call.notify" || got[0].Target != "notify" {
+		t.Errorf("classified call = %+v", got)
+	}
+	if got := classifier.ClassifyActions(ctx, map[string]interface{}{"action": "list"}); len(got) != 0 {
+		t.Errorf("classified list = %+v", got)
+	}
+	if got := classifier.ClassifyActions(ctx, map[string]interface{}{"action": "call", "tool": "Not A Name"}); len(got) != 1 || got[0].Class != "device.call.unknown" {
+		t.Errorf("classified odd name = %+v", got)
 	}
 
 	hub.SetClientDispatcher(answering{hub: hub, ok: true, targets: []surface.ClientTarget{{Key: "c1", Name: "test-device"}}})

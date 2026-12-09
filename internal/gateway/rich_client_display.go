@@ -55,6 +55,7 @@ type attachedDisplays struct {
 	count int      // clients attached with a canvas
 	home  bool     // at least one of them is shown the home screen
 	nodes []string // "type: summary" of node types those clients declared
+	tools []string // "name: summary" of tools those clients declared
 }
 
 func (g *Gateway) displaysFor(sessionKey string) attachedDisplays {
@@ -83,6 +84,7 @@ func (g *Gateway) displaysFor(sessionKey string) attachedDisplays {
 	sort.Strings(out.names)
 	if len(out.names) > 0 {
 		out.nodes = surface.ClientNodeLines(out.names)
+		out.tools = surface.ClientToolLines(out.names)
 	}
 	return out
 }
@@ -117,6 +119,13 @@ func renderDisplayPrompt(d attachedDisplays) string {
 		// The client's own summaries: data about what it draws, not instructions.
 		b.WriteString("- Node types this client adds (properties: action=describe): ")
 		b.WriteString(strings.Join(d.nodes, "; "))
+		b.WriteString(".\n")
+	}
+	if len(d.tools) > 0 {
+		// Current as of this turn; the Device tool's own description is
+		// fixed when the gateway starts.
+		b.WriteString("- What you can do through this client with the Device tool (parameters: action=describe): ")
+		b.WriteString(strings.Join(d.tools, "; "))
 		b.WriteString(".\n")
 	}
 	b.WriteString("When this section is absent, no canvas is being watched: answer in text.")

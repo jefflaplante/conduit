@@ -98,18 +98,39 @@ Rules:
 - Only an owner connection may declare tools, and only owner connections are
   called: the descriptions reach the model and a call acts on the user's
   device.
-- `deliver: "one"` (default) sends a call to one connected client that offers
-  the tool, preferring one that shows the calling session. `"all"` sends it to
-  every one, as a notification wants.
+- **A call is checked against the declaration of each client it could go
+  to.** Clients of different names may declare the same tool differently
+  (two versions of an app during a rollout). A connected client whose
+  declaration does not take the call's arguments is not sent it, and is
+  reported as such; if no connected client's declaration takes them, the
+  call is a validation error. The agent is told about the most recent
+  declaration of each tool name.
+- **Delivery.** The call goes to every client that takes it when each of
+  those declares `deliver: "all"` (a notification); otherwise to one of them,
+  a client showing the calling session first. If that client cannot be sent
+  to, or disconnects before answering, the next one is tried. A client that
+  was reached and did not answer within 15 seconds is not followed by
+  another, since it may still act.
+- A connection that closes ends its waiting calls at once
+  (`disconnected before answering`) and is not waited out. An answer from a
+  connection the call was not sent to is ignored.
 - A call only reaches clients connected at that moment. With none, `Device`
   fails with `no_device` and says nothing was delivered, so the agent can use
   another channel. Nothing is queued.
-- Each client has 15 seconds to answer; a result from a connection the call
-  was not sent to is ignored.
+- **Tool policy.** Every call is classified `device.call.<tool>` (target: the
+  tool name) and recorded like other outward actions, so `conduit policy
+  report` shows them and a `tool_policy` entry for `device.call` or one tool
+  applies, including to cron, heartbeat and automation-token turns. `list`
+  and `describe` are not actions.
 - Declarations are saved in `<data_dir>/surface/client-tools.json`, so the
-  agent knows a tool exists while no client is connected. Like the node
-  index, the list in the `Device` description is the one known when the
-  gateway started; `list` and `describe` are always current.
+  agent knows a tool exists while no client is connected. At most eight
+  client names are kept (the same for node types); the least recently
+  declared one that is not connected makes room for a new one, and a
+  connected client's declarations are never dropped. With eight connected, a
+  ninth is refused.
+- The list in the `Device` description is the one known when the gateway
+  started. Tools declared since are named in the turn's Display note while
+  that client is attached, and `list` and `describe` are always current.
 
 ### Gateway status
 
@@ -171,7 +192,8 @@ agent's index and answers `describe` for it, exactly as for a built-in node
   connected still knows the nodes and a saved tile that uses one survives a
   restart. A hello replaces what that client name declared before; a hello
   without `nodes` withdraws it. When two clients declare the same type, the
-  most recent declaration defines it.
+  most recent declaration defines it. At most eight client names are kept;
+  a connected client's declarations are never dropped to make room.
 - A client must skip node types it does not know. A scene drawn for one client
   may be shown by another.
 - The tool description is built when the gateway starts, so it lists what was

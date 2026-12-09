@@ -2,10 +2,11 @@ package display
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
+	"regexp"
 	"strings"
 
+	"conduit/internal/policy"
 	"conduit/internal/surface"
 	"conduit/internal/tools/types"
 )
@@ -68,27 +69,6 @@ func (t *DeviceTool) Parameters() map[string]interface{} {
 	}
 }
 
-// objectArg reads an object argument; a model may send it as a JSON string.
-func objectArg(args map[string]interface{}, key string) (map[string]interface{}, error) {
-	switch v := args[key].(type) {
-	case nil:
-		return map[string]interface{}{}, nil
-	case map[string]interface{}:
-		return v, nil
-	case string:
-		if strings.TrimSpace(v) == "" {
-			return map[string]interface{}{}, nil
-		}
-		var out map[string]interface{}
-		if err := json.Unmarshal([]byte(v), &out); err != nil {
-			return nil, errors.New(key + " must be an object")
-		}
-		return out, nil
-	default:
-		return nil, errors.New(key + " must be an object")
-	}
-}
-
 func (t *DeviceTool) Execute(ctx context.Context, args map[string]interface{}) (*types.ToolResult, error) {
 	action := stringArg(args, "action")
 	switch action {
@@ -112,9 +92,12 @@ func (t *DeviceTool) Execute(ctx context.Context, args map[string]interface{}) (
 			return failure("missing_parameter", "call needs `tool`").WithParameter("tool", nil).
 				WithAvailableValues(surface.ClientToolNames()), nil
 		}
-		callArgs, err := objectArg(args, "args")
+		callArgs, err := nodeArg(args, "args")
 		if err != nil {
-			return failure("invalid_parameter", err.Error()), nil
+			return failure("invalid_parameter", err.Error(), "`args` is an object of the tool's parameters"), nil
+		}
+		if callArgs == nil {
+			callArgs = surface.Node{}
 		}
 		results, err := t.hub.CallClients(ctx, types.RequestSessionKey(ctx), tool, callArgs)
 		if errors.Is(err, surface.ErrNoClient) {
@@ -167,4 +150,26 @@ func deviceResult(tool string, results []surface.ClientCallResult) *types.ToolRe
 
 func (t *DeviceTool) SelfTest(ctx context.Context, opts *types.SelfTestOptions) *types.SelfTestResult {
 	return selfTest(t.hub, "Device", deviceActions)
+}
+
+// DeviceCallClass is the policy class prefix of a device call; the tool
+// name follows ("device.call.notify"), so a table entry can cover every
+// device tool or one of them.
+const DeviceCallClass = "device.call"
+
+var deviceToolName = regexp.MustCompile(`^[a-z][a-z0-9_]{1,31}$`)
+
+// ClassifyActions implements policy.Classifier. A call acts on the owner's
+// devices, from any kind of turn (cron, heartbeat and automation tokens
+// included), so each one is classified and recorded: "device.call.<tool>",
+// with the tool as the target. list and describe act on nothing.
+func (t *DeviceTool) ClassifyActions(ctx context.Context, args map[string]interface{}) []policy.Action {
+	if stringArg(args, "action") != "call" {
+		return nil
+	}
+	tool := stringArg(args, "tool")
+	if !deviceToolName.MatchString(tool) {
+		tool = "unknown"
+	}
+	return []policy.Action{{Class: DeviceCallClass + "." + tool, Target: tool}}
 }

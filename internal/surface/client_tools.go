@@ -1,14 +1,10 @@
 package surface
 
 import (
-	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
-	"sync"
 )
 
 // Client-declared tools.
@@ -53,13 +49,15 @@ type clientToolInfo struct {
 	clients []string // names of the clients that declare it, sorted
 }
 
+// clientTools holds the declarations and two lookup tables guarded by the
+// registry's lock: what each client name declared (a call is checked
+// against the declaration of the client it goes to), and one entry per
+// tool name for telling the agent about it (the most recent declaration).
 var clientTools = struct {
-	sync.RWMutex
-	byClient map[string][]ClientTool
-	order    []string // client names, least recently declared first
-	tools    map[string]clientToolInfo
-	path     string
-}{byClient: map[string][]ClientTool{}, tools: map[string]clientToolInfo{}}
+	declRegistry[ClientTool]
+	tools     map[string]clientToolInfo
+	perClient map[string]map[string]clientToolInfo
+}{tools: map[string]clientToolInfo{}, perClient: map[string]map[string]clientToolInfo{}}
 
 func clientToolSpec(t ClientTool) (map[string]propSpec, error) {
 	params := map[string]propSpec{}
@@ -122,39 +120,19 @@ func DeclareClientTools(client string, tools []ClientTool) (accepted, rejected [
 		accepted = append(accepted, t.Name)
 	}
 
-	clientTools.Lock()
-	defer clientTools.Unlock()
-	before, _ := json.Marshal(clientTools.byClient[client])
-	after, _ := json.Marshal(clean)
-	if string(before) == string(after) {
-		return accepted, rejected, false
+	changed, err := clientTools.declare(client, clean, rebuildClientToolsLocked)
+	if err != nil {
+		return nil, append(rejected, err.Error()), false
 	}
-	order := clientTools.order[:0:0]
-	for _, name := range clientTools.order {
-		if name != client {
-			order = append(order, name)
-		}
-	}
-	if len(clean) == 0 {
-		delete(clientTools.byClient, client)
-	} else {
-		clientTools.byClient[client] = clean
-		order = append(order, client)
-		for len(order) > maxDeclaringClients {
-			delete(clientTools.byClient, order[0])
-			order = order[1:]
-		}
-	}
-	clientTools.order = order
-	rebuildClientToolsLocked()
-	saveClientToolsLocked()
-	return accepted, rejected, true
+	return accepted, rejected, changed
 }
 
-// rebuildClientToolsLocked derives the lookup table. When two clients
-// declare the same tool, the one that declared most recently defines it.
+// rebuildClientToolsLocked derives the lookup tables. When two clients
+// declare the same tool, the one that declared most recently is the one
+// the agent is told about; each is still called by its own declaration.
 func rebuildClientToolsLocked() {
 	tools := map[string]clientToolInfo{}
+	perClient := map[string]map[string]clientToolInfo{}
 	for _, client := range clientTools.order {
 		for _, t := range clientTools.byClient[client] {
 			params, err := clientToolSpec(t)
@@ -162,100 +140,70 @@ func rebuildClientToolsLocked() {
 				continue
 			}
 			info := clientToolInfo{params: params, summary: t.Summary, notes: t.Notes, all: t.Deliver == "all"}
+			if perClient[client] == nil {
+				perClient[client] = map[string]clientToolInfo{}
+			}
+			perClient[client][t.Name] = info
 			info.clients = append(append([]string(nil), tools[t.Name].clients...), client)
 			sort.Strings(info.clients)
 			tools[t.Name] = info
 		}
 	}
 	clientTools.tools = tools
-}
-
-type clientToolFile struct {
-	Order   []string                `json:"order"`
-	Clients map[string][]ClientTool `json:"clients"`
-}
-
-func saveClientToolsLocked() {
-	if clientTools.path == "" {
-		return
-	}
-	raw, err := json.MarshalIndent(clientToolFile{Order: clientTools.order, Clients: clientTools.byClient}, "", "  ")
-	if err != nil {
-		return
-	}
-	if err := os.MkdirAll(filepath.Dir(clientTools.path), 0o700); err != nil {
-		return
-	}
-	tmp := clientTools.path + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
-		return
-	}
-	_ = os.Rename(tmp, clientTools.path)
+	clientTools.perClient = perClient
 }
 
 // UseClientToolFile makes path the place tool declarations are saved and
 // loads what it holds. A missing file is not an error. Every entry is
 // checked again on load.
 func UseClientToolFile(path string) error {
-	clientTools.Lock()
-	defer clientTools.Unlock()
-	clientTools.path = path
-	clientTools.byClient = map[string][]ClientTool{}
-	clientTools.order = nil
-	defer rebuildClientToolsLocked()
-	raw, err := os.ReadFile(path)
-	if os.IsNotExist(err) {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("surface: could not read client tool declarations: %w", err)
-	}
-	var file clientToolFile
-	if err := json.Unmarshal(raw, &file); err != nil {
-		return fmt.Errorf("surface: client tool declarations are not valid JSON: %w", err)
-	}
-	for _, client := range file.Order {
-		tools := file.Clients[client]
-		if !ValidID(client) || len(tools) == 0 || len(clientTools.order) >= maxDeclaringClients {
-			continue
-		}
-		if _, dup := clientTools.byClient[client]; dup {
-			continue
-		}
-		if len(tools) > maxClientTools {
-			tools = tools[:maxClientTools]
-		}
-		clientTools.byClient[client] = tools
-		clientTools.order = append(clientTools.order, client)
-	}
-	return nil
+	return clientTools.use(path, "tool", maxClientTools, rebuildClientToolsLocked)
 }
 
-// ClientToolNames returns the declared tool names, sorted.
-func ClientToolNames() []string {
+// clientToolSnapshot returns the per-tool table as it is at one moment.
+// The table is replaced, never changed in place, so the map can be read
+// after the lock is released.
+func clientToolSnapshot() map[string]clientToolInfo {
 	clientTools.RLock()
 	defer clientTools.RUnlock()
-	out := make([]string, 0, len(clientTools.tools))
-	for name := range clientTools.tools {
+	return clientTools.tools
+}
+
+func sortedToolNames(tools map[string]clientToolInfo) []string {
+	out := make([]string, 0, len(tools))
+	for name := range tools {
 		out = append(out, name)
 	}
 	sort.Strings(out)
 	return out
 }
 
+// ClientToolNames returns the declared tool names, sorted.
+func ClientToolNames() []string {
+	return sortedToolNames(clientToolSnapshot())
+}
+
+// clientToolFor is the declaration the agent is told about.
 func clientToolFor(name string) (clientToolInfo, bool) {
+	info, ok := clientToolSnapshot()[name]
+	return info, ok
+}
+
+// clientToolOf is what one client name declared for the tool.
+func clientToolOf(client, name string) (clientToolInfo, bool) {
 	clientTools.RLock()
 	defer clientTools.RUnlock()
-	info, ok := clientTools.tools[name]
+	info, ok := clientTools.perClient[client][name]
 	return info, ok
 }
 
 // ClientToolIndex is one line per declared tool, for the Device tool's
 // description and its list action. Empty when nothing is declared.
 func ClientToolIndex() string {
+	tools := clientToolSnapshot()
 	var b strings.Builder
-	for _, name := range ClientToolNames() {
-		info, _ := clientToolFor(name)
+	for _, name := range sortedToolNames(tools) {
+		info := tools[name]
 		b.WriteString("- ")
 		b.WriteString(name)
 		b.WriteString(": ")
@@ -267,12 +215,32 @@ func ClientToolIndex() string {
 	return b.String()
 }
 
+// ClientToolLines returns "name: summary" for each tool declared by one of
+// the named clients, sorted. The gateway puts them in the turn's Display
+// note, because the Device tool's description is fixed when the gateway
+// starts and so only lists what was declared before then.
+func ClientToolLines(clients []string) []string {
+	tools := clientToolSnapshot()
+	var out []string
+	for _, name := range sortedToolNames(tools) {
+		for _, c := range tools[name].clients {
+			if contains(clients, c) {
+				out = append(out, name+": "+tools[name].summary)
+				break
+			}
+		}
+	}
+	return out
+}
+
 // DescribeClientTools returns the parameters and notes of the named tools
 // (all of them when names is empty). Unknown names are listed with the
 // known ones.
 func DescribeClientTools(names []string) string {
+	tools := clientToolSnapshot()
+	known := sortedToolNames(tools)
 	if len(names) == 0 {
-		names = ClientToolNames()
+		names = known
 	}
 	if len(names) == 0 {
 		return "No device has declared any tools.\n"
@@ -287,7 +255,7 @@ func DescribeClientTools(names []string) string {
 			continue
 		}
 		seen[name] = true
-		info, ok := clientToolFor(name)
+		info, ok := tools[name]
 		if !ok {
 			unknown = append(unknown, name)
 			continue
@@ -308,33 +276,29 @@ func DescribeClientTools(names []string) string {
 		}
 	}
 	if len(unknown) > 0 {
-		b.WriteString("Not device tools: " + strings.Join(unknown, ", ") + ". Device tools: " + strings.Join(ClientToolNames(), ", ") + ".\n")
+		b.WriteString("Not device tools: " + strings.Join(unknown, ", ") + ". Device tools: " + strings.Join(known, ", ") + ".\n")
 	}
 	return b.String()
 }
 
-// validateClientCall checks args against the tool's declaration.
-func validateClientCall(tool string, args map[string]interface{}, lim Limits) (clientToolInfo, error) {
-	info, ok := clientToolFor(tool)
-	if !ok {
-		return info, verr("tool", "%q is not a device tool (known: %s)", clip(tool, 40), strings.Join(ClientToolNames(), ", "))
-	}
+// checkClientArgs checks args against one declaration of a tool.
+func checkClientArgs(info clientToolInfo, args map[string]interface{}, lim Limits) error {
 	v := &validator{lim: lim, ids: map[string]struct{}{}, actions: map[string]struct{}{}}
 	for key, val := range args {
 		ps, known := info.params[key]
 		if !known {
-			return info, verr("args."+key, "unknown parameter (allowed: %s)", keysOf(info.params))
+			return verr("args."+key, "unknown parameter (allowed: %s)", keysOf(info.params))
 		}
 		if err := v.prop(ps, val, "args."+key); err != nil {
-			return info, err
+			return err
 		}
 	}
 	for key, ps := range info.params {
 		if ps.required {
 			if _, present := args[key]; !present {
-				return info, verr("args."+key, "is required")
+				return verr("args."+key, "is required")
 			}
 		}
 	}
-	return info, nil
+	return nil
 }

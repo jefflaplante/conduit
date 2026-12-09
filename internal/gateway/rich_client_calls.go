@@ -1,12 +1,10 @@
 package gateway
 
 import (
+	"encoding/json"
 	"fmt"
-	"path/filepath"
 	"time"
 
-	"conduit/internal/config"
-	"conduit/internal/datadir"
 	"conduit/internal/protocol"
 	"conduit/internal/surface"
 )
@@ -16,13 +14,20 @@ import (
 // what a tool does: it keeps the declarations, finds the connected clients
 // that offer a tool, passes the call on and returns their answers.
 
-func (g *Gateway) initClientTools(cfg *config.Config, hub *surface.Hub) {
-	if dd, err := datadir.New(cfg.DataDir); err != nil {
-		g.logger.Error("client tool declarations are not saved: cannot resolve the data directory", "error", err)
-	} else if err := surface.UseClientToolFile(filepath.Join(dd.Root(), "surface", "client-tools.json")); err != nil {
-		g.logger.Error("client tool declarations were not loaded", "error", err)
+// clientNameConnected reports whether an owner client of this name is
+// connected, for the declaration registries.
+func (g *Gateway) clientNameConnected(name string) bool {
+	if g.ws == nil || name == "" {
+		return false
 	}
-	hub.SetClientDispatcher(clientDispatcher{g: g})
+	g.ws.ClientMu.RLock()
+	defer g.ws.ClientMu.RUnlock()
+	for _, c := range g.ws.Clients {
+		if c.Owner && c.SurfaceCapable() && c.ClientName() == name {
+			return true
+		}
+	}
+	return false
 }
 
 func (c *Client) setClientTools(names []string) {
@@ -81,26 +86,23 @@ func (d clientDispatcher) Targets(tool, sessionKey string) []surface.ClientTarge
 	return out
 }
 
-// Send passes one call to the connection target names.
+// Send hands one call to the connection target names. It reports true
+// only when the frame was queued for that connection: a connection that is
+// gone, or whose buffer is full (it is closed, like any client that has
+// stopped reading), gets false, and the hub may try another client.
 func (d clientDispatcher) Send(target surface.ClientTarget, callID, tool string, args map[string]interface{}) bool {
 	g := d.g
 	if g.ws == nil {
 		return false
 	}
 	g.ws.ClientMu.RLock()
-	var client *Client
-	for _, c := range g.ws.Clients {
-		if c.ID == target.Key {
-			client = c
-			break
-		}
-	}
+	client := g.ws.Clients[target.Key]
 	g.ws.ClientMu.RUnlock()
 	if client == nil {
 		return false
 	}
 	now := time.Now()
-	g.sendToClient(client, &protocol.ClientCall{
+	data, err := json.Marshal(&protocol.ClientCall{
 		BaseMessage: protocol.BaseMessage{
 			Type:      protocol.TypeClientCall,
 			ID:        fmt.Sprintf("cc_%d", now.UnixNano()),
@@ -110,7 +112,31 @@ func (d clientDispatcher) Send(target surface.ClientTarget, callID, tool string,
 		Tool:   tool,
 		Args:   args,
 	})
-	return true
+	if err != nil {
+		return false
+	}
+	select {
+	case <-client.done:
+		return false
+	default:
+	}
+	select {
+	case client.Send <- data:
+		return true
+	default:
+		g.dropSlowClient(client)
+		return false
+	}
+}
+
+// failClientCalls ends the calls waiting on a connection that has closed.
+func (g *Gateway) failClientCalls(client *Client) {
+	if g.surface == nil {
+		return
+	}
+	if n := g.surface.FailClientCalls(client.ID); n > 0 {
+		g.logger.Info("device calls ended by a disconnect", "client", client.ClientName(), "calls", n)
+	}
 }
 
 // handleClientResult hands a client's answer to the call that is waiting

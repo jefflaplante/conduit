@@ -383,6 +383,9 @@ func (g *Gateway) handleClientRead(ctx context.Context, client *Client) {
 		clientCount := len(g.ws.Clients)
 		g.ws.ClientMu.Unlock()
 
+		// A device call waiting on this connection cannot be answered now.
+		g.failClientCalls(client)
+
 		// Sessions this connection asked to be stopped when nobody has
 		// them open start their grace period now.
 		g.armDisconnectStops(client)
@@ -454,7 +457,9 @@ func (g *Gateway) handleClientRead(ctx context.Context, client *Client) {
 		case *protocol.SurfaceCheck:
 			g.runControl("surface_check", client, func() { g.handleSurfaceCheck(client, msg) })
 		case *protocol.ClientResult:
-			g.handleClientResult(client, msg)
+			// Inline (it is one map lookup), but panic-guarded like the
+			// other frame handlers.
+			g.runSafe("client_result", client, func() { g.handleClientResult(client, msg) })
 		case *protocol.SurfaceDismiss:
 			g.runControl("surface_dismiss", client, func() { g.handleSurfaceDismiss(client, msg) })
 		case *protocol.HealthCheck:
