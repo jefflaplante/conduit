@@ -286,24 +286,19 @@ func (g *Gateway) handleSurfaceEvent(ctx context.Context, client *Client, msg *p
 		return
 	}
 
-	// Only the owner's connections may publish directly; anyone else's
-	// tap is a turn, as before.
-	var tap *tapEvent
-	if client.Owner {
-		if b := g.tappedBinding(client, key, msg.ActionID); b != nil {
-			tap = &tapEvent{client: client, sessionKey: key, msg: msg, binding: b}
-		}
-	}
+	// Decide first whether this tap is a direct publish at all
+	// (rich_client_action_mqtt.go); a nil plan means an ordinary turn.
+	plan := g.planDirectPublish(client, key, msg)
 
 	// Same admission rules as a typed chat message (see handleClientRead).
 	if g.draining() {
-		if tap != nil {
-			g.recordTap(*tap, "draining", nil)
+		if plan.direct() {
+			g.recordTap(plan.ev, "draining", nil)
 		}
 		g.sendDrainingNotice(client)
 		return
 	}
-	if tap != nil && g.tryDirectPublish(ctx, *tap) {
+	if plan != nil && g.runDirectPublish(ctx, plan) {
 		return
 	}
 

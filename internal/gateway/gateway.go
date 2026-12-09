@@ -442,9 +442,15 @@ func New(cfg *config.Config) (*Gateway, error) {
 	gw.cognition.initReflection(cfg, executionEngine, logger)
 
 	toolsRegistry.SetServices(gw.buildToolServices(cfg, sessionStore, aiRouter, debugBuffer, skillsManager))
-	// conduit-25lt.2: shadow mode. Direct publishes from surface actions
-	// are recorded in the same decision log.
+	// conduit-25lt.2: shadow mode for tools. Taps on surface actions with
+	// a fixed MQTT publish use the same engine (its table is enforced for
+	// them) and the same decision log, and publish through the same MQTT
+	// service as the tool (an adapter over gw.mqttService: one broker
+	// connection).
 	gw.actionMQTT.audit = initToolPolicy(cfg, toolsRegistry, logger)
+	if gw.mqttService != nil {
+		gw.actionMQTT.svc = mqtt.NewServiceAdapter(gw.mqttService)
+	}
 
 	// Register MCP tools now that the registry is fully populated.
 	if mcpServer != nil {

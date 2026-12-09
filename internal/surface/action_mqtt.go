@@ -3,6 +3,7 @@ package surface
 import (
 	"fmt"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -19,7 +20,8 @@ import (
 // surprise. It has no QoS or retain flag: QoS comes from config and a
 // direct publish is never retained.
 
-// Bounds on an action's MQTT binding.
+// Bounds on an action's MQTT binding. A payload has at least one byte, as
+// for the MQTT tool.
 const (
 	MaxMQTTTopicBytes   = 256
 	MaxMQTTPayloadBytes = 4096
@@ -56,11 +58,14 @@ func validateActionMQTT(val interface{}, path string) error {
 	}
 	rawPayload, present := obj["payload"]
 	if !present {
-		return verr(path+".payload", `is required ("" for an empty message)`)
+		return verr(path+".payload", "is required")
 	}
 	payload, ok := rawPayload.(string)
 	if !ok {
 		return verr(path+".payload", "must be a string (encode JSON as a string)")
+	}
+	if payload == "" {
+		return verr(path+".payload", "must not be empty")
 	}
 	if !utf8.ValidString(payload) {
 		return verr(path+".payload", "must be valid UTF-8")
@@ -86,8 +91,10 @@ func validMQTTTopic(topic string) string {
 		return "must be one exact topic: the wildcards + and # are not allowed"
 	case strings.HasPrefix(topic, "$"):
 		return "must not start with $ (reserved for the broker)"
-	case strings.ContainsRune(topic, 0):
-		return "must not contain a NUL character"
+	case strings.TrimSpace(topic) != topic:
+		return "must not start or end with white space"
+	case strings.IndexFunc(topic, unicode.IsControl) >= 0:
+		return "must not contain control characters (NUL included)"
 	}
 	return ""
 }
@@ -100,64 +107,81 @@ func actionMQTTOf(n Node) *MQTTBinding {
 	}
 	topic, _ := obj["topic"].(string)
 	payload, _ := obj["payload"].(string)
-	if validMQTTTopic(topic) != "" {
+	if validMQTTTopic(topic) != "" || payload == "" {
 		return nil
 	}
 	return &MQTTBinding{Topic: topic, Payload: payload}
 }
 
-// actionRef is what the store knows about one action id on screen.
-type actionRef struct {
-	mqtt *MQTTBinding
-	// mixed: the id is on several nodes that do not carry the same
-	// binding. A tap on it cannot be told apart, so it has none.
-	mixed bool
+// actionBinding collects what the visible nodes with one action id say.
+type actionBinding struct {
+	seen  bool
+	mqtt  *MQTTBinding
+	mixed bool // nodes with the id disagree about the binding
 }
 
-func sameBinding(a, b *MQTTBinding) bool {
-	if a == nil || b == nil {
-		return a == b
+func (a *actionBinding) add(b *MQTTBinding) {
+	switch {
+	case !a.seen:
+		a.seen, a.mqtt = true, b
+	case a.mixed:
+	case (a.mqtt == nil) != (b == nil) || (a.mqtt != nil && *a.mqtt != *b):
+		a.mixed, a.mqtt = true, nil
 	}
-	return *a == *b
 }
 
-// addActionRef records one action node with id and binding b.
-func addActionRef(into map[string]actionRef, id string, b *MQTTBinding) {
-	prev, seen := into[id]
-	if !seen {
-		into[id] = actionRef{mqtt: b}
+func (a *actionBinding) walk(n Node, actionID string) {
+	if n == nil {
 		return
 	}
-	if !prev.mixed && !sameBinding(prev.mqtt, b) {
-		into[id] = actionRef{mixed: true}
+	if t, _ := n["type"].(string); t == "action" {
+		if id, _ := n["action_id"].(string); id == actionID {
+			a.add(actionMQTTOf(n))
+		}
+	}
+	kids, _ := n["children"].([]interface{})
+	for _, k := range kids {
+		if child, ok := k.(map[string]interface{}); ok {
+			a.walk(child, actionID)
+		}
 	}
 }
 
-// binding returns a copy of the ref's binding, or nil when it has none or
-// is mixed.
-func (r actionRef) binding() *MQTTBinding {
-	if r.mixed || r.mqtt == nil {
-		return nil
-	}
-	b := *r.mqtt
-	return &b
-}
-
-// ActionMQTT reports whether actionID is on the session's surface and, if
-// every node with that id carries the same MQTT binding, returns a copy of
-// it. Nil means a tap on it is an ordinary turn.
-func (s *Store) ActionMQTT(sessionKey, actionID string) (*MQTTBinding, bool) {
+// ActionMQTT looks actionID up among the nodes the user can see on the
+// session's surface: the canvas and the widgets that are neither hidden
+// nor dismissed. visible reports whether it is there at all; the binding
+// is a copy, and nil when the action has none or when nodes sharing the id
+// disagree (a tap on it cannot be told apart, so it is a turn).
+//
+// HasAction, which decides whether a tap is accepted at all, still counts
+// hidden and dismissed widgets; only the direct publish ignores them.
+func (s *Store) ActionMQTT(sessionKey, actionID string) (b *MQTTBinding, visible bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	st, ok := s.lookupLocked(sessionKey)
 	if !ok {
 		return nil, false
 	}
-	ref, ok := st.actions[actionID]
-	if !ok {
+	if _, ok := st.actions[actionID]; !ok {
 		return nil, false
 	}
-	return ref.binding(), true
+	var acc actionBinding
+	if st.canvas != nil {
+		acc.walk(st.canvas.Root, actionID)
+	}
+	for _, w := range st.widgets {
+		if !w.Hidden && !w.Dismissed {
+			acc.walk(w.Root, actionID)
+		}
+	}
+	if !acc.seen {
+		return nil, false
+	}
+	if acc.mixed || acc.mqtt == nil {
+		return nil, true
+	}
+	cp := *acc.mqtt
+	return &cp, true
 }
 
 // HomeActionMQTT is ActionMQTT for the home screen.

@@ -19,7 +19,8 @@ func TestActionMQTTValidation(t *testing.T) {
 	}{
 		{"plain", map[string]interface{}{"topic": "home/office/lamp/set", "payload": "TOGGLE"}},
 		{"json payload", map[string]interface{}{"topic": "home/office/lamp/set", "payload": `{"state":"ON"}`}},
-		{"empty payload", map[string]interface{}{"topic": "home/office/lamp/set", "payload": ""}},
+		{"one-byte payload", map[string]interface{}{"topic": "home/office/lamp/set", "payload": "1"}},
+		{"space inside a level", map[string]interface{}{"topic": "home/office lamp/set", "payload": "1"}},
 		{"max sizes", map[string]interface{}{"topic": strings.Repeat("a", MaxMQTTTopicBytes), "payload": strings.Repeat("x", MaxMQTTPayloadBytes)}},
 		{"dollar inside", map[string]interface{}{"topic": "home/$lamp", "payload": "1"}},
 	}
@@ -48,7 +49,14 @@ func TestActionMQTTValidation(t *testing.T) {
 		{"hash", map[string]interface{}{"topic": "home/#", "payload": "1"}, at + ".topic", "wildcards"},
 		{"plus inside a level", map[string]interface{}{"topic": "home/a+b", "payload": "1"}, at + ".topic", "wildcards"},
 		{"leading dollar", map[string]interface{}{"topic": "$SYS/broker", "payload": "1"}, at + ".topic", "reserved"},
-		{"nul", map[string]interface{}{"topic": "a/\x00b", "payload": "1"}, at + ".topic", "NUL"},
+		{"nul", map[string]interface{}{"topic": "a/\x00b", "payload": "1"}, at + ".topic", "control characters"},
+		{"newline", map[string]interface{}{"topic": "a/b\nc", "payload": "1"}, at + ".topic", "control characters"},
+		{"tab inside", map[string]interface{}{"topic": "a/b\tc", "payload": "1"}, at + ".topic", "control characters"},
+		{"c1 control", map[string]interface{}{"topic": "a/\u0085b", "payload": "1"}, at + ".topic", "control characters"},
+		{"delete", map[string]interface{}{"topic": "a/\x7fb", "payload": "1"}, at + ".topic", "control characters"},
+		{"leading space", map[string]interface{}{"topic": " home/lamp", "payload": "1"}, at + ".topic", "white space"},
+		{"trailing space", map[string]interface{}{"topic": "home/lamp ", "payload": "1"}, at + ".topic", "white space"},
+		{"empty payload", map[string]interface{}{"topic": "a/b", "payload": ""}, at + ".payload", "must not be empty"},
 		{"no payload", map[string]interface{}{"topic": "a/b"}, at + ".payload", "is required"},
 		{"payload not string", map[string]interface{}{"topic": "a/b", "payload": map[string]interface{}{"state": "ON"}}, at + ".payload", "must be a string"},
 		{"bad utf8 payload", map[string]interface{}{"topic": "a/b", "payload": "\xff"}, at + ".payload", "UTF-8"},
@@ -158,5 +166,47 @@ func TestHubReturnsHomeActionMQTT(t *testing.T) {
 	// A home binding is not a session binding.
 	if _, on := hub.Store().ActionMQTT("s1", "desk_on"); on {
 		t.Fatal("home action found in a session")
+	}
+}
+
+// Hidden and dismissed home tiles keep their actions for HasAction (the
+// tap path decides about those as before) but never lend a binding.
+func TestHiddenAndDismissedTilesHaveNoBinding(t *testing.T) {
+	hub := NewHub(NewStore(DefaultLimits(), 0))
+	hub.SetRefreshScheduler(&fakeRefresher{})
+	tile := func(id string, hidden bool, refresh *Refresh) {
+		t.Helper()
+		if _, err := hub.ApplyHome(&Op{Op: OpWidgetPut, Widget: &Widget{ID: id, Title: id, Hidden: hidden, Refresh: refresh,
+			Root: Node{"type": "action", "action_id": id + "_btn", "label": "Go",
+				"mqtt": map[string]interface{}{"topic": "home/" + id + "/set", "payload": "ON"}}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tile("shown", false, nil)
+	tile("hidden", true, nil)
+	tile("closed", false, &Refresh{Every: "1d", Instructions: "Keep it current"})
+	if _, kept, err := hub.DismissHome("closed"); err != nil || !kept {
+		t.Fatalf("dismiss: kept=%v err=%v", kept, err)
+	}
+	if b, on := hub.HomeActionMQTT("shown_btn"); !on || b == nil {
+		t.Fatalf("shown tile: %+v, %v", b, on)
+	}
+	for _, id := range []string{"hidden_btn", "closed_btn"} {
+		if b, on := hub.HomeActionMQTT(id); on || b != nil {
+			t.Errorf("%s: %+v, %v; want no binding", id, b, on)
+		}
+		if !hub.HomeHasAction(id) {
+			t.Errorf("%s: HomeHasAction changed", id)
+		}
+	}
+	// A visible node with the same id as a hidden one is not made ambiguous
+	// by it.
+	if _, err := hub.ApplyHome(&Op{Op: OpWidgetPut, Widget: &Widget{ID: "other", Title: "other",
+		Root: Node{"type": "action", "action_id": "hidden_btn", "label": "Go",
+			"mqtt": map[string]interface{}{"topic": "home/other/set", "payload": "OFF"}}}}); err != nil {
+		t.Fatal(err)
+	}
+	if b, on := hub.HomeActionMQTT("hidden_btn"); !on || b == nil || b.Topic != "home/other/set" {
+		t.Fatalf("visible twin of a hidden action: %+v, %v", b, on)
 	}
 }

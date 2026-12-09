@@ -172,3 +172,26 @@ func TestTokenBucketsDefaultsAndConcurrency(t *testing.T) {
 		t.Fatalf("shared key allowed %d, want about 50", total)
 	}
 }
+
+func TestTokenBucketsRefund(t *testing.T) {
+	b, clk := newClockedBuckets(2, 1, 10)
+	if got := allowed(b, "k", 5); got != 2 {
+		t.Fatalf("burst: %d", got)
+	}
+	b.Refund("k")
+	if !b.Allow("k") || b.Allow("k") {
+		t.Fatal("a refund gives back exactly one token")
+	}
+	// Never beyond the burst.
+	clk.advance(time.Hour)
+	b.Refund("k")
+	b.Refund("k")
+	if got := allowed(b, "k", 5); got != 2 {
+		t.Fatalf("after refunds on a full bucket: %d, want 2", got)
+	}
+	// Refunding an unknown key creates nothing.
+	b.Refund("nobody")
+	if b.Len() != 1 {
+		t.Fatalf("len = %d, want 1", b.Len())
+	}
+}

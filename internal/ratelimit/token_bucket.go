@@ -87,6 +87,26 @@ func (b *TokenBuckets) Allow(key string) bool {
 	return true
 }
 
+// Refund gives back one token that Allow spent on key, never beyond the
+// burst. It is for an event that two limiters must both allow: spend from
+// the narrower one first and refund it if the wider one refuses, so a key
+// refused by its own limit never drains a shared bucket and a refusal by
+// the shared bucket costs the key nothing. A key that is no longer held
+// (pruned because it refilled) needs no refund.
+func (b *TokenBuckets) Refund(key string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	bk, ok := b.buckets[key]
+	if !ok {
+		return
+	}
+	b.refill(bk, b.now())
+	bk.tokens++
+	if bk.tokens > b.burst {
+		bk.tokens = b.burst
+	}
+}
+
 // Len is the number of keys held (tests and status).
 func (b *TokenBuckets) Len() int {
 	b.mu.Lock()

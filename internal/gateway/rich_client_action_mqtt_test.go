@@ -2,202 +2,22 @@ package gateway
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
-	"conduit/internal/config"
 	"conduit/internal/policy"
-	"conduit/internal/protocol"
 	"conduit/internal/ratelimit"
-	"conduit/internal/sessions"
 	"conduit/internal/surface"
 	"conduit/internal/tools/types"
 )
 
-// fakeMQTT stands in for the MQTT service the tool and the direct path
-// share.
-type fakeMQTT struct {
-	mu   sync.Mutex
-	st   types.MQTTServiceStatus
-	err  error
-	pubs []fakePublish
-}
-
-type fakePublish struct {
-	topic    string
-	payload  string
-	qos      byte
-	retained bool
-}
-
-func (f *fakeMQTT) Status() types.MQTTServiceStatus {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.st
-}
-
-func (f *fakeMQTT) Publish(_ context.Context, topic string, payload []byte, qos byte, retained bool) (*types.MQTTPublishResult, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.err != nil {
-		return nil, f.err
-	}
-	f.pubs = append(f.pubs, fakePublish{topic: topic, payload: string(payload), qos: qos, retained: retained})
-	return &types.MQTTPublishResult{Topic: topic, QoS: qos, Retained: retained, PayloadSize: len(payload), BrokerAck: qos > 0}, nil
-}
-
-func (f *fakeMQTT) published() []fakePublish {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return append([]fakePublish(nil), f.pubs...)
-}
-
-func (f *fakeMQTT) set(mut func(*types.MQTTServiceStatus)) {
-	f.mu.Lock()
-	mut(&f.st)
-	f.mu.Unlock()
-}
-
-func (f *fakeMQTT) Recent(int) []types.MQTTEvent                        { return nil }
-func (f *fakeMQTT) RecentForTopic(string, int) []types.MQTTEvent        { return nil }
-func (f *fakeMQTT) RecentMatching(string, int) []types.MQTTEvent        { return nil }
-func (f *fakeMQTT) Topics() []types.MQTTTopicSummary                    { return nil }
-func (f *fakeMQTT) Devices() []types.MQTTDevice                         { return nil }
-func (f *fakeMQTT) RetainedByPrefix(string) []types.MQTTRetainedMessage { return nil }
-func (f *fakeMQTT) RetainedPrefixes() []string                          { return nil }
-
-type memPolicyRecorder struct {
-	mu   sync.Mutex
-	recs []policy.Record
-}
-
-func (m *memPolicyRecorder) Record(r policy.Record) {
-	m.mu.Lock()
-	m.recs = append(m.recs, r)
-	m.mu.Unlock()
-}
-
-func (m *memPolicyRecorder) records() []policy.Record {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return append([]policy.Record(nil), m.recs...)
-}
-
-const (
-	lampTopic = "home/office/lamp/set"
-	fanTopic  = "home/office/fan/set"
-)
-
-type tapHarness struct {
-	gw    *Gateway
-	store *sessions.Store
-	key   string
-	mqtt  *fakeMQTT
-	audit *memPolicyRecorder
-}
-
-// newTapHarness builds a gateway with a session whose canvas has three
-// buttons: "lamp" (a direct publish to an exempt topic), "fan" (a publish
-// to a topic that needs approval) and "ask" (no MQTT). The turn path is
-// made observable without a model: the message semaphore never has room,
-// so a tap that becomes a turn lands in the ingest DLQ.
-func newTapHarness(t *testing.T) *tapHarness {
-	t.Helper()
-	gw, store, _ := newTestGatewayWithRouter(t)
-	gw.ws.MsgSemaphore = make(chan struct{})
-	hub := surface.NewHub(surface.NewStore(surface.DefaultLimits(), 0))
-	gw.surface = hub
-	sess, err := store.GetOrCreateSession("user1", "ws_test")
-	if err != nil {
-		t.Fatal(err)
-	}
-	root := surface.Node{"type": "stack", "children": []interface{}{
-		map[string]interface{}{"type": "action", "action_id": "lamp", "label": "Lamp",
-			"mqtt": map[string]interface{}{"topic": lampTopic, "payload": `{"state":"TOGGLE"}`}},
-		map[string]interface{}{"type": "action", "action_id": "fan", "label": "Fan",
-			"mqtt": map[string]interface{}{"topic": fanTopic, "payload": "ON"}},
-		map[string]interface{}{"type": "action", "action_id": "ask", "label": "Ask"},
-	}}
-	if _, err := hub.Apply(sess.Key, &surface.Op{Op: surface.OpCanvasSet, Canvas: &surface.Canvas{Root: root}}); err != nil {
-		t.Fatal(err)
-	}
-	fake := &fakeMQTT{st: types.MQTTServiceStatus{
-		Connected: true, PublishAllowed: true, QoS: 1,
-		ApprovalExemptTopics: []string{lampTopic},
-	}}
-	gw.actionMQTT.svc = fake
-	rec := &memPolicyRecorder{}
-	gw.actionMQTT.audit = policy.New(config.ToolPolicyConfig{}.Resolve(nil), rec)
-	return &tapHarness{gw: gw, store: store, key: sess.Key, mqtt: fake, audit: rec}
-}
-
-func (h *tapHarness) owner() *Client {
-	c := newTestWSClient("owner")
-	c.setSurfaceCapable(true)
-	return c
-}
-
-func (h *tapHarness) tap(c *Client, action string) {
-	h.gw.handleSurfaceEvent(context.Background(), c, &protocol.SurfaceEvent{
-		BaseMessage: protocol.BaseMessage{Type: protocol.TypeSurfaceEvent, ID: "ev_" + action},
-		SessionKey:  h.key, RequestID: "req_" + action, ActionID: action,
-	})
-}
-
-// turns is the number of taps that became turns (see newTapHarness).
-func (h *tapHarness) turns(t *testing.T) int {
-	t.Helper()
-	var n int
-	if err := h.store.DB().QueryRow(`SELECT COUNT(*) FROM ingest_dlq WHERE text LIKE '[surface action]%'`).Scan(&n); err != nil {
-		t.Fatal(err)
-	}
-	return n
-}
-
-func (h *tapHarness) storedMessages(t *testing.T) int {
-	t.Helper()
-	msgs, err := h.store.GetMessages(h.key, 100)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return len(msgs)
-}
-
-// waitFrame waits for the next frame to c (direct publishes answer from
-// another goroutine).
-func waitFrame(t *testing.T, c *Client) map[string]interface{} {
-	t.Helper()
-	select {
-	case data := <-c.Send:
-		var out map[string]interface{}
-		if err := json.Unmarshal(data, &out); err != nil {
-			t.Fatalf("unmarshal: %v", err)
-		}
-		return out
-	case <-time.After(3 * time.Second):
-		t.Fatal("no frame was sent")
-		return nil
-	}
-}
-
-func noFrame(t *testing.T, c *Client) {
-	t.Helper()
-	select {
-	case data := <-c.Send:
-		t.Fatalf("unexpected frame: %s", data)
-	case <-time.After(50 * time.Millisecond):
-	}
-}
-
-func wantError(t *testing.T, c *Client, code string) {
+func wantAck(t *testing.T, c *Client, action string) {
 	t.Helper()
 	msg := waitFrame(t, c)
-	if msg["type"] != "error_response" || msg["code"] != code {
-		t.Fatalf("got %v, want error_response %s", msg, code)
+	if msg["type"] != "surface_ack" || msg["action_id"] != action || msg["ok"] != true {
+		t.Fatalf("got %v, want surface_ack for %s", msg, action)
 	}
 }
 
@@ -226,26 +46,38 @@ func TestTapOnExemptTopicPublishesWithoutATurn(t *testing.T) {
 	if len(recs) != 1 {
 		t.Fatalf("audit records = %+v", recs)
 	}
-	if r := recs[0]; r.Class != "home.mqtt.publish" || r.Origin != "tap" || r.Target != lampTopic ||
-		!strings.Contains(r.Purpose, "published") || strings.Contains(r.Purpose, "TOGGLE") {
+	if r := recs[0]; r.Class != "home.mqtt.publish" || r.Origin != "tap" || r.Decision != policy.Allow ||
+		!strings.Contains(r.Purpose, "result=published") || strings.Contains(r.Purpose, "TOGGLE") {
 		t.Fatalf("audit record = %+v", r)
+	}
+}
+
+// The policy record keeps the topic exactly as published, although the
+// engine lower-cases its target.
+func TestTapAuditKeepsTheExactTopic(t *testing.T) {
+	h := newTapHarness(t)
+	c := h.owner()
+	h.tap(c, "desk")
+	wantAck(t, c, "desk")
+	if pubs := h.mqtt.published(); len(pubs) != 1 || pubs[0].topic != deskTopic {
+		t.Fatalf("published %+v", pubs)
+	}
+	recs := h.audit.records()
+	if len(recs) != 1 {
+		t.Fatalf("audit = %+v", recs)
+	}
+	if want := "topic_bytes=20 topic=" + deskTopic + " result=published"; !strings.HasPrefix(recs[0].Purpose, want) {
+		t.Fatalf("purpose = %q, want prefix %q", recs[0].Purpose, want)
 	}
 }
 
 func TestTapOnHomeTilePublishesWithoutATurn(t *testing.T) {
 	h := newTapHarness(t)
-	if _, err := h.gw.surface.ApplyHome(&surface.Op{Op: surface.OpWidgetPut, Widget: &surface.Widget{
-		ID: "lights", Title: "Lights", Root: surface.Node{"type": "action", "action_id": "desk", "label": "Desk",
-			"mqtt": map[string]interface{}{"topic": lampTopic, "payload": "ON"}},
-	}}); err != nil {
-		t.Fatal(err)
-	}
+	h.putHome(t, &surface.Widget{ID: "lights", Title: "Lights", Root: homeAction("home_desk", lampTopic, "ON")})
 	c := h.owner()
 	c.setHomeCapable(true)
-	h.tap(c, "desk")
-	if ack := waitFrame(t, c); ack["type"] != "surface_ack" {
-		t.Fatalf("got %v, want surface_ack", ack)
-	}
+	h.tap(c, "home_desk")
+	wantAck(t, c, "home_desk")
 	if pubs := h.mqtt.published(); len(pubs) != 1 || pubs[0].payload != "ON" || pubs[0].retained {
 		t.Fatalf("published %+v", pubs)
 	}
@@ -258,26 +90,49 @@ func TestTapsThatStayTurns(t *testing.T) {
 	cases := []struct {
 		name   string
 		action string
-		setup  func(h *tapHarness, c *Client)
+		setup  func(t *testing.T, h *tapHarness, c *Client)
 	}{
 		{"action without mqtt", "ask", nil},
 		{"topic needs approval", "fan", nil},
-		{"publish not allowed", "lamp", func(h *tapHarness, _ *Client) {
+		{"publish not allowed", "lamp", func(_ *testing.T, h *tapHarness, _ *Client) {
 			h.mqtt.set(func(st *types.MQTTServiceStatus) { st.PublishAllowed = false })
 		}},
-		{"approval required, no exemptions", "lamp", func(h *tapHarness, _ *Client) {
+		{"approval required, no exemptions", "lamp", func(_ *testing.T, h *tapHarness, _ *Client) {
 			h.mqtt.set(func(st *types.MQTTServiceStatus) { st.ApprovalExemptTopics = nil })
 		}},
-		{"non-owner connection", "lamp", func(_ *tapHarness, c *Client) {
+		{"zero-value status", "lamp", func(_ *testing.T, h *tapHarness, _ *Client) {
+			h.mqtt.set(func(st *types.MQTTServiceStatus) { *st = types.MQTTServiceStatus{} })
+		}},
+		{"no MQTT service", "lamp", func(_ *testing.T, h *tapHarness, _ *Client) {
+			h.gw.actionMQTT.svc = nil
+		}},
+		{"non-owner connection", "lamp", func(_ *testing.T, _ *tapHarness, c *Client) {
 			c.Owner = false
 			c.UserID = "user1"
 		}},
-		{"same id with another binding elsewhere", "lamp", func(h *tapHarness, _ *Client) {
+		{"same id with another binding on the session", "lamp", func(t *testing.T, h *tapHarness, _ *Client) {
 			if _, err := h.gw.surface.Apply(h.key, &surface.Op{Op: surface.OpWidgetPut, Widget: &surface.Widget{
-				ID: "dup", Root: surface.Node{"type": "action", "action_id": "lamp", "label": "Lamp",
-					"mqtt": map[string]interface{}{"topic": lampTopic, "payload": "OFF"}},
+				ID: "dup", Root: homeAction("lamp", lampTopic, "OFF"),
 			}}); err != nil {
 				t.Fatal(err)
+			}
+		}},
+		{"home tile and canvas disagree", "lamp", func(t *testing.T, h *tapHarness, c *Client) {
+			c.setHomeCapable(true)
+			h.putHome(t, &surface.Widget{ID: "lights", Title: "Lights", Root: homeAction("lamp", lampTopic, "OFF")})
+		}},
+		{"hidden home tile", "hidden_btn", func(t *testing.T, h *tapHarness, c *Client) {
+			c.setHomeCapable(true)
+			h.putHome(t, &surface.Widget{ID: "gone", Title: "Gone", Hidden: true, Root: homeAction("hidden_btn", lampTopic, "ON")})
+		}},
+		{"dismissed home tile", "closed_btn", func(t *testing.T, h *tapHarness, c *Client) {
+			c.setHomeCapable(true)
+			h.gw.surface.SetRefreshScheduler(nopRefresher{})
+			h.putHome(t, &surface.Widget{ID: "closed", Title: "Closed",
+				Refresh: &surface.Refresh{Every: "1d", Instructions: "Keep it current"},
+				Root:    homeAction("closed_btn", lampTopic, "ON")})
+			if _, kept, err := h.gw.surface.DismissHome("closed"); err != nil || !kept {
+				t.Fatalf("dismiss: kept=%v err=%v", kept, err)
 			}
 		}},
 	}
@@ -286,7 +141,7 @@ func TestTapsThatStayTurns(t *testing.T) {
 			h := newTapHarness(t)
 			c := h.owner()
 			if tc.setup != nil {
-				tc.setup(h, c)
+				tc.setup(t, h, c)
 			}
 			h.tap(c, tc.action)
 			if n := h.turns(t); n != 1 {
@@ -307,8 +162,22 @@ func TestTapsThatStayTurns(t *testing.T) {
 	h.mqtt.set(func(st *types.MQTTServiceStatus) { st.ApprovalDisabled = true; st.ApprovalExemptTopics = nil })
 	c := h.owner()
 	h.tap(c, "fan")
-	if ack := waitFrame(t, c); ack["type"] != "surface_ack" || h.turns(t) != 0 {
-		t.Fatalf("approval off: got %v and %d turns", ack, h.turns(t))
+	wantAck(t, c, "fan")
+	if h.turns(t) != 0 {
+		t.Fatal("approval off: a turn was made")
+	}
+}
+
+// A client that is not shown the home screen cannot reach a home tile's
+// action at all: the existing stale_action answer, no publish, no turn.
+func TestTapOnHomeTileFromANonHomeClient(t *testing.T) {
+	h := newTapHarness(t)
+	h.putHome(t, &surface.Widget{ID: "lights", Title: "Lights", Root: homeAction("home_only", lampTopic, "ON")})
+	c := h.owner() // surface capable, not home capable
+	h.tap(c, "home_only")
+	wantError(t, c, "stale_action")
+	if len(h.mqtt.published()) != 0 || h.turns(t) != 0 || len(h.audit.records()) != 0 {
+		t.Fatal("a tap on an unseen home tile did something")
 	}
 }
 
@@ -326,6 +195,11 @@ func TestTapsRefusedWithoutATurn(t *testing.T) {
 			h.mqtt.err = errors.New("no PUBACK")
 			h.mqtt.mu.Unlock()
 		}},
+		{"publish times out", "mqtt_failed", func(h *tapHarness) {
+			h.mqtt.mu.Lock()
+			h.mqtt.err = context.DeadlineExceeded
+			h.mqtt.mu.Unlock()
+		}},
 		{"guard refuses", "mqtt_refused", func(h *tapHarness) {
 			h.gw.actionMQTT.guard = func(topic string) error {
 				if topic == lampTopic {
@@ -334,6 +208,7 @@ func TestTapsRefusedWithoutATurn(t *testing.T) {
 				return nil
 			}
 		}},
+		{"policy denies", "mqtt_refused", func(h *tapHarness) { h.setPolicy(policy.Deny) }},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -341,7 +216,16 @@ func TestTapsRefusedWithoutATurn(t *testing.T) {
 			tc.setup(h)
 			c := h.owner()
 			h.tap(c, "lamp")
-			wantError(t, c, tc.code)
+			msg := waitFrame(t, c)
+			if msg["type"] != "error_response" || msg["code"] != tc.code {
+				t.Fatalf("got %v, want error_response %s", msg, tc.code)
+			}
+			if tc.name == "publish times out" {
+				text, _ := msg["message"].(string)
+				if !strings.Contains(text, "may still reach") || !strings.Contains(text, "do not retry") {
+					t.Fatalf("timeout text = %q", text)
+				}
+			}
 			if pubs := h.mqtt.published(); len(pubs) != 0 {
 				t.Fatalf("published %+v", pubs)
 			}
@@ -349,51 +233,98 @@ func TestTapsRefusedWithoutATurn(t *testing.T) {
 				t.Fatal("a refused tap made a turn")
 			}
 			recs := h.audit.records()
-			if len(recs) != 1 || !strings.Contains(recs[0].Purpose, tc.code) {
-				t.Fatalf("audit = %+v, want one record naming %s", recs, tc.code)
+			if len(recs) != 1 || !strings.Contains(recs[0].Purpose, "result="+tc.code) {
+				t.Fatalf("audit = %+v, want one record with result=%s", recs, tc.code)
 			}
 		})
 	}
+}
 
-	// No MQTT service at all (MQTT not configured).
+func TestTapFollowsThePolicyTable(t *testing.T) {
+	// ask: the tap becomes a turn, where the tool's approval applies; the
+	// decision is recorded.
 	h := newTapHarness(t)
-	h.gw.actionMQTT.svc = nil
+	h.setPolicy(policy.Ask)
 	c := h.owner()
 	h.tap(c, "lamp")
-	wantError(t, c, "mqtt_unavailable")
-	if h.turns(t) != 0 {
-		t.Fatal("a tap without an MQTT service made a turn")
+	if h.turns(t) != 1 || len(h.mqtt.published()) != 0 {
+		t.Fatalf("ask: %d turns, %d publishes; want a turn and no publish", h.turns(t), len(h.mqtt.published()))
+	}
+	if recs := h.audit.records(); len(recs) != 1 || recs[0].Decision != policy.Ask || !strings.Contains(recs[0].Purpose, "result=turn_policy_ask") {
+		t.Fatalf("ask: audit = %+v", recs)
+	}
+	noFrame(t, c)
+
+	// allow, named in the table.
+	h = newTapHarness(t)
+	h.setPolicy(policy.Allow)
+	c = h.owner()
+	h.tap(c, "lamp")
+	wantAck(t, c, "lamp")
+	if recs := h.audit.records(); len(recs) != 1 || recs[0].Decision != policy.Allow || recs[0].Rule != "class:home.mqtt" {
+		t.Fatalf("allow: audit = %+v", recs)
+	}
+
+	// Tool policy off (no engine): allow, the exemption gate still
+	// applies, and only the log line is written.
+	h = newTapHarness(t)
+	h.gw.actionMQTT.audit = nil
+	c = h.owner()
+	h.tap(c, "lamp")
+	wantAck(t, c, "lamp")
+	h.tap(c, "fan")
+	if h.turns(t) != 1 || len(h.mqtt.published()) != 1 || len(h.audit.records()) != 0 {
+		t.Fatalf("policy off: %d turns, %d publishes, %d records", h.turns(t), len(h.mqtt.published()), len(h.audit.records()))
 	}
 }
 
-func TestTapIsRateLimited(t *testing.T) {
+func TestTapRateLimitIsPerTopic(t *testing.T) {
 	h := newTapHarness(t)
-	frozen := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	clock := func() time.Time { return frozen }
-	per := ratelimit.NewTokenBuckets(directPerActionBurst, directPerActionRate, directMaxActionKeys)
-	per.SetClock(clock)
-	global := ratelimit.NewTokenBuckets(directGlobalBurst, directGlobalRate, 1)
-	global.SetClock(clock)
-	h.gw.actionMQTT.perAction, h.gw.actionMQTT.global = per, global
-
+	h.frozenLimits()
 	c := h.owner()
-	for i := 0; i < directPerActionBurst; i++ {
-		h.tap(c, "lamp")
-		if msg := waitFrame(t, c); msg["type"] != "surface_ack" {
-			t.Fatalf("tap %d: got %v", i, msg)
+	// Two buttons on one topic share its allowance.
+	for i := 0; i < directPerTopicBurst; i++ {
+		action := "lamp"
+		if i%2 == 1 {
+			action = "lamp_on"
 		}
+		h.tap(c, action)
+		wantAck(t, c, action)
 	}
-	h.tap(c, "lamp")
+	h.tap(c, "lamp_on")
 	wantError(t, c, "rate_limited")
-	if pubs := h.mqtt.published(); len(pubs) != directPerActionBurst {
-		t.Fatalf("published %d, want %d", len(pubs), directPerActionBurst)
+	// Hammering the limited topic must not drain the shared bucket.
+	for i := 0; i < 3*directGlobalBurst; i++ {
+		h.tap(c, "lamp")
+		wantError(t, c, "rate_limited")
+	}
+	h.tap(c, "desk")
+	wantAck(t, c, "desk")
+	if pubs := h.mqtt.published(); len(pubs) != directPerTopicBurst+1 {
+		t.Fatalf("published %d, want %d", len(pubs), directPerTopicBurst+1)
 	}
 	if h.turns(t) != 0 {
 		t.Fatal("a limited tap made a turn")
 	}
-	recs := h.audit.records()
-	if last := recs[len(recs)-1]; !strings.Contains(last.Purpose, "rate_limited") {
-		t.Fatalf("last audit record = %+v", last)
+}
+
+func TestTapGlobalLimit(t *testing.T) {
+	h := newTapHarness(t)
+	h.frozenLimits()
+	// A per-topic allowance larger than the global one, so the global
+	// bucket is the limit.
+	roomy := ratelimit.NewTokenBuckets(10*directGlobalBurst, directPerTopicRate, directMaxTopicKeys)
+	roomy.SetClock(func() time.Time { return time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC) })
+	h.gw.actionMQTT.perTopic = roomy
+	c := h.owner()
+	for i := 0; i < directGlobalBurst; i++ {
+		h.tap(c, "lamp")
+		wantAck(t, c, "lamp")
+	}
+	h.tap(c, "desk")
+	wantError(t, c, "rate_limited")
+	if n := len(h.mqtt.published()); n != directGlobalBurst {
+		t.Fatalf("published %d, want %d", n, directGlobalBurst)
 	}
 }
 
@@ -402,7 +333,7 @@ func TestTapWhileDrainingIsDeclined(t *testing.T) {
 	h.gw.shutdownMgr = NewShutdownManager(h.gw.logger, h.gw)
 	h.gw.shutdownMgr.state.Store(int32(StateDraining))
 	c := h.owner()
-	for _, action := range []string{"lamp", "ask"} {
+	for _, action := range []string{"lamp", "fan", "ask"} {
 		h.tap(c, action)
 		if msg := waitFrame(t, c); msg["type"] != "system" || !strings.Contains(msg["content"].(string), "restarting") {
 			t.Fatalf("%s: got %v, want the restarting notice", action, msg)
@@ -414,7 +345,49 @@ func TestTapWhileDrainingIsDeclined(t *testing.T) {
 	if h.turns(t) != 0 {
 		t.Fatal("a turn was made while draining")
 	}
-	if recs := h.audit.records(); len(recs) != 1 || !strings.Contains(recs[0].Purpose, "draining") {
-		t.Fatalf("audit = %+v, want one draining record for the bound action", recs)
+	// Only the tap that would have been a direct publish is recorded; the
+	// non-exempt topic and the plain action are not.
+	recs := h.audit.records()
+	if len(recs) != 1 || !strings.Contains(recs[0].Purpose, "topic="+lampTopic+" result=draining") {
+		t.Fatalf("audit = %+v, want one draining record for lamp", recs)
+	}
+}
+
+// A drain that begins after the publish was scheduled is caught by the
+// check inside the publish goroutine.
+func TestDrainAfterThePublishWasScheduled(t *testing.T) {
+	h := newTapHarness(t)
+	c := h.owner()
+	plan := h.gw.planDirectPublish(c, h.key, tapMessage(h.key, "lamp"))
+	if !plan.direct() {
+		t.Fatalf("plan = %+v, want a direct publish", plan)
+	}
+	h.gw.shutdownMgr = NewShutdownManager(h.gw.logger, h.gw)
+	h.gw.shutdownMgr.state.Store(int32(StateDraining))
+	h.gw.sendDirectPublish(context.Background(), plan.ev, plan.svc, directQoS(plan.st))
+	if msg := waitFrame(t, c); msg["type"] != "system" {
+		t.Fatalf("got %v, want the restarting notice", msg)
+	}
+	if len(h.mqtt.published()) != 0 {
+		t.Fatal("published after the drain began")
+	}
+	if recs := h.audit.records(); len(recs) != 1 || !strings.Contains(recs[0].Purpose, "result=draining") {
+		t.Fatalf("audit = %+v", recs)
+	}
+}
+
+func TestTapQoSIsClamped(t *testing.T) {
+	h := newTapHarness(t)
+	h.mqtt.set(func(st *types.MQTTServiceStatus) { st.QoS = 7 })
+	c := h.owner()
+	h.tap(c, "lamp")
+	wantAck(t, c, "lamp")
+	if pubs := h.mqtt.published(); len(pubs) != 1 || pubs[0].qos != 0 {
+		t.Fatalf("published %+v, want QoS 0", pubs)
+	}
+	for q := byte(0); q <= 2; q++ {
+		if got := directQoS(types.MQTTServiceStatus{QoS: q}); got != q {
+			t.Errorf("directQoS(%d) = %d", q, got)
+		}
 	}
 }

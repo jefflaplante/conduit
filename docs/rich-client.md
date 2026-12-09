@@ -257,48 +257,81 @@ An `action` node is a button. By default a tap is an ordinary user turn
 ```
 
 `topic` is one exact topic: non-empty, at most 256 bytes of UTF-8, no `+` or
-`#` anywhere, no leading `$`, no NUL. `payload` is a string of at most 4096
-bytes of UTF-8 (JSON goes in as a string); `""` is allowed and publishes an
-empty message. No other keys: QoS is `mqtt.qos` from config and a direct
-publish is never retained. A bad `mqtt` object is a scene error at put or
-patch time, naming the node and the property.
+`#` anywhere, no leading `$`, no control characters (NUL included), no
+leading or trailing white space. `payload` is a non-empty string of at most
+4096 bytes of UTF-8 (JSON goes in as a string), as for the MQTT tool. No
+other keys: QoS is `mqtt.qos` from config and a direct publish is never
+retained. A bad `mqtt` object is a scene error at put or patch time, naming
+the node and the property.
+
+#### When a tap is a direct publish
 
 A tap on such an action is published straight to the broker, with no agent
-turn, no stored message and nothing in the transcript, when all of these hold:
+turn, no stored message and nothing in the transcript, when all of these
+hold:
 
 - the tap comes from an owner connection (any other token's tap is a turn);
-- the MQTT service is configured, `mqtt.publish_allowed` is true, and the
-  topic is exempt from approval (`mqtt.approval.required` false, or an
-  `mqtt.approval.exempt` filter matches it), the same rule under which the
-  MQTT tool publishes without asking;
-- every node on screen with that `action_id` (canvas, pinned widgets, home
-  tiles) carries the same `mqtt`.
+- every node the user can see with that `action_id` (canvas, pinned widgets,
+  and home tiles for clients shown the home screen; hidden or dismissed
+  tiles do not count) carries the same `mqtt`;
+- MQTT is enabled in config (`mqtt.enabled`), so the gateway has an MQTT
+  service; this does not depend on the `with_mqtt` build tag, which only adds
+  the MQTT tool;
+- `mqtt.publish_allowed` is true and the topic is exempt from approval
+  (`mqtt.approval.required` false, or an `mqtt.approval.exempt` filter
+  matches it), the same rule under which the MQTT tool publishes without
+  asking;
+- the tool policy table (`tool_policy`) does not answer `ask` for class
+  `home.mqtt.publish`.
 
-If publishing is off or the topic needs approval, the tap is an ordinary turn
-as before, and the model publishes through the MQTT tool, where approval
-applies. There is no approval prompt outside a session.
+If any of these fails, the tap is an ordinary turn as before, and the model
+publishes through the MQTT tool, where approval applies. There is no approval
+prompt outside a session. MQTT not enabled at all is in this group: the tap is
+a turn.
 
-Once a tap takes the direct path it is answered without a turn:
+The tool policy table is enforced on this path even while the tool policy is
+otherwise in shadow mode (this path has no earlier behaviour to keep): `deny`
+refuses the tap, `ask` makes it a turn, `allow` (the default when nothing is
+configured) publishes. With `tool_policy.mode: off` there is no table and the
+path behaves as `allow`; the approval exemption still applies.
+
+#### How a direct publish is answered
+
+Once a tap is a direct publish it never becomes a turn:
 
 | Outcome | Answer |
 |---|---|
-| Published (broker acknowledged at QoS 1 and 2) | `surface_ack {action_id, widget_id?, request_id?, ok: true}` |
-| Gateway draining | the usual "Gateway is restarting" `system` frame |
-| No MQTT service, or the broker is not connected | `error_response` code `mqtt_unavailable` |
-| More than 5 taps at once on one action (then 1 a second), or 20 at once across all actions (then 5 a second) | `error_response` code `rate_limited` |
+| Published (at QoS 1 or 2 the broker acknowledged it; at QoS 0 it was sent) | `surface_ack {action_id, widget_id?, request_id?, ok: true}` |
+| Gateway draining (checked when the tap arrives and again just before sending) | the usual "Gateway is restarting" `system` frame |
+| MQTT is enabled but the broker is not connected | `error_response` code `mqtt_unavailable`. Not a turn: the tool would fail the same way, after a model call |
+| The tool policy says `deny` for `home.mqtt.publish` | `error_response` code `mqtt_refused` |
 | Refused by the gateway's publish guard (a hook for later per-device rules; none is set today) | `error_response` code `mqtt_refused` |
-| The publish failed or timed out (3 s) | `error_response` code `mqtt_failed` |
+| More than 5 taps at once on one topic (then 1 a second), or 20 at once across all topics (then 5 a second) | `error_response` code `rate_limited` |
+| The publish failed, or was not confirmed within 3 seconds | `error_response` code `mqtt_failed`. After a timeout the command was not confirmed and may still reach the device; the client should not retry automatically |
 
-Nothing is queued or retried. Every direct publish, sent or refused, is
-logged (topic, action id, client name, result, payload size; never the
-payload) and recorded in the tool policy decision log
-(`<data_dir>/logs/policy-decisions.jsonl`, see `conduit policy report`) as
-class `home.mqtt.publish` with origin `tap`, the topic as target and the
-result in `purpose`. The log lower-cases the target; the log line keeps the
-topic as published.
+The rate limit is per topic, so several buttons driving one device share one
+allowance; a topic refused by its own limit does not use up the shared one.
+Nothing is queued or retried.
 
-Operator note. A direct publish happens only for topics you exempt, so
-exempt exact topics, one per device command:
+#### Audit
+
+Every direct publish, sent or refused, writes a log line (topic, action id,
+client name, result, payload size; never the payload). It is also recorded in
+the tool policy decision log (`<data_dir>/logs/policy-decisions.jsonl`, see
+`conduit policy report`) as class `home.mqtt.publish` with origin `tap` and
+tool `surface_action`. In that record `decision` is the policy table's answer,
+not the outcome; the outcome is `result=` in `purpose`, which starts with
+`topic_bytes=N topic=<topic>`: the topic exactly as published (the record's
+`target` is lower-cased, as for every record). A tap the policy sent to a
+turn is recorded with `result=turn_policy_ask`. A tap that was never a direct
+publish (a non-exempt topic, say) is not recorded here. With
+`tool_policy.mode: off`, or when the decision log cannot be opened, only the
+log line is written.
+
+#### Operator note
+
+A direct publish happens only for topics you exempt, so exempt exact topics,
+one per device command:
 
 ```json
 "mqtt": {
@@ -315,7 +348,9 @@ An exempt entry is an MQTT topic filter, and the exemption applies to the
 MQTT tool as well, so the model may publish there without asking too. A
 filter such as `zigbee2mqtt/+/set` exempts every device under it, locks and
 garage doors included. `*` is not a wildcard: it matches only a level that is
-literally `*`.
+literally `*`. To keep a device's taps as turns while its topic stays exempt
+for the tool, or to block taps entirely, use `tool_policy` class
+`home.mqtt.publish` (`ask` or `deny`).
 
 ### Icons
 

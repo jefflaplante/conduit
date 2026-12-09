@@ -82,9 +82,6 @@ func (g *Gateway) buildToolServices(
 	if g.mqttService != nil {
 		mqttSvc = mqtt.NewServiceAdapter(g.mqttService)
 	}
-	// Taps on surface actions with a fixed MQTT publish go through the
-	// same service, so there is one broker connection.
-	g.actionMQTT.svc = mqttSvc
 
 	// Build BrainService interface value (nil if disabled).
 	var brainSvcAdapter types.BrainService
