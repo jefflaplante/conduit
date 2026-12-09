@@ -1199,7 +1199,9 @@ Home devices for rich clients: a registry of lights, switches, covers,
 locks, alarm panels, thermostats, sensors and Home Assistant scenes and
 scripts, shown live in `entity` nodes and switched with a tap under a
 per-domain safety policy. Off by default; with `enabled` false nothing is
-built. Read at startup only (a change needs a restart). See the operator's
+built. Live state and controls also need `surface.enabled` (state is sent
+only for devices on a scene a client is shown) and `Canvas`/`Widget` in
+`tools.enabled_tools` for the agent to draw tiles. Read at startup only (a change needs a restart). See the operator's
 guide, [Home Control](reference/home.md), and the wire contract in
 [docs/rich-client.md](docs/rich-client.md#home-devices).
 

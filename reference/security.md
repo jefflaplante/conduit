@@ -265,13 +265,27 @@ in clear: the gateway warns at startup and the health check warns.
 
 **Known limitation: `secrets_file` is not protected.** The config file, its
 `.bak` and its approved snapshot are in the sandbox-protected set: the
-agent's `Write`, `Edit` and `Bash` tools refuse them. The `secrets_file`
-and the process environment are not in that set. A value written as
-`${VAR}` in config.json is therefore only as safe as the file it comes
-from. Mitigation: write `home.home_assistant.url` literally in config.json
-(never `${HA_URL}`), so the destination of the token and every command
-cannot be changed outside config.json; keep `secrets_file` outside
-`tools.sandbox.allowed_paths`.
+`Write` and `Edit` tools refuse them, and the `Bash` tool refuses commands
+that could write them. That `Bash` refusal is best-effort pattern matching
+(`internal/tools/bash_protect.go`): a path assembled at run time gets past
+it, and the startup check of the approved config catches what it misses.
+The `secrets_file` and the process environment are in no protected set and
+have no startup check. A value written as `${VAR}` in config.json is
+therefore only as safe as the place it comes from.
+
+- Keeping `secrets_file` outside `tools.sandbox.allowed_paths` keeps it from
+  the `Read`, `Write` and `Edit` tools only. `Bash` confines its working
+  directory to the sandbox, not the paths a command names
+  (`internal/tools/exec.go`), so an agent with the `Bash` tool can in
+  principle read or rewrite the secrets file. A Home Assistant token (or
+  any other `${VAR}` value) kept there is only as protected as the host
+  account the gateway runs as.
+- The real defence for the Home Assistant URL is to write
+  `home.home_assistant.url` literally in config.json (never `${HA_URL}`).
+  Then the destination of the token and of every command can only change
+  through the config file, which the agent cannot write without the
+  owner's approval and the startup check. A rewritten token alone still
+  goes to that literal URL.
 
 **Untrusted device text.** Device names, areas and sensor text come from the
 broker and Home Assistant. The registry strips control and format

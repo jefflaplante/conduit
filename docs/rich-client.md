@@ -879,10 +879,11 @@ outside it.
 #### Health
 
 `GET /api/status` has a `home` check while home devices are on:
-`crit` when the MQTT broker is disconnected (only when an MQTT source,
-zigbee2mqtt or mappings, is configured) or the registry's dispatcher
-has stopped; `warn` when an MQTT source is read-only (`mqtt.publish_allowed`
-off) or when a
+`crit` when the MQTT broker is disconnected (only when MQTT is in use:
+zigbee2mqtt or mappings are configured, or no Home Assistant source is
+enabled, `HomeConfig.NeedsMQTT`) or the registry's dispatcher
+has stopped; `warn` when, under the same condition, the MQTT sources are
+read-only (`mqtt.publish_allowed` off) or when a
 zigbee2mqtt source is configured and no device list arrived within 60 s of
 startup; `ok` otherwise (also during those first 60 s, with "waiting for
 the zigbee2mqtt device list"). The detail has counts only (entities,

@@ -200,8 +200,8 @@ both MQTT sources and Home Assistant the level is the worse of the two.
 
 | Level | Meaning |
 |---|---|
-| `crit` | The MQTT broker is disconnected (only when zigbee2mqtt or mappings are configured); the registry's dispatcher stopped; Home Assistant rejected the token (the source stops and does not retry); the Home Assistant source failed to start or its transport stopped; Home Assistant has not connected within 60 s of startup; its WebSocket has been down for more than 60 s |
-| `warn` | Read-only: an MQTT source is configured and `mqtt.publish_allowed` is off; zigbee2mqtt is configured and no device list arrived within 60 s of startup; Home Assistant states come from the REST fallback (read-only, up to 30 s old); a Home Assistant registry change has waited more than 30 s for a refresh (those entities take no commands); Home Assistant registry elements were dropped; the Home Assistant URL is plain `http` |
+| `crit` | The MQTT broker is disconnected (only when MQTT is in use: zigbee2mqtt or mappings are configured, or no Home Assistant source is enabled); the registry's dispatcher stopped; Home Assistant rejected the token (the source stops and does not retry); the Home Assistant source failed to start or its transport stopped; Home Assistant has not connected within 60 s of startup; its WebSocket has been down for more than 60 s |
+| `warn` | Read-only: MQTT is in use (same condition) and `mqtt.publish_allowed` is off; zigbee2mqtt is configured and no device list arrived within 60 s of startup; Home Assistant states come from the REST fallback (read-only, up to 30 s old); a Home Assistant registry change has waited more than 30 s for a refresh (those entities take no commands); Home Assistant registry elements were dropped; the Home Assistant URL is plain `http` |
 | `ok` | Everything else, including the first 60 s while waiting for the zigbee2mqtt device list (the detail says "waiting for the zigbee2mqtt device list"). `home_assistant.read_only` shows in the detail but does not warn |
 
 ```bash

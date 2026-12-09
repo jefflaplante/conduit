@@ -88,10 +88,11 @@ devices. The gateway logs a warning when an untagged token declares
 The tool policy table (`tool_policy`) is enforced on taps for classes
 `home.<domain>.<action>` (for example `home.lock.unlock`) and
 `home.mqtt.publish`, even while the rest of the policy is in shadow mode.
-`deny` and `ask` both refuse a tap (a tap has no turn to ask in), so a
-`tool_policy.default` of `ask` refuses every tap. The gateway logs one
-warning at startup when the table refuses any home class; the fix is
-`"home": "allow"` in `tool_policy.classes`. `allow` (the default) only lets
+`deny` refuses both kinds of tap. `ask` refuses a tap on an `entity` node
+(it has no turn to ask in) and turns a tap on an MQTT `action` button into
+an ordinary agent turn. So a `tool_policy.default` of `ask` refuses every
+entity tap. The gateway logs one warning at startup when the table refuses
+any home class; the fix is `"home": "allow"` in `tool_policy.classes`. `allow` (the default) only lets
 the tap reach the tiers; it does not skip a confirmation or a code.
 
 ### Why scenes and scripts confirm by default
@@ -123,7 +124,8 @@ the agent switch that device without asking in a live conversation.
 | `mqtt.publish_allowed: true` | commands to zigbee2mqtt devices | Without it zigbee2mqtt entities are read-only and the `home` health check warns |
 | A Home Assistant long-lived access token | the Home Assistant source | Create it in Home Assistant under your user profile, Security |
 | A rich client that declares `entities` | taps and live tiles | A client build that predates entity nodes draws nothing for them (clients skip node types they do not know) |
-| `surface.enabled: true`, and `Canvas`/`Widget` in `tools.enabled_tools` | the agent drawing dashboards | See [docs/rich-client.md](../docs/rich-client.md#connecting-a-client) |
+| `surface.enabled: true` | **required** for any live state or control | State is pushed, and taps accepted, only for devices on a scene the client is shown (home tiles and the open session). Without the surface nothing is shown and every tap is `not_shown`. See [docs/rich-client.md](../docs/rich-client.md#connecting-a-client) |
+| `"Canvas"` and `"Widget"` in `tools.enabled_tools` | **required** to get tiles drawn | The agent draws `entity` nodes with these tools; there is no other way to put a device on screen |
 | `"Home"` in `tools.enabled_tools` | the agent listing or operating devices | Optional |
 
 No build tag is needed for home devices, the Home Assistant source or the
@@ -131,9 +133,13 @@ No build tag is needed for home devices, the Home Assistant source or the
 
 ## Enable it, step by step
 
-1. Edit the config file. Start small: one source, read-only where you can.
+1. Edit the config file. Turn on the surface, add `Canvas` and `Widget`
+   to your existing `tools.enabled_tools` list, and start small: one
+   source, read-only where you can.
 
    ```json
+   "surface": {"enabled": true},
+   "tools": {"enabled_tools": ["Canvas", "Widget"]},
    "home": {
      "enabled": true,
      "home_assistant": {
@@ -269,7 +275,8 @@ not in zigbee2mqtt or Home Assistant.
 **Write the URL literally.** The URL decides where the token and every
 command are sent. config.json is protected from the agent's file tools
 (only `update_config` changes it, and it refuses this key), but an
-environment variable and the `secrets_file` are not. `${HA_URL}` would be
+environment variable and the `secrets_file` are not: an agent with the
+`Bash` tool can in principle rewrite the secrets file. `${HA_URL}` would be
 expanded from them, so keep the URL itself in config.json. See
 [Security](security.md#home-control).
 
@@ -518,7 +525,8 @@ An `action` node can carry a fixed publish, for a device with no entity id:
 An owner's tap is published with no agent turn only when MQTT is enabled,
 `mqtt.publish_allowed` is on, the topic is approval-exempt, and the tool
 policy does not say `ask` for `home.mqtt.publish`. Otherwise the tap becomes
-an ordinary agent turn. Limits: 5 taps at once per topic (then 1 a second),
+an ordinary agent turn, except that a policy `deny` refuses the tap
+(`mqtt_refused`, no turn). Limits: 5 taps at once per topic (then 1 a second),
 20 at once across all topics (then 5 a second). With a zigbee2mqtt source,
 a direct publish under its base topic is refused unless every entity of the
 device is `direct` and controllable and the payload sets only properties
@@ -533,8 +541,8 @@ host.
 
 | State | Cause |
 |---|---|
-| `crit` | MQTT broker disconnected (only when an MQTT source is configured); the registry's dispatcher stopped; Home Assistant rejected the token; the Home Assistant source failed to start or its transport stopped; Home Assistant not connected 60 s after startup, or its WebSocket down for more than 60 s |
-| `warn` | read-only because `mqtt.publish_allowed` is off (with an MQTT source); no zigbee2mqtt device list 60 s after startup; Home Assistant states from the REST fallback; a Home Assistant registry change waiting more than 30 s; Home Assistant registry elements dropped; Home Assistant URL is plain `http` |
+| `crit` | MQTT broker disconnected (only when zigbee2mqtt or mappings are configured, or no Home Assistant source is enabled); the registry's dispatcher stopped; Home Assistant rejected the token; the Home Assistant source failed to start or its transport stopped; Home Assistant not connected 60 s after startup, or its WebSocket down for more than 60 s |
+| `warn` | read-only because `mqtt.publish_allowed` is off (same condition); no zigbee2mqtt device list 60 s after startup; Home Assistant states from the REST fallback; a Home Assistant registry change waiting more than 30 s; Home Assistant registry elements dropped; Home Assistant URL is plain `http` |
 | `ok` | everything else, including the first 60 s while waiting for the zigbee2mqtt device list |
 
 `home_assistant.read_only` is shown in the detail but does not warn: you
@@ -556,7 +564,8 @@ chose it. See [Health Monitoring](health-monitoring.md#home-check).
 | `config accept` or startup fails with `home_assistant: token is empty` | `${HA_TOKEN}` is not set in the environment of that command | Put `HA_TOKEN=...` in the `secrets_file` so every command finds it |
 | `home assistant rejected the access token (not retrying)` | Wrong, revoked or expired token (`auth_invalid`) | Create a new long-lived token, update the secret, restart |
 | A client draws nothing where an entity node should be | The client build predates entity nodes, or did not declare `entities`, or the connection is not an owner token | Update the client; use an owner token |
-| Taps on all devices refused with a message to ask the assistant | `tool_policy` answers `ask` for home classes (for example `default: ask`) | Add `"home": "allow"` to `tool_policy.classes` |
+| No tiles at all, or every tap answered `not_shown` | `surface.enabled` is off, or `Canvas`/`Widget` are not in `tools.enabled_tools`, so no scene holds the device | Turn on the surface, enable the tools, restart, and ask the agent to draw a tile |
+| Taps on all entity controls refused with a message to ask the assistant | `tool_policy` answers `ask` for home classes (for example `default: ask`) | Add `"home": "allow"` to `tool_policy.classes` |
 
 ## Limits and known gaps
 
