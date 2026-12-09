@@ -200,7 +200,15 @@ agent's index and answers `describe` for it, exactly as for a built-in node
   scalar kinds). Every node still gets `id`, `tone`, `href` and the layout
   properties from the gateway. Links, html, images, actions, checklists and
   containers stay built in, because the gateway checks or acts on them. A
-  declaration cannot replace a built-in type.
+  declaration cannot replace a built-in type. Property names are lower case
+  (`[a-z][a-z0-9_]{0,31}`), and the names every node already has (`type`,
+  `id`, `tone`, `href`, `children`, the layout properties) and `source`
+  (the live device binding of the built-in metric, gauge and spark, see
+  "Live values") are reserved: a declaration that uses one is refused.
+  A saved declaration that no longer passes these checks (for example one
+  saved before `source` was reserved) stays in the file but is left out,
+  and the gateway logs one warning per declaration at startup naming the
+  client and node type; the client must declare it again without it.
 - Only an owner connection's list is used: the summaries and notes reach the
   model. They are cut to one line, 100 and 600 characters.
 - Declarations are kept per client name and saved in
@@ -566,7 +574,14 @@ differs from the last one recorded. Recording starts when a spark first
 references the entity (from the reading at that moment) and continues
 while one does: the sparks on visible home tiles (also while no client is
 connected, so a kiosk that reconnects finds its trend) and on each
-entities client's active session, refreshed at least once a second. An
+entities client's active session, refreshed at least once a second. That
+periodic refresh reads only scenes already in memory: it never loads a
+session or the home screen from the database, so a session not in memory
+(or a home screen not yet loaded since the start) contributes no sparks
+until a snapshot brings it in. A snapshot is also sent when a spark bound
+to the state is added for an entity the client is already shown (or a
+spark moves from an attribute to the state), so its history arrives at
+once; removing one sends nothing. An
 entity no longer referenced is kept 15 minutes, so a tab switch does not
 lose it, and then dropped. At most 256 entities are tracked; beyond that
 the least recently referenced one that is not currently referenced makes

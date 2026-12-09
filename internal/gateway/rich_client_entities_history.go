@@ -13,8 +13,15 @@ import (
 // sparkReferenceEvery:
 //
 //   - the visible home tiles' sparks, whether or not a client is connected,
-//     so a kiosk that reconnects finds the trend kept;
+//     so a kiosk that reconnects finds the trend kept (once the home
+//     screen has been loaded since the start);
 //   - the sparks on the active session of each entities client.
+//
+// This runs every second, so it reads only what the surface store already
+// holds in memory (CachedSourceRefs): it never loads a session or the home
+// screen from the database and never evicts a session to make room. A
+// session not in memory contributes nothing here until the snapshot path
+// (which does load) brings it in.
 //
 // Entities no longer referenced are kept for the history's grace period
 // (entities.DefaultHistoryGrace) and then dropped; at most
@@ -44,7 +51,7 @@ func (p *entityPusher) referenceSparks(work []entityWork) {
 		return
 	}
 	set := map[string]struct{}{}
-	for _, id := range p.g.surface.HomeSourceRefs().SparkState {
+	for _, id := range p.g.surface.HomeCachedSourceRefs().SparkState {
 		set[id] = struct{}{}
 	}
 	sessions := map[string]struct{}{}
@@ -61,7 +68,7 @@ func (p *entityPusher) referenceSparks(work []entityWork) {
 			continue
 		}
 		sessions[key] = struct{}{}
-		for _, id := range p.g.surface.Store().SourceRefs(key).SparkState {
+		for _, id := range p.g.surface.Store().CachedSourceRefs(key).SparkState {
 			set[id] = struct{}{}
 		}
 	}

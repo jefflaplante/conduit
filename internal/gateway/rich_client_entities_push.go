@@ -76,6 +76,8 @@ type entityPusher struct {
 	// only).
 	hist  *entities.History
 	refAt time.Time
+	// encodeWarned: an unencodable entity was logged (fit).
+	encodeWarned bool
 
 	mu      sync.Mutex
 	pending map[string]entities.Entity
@@ -102,6 +104,7 @@ type entityClient struct {
 	stale     bool                // a delta was not sent: catch-up snapshot due
 	lastStale time.Time           // when the last catch-up snapshot went out
 	remainder []string            // shown ids of the snapshot not sent yet, in order
+	sparks    map[string]struct{} // state-bound spark ids when last checked
 	split     bool                // the oversized-snapshot warning was logged
 }
 
@@ -268,7 +271,12 @@ func (p *entityPusher) serve(w entityWork, pending map[string]entities.Entity) {
 	if forced || catchUp || check {
 		shown := p.g.stateEntities(c)
 		set := idSet(shown.ordered)
-		if forced || catchUp || !sameIDs(set, ec.shown) {
+		// A spark newly bound to the state of an entity already shown
+		// changes no id but needs a snapshot to bring its history; a
+		// spark that goes away needs none.
+		gained := gainsAny(shown.sparks, ec.sparks)
+		ec.sparks = shown.sparks
+		if forced || catchUp || gained || !sameIDs(set, ec.shown) {
 			ok := p.sendSnapshot(ec, shown)
 			ec.shown = set
 			if catchUp || !ok {
@@ -303,15 +311,14 @@ func (p *entityPusher) serve(w entityWork, pending map[string]entities.Entity) {
 	var list []entities.Entity
 	used := 0
 	if len(ec.remainder) > 0 {
-		rest := p.reg.Snapshot(ec.remainder)
-		n := p.fit(rest, 0) // at least one: the remainder always advances
-		list = rest[:n]
-		ec.remainder = entityIDs(rest[n:])
+		in, rest := p.fit(p.reg.Snapshot(ec.remainder), 0) // the remainder always advances
+		list = in
+		ec.remainder = entityIDs(rest)
 		used, _ = p.size(list)
 	}
-	k := p.fit(changes, used)
-	list = append(list, changes[:k]...)
-	ec.remainder = append(ec.remainder, entityIDs(changes[k:])...)
+	in, rest := p.fit(changes, used)
+	list = append(list, in...)
+	ec.remainder = append(ec.remainder, entityIDs(rest)...)
 	if len(list) == 0 {
 		return
 	}
@@ -355,73 +362,19 @@ func (p *entityPusher) sendSnapshot(ec *entityClient, shown stateShown) bool {
 			list[i].History = p.hist.Points(list[i].ID)
 		}
 	}
-	n := p.fit(list, 0)
-	ec.remainder = nil
-	if n < len(list) {
-		ec.remainder = ids[n:]
-		if !ec.split {
-			ec.split = true
-			p.g.logger.Warn("entity snapshot over the frame cap: sending it in parts over the next ticks",
-				"component", "home", "client_id", ec.client.ID, "entities", len(list), "first_frame", n, "cap_bytes", p.maxBytes)
-		}
+	in, rest := p.fit(list, 0)
+	ec.remainder = entityIDs(rest)
+	if len(rest) > 0 && !ec.split {
+		ec.split = true
+		p.g.logger.Warn("entity snapshot over the frame cap: sending it in parts over the next ticks",
+			"component", "home", "client_id", ec.client.ID, "entities", len(list), "first_frame", len(in), "cap_bytes", p.maxBytes)
 	}
-	data, err := p.frame(true, list[:n])
+	data, err := p.frame(true, in)
 	if err != nil {
 		p.g.logger.Error("entity_state not sent", "component", "home", "client_id", ec.client.ID, "error", err)
 		return false
 	}
 	return trySend(ec.client, data)
-}
-
-// frameOverhead is room left for a frame's own fields.
-const frameOverhead = 256
-
-// size is the encoded size of list's entries and whether it fits the cap.
-func (p *entityPusher) size(list []entities.Entity) (int, bool) {
-	total := 0
-	for _, e := range list {
-		b, err := json.Marshal(e)
-		if err != nil {
-			return 0, false
-		}
-		total += len(b) + 1
-	}
-	return total, total <= p.maxBytes-frameOverhead
-}
-
-// fit returns how many leading entries of list fit in a frame beside used
-// bytes of others. It is at least one when nothing else is in the frame,
-// so a sequence always makes progress (a single entry is far below the
-// cap). An entry whose history does not fit loses the history (in list)
-// and is measured again: history never costs an entity its place.
-func (p *entityPusher) fit(list []entities.Entity, used int) int {
-	budget := p.maxBytes - frameOverhead - used
-	n := 0
-	for i := range list {
-		size, ok := entrySize(list[i])
-		if ok && size > budget && list[i].History != nil {
-			list[i].History = nil
-			size, ok = entrySize(list[i])
-		}
-		if !ok {
-			break
-		}
-		budget -= size
-		if budget < 0 && !(i == 0 && used == 0) {
-			break
-		}
-		n = i + 1
-	}
-	return n
-}
-
-// entrySize is the encoded size of one entry, with its separator.
-func entrySize(e entities.Entity) (int, bool) {
-	b, err := json.Marshal(e)
-	if err != nil {
-		return 0, false
-	}
-	return len(b) + 1, true
 }
 
 func (p *entityPusher) frame(snapshot bool, list []entities.Entity) ([]byte, error) {

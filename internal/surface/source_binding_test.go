@@ -185,3 +185,77 @@ func TestDescribeSource(t *testing.T) {
 		}
 	}
 }
+
+// countingDisk counts loads.
+type countingDisk struct {
+	memSurfaceDisk
+	loads int
+}
+
+func (c *countingDisk) LoadSurface(key string) (*Op, error) {
+	c.loads++
+	return c.memSurfaceDisk.LoadSurface(key)
+}
+
+// The periodic lookup never loads a session from the persister, never
+// adds one and never evicts one; SourceRefs still loads.
+func TestCachedSourceRefsNeverLoadsOrEvicts(t *testing.T) {
+	disk := &countingDisk{memSurfaceDisk: memSurfaceDisk{saved: map[string][]byte{}}}
+	scene := func(id string) *Op {
+		return &Op{Op: OpCanvasSet, Canvas: &Canvas{Root: Node{"type": "spark", "source": map[string]interface{}{"entity": id}}}}
+	}
+	first := NewStore(DefaultLimits(), 1)
+	first.SetPersister(disk)
+	if _, err := first.Apply("saved", scene("sensor.water_flow")); err != nil {
+		t.Fatal(err)
+	}
+
+	s := NewStore(DefaultLimits(), 1) // full with one session
+	s.SetPersister(disk)
+	if _, err := s.Apply("live", scene("sensor.desk_plug_power")); err != nil {
+		t.Fatal(err)
+	}
+	loads := disk.loads
+	for i := 0; i < 5; i++ {
+		if r := s.CachedSourceRefs("saved"); r.IDs != nil {
+			t.Fatalf("answered for a session not in memory: %+v", r)
+		}
+		if r := s.CachedSourceRefs("nowhere"); r.IDs != nil {
+			t.Fatalf("unknown session: %+v", r)
+		}
+	}
+	if disk.loads != loads {
+		t.Fatalf("periodic lookup loaded %d times", disk.loads-loads)
+	}
+	s.mu.Lock()
+	_, live := s.sessions["live"]
+	n := len(s.sessions)
+	s.mu.Unlock()
+	if !live || n != 1 {
+		t.Fatalf("store changed: live %v, %d sessions", live, n)
+	}
+	if r := s.CachedSourceRefs("live"); !reflect.DeepEqual(r.SparkState, []string{"sensor.desk_plug_power"}) {
+		t.Fatalf("live: %+v", r)
+	}
+	// The snapshot path keeps its loading lookup.
+	if r := s.SourceRefs("saved"); !reflect.DeepEqual(r.SparkState, []string{"sensor.water_flow"}) || disk.loads == loads {
+		t.Fatalf("SourceRefs: %+v loads %d", r, disk.loads-loads)
+	}
+}
+
+// The home variant answers nothing before the home screen is loaded and
+// does not load it.
+func TestHomeCachedSourceRefsDoesNotLoad(t *testing.T) {
+	p := &memPersister{saved: []*Widget{{ID: "t", Root: Node{"type": "spark", "source": map[string]interface{}{"entity": "sensor.water_flow"}}}}}
+	hub := NewHub(NewStore(DefaultLimits(), 0))
+	hub.SetHomePersister(p)
+	if r := hub.HomeCachedSourceRefs(); r.IDs != nil {
+		t.Fatalf("before load: %+v", r)
+	}
+	if r := hub.HomeSourceRefs(); !reflect.DeepEqual(r.SparkState, []string{"sensor.water_flow"}) {
+		t.Fatalf("load: %+v", r)
+	}
+	if r := hub.HomeCachedSourceRefs(); !reflect.DeepEqual(r.SparkState, []string{"sensor.water_flow"}) {
+		t.Fatalf("after load: %+v", r)
+	}
+}

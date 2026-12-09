@@ -2,8 +2,11 @@ package gateway
 
 import (
 	"encoding/json"
+	"log/slog"
+	"math"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -97,7 +100,7 @@ func TestCommandableEntitiesIgnoreSources(t *testing.T) {
 	}
 	eh.setScene(t, eh.other, sourceNode("spark", "cover.garage_door", ""))
 	c := eh.client(t, "owner", eh.other)
-	if set := eh.gw.commandableEntities(c); !reflect.DeepEqual(set, commandSet{"switch.desk_lamp": {}}) {
+	if set := eh.gw.commandableEntities(c); !reflect.DeepEqual(set.ids, map[string]struct{}{"switch.desk_lamp": {}}) {
 		t.Fatalf("commandable = %v", set)
 	}
 	st := eh.gw.stateEntities(c)
@@ -214,18 +217,74 @@ func TestFitDropsHistoryNotTheEntity(t *testing.T) {
 	bareSize, _ := entrySize(bare)
 
 	p := &entityPusher{maxBytes: frameOverhead + smallSize + bareSize + 4}
-	list := []entities.Entity{small, big}
-	if n := p.fit(list, 0); n != 2 {
-		t.Fatalf("fit %d, want both entities", n)
+	in, rest := p.fit([]entities.Entity{small, big}, 0)
+	if len(in) != 2 || rest != nil {
+		t.Fatalf("fit %d (rest %d), want both entities", len(in), len(rest))
 	}
-	if list[0].History == nil || list[1].History != nil {
-		t.Fatalf("histories: %v / %v", list[0].History, list[1].History)
+	if in[0].History == nil || in[1].History != nil {
+		t.Fatalf("histories: %v / %v", in[0].History, in[1].History)
 	}
 	// With room, the history stays.
 	p.maxBytes = maxEntitySnapshotBytes
-	list = []entities.Entity{small, big}
-	if n := p.fit(list, 0); n != 2 || len(list[1].History) != len(hist) {
-		t.Fatalf("fit %d history %d", n, len(list[1].History))
+	in, _ = p.fit([]entities.Entity{small, big}, 0)
+	if len(in) != 2 || len(in[1].History) != len(hist) {
+		t.Fatalf("fit %d history %d", len(in), len(in[1].History))
+	}
+}
+
+// An entry that cannot be encoded is skipped with one warning, even as the
+// first entry, so the sequence (and a snapshot's remainder) always
+// advances.
+func TestFitSkipsUnencodableEntries(t *testing.T) {
+	logs := &syncBuffer{}
+	p := &entityPusher{g: &Gateway{logger: slog.New(slog.NewTextHandler(logs, nil))}, maxBytes: maxEntitySnapshotBytes}
+	bad := entities.Entity{ID: "sensor.broken\n", Attributes: map[string]any{"x": math.NaN()}}
+	ok1 := entities.Entity{ID: "sensor.a", State: "1"}
+	ok2 := entities.Entity{ID: "sensor.b", State: "2"}
+	in, rest := p.fit([]entities.Entity{bad, ok1, bad, ok2}, 0)
+	if len(in) != 2 || in[0].ID != "sensor.a" || in[1].ID != "sensor.b" || rest != nil {
+		t.Fatalf("in %v rest %v", entityIDs(in), entityIDs(rest))
+	}
+	// Only bad entries: nothing in, nothing left, no stall.
+	if in, rest := p.fit([]entities.Entity{bad}, 0); in != nil || rest != nil {
+		t.Fatalf("in %v rest %v", in, rest)
+	}
+	out := logs.String()
+	if strings.Count(out, "could not be encoded") != 1 || !strings.Contains(out, "sensor.broken") || strings.Contains(out, "broken\n") {
+		t.Fatalf("log: %s", out)
+	}
+	// The data in a frame built from what fit accepted encodes.
+	if _, err := json.Marshal(in); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Adding a spark bound to the state of an entity the client is already
+// shown (or switching a spark from an attribute to the state) changes no
+// id, but sends a snapshot so the history arrives; removing it does not.
+func TestSparkGainedOnShownEntitySendsSnapshot(t *testing.T) {
+	eh := newEntityHarness(t, true)
+	eh.setScene(t, eh.key, sourceNode("spark", "sensor.water_flow", "battery"))
+	c := eh.client(t, "owner", eh.key)
+	if m := eh.entityFrame(t, c); m["snapshot"] != true {
+		t.Fatalf("first frame %v", m)
+	}
+	eh.setScene(t, eh.key, sourceNode("spark", "sensor.water_flow", ""))
+	m := eh.entityFrame(t, c)
+	if m["snapshot"] != true {
+		t.Fatalf("no snapshot after the spark moved to the state: %v", m)
+	}
+	if got := historyOf(t, frameEntities(m)["sensor.water_flow"]); !reflect.DeepEqual(got, []float64{3}) {
+		t.Fatalf("history %v", got)
+	}
+	// Back to the attribute: same ids, a spark lost, no frame.
+	eh.setScene(t, eh.key, sourceNode("spark", "sensor.water_flow", "battery"))
+	eh.noEntityFrame(t, c)
+	// An entity node beside a new state spark on it: still a snapshot.
+	eh.setScene(t, eh.key, map[string]interface{}{"type": "entity", "entity": "sensor.water_flow"},
+		sourceNode("spark", "sensor.water_flow", ""))
+	if m := eh.entityFrame(t, c); m["snapshot"] != true {
+		t.Fatalf("no snapshot after a spark was added: %v", m)
 	}
 }
 
@@ -241,5 +300,61 @@ func TestEntityFrameUnchangedWithoutSources(t *testing.T) {
 	}
 	if strings.Contains(string(b), `"history"`) || strings.Contains(string(b), `"area"`) {
 		t.Fatalf("new keys in an old-style frame: %s", b)
+	}
+}
+
+// loadCounter is a surface persister that holds one saved session and
+// counts loads.
+type loadCounter struct {
+	mu    sync.Mutex
+	key   string
+	saved *surface.Op
+	loads int
+}
+
+func (l *loadCounter) SaveSurface(string, *surface.Op) error { return nil }
+func (l *loadCounter) DeleteSurface(string) error            { return nil }
+func (l *loadCounter) LoadSurface(key string) (*surface.Op, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.loads++
+	if key == l.key {
+		return l.saved, nil
+	}
+	return nil, nil
+}
+
+func (l *loadCounter) count() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.loads
+}
+
+// The once-a-second spark reference pass reads only sessions in memory: a
+// client whose active session is only on disk makes it neither load nor
+// evict anything; the snapshot path still loads it.
+func TestReferenceSparksNeverLoadsSessions(t *testing.T) {
+	eh := newEntityHarness(t, true)
+	disk := &loadCounter{key: "cold_session", saved: &surface.Op{Op: surface.OpSnapshot, Rev: 3, Canvas: &surface.Canvas{
+		Root: surface.Node{"type": "spark", "source": map[string]interface{}{"entity": "sensor.water_flow"}}}}}
+	eh.gw.surface.Store().SetPersister(disk)
+	c := eh.client(t, "owner", "cold_session")
+	work := []entityWork{{ec: &entityClient{client: c}}}
+	eh.h.push.referenceSparks(work)
+	if disk.count() != 0 {
+		t.Fatalf("the periodic pass loaded %d times", disk.count())
+	}
+	if eh.h.push.hist.Tracked() != 0 {
+		t.Fatalf("tracked %d from a session not in memory", eh.h.push.hist.Tracked())
+	}
+	// The snapshot path loads it, and from then on the pass sees it.
+	m := eh.entityFrame(t, c)
+	if _, ok := frameEntities(m)["sensor.water_flow"]; !ok || disk.count() == 0 {
+		t.Fatalf("snapshot %v loads %d", frameIDs(m), disk.count())
+	}
+	eh.h.push.refAt = time.Time{}
+	eh.h.push.referenceSparks(work)
+	if eh.h.push.hist.Points("sensor.water_flow") == nil {
+		t.Fatal("in-memory session not referenced")
 	}
 }

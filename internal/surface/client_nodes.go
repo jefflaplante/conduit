@@ -296,6 +296,50 @@ func rebuildClientNodesLocked() {
 	clientNodes.nodes = nodes
 }
 
+// UnusableClientNode is a saved declaration that no longer passes the
+// checks (a property name that became reserved, such as "source", or any
+// other rule), so it is left out. Client and Type are safe to log: the
+// client name is a valid id and the type keeps only [A-Za-z0-9_.-], at
+// most 40 characters.
+type UnusableClientNode struct {
+	Client, Type, Reason string
+}
+
+// UnusableClientNodes lists the saved declarations that are kept in the
+// file but left out of the vocabulary, sorted, so the gateway can say so
+// after UseClientNodeFile instead of dropping them silently.
+func UnusableClientNodes() []UnusableClientNode {
+	clientNodes.RLock()
+	defer clientNodes.RUnlock()
+	var out []UnusableClientNode
+	for _, client := range clientNodes.order {
+		for _, n := range clientNodes.byClient[client] {
+			if _, err := clientNodeSpec(n); err != nil {
+				out = append(out, UnusableClientNode{Client: client, Type: safeName(n.Type), Reason: oneLine(err.Error(), 120)})
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Client != out[j].Client {
+			return out[i].Client < out[j].Client
+		}
+		return out[i].Type < out[j].Type
+	})
+	return out
+}
+
+// safeName keeps the characters of an id ([A-Za-z0-9_.-]) and replaces any
+// other with '?', clipped to 40, for a log line.
+func safeName(s string) string {
+	r := []rune(clip(s, 40))
+	for i, c := range r {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '.' || c == '-') {
+			r[i] = '?'
+		}
+	}
+	return string(r)
+}
+
 // UseClientNodeFile makes path the place client declarations are saved and
 // loads what it holds. Call it before any saved scene is loaded: a scene
 // that uses a client-declared node only validates once the node is known.

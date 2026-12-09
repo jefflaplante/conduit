@@ -22,31 +22,35 @@ import "sort"
 // The two answers have different types (commandSet, stateShown), so the
 // command path cannot be handed the state set by mistake.
 
-// commandSet is the set of entity ids a client may command.
-type commandSet map[string]struct{}
+// commandSet is the set of entity ids a client may command. Its map is
+// unexported and only commandableEntities fills it (from entity nodes), so
+// a state set cannot be turned into a commandSet by assignment.
+type commandSet struct {
+	ids map[string]struct{}
+}
 
 func (s commandSet) has(id string) bool {
-	_, ok := s[id]
+	_, ok := s.ids[id]
 	return ok
 }
 
 // commandableEntities returns the entities on entity nodes of the scenes
 // the client is shown. Source references are deliberately not consulted.
 func (g *Gateway) commandableEntities(client *Client) commandSet {
-	set := commandSet{}
+	set := commandSet{ids: map[string]struct{}{}}
 	if !client.EntitiesCapable() || g.surface == nil {
 		return set
 	}
 	if client.HomeCapable() {
 		ids, _ := g.surface.HomeShownEntities()
 		for _, id := range ids {
-			set[id] = struct{}{}
+			set.ids[id] = struct{}{}
 		}
 	}
 	if key := client.SessionKey(); key != "" {
 		ids, _ := g.surface.Store().ShownEntities(key)
 		for _, id := range ids {
-			set[id] = struct{}{}
+			set.ids[id] = struct{}{}
 		}
 	}
 	return set

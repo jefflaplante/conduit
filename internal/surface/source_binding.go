@@ -161,6 +161,32 @@ func (s *Store) SourceRefs(sessionKey string) SourceRefs {
 	return SourceRefs{IDs: sortedIDs(st.sources), SparkState: sortedIDs(st.sparkState)}
 }
 
+// CachedSourceRefs is SourceRefs for a periodic caller: it answers only
+// for a session the store already holds in memory and reports none for
+// any other. It never loads from the persister, adds a session, evicts
+// one or touches its last use, so polling it cannot churn the store or
+// hit the database.
+func (s *Store) CachedSourceRefs(sessionKey string) SourceRefs {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st, ok := s.sessions[sessionKey]
+	if !ok {
+		return SourceRefs{}
+	}
+	return SourceRefs{IDs: sortedIDs(st.sources), SparkState: sortedIDs(st.sparkState)}
+}
+
+// HomeCachedSourceRefs is CachedSourceRefs for the home screen: none until
+// the saved home screen has been loaded, and it never tries to load it.
+func (h *Hub) HomeCachedSourceRefs() SourceRefs {
+	h.home.mu.Lock()
+	defer h.home.mu.Unlock()
+	if !h.home.loaded {
+		return SourceRefs{}
+	}
+	return h.home.store.CachedSourceRefs(homeKey)
+}
+
 // HomeSourceRefs is SourceRefs for the home screen (tiles neither hidden
 // nor dismissed). While the saved home screen cannot be loaded it
 // reports none.
