@@ -36,6 +36,7 @@ A rewrite of the Conduit gateway core in Go (single static binary, pure-Go SQLit
 │  │  • Heartbeat Monitoring     • Alert Processing          │  │
 │  │  • SSH Server (Wish)        • TUI (BubbleTea)           │  │
 │  │  • MQTT Event Ingest        • Kubernetes (client-go)    │  │
+│  │  • Home Devices (entities)  • Rich-Client Surface       │  │
 │  └─────────────────────────────────────────────────────────┘  │
 └───────────────────────────────────────────────────────────────┘
 ```
@@ -102,6 +103,11 @@ See [Getting Started](reference/getting-started.md) for detailed setup instructi
 - **[MQTT Integration](reference/mqtt.md)** — Subscribe to MQTT topics (zigbee2mqtt, Home Assistant) for real-time device data
 - **Event Buffering** — In-memory per-topic ring buffers with age-based pruning
 - **Heartbeat Monitoring** — Natural language rules in HEARTBEAT.md to check sensors and alert on anomalies
+- **[Home Control](reference/home.md)** (off by default) — A registry of home devices built from zigbee2mqtt, plain MQTT topics and Home Assistant. Rich clients draw live `entity` controls and the owner switches devices with a tap, without an agent turn, under a per-domain safety policy (direct, confirm, locked; locks and alarms only when allow-listed; alarm disarm needs a code). Home Assistant scenes and scripts run from a tile, confirmed by default. `metric`, `gauge` and `spark` nodes can show live device readings. The `Home` tool lets the agent list devices and, with the owner's approval, operate them
+- **Direct MQTT Buttons** — An `action` node can carry a fixed MQTT publish that a tap sends straight to the broker (approval-exempt topics only, rate-limited, audited)
+
+### Rich Clients
+- **[Surface and Home Screen](docs/rich-client.md)** — Native clients render a declarative scene graph (`Canvas`, `Widget`), pin home tiles, and offer device tools the agent calls through the `Device` tool (calls queued for an away client, delivered at least once)
 
 ### SRE & Infrastructure
 - **[Kubernetes Tool](reference/kubernetes.md)** — Native client-go integration with multi-cluster support, security tiers, pod exec, port forwarding, resource watch
@@ -212,6 +218,7 @@ Use `/model <alias>` to switch models. The provider auto-resolves based on the m
 | [Remote SSH](reference/remote-ssh.md) | Multi-host SSH execution with security tiers |
 | [Kubernetes](reference/kubernetes.md) | Multi-cluster K8s tool with security tiers |
 | [MQTT Integration](reference/mqtt.md) | MQTT event ingest for IoT/home automation |
+| [Home Control](reference/home.md) | Operator's guide: home devices, zigbee2mqtt, Home Assistant, scenes and scripts, live dashboards, the safety model |
 | [Advanced Features](reference/advanced-features.md) | SearchDB, prompt caching, and context compaction |
 | [Internal Subsystems](reference/internals.md) | Briefing (session summarization) |
 | [Security](reference/security.md) | Security considerations |
@@ -235,9 +242,14 @@ conduit/
 │   ├── tools/             # Tool registry and implementations
 │   │   ├── k8s/           # Kubernetes tool (client-go)
 │   │   ├── ssh/           # SSH remote execution tool
+│   │   ├── home/          # Home tool (home devices for the agent)
 │   │   └── mqtt/          # MQTT tool
 │   ├── channels/          # Channel adapters (Telegram, TUI)
 │   ├── mqtt/              # MQTT event ingest (zigbee2mqtt, HA)
+│   ├── entities/          # Home device registry, sources, safety policy
+│   │   └── ha/            # Home Assistant entity source
+│   ├── haclient/          # Home Assistant WebSocket/REST transport
+│   ├── surface/           # Rich-client scene graph and home screen
 │   ├── sessions/          # SQLite session storage
 │   ├── tui/               # BubbleTea terminal UI
 │   ├── ssh/               # Wish SSH server

@@ -272,7 +272,9 @@ conduit cron migrate-tz --from UTC --to America/New_York --file workspace/cron_j
 ### policy
 
 Review tool action policy decisions (see `tool_policy` in the configuration
-reference). Shadow mode records only; this is how to review it.
+reference). Shadow mode records only; this is how to review it. Taps on
+home device controls (`home.<domain>.<action>`) and direct MQTT buttons
+(`home.mqtt.publish`) are recorded here too, with origin `tap`.
 
 ```bash
 # Counts per class and decision, then every would-ask / would-deny call (last 24h)
@@ -281,6 +283,23 @@ conduit policy report
 # The whole shadow week, as JSON
 conduit policy report --since 168h --json
 ```
+
+### config
+
+Approve the config file after editing it by hand. The gateway only starts
+with the config the owner last approved (written by an approved
+`update_config`, or accepted here).
+
+```bash
+conduit --config /path/to/config.json config accept        # shows the key diff, type yes
+conduit --config /path/to/config.json config accept --yes  # for your own scripts
+```
+
+It shows each changed key as `old -> new` (secrets redacted), marks
+security-sensitive keys, and refuses a config that does not load (for
+example an enabled `home.home_assistant` whose `${HA_TOKEN}` is not set in
+this shell or the `secrets_file`). It refuses to run from inside the
+agent's tools. See [Startup check](configuration.md#startup-check-fails-closed).
 
 ### brain
 

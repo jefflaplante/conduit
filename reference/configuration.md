@@ -528,7 +528,7 @@ Optional email identity configuration for the agent. When configured, the agent'
 }
 ```
 
-Available tools: Read, Write, Edit, Bash, Glob, MemorySearch, Find, Facts, WebSearch, WebFetch, Message, Tts, Cron, Chain, Gateway, Context, Image, Brain, SessionsList, SessionsSend, SessionsSpawn, SessionsCancel (auto-enabled with SessionsSpawn), SessionStatus, google_workspace, Code (experimental code mode, off unless listed; see [CONFIG.md](../CONFIG.md#code-mode))
+Available tools: Read, Write, Edit, Bash, Glob, MemorySearch, Find, Facts, WebSearch, WebFetch, Message, Tts, Cron, Chain, Gateway, Context, Image, Brain, SessionsList, SessionsSend, SessionsSpawn, SessionsCancel (auto-enabled with SessionsSpawn), SessionStatus, google_workspace, Canvas, Widget and Device (rich clients, need `surface.enabled`), Home (registered only with `home.enabled`; see [Home Devices](#home-devices)), Code (experimental code mode, off unless listed; see [CONFIG.md](../CONFIG.md#code-mode))
 
 #### Bash Command Denylist
 
@@ -800,6 +800,101 @@ Approval settings sit in one `approval` block per tool (`mqtt`, `pagerduty`,
 SSH `require_approval` tiers) like any other key: the owner approves the diff,
 and a change that makes a tool ask less often is marked `LOWERS HUMAN APPROVAL`
 at the top of the approval prompt. See [Approval policy](#approval-policy).
+
+### Home Devices
+
+Home devices for rich clients: a registry of lights, switches, covers,
+locks, alarm panels, thermostats, sensors and Home Assistant scenes and
+scripts, shown live in `entity` nodes and switched with a tap under a
+per-domain safety policy. Off by default; with `enabled` false nothing is
+built. Live state and controls also need `surface.enabled` (state is sent
+only for devices on a scene a client is shown) and `Canvas`/`Widget` in
+`tools.enabled_tools` for the agent to draw tiles. Read at startup only (a change needs a restart). See the operator's
+guide, [Home Control](home.md), and the wire contract in
+[docs/rich-client.md](../docs/rich-client.md#home-devices).
+
+```json
+"home": {
+  "enabled": true,
+  "zigbee2mqtt": {"base_topic": "zigbee2mqtt"},
+  "mappings": [
+    {"id": "sensor.water_flow", "name": "Water flow", "topic": "acme/water/state",
+     "path": "flow", "unit": "L/min", "stale_after": "10m"}
+  ],
+  "home_assistant": {
+    "enabled": true,
+    "url": "https://homeassistant.example.com:8123",
+    "token": "${HA_TOKEN}",
+    "read_only": true
+  },
+  "control": {
+    "tiers": {"direct": ["light", "switch", "fan"], "confirm": ["cover", "climate", "valve"]},
+    "entities": {"scene.movie_night": {"tier": "direct"}},
+    "allow": ["lock.front_door"],
+    "rate": {"per_entity_burst": 5, "per_entity_per_minute": 60, "global_burst": 20, "global_per_minute": 300}
+  }
+}
+```
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `enabled` | bool | `false` | Turns home devices on. Needs `mqtt.enabled` when `zigbee2mqtt` or `mappings` is set, or when no enabled `home_assistant` source exists (startup fails otherwise). Home Assistant alone needs no MQTT |
+| `zigbee2mqtt` | object | absent | The zigbee2mqtt source. Absent or `null`: none |
+| `zigbee2mqtt.base_topic` | string | `zigbee2mqtt` | zigbee2mqtt's base topic; no `+` or `#`. The gateway subscribes to `<base_topic>/#` itself (feed-only) |
+| `zigbee2mqtt.max_devices_bytes` | int | `0` (= 8 MiB) | Cap on the retained `bridge/devices` message; negative is an error |
+| `zigbee2mqtt.name` | string | `zigbee2mqtt` | Source name |
+| `zigbee2mqtt.priority` | int | `0` | When two sources report one id, the higher priority wins |
+| `mappings` | array | `[]` | Plain MQTT topics turned into read-only sensors; at most 500, unique ids |
+| `mappings[].id` | string | required | `sensor.*` or `binary_sensor.*` |
+| `mappings[].name` | string | `""` | Display name |
+| `mappings[].topic` | string | required | One exact topic, no `+`, `#` or NUL, at most 256 bytes. Subscribed by the gateway (feed-only) |
+| `mappings[].path` | string | `""` (whole payload) | Dot path into a JSON payload, at most 8 segments of letters, digits, `_`, `-` |
+| `mappings[].unit` | string | `""` | Unit of the state |
+| `mappings[].device_class` | string | `""` | Passed to clients as an attribute |
+| `mappings[].binary` | object | absent | `{"on": "...", "off": "..."}`, two different values. Required for `binary_sensor`, refused for `sensor` |
+| `mappings[].area` | string | `""` | Room name shown with the entity |
+| `mappings[].stale_after` | duration | `0` (never) | Go duration (`10m`); without a message for that long the sensor shows unavailable |
+| `home_assistant` | object | absent | The Home Assistant source. Absent or `null`: none |
+| `home_assistant.enabled` | bool | `false` | Turns the source on |
+| `home_assistant.url` | string | required when enabled | `http` or `https` with a host; no user info, query or fragment. Write it literally, not as `${VAR}`: it decides where the token and every command go. `http` logs a warning and the health check warns |
+| `home_assistant.token` | string | required when enabled | Long-lived access token. Write `${HA_TOKEN}` and put the value in `secrets_file` or the environment. Empty is a load error (for CLI commands that load the config too); `[redacted]` is refused |
+| `home_assistant.ca_file` | string | `""` | Extra PEM CA for a private CA. Certificates are always verified |
+| `home_assistant.zigbee` | string | `zigbee2mqtt` | `zigbee2mqtt`: skip devices Home Assistant discovered from zigbee2mqtt (the zigbee2mqtt source commands them). `home_assistant`: take them; refused together with `home.zigbee2mqtt` |
+| `home_assistant.domains` | string[] | all | Narrows the domains taken, from: light, switch, fan, cover, lock, climate, alarm_control_panel, binary_sensor, scene, script, sensor |
+| `home_assistant.exclude` | string[] | `[]` | Entity id globs (`a-z 0-9 _ . *`, 1-128 characters each, at most 100) never taken |
+| `home_assistant.include_diagnostic` | bool | `false` | Also take `entity_category: diagnostic` entities |
+| `home_assistant.max_entities` | int | `0` (= 2000) | At most this many entities, at most 4000; taken in the domain order above, then by id |
+| `home_assistant.read_only` | bool | `false` | States only: no Home Assistant entity is controllable |
+| `home_assistant.priority` | int | `0` | Registry priority; at 0 an id also reported by an MQTT source keeps the MQTT source |
+| `home_assistant.name` | string | `home_assistant` | Source name; lowercase letters and `_` |
+| `control.tiers.direct` | string[] | `light`, `switch`, `fan`, `media_player` | Domains a tap acts on at once. A list given replaces the default |
+| `control.tiers.confirm` | string[] | `cover`, `climate`, `valve` | Domains whose every command asks first. `scene` and `script` are confirm whenever no list names them |
+| `control.tiers.locked` | string[] | `lock`, `alarm_control_panel` | Ask first, and only entities on `allow` are controllable. `lock` and `alarm_control_panel` are always locked: listing them elsewhere is an error |
+| `control.entities` | object | `{}` | Per-entity tier: `{"<id>": {"tier": "direct"\|"confirm"\|"locked"}}`. Locks and alarms only `locked`; sensors none |
+| `control.allow` | string[] | `[]` | Locked-tier entity ids that may be controlled (still with a confirmation; disarm also asks for the code) |
+| `control.rate.per_entity_burst` | int | `5` | Commands at once per entity (0 = default, negative is an error) |
+| `control.rate.per_entity_per_minute` | int | `60` | Sustained commands per entity |
+| `control.rate.global_burst` | int | `20` | Commands at once across all entities |
+| `control.rate.global_per_minute` | int | `300` | Sustained commands across all entities |
+
+A domain no list names is `confirm` when its source can command it.
+`sensor` and `binary_sensor` take no tier. The whole section is checked at
+load, so a mistake fails at startup with the key named.
+
+**MQTT keys that interact.** `mqtt.publish_allowed` must be `true` for
+zigbee2mqtt commands (without it those entities are read-only and the
+`home` health check warns). `mqtt.approval.exempt` decides two things: an
+`action` node's fixed MQTT publish is sent directly only for an exempt
+topic, and the agent's `Home` tool skips the approval prompt for a `direct`
+zigbee2mqtt device only when its `<base>/<name>/set` topic is exempt (in a
+live conversation). Exempt exact topics. `mqtt.approval` does not apply to
+the owner's taps on `entity` nodes: the tiers do.
+
+**update_config.** `home.enabled`, everything under `home.control` and
+everything under `home.home_assistant` are refused outright, even with the
+owner's approval, like `tool_policy`. Other `home` keys can be changed with
+approval and are flagged security-sensitive. Edit the refused keys in the
+file and run `conduit config accept`.
 
 ### Vector Search (Vecgo)
 
@@ -1138,7 +1233,20 @@ Classes and defaults:
 | `email.send.owner` | Email from the owner's account (email skill) | ask |
 
 A turn nobody can answer (cron, heartbeat, sub-agent, MCP, an automation
-token) turns `ask` into `deny`. Message and `google_workspace` accept an
+token) turns `ask` into `deny`.
+
+Enforced classes. Two paths enforce the table even in shadow mode, because
+they have no earlier behaviour to keep: a tap on an `entity` node (class
+`home.<domain>.<action>`, for example `home.lock.unlock`) and a tap on an
+`action` node with a fixed MQTT publish (`home.mqtt.publish`). There `deny`
+refuses the tap. `ask` also refuses an `entity` tap (a tap has no turn to ask
+in) and turns an MQTT action tap into an ordinary agent turn. `allow`, the
+default when nothing matches, lets the tap reach the device's tier,
+confirmation and code checks. With `mode: off` neither path consults the
+table. The gateway logs one warning at startup when the table refuses a home
+class; `"home": "allow"` in `classes` fixes it. The agent's `Home` tool and
+the `Device` tool (`device.call.<tool>`) are classified and recorded like
+other tools (shadow mode). Message and `google_workspace` accept an
 optional `purpose` argument, recorded with the decision and shown in approval
 prompts next to the message that started the turn.
 
@@ -1292,7 +1400,9 @@ mechanism as gated Kubernetes and SSH operations):
    line naming each one and the title says so. The check compares the parsed
    configs, so no key spelling, nesting or deletion of a parent section hides
    it.
-6. `tool_policy` keys are refused outright, even with approval.
+6. `tool_policy` keys, `home.enabled`, `home.control.*` and
+   `home.home_assistant.*` are refused outright, even with approval (see
+   [Home Devices](#home-devices)).
 
 ### Protected config file
 

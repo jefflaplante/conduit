@@ -95,7 +95,7 @@ Add an `mqtt` section to your config JSON:
 
 ## MQTT Tool
 
-The `MQTT` tool is automatically registered when MQTT is enabled. It uses action-based dispatch with five actions.
+The `MQTT` tool is compiled in with the `with_mqtt` build tag (`make build TOOLS=mqtt`, `make build-full`, or the `full` and `iot` container images) and registered when MQTT is enabled. The MQTT service itself (ingest, event rules, home devices, direct-publish buttons) is part of every build; only the tool needs the tag. It uses action-based dispatch with five actions.
 
 ### status
 
@@ -174,7 +174,7 @@ Publish a message to a topic. **Gated by `publish_allowed` config** (default `fa
 |-----------|------|----------|-------------|
 | `topic` | string | Yes | Target topic |
 | `payload` | string | Yes | JSON payload |
-| `qos` | int | No | QoS level (default 0) |
+| `qos` | int | No | QoS level (default 0; every publish is sent at QoS 1 or more so the broker acknowledges it) |
 | `retained` | bool | No | Retain message (default false) |
 
 ```json
@@ -250,6 +250,109 @@ Common topic patterns when using zigbee2mqtt:
 }
 ```
 
+## Home Devices and MQTT
+
+With `home.enabled` the gateway builds a registry of home devices (see
+[Home Control](home.md)). Two of its sources read MQTT: zigbee2mqtt
+(`home.zigbee2mqtt`) and topic mappings (`home.mappings`). They use the same
+MQTT connection as the `MQTT` tool. Home Assistant (`home.home_assistant`)
+does not use MQTT.
+
+### Feed-only subscriptions
+
+The gateway subscribes to `<base_topic>/#` and to every mapping topic
+itself, even when `mqtt.topics` does not list them. A filter `mqtt.topics`
+already covers (for example `#`) is not subscribed twice. A shared
+subscription in `mqtt.topics` (`$share/<group>/...`, EMQX's `$queue/...`)
+counts as its filter without the prefix.
+
+These extra subscriptions are **feed-only**. A message that only they match
+goes to the home device sources and nowhere else:
+
+| Consumer | Sees feed-only messages |
+|---|---|
+| Home device sources (zigbee2mqtt, mappings) | yes |
+| `MQTT` tool (`status`, `topics`, `recent`, `history`), event buffer, retained store, device list | no |
+| MQTT event rules (`mqtt.events`), even a rule on `#` | no |
+| `status.subscribed_topics` | no: it lists `mqtt.topics` only |
+
+So zigbee2mqtt traffic cannot fill `buffer_max_topics`, and neither the
+agent nor a rule sees it unless you add it to `mqtt.topics`. A message that
+`mqtt.topics` also matches is handled exactly as before and reaches the home
+sources once too.
+
+When an owner filter only partly overlaps a feed filter (owner
+`zigbee2mqtt/+/availability`, feed `zigbee2mqtt/#`), a broker may deliver
+a matching message once per subscription (MQTT 3.1.1 allows it). The `MQTT`
+tool and the event rules then see it twice, as with two overlapping filters
+of your own. Subscribe to the whole base topic, or to nothing under it, to
+avoid that.
+
+### Commands to devices
+
+Commands to zigbee2mqtt entities are published to
+`<base_topic>/<friendly name>/set` through this connection. They need
+`mqtt.publish_allowed: true`; without it those entities are read-only. They
+use `mqtt.qos` (raised to at least 1), are never retained, and are not
+retried. `mqtt.approval` does not apply to the owner's taps on entity
+controls (the home tiers do), but it does decide when the agent's `Home`
+tool may skip the approval prompt for a `direct` device.
+
+### Direct publish from action nodes
+
+A rich-client `action` node may carry a fixed publish:
+
+```json
+{"type": "action", "action_id": "office_lamp", "label": "Lamp",
+ "mqtt": {"topic": "acme/office/lamp/set", "payload": "{\"state\":\"TOGGLE\"}"}}
+```
+
+An owner's tap on it is published straight to the broker, with no agent
+turn and nothing in the transcript, when all of these hold:
+
+- every visible node with that `action_id` carries the same `mqtt`;
+- MQTT is enabled (no build tag needed);
+- `mqtt.publish_allowed` is true and the topic is exempt from approval
+  (`mqtt.approval.required` false, or an `approval.exempt` filter matches);
+- `tool_policy` does not answer `ask` for class `home.mqtt.publish`
+  (`deny` refuses the tap).
+
+Otherwise the tap is an ordinary agent turn and the model publishes through
+the `MQTT` tool, where approval applies. A direct publish uses `mqtt.qos`
+(at least 1), is never retained, and gets 3 seconds for the broker's
+acknowledgement. Limits: 5 taps at once per topic, then 1 a second; 20 at
+once across all topics, then 5 a second. Nothing is queued or retried.
+Answers are a `surface_ack` frame, or an `error_response` with code
+`mqtt_unavailable`, `mqtt_refused`, `rate_limited` or `mqtt_failed`. Every
+direct publish is logged (never the payload) and recorded in the tool
+policy decision log as `home.mqtt.publish`, origin `tap`. Details:
+[docs/rich-client.md](../docs/rich-client.md#actions-that-publish-mqtt-directly).
+
+Exempt exact topics, one per device command. An exempt filter such as
+`zigbee2mqtt/+/set` also lets the `MQTT` tool publish there without asking,
+from any origin, locks and garage doors included.
+
+### Raw-publish guard on entity topics
+
+With a zigbee2mqtt source configured, a direct publish under its base topic
+is refused (`mqtt_refused`) unless it is a plain device command the entity
+policy would allow on a tap anyway:
+
+- the topic is `<base>/<friendly name>/set` (a JSON object payload) or
+  `<base>/<friendly name>/set/<property>`;
+- the device is in the current device list, every entity derived from it is
+  in the registry and `direct`, at least one is commandable, and all
+  commandable ones are controllable;
+- the payload sets only properties those entities govern (`state`,
+  `brightness`, `color_temp`, `position`, ...) or `transition`.
+
+Bridge requests (`<base>/bridge/...`), `/get`, state and availability
+topics, unknown devices, and everything before the first device list are
+refused. The guard covers the one instance at `home.zigbee2mqtt.base_topic`;
+topics outside it are left to the approval exemption. It applies to the
+direct-publish path only: the `MQTT` tool's own publishes are governed by
+`publish_allowed` and approval as before.
+
 ## Heartbeat Integration
 
 The most powerful use of MQTT data is through the [Agent Heartbeat](agent-heartbeat.md) system. Add monitoring tasks to your `HEARTBEAT.md`:
@@ -290,6 +393,7 @@ internal/mqtt/
 ├── event_buffer.go     # Per-topic ring buffers with age-based pruning
 ├── service.go          # Owns client + buffer, provides query API
 ├── adapter.go          # Bridges internal types to tool-layer interface
+├── subscriptions.go    # Feed-only subscriptions for the home device sources
 ├── errors.go           # Sentinel errors
 └── event_buffer_test.go
 
@@ -310,6 +414,7 @@ The MQTT client uses `paho.mqtt.golang` with:
 
 - **Publish is off by default**: `publish_allowed` must be explicitly set to `true`
 - **Publish needs approval by default**: `approval.required` defaults to `true`; exempt topics with `approval.exempt`
+- **Feed-only home subscriptions**: topics the home device sources subscribe to on their own are not visible to the `MQTT` tool or event rules
 - **No persistent state**: Buffer is in-memory only, no database writes
 - **No channel adapter**: MQTT does not create conversational sessions
 - **Credentials via env vars**: Username/password support `${ENV_VAR}` expansion
