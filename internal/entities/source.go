@@ -65,6 +65,13 @@ func errf(code, format string, args ...any) *Error {
 // commander counts it and locks disarm out after repeated failures.
 var ErrWrongCode = &Error{Code: CodeDenied, Msg: "wrong code"}
 
+// ErrCodeRequired is what a source returns (directly or wrapped) when the
+// device refused an action because it needs a code that was not given
+// (an alarm panel that requires a code to arm). It reaches the client as
+// "invalid" for now; the commander can recognize it with errors.Is to ask
+// for a code instead.
+var ErrCodeRequired = &Error{Code: CodeInvalid, Msg: "a code is required"}
+
 // CodeOf returns the contract code for err: the code of an *Error in its
 // chain, or "failed".
 func CodeOf(err error) string {
