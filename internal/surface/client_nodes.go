@@ -1,14 +1,10 @@
 package surface
 
 import (
-	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
-	"sync"
 )
 
 // Client-declared node types.
@@ -60,7 +56,6 @@ const (
 	maxClientEnumValues = 64
 	maxClientSummary    = 100
 	maxClientNotes      = 600
-	maxDeclaringClients = 8
 )
 
 var (
@@ -87,14 +82,12 @@ type clientNodeInfo struct {
 }
 
 // clientNodes is process-wide, like specs: Validate and the schema text are
-// package functions.
+// package functions. nodes is the lookup table, guarded by the registry's
+// lock and rebuilt whenever the declarations change.
 var clientNodes = struct {
-	sync.RWMutex
-	byClient map[string][]ClientNode
-	order    []string // client names, least recently declared first
-	nodes    map[string]clientNodeInfo
-	path     string
-}{byClient: map[string][]ClientNode{}, nodes: map[string]clientNodeInfo{}}
+	declRegistry[ClientNode]
+	nodes map[string]clientNodeInfo
+}{nodes: map[string]clientNodeInfo{}}
 
 // specFor returns the spec of a node type, built in or client-declared.
 func specFor(typ string) (nodeSpec, bool) {
@@ -274,33 +267,11 @@ func DeclareClientNodes(client string, nodes []ClientNode) (accepted, rejected [
 		accepted = append(accepted, n.Type)
 	}
 
-	clientNodes.Lock()
-	defer clientNodes.Unlock()
-	before, _ := json.Marshal(clientNodes.byClient[client])
-	after, _ := json.Marshal(clean)
-	if string(before) == string(after) || (len(clean) == 0 && len(clientNodes.byClient[client]) == 0) {
-		return accepted, rejected, false
+	changed, err := clientNodes.declare(client, clean, rebuildClientNodesLocked)
+	if err != nil {
+		return nil, append(rejected, err.Error()), false
 	}
-	order := clientNodes.order[:0:0]
-	for _, name := range clientNodes.order {
-		if name != client {
-			order = append(order, name)
-		}
-	}
-	if len(clean) == 0 {
-		delete(clientNodes.byClient, client)
-	} else {
-		clientNodes.byClient[client] = clean
-		order = append(order, client)
-		for len(order) > maxDeclaringClients {
-			delete(clientNodes.byClient, order[0])
-			order = order[1:]
-		}
-	}
-	clientNodes.order = order
-	rebuildClientNodesLocked()
-	saveClientNodesLocked()
-	return accepted, rejected, true
+	return accepted, rejected, changed
 }
 
 // rebuildClientNodesLocked derives the lookup table. When two clients
@@ -322,64 +293,10 @@ func rebuildClientNodesLocked() {
 	clientNodes.nodes = nodes
 }
 
-type clientNodeFile struct {
-	Order   []string                `json:"order"`
-	Clients map[string][]ClientNode `json:"clients"`
-}
-
-func saveClientNodesLocked() {
-	if clientNodes.path == "" {
-		return
-	}
-	raw, err := json.MarshalIndent(clientNodeFile{Order: clientNodes.order, Clients: clientNodes.byClient}, "", "  ")
-	if err != nil {
-		return
-	}
-	if err := os.MkdirAll(filepath.Dir(clientNodes.path), 0o700); err != nil {
-		return
-	}
-	tmp := clientNodes.path + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
-		return
-	}
-	_ = os.Rename(tmp, clientNodes.path)
-}
-
 // UseClientNodeFile makes path the place client declarations are saved and
 // loads what it holds. Call it before any saved scene is loaded: a scene
 // that uses a client-declared node only validates once the node is known.
 // A missing file is not an error. Every entry is checked again on load.
 func UseClientNodeFile(path string) error {
-	clientNodes.Lock()
-	defer clientNodes.Unlock()
-	clientNodes.path = path
-	clientNodes.byClient = map[string][]ClientNode{}
-	clientNodes.order = nil
-	defer rebuildClientNodesLocked()
-	raw, err := os.ReadFile(path)
-	if os.IsNotExist(err) {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("surface: could not read client node declarations: %w", err)
-	}
-	var file clientNodeFile
-	if err := json.Unmarshal(raw, &file); err != nil {
-		return fmt.Errorf("surface: client node declarations are not valid JSON: %w", err)
-	}
-	for _, client := range file.Order {
-		nodes := file.Clients[client]
-		if !ValidID(client) || len(nodes) == 0 || len(clientNodes.order) >= maxDeclaringClients {
-			continue
-		}
-		if _, dup := clientNodes.byClient[client]; dup {
-			continue
-		}
-		if len(nodes) > maxClientNodes {
-			nodes = nodes[:maxClientNodes]
-		}
-		clientNodes.byClient[client] = nodes
-		clientNodes.order = append(clientNodes.order, client)
-	}
-	return nil
+	return clientNodes.use(path, "node", maxClientNodes, rebuildClientNodesLocked)
 }

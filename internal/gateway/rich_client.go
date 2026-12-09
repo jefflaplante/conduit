@@ -34,10 +34,19 @@ func (g *Gateway) initSurface(cfg *config.Config) *surface.Hub {
 	}
 	// Node types declared by clients must be known before any saved scene
 	// is loaded, or a scene that uses one would be dropped as invalid.
+	// A connected client's declarations are never dropped to make room
+	// for another's (surface/decl_registry.go).
+	surface.SetClientLiveness(g.clientNameConnected)
 	if dd, err := datadir.New(cfg.DataDir); err != nil {
-		g.logger.Error("client node declarations are not saved: cannot resolve the data directory", "error", err)
-	} else if err := surface.UseClientNodeFile(filepath.Join(dd.Root(), "surface", "client-nodes.json")); err != nil {
-		g.logger.Error("client node declarations were not loaded", "error", err)
+		g.logger.Error("client declarations are not saved: cannot resolve the data directory", "error", err)
+	} else {
+		dir := filepath.Join(dd.Root(), "surface")
+		if err := surface.UseClientNodeFile(filepath.Join(dir, "client-nodes.json")); err != nil {
+			g.logger.Error("client node declarations were not loaded", "error", err)
+		}
+		if err := surface.UseClientToolFile(filepath.Join(dir, "client-tools.json")); err != nil {
+			g.logger.Error("client tool declarations were not loaded", "error", err)
+		}
 	}
 	store := surface.NewStore(lim, cfg.Surface.MaxSessions)
 	// Canvases and pinned widgets are kept in the gateway DB, so a restart
@@ -48,6 +57,7 @@ func (g *Gateway) initSurface(cfg *config.Config) *surface.Hub {
 	hub.SetTemplateLister(g.surfaceTemplates)
 	g.initMedia(cfg)
 	hub.SetImageImporter(mediaImporter{g: g})
+	hub.SetClientDispatcher(clientDispatcher{g: g})
 	g.initSurfaceHome(hub)
 	g.surface = hub
 	return hub
@@ -205,6 +215,7 @@ func (g *Gateway) handleClientHello(client *Client, msg *protocol.ClientHello) {
 			g.logger.Info("client node types", "client", client.ClientName(), "accepted", accepted, "rejected", rejected, "changed", changed)
 		}
 	}
+	g.declareClientTools(client, msg.Tools)
 	g.logger.Info("client hello", "client_id", client.ID, "client", msg.Client,
 		"version", msg.Version, "surface", client.SurfaceCapable(), "templates", len(client.offeredTemplates()))
 

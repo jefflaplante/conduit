@@ -1,0 +1,263 @@
+package surface
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"sort"
+	"sync"
+	"time"
+)
+
+// Calling a client-declared tool. The hub finds the connected clients that
+// offer the tool, checks the call against what each of them declared,
+// sends it through the gateway's dispatcher and waits for the answers.
+
+// ClientTarget is one connected client that offers a tool.
+type ClientTarget struct {
+	Key     string // identifies the connection; opaque to the hub
+	Name    string // the client's name: its declarations are kept under it
+	Watches bool   // it is showing the session the call came from
+}
+
+// ClientDispatcher is the gateway's side of a call.
+type ClientDispatcher interface {
+	// Targets lists the connected owner clients that declared tool.
+	Targets(tool, sessionKey string) []ClientTarget
+	// Send hands the call to one of them. It returns true only when the
+	// frame was accepted for that connection; false means the call never
+	// left the gateway (the connection is gone or not reading).
+	Send(target ClientTarget, callID, tool string, args map[string]interface{}) bool
+}
+
+// ClientCallResult is one client's answer.
+type ClientCallResult struct {
+	Client string `json:"client"`
+	OK     bool   `json:"ok"`
+	Text   string `json:"text,omitempty"`  // what the client reports having done
+	Error  string `json:"error,omitempty"` // why it did not, or what went wrong on the way
+
+	// unreached: the client cannot have acted on the call, or its
+	// connection ended before it answered. Another client may be tried.
+	unreached bool
+}
+
+// ErrNoClient: no connected client offers the tool, so nothing was done.
+var ErrNoClient = errors.New("no connected device offers this tool")
+
+// ClientCallTimeout bounds the wait for one client's answer.
+var ClientCallTimeout = 15 * time.Second
+
+type pendingCall struct {
+	key    string // the connection the call was sent to
+	answer chan ClientCallResult
+}
+
+type clientCalls struct {
+	mu       sync.Mutex
+	dispatch ClientDispatcher
+	pending  map[string]*pendingCall
+}
+
+// SetClientDispatcher installs the gateway's dispatcher.
+func (h *Hub) SetClientDispatcher(d ClientDispatcher) {
+	h.calls.mu.Lock()
+	h.calls.dispatch = d
+	h.calls.mu.Unlock()
+}
+
+func newCallID() string {
+	var raw [8]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return "cc_" + hex.EncodeToString([]byte(time.Now().Format("150405.000000000")))
+	}
+	return "cc_" + hex.EncodeToString(raw[:])
+}
+
+// CallClients runs a client-declared tool.
+//
+// Clients of different names may declare the same tool differently (two
+// versions of an app during a rollout), so the call is checked against the
+// declaration of each connected client it could go to, and only goes to
+// the ones whose declaration takes these arguments. It goes to all of
+// them when every one of those declares deliver "all"; otherwise to one:
+// a client showing the calling session first, and the next one when a
+// client could not be reached.
+//
+// It returns a validation error when no connected client's declaration
+// takes the arguments (or, with none connected, when the declaration the
+// agent was told about does not), ErrNoClient when no connected client
+// offers the tool, and otherwise the clients' results. sessionKey is the
+// calling session ("" outside one).
+func (h *Hub) CallClients(ctx context.Context, sessionKey, tool string, args map[string]interface{}) ([]ClientCallResult, error) {
+	told, known := clientToolFor(tool)
+	if !known {
+		return nil, verr("tool", "%q is not a device tool (known: %s)", clip(tool, 40), joinOrNone(ClientToolNames()))
+	}
+	h.calls.mu.Lock()
+	dispatch := h.calls.dispatch
+	h.calls.mu.Unlock()
+
+	var targets []ClientTarget
+	if dispatch != nil {
+		targets = dispatch.Targets(tool, sessionKey)
+	}
+	// A stable order, whatever order the gateway lists connections in.
+	sort.SliceStable(targets, func(i, j int) bool {
+		if targets[i].Watches != targets[j].Watches {
+			return targets[i].Watches
+		}
+		if targets[i].Name != targets[j].Name {
+			return targets[i].Name < targets[j].Name
+		}
+		return targets[i].Key < targets[j].Key
+	})
+
+	var accepted []ClientTarget
+	var refused []ClientCallResult
+	var firstErr error
+	everyAll := true
+	for _, target := range targets {
+		info, ok := clientToolOf(target.Name, tool)
+		if !ok {
+			continue // withdrawn since that client connected
+		}
+		if err := checkClientArgs(info, args, h.store.lim); err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			refused = append(refused, ClientCallResult{
+				Client: target.Name,
+				Error:  "its version of " + tool + " does not take these arguments: " + err.Error(),
+			})
+			continue
+		}
+		accepted = append(accepted, target)
+		everyAll = everyAll && info.all
+	}
+	if len(accepted) == 0 {
+		if firstErr != nil {
+			return nil, firstErr
+		}
+		// Nobody to send to. Still say so when the arguments are wrong, so
+		// the agent does not learn it only once a device is back.
+		if err := checkClientArgs(told, args, h.store.lim); err != nil {
+			return nil, err
+		}
+		return nil, ErrNoClient
+	}
+
+	if everyAll {
+		results := make([]ClientCallResult, len(accepted))
+		var wg sync.WaitGroup
+		for i, target := range accepted {
+			wg.Add(1)
+			go func(i int, target ClientTarget) {
+				defer wg.Done()
+				results[i] = h.callOne(ctx, dispatch, target, tool, args)
+			}(i, target)
+		}
+		wg.Wait()
+		return append(results, refused...), nil
+	}
+
+	// One client: the first that can be reached. A client that was reached
+	// and did not answer in time is not followed by another, since it may
+	// still act on the call.
+	var last ClientCallResult
+	for _, target := range accepted {
+		last = h.callOne(ctx, dispatch, target, tool, args)
+		if !last.unreached {
+			break
+		}
+	}
+	return []ClientCallResult{last}, nil
+}
+
+func joinOrNone(names []string) string {
+	if len(names) == 0 {
+		return "none"
+	}
+	out := names[0]
+	for _, n := range names[1:] {
+		out += ", " + n
+	}
+	return out
+}
+
+func (h *Hub) callOne(ctx context.Context, dispatch ClientDispatcher, target ClientTarget, tool string, args map[string]interface{}) ClientCallResult {
+	id := newCallID()
+	call := &pendingCall{key: target.Key, answer: make(chan ClientCallResult, 1)}
+	h.calls.mu.Lock()
+	if h.calls.pending == nil {
+		h.calls.pending = map[string]*pendingCall{}
+	}
+	h.calls.pending[id] = call
+	h.calls.mu.Unlock()
+	defer func() {
+		h.calls.mu.Lock()
+		delete(h.calls.pending, id)
+		h.calls.mu.Unlock()
+	}()
+
+	if !dispatch.Send(target, id, tool, args) {
+		return ClientCallResult{Client: target.Name, Error: "could not be reached", unreached: true}
+	}
+	timer := time.NewTimer(ClientCallTimeout)
+	defer timer.Stop()
+	select {
+	case res := <-call.answer:
+		res.Client = target.Name
+		return res
+	case <-timer.C:
+		return ClientCallResult{Client: target.Name, Error: "no answer"}
+	case <-ctx.Done():
+		return ClientCallResult{Client: target.Name, Error: "cancelled"}
+	}
+}
+
+// ResolveClientCall records a client's answer. key is the connection the
+// answer came from: an answer from any other connection, or for a call
+// that is not waiting, is ignored (false).
+func (h *Hub) ResolveClientCall(key, callID string, ok bool, text, errText string) bool {
+	h.calls.mu.Lock()
+	call := h.calls.pending[callID]
+	h.calls.mu.Unlock()
+	if call == nil || call.key != key {
+		return false
+	}
+	res := ClientCallResult{OK: ok, Text: clip(text, 500), Error: clip(errText, 500)}
+	if !ok && res.Error == "" {
+		res.Error = "the device reported a failure"
+	}
+	select {
+	case call.answer <- res:
+		return true
+	default:
+		return false
+	}
+}
+
+// FailClientCalls ends every call waiting on a connection that has closed,
+// so the turn does not wait out the timeout for an answer that cannot
+// come. It returns how many calls it ended.
+func (h *Hub) FailClientCalls(key string) int {
+	h.calls.mu.Lock()
+	var waiting []*pendingCall
+	for _, call := range h.calls.pending {
+		if call.key == key {
+			waiting = append(waiting, call)
+		}
+	}
+	h.calls.mu.Unlock()
+	ended := 0
+	for _, call := range waiting {
+		select {
+		case call.answer <- ClientCallResult{Error: "disconnected before answering", unreached: true}:
+			ended++
+		default:
+		}
+	}
+	return ended
+}

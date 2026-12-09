@@ -64,6 +64,74 @@ never depends on one. The advertised list is client-supplied text shown to
 the model, so the gateway drops invalid names and caps counts and
 description lengths (`surface.SanitizeTemplates`).
 
+### Tools a client adds (the Device tool)
+
+A client is also something the agent can act through. It lists what it
+offers in `client_hello`, in the same spirit as node types:
+
+```json
+"tools": [{
+  "name": "notify",
+  "summary": "show the user a notification on this device",
+  "notes": "For things that cannot wait until they next look.",
+  "deliver": "all",
+  "params": [
+    {"name": "title", "kind": "string", "required": true},
+    {"name": "body", "kind": "text"},
+    {"name": "level", "kind": "enum", "values": ["info", "important", "critical"]}
+  ]
+}]
+```
+
+The agent reaches them through one tool, `Device` (add it to
+`enabled_tools`): `list`, `describe`, and `call` with `tool` and `args`. The
+gateway does not know what any device tool does. It keeps the declarations,
+checks a call's arguments against them, and passes the call on:
+
+- gateway → client: `client_call {call_id, tool, args}`
+- client → gateway: `client_result {call_id, ok, text?, error?}`
+
+Rules:
+
+- Parameters use the same plain kinds as declared nodes (`string`, `text`,
+  `number`, `bool`, `enum`, `strings`, `numbers`, one level of `objects`).
+- Only an owner connection may declare tools, and only owner connections are
+  called: the descriptions reach the model and a call acts on the user's
+  device.
+- **A call is checked against the declaration of each client it could go
+  to.** Clients of different names may declare the same tool differently
+  (two versions of an app during a rollout). A connected client whose
+  declaration does not take the call's arguments is not sent it, and is
+  reported as such; if no connected client's declaration takes them, the
+  call is a validation error. The agent is told about the most recent
+  declaration of each tool name.
+- **Delivery.** The call goes to every client that takes it when each of
+  those declares `deliver: "all"` (a notification); otherwise to one of them,
+  a client showing the calling session first. If that client cannot be sent
+  to, or disconnects before answering, the next one is tried. A client that
+  was reached and did not answer within 15 seconds is not followed by
+  another, since it may still act.
+- A connection that closes ends its waiting calls at once
+  (`disconnected before answering`) and is not waited out. An answer from a
+  connection the call was not sent to is ignored.
+- A call only reaches clients connected at that moment. With none, `Device`
+  fails with `no_device` and says nothing was delivered, so the agent can use
+  another channel. Nothing is queued.
+- **Tool policy.** Every call is classified `device.call.<tool>` (target: the
+  tool name) and recorded like other outward actions, so `conduit policy
+  report` shows them and a `tool_policy` entry for `device.call` or one tool
+  applies, including to cron, heartbeat and automation-token turns. `list`
+  and `describe` are not actions.
+- Declarations are saved in `<data_dir>/surface/client-tools.json`, so the
+  agent knows a tool exists while no client is connected. At most eight
+  client names are kept (the same for node types); the least recently
+  declared one that is not connected makes room for a new one, and a
+  connected client's declarations are never dropped. With eight connected, a
+  ninth is refused.
+- The list in the `Device` description is the one known when the gateway
+  started. Tools declared since are named in the turn's Display note while
+  that client is attached, and `list` and `describe` are always current.
+
 ### Gateway status
 
 `GET /api/status` (owner tokens, because it names the host) is for a client
@@ -124,7 +192,8 @@ agent's index and answers `describe` for it, exactly as for a built-in node
   connected still knows the nodes and a saved tile that uses one survives a
   restart. A hello replaces what that client name declared before; a hello
   without `nodes` withdraws it. When two clients declare the same type, the
-  most recent declaration defines it.
+  most recent declaration defines it. At most eight client names are kept;
+  a connected client's declarations are never dropped to make room.
 - A client must skip node types it does not know. A scene drawn for one client
   may be shown by another.
 - The tool description is built when the gateway starts, so it lists what was
@@ -373,7 +442,7 @@ All frames share the existing envelope (`type`, `id`, `timestamp`).
 | Frame | Direction | Purpose |
 |---|---|---|
 | `chat_message` | client → gateway | The existing chat frame; rich clients may add `attachments: [media id, ...]` (see Images from the user). |
-| `client_hello` | client → gateway | `{client, version, capabilities:["surface.v1"], session_key?, templates?, nodes?}`. Clients that never send it get the plain chat protocol. |
+| `client_hello` | client → gateway | `{client, version, capabilities:["surface.v1"], session_key?, templates?, nodes?, tools?}`. Clients that never send it get the plain chat protocol. |
 | `surface_op` | gateway → client | `{session_key, scope?, op, rev, ...}`; `op` is `canvas.set`, `canvas.patch`, `canvas.clear`, `widget.put`, `widget.patch`, `widget.remove`, `widget.clear` or `snapshot`. |
 | `surface_sync` | client → gateway | Ask for a `snapshot` (`scope: "home"` for the home screen). Send it after learning the session key and whenever `rev` skips. |
 | `surface_event` | client → gateway | `{action_id, widget_id?, request_id?}`: the user activated an `action` node. |
