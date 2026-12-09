@@ -276,3 +276,22 @@ func TestLimiterBoundsBuckets(t *testing.T) {
 		t.Errorf("%d buckets", len(l.perEntity))
 	}
 }
+
+func TestTokenStoreGlobalCapSparesQuietConnections(t *testing.T) {
+	var s tokenStore
+	now := newClock().Now()
+	quiet, err := s.issue("quiet", "q", now)
+	must(t, err)
+	for c := 0; c < 40; c++ {
+		for i := 0; i < maxConnTokens; i++ {
+			_, err := s.issue(fmt.Sprintf("flood%d", c), "x", now)
+			must(t, err)
+		}
+	}
+	if s.len() > maxTokens {
+		t.Errorf("%d tokens", s.len())
+	}
+	if !s.consume(quiet, "q", now) {
+		t.Error("40 flooding connections evicted the quiet connection's token")
+	}
+}

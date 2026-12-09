@@ -33,15 +33,15 @@ func genericMessage(code string) string {
 	return genericMessages[CodeFailed]
 }
 
-// nameQuoteReplacer keeps a quoted name from closing its quote or adding a
-// question of its own.
-var nameQuoteReplacer = strings.NewReplacer("“", "'", "”", "'", `"`, "'", "?", " ", "!", " ")
+// nameQuoteReplacer keeps a quoted name from closing its quote, adding a
+// question of its own or showing a fake "(id)".
+var nameQuoteReplacer = strings.NewReplacer("“", "'", "”", "'", `"`, "'", "?", " ", "!", " ", "(", " ", ")", " ")
 
 // target names an entity for a prompt or an approval description: the
 // registry name in quotes followed by the id, or the id alone when there is
 // no name. The name comes from the broker, so it is cleaned (no control,
 // format or line-break characters, one space between words), stripped of
-// quote marks and ? and !, and clipped.
+// quote marks, parentheses, ? and !, and clipped.
 func target(e Entity) string {
 	n := cleanText(nameQuoteReplacer.Replace(cleanText(e.Name, maxNameRunes)), maxPromptNameRunes)
 	if n == "" {
@@ -57,14 +57,6 @@ func promptFor(e Entity, action string) string {
 		return "Enter the code to disarm " + target(e)
 	}
 	return verbs[action] + " " + target(e) + "?"
-}
-
-// scrub removes secret (the alarm code) from text.
-func scrub(text, secret string) string {
-	if secret == "" || !strings.Contains(text, secret) {
-		return text
-	}
-	return strings.ReplaceAll(text, secret, "[redacted]")
 }
 
 // Describe validates cmd against the current registry and returns a

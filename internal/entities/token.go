@@ -12,7 +12,8 @@ import (
 // (resolved) action and the canonical JSON of the value; it is single use
 // and expires after tokenTTL. A connection holds at most maxConnTokens
 // (issuing one more evicts that connection's oldest), and at most
-// maxTokens are outstanding overall (evicting the oldest).
+// maxTokens are outstanding overall (evicting the oldest token of the
+// connection that holds the most).
 const (
 	tokenTTL      = 60 * time.Second
 	maxTokens     = 256
@@ -56,7 +57,7 @@ func (s *tokenStore) issue(conn, binding string, now time.Time) (string, error) 
 		s.list = append(s.list[:oldest], s.list[oldest+1:]...)
 	}
 	if len(s.list) >= maxTokens {
-		s.list = append(s.list[:0], s.list[len(s.list)-maxTokens+1:]...)
+		s.evictFromLargest()
 	}
 	s.list = append(s.list, pendingToken{conn: conn, token: tok, binding: binding, expires: now.Add(tokenTTL)})
 	return tok, nil
@@ -85,6 +86,26 @@ func (s *tokenStore) consume(tok, binding string, now time.Time) bool {
 	s.list = append(s.list[:found], s.list[found+1:]...)
 	return now.Before(p.expires) &&
 		subtle.ConstantTimeCompare([]byte(p.binding), []byte(binding)) == 1
+}
+
+// evictFromLargest removes the oldest token of the connection holding the
+// most tokens (ties: the one whose oldest token is oldest), so many
+// flooding connections cannot push out a quiet connection's token. Caller
+// holds s.mu; the list is oldest first.
+func (s *tokenStore) evictFromLargest() {
+	count := map[string]int{}
+	for _, p := range s.list {
+		count[p.conn]++
+	}
+	victim, best := -1, 0
+	for i, p := range s.list {
+		if n := count[p.conn]; n > best {
+			victim, best = i, n
+		}
+	}
+	if victim >= 0 {
+		s.list = append(s.list[:victim], s.list[victim+1:]...)
+	}
 }
 
 // prune drops expired tokens. Caller holds s.mu.

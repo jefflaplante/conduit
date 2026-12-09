@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"sort"
 	"strings"
@@ -419,6 +420,9 @@ func parseDevices(payload []byte) (devs []*z2mDevice, skipped []string, ok bool)
 		devs = append(devs, dev)
 	}
 	if _, err := dec.Token(); err != nil { // the closing ]
+		return nil, nil, false
+	}
+	if _, err := dec.Token(); err != io.EOF { // nothing may follow the array
 		return nil, nil, false
 	}
 	sort.Slice(devs, func(i, j int) bool { return devs[i].ieee < devs[j].ieee })

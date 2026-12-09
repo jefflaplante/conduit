@@ -51,9 +51,10 @@
 //   - Rate limits, token expiry and the wrong-code lockout use the injected
 //     clock. If the wall clock jumps backwards, buckets do not refill and
 //     tokens live longer until it catches up; nothing is granted early.
-//   - Subscribers are called on the registry's dispatcher goroutine. A
-//     subscriber cancelled while a batch is being delivered may receive
-//     that one batch.
+//   - There is one dispatcher goroutine for all subscribers. A subscriber
+//     cancelled while a change is being delivered may receive that one
+//     change. A subscriber that blocks forever blocks every other
+//     subscriber and Registry.Close (called from outside a subscriber).
 //
 // # For the wiring code
 //
@@ -72,8 +73,14 @@
 //     (OriginAgent, after the approval gate, using Describe for its text).
 //     Do publishes synchronously, so pass a ctx with a timeout (a few
 //     seconds). Send Result.Error to clients, log Result.Internal.
-//   - Subscribe to send entity_state deltas. Subscribers run on the
-//     dispatcher goroutine, may call back into the registry and the
-//     commander, and must not block for long: hand off to per-connection
-//     send queues. Report OnSubscriberPanic in the log.
+//   - Subscribe to send entity_state. The callback gets a Change: a delta
+//     (merge by id; a removed entity arrives as its placeholder, state
+//     "unknown" and unavailable) or, when changes piled up beyond twice
+//     MaxEntities while a delivery was pending, a resync holding the whole
+//     registry (drop anything not in it, then recompute what each client
+//     is shown and send it a snapshot). Subscribers run on the single
+//     dispatcher goroutine and may call back into the registry and the
+//     commander, Close included, but must hand off to per-connection send
+//     queues without blocking. Report OnSubscriberPanic in the log.
+//   - Commander.Do reads Request.Code only for disarm.
 package entities

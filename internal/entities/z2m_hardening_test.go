@@ -189,6 +189,19 @@ func TestZ2MLargeDeviceList(t *testing.T) {
 	if n := len(reg.List(Filter{})); n != 80 {
 		t.Errorf("truncated list wiped the device set: %d", n)
 	}
+	// Nothing may follow the array.
+	one := "[" + deviceWith("0x1", "Desk lamp", switchExpose("", "state")) + "]"
+	for _, tail := range []string{" garbage", "]", " []", "{}"} {
+		if err := z.HandleMessage("zigbee2mqtt/bridge/devices", []byte(one+tail), true); err == nil {
+			t.Errorf("trailing %q accepted", tail)
+		}
+		if n := len(reg.List(Filter{})); n != 80 {
+			t.Errorf("trailing %q replaced the device set: %d", tail, n)
+		}
+	}
+	if err := z.HandleMessage("zigbee2mqtt/bridge/devices", []byte(one+" \n\t"), true); err != nil {
+		t.Errorf("trailing whitespace refused: %v", err)
+	}
 
 	reg2, small, _ := newZ2M(t, Z2MConfig{MaxDevicesBytes: 64 << 10})
 	send(t, small, "zigbee2mqtt/bridge/devices", "["+deviceWith("0x1", "Desk lamp", switchExpose("", "state"))+"]")

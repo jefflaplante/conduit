@@ -15,7 +15,8 @@ func TestConcurrentUse(t *testing.T) {
 	reg, z, pub, _ := newZ2MFixture(t, nil)
 	cmd := NewCommander(reg, CommanderOptions{})
 	var notified atomic.Int64
-	cancel := reg.Subscribe(func(changed []Entity) {
+	cancel := reg.Subscribe(func(ch Change) {
+		changed := ch.Entities
 		notified.Add(int64(len(changed)))
 		for _, e := range changed {
 			reg.Get(e.ID)
@@ -57,7 +58,7 @@ func TestConcurrentUse(t *testing.T) {
 	go func() {
 		defer wg.Done()
 		for i := 0; i < n; i++ {
-			c := reg.Subscribe(func([]Entity) {})
+			c := reg.Subscribe(func(Change) {})
 			reg.List(Filter{})
 			reg.Snapshot([]string{"light.kitchen_ceiling", "lock.front_door", "sensor.none"})
 			c()

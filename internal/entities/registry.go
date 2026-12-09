@@ -41,7 +41,7 @@ type Registry struct {
 	policy  *Policy
 	sources map[string]registered
 	recs    map[string]*record
-	subs    map[int]func([]Entity)
+	subs    map[int]func(Change)
 	nextSub int
 	max     int
 	now     func() time.Time
@@ -64,7 +64,7 @@ func NewRegistry(opts RegistryOptions) *Registry {
 		policy:  opts.Policy,
 		sources: map[string]registered{},
 		recs:    map[string]*record{},
-		subs:    map[int]func([]Entity){},
+		subs:    map[int]func(Change){},
 		max:     opts.MaxEntities,
 		now:     opts.Now,
 	}
@@ -77,13 +77,17 @@ func NewRegistry(opts RegistryOptions) *Registry {
 	if r.now == nil {
 		r.now = time.Now
 	}
-	r.disp = newDispatcher(r.subscribers, opts.OnSubscriberPanic)
+	r.disp = newDispatcher(2*r.max, r.subscribers, func() []Entity { return r.List(Filter{}) }, opts.OnSubscriberPanic)
 	return r
 }
 
 // Close stops the dispatcher goroutine. Changes not yet delivered are
 // dropped and later changes are not delivered; reads and Apply keep
-// working. Safe to call more than once.
+// working. Called from outside a subscriber, Close waits for the delivery
+// in progress to return, so a subscriber that blocks forever blocks Close
+// forever. Called from inside a subscriber it returns at once and the
+// dispatcher stops when that delivery returns. Safe to call more than
+// once.
 func (r *Registry) Close() { r.disp.close() }
 
 // Register adds a source. Names must be unique and non-empty.
@@ -212,15 +216,18 @@ func (r *Registry) refresh(rec *record, now time.Time) (Entity, bool) {
 	return e.clone(), true
 }
 
-// Subscribe registers fn to receive batches of changed entities. Batches
-// are delivered by one dispatcher goroutine, outside every lock, sorted by
-// id and never empty. Changes are coalesced while a delivery is pending,
-// so fn sees the latest view of each entity, and never an older view of an
-// entity after a newer one. fn may call any Registry, Commander or source
-// method. A panic in fn is recovered (see OnSubscriberPanic). The returned
-// cancel is idempotent; a batch already being delivered when cancel is
-// called may still reach fn once.
-func (r *Registry) Subscribe(fn func(changed []Entity)) (cancel func()) {
+// Subscribe registers fn to receive changes (see Change for deltas and
+// resyncs). There is one dispatcher goroutine for all subscribers: it
+// calls fn outside every lock, so fn may call any Registry, Commander or
+// source method (Close included), but fn must hand off and return quickly,
+// because while it runs no other subscriber is delivered to. Changes are
+// coalesced while a delivery is pending, so fn sees the latest view of each
+// entity and never an older view after a newer one; if changes pile up
+// beyond twice MaxEntities, the next delivery is a resync. A panic in fn is
+// recovered (see OnSubscriberPanic). The returned cancel is idempotent; a
+// change already being delivered when cancel is called may still reach fn
+// once.
+func (r *Registry) Subscribe(fn func(Change)) (cancel func()) {
 	r.mu.Lock()
 	id := r.nextSub
 	r.nextSub++
@@ -236,7 +243,7 @@ func (r *Registry) Subscribe(fn func(changed []Entity)) (cancel func()) {
 	}
 }
 
-func (r *Registry) subscribers() []func([]Entity) {
+func (r *Registry) subscribers() []func(Change) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	ids := make([]int, 0, len(r.subs))
@@ -244,7 +251,7 @@ func (r *Registry) subscribers() []func([]Entity) {
 		ids = append(ids, id)
 	}
 	sort.Ints(ids)
-	out := make([]func([]Entity), len(ids))
+	out := make([]func(Change), len(ids))
 	for i, id := range ids {
 		out[i] = r.subs[id]
 	}

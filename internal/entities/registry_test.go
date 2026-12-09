@@ -86,10 +86,10 @@ func TestRegistryCoalescesAndOrders(t *testing.T) {
 	block := make(chan struct{})
 	var mu sync.Mutex
 	var seen []string
-	cancel := r.Subscribe(func(c []Entity) {
+	cancel := r.Subscribe(func(c Change) {
 		<-block // hold the dispatcher so changes pile up
 		mu.Lock()
-		for _, e := range c {
+		for _, e := range c.Entities {
 			seen = append(seen, e.ID+"="+e.State)
 		}
 		mu.Unlock()
@@ -127,10 +127,10 @@ func TestRegistryCoalescesAndOrders(t *testing.T) {
 func TestRegistrySubscriberMayCallBackAndPanic(t *testing.T) {
 	var panics atomic.Int64
 	r := newTestRegistry(t, RegistryOptions{OnSubscriberPanic: func(any) { panics.Add(1) }}, &fakeSource{name: "a"})
-	r.Subscribe(func(c []Entity) { panic("boom") })
-	r.Subscribe(func(c []Entity) {
+	r.Subscribe(func(Change) { panic("boom") })
+	r.Subscribe(func(c Change) {
 		// Calling back into the registry from a subscriber must not deadlock.
-		if c[0].ID == "switch.a" {
+		if c.Entities[0].ID == "switch.a" {
 			must(t, r.Apply("a", []Entity{{ID: "switch.echo"}}, nil))
 			r.SetPolicy(nil)
 		}
@@ -151,7 +151,7 @@ func TestRegistryCloseStopsDispatcher(t *testing.T) {
 	for i := 0; i < 20; i++ {
 		r := NewRegistry(RegistryOptions{})
 		must(t, r.Register(&fakeSource{name: "a"}, 0))
-		r.Subscribe(func([]Entity) {})
+		r.Subscribe(func(Change) {})
 		must(t, r.Apply("a", []Entity{{ID: "switch.a"}}, nil))
 		r.Close()
 		r.Close()
@@ -268,5 +268,92 @@ func must(t *testing.T, err error) {
 	t.Helper()
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestRegistryCloseFromSubscriber(t *testing.T) {
+	before := runtime.NumGoroutine()
+	r := NewRegistry(RegistryOptions{})
+	must(t, r.Register(&fakeSource{name: "a"}, 0))
+	returned := make(chan struct{})
+	r.Subscribe(func(Change) {
+		r.Close() // must not wait for itself
+		close(returned)
+	})
+	must(t, r.Apply("a", []Entity{{ID: "switch.a"}}, nil))
+	select {
+	case <-returned:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close from a subscriber deadlocked")
+	}
+	select {
+	case <-r.disp.done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("dispatcher did not stop")
+	}
+	done := make(chan struct{})
+	go func() { r.Close(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("second Close from outside blocked")
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for runtime.NumGoroutine() > before && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if n := runtime.NumGoroutine(); n > before {
+		t.Errorf("goroutines: %d before, %d after", before, n)
+	}
+}
+
+func TestRegistryPendingBoundAndResync(t *testing.T) {
+	const max = 50
+	r := newTestRegistry(t, RegistryOptions{MaxEntities: max}, &fakeSource{name: "a"})
+	block := make(chan struct{})
+	var mu sync.Mutex
+	var got []Change
+	r.Subscribe(func(c Change) {
+		<-block
+		mu.Lock()
+		got = append(got, c)
+		mu.Unlock()
+	})
+	must(t, r.Apply("a", []Entity{{ID: "switch.first"}}, nil))
+	time.Sleep(10 * time.Millisecond) // the dispatcher is now blocked in the subscriber
+	peak := 0
+	for i := 0; i < 400; i++ { // rename churn: add a new id, remove the previous one
+		var rm []string
+		if i > 0 {
+			rm = []string{fmt.Sprintf("switch.dev_%d", i-1)}
+		}
+		must(t, r.Apply("a", []Entity{{ID: fmt.Sprintf("switch.dev_%d", i), State: "on"}}, rm))
+		r.disp.mu.Lock()
+		if n := len(r.disp.pending); n > peak {
+			peak = n
+		}
+		r.disp.mu.Unlock()
+	}
+	if peak > 2*max {
+		t.Errorf("pending set reached %d entries (bound %d)", peak, 2*max)
+	}
+	close(block)
+	r.disp.flush()
+	mu.Lock()
+	defer mu.Unlock()
+	var resyncs []Change
+	for _, c := range got {
+		if c.Resync {
+			resyncs = append(resyncs, c)
+		}
+	}
+	if len(resyncs) != 1 {
+		t.Fatalf("%d resyncs in %d deliveries", len(resyncs), len(got))
+	}
+	if g, w := ids(resyncs[0].Entities), ids(r.List(Filter{})); !reflect.DeepEqual(g, w) {
+		t.Errorf("resync %v, List %v", g, w)
+	}
+	if !got[len(got)-1].Resync {
+		t.Error("deltas after the resync, though nothing changed after it")
 	}
 }

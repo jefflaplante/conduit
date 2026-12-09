@@ -240,11 +240,12 @@ func TestPromptsResistHostileNames(t *testing.T) {
 		{"Garage\u2028Unlock Front door?\u2029", "cover.garage_door", ActionOpen, "Open “GarageUnlock Front door” (cover.garage_door)?"},
 		{"Garage \u202Erood tnorF kcolnU\u202C", "cover.garage_door", ActionOpen, "Open “Garage rood tnorF kcolnU” (cover.garage_door)?"},
 		// Quotes, zero-width characters, whitespace runs, long names.
-		{"a” (lock.front_door) “b", "cover.garage_door", ActionClose, "Close “a' (lock.front_door) 'b” (cover.garage_door)?"},
+		{"a” (lock.front_door) “b", "cover.garage_door", ActionClose, "Close “a' lock.front_door 'b” (cover.garage_door)?"},
 		{"Ga\u200Brage\t\t  door!!", "cover.garage_door", ActionOpen, "Open “Garage door” (cover.garage_door)?"},
 		{strings.Repeat("x", 100), "cover.garage_door", ActionOpen, "Open “" + strings.Repeat("x", 40) + "” (cover.garage_door)?"},
 		{"?!\"", "cover.garage_door", ActionOpen, "Open “'” (cover.garage_door)?"},
 		{"\u200B\u2028", "cover.garage_door", ActionOpen, "Open cover.garage_door?"},
+		{"Gate (lock.front_door)", "cover.gate_lock_front_door_2", ActionOpen, "Open “Gate lock.front_door” (cover.gate_lock_front_door_2)?"},
 	}
 	for _, c := range cases {
 		e, _ := sanitize(Entity{ID: c.id, Name: c.name})
@@ -252,7 +253,7 @@ func TestPromptsResistHostileNames(t *testing.T) {
 		if got != c.want {
 			t.Errorf("name %q:\n got %q\nwant %q", c.name, got, c.want)
 		}
-		if strings.Count(got, "?") > 1 || strings.ContainsAny(got, "\u2028\u2029\u202E\u200B\n") {
+		if strings.Count(got, "?") > 1 || strings.Count(got, "(") > 1 || strings.ContainsAny(got, "\u2028\u2029\u202E\u200B\n") {
 			t.Errorf("unsafe prompt %q", got)
 		}
 	}
@@ -303,5 +304,33 @@ func TestCommanderWrongCodeLockout(t *testing.T) {
 	}
 	if !errors.Is(fmt.Errorf("x: %w", ErrWrongCode), ErrWrongCode) || CodeOf(ErrWrongCode) != CodeDenied {
 		t.Error("ErrWrongCode sentinel")
+	}
+}
+
+func TestCommanderCodeOnlyForDisarm(t *testing.T) {
+	f := newCmdFixture(t, ControlConfig{Allow: []string{"alarm_control_panel.house"}})
+	f.src.setErr(fmt.Errorf("light failed on the bus"))
+	// A code on another action is ignored: not passed on, not used to blank words.
+	r := f.cmd.Do(context.Background(), Request{Origin: OriginTap, Conn: "c1", Shown: shownAll, Code: "light",
+		Command: Command{Entity: "light.kitchen_ceiling", Action: ActionTurnOn}})
+	if r.Code != CodeFailed || !strings.Contains(r.Internal.Error(), "light failed") || f.src.lastCode() != "" {
+		t.Errorf("turn_on with a code: %+v (source saw %q)", r, f.src.lastCode())
+	}
+	if a := f.auditLog(); !strings.Contains(a[len(a)-1].Detail, "light failed") {
+		t.Errorf("audit detail altered: %+v", a[len(a)-1])
+	}
+	if r := f.cmd.Do(context.Background(), Request{Origin: OriginTap, Conn: "c1", Shown: shownAll, Code: "x",
+		Command: Command{Entity: "switch.desk_lamp", Action: ActionTurnOff}}); r.Code != CodeFailed {
+		t.Errorf("command with a stray code was not executed: %+v", r)
+	}
+	// For disarm, source text never reaches Internal or the audit.
+	f.src.setErr(&Error{Code: CodeUnavailable, Msg: "panel offline, last code 9"})
+	r = f.tap("c1", "alarm_control_panel.house", ActionDisarm, nil, "", "")
+	r = f.tap("c1", "alarm_control_panel.house", ActionDisarm, nil, r.ConfirmToken, "9")
+	if r.Code != CodeUnavailable || r.Internal.Error() != "disarm: the source reported unavailable" {
+		t.Errorf("disarm failure: %+v", r)
+	}
+	if a := f.auditLog(); a[len(a)-1].Detail != "disarm: the source reported unavailable" {
+		t.Errorf("disarm audit: %+v", a[len(a)-1])
 	}
 }

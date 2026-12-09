@@ -243,9 +243,12 @@ func recordBatches(t *testing.T, reg *Registry) *batchRec {
 	t.Helper()
 	reg.disp.flush() // only changes from now on
 	r := &batchRec{reg: reg}
-	cancel := reg.Subscribe(func(c []Entity) {
+	cancel := reg.Subscribe(func(c Change) {
+		if c.Resync {
+			t.Errorf("unexpected resync")
+		}
 		r.mu.Lock()
-		r.b = append(r.b, c)
+		r.b = append(r.b, c.Entities)
 		r.mu.Unlock()
 	})
 	t.Cleanup(cancel)

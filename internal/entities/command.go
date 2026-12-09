@@ -53,7 +53,8 @@ type Request struct {
 	Shown        func(id string) bool
 	Command      Command
 	ConfirmToken string
-	// Code is the alarm code for disarm. Used for that one execution only.
+	// Code is the alarm code. It is read only for disarm, and only for that
+	// one execution; on any other action it is ignored.
 	Code string
 }
 
@@ -67,7 +68,8 @@ type Result struct {
 	Prompt       string
 	ConfirmToken string
 	// Internal is the underlying error, for the gateway's log only. Never
-	// send it to a client. It never contains the alarm code.
+	// send it to a client. For disarm it is a fixed text per outcome, so
+	// it cannot contain the alarm code.
 	Internal error
 }
 
@@ -83,7 +85,8 @@ type AuditEvent struct {
 	// Result is "ok", "needs_confirm", "needs_code", "wrong_code",
 	// "code_lockout" or a contract code.
 	Result string
-	// Detail is the underlying error text, if any (never the code).
+	// Detail is the underlying error text, if any. For disarm it is a fixed
+	// text per outcome and never source text, so it cannot hold the code.
 	Detail string
 }
 
@@ -139,7 +142,7 @@ func (c *Commander) Do(ctx context.Context, r Request) Result {
 	tap := r.Origin == OriginTap
 	ev := AuditEvent{Time: now, Entity: cmd.Entity, Domain: DomainOf(cmd.Entity), Action: clipForError(cmd.Action), Origin: r.Origin}
 	fail := func(code string, detail error) Result {
-		return c.fail(ev, tap, code, detail, r.Code)
+		return c.fail(ev, tap, code, detail)
 	}
 	if !ValidID(cmd.Entity) {
 		ev.Entity, ev.Domain = clipForError(cmd.Entity), ""
@@ -189,6 +192,7 @@ func (c *Commander) Do(ctx context.Context, r Request) Result {
 		}
 		valid := c.tokens.consume(r.ConfirmToken, binding, now)
 		if !valid || disarm && r.Code == "" {
+			// r.Code is only ever read for disarm.
 			if !c.issues.allow(r.Conn, RateConfig{PerEntityBurst: issueBurst, PerEntityPerMinute: issuePerMinute}, now) {
 				return fail(CodeRateLimited, errors.New("confirmation requests rate-limited for this connection"))
 			}
@@ -214,12 +218,18 @@ func (c *Commander) Do(ctx context.Context, r Request) Result {
 		execCtx = withCode(ctx, r.Code)
 	}
 	if err := src.Execute(execCtx, e, cmd); err != nil {
+		if !disarm {
+			return fail(CodeOf(err), err)
+		}
+		// A source's text about a disarm could echo the code; report a
+		// fixed text per outcome instead.
 		if errors.Is(err, ErrWrongCode) {
 			c.codes.fail(e.ID, now)
 			ev.Result = "wrong_code"
-			return fail(CodeDenied, err)
+			return fail(CodeDenied, errors.New("disarm: the alarm rejected the code"))
 		}
-		return fail(CodeOf(err), err)
+		code := CodeOf(err)
+		return fail(code, errors.New("disarm: the source reported "+code))
 	}
 	if disarm {
 		c.codes.reset(e.ID)
@@ -231,8 +241,8 @@ func (c *Commander) Do(ctx context.Context, r Request) Result {
 
 // fail builds a failed Result and records it. ev.Result, when already set,
 // is kept (it is more specific than the code).
-func (c *Commander) fail(ev AuditEvent, tap bool, code string, detail error, secret string) Result {
-	text := scrub(detail.Error(), secret)
+func (c *Commander) fail(ev AuditEvent, tap bool, code string, detail error) Result {
+	text := detail.Error()
 	if ev.Result == "" {
 		ev.Result = code
 	}
@@ -241,7 +251,7 @@ func (c *Commander) fail(ev AuditEvent, tap bool, code string, detail error, sec
 	res := Result{Code: code, Error: genericMessage(code), Internal: errors.New(text)}
 	var e *Error
 	if !tap && errors.As(detail, &e) {
-		res.Error = scrub(e.Msg, secret) // the agent gets the source's own words
+		res.Error = e.Msg // the agent gets the source's own words (never for disarm: the agent cannot disarm)
 	}
 	return res
 }
