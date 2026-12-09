@@ -47,6 +47,9 @@ func (g *Gateway) initSurface(cfg *config.Config) *surface.Hub {
 		if err := surface.UseClientToolFile(filepath.Join(dir, "client-tools.json")); err != nil {
 			g.logger.Error("client tool declarations were not loaded", "error", err)
 		}
+		if err := surface.UseClientQueueFile(filepath.Join(dir, "client-queue.json")); err != nil {
+			g.logger.Error("queued device calls were not loaded", "error", err)
+		}
 	}
 	store := surface.NewStore(lim, cfg.Surface.MaxSessions)
 	// Canvases and pinned widgets are kept in the gateway DB, so a restart

@@ -60,6 +60,13 @@ func (g *Gateway) declareClientTools(client *Client, tools []surface.ClientTool)
 	if changed || len(rejected) > 0 {
 		g.logger.Info("client tools", "client", client.ClientName(), "accepted", accepted, "rejected", rejected, "changed", changed)
 	}
+	// What was kept for this client while it was away (client_queue.go).
+	if g.surface != nil && len(accepted) > 0 {
+		target := surface.ClientTarget{Key: client.ID, Name: client.ClientName()}
+		if sent := g.surface.DeliverQueued(target); sent > 0 {
+			g.logger.Info("queued device calls delivered", "client", client.ClientName(), "calls", sent)
+		}
+	}
 }
 
 type clientDispatcher struct{ g *Gateway }
@@ -90,7 +97,7 @@ func (d clientDispatcher) Targets(tool, sessionKey string) []surface.ClientTarge
 // only when the frame was queued for that connection: a connection that is
 // gone, or whose buffer is full (it is closed, like any client that has
 // stopped reading), gets false, and the hub may try another client.
-func (d clientDispatcher) Send(target surface.ClientTarget, callID, tool string, args map[string]interface{}) bool {
+func (d clientDispatcher) Send(target surface.ClientTarget, call surface.OutgoingCall) bool {
 	g := d.g
 	if g.ws == nil {
 		return false
@@ -102,16 +109,21 @@ func (d clientDispatcher) Send(target surface.ClientTarget, callID, tool string,
 		return false
 	}
 	now := time.Now()
-	data, err := json.Marshal(&protocol.ClientCall{
+	frame := &protocol.ClientCall{
 		BaseMessage: protocol.BaseMessage{
 			Type:      protocol.TypeClientCall,
 			ID:        fmt.Sprintf("cc_%d", now.UnixNano()),
 			Timestamp: now,
 		},
-		CallID: callID,
-		Tool:   tool,
-		Args:   args,
-	})
+		CallID: call.ID,
+		Tool:   call.Tool,
+		Args:   call.Args,
+	}
+	if !call.QueuedAt.IsZero() {
+		at := call.QueuedAt
+		frame.QueuedAt = &at
+	}
+	data, err := json.Marshal(frame)
 	if err != nil {
 		return false
 	}

@@ -1,6 +1,10 @@
 package protocol
 
-import "conduit/internal/surface"
+import (
+	"time"
+
+	"conduit/internal/surface"
+)
 
 // Rich-client surface message types (gateway <-> canvas-capable clients).
 const (
@@ -133,6 +137,10 @@ type ClientCall struct {
 	CallID string                 `json:"call_id"`
 	Tool   string                 `json:"tool"`
 	Args   map[string]interface{} `json:"args,omitempty"`
+	// QueuedAt is set on a call that waited for the client to connect:
+	// when the agent made it. The client should show it as late, and its
+	// answer is not waited for.
+	QueuedAt *time.Time `json:"queued_at,omitempty"`
 }
 
 // ClientResult is a client's answer to a ClientCall.

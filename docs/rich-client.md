@@ -88,7 +88,7 @@ The agent reaches them through one tool, `Device` (add it to
 gateway does not know what any device tool does. It keeps the declarations,
 checks a call's arguments against them, and passes the call on:
 
-- gateway → client: `client_call {call_id, tool, args}`
+- gateway → client: `client_call {call_id, tool, args, queued_at?}`
 - client → gateway: `client_result {call_id, ok, text?, error?}`
 
 Rules:
@@ -116,7 +116,15 @@ Rules:
   connection the call was not sent to is ignored.
 - A call only reaches clients connected at that moment. With none, `Device`
   fails with `no_device` and says nothing was delivered, so the agent can use
-  another channel. Nothing is queued.
+  another channel.
+- **Queue.** A tool declared with `"queue": true` is kept for a client that
+  offers it and is not connected, and sent when a client of that name next
+  connects, as a `client_call` with `queued_at` (when the agent made it). The
+  agent's result says `Queued for <client>` and that nothing has been shown
+  yet. Each client name holds at most 20 calls for at most 7 days, in
+  `<data_dir>/surface/client-queue.json` (private: it holds what the agent
+  wanted to say). Nobody waits for a queued call's answer. A call that goes
+  to one client is not queued when a connected client takes it.
 - **Tool policy.** Every call is classified `device.call.<tool>` (target: the
   tool name) and recorded like other outward actions, so `conduit policy
   report` shows them and a `tool_policy` entry for `device.call` or one tool

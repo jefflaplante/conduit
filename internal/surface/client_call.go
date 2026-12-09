@@ -28,7 +28,17 @@ type ClientDispatcher interface {
 	// Send hands the call to one of them. It returns true only when the
 	// frame was accepted for that connection; false means the call never
 	// left the gateway (the connection is gone or not reading).
-	Send(target ClientTarget, callID, tool string, args map[string]interface{}) bool
+	Send(target ClientTarget, call OutgoingCall) bool
+}
+
+// OutgoingCall is one call on its way to a client.
+type OutgoingCall struct {
+	ID   string
+	Tool string
+	Args map[string]interface{}
+	// QueuedAt is when the call was made, for one that waited for the
+	// client to connect; zero for a call sent as it is made.
+	QueuedAt time.Time
 }
 
 // ClientCallResult is one client's answer.
@@ -37,6 +47,9 @@ type ClientCallResult struct {
 	OK     bool   `json:"ok"`
 	Text   string `json:"text,omitempty"`  // what the client reports having done
 	Error  string `json:"error,omitempty"` // why it did not, or what went wrong on the way
+	// Queued: the client is not connected; the call is kept for when it
+	// next connects. Nothing has happened on that device yet.
+	Queued bool `json:"queued,omitempty"`
 
 	// unreached: the client cannot have acted on the call, or its
 	// connection ended before it answered. Another client may be tried.
@@ -136,7 +149,35 @@ func (h *Hub) CallClients(ctx context.Context, sessionKey, tool string, args map
 		accepted = append(accepted, target)
 		everyAll = everyAll && info.all
 	}
+	// Clients that offer the tool, asked for it to be kept, and are not
+	// connected: the call waits for them. Not when the call goes to one
+	// client and one is there to take it.
+	var queued []ClientCallResult
+	if len(accepted) == 0 || everyAll {
+		connected := map[string]bool{}
+		for _, target := range targets {
+			connected[target.Name] = true
+		}
+		declaring := clientsDeclaring(tool)
+		names := make([]string, 0, len(declaring))
+		for name := range declaring {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		now := time.Now()
+		for _, name := range names {
+			info := declaring[name]
+			if !info.queue || connected[name] || checkClientArgs(info, args, h.store.lim) != nil {
+				continue
+			}
+			enqueueClientCall(name, tool, args, now)
+			queued = append(queued, ClientCallResult{Client: name, Queued: true})
+		}
+	}
 	if len(accepted) == 0 {
+		if len(queued) > 0 {
+			return append(queued, refused...), nil
+		}
 		if firstErr != nil {
 			return nil, firstErr
 		}
@@ -159,7 +200,7 @@ func (h *Hub) CallClients(ctx context.Context, sessionKey, tool string, args map
 			}(i, target)
 		}
 		wg.Wait()
-		return append(results, refused...), nil
+		return append(append(results, queued...), refused...), nil
 	}
 
 	// One client: the first that can be reached. A client that was reached
@@ -201,7 +242,7 @@ func (h *Hub) callOne(ctx context.Context, dispatch ClientDispatcher, target Cli
 		h.calls.mu.Unlock()
 	}()
 
-	if !dispatch.Send(target, id, tool, args) {
+	if !dispatch.Send(target, OutgoingCall{ID: id, Tool: tool, Args: args}) {
 		return ClientCallResult{Client: target.Name, Error: "could not be reached", unreached: true}
 	}
 	timer := time.NewTimer(ClientCallTimeout)
