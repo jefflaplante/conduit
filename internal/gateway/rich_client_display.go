@@ -55,8 +55,11 @@ type attachedDisplays struct {
 	names []string // distinct client names, sorted; may be empty
 	count int      // clients attached with a canvas
 	home  bool     // at least one of them is shown the home screen
-	nodes []string // "type: summary" of node types those clients declared
-	tools []string // "name: summary" of tools those clients declared
+	// entities: home devices are on and at least one of them declared the
+	// "entities" capability (EntitiesCapable).
+	entities bool
+	nodes    []string // "type: summary" of node types those clients declared
+	tools    []string // "name: summary" of tools those clients declared
 }
 
 func (g *Gateway) displaysFor(sessionKey string) attachedDisplays {
@@ -73,6 +76,9 @@ func (g *Gateway) displaysFor(sessionKey string) attachedDisplays {
 		out.count++
 		if c.HomeCapable() {
 			out.home = true
+		}
+		if c.EntitiesCapable() && g.homeEntities != nil {
+			out.entities = true
 		}
 		if name := c.ClientName(); name != "" {
 			if _, dup := seen[name]; !dup {
@@ -115,6 +121,11 @@ func renderDisplayPrompt(d attachedDisplays) string {
 		b.WriteString("- Home screen: available. The Widget tool with slot \"home\" arranges its tiles.\n")
 	} else {
 		b.WriteString("- Home screen: not available to this client. The Widget tool still pins widgets to this conversation.\n")
+	}
+	if d.entities {
+		// One fixed line: entity names come from the broker and stay out
+		// of the prompt.
+		b.WriteString("- Home devices: available. Draw live controls with `entity` nodes (Canvas/Widget describe, guide home); the Home tool, when enabled, lists devices and operates them with the owner's approval.\n")
 	}
 	if len(d.nodes) > 0 {
 		// The client's own summaries: data about what it draws, not instructions.

@@ -289,6 +289,17 @@ func (r *Registry) commandTarget(id string) (Entity, Source, bool) {
 	return rec.cur.clone(), r.sources[rec.src].src, true
 }
 
+// SourceOf returns the name of the source that carries the entity's
+// commands now ("" when the id is unknown).
+func (r *Registry) SourceOf(id string) string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if rec := r.recs[id]; rec != nil {
+		return rec.src
+	}
+	return ""
+}
+
 // Filter selects entities for List. Empty fields match everything.
 type Filter struct {
 	Domain           string

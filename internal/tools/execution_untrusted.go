@@ -23,6 +23,7 @@ var untrustedOutputTools = map[string]bool{
 	"WebSearch":        true, // search result titles/snippets
 	"Image":            true, // text a vision model reads out of an image (may be a URL)
 	"google_workspace": true, // e-mail bodies, calendar invites from other people
+	"Home":             true, // device names, areas and sensor text from the MQTT broker
 }
 
 const untrustedClose = "[END UNTRUSTED EXTERNAL CONTENT]"

@@ -59,22 +59,42 @@ func promptFor(e Entity, action string) string {
 	return verbs[action] + " " + target(e) + "?"
 }
 
-// Describe validates cmd against the current registry and returns a
-// one-line description for the agent's approval prompt, with the entity's
-// tier, e.g. `Turn on “Kitchen ceiling” (light.kitchen_ceiling),
-// brightness 40`. It does not execute, rate-limit or audit. toggle is
-// described as the explicit action it would resolve to now. disarm is
+// Prepared is a command checked against the registry at one moment,
+// frozen for an approval: the explicit command (toggle resolved, an empty
+// value dropped), the device it was checked against, and the description
+// shown to the human.
+type Prepared struct {
+	// Command is what executes once approved; pass it to Do unchanged.
+	Command Command
+	// Entity is the registry's view when the command was prepared.
+	Entity Entity
+	// Identity is Entity.Identity; pass it as Request.Identity so the
+	// command cannot reach another device that took over the id.
+	Identity string
+	// Text is the one-line description, written only from the registry's
+	// name and id, a fixed verb and the validated value (see Describe).
+	Text string
+	Tier Tier
+}
+
+// Prepare validates cmd against the current registry the way Do will
+// (known, controllable, action and value valid for the entity) and
+// returns it frozen with its description. It does not execute,
+// rate-limit or audit, and does not look at availability (Do checks that
+// when it runs). toggle is resolved now from the entity's state, so what
+// is approved is the explicit action the description names. disarm is
 // refused (denied): the agent cannot disarm.
-func (c *Commander) Describe(cmd Command) (string, Tier, error) {
+func (c *Commander) Prepare(cmd Command) (Prepared, error) {
 	if !ValidID(cmd.Entity) {
-		return "", "", errf(CodeInvalid, "invalid entity id")
+		return Prepared{}, errf(CodeInvalid, "invalid entity id")
 	}
 	e, ok := c.reg.Get(cmd.Entity)
 	if !ok {
-		return "", "", errf(CodeUnavailable, "%s is not known", cmd.Entity)
+		return Prepared{}, errf(CodeUnavailable, "%s is not known", cmd.Entity)
 	}
+	p := Prepared{Entity: e, Identity: e.Identity, Tier: e.Tier}
 	if !e.Controllable {
-		return "", e.Tier, errf(CodeNotControllable, "%s cannot be controlled", e.ID)
+		return p, errf(CodeNotControllable, "%s cannot be controlled", e.ID)
 	}
 	if len(cmd.Value) == 0 {
 		cmd.Value = nil
@@ -84,11 +104,28 @@ func (c *Commander) Describe(cmd Command) (string, Tier, error) {
 		err = validateCommand(e, cmd)
 	}
 	if err != nil {
-		return "", e.Tier, err
+		return p, err
 	}
 	if cmd.Action == ActionDisarm {
-		return "", e.Tier, errf(CodeDenied, "disarm is only possible from a device, with the code")
+		return p, errf(CodeDenied, "disarm is only possible from a device, with the code")
 	}
+	p.Command = cmd
+	p.Text = describe(e, cmd)
+	return p, nil
+}
+
+// Describe validates cmd against the current registry and returns a
+// one-line description for the agent's approval prompt, with the entity's
+// tier, e.g. `Turn on “Kitchen ceiling” (light.kitchen_ceiling),
+// brightness 40`. It is Prepare's text; see Prepare for what it checks.
+func (c *Commander) Describe(cmd Command) (string, Tier, error) {
+	p, err := c.Prepare(cmd)
+	return p.Text, p.Tier, err
+}
+
+// describe writes the verb, the target and the validated value in key
+// order.
+func describe(e Entity, cmd Command) string {
 	s := verbs[cmd.Action] + " " + target(e)
 	if len(cmd.Value) > 0 {
 		keys := make([]string, 0, len(cmd.Value))
@@ -106,5 +143,5 @@ func (c *Commander) Describe(cmd Command) (string, Tier, error) {
 		}
 		s += ", " + strings.Join(parts, ", ")
 	}
-	return s, e.Tier, nil
+	return s
 }

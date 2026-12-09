@@ -8,6 +8,7 @@ import (
 	"conduit/internal/entities"
 	"conduit/internal/policy"
 	"conduit/internal/protocol"
+	"conduit/internal/tools/types"
 )
 
 // entity_command: a tap on an entity node's control, carried out without a
@@ -173,6 +174,15 @@ func (g *Gateway) replyEntity(tap entityTap, r entities.Result) {
 // auditEntityEvent is the commander's audit callback: it runs on the
 // command's goroutine, inside Do.
 func (g *Gateway) auditEntityEvent(ev entities.AuditEvent) {
+	if ev.Origin == entities.OriginAgent {
+		caller, _ := ev.Caller.(types.HomeCaller) // the zero caller still says "agent"
+		action := ev.Action
+		if !validEntityAction(action) {
+			action = ""
+		}
+		g.auditAgentEntity(ev.Entity, action, string(ev.Tier), ev.Result, ev.Detail, caller)
+		return
+	}
 	var client *Client
 	if g.ws != nil && ev.Conn != "" {
 		g.ws.ClientMu.RLock()
