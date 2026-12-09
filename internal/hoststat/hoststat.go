@@ -50,7 +50,7 @@ func Read(diskPath string) Stats {
 
 // Check is one health heuristic.
 type Check struct {
-	Name   string `json:"name"`   // "load", "memory", "disk"
+	Name   string `json:"name"`   // "load", "memory", "disk" (the gateway adds "ai", "home")
 	State  string `json:"state"`  // "ok", "warn" or "crit"
 	Detail string `json:"detail"` // the number behind it, for a person
 }

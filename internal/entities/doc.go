@@ -72,7 +72,16 @@
 //   - The Publisher must publish with retain=false and honour the ctx.
 //   - Call Commander.Do from the WebSocket handler (OriginTap, with the
 //     connection key and the client's shown-set) or the agent tool
-//     (OriginAgent, after the approval gate, using Describe for its text).
+//     (OriginAgent, after the approval gate). For the agent, Prepare
+//     validates and freezes the command first (toggle resolved, the
+//     approval text, the device's Identity); pass its Command and Identity
+//     to Do so an approval never reaches a device that took over the id,
+//     and the turn in Request.Caller for the audit.
+//   - Z2M.CheckRawPublish decides whether a raw MQTT publish (topic and
+//     payload) may go out under the base topic: only a direct device's
+//     set topic, setting only the properties its entities govern; it
+//     fails closed and returns a *RawPublishError with a typed reason.
+//     Z2M.ClassifyTopic is the lookup behind it.
 //     Do publishes synchronously, so pass a ctx with a timeout (a few
 //     seconds). Send Result.Error to clients, log Result.Internal.
 //   - Subscribe to send entity_state. The callback gets a Change: a delta

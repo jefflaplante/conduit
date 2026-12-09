@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"runtime/debug"
 	"sort"
+	"sync/atomic"
 	"time"
 
 	"conduit/internal/config"
@@ -74,6 +75,14 @@ type homeEntities struct {
 	unsubscribe func()
 	stopSweep   context.CancelFunc
 	sweepDone   chan struct{}
+
+	// For the health check (rich_client_entities_health.go): when the
+	// sources were built, the topics they read, and when the last message
+	// on one of them arrived (Unix nanoseconds, 0 = none yet).
+	startedAt  time.Time
+	z2mPrefix  string              // "<base>/", "" without zigbee2mqtt
+	mapTopics  map[string]struct{} // the mappings' exact topics
+	lastSource atomic.Int64
 }
 
 // initHomeEntities builds the registry, its sources and the commander when
@@ -118,6 +127,11 @@ func (g *Gateway) initHomeEntities(cfg *config.Config) {
 	h.startSweep()
 	h.push.start()
 	g.homeEntities = h
+	if h.z2m != nil {
+		// A tap on an action with a raw zigbee2mqtt publish is held to the
+		// device's entity tier (rich_client_entities_guard.go).
+		g.actionMQTT.guard = h.mqttGuard
+	}
 	g.warnHomePolicy()
 	g.logger.Info("home devices enabled", "component", "home", "zigbee2mqtt", h.z2m != nil,
 		"mappings", len(cfg.Home.Mappings), "read_only", h.readOnly, "subscriptions_added", added)
@@ -135,6 +149,8 @@ func newHomeEntities(hc config.HomeConfig, pub entities.Publisher, logger *slog.
 	}
 	h := &homeEntities{
 		readOnly:  pub == nil,
+		startedAt: time.Now(),
+		mapTopics: map[string]struct{}{},
 		logger:    logger,
 		dropLogs:  ratelimit.NewTokenBuckets(homeDropLogBurst, homeDropLogRate, 1),
 		quietLogs: ratelimit.NewTokenBuckets(homeDropLogBurst, homeDropLogRate, 1),
@@ -153,10 +169,14 @@ func newHomeEntities(hc config.HomeConfig, pub entities.Publisher, logger *slog.
 		if h.z2m, err = entities.NewZ2M(*hc.Zigbee2MQTT, h.reg, pub); err != nil {
 			return fail(err)
 		}
+		h.z2mPrefix = h.z2m.BaseTopic() + "/"
 	}
 	if len(hc.Mappings) > 0 {
 		if h.maps, err = entities.NewMappings("", hc.Mappings, h.reg, 0, nil); err != nil {
 			return fail(err)
+		}
+		for _, topic := range h.maps.Topics() {
+			h.mapTopics[topic] = struct{}{}
 		}
 	}
 	h.cmd = entities.NewCommander(h.reg, entities.CommanderOptions{Audit: audit})
@@ -190,6 +210,7 @@ func (h *homeEntities) handleMessage(topic string, payload []byte, retained bool
 				"stack", string(debug.Stack()))
 		}
 	}()
+	h.noteSourceMessage(topic)
 	if h.z2m != nil {
 		h.logDrop(h.z2m.HandleMessage(topic, payload, retained))
 	}

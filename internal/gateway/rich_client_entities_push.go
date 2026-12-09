@@ -33,8 +33,10 @@ import (
 // over half full gets no state until it drains. No frame exceeds
 // maxBytes: a larger snapshot is sent as a snapshot of its first part
 // (home tile entities first, then the active session's, each in id order)
-// followed by deltas carrying the rest over the next ticks, so no entity
-// is ever dropped; a new snapshot restarts the sequence. Nothing here
+// followed by deltas carrying the rest over the next ticks, the rest
+// first in each, so no entity is ever dropped and the sequence advances on
+// every tick; a new snapshot restarts the sequence. A tick's changes that
+// do not fit beside it are carried the same way. Nothing here
 // holds the pusher's lock while calling into the surface store or
 // sending.
 //
@@ -260,40 +262,56 @@ func (p *entityPusher) serve(w entityWork, pending map[string]entities.Entity) {
 	if ec.stale {
 		return // a catch-up snapshot is due; a delta would not be enough
 	}
-	// Changes of the tick the client already has, then the rest of a
-	// snapshot that did not fit in one frame.
+	// The rest of an oversized snapshot goes first, so it advances on
+	// every tick however many changes arrive; then this tick's changes of
+	// entities the client already has, in what room is left. Changes that
+	// do not fit join the rest and go out on the next ticks (as the
+	// entity's state then, which is never older).
 	var later map[string]struct{}
 	if len(ec.remainder) > 0 {
 		later = idSet(ec.remainder)
 	}
-	var delta []entities.Entity
+	var changes []entities.Entity
 	for id, e := range pending {
 		if _, shown := ec.shown[id]; !shown {
 			continue
 		}
 		if _, notYet := later[id]; !notYet {
-			delta = append(delta, e)
+			changes = append(changes, e)
 		}
 	}
-	sort.Slice(delta, func(i, j int) bool { return delta[i].ID < delta[j].ID })
+	sort.Slice(changes, func(i, j int) bool { return changes[i].ID < changes[j].ID })
+	var list []entities.Entity
+	used := 0
 	if len(ec.remainder) > 0 {
-		used, ok := p.size(delta)
-		if !ok {
-			ec.stale = true
-			return
-		}
 		rest := p.reg.Snapshot(ec.remainder)
-		n := p.fit(rest, used)
-		delta = append(delta, rest[:n]...)
-		ec.remainder = ec.remainder[n:]
+		n := p.fit(rest, 0) // at least one: the remainder always advances
+		list = rest[:n]
+		ec.remainder = entityIDs(rest[n:])
+		used, _ = p.size(list)
 	}
-	if len(delta) == 0 {
+	k := p.fit(changes, used)
+	list = append(list, changes[:k]...)
+	ec.remainder = append(ec.remainder, entityIDs(changes[k:])...)
+	if len(list) == 0 {
 		return
 	}
-	data, err := p.frame(false, delta)
+	data, err := p.frame(false, list)
 	if err != nil || len(data) > p.maxBytes || !trySend(c, data) {
 		ec.stale = true
 	}
+}
+
+// entityIDs returns the ids of list, in order.
+func entityIDs(list []entities.Entity) []string {
+	if len(list) == 0 {
+		return nil
+	}
+	ids := make([]string, len(list))
+	for i, e := range list {
+		ids[i] = e.ID
+	}
+	return ids
 }
 
 // hasShown reports whether pending holds a change the client is shown.

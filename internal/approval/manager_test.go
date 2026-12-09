@@ -155,6 +155,23 @@ func TestRequest_NonInteractiveSourcesFail(t *testing.T) {
 	}
 }
 
+// A non-interactive origin that names its session is still
+// non-interactive, even over an inherited interactive one.
+func TestNonInteractiveSessionFailsClosed(t *testing.T) {
+	ch := &fakeChannel{}
+	m := newTestManager(t, Config{})
+	ctx := WithNonInteractiveSession(interactiveCtx(ch), "cron", sess)
+	o, ok := OriginFrom(ctx)
+	if !ok || o.Interactive || o.Source != "cron" || o.SessionKey != sess || o.Notify != nil {
+		t.Fatalf("origin %+v", o)
+	}
+	_, err := m.Request(ctx, testAction("a@x"), newCounter().exec("a"))
+	var ni *NonInteractiveError
+	if !errors.As(err, &ni) || ni.Source != "cron" || len(ch.all()) != 0 {
+		t.Fatalf("want NonInteractiveError and no prompt, got %v", err)
+	}
+}
+
 func TestRequest_CannotPromptFailsClosed(t *testing.T) {
 	m := newTestManager(t, Config{})
 	// Interactive but no notifier.

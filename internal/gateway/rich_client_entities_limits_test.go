@@ -434,6 +434,9 @@ func TestHomeWiredBeforeMQTTStarts(t *testing.T) {
 		t.Fatal("home devices not built")
 	}
 	t.Cleanup(gw.stopHomeEntities)
+	if gw.actionMQTT.guard == nil {
+		t.Fatal("the direct-publish guard is not installed with a zigbee2mqtt source")
+	}
 	if got := gw.mqttService.FeedSubscriptions(); strings.Join(got, ",") != "zigbee2mqtt/#,acme/water/state" {
 		t.Fatalf("feed subscriptions %v", got)
 	}
@@ -453,7 +456,7 @@ func TestHomeAbsentChangesNothing(t *testing.T) {
 	gw, _, _ := newTestGatewayWithRouter(t)
 	gw.mqttService = mqtt.NewService(cfg.MQTT)
 	gw.initHomeEntities(cfg)
-	if gw.homeEntities != nil || len(gw.mqttService.FeedSubscriptions()) != 0 {
+	if gw.homeEntities != nil || len(gw.mqttService.FeedSubscriptions()) != 0 || gw.actionMQTT.guard != nil {
 		t.Fatal("home devices built without home.enabled")
 	}
 	gw.stopHomeEntities()

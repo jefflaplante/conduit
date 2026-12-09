@@ -240,7 +240,7 @@ func TestTapsRefusedWithoutATurn(t *testing.T) {
 			h.mqtt.mu.Unlock()
 		}},
 		{"guard refuses", "mqtt_refused", func(h *tapHarness) {
-			h.gw.actionMQTT.guard = func(topic string) error {
+			h.gw.actionMQTT.guard = func(topic string, _ []byte) error {
 				if topic == lampTopic {
 					return errors.New("entity is tier locked")
 				}

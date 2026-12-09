@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 )
 
 // Payload caps: bridge/devices lists every device with its exposes and can
@@ -54,12 +55,13 @@ type Z2M struct {
 	pendAvail map[string]bool       // friendly name -> last availability
 	pendOrder []string
 
-	// specMu guards what Execute reads; writers hold mu as well, so code
-	// under mu reads these without specMu.
+	// specMu guards what Execute and ClassifyTopic read; writers hold mu
+	// as well, so code under mu reads these without specMu.
 	specMu       sync.RWMutex
 	byID         map[string]z2mTarget
 	devAvail     map[string]bool // friendly name -> online; absent = online
 	bridgeOnline bool
+	devicesAt    time.Time // when bridge/devices was last accepted
 }
 
 type allocation struct{ base, id string }
@@ -303,6 +305,7 @@ func (z *Z2M) handleDevices(payload []byte) error {
 
 	z.specMu.Lock()
 	z.devices, z.byID, z.devAvail = devices, byID, devAvail
+	z.devicesAt = time.Now()
 	z.specMu.Unlock()
 
 	var up []Entity
