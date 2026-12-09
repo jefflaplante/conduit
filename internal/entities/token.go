@@ -1,0 +1,90 @@
+package entities
+
+import (
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/base64"
+	"sync"
+	"time"
+)
+
+// Confirmation tokens. A token is bound to the connection, the entity, the
+// (resolved) action and the canonical JSON of the value; it is single use
+// and expires after tokenTTL. At most maxTokens are outstanding; issuing
+// one more evicts the oldest.
+const (
+	tokenTTL     = 60 * time.Second
+	maxTokens    = 256
+	tokenPrefix  = "ct_"
+	tokenEntropy = 16 // bytes
+)
+
+type pendingToken struct {
+	token   string
+	binding string
+	expires time.Time
+}
+
+type tokenStore struct {
+	mu   sync.Mutex
+	list []pendingToken // oldest first
+}
+
+// issue returns a fresh token for binding.
+func (s *tokenStore) issue(binding string, now time.Time) (string, error) {
+	var b [tokenEntropy]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
+	}
+	tok := tokenPrefix + base64.RawURLEncoding.EncodeToString(b[:])
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.prune(now)
+	if len(s.list) >= maxTokens {
+		s.list = append(s.list[:0], s.list[len(s.list)-maxTokens+1:]...)
+	}
+	s.list = append(s.list, pendingToken{token: tok, binding: binding, expires: now.Add(tokenTTL)})
+	return tok, nil
+}
+
+// consume removes the token if it is outstanding, whatever the outcome, and
+// reports whether it was valid for binding at now. Every outstanding token
+// is compared in constant time, so timing says nothing about which ones
+// exist.
+func (s *tokenStore) consume(tok, binding string, now time.Time) bool {
+	if tok == "" {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	found := -1
+	for i := range s.list {
+		if subtle.ConstantTimeCompare([]byte(s.list[i].token), []byte(tok)) == 1 {
+			found = i
+		}
+	}
+	if found < 0 {
+		return false
+	}
+	p := s.list[found]
+	s.list = append(s.list[:found], s.list[found+1:]...)
+	return now.Before(p.expires) &&
+		subtle.ConstantTimeCompare([]byte(p.binding), []byte(binding)) == 1
+}
+
+// prune drops expired tokens. Caller holds s.mu.
+func (s *tokenStore) prune(now time.Time) {
+	keep := s.list[:0]
+	for _, p := range s.list {
+		if now.Before(p.expires) {
+			keep = append(keep, p)
+		}
+	}
+	s.list = keep
+}
+
+func (s *tokenStore) len() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.list)
+}
