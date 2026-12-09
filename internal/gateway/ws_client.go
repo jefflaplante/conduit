@@ -10,6 +10,7 @@ import (
 
 	"conduit/internal/auth"
 	"conduit/internal/protocol"
+	"conduit/internal/ratelimit"
 	"conduit/internal/surface"
 	"conduit/internal/version"
 
@@ -57,11 +58,14 @@ type Client struct {
 	roleUntagged bool
 	// untaggedHomeWarn logs once that such a token controls home devices.
 	untaggedHomeWarn sync.Once
-	sessionInfo      bool     // declared session.info.v1 in client_hello (rich_client_session.go)
-	clientName       string   // what the client called itself in client_hello, sanitized (rich_client_display.go)
-	clientTools      []string // tools it declared in client_hello and the gateway accepted (rich_client_calls.go)
-	done             chan struct{}
-	doneOnce         sync.Once
+	// entityCmds bounds this connection's entity_command frames
+	// (homeEntities.allowCommand); made on first use, guarded by mu.
+	entityCmds  *ratelimit.TokenBuckets
+	sessionInfo bool     // declared session.info.v1 in client_hello (rich_client_session.go)
+	clientName  string   // what the client called itself in client_hello, sanitized (rich_client_display.go)
+	clientTools []string // tools it declared in client_hello and the gateway accepted (rich_client_calls.go)
+	done        chan struct{}
+	doneOnce    sync.Once
 	// overflowOnce guards closing a client that stopped reading (ws_chat.go).
 	overflowOnce sync.Once
 	// control bounds the session and command requests one connection may

@@ -2,6 +2,7 @@ package entities
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -70,5 +71,26 @@ func TestCommanderConfirmations(t *testing.T) {
 	f.clock.Add(61e9)
 	if n := f.cmd.Confirmations("c1"); n != 0 {
 		t.Fatalf("expired counted: %d", n)
+	}
+}
+
+// The code rides on the execution context as a Secret: printing the
+// context never shows it, and the source reads it with Reveal.
+func TestCodeOnContextIsASecret(t *testing.T) {
+	ctx := withCode(context.Background(), NewSecret(testSecret))
+	for _, s := range []string{fmt.Sprint(ctx), fmt.Sprintf("%v %+v %#v", ctx, ctx, ctx)} {
+		if strings.Contains(s, testSecret) {
+			t.Fatalf("code printed with the context: %s", s)
+		}
+	}
+	c, ok := CodeFromContext(ctx)
+	if !ok || c.Reveal() != testSecret {
+		t.Fatal("code not readable by the source")
+	}
+	if _, ok := CodeFromContext(context.Background()); ok {
+		t.Fatal("code on an empty context")
+	}
+	if _, ok := CodeFromContext(withCode(context.Background(), Secret{})); ok {
+		t.Fatal("empty code reported")
 	}
 }

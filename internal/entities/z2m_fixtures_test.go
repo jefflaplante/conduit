@@ -191,7 +191,8 @@ func (f *fakeSource) Execute(ctx context.Context, _ Entity, c Command) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.got = append(f.got, c)
-	f.code, _ = CodeFromContext(ctx)
+	code, _ := CodeFromContext(ctx)
+	f.code = code.Reveal()
 	return f.err
 }
 

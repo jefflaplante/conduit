@@ -13,24 +13,44 @@ const SecretPlaceholder = "[redacted]"
 // Secret holds a value that must never reach a log, an audit record or an
 // encoded frame: an alarm code or a confirmation token. Printing it with
 // any fmt verb, slog, encoding/json or encoding/text gives
-// SecretPlaceholder, however the struct holding it is printed; the value
-// is read only through Reveal. It decodes from a JSON string.
+// SecretPlaceholder, and so does printing a struct that holds it in an
+// exported field. fmt does not call methods through unexported fields: a
+// Secret in an unexported field is printed through reflection, which shows
+// only a function pointer (see below), never the value; still, hold it in
+// exported fields, or give the holding type its own String and LogValue,
+// so it prints as the placeholder. The value is read only through Reveal.
+// It decodes from a JSON string.
+//
+// The value is held inside a closure, not in a string field, so even
+// printing through reflection (a Secret inside an unexported field, or a
+// context.Context printed with %#v) shows a function pointer, not the
+// value.
 type Secret struct {
-	v string
+	v func() string
 }
 
 // NewSecret wraps s.
-func NewSecret(s string) Secret { return Secret{v: s} }
+func NewSecret(s string) Secret {
+	if s == "" {
+		return Secret{}
+	}
+	return Secret{v: func() string { return s }}
+}
 
 // Reveal returns the value. Call it only where the value is used, never
 // to log it.
-func (s Secret) Reveal() string { return s.v }
+func (s Secret) Reveal() string {
+	if s.v == nil {
+		return ""
+	}
+	return s.v()
+}
 
 // IsZero reports whether the secret is empty.
-func (s Secret) IsZero() bool { return s.v == "" }
+func (s Secret) IsZero() bool { return s.v == nil }
 
 // Len is the value's length in bytes, for bounds checks.
-func (s Secret) Len() int { return len(s.v) }
+func (s Secret) Len() int { return len(s.Reveal()) }
 
 func (Secret) String() string   { return SecretPlaceholder }
 func (Secret) GoString() string { return SecretPlaceholder }
@@ -48,9 +68,9 @@ func (s *Secret) UnmarshalJSON(b []byte) error {
 	if err := json.Unmarshal(b, &v); err != nil {
 		return fmt.Errorf("secret must be a string")
 	}
-	s.v = ""
+	*s = Secret{}
 	if v != nil {
-		s.v = *v
+		*s = NewSecret(*v)
 	}
 	return nil
 }

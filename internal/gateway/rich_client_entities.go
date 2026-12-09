@@ -41,10 +41,10 @@ const (
 	// entity_command frames per connection, before anything else is done
 	// with them: 20 at once, then 5 a second. Over it the frame is
 	// answered rate_limited and neither logged (beyond the rate-limited
-	// debug line) nor audited.
-	entityCmdBurst   = 20
-	entityCmdRate    = 5.0
-	entityCmdMaxKeys = 4096
+	// debug line) nor audited. The bucket lives on the Client, so it goes
+	// with the connection and no connection can use up another's.
+	entityCmdBurst = 20
+	entityCmdRate  = 5.0
 )
 
 // homePolicyProbe is one class per domain the startup check evaluates
@@ -66,10 +66,10 @@ type homeEntities struct {
 	push     *entityPusher
 	logger   *slog.Logger
 	dropLogs *ratelimit.TokenBuckets
-	// quietLogs bounds the debug lines for refused commands; cmdLimit
-	// bounds entity_command frames per connection.
+	// quietLogs bounds the debug lines for refused commands. cmdClock,
+	// when set (tests), drives the per-connection command buckets.
 	quietLogs *ratelimit.TokenBuckets
-	cmdLimit  *ratelimit.TokenBuckets
+	cmdClock  func() time.Time
 
 	unsubscribe func()
 	stopSweep   context.CancelFunc
@@ -110,7 +110,10 @@ func (g *Gateway) initHomeEntities(cfg *config.Config) {
 		filters = append(filters, topics...)
 	}
 	added := g.mqttService.AddSubscriptions(filters...)
-	g.mqttService.OnEvent(func(e mqtt.Event) { h.handleMessage(e.Topic, e.Payload, e.Retained) })
+	// OnAllEvents, not OnEvent: the sources need the feed-only traffic,
+	// which every other consumer (the MQTT tool, the event rules) must not
+	// see.
+	g.mqttService.OnAllEvents(func(e mqtt.Event) { h.handleMessage(e.Topic, e.Payload, e.Retained) })
 
 	h.startSweep()
 	h.push.start()
@@ -135,7 +138,6 @@ func newHomeEntities(hc config.HomeConfig, pub entities.Publisher, logger *slog.
 		logger:    logger,
 		dropLogs:  ratelimit.NewTokenBuckets(homeDropLogBurst, homeDropLogRate, 1),
 		quietLogs: ratelimit.NewTokenBuckets(homeDropLogBurst, homeDropLogRate, 1),
-		cmdLimit:  ratelimit.NewTokenBuckets(entityCmdBurst, entityCmdRate, entityCmdMaxKeys),
 	}
 	h.reg = entities.NewRegistry(entities.RegistryOptions{
 		Policy: policyCfg,
@@ -203,6 +205,22 @@ func (h *homeEntities) logDrop(err error) {
 		return
 	}
 	h.logger.Debug("home entity message not used", "component", "home", "error", err.Error())
+}
+
+// allowCommand spends one of the connection's entity_command tokens. The
+// bucket is made on first use and lives on the Client.
+func (h *homeEntities) allowCommand(c *Client) bool {
+	c.mu.Lock()
+	b := c.entityCmds
+	if b == nil {
+		b = ratelimit.NewTokenBuckets(entityCmdBurst, entityCmdRate, 1)
+		if h.cmdClock != nil {
+			b.SetClock(h.cmdClock)
+		}
+		c.entityCmds = b
+	}
+	c.mu.Unlock()
+	return b.Allow("")
 }
 
 // quiet logs a refused command at debug, rate-limited across all
@@ -382,31 +400,37 @@ func (g *Gateway) forgetEntityClient(client *Client) {
 // widgets of the ONE session the connection has open now (its active
 // session; Aegis moves it with the thread on screen). Sessions it watched
 // earlier do not count. A client that is not entities-capable is shown
-// nothing. The same function decides what state a client is pushed and
-// which entities it may command.
+// nothing. The same rule decides what state a client is pushed and which
+// entities it may command.
 func (g *Gateway) shownEntities(client *Client) []string {
+	home, session := g.shownEntityGroups(client)
+	ids := append(append([]string(nil), home...), session...)
+	sort.Strings(ids)
+	return ids
+}
+
+// shownEntityGroups is shownEntities in two sorted groups: the home
+// screen's ids, then the active session's that are not on the home screen.
+func (g *Gateway) shownEntityGroups(client *Client) (home, session []string) {
 	if !client.EntitiesCapable() || g.surface == nil {
-		return nil
+		return nil, nil
 	}
-	set := map[string]struct{}{}
+	onHome := map[string]struct{}{}
 	if client.HomeCapable() {
-		home, _ := g.surface.HomeShownEntities()
+		home, _ = g.surface.HomeShownEntities()
 		for _, id := range home {
-			set[id] = struct{}{}
+			onHome[id] = struct{}{}
 		}
 	}
 	if key := client.SessionKey(); key != "" {
-		sess, _ := g.surface.Store().ShownEntities(key)
-		for _, id := range sess {
-			set[id] = struct{}{}
+		ids, _ := g.surface.Store().ShownEntities(key)
+		for _, id := range ids {
+			if _, dup := onHome[id]; !dup {
+				session = append(session, id)
+			}
 		}
 	}
-	ids := make([]string, 0, len(set))
-	for id := range set {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
-	return ids
+	return home, session
 }
 
 // entityClass is the policy action class of a command:

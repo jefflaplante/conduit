@@ -80,7 +80,7 @@ func (g *Gateway) handleEntityCommand(client *Client, msg *protocol.EntityComman
 		g.replyEntity(tap, entities.Result{Code: entities.CodeUnavailable, Error: "Home devices are not enabled on this gateway."})
 		return
 	}
-	if !h.cmdLimit.Allow(client.ID) {
+	if !h.allowCommand(client) {
 		h.quiet("entity_command rate-limited", client, "rate_limited")
 		g.replyEntity(tap, entities.Result{Code: entities.CodeRateLimited, Error: "Too many requests; try again shortly."})
 		return

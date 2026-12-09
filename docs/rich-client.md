@@ -412,11 +412,24 @@ when `mqtt.topics` does not list them; a filter already covered by
 `mqtt.topics` (for example `#`) is not subscribed twice. These extra
 subscriptions are feed-only: a message that only they match goes to the
 home device sources and nowhere else, so the MQTT tool's buffer, retained
-store, device list and reported subscriptions are exactly what
-`mqtt.topics` makes them (zigbee2mqtt traffic cannot take the slots of
-`buffer_max_topics`, and the agent does not see it unless the owner
-subscribes to it). A message `mqtt.topics` also matches is handled as
-before. The subscriptions and the sources are set up before the MQTT
+store, device list and reported subscriptions, and the MQTT event rules
+(`mqtt.events`, even a rule on `#`), see exactly what `mqtt.topics` makes
+them see (zigbee2mqtt traffic cannot take the slots of
+`buffer_max_topics`, and neither the agent nor a rule sees it unless the
+owner subscribes to it). A message `mqtt.topics` also matches is handled
+as before, and reaches the sources once too. A shared subscription in
+`mqtt.topics` (`$share/<group>/zigbee2mqtt/#`) counts as its filter
+without the prefix, as the broker matches it.
+
+When an owner filter only partly overlaps a feed filter (owner
+`zigbee2mqtt/+/availability`, feed `zigbee2mqtt/#`), the broker may send a
+matching message once per subscription (MQTT 3.1.1 allows it; Mosquitto
+sends one). The gateway cannot tell such copies apart, so the MQTT tool and
+the event rules then see the message twice, as they would with two
+overlapping filters of their own; the home sources are unaffected, since
+every message they read carries a whole new value and applying it twice
+changes nothing. Subscribe to the whole base topic, or to nothing under it,
+to avoid the overlap. The subscriptions and the sources are set up before the MQTT
 service connects, and the broker replays retained messages on every
 (re)connect, so the device list and the last states are back after a
 restart.
@@ -491,9 +504,14 @@ more than half full is skipped for the tick and owed a snapshot, so entity
 frames never take the room its other frames need (a full buffer closes the
 connection on any other frame); a change it missed brings a catch-up
 snapshot, at most one a second. It is never disconnected for entity
-traffic. A frame over 512 KiB is not sent as is: a snapshot is clipped to
-its first entities by id (a warning is logged once per client) and a delta
-that large becomes a snapshot. In a narrow race a
+traffic, but while its buffer stays over half full it gets no state, so
+the client may briefly revert an optimistic control until it drains. No
+frame exceeds 512 KiB. A larger snapshot is sent in parts, nothing
+dropped: a `snapshot: true` frame with the home tile entities first, then
+the active session's (each group in id order), as far as fits, and the
+rest as deltas on the following ticks; a new snapshot restarts the
+sequence. A warning is logged once per client. A delta that large becomes
+a snapshot. In a narrow race a
 delta can briefly show an older state than the snapshot just before it; the
 newer state follows on the next tick.
 
@@ -519,7 +537,7 @@ otherwise). Checks, in order:
 | Check | Answer |
 |---|---|
 | Home devices are off | `unavailable` (nothing recorded) |
-| More than 20 frames at once on this connection, then more than 5 a second | `rate_limited` (nothing recorded; a rate-limited debug line) |
+| More than 20 frames at once on this connection, then more than 5 a second (the allowance belongs to the connection and ends with it) | `rate_limited` (nothing recorded; a rate-limited debug line) |
 | Not an owner connection with the `entities` capability | `denied` (nothing recorded; a rate-limited debug line) |
 | Malformed frame | `invalid` |
 | Gateway draining (checked on arrival and again before acting) | `unavailable`, nothing sent |

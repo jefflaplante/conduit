@@ -29,9 +29,14 @@ import (
 // tick (it is owed a snapshot instead), so entity frames never fill the
 // buffer that its other frames need: sendToClient closes a connection
 // whose buffer is full. Frames are queued without blocking and a slow
-// client is never disconnected for entity traffic. A snapshot over
-// maxBytes is clipped to its first entities by id. Nothing here holds the
-// pusher's lock while calling into the surface store or sending.
+// client is never disconnected for entity traffic; a client that stays
+// over half full gets no state until it drains. No frame exceeds
+// maxBytes: a larger snapshot is sent as a snapshot of its first part
+// (home tile entities first, then the active session's, each in id order)
+// followed by deltas carrying the rest over the next ticks, so no entity
+// is ever dropped; a new snapshot restarts the sequence. Nothing here
+// holds the pusher's lock while calling into the surface store or
+// sending.
 //
 // A delta computed from changes the registry dispatched just before a
 // snapshot may, in a narrow race, briefly show an older state than that
@@ -82,7 +87,8 @@ type entityClient struct {
 	recheck   bool                // a check was due but the buffer had no room
 	stale     bool                // a delta was not sent: catch-up snapshot due
 	lastStale time.Time           // when the last catch-up snapshot went out
-	clipped   bool                // the clip warning was logged
+	remainder []string            // shown ids of the snapshot not sent yet, in order
+	split     bool                // the oversized-snapshot warning was logged
 }
 
 func newEntityPusher(g *Gateway, reg *entities.Registry) *entityPusher {
@@ -238,10 +244,11 @@ func (p *entityPusher) serve(w entityWork, pending map[string]entities.Entity) {
 	ec.owed, ec.recheck = false, false
 
 	if forced || catchUp || check {
-		ids := p.g.shownEntities(c)
-		set := idSet(ids)
+		home, session := p.g.shownEntityGroups(c)
+		ordered := append(append([]string(nil), home...), session...)
+		set := idSet(ordered)
 		if forced || catchUp || !sameIDs(set, ec.shown) {
-			ok := p.sendSnapshot(ec, p.reg.Snapshot(ids))
+			ok := p.sendSnapshot(ec, ordered)
 			ec.shown = set
 			if catchUp || !ok {
 				ec.lastStale = now // catch-ups (and retries) at most once a second
@@ -253,16 +260,36 @@ func (p *entityPusher) serve(w entityWork, pending map[string]entities.Entity) {
 	if ec.stale {
 		return // a catch-up snapshot is due; a delta would not be enough
 	}
+	// Changes of the tick the client already has, then the rest of a
+	// snapshot that did not fit in one frame.
+	var later map[string]struct{}
+	if len(ec.remainder) > 0 {
+		later = idSet(ec.remainder)
+	}
 	var delta []entities.Entity
 	for id, e := range pending {
-		if _, shown := ec.shown[id]; shown {
+		if _, shown := ec.shown[id]; !shown {
+			continue
+		}
+		if _, notYet := later[id]; !notYet {
 			delta = append(delta, e)
 		}
+	}
+	sort.Slice(delta, func(i, j int) bool { return delta[i].ID < delta[j].ID })
+	if len(ec.remainder) > 0 {
+		used, ok := p.size(delta)
+		if !ok {
+			ec.stale = true
+			return
+		}
+		rest := p.reg.Snapshot(ec.remainder)
+		n := p.fit(rest, used)
+		delta = append(delta, rest[:n]...)
+		ec.remainder = ec.remainder[n:]
 	}
 	if len(delta) == 0 {
 		return
 	}
-	sort.Slice(delta, func(i, j int) bool { return delta[i].ID < delta[j].ID })
 	data, err := p.frame(false, delta)
 	if err != nil || len(data) > p.maxBytes || !trySend(c, data) {
 		ec.stale = true
@@ -279,20 +306,23 @@ func (p *entityPusher) hasShown(ec *entityClient, pending map[string]entities.En
 	return false
 }
 
-// sendSnapshot queues a snapshot, clipped to the size cap (its first
-// entities; the list arrives sorted by id), and reports whether it was
-// queued.
-func (p *entityPusher) sendSnapshot(ec *entityClient, list []entities.Entity) bool {
-	data, err := p.frame(true, list)
-	if err == nil && len(data) > p.maxBytes {
-		list = p.clip(list)
-		if !ec.clipped {
-			ec.clipped = true
-			p.g.logger.Warn("entity snapshot clipped to the size cap: the client is shown more entities than fit in one frame",
-				"component", "home", "client_id", ec.client.ID, "sent", len(list), "cap_bytes", p.maxBytes)
+// sendSnapshot queues a snapshot of ids (in the order given) and reports
+// whether it was queued. When it would exceed the cap, the frame holds the
+// first entities that fit and the rest go out as deltas on the next ticks
+// (ec.remainder).
+func (p *entityPusher) sendSnapshot(ec *entityClient, ids []string) bool {
+	list := p.reg.Snapshot(ids)
+	n := p.fit(list, 0)
+	ec.remainder = nil
+	if n < len(list) {
+		ec.remainder = ids[n:]
+		if !ec.split {
+			ec.split = true
+			p.g.logger.Warn("entity snapshot over the frame cap: sending it in parts over the next ticks",
+				"component", "home", "client_id", ec.client.ID, "entities", len(list), "first_frame", n, "cap_bytes", p.maxBytes)
 		}
-		data, err = p.frame(true, list)
 	}
+	data, err := p.frame(true, list[:n])
 	if err != nil {
 		p.g.logger.Error("entity_state not sent", "component", "home", "client_id", ec.client.ID, "error", err)
 		return false
@@ -300,9 +330,28 @@ func (p *entityPusher) sendSnapshot(ec *entityClient, list []entities.Entity) bo
 	return trySend(ec.client, data)
 }
 
-// clip returns the longest prefix of list whose frame fits the cap.
-func (p *entityPusher) clip(list []entities.Entity) []entities.Entity {
-	budget := p.maxBytes - 256 // the frame's own fields
+// frameOverhead is room left for a frame's own fields.
+const frameOverhead = 256
+
+// size is the encoded size of list's entries and whether it fits the cap.
+func (p *entityPusher) size(list []entities.Entity) (int, bool) {
+	total := 0
+	for _, e := range list {
+		b, err := json.Marshal(e)
+		if err != nil {
+			return 0, false
+		}
+		total += len(b) + 1
+	}
+	return total, total <= p.maxBytes-frameOverhead
+}
+
+// fit returns how many leading entries of list fit in a frame beside used
+// bytes of others. It is at least one when nothing else is in the frame,
+// so a sequence always makes progress (a single entry is far below the
+// cap).
+func (p *entityPusher) fit(list []entities.Entity, used int) int {
+	budget := p.maxBytes - frameOverhead - used
 	n := 0
 	for i, e := range list {
 		b, err := json.Marshal(e)
@@ -310,12 +359,12 @@ func (p *entityPusher) clip(list []entities.Entity) []entities.Entity {
 			break
 		}
 		budget -= len(b) + 1
-		if budget < 0 {
+		if budget < 0 && !(i == 0 && used == 0) {
 			break
 		}
 		n = i + 1
 	}
-	return list[:n]
+	return n
 }
 
 func (p *entityPusher) frame(snapshot bool, list []entities.Entity) ([]byte, error) {

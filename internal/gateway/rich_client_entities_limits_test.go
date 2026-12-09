@@ -2,18 +2,22 @@ package gateway
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"log"
 	"log/slog"
+	"reflect"
+	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"conduit/internal/config"
 	"conduit/internal/entities"
 	"conduit/internal/mqtt"
+	"conduit/internal/mqttevents"
 	"conduit/internal/policy"
-	"conduit/internal/ratelimit"
 	"conduit/internal/surface"
 	"conduit/internal/tools/debuglog"
 )
@@ -37,13 +41,11 @@ func drainResults(c *Client) (codes map[string]int) {
 	}
 }
 
-// frozenCmdLimit puts the per-connection limiter on a clock that moves only
-// when the test says so.
+// frozenCmdLimit puts the per-connection command buckets made from now on
+// on a clock that moves only when the test says so.
 func (eh *entityHarness) frozenCmdLimit() *time.Time {
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	b := ratelimit.NewTokenBuckets(entityCmdBurst, entityCmdRate, entityCmdMaxKeys)
-	b.SetClock(func() time.Time { return now })
-	eh.h.cmdLimit = b
+	eh.h.cmdClock = func() time.Time { return now }
 	return &now
 }
 
@@ -226,22 +228,153 @@ func TestEntityStaleSnapshotsBackOff(t *testing.T) {
 	}
 }
 
-// A snapshot over the size cap is clipped to its first entities by id, with
-// one warning per client.
-func TestEntitySnapshotClipped(t *testing.T) {
+// A snapshot over the frame cap is sent in parts: a snapshot with the home
+// tile entities first, then deltas with the rest, until the client has
+// every entity. One warning per client.
+func TestEntityOversizedSnapshotArrivesComplete(t *testing.T) {
 	eh := newEntityHarness(t, true)
-	eh.h.push.maxBytes = 900
 	c := eh.client(t, "owner", eh.key)
-	m := eh.entityFrame(t, c)
-	ids := frameIDs(m)
-	if len(ids) == 0 || len(ids) >= len(canvasAndHome) || ids[0] != canvasAndHome[0] {
-		t.Fatalf("clipped ids %v", ids)
-	}
-	eh.gw.helloEntities(c, true)
 	eh.entityFrame(t, c)
-	if n := strings.Count(eh.logs.String(), "entity snapshot clipped"); n != 1 {
-		t.Fatalf("%d clip warnings", n)
+	all := len(eh.h.reg.Snapshot(canvasAndHome))
+	b, _ := json.Marshal(eh.h.reg.Snapshot(canvasAndHome))
+	eh.h.push.maxBytes = len(b)/3 + frameOverhead // the shown set is about 3x a frame
+
+	eh.gw.helloEntities(c, true)
+	first := eh.entityFrame(t, c)
+	if first["snapshot"] != true {
+		t.Fatalf("first frame: %v", first)
 	}
+	got := frameEntities(first)
+	if got["switch.desk_lamp"] == nil {
+		t.Fatalf("home entity not in the first frame: %v", frameIDs(first))
+	}
+	if len(got) >= all {
+		t.Fatalf("fixture: the snapshot fit in one frame (%d)", len(got))
+	}
+	for i := 0; i < 10 && len(got) < all; i++ {
+		m := eh.entityFrame(t, c)
+		if m["snapshot"] == true {
+			t.Fatalf("unexpected snapshot mid-sequence")
+		}
+		for id, e := range frameEntities(m) {
+			got[id] = e
+		}
+	}
+	if len(got) != all {
+		t.Fatalf("client has %d of %d entities", len(got), all)
+	}
+	if n := strings.Count(eh.logs.String(), "entity snapshot over the frame cap"); n != 1 {
+		t.Fatalf("%d warnings", n)
+	}
+
+	// A change of the shown set mid-sequence restarts it with a fresh
+	// snapshot, which again ends complete.
+	eh.gw.helloEntities(c, true)
+	eh.entityFrame(t, c) // first part
+	eh.setCanvas(t, eh.key, "light.kitchen_ceiling", "cover.garage_door", "sensor.water_flow")
+	m := eh.entityFrame(t, c)
+	if m["snapshot"] != true {
+		t.Fatalf("restart: %v", m)
+	}
+	want := []string{"cover.garage_door", "light.kitchen_ceiling", "sensor.water_flow", "switch.desk_lamp"}
+	got = frameEntities(m)
+	for i := 0; i < 10 && len(got) < len(want); i++ {
+		for id, e := range frameEntities(eh.entityFrame(t, c)) {
+			got[id] = e
+		}
+	}
+	var ids []string
+	for id := range got {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	if !reflect.DeepEqual(ids, want) {
+		t.Fatalf("after restart the client has %v", ids)
+	}
+	eh.noEntityFrame(t, c)
+}
+
+// The command limit lives on the connection: thousands of short-lived
+// connections cannot use up a new owner's allowance.
+func TestEntityCommandLimitIsPerConnection(t *testing.T) {
+	eh := newEntityHarness(t, true)
+	for i := 0; i < 5000; i++ {
+		guest := newTestWSClient("guest_" + letters(i))
+		guest.Owner = false
+		guest.Send = make(chan []byte, 64)
+		for j := 0; j < 3; j++ {
+			eh.gw.handleEntityCommand(guest, entityCmd("ec_1", "lock.front_door", "unlock", "", "", ""))
+		}
+		eh.gw.forgetEntityClient(guest)
+	}
+	owner := eh.client(t, "owner", eh.key)
+	wantEntityResult(t, eh.command(t, owner, entityCmd("ec_2", "light.kitchen_ceiling", "turn_on", "", "", "")), "ec_2", "light.kitchen_ceiling", "ok")
+}
+
+// With home devices on, an event rule on "#" sees only owner traffic: a
+// feed-only message does not fire it, an owner-topic message does, and the
+// entity sources get both. A message both filters match reaches each kind
+// of observer once.
+func TestEventRulesDoNotSeeFeedOnlyTraffic(t *testing.T) {
+	cfg := homeTestConfig(config.HomeConfig{Enabled: true, Zigbee2MQTT: &entities.Z2MConfig{}})
+	cfg.MQTT.Topics = []string{"acme/#", "zigbee2mqtt/+/availability"}
+	cfg.MQTT.Events = &config.MQTTEventsConfig{Enabled: true, Rules: []config.MQTTEventRule{{
+		ID: "everything", Topic: "#",
+		Condition: config.MQTTEventCondition{Type: "threshold", Op: "gte", Value: 0},
+		Action:    config.MQTTEventAction{Type: "queue", PromptTemplate: "A reading arrived; note it."},
+	}}}
+	gw, _, _ := newTestGatewayWithRouter(t)
+	gw.mqttService = mqtt.NewService(cfg.MQTT)
+	q := &recordingQueuer{}
+	eng, err := newMQTTEventsEngine(cfg.MQTT, nil, q, gw.mqttService, nil)
+	if err != nil || eng == nil {
+		t.Fatalf("engine: %v", err)
+	}
+	eng.Start(context.Background())
+	t.Cleanup(eng.Stop)
+	gw.mqttService.OnEvent(eng.HandleEvent) // as initMQTTEvents does
+	gw.initHomeEntities(cfg)
+	t.Cleanup(gw.stopHomeEntities)
+
+	inject := func(topic, payload string) {
+		gw.mqttService.InjectForTest(mqtt.Event{Topic: topic, Payload: []byte(payload), Timestamp: time.Now()})
+	}
+	inject("zigbee2mqtt/bridge/devices", entityDevicesJSON)
+	inject("zigbee2mqtt/Desk lamp", `{"state":"ON","linkquality":7}`)
+	inject("zigbee2mqtt/Desk lamp/set", `5`) // a numeric feed-only payload the rule would match
+	time.Sleep(100 * time.Millisecond)
+	if n := q.count(); n != 0 {
+		t.Fatalf("the rule fired %d times on feed-only traffic", n)
+	}
+	if e, ok := gw.homeEntities.reg.Get("switch.desk_lamp"); !ok || e.State != "on" {
+		t.Fatalf("the entity source missed feed-only traffic: %+v", e)
+	}
+	inject("acme/water/state", `5`)
+	waitFor(t, 3*time.Second, "the rule on an owner topic", func() bool { return q.count() == 1 })
+	inject("zigbee2mqtt/Desk lamp/availability", `5`) // both filters
+	waitFor(t, 3*time.Second, "the rule on a topic both filters match", func() bool { return q.count() == 2 })
+	time.Sleep(50 * time.Millisecond)
+	if n := q.count(); n != 2 {
+		t.Fatalf("rule fired %d times, want 2", n)
+	}
+}
+
+type recordingQueuer struct {
+	mu sync.Mutex
+	n  int
+}
+
+func (q *recordingQueuer) Enqueue(mqttevents.Notice) error {
+	q.mu.Lock()
+	q.n++
+	q.mu.Unlock()
+	return nil
+}
+
+func (q *recordingQueuer) count() int {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.n
 }
 
 // A token without an explicit role that declares the capability is warned
@@ -305,7 +438,7 @@ func TestHomeWiredBeforeMQTTStarts(t *testing.T) {
 		t.Fatalf("feed subscriptions %v", got)
 	}
 	// The retained device list arrives first on subscribe.
-	gw.mqttService.HandleEvent(mqtt.Event{Topic: "zigbee2mqtt/bridge/devices", Payload: []byte(entityDevicesJSON), Timestamp: time.Now(), Retained: true})
+	gw.mqttService.InjectForTest(mqtt.Event{Topic: "zigbee2mqtt/bridge/devices", Payload: []byte(entityDevicesJSON), Timestamp: time.Now(), Retained: true})
 	if _, ok := gw.homeEntities.reg.Get("light.kitchen_ceiling"); !ok {
 		t.Fatal("retained bridge/devices did not reach the source")
 	}

@@ -101,22 +101,27 @@ func ev(topic, payload string, retained bool) Event {
 	return Event{Topic: topic, Payload: []byte(payload), Timestamp: time.Now(), Retained: retained}
 }
 
-// Feed-only traffic reaches observers and nothing the MQTT tool reads, so
-// it cannot take the owner's buffer slots.
-func TestFeedOnlyMessagesSkipTheBuffer(t *testing.T) {
+// Feed-only traffic reaches only the OnAllEvents observers: nothing the
+// MQTT tool reads and none of the OnEvent observers (the event rule
+// engine), so it cannot take the owner's buffer slots or fire a rule.
+func TestFeedOnlyMessagesSkipTheBufferAndOwnerObservers(t *testing.T) {
 	svc := newFeedService([]string{"acme/#", "zigbee2mqtt/+/availability"}, 2)
 	svc.AddSubscriptions("zigbee2mqtt/#")
-	var seen []string
-	svc.OnEvent(func(e Event) { seen = append(seen, e.Topic) })
+	var owner, all []string
+	svc.OnEvent(func(e Event) { owner = append(owner, e.Topic) }) // as the rule engine registers
+	svc.OnAllEvents(func(e Event) { all = append(all, e.Topic) }) // as the entity sources register
 
 	// zigbee2mqtt's retained traffic arrives first after a restart.
 	svc.handleMessage(ev("zigbee2mqtt/bridge/devices", `[{"ieee_address":"0x1","friendly_name":"Desk lamp"}]`, true))
 	svc.handleMessage(ev("zigbee2mqtt/Desk lamp", `{"state":"ON"}`, true))
-	svc.handleMessage(ev("zigbee2mqtt/Garage door", `{"state":"CLOSE"}`, true))
+	svc.handleMessage(ev("zigbee2mqtt/Garage door/set", `{"state":"OPEN"}`, false)) // echo of a command
 	svc.handleMessage(ev("acme/water/state", `{"flow":3}`, true))
 
-	if len(seen) != 4 {
-		t.Fatalf("observer saw %v", seen)
+	if !reflect.DeepEqual(owner, []string{"acme/water/state"}) {
+		t.Fatalf("owner observers saw %v, want only the owner topic", owner)
+	}
+	if len(all) != 4 {
+		t.Fatalf("all-event observers saw %v", all)
 	}
 	var topics []string
 	for _, ts := range svc.Topics() {
@@ -132,12 +137,53 @@ func TestFeedOnlyMessagesSkipTheBuffer(t *testing.T) {
 		t.Fatalf("device list fed from a feed-only message: %+v", svc.Devices())
 	}
 
-	// A message the owner's filters also match is handled as before:
-	// buffered once and observed once.
-	seen = nil
+	// A message the owner's filters also match is handled as before and
+	// reaches each kind of observer once.
+	owner, all = nil, nil
 	svc.handleMessage(ev("zigbee2mqtt/Desk lamp/availability", "online", false))
-	if len(seen) != 1 || len(svc.RecentForTopic("zigbee2mqtt/Desk lamp/availability", 10)) != 1 {
-		t.Fatalf("both: seen %v buffered %d", seen, len(svc.RecentForTopic("zigbee2mqtt/Desk lamp/availability", 10)))
+	if len(owner) != 1 || len(all) != 1 || len(svc.RecentForTopic("zigbee2mqtt/Desk lamp/availability", 10)) != 1 {
+		t.Fatalf("both: owner %v all %v buffered %d", owner, all, len(svc.RecentForTopic("zigbee2mqtt/Desk lamp/availability", 10)))
+	}
+}
+
+// Without feed-only filters every message reaches both kinds of observer.
+func TestObserversWithoutFeedFilters(t *testing.T) {
+	svc := newFeedService(nil, 10)
+	var owner, all int
+	svc.OnEvent(func(Event) { owner++ })
+	svc.OnAllEvents(func(Event) { all++ })
+	svc.handleMessage(ev("a/b", "x", false))
+	if owner != 1 || all != 1 {
+		t.Fatalf("owner %d all %d", owner, all)
+	}
+}
+
+// An owner filter with a shared-subscription prefix is compared as the
+// broker matches it, without the prefix: it covers the feed filter and
+// its messages stay owner traffic.
+func TestSharedSubscriptionOwnerFilters(t *testing.T) {
+	svc := newFeedService([]string{"$share/conduit/zigbee2mqtt/#"}, 10)
+	if added := svc.AddSubscriptions("zigbee2mqtt/#"); len(added) != 0 {
+		t.Fatalf("feed filter added beside a shared owner subscription: %v", added)
+	}
+	var owner int
+	svc.OnEvent(func(Event) { owner++ })
+	svc.handleMessage(ev("zigbee2mqtt/Desk lamp", `{"state":"ON"}`, false))
+	if owner != 1 || len(svc.RecentForTopic("zigbee2mqtt/Desk lamp", 1)) != 1 {
+		t.Fatal("shared-subscription traffic treated as feed-only")
+	}
+
+	part := newFeedService([]string{"$share/g/zigbee2mqtt/+/availability"}, 10)
+	part.AddSubscriptions("zigbee2mqtt/#")
+	if part.feedOnly("zigbee2mqtt/Desk lamp/availability") || !part.feedOnly("zigbee2mqtt/Desk lamp") {
+		t.Fatal("partial shared filter matched wrongly")
+	}
+	for in, want := range map[string]string{
+		"$share/g/a/#": "a/#", "$share/g/#": "#", "a/b": "a/b", "$share/nogroup": "$share/nogroup", "$SYS/#": "$SYS/#",
+	} {
+		if got := stripShare(in); got != want {
+			t.Errorf("stripShare(%q) = %q, want %q", in, got, want)
+		}
 	}
 }
 

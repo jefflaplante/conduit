@@ -50,7 +50,7 @@ func (a *fakeAlarm) Name() string { return "test_alarm" }
 
 func (a *fakeAlarm) Execute(ctx context.Context, _ entities.Entity, c entities.Command) error {
 	code, _ := entities.CodeFromContext(ctx)
-	if c.Action == entities.ActionDisarm && code != alarmCode {
+	if c.Action == entities.ActionDisarm && code.Reveal() != alarmCode {
 		return entities.ErrWrongCode
 	}
 	a.mu.Lock()

@@ -220,7 +220,7 @@ func (c *Commander) Do(ctx context.Context, r Request) Result {
 
 	execCtx := ctx
 	if disarm {
-		execCtx = withCode(ctx, r.Code.Reveal())
+		execCtx = withCode(ctx, r.Code)
 	}
 	if err := src.Execute(execCtx, e, cmd); err != nil {
 		if !disarm {
