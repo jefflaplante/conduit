@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"time"
+
+	"conduit/internal/config"
 )
 
 // ErrMQTTPublishNotAllowed is returned when publish is attempted but not configured.
@@ -34,6 +36,8 @@ type MQTTServiceStatus struct {
 	ActiveTopics     int      `json:"active_topics"`
 	TotalEvents      int64    `json:"total_events"`
 	PublishAllowed   bool     `json:"publish_allowed"`
+	// QoS is the configured mqtt.qos (0-2).
+	QoS byte `json:"qos"`
 
 	// Approval for publishes (config mqtt.approval.required and
 	// mqtt.approval.exempt). The zero value means every publish
@@ -41,6 +45,23 @@ type MQTTServiceStatus struct {
 	// closed.
 	ApprovalDisabled     bool     `json:"approval_disabled,omitempty"`
 	ApprovalExemptTopics []string `json:"approval_exempt_topics,omitempty"`
+}
+
+// PublishNeedsApproval reports whether a publish to topic must be approved
+// by a human under these settings: approval is on and no exempt filter
+// matches. The zero status (settings unknown) requires approval. The MQTT
+// tool, the direct publish of surface actions and the Home tool all judge
+// a topic with this one function.
+func (s MQTTServiceStatus) PublishNeedsApproval(topic string) bool {
+	if s.ApprovalDisabled {
+		return false
+	}
+	for _, f := range s.ApprovalExemptTopics {
+		if config.MQTTTopicMatches(f, topic) {
+			return false
+		}
+	}
+	return true
 }
 
 // MQTTPublishResult confirms broker acknowledgement of a published message.

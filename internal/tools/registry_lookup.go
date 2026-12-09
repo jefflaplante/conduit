@@ -16,6 +16,15 @@ func (r *Registry) HasTool(name string) bool {
 	return exists
 }
 
+// IsToolEnabled reports whether a tool is both registered and listed in
+// enabled_tools, i.e. whether the model can call it.
+func (r *Registry) IsToolEnabled(name string) bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	_, exists := r.tools[name]
+	return exists && r.isToolEnabledLocked(name)
+}
+
 // getTool looks up a registered tool by exact name under the read lock.
 func (r *Registry) getTool(name string) (types.Tool, bool) {
 	r.mu.RLock()

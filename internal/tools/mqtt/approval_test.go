@@ -221,6 +221,6 @@ func TestMQTTApproval_ExemptTopicsSkipOthersStillPrompt(t *testing.T) {
 }
 
 func TestMQTTApproval_ZeroStatusRequiresApproval(t *testing.T) {
-	assert.True(t, publishNeedsApproval(types.MQTTServiceStatus{}, "any/topic"))
-	assert.False(t, publishNeedsApproval(types.MQTTServiceStatus{ApprovalDisabled: true}, "any/topic"))
+	assert.True(t, types.MQTTServiceStatus{}.PublishNeedsApproval("any/topic"))
+	assert.False(t, types.MQTTServiceStatus{ApprovalDisabled: true}.PublishNeedsApproval("any/topic"))
 }

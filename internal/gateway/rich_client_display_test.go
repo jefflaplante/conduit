@@ -18,12 +18,34 @@ func TestDisplayPromptSaysWhatIsAttached(t *testing.T) {
 			t.Errorf("owner note lacks %q:\n%s", want, owner)
 		}
 	}
+	if !strings.Contains(owner, "[[awaiting-user]] alone on its last line") {
+		t.Errorf("the note must ask for the waiting-on-the-user marker:\n%s", owner)
+	}
 	if strings.Contains(owner, "Node types this client adds") {
 		t.Errorf("a client that declares no node types must not change the note:\n%s", owner)
 	}
 	adds := renderDisplayPrompt(attachedDisplays{count: 1, names: []string{"aegis-macos"}, nodes: []string{"rating: a score out of five"}})
 	if !strings.Contains(adds, "Node types this client adds (properties: action=describe): rating: a score out of five.") {
 		t.Errorf("declared node types are missing from the note:\n%s", adds)
+	}
+	if strings.Contains(owner, "Device tool") {
+		t.Errorf("a client that declares no tools must not change the note:\n%s", owner)
+	}
+	offers := renderDisplayPrompt(attachedDisplays{count: 1, names: []string{"aegis-macos"}, tools: []string{"notify: show a notification"}})
+	if !strings.Contains(offers, "with the Device tool (parameters: action=describe): notify: show a notification.") {
+		t.Errorf("declared tools are missing from the note:\n%s", offers)
+	}
+	if strings.Contains(owner, "Home devices") {
+		t.Errorf("no entities client: no home devices line:\n%s", owner)
+	}
+	devices := renderDisplayPrompt(attachedDisplays{count: 1, home: true, entities: true})
+	if !strings.Contains(devices, "- Home devices: available. Draw live controls with `entity` nodes (Canvas/Widget describe, guide home).\n") ||
+		strings.Count(devices, "Home devices") != 1 || strings.Contains(devices, "Home tool") {
+		t.Errorf("entities client, Home tool off: %s", devices)
+	}
+	withTool := renderDisplayPrompt(attachedDisplays{count: 1, home: true, entities: true, homeTool: true})
+	if !strings.Contains(withTool, "guide home); the Home tool lists devices and operates them with the owner's approval.\n") {
+		t.Errorf("entities client, Home tool on: %s", withTool)
 	}
 	other := renderDisplayPrompt(attachedDisplays{count: 2})
 	if !strings.Contains(other, "A rich client is showing") || !strings.Contains(other, "Home screen: not available") {

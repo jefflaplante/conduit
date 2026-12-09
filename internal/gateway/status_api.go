@@ -98,6 +98,9 @@ func (g *Gateway) handleStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	host := hoststat.Read(diskPath)
 	checks := hoststat.Checks(host)
+	if home, ok := g.homeCheck(time.Now()); ok {
+		checks = append(checks, home)
+	}
 
 	resp := StatusResponse{
 		Status: "healthy",

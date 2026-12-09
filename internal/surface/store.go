@@ -79,6 +79,15 @@ type sessionState struct {
 	widgets  map[string]*Widget
 	actions  map[string]struct{} // action ids currently on screen
 	lastUsed time.Time
+	// entities are the entity ids on visible nodes; entityGen changes
+	// whenever that set does (entity_node.go).
+	entities  map[string]struct{}
+	entityGen uint64
+	// sources are the entity ids visible nodes reference through
+	// `source` (state only, never commands); sparkState those a visible
+	// spark is bound to by state (source_binding.go).
+	sources    map[string]struct{}
+	sparkState map[string]struct{}
 }
 
 // Store keeps the current surface per session so a client that attaches
@@ -92,6 +101,7 @@ type Store struct {
 	sessions    map[string]*sessionState
 	now         func() time.Time
 	persist     Persister
+	entityGen   uint64 // last generation handed out (entity_node.go)
 }
 
 // NewStore creates a store. maxSessions bounds memory; the least recently
@@ -382,6 +392,7 @@ func (s *Store) reindexActions(st *sessionState) {
 	for _, w := range st.widgets {
 		collectActions(w.Root, st.actions)
 	}
+	s.reindexEntities(st)
 }
 
 func (s *Store) widgetIDs(st *sessionState) []string {

@@ -34,10 +34,29 @@ func (g *Gateway) initSurface(cfg *config.Config) *surface.Hub {
 	}
 	// Node types declared by clients must be known before any saved scene
 	// is loaded, or a scene that uses one would be dropped as invalid.
+	// A connected client's declarations are never dropped to make room
+	// for another's (surface/decl_registry.go).
+	surface.SetClientLiveness(g.clientNameConnected)
 	if dd, err := datadir.New(cfg.DataDir); err != nil {
-		g.logger.Error("client node declarations are not saved: cannot resolve the data directory", "error", err)
-	} else if err := surface.UseClientNodeFile(filepath.Join(dd.Root(), "surface", "client-nodes.json")); err != nil {
-		g.logger.Error("client node declarations were not loaded", "error", err)
+		g.logger.Error("client declarations are not saved: cannot resolve the data directory", "error", err)
+	} else {
+		dir := filepath.Join(dd.Root(), "surface")
+		if err := surface.UseClientNodeFile(filepath.Join(dir, "client-nodes.json")); err != nil {
+			g.logger.Error("client node declarations were not loaded", "error", err)
+		}
+		// A saved declaration that no longer passes the checks (a
+		// property name reserved since, such as "source") is left out:
+		// say which, so the client can be updated.
+		for _, u := range surface.UnusableClientNodes() {
+			g.logger.Warn("a saved client node declaration is not usable and is left out; the client must declare it again",
+				"client", u.Client, "node_type", u.Type, "reason", u.Reason)
+		}
+		if err := surface.UseClientToolFile(filepath.Join(dir, "client-tools.json")); err != nil {
+			g.logger.Error("client tool declarations were not loaded", "error", err)
+		}
+		if err := surface.UseClientQueueFile(filepath.Join(dir, "client-queue.json")); err != nil {
+			g.logger.Error("queued device calls were not loaded", "error", err)
+		}
 	}
 	store := surface.NewStore(lim, cfg.Surface.MaxSessions)
 	// Canvases and pinned widgets are kept in the gateway DB, so a restart
@@ -48,6 +67,7 @@ func (g *Gateway) initSurface(cfg *config.Config) *surface.Hub {
 	hub.SetTemplateLister(g.surfaceTemplates)
 	g.initMedia(cfg)
 	hub.SetImageImporter(mediaImporter{g: g})
+	hub.SetClientDispatcher(clientDispatcher{g: g})
 	g.initSurfaceHome(hub)
 	g.surface = hub
 	return hub
@@ -124,6 +144,8 @@ func (g *Gateway) deliverSurfaceOp(sessionKey string, op *surface.Op) int {
 	if g.ws == nil {
 		return 0
 	}
+	// The op may change which entities the session's clients are shown.
+	g.noteEntitySessionChanged(sessionKey)
 	g.ws.ClientMu.RLock()
 	targets := make([]*Client, 0, 2)
 	for _, c := range g.ws.Clients {
@@ -192,6 +214,9 @@ func (g *Gateway) handleClientHello(client *Client, msg *protocol.ClientHello) {
 	client.setClientName(msg.Client)
 	// The home screen is the owner's: other tokens never receive it.
 	client.setHomeCapable(home && client.Owner && client.SurfaceCapable())
+	// Home device state (rich_client_entities.go): owner surface clients
+	// that declared it, when home devices are on.
+	g.helloEntities(client, hasCapability(msg.Capabilities, protocol.CapabilityEntities))
 	if client.SurfaceCapable() {
 		client.setTemplates(surface.SanitizeTemplates(msg.Templates))
 	} else {
@@ -205,6 +230,7 @@ func (g *Gateway) handleClientHello(client *Client, msg *protocol.ClientHello) {
 			g.logger.Info("client node types", "client", client.ClientName(), "accepted", accepted, "rejected", rejected, "changed", changed)
 		}
 	}
+	g.declareClientTools(client, msg.Tools)
 	g.logger.Info("client hello", "client_id", client.ID, "client", msg.Client,
 		"version", msg.Version, "surface", client.SurfaceCapable(), "templates", len(client.offeredTemplates()))
 
@@ -237,6 +263,7 @@ func (g *Gateway) handleSurfaceSync(client *Client, msg *protocol.SurfaceSync) {
 	}
 	if msg.Scope == surface.HomeScope {
 		g.sendHomeSnapshot(client)
+		g.resendEntitySnapshot(client)
 		return
 	}
 	key, ok := g.surfaceSessionFor(client, msg.SessionKey)
@@ -244,12 +271,15 @@ func (g *Gateway) handleSurfaceSync(client *Client, msg *protocol.SurfaceSync) {
 		return
 	}
 	g.sendSurfaceSnapshot(client, key)
+	g.resendEntitySnapshot(client)
 }
 
 // handleSurfaceEvent turns an activated "action" node into an ordinary user
 // turn, so the turn lock, approvals, steering and the transcript apply
 // exactly as if the user had typed it. Only actions currently on the
 // session's surface are accepted: a stale or invented action id is dropped.
+// An action that carries a fixed MQTT publish may be published directly
+// instead, without a turn (rich_client_action_mqtt.go).
 func (g *Gateway) handleSurfaceEvent(ctx context.Context, client *Client, msg *protocol.SurfaceEvent) {
 	if g.surface == nil || !client.SurfaceCapable() {
 		return
@@ -270,6 +300,22 @@ func (g *Gateway) handleSurfaceEvent(ctx context.Context, client *Client, msg *p
 		return
 	}
 
+	// Decide first whether this tap is a direct publish at all
+	// (rich_client_action_mqtt.go); a nil plan means an ordinary turn.
+	plan := g.planDirectPublish(client, key, msg)
+
+	// Same admission rules as a typed chat message (see handleClientRead).
+	if g.draining() {
+		if plan.direct() {
+			g.recordTap(plan.ev, "draining", nil)
+		}
+		g.sendDrainingNotice(client)
+		return
+	}
+	if plan != nil && g.runDirectPublish(ctx, plan) {
+		return
+	}
+
 	text := fmt.Sprintf("[surface action] %s", msg.ActionID)
 	if msg.WidgetID != "" {
 		text += fmt.Sprintf(" (widget %s)", msg.WidgetID)
@@ -284,15 +330,6 @@ func (g *Gateway) handleSurfaceEvent(ctx context.Context, client *Client, msg *p
 		RequestID:  msg.RequestID,
 		Text:       text,
 	}
-
-	// Same admission rules as a typed chat message (see handleClientRead).
-	if g.shutdownMgr != nil && g.shutdownMgr.IsDraining() {
-		g.sendToClient(client, map[string]string{
-			"type":    "system",
-			"content": "Gateway is restarting — not accepting new requests.",
-		})
-		return
-	}
 	select {
 	case g.ws.MsgSemaphore <- struct{}{}:
 		g.goSafe("surface_event", client, func() {
@@ -302,4 +339,19 @@ func (g *Gateway) handleSurfaceEvent(ctx context.Context, client *Client, msg *p
 	default:
 		g.recordWebSocketDrop(client, chat, "msg_semaphore_full")
 	}
+}
+
+// draining reports whether the gateway is shutting down and refuses new
+// requests.
+func (g *Gateway) draining() bool {
+	return g.shutdownMgr != nil && g.shutdownMgr.IsDraining()
+}
+
+// sendDrainingNotice tells a client that its request was not accepted
+// because the gateway is restarting.
+func (g *Gateway) sendDrainingNotice(client *Client) {
+	g.sendToClient(client, map[string]string{
+		"type":    "system",
+		"content": "Gateway is restarting — not accepting new requests.",
+	})
 }

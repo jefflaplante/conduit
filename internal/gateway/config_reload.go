@@ -322,6 +322,10 @@ func (g *Gateway) log() *slog.Logger {
 	return slog.Default()
 }
 
+// homeSafetyRefusal is update_config's answer to a change of home.enabled,
+// home.control or home.home_assistant.
+const homeSafetyRefusal = "home.enabled, home.control and home.home_assistant cannot be changed through update_config; the owner edits them in the config file"
+
 // planConfigUpdate builds a validated plan. Caller holds g.reload.mu.
 func (g *Gateway) planConfigUpdate(patch map[string]interface{}) (*configPlan, error) {
 	path := g.reload.path
@@ -363,6 +367,11 @@ func (g *Gateway) planConfigUpdate(patch map[string]interface{}) (*configPlan, e
 		if len(op.Path) > 0 && strings.EqualFold(op.Path[0], "tool_policy") {
 			return nil, rejectInvalid(errors.New("tool_policy cannot be changed through update_config; the owner edits it in the config file"))
 		}
+		// The same for the home device safety policy: which devices may be
+		// switched without asking, and whether home control is on at all.
+		if config.IsHomeSafetyKey(op.Path) {
+			return nil, rejectInvalid(errors.New(homeSafetyRefusal))
+		}
 		canonical, changed, err := doc.Set(op.Path, op.Value, op.Delete)
 		if err != nil {
 			return nil, rejectInvalid(err)
@@ -395,6 +404,12 @@ func (g *Gateway) planConfigUpdate(patch map[string]interface{}) (*configPlan, e
 		base = prev
 	}
 	if base != nil {
+		// Belt and braces for the key check above, on the parsed configs:
+		// a change that reaches home.enabled or home.control any other
+		// way is refused too.
+		if config.HomeSafetyChanged(base, candidate) {
+			return nil, rejectInvalid(errors.New(homeSafetyRefusal))
+		}
 		res.Warnings = config.ApprovalWeakenings(base, candidate)
 	}
 	res.Readback = map[string]interface{}{}

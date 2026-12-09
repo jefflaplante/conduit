@@ -22,10 +22,10 @@ it can do is draw a misleading picture.
   (standard library only). The node vocabulary the agent sees is generated
   from the same table the validator uses, and disclosed in two steps so a turn
   that draws nothing does not pay for all of it: `surface.SchemaIndex()` (one
-  line per node type, about 2,100 characters) goes in the tool description,
+  line per node type, about 2,500 characters) goes in the tool description,
   and the `describe` action returns the properties and usage notes of the node
-  types asked for, plus guides (`layout`, `links`, `prose`, `weather`).
-  `surface.SchemaDoc()` is the whole text (about 9,400 characters).
+  types asked for, plus guides (`home`, `layout`, `links`, `prose`, `weather`).
+  `surface.SchemaDoc()` is the whole text (about 15,000 characters).
 - `Canvas` is the large transient work area (`set`, `patch`, `clear`, `get`,
   `templates`, `describe`).
 - `Widget` pins small persistent tiles (`put`, `patch`, `remove`, `clear`,
@@ -63,6 +63,90 @@ a client that lacks the template stacks the children in order, so a scene
 never depends on one. The advertised list is client-supplied text shown to
 the model, so the gateway drops invalid names and caps counts and
 description lengths (`surface.SanitizeTemplates`).
+
+### Tools a client adds (the Device tool)
+
+A client is also something the agent can act through. It lists what it
+offers in `client_hello`, in the same spirit as node types:
+
+```json
+"tools": [{
+  "name": "notify",
+  "summary": "show the user a notification on this device",
+  "notes": "For things that cannot wait until they next look.",
+  "deliver": "all",
+  "params": [
+    {"name": "title", "kind": "string", "required": true},
+    {"name": "body", "kind": "text"},
+    {"name": "level", "kind": "enum", "values": ["info", "important", "critical"]}
+  ]
+}]
+```
+
+The agent reaches them through one tool, `Device` (add it to
+`enabled_tools`): `list`, `describe`, and `call` with `tool` and `args`. The
+gateway does not know what any device tool does. It keeps the declarations,
+checks a call's arguments against them, and passes the call on:
+
+- gateway → client: `client_call {call_id, tool, args, queued_at?}`
+- client → gateway: `client_result {call_id, ok, text?, error?}`
+
+Rules:
+
+- Parameters use the same plain kinds as declared nodes (`string`, `text`,
+  `number`, `bool`, `enum`, `strings`, `numbers`, one level of `objects`).
+- Only an owner connection may declare tools, and only owner connections are
+  called: the descriptions reach the model and a call acts on the user's
+  device.
+- **A call is checked against the declaration of each client it could go
+  to.** Clients of different names may declare the same tool differently
+  (two versions of an app during a rollout). A connected client whose
+  declaration does not take the call's arguments is not sent it, and is
+  reported as such; if no connected client's declaration takes them, the
+  call is a validation error. The agent is told about the most recent
+  declaration of each tool name.
+- **Delivery.** The call goes to every client that takes it when each of
+  those declares `deliver: "all"` (a notification); otherwise to one of them,
+  a client showing the calling session first. If that client cannot be sent
+  to, or disconnects before answering, the next one is tried. A client that
+  was reached and did not answer within 15 seconds is not followed by
+  another, since it may still act.
+- A connection that closes ends its waiting calls at once
+  (`disconnected before answering`) and is not waited out. An answer from a
+  connection the call was not sent to is ignored.
+- A call only reaches clients connected at that moment. With none, `Device`
+  fails with `no_device` and says nothing was delivered, so the agent can use
+  another channel.
+- **Queue.** A tool declared with `"queue": true` is kept for a client that
+  offers it and is not connected, and sent when a client of that name next
+  connects, as a `client_call` with `queued_at` (when the agent made it). The
+  agent's result says `Queued for <client>` and that nothing has been shown
+  yet. Each client name holds at most 20 calls for at most 7 days, in
+  `<data_dir>/surface/client-queue.json` (private: it holds what the agent
+  wanted to say). Nobody waits for a queued call's answer. A call that goes
+  to one client is not queued when a connected client takes it.
+  A call is also kept for a client that was sent it and did not answer in
+  time, or whose connection closed first (a phone the system suspended still
+  counts as connected until a ping goes unanswered). That client may have
+  acted on it, so delivery is **at least once**: the repeat carries the same
+  `call_id`, and a client should skip a `call_id` it has already carried out.
+  The queue is per client name, not per device: with two devices of one name,
+  the first to connect takes it, and nothing is queued for the name while
+  either is connected and answering.
+- **Tool policy.** Every call is classified `device.call.<tool>` (target: the
+  tool name) and recorded like other outward actions, so `conduit policy
+  report` shows them and a `tool_policy` entry for `device.call` or one tool
+  applies, including to cron, heartbeat and automation-token turns. `list`
+  and `describe` are not actions.
+- Declarations are saved in `<data_dir>/surface/client-tools.json`, so the
+  agent knows a tool exists while no client is connected. At most eight
+  client names are kept (the same for node types); the least recently
+  declared one that is not connected makes room for a new one, and a
+  connected client's declarations are never dropped. With eight connected, a
+  ninth is refused.
+- The list in the `Device` description is the one known when the gateway
+  started. Tools declared since are named in the turn's Display note while
+  that client is attached, and `list` and `describe` are always current.
 
 ### Gateway status
 
@@ -116,7 +200,15 @@ agent's index and answers `describe` for it, exactly as for a built-in node
   scalar kinds). Every node still gets `id`, `tone`, `href` and the layout
   properties from the gateway. Links, html, images, actions, checklists and
   containers stay built in, because the gateway checks or acts on them. A
-  declaration cannot replace a built-in type.
+  declaration cannot replace a built-in type. Property names are lower case
+  (`[a-z][a-z0-9_]{0,31}`), and the names every node already has (`type`,
+  `id`, `tone`, `href`, `children`, the layout properties) and `source`
+  (the live device binding of the built-in metric, gauge and spark, see
+  "Live values") are reserved: a declaration that uses one is refused.
+  A saved declaration that no longer passes these checks (for example one
+  saved before `source` was reserved) stays in the file but is left out,
+  and the gateway logs one warning per declaration at startup naming the
+  client and node type; the client must declare it again without it.
 - Only an owner connection's list is used: the summaries and notes reach the
   model. They are cut to one line, 100 and 600 characters.
 - Declarations are kept per client name and saved in
@@ -124,7 +216,8 @@ agent's index and answers `describe` for it, exactly as for a built-in node
   connected still knows the nodes and a saved tile that uses one survives a
   restart. A hello replaces what that client name declared before; a hello
   without `nodes` withdraws it. When two clients declare the same type, the
-  most recent declaration defines it.
+  most recent declaration defines it. At most eight client names are kept;
+  a connected client's declarations are never dropped to make room.
 - A client must skip node types it does not know. A scene drawn for one client
   may be shown by another.
 - The tool description is built when the gateway starts, so it lists what was
@@ -160,6 +253,835 @@ ticks them off; each tick is a `surface_check` frame the gateway applies
 without an agent turn. The agent is not told, so the schema notes ask it to
 read the tile before rewriting it and to keep each item's `done`. On a
 canvas or a pinned widget the list is shown and cannot be ticked.
+
+### Actions that publish MQTT directly
+
+An `action` node is a button. By default a tap is an ordinary user turn
+(see Wire protocol). An action may instead carry a fixed MQTT publish:
+
+```json
+{"type": "action", "action_id": "office_lamp", "label": "Lamp",
+ "mqtt": {"topic": "home/office/lamp/set", "payload": "{\"state\":\"TOGGLE\"}"}}
+```
+
+`topic` is one exact topic: non-empty, at most 256 bytes of UTF-8, no `+` or
+`#` anywhere, no leading `$`, no control characters (NUL included), no
+leading or trailing white space. `payload` is a non-empty string of at most
+4096 bytes of UTF-8 (JSON goes in as a string), as for the MQTT tool. No
+other keys: the publish uses `mqtt.qos` from config, which the MQTT client
+raises to at least 1 (as for the MQTT tool) so the broker always acknowledges
+it, and a direct publish is never retained. A bad `mqtt` object is a scene error at put or patch time, naming
+the node and the property.
+
+#### When a tap is a direct publish
+
+A tap on such an action is published straight to the broker, with no agent
+turn, no stored message and nothing in the transcript, when all of these
+hold:
+
+- the tap comes from an owner connection (any other token's tap is a turn);
+- every node the user can see with that `action_id` (canvas, pinned widgets,
+  and home tiles for clients shown the home screen; hidden or dismissed
+  tiles do not count) carries the same `mqtt`;
+- MQTT is enabled in config (`mqtt.enabled`), so the gateway has an MQTT
+  service; this does not depend on the `with_mqtt` build tag, which only adds
+  the MQTT tool;
+- `mqtt.publish_allowed` is true and the topic is exempt from approval
+  (`mqtt.approval.required` false, or an `mqtt.approval.exempt` filter
+  matches it), the same rule under which the MQTT tool publishes without
+  asking;
+- the tool policy table (`tool_policy`) does not answer `ask` for class
+  `home.mqtt.publish`.
+
+If any of these fails, the tap is an ordinary turn as before, and the model
+publishes through the MQTT tool, where approval applies. There is no approval
+prompt outside a session. MQTT not enabled at all is in this group: the tap is
+a turn.
+
+The tool policy table is enforced on this path even while the tool policy is
+otherwise in shadow mode (this path has no earlier behaviour to keep): `deny`
+refuses the tap, `ask` makes it a turn, `allow` (the default when nothing is
+configured) publishes. With `tool_policy.mode: off` there is no table and the
+path behaves as `allow`; the approval exemption still applies.
+
+#### How a direct publish is answered
+
+Once a tap is a direct publish it never becomes a turn:
+
+| Outcome | Answer |
+|---|---|
+| Published: the broker acknowledged it (the MQTT client publishes at QoS 1 or more, so a `surface_ack` always means a broker acknowledgement, not delivery to the device) | `surface_ack {action_id, widget_id?, request_id?, ok: true}` |
+| Gateway draining (checked when the tap arrives and again just before sending) | the usual "Gateway is restarting" `system` frame |
+| MQTT is enabled but the broker is not connected | `error_response` code `mqtt_unavailable`. Not a turn: the tool would fail the same way, after a model call |
+| The tool policy says `deny` for `home.mqtt.publish` | `error_response` code `mqtt_refused` |
+| Refused by the gateway's publish guard (with home devices and a zigbee2mqtt source: see "Raw MQTT actions and home devices") | `error_response` code `mqtt_refused` |
+| More than 5 taps at once on one topic (then 1 a second), or 20 at once across all topics (then 5 a second) | `error_response` code `rate_limited` |
+| The publish failed, or was not confirmed within 3 seconds | `error_response` code `mqtt_failed`. After a timeout the command was not confirmed and may still reach the device; the client should not retry automatically |
+
+The rate limit is per topic, so several buttons driving one device share one
+allowance; a topic refused by its own limit does not use up the shared one.
+Nothing is queued or retried.
+
+#### Audit
+
+Every direct publish, sent or refused, writes a log line (topic, action id,
+client name, result, payload size; never the payload). It is also recorded in
+the tool policy decision log (`<data_dir>/logs/policy-decisions.jsonl`, see
+`conduit policy report`) as class `home.mqtt.publish` with origin `tap` and
+tool `surface_action`. In that record `decision` is the policy table's answer,
+not the outcome; the outcome is in `purpose`, which reads
+`result=<outcome> action=<action id> payload_bytes=<n> topic_bytes=<n> client="<name>" topic="<topic>"`.
+The fields the gateway chooses come first; the client name and the topic come
+last, quoted with Go `%q` escaping (`strconv.Unquote` gives them back), so
+neither can pose as a gateway field. The topic there is exactly as published
+(the record's `target` is lower-cased, as for every record). `purpose` is
+clipped at 300 characters, which can only cut the end of a long topic;
+`topic_bytes` shows its full length. A tap the policy sent to a
+turn is recorded with `result=turn_policy_ask`. A tap that was never a direct
+publish (a non-exempt topic, say) is not recorded here. With
+`tool_policy.mode: off`, or when the decision log cannot be opened, only the
+log line is written.
+
+#### Operator note
+
+A direct publish happens only for topics you exempt, so exempt exact topics,
+one per device command:
+
+```json
+"mqtt": {
+  "enabled": true,
+  "broker_url": "tcp://broker.example:1883",
+  "topics": ["home/#"],
+  "publish_allowed": true,
+  "qos": 1,
+  "approval": {"exempt": ["home/office/lamp/set"]}
+}
+```
+
+An exempt entry is an MQTT topic filter, and the exemption applies to the
+MQTT tool as well, so the model may publish there without asking too. A
+filter such as `zigbee2mqtt/+/set` exempts every device under it, locks and
+garage doors included. `*` is not a wildcard: it matches only a level that is
+literally `*`. To keep a device's taps as turns while its topic stays exempt
+for the tool, or to block taps entirely, use `tool_policy` class
+`home.mqtt.publish` (`ask` or `deny`).
+
+### Home devices
+
+With `home.enabled` the gateway keeps a registry of home devices (lights,
+switches, fans, covers, locks, alarm panels, thermostats, sensors) built
+from zigbee2mqtt, from plain MQTT topics and from Home Assistant (see "Home
+Assistant" below), shows their live state in `entity` nodes and lets
+the owner control them with a tap, without an agent turn. The registry,
+sources and safety policy are `internal/entities`; the wiring is
+`internal/gateway/rich_client_entities*.go`. With `home.enabled` unset
+nothing is built and the gateway behaves exactly as without the feature.
+
+#### Config
+
+```json
+"home": {
+  "enabled": true,
+  "zigbee2mqtt": {"base_topic": "zigbee2mqtt", "max_devices_bytes": 0},
+  "mappings": [
+    {"id": "sensor.water_flow", "name": "Water flow", "topic": "acme/water/state",
+     "path": "flow", "unit": "L/min", "stale_after": "10m"},
+    {"id": "binary_sensor.shed_door", "name": "Shed door", "topic": "acme/shed/door",
+     "binary": {"on": "open", "off": "closed"}}
+  ],
+  "control": {
+    "tiers": {"direct": ["light", "switch", "fan"], "confirm": ["cover", "climate", "valve"]},
+    "entities": {"switch.coffee_plug": {"tier": "confirm"}},
+    "allow": ["lock.front_door"],
+    "rate": {"per_entity_burst": 5, "per_entity_per_minute": 60, "global_burst": 20, "global_per_minute": 300}
+  }
+}
+```
+
+| Key | Meaning |
+|---|---|
+| `enabled` | Turns the feature on. Requires `mqtt.enabled` when `zigbee2mqtt` or `mappings` is configured, or when there is no enabled `home_assistant` source (startup fails otherwise). Home Assistant alone needs no MQTT. |
+| `zigbee2mqtt` | The zigbee2mqtt source. `base_topic` (default `zigbee2mqtt`, no wildcards), `max_devices_bytes` (cap on the retained `bridge/devices` list, 0 = 8 MiB), optional `name` and `priority` (when two sources report one id, the higher priority wins). Absent or `null`: no zigbee2mqtt source, mappings only. |
+| `mappings` | Plain MQTT topics turned into read-only sensors: `id` (`sensor.*` or `binary_sensor.*`), `name`, `topic` (one exact topic), `path` (dot path into a JSON payload; empty = the whole payload), `unit`, `device_class`, `binary` (`on`/`off` values, required for `binary_sensor`), `area` (optional room name sent with the entity, cleaned like a name), `stale_after` (a Go duration; after it without a message the sensor shows unavailable). At most 500. |
+| `home_assistant` | The Home Assistant source: see "Home Assistant" below. |
+| `control.tiers` | Which domains are `direct` (a tap acts at once), `confirm` (every tap asks first) or `locked` (asks first, and only entities on `allow` can be controlled at all). A list given replaces that tier's default (`direct`: light, switch, fan, media_player; `confirm`: cover, climate, valve; `locked`: lock, alarm_control_panel). `scene` and `script` are in no default list and are `confirm` whenever no list names them, so replacing the `confirm` list does not weaken them; name them under `direct` or `locked` to change that (see "Scenes and scripts"). `lock` and `alarm_control_panel` are always locked: listing them anywhere else is a startup error. Sensors take no tier. |
+| `control.entities` | Per-entity tier overrides, weaker or stricter, except that locks and alarms can only be `locked`. |
+| `control.allow` | Locked-tier entities that may be controlled (still with a confirmation; an alarm's disarm also asks for its code). |
+| `control.rate` | Command limits, per entity and for all entities together (defaults shown). Confirmation requests are limited separately per connection. |
+
+The whole policy, every mapping and the Home Assistant section are checked
+when the config is loaded, so a bad one fails at startup with the offending
+key named. `home.enabled`, everything under `home.control` and everything
+under `home.home_assistant` are refused by `update_config` (like
+`tool_policy`): the agent cannot add a lock to `allow`, make a garage door
+`direct`, point the Home Assistant URL (and with it the token and every
+command) at another host, trust another CA or widen which devices are
+taken, whatever it is told; the owner edits them in the config file. The
+other `home` keys are ordinary device-control settings (flagged as sensitive
+in the approval prompt).
+
+The gateway subscribes to `<base_topic>/#` and to every mapping topic even
+when `mqtt.topics` does not list them; a filter already covered by
+`mqtt.topics` (for example `#`) is not subscribed twice. These extra
+subscriptions are feed-only: a message that only they match goes to the
+home device sources and nowhere else, so the MQTT tool's buffer, retained
+store, device list and reported subscriptions, and the MQTT event rules
+(`mqtt.events`, even a rule on `#`), see exactly what `mqtt.topics` makes
+them see (zigbee2mqtt traffic cannot take the slots of
+`buffer_max_topics`, and neither the agent nor a rule sees it unless the
+owner subscribes to it). A message `mqtt.topics` also matches is handled
+as before, and reaches the sources once too. A shared subscription in
+`mqtt.topics` (`$share/<group>/zigbee2mqtt/#`, or EMQX's
+`$queue/zigbee2mqtt/#`) counts as its filter without the prefix, as the
+broker matches it.
+
+When an owner filter only partly overlaps a feed filter (owner
+`zigbee2mqtt/+/availability`, feed `zigbee2mqtt/#`), the broker may send a
+matching message once per subscription (MQTT 3.1.1 allows it; Mosquitto
+sends one). The gateway cannot tell such copies apart, so the MQTT tool and
+the event rules then see the message twice, as they would with two
+overlapping filters of their own; the home sources are unaffected, since
+every message they read carries a whole new value and applying it twice
+changes nothing. Subscribe to the whole base topic, or to nothing under it,
+to avoid the overlap. The subscriptions and the sources are set up before the MQTT
+service connects, and the broker replays retained messages on every
+(re)connect, so the device list and the last states are back after a
+restart.
+
+Commands need `mqtt.publish_allowed`. Without it every entity is read-only:
+it is sent with `controllable: false`, clients draw it without controls, and
+a command is answered `not_controllable`. Commands go through the same MQTT
+connection as the MQTT tool, with `mqtt.qos` (raised to at least 1 so the
+broker acknowledges), never retained. `mqtt.approval` does not apply to
+taps: the tiers are their safety policy. It does apply to the agent's
+direct-tier commands (see "The Home tool").
+
+#### The entity node
+
+```json
+{"type": "entity", "entity": "light.kitchen_ceiling", "label": "Ceiling", "show": "auto"}
+```
+
+`entity` is required: `^[a-z_]+\.[a-z0-9_]+$`, at most 96 characters.
+`label` (optional) replaces the device's name on screen; `show` is `auto`
+(default), `toggle`, `slider`, `value` or `buttons`. It is a leaf and takes
+the common props (`id`, `tone`, layout). An id the gateway does not know is
+still a valid scene; it is sent as unavailable. The agent's guide `home`
+says when to use `entity` rather than an `action` with `mqtt`.
+
+#### Who is shown what
+
+A client gets entity state only when it is an owner connection, renders the
+surface (`surface.v1`) and declares `"entities"` in `client_hello.capabilities`.
+Other connections never receive device names or states and cannot send
+commands (their commands are answered `denied`). A client is shown the
+entities on the visible nodes of the home screen (home clients; hidden and
+dismissed tiles do not count) and of the ONE session the connection has
+open now, its active session (canvas and pinned widgets that are not
+hidden). The active session is the one the connection last switched to
+(`session_switch`), created, attached in `client_hello` or chatted in;
+sessions it only watches (`session_switch` action `watch`) do not count, so
+a rich client with several threads moves its active session with the thread
+on screen. A change of active session sends a snapshot. On those scenes,
+the entities of `entity` nodes are shown for state and for commands;
+entities a metric, gauge or spark only references through `source` (see
+"Live values") are shown for state only, and a tap on one is answered
+`not_shown`.
+
+Tokens without an explicit role count as owner (see `conduit token
+set-role`). When such a token declares `entities`, the gateway logs a
+warning once per connection: tag the token so that only a token you meant
+to be an owner can switch devices.
+
+#### `entity_state` (gateway to client)
+
+```json
+{"type": "entity_state", "snapshot": true, "entities": [
+  {"id": "light.kitchen_ceiling", "domain": "light", "name": "Kitchen ceiling",
+   "state": "on", "attributes": {"brightness": 62, "color_temp_k": 3000},
+   "capabilities": ["on_off", "brightness", "color_temp"],
+   "available": true, "controllable": true, "tier": "direct",
+   "ts": "2026-01-01T10:00:00Z"}
+]}
+```
+
+A snapshot (`snapshot: true`) is everything the client is shown; the client
+drops what is not in it, so an empty set is sent as `"entities": []`. It is
+sent after `client_hello`, after `surface_sync`, after a resync of the
+registry, when the active session changes, and whenever the set of entities
+the client is shown changes (a scene op on its active session or on the
+home screen, a tile hidden, dismissed or removed). Otherwise changes go out as deltas
+(`snapshot` absent: merge by `id`), only with the entities that client is
+shown. An entity that disappears from the registry arrives as a placeholder:
+`state: "unknown"`, `available: false`, `controllable: false`, `name: ""`.
+
+Each client gets at most one `entity_state` frame per 250 ms (four a
+second), holding the latest state of every entity that changed in that
+time. Frames are queued without blocking. A client whose send buffer is
+more than half full is skipped for the tick and owed a snapshot, so entity
+frames never take the room its other frames need (a full buffer closes the
+connection on any other frame); a change it missed brings a catch-up
+snapshot, at most one a second. It is never disconnected for entity
+traffic, but while its buffer stays over half full it gets no state, so
+the client may briefly revert an optimistic control until it drains. No
+frame exceeds 512 KiB. A larger snapshot is sent in parts, nothing
+dropped: a `snapshot: true` frame with the home tile entities first, then
+the active session's (each group in id order), as far as fits, and the
+rest as deltas on the following ticks; a new snapshot restarts the
+sequence. A warning is logged once per client. A delta that large becomes
+a snapshot. In a narrow race a
+delta can briefly show an older state than the snapshot just before it; the
+newer state follows on the next tick.
+
+#### Live values
+
+A `metric`, `gauge` or `spark` can show a device's reading instead of a
+value written into the scene (home contract v1.3):
+
+```json
+{"type": "metric", "label": "Flow", "source": {"entity": "sensor.water_flow"}}
+{"type": "gauge", "label": "Hallway", "min": 10, "max": 30, "source": {"entity": "climate.hallway", "attribute": "temperature"}}
+{"type": "spark", "label": "Power", "source": {"entity": "sensor.desk_plug_power"}}
+```
+
+- `source.entity` is required when `source` is present and follows the
+  entity node's id rule. `source.attribute` is optional: 1 to 40
+  characters of `a-z`, `0-9` and `_` (the registry's own attribute-key
+  rule, so any attribute an entity carries can be named); without it the
+  node shows the entity's `state`. Any other key in `source` is refused.
+  Only these three built-in node types take `source`; a client-declared
+  node cannot have a property of that name.
+- With a valid `source` the node's own value (`value` for metric and
+  gauge, `values` for spark) is optional; when given, the client shows it
+  until the reading arrives or while the entity is unavailable. Without
+  `source`, validation is exactly as before.
+- Display only. The referenced entities are shown for state (in the
+  snapshot and in deltas, under the same visibility rule as `entity`
+  nodes: visible home tiles plus the active session), never for commands:
+  a tap on an entity only a `source` names is `not_shown`, and the raw MQTT
+  guard and the Home tool are unaffected. Only an `entity` node makes a
+  device controllable.
+- The entity's `unit` describes its `state` only; a node bound to an
+  attribute shows no unit unless the node sets `unit`.
+
+History. For an entity a visible `spark` is bound to by its state (no
+`attribute`), a snapshot's entry carries `"history": [numbers]`, oldest
+first, at most 120 points: the numeric readings of the state the gateway
+has seen. Deltas never carry it, nor do entries for attribute bindings,
+and it is omitted when empty. The gateway records a reading only when the
+state parses as a finite number, the entity is available, and the value
+differs from the last one recorded. Recording starts when a spark first
+references the entity (from the reading at that moment) and continues
+while one does: the sparks on visible home tiles (also while no client is
+connected, so a kiosk that reconnects finds its trend) and on each
+entities client's active session, refreshed at least once a second. That
+periodic refresh reads only scenes already in memory: it never loads a
+session or the home screen from the database, so a session not in memory
+(or a home screen not yet loaded since the start) contributes no sparks
+until a snapshot brings it in. A snapshot is also sent when a spark bound
+to the state is added for an entity the client is already shown (or a
+spark moves from an attribute to the state), so its history arrives at
+once; removing one sends nothing. An
+entity no longer referenced is kept 15 minutes, so a tab switch does not
+lose it, and then dropped. At most 256 entities are tracked; beyond that
+the least recently referenced one that is not currently referenced makes
+room, and when all are referenced the extra sparks get no history (they
+still get live values). History is in memory only: after a restart every
+series starts again from the current reading. It counts toward the
+512 KiB frame cap: an entry that fits only without its history is sent
+without it, never dropped, and the parts of an oversized snapshot sent as
+deltas carry none.
+
+Areas. An entry may carry `"area": "Kitchen"`: the room the source puts
+the entity in, cleaned like names (controls and invisible characters
+removed, at most 80 characters) and omitted when unknown. Home Assistant
+gives the entity's own area, else its device's; renaming an area in Home
+Assistant reaches clients as a delta after the registry refresh that the
+area event triggers. Mappings take an optional `area`; zigbee2mqtt
+devices have none. The Home tool's `list` filters on it (`area`, exact
+name) and shows it, like names, inside its untrusted-output envelope.
+
+With no `source` in any scene and no area, `entity_state` frames are byte
+for byte what they were before.
+
+#### `entity_command` (client to gateway) and `entity_result`
+
+```json
+{"type": "entity_command", "request_id": "ec_1", "entity": "light.kitchen_ceiling",
+ "action": "turn_on", "value": {"brightness": 40}}
+```
+
+```json
+{"type": "entity_result", "request_id": "ec_1", "entity": "light.kitchen_ceiling", "ok": true}
+```
+
+`request_id` is 1-64 characters of letters, digits, `_ . : -`. `action` is
+one of `turn_on`, `turn_off`, `toggle`, `set`, `open`, `close`, `stop`,
+`lock`, `unlock`, `arm`, `disarm`, `run` (scenes and scripts only, no
+value). `value` is absent or a JSON object of at
+most 8 members, each a number, a bool or a string of at most 64 bytes, and
+at most 1 KiB in all. A frame outside these bounds is answered `invalid`
+(with `request_id` and `entity` echoed only when they are usable, `""`
+otherwise). Checks, in order:
+
+| Check | Answer |
+|---|---|
+| Home devices are off | `unavailable` (nothing recorded) |
+| More than 20 frames at once on this connection, then more than 5 a second (the allowance belongs to the connection and ends with it) | `rate_limited` (nothing recorded; a rate-limited debug line) |
+| Not an owner connection with the `entities` capability | `denied` (nothing recorded; a rate-limited debug line) |
+| Malformed frame | `invalid` |
+| Gateway draining (checked on arrival and again before acting) | `unavailable`, nothing sent |
+| The entity is not on an `entity` node of a scene the client is shown (a `source` reference does not count) | `not_shown` (before anything about the entity is looked up) |
+| The tool policy table answers `deny` for `home.<domain>.<action>` (`home.light.turn_on`) | `denied` |
+| It answers `ask` | `denied`, with a message to ask the assistant: a tap has no turn to ask in |
+| Unknown or unavailable device, or broker not connected | `unavailable` |
+| Not controllable (sensor, locked and not allowed, read-only) | `not_controllable` |
+| Action or value does not suit the device | `invalid` |
+| Confirm needed, rate limits | see below |
+| Publish failed | `failed` |
+| No answer within 3 seconds (Home Assistant: 5, 9 for a scene, 20 for a lock, cover, alarm panel or thermostat, 40 for a thermostat mode and temperature change: see "Home Assistant") | `unavailable`, "No answer in time; it may still have gone through.", with `"no_answer": true` (v1.6), audited `timeout_unknown` |
+
+`no_answer` (contract v1.6) is `true` only on that last row: the outcome is
+unknown and the device may still act. It is only ever sent with `ok: false`
+and `code: "unavailable"`, and is omitted otherwise, so other frames are
+byte for byte what they were. A client shows "No answer in time. It may
+still have gone through." instead of its text for `unavailable` ("Device
+offline"), drops any optimistic state as for a failure and waits for
+`entity_state`; without the field (older gateways) nothing changes.
+
+The policy table is enforced here even while the tool policy is otherwise in
+shadow mode, as for direct MQTT publishes; with `tool_policy.mode: off` it
+does not apply. Both `ask` and `deny` refuse a tap, so a
+`tool_policy.default` of `ask` refuses every tap; at startup the gateway
+logs one warning when the table refuses any home class and names the fix,
+`"home": "allow"` in `tool_policy.classes`. `allow` only lets the tap
+reach the commander: the confirm and locked tiers, the allow list and the
+disarm code still apply.
+
+Two-step commands. Every command on a `confirm` or `locked` entity, and every
+`unlock`, is first answered
+
+```json
+{"type": "entity_result", "request_id": "ec_2", "entity": "cover.garage_door", "ok": false,
+ "needs": "confirm", "prompt": "Open “Garage door” (cover.garage_door)?", "confirm_token": "ct_..."}
+```
+
+and carried out when the client re-sends the same entity, action and value
+with a new `request_id` and that `confirm_token`. `disarm` always answers
+`needs: "code"`, and the re-send carries the typed `code` as well. A token is
+bound to the connection, the device, the action and the value, is single use
+and expires after 60 seconds; a mismatch or an expired token gets `needs`
+again with a fresh token. Tokens of a connection are dropped when it closes.
+`prompt` is written by the gateway from the registry's name and the id,
+never from the node's label.
+
+`arm` (contract v1.2) asks for a confirmation like every locked-tier command
+and is carried out without a code. When the panel answers that it needs a
+code to arm (a Home Assistant panel with `code_arm_required`), the result is
+`needs: "code"` with the prompt `Enter the code to arm “House alarm”
+(alarm_control_panel.house)` and a fresh token bound to the same
+connection, device, entity, action and value; the re-send with that token
+and the typed `code` is carried out with the code. A changed value or an
+expired token starts over with a fresh confirmation.
+
+A code is used only with a token issued by a `needs: "code"` step for that
+connection, device, entity, action and value. A code sent with a
+confirmation token, or with none, is ignored: an arm then runs as a plain
+confirmed arm (no code reaches the panel) and a disarm is asked for its
+code again. A code token is never accepted as a confirmation, nor for
+another action.
+
+After 5 wrong codes in 10 minutes for one alarm (disarm and arm-with-a-code
+count together) every command to it that carries a code is refused
+(`rate_limited`) for 5 minutes: disarm, and an arm that needs a code. An
+arm on a panel that needs no code is never blocked. Only a successful
+disarm clears the count (a panel may accept any code on arm). At most one
+command with a code runs per alarm at a time (another is `rate_limited` at
+once, its token kept), and each reserves its attempt in the count before
+it runs, given back unless the code was wrong, so the limit holds however
+slow the panel is and however many connections try. The code is used for
+that one command only: it is never logged, audited or stored, and the
+frame's own `String`/`LogValue` leave it out.
+
+Rate limits: per entity 5 commands at once then 60 a minute, 20 at once and
+300 a minute across all entities (configurable under `control.rate`);
+confirmation requests 10 at once then 30 a minute per connection. A refused
+command is `rate_limited`.
+
+The state change itself arrives as `entity_state`, not in the result.
+
+#### Audit
+
+Every decision from a capable owner connection, refused or carried out,
+writes a log line (entity, action,
+tier, result, client; the underlying error at warn for failures; never a
+value or code) and a record in the tool policy decision log with class
+`home.<domain>.<action>` (`home.invalid` for a frame without a valid entity
+or action), origin `tap`, tool `entity_command` and target the entity id.
+`decision` is the table's answer; the outcome leads `purpose`:
+`result=<outcome> action=<action> tier=<tier> entity="<id>" client="<name>"`,
+gateway fields first and the entity id and client name last, `%q`-quoted.
+Outcomes are `ok`, `needs_confirm`, `needs_code`, `wrong_code`,
+`code_lockout`, `timeout_unknown` (no answer in time: the device may have
+acted), `busy` (too many slow Home Assistant commands in flight on the
+connection), `draining`, `policy_deny`, `policy_ask` or a result code.
+Frames over the per-connection rate and frames from connections that may
+not command are not recorded, so a client cannot push real decisions out of
+the log; the rate bounds how many invalid frames an owner can get recorded.
+The code and the confirmation token are `entities.Secret` values in both the
+frame and the commander's request: printing, logging or encoding either
+struct shows `[redacted]`.
+
+#### The Home tool (agent)
+
+The `Home` tool lets the assistant see the registry and, with approval
+where the tier asks for it, operate devices. It is registered only with
+`home.enabled` and, like every tool, is off unless the owner lists it:
+
+```json
+"tools": {"enabled_tools": ["Canvas", "Widget", "Home"]}
+```
+
+Actions: `list` (filters `domain`, `area`, `controllable_only`, `query` on
+name or id; `limit` default 50, max 200; sorted by id; says how many
+matched and how many were returned), `get` (`entities`: 1-20 ids, each the
+contract's `entity_state` entry), `act` (`entity`, `command`, optional
+`value`: the contract's actions and values except `disarm`; the tool's own
+`action` parameter picks the tool action, so the device action is
+`command`) and `describe` (static help: commands and values per domain, the
+tiers and what needs approval, and that an `entity` node is the way to put
+a control on screen). Output is one JSON object per line and the whole
+result is wrapped in the untrusted-content envelope
+(`tools.untrustedOutputTools`): device names, areas and sensor text come
+from the broker and are data, not instructions.
+
+`act` is checked in this order (`internal/tools/home/home_act.go`): a
+malformed request, then `disarm` (always refused: the user disarms in the
+app, with the code), then the command is validated and frozen against the
+registry (`Commander.Prepare`: unknown, offline, not controllable and
+invalid commands are refused and nothing is sent; `toggle` becomes the
+explicit `turn_on`/`turn_off` it means now), then the tier:
+
+| Tier | Interactive turn | Non-interactive turn (cron, heartbeat, sub-agent, automation token) |
+|---|---|---|
+| `direct`, topic exempt in `mqtt.approval` | sent at once (not for a turn resumed after a restart or any wake: those need approval) | refused (needs approval, which fails closed) |
+| `direct`, not exempt | owner approval | refused (approval fails closed) |
+| `confirm` | owner approval, exemptions ignored | refused (approval fails closed) |
+| `locked` (on `control.allow`) | owner approval, exemptions ignored | refused before asking |
+| `locked` (not on `allow`) | `not_controllable` | `not_controllable` |
+| `run` (a scene or script), any tier | owner approval, exemptions ignored | refused before asking |
+
+"Exempt" is the MQTT tool's own check (`MQTTServiceStatus.PublishNeedsApproval`)
+on the topic the command compiles to (`<base>/<friendly name>/set`); only
+zigbee2mqtt commands have one, so entities of any other source always need
+approval. The exemption only spares a live conversation the prompt (a
+turn resumed after a restart keeps the owner's interactive origin but
+never takes this shortcut, nor does any wake): the
+same settings also serve the owner's own taps, and an owner who exempted
+topics for tap buttons must not find that a scheduled job, a wake, a
+sub-agent or an MCP client can switch those devices. A non-interactive
+`Home act` therefore never executes anything; scheduled device control is
+what the MQTT tool, with its own exemptions, is for. Approval is the MQTT tool's: `approvalgate`, a prompt in the
+originating chat answered `YES <code>`, no approver or a non-interactive
+turn fails closed. The prompt's text is `Commander.Prepare`'s description,
+written from the registry's name and id, a fixed verb and the validated
+value, never from model text. What runs after approval is the frozen
+command (entity, explicit action, value) for the device it was checked
+against: `entities.Request.Identity` makes the commander refuse
+(`unavailable`) if the id now names another device, and it re-checks
+availability, controllability, the value and the rate limits, which apply
+to the agent as to taps.
+
+Results say what happened to the command: `SENT` (it went to the device;
+its new state arrives as usual, so the model is told to check before
+saying it changed), `NOT RUN YET` (awaiting approval), `NOT SENT` with the
+reason (`unavailable`, `not_controllable`, `invalid`, `denied`,
+`rate_limited`, `refused_noninteractive`) or `NOT CONFIRMED` (`failed`).
+
+Each call is classified for the tool policy as `home.<domain>.<command>`
+with the entity as target, the class a tap on the same control has (shadow
+mode, like every tool). Every `act` outcome is audited by the tap path's
+audit with origin `agent`: tool `Home`, the turn's origin and session key
+in the decision record's own `origin` and `session_key` fields, and
+`purpose` = `result=<outcome> action=<action> tier=<tier> origin=agent
+approved=<bool> entity="<id>"`. Outcomes are those of taps plus
+`needs_approval`, `refused_noninteractive`, `refused_no_approver` and
+`refused`.
+
+When home devices are on and a client attached to the turn's session
+declared `entities`, the Display note gets one fixed line saying so (no
+entity names): live controls are `entity` nodes, and, only when the Home
+tool is registered and in `enabled_tools`, that it lists and operates
+devices.
+
+After an approval, the person who approved is told "Command sent: <the
+gateway's description>. The device has not confirmed it yet."; the model
+was already told, in the pending result, to check the device's state
+before saying it changed. Numbers in a value are rounded before the
+description is written (whole numbers for brightness, percentage,
+position and colour temperature, one decimal for temperatures; a
+brightness, percentage or position strictly between 0 and 1 becomes 1, so
+"dim to minimum" never turns a light off), so the value that runs is
+exactly the one shown. A prepared command always
+carries the device's identity; an agent request without one is refused.
+
+A `Chain` result quotes its steps' output and errors, so it is enveloped
+as untrusted when any step of `Home` or another tool with third-party
+output (or a nested `Chain`) left either, skipped or not.
+
+#### Raw MQTT actions and home devices
+
+An `action` node's fixed MQTT publish (see "When a tap is a direct
+publish") would otherwise get around the entity tiers. With a zigbee2mqtt
+source the direct path fails closed under the configured base topic: the
+publish goes out only when `entities.Z2M.CheckRawPublish` allows it
+(`internal/entities/z2m_raw.go`, called by
+`gateway/rich_client_entities_guard.go`; the phase-0 hook is
+`actionMQTT.guard(topic, payload)`). All of these must hold:
+
+- the topic is `<base>/<friendly name>/set` (a JSON object payload) or
+  `<base>/<friendly name>/set/<property>` (the bare value; one path
+  segment);
+- a device list has arrived, the device is in it and every entity derived
+  from it is in the registry (a device the registry holds only in part,
+  because it was full, cannot be judged);
+- no entity of the device, read-only or not, has a tier other than
+  `direct` (a lock whose state is read-only, or a cover beside a light,
+  refuses the whole device);
+- the device has at least one commandable entity, and every commandable
+  entity is controllable (a lock not on `allow` is not; nothing is while
+  `mqtt.publish_allowed` is off). Sensors (a plug's power meter, a
+  switch's temperature, a battery) are not commandable and do not count;
+- every key set is a property those entities govern (their settable
+  `state`/`state_<gang>`, `brightness`, `color_temp`, `position`), or
+  `transition`. Anything the entity model does not map refuses: a garage
+  opener's `trigger`, a thermostat's `occupied_heating_setpoint` or
+  `system_mode`, `power_on_behavior`, `child_lock`; so does a payload that
+  is not one JSON object. Values are not range-checked here (zigbee2mqtt
+  and the device do that), only keys.
+
+Everything else under the base topic is refused: bridge requests
+(`<base>/bridge/...`: permit joining, removing or renaming devices),
+devices zigbee2mqtt has not announced or the source derives nothing from,
+`/get`, state and availability topics (a message there would forge the
+state the entity controls show, or be stored and applied when the device
+is announced), and everything before the first device list. The client
+gets `mqtt_refused`, told to use the device's own control; the audit
+record's `result=` is the precise reason: `guard_no_device_list`,
+`guard_bridge`, `guard_unknown_device`, `guard_not_set_topic`,
+`guard_partial_registry`, `guard_non_direct`, `guard_no_commandable`,
+`guard_not_controllable`, `guard_unmapped_key` or `guard_invalid_payload`.
+Topics outside the base topic are left to the exemption gate as before.
+The guard covers one zigbee2mqtt instance, the one at
+`home.zigbee2mqtt.base_topic`; another instance on another base topic is
+outside it.
+
+#### Health
+
+`GET /api/status` has a `home` check while home devices are on:
+`crit` when the MQTT broker is disconnected (only when MQTT is in use:
+zigbee2mqtt or mappings are configured, or no Home Assistant source is
+enabled, `HomeConfig.NeedsMQTT`) or the registry's dispatcher
+has stopped; `warn` when, under the same condition, the MQTT sources are
+read-only (`mqtt.publish_allowed` off) or when a
+zigbee2mqtt source is configured and no device list arrived within 60 s of
+startup; `ok` otherwise (also during those first 60 s, with "waiting for
+the zigbee2mqtt device list"). The detail has counts only (entities,
+available, controllable) and the age of the last message on the sources'
+topics, never a device name.
+
+With Home Assistant configured the check also covers it (with both sources
+the level is the worse of the two, and the detail has a part per source,
+`mqtt: ...` and `home assistant: ...`): `crit` when Home Assistant rejected
+the token, the source failed to start or its transport stopped, it has not
+connected within 60 s of startup, or its WebSocket has been down for more
+than 60 s; `warn` when states come from the REST fallback (read-only), a
+registry change has waited more than 30 s for a refresh, registry elements
+were dropped, or the URL is plain `http`. `read_only` is named in the
+detail but does not warn. Its detail has counts only:
+entities taken, skipped by reason, zigbee2mqtt devices Home Assistant also
+knows, reconnects; never a name or the URL's host. Without MQTT sources the
+broker is not part of the check.
+
+#### When the broker is down
+
+Sources keep the last state they saw; zigbee2mqtt's own availability and
+bridge state mark devices unavailable when it reports them. A command while
+the broker is not connected is answered `unavailable` and nothing is queued
+or retried. Mapped sensors with `stale_after` turn unavailable when their
+topic goes quiet. After a reconnect the retained messages bring the state
+back.
+
+#### Home Assistant
+
+A Home Assistant source reads entities over Home Assistant's WebSocket API
+and calls its services for commands (`internal/entities/ha` decides,
+`internal/haclient` talks to Home Assistant, the wiring is
+`internal/gateway/rich_client_entities_ha*.go`). It needs no MQTT.
+
+```json
+"home": {
+  "enabled": true,
+  "home_assistant": {
+    "enabled": true,
+    "url": "https://homeassistant.example.com:8123",
+    "token": "${HA_TOKEN}",
+    "zigbee": "zigbee2mqtt",
+    "domains": ["light", "switch", "fan", "cover", "lock", "climate", "alarm_control_panel", "binary_sensor", "scene", "script", "sensor"],
+    "exclude": ["sensor.*_linkquality"],
+    "include_diagnostic": false,
+    "max_entities": 2000,
+    "read_only": false
+  },
+  "control": {"allow": ["lock.front_door", "alarm_control_panel.house"]}
+}
+```
+
+| Key | Meaning |
+|---|---|
+| `enabled` | Turns the source on. |
+| `url` | `http` or `https` with a host, no user info, query or fragment, e.g. `https://homeassistant.example.com:8123`. Write it literally in config.json, not as `${HA_URL}` (which would be expanded): the URL decides where the token and every command are sent, and config.json is protected from the agent's file tools (only `update_config`, which refuses this key, changes it), while an environment variable or the `secrets_file` is not. An `http` URL sends the token and every command unencrypted: the gateway logs one warning at startup and the health check warns. |
+| `token` | A Home Assistant long-lived access token. Write `${HA_TOKEN}` and put the value in the environment or `secrets_file`. Required when enabled. The gateway never writes the config file from its parsed copy, so the file keeps exactly what you wrote; a token equal to the redaction marker `[redacted]` is a startup error. |
+| `ca_file` | Extra PEM CA for a Home Assistant with a private CA. Certificates are always verified. |
+| `zigbee` | `zigbee2mqtt` (default): entities of devices Home Assistant discovered from zigbee2mqtt are skipped, so the zigbee2mqtt source stays their command path and no Zigbee device appears twice. `home_assistant`: they are taken; only allowed without `home.zigbee2mqtt` (both would show every Zigbee device twice, under two ids; startup fails naming both keys). |
+| `domains` | Narrows the domains taken (default: all of light, switch, fan, cover, lock, climate, alarm_control_panel, binary_sensor, scene, script, sensor). |
+| `exclude` | Entity id globs (`a-z 0-9 _ . *`) never taken. |
+| `include_diagnostic` | Also take `entity_category: diagnostic` entities. |
+| `max_entities` | At most this many entities (default 2000, at most 4000), taken in domain order (light, switch, fan, cover, lock, climate, alarm_control_panel, binary_sensor, scene, script, sensor), then by id. |
+| `read_only` | Show states only: the source is built without a command path, so every Home Assistant entity is `controllable: false`. |
+| `priority`, `name` | Registry priority and source name. With `priority` 0 (the default) the source ranks below the MQTT sources, so an id both report keeps zigbee2mqtt or a mapping as its command path. |
+
+Skipped: disabled and hidden entities, `entity_category: config` (and
+`diagnostic` unless `include_diagnostic`), excluded ids, ids the registry
+cannot hold, and with `zigbee: zigbee2mqtt` every entity of a
+zigbee2mqtt-discovered device. When Home Assistant's registries could not
+be read completely, entities whose registry entry or device is missing are
+not taken (fail closed). The health detail counts each reason and how many
+zigbee2mqtt devices Home Assistant knows; nothing joins the two sources'
+ids.
+
+Commands need the WebSocket. While it is down the gateway polls
+`GET /api/states` every 30 s so tiles are not blind, but every Home
+Assistant entity is then `controllable: false` (only the socket delivers
+the registry events that tell when an id moved to another device).
+Reconnects use backoff from 1 s to 60 s with a full resync. A token
+Home Assistant rejects (`auth_invalid`) stops the source for good: it is
+logged once at error, the health check is `crit`, and nothing retries
+until the config is fixed and the gateway restarted (Home Assistant bans
+clients that keep failing).
+
+Registry changes: when Home Assistant reports that an entity (or its
+device) changed in its registry, that entity takes no commands
+(`unavailable`) until the registries have been fetched again, normally
+within seconds. If a refresh does not land within 30 s the health check
+warns.
+
+Alarm codes. `disarm` always asks for the code; `arm` asks for it when the
+panel needs one (see the two-step commands above). A failed disarm that is
+not a transport failure, a missing service or a rejected token counts as a
+wrong code, whatever Home Assistant said: an integration that rejects
+codes with unstructured errors cannot be told apart from one that rejects
+a wrong code, and counting it is what stops guessing. The trade-off,
+stated plainly: with such an integration 5 failed disarms in 10 minutes
+lock the alarm's coded commands (disarm, and an arm that needs a code) out
+for 5 minutes even when nobody typed a wrong code. (For arm only Home
+Assistant's structured wrong-code answer counts.) Only the gateway's taps are locked out: the
+panel's own keypad and the Home Assistant app are unaffected. The agent
+can never supply a code: its `disarm` is refused, and an `arm` that needs
+a code is refused with the advice to arm it from the app.
+
+Slow commands. Home Assistant answers a service call for a lock, cover,
+alarm panel or thermostat only once the device has acted, which can take
+many seconds. These commands get 20 s (the tap's and the agent's), and a
+thermostat change of both mode and temperature, which is two service calls,
+40 s; a scene, which waits for its member devices, 9 s; every other Home
+Assistant command 5 s; zigbee2mqtt publishes keep 3 s. The gateway's
+budgets and haclient's own call deadlines come from one table
+(`ha.CallClassOf`). A command that gets no answer in time
+is answered `unavailable` with "No answer in time; it may still have gone
+through." and `"no_answer": true`, and audited `result=timeout_unknown`: the device may have acted. The client contract is unchanged: the client reverts an
+optimistic state after 3 s without a confirming `entity_state`, and for a
+lock, cover or alarm control it stops waiting for the `entity_result` after
+10 s and shows "No answer from the gateway". The gateway sends the
+`entity_result` as soon as Home Assistant answers, even after those 10 s;
+the client then ignores it, and the state change still arrives as
+`entity_state`, which the client applies whenever it comes. Slow commands (scenes included) have
+their own bound of 4 in flight per connection, apart from the 8 shared by
+the other control frames, so they can never fill that one; a fifth is
+answered `rate_limited` instead of running on the connection's read loop.
+
+Policy. Home Assistant entities go through the same tool policy classes
+(`home.<domain>.<action>`), tiers, allow list, confirmations, codes and
+rate limits as every other entity. For the Home tool they have no MQTT
+topic, so the MQTT approval exemption never applies: every agent command
+to them needs the owner's approval (and a locked one a live conversation).
+
+##### Scenes and scripts
+
+Home Assistant scenes (`scene.*`) and scripts (`script.*`) are entities
+(home contract v1.5). They are taken like any other domain: in the default
+`domains`, subject to `exclude`, `max_entities` (taken after the device
+domains and binary sensors and before sensors) and the hidden, disabled and
+category rules.
+
+| Domain | `state` | attributes | capabilities |
+|---|---|---|---|
+| `scene` | always `idle` | `last_run` (RFC 3339 UTC, when known) | `run` |
+| `script` | `running` (Home Assistant `on`) / `idle` (`off`) | `last_run` (RFC 3339 UTC, when known) | `run` |
+
+A scene's Home Assistant state is the time it was last activated; when it
+parses it becomes `last_run`, otherwise (`unknown`: never activated) it is
+left out and the scene stays available. A script's `last_run` comes from
+its `last_triggered` attribute. `unavailable` makes either unavailable. No
+other Home Assistant attribute is passed on (not a scene's member
+entities, not a script's fields or mode).
+
+The only action is `run`, with no `value` (a value, and `turn_on`,
+`turn_off`, `toggle` or anything else, is `invalid`; `run` on any other
+domain is `invalid`). The gateway calls `scene.turn_on` or `script.turn_on`
+with `entity_id` alone: never variables, a transition or any other data. A
+script that is already running is still sent `run`; Home Assistant decides
+by the script's own mode. A running script cannot be stopped from a tile.
+`ok: true` means Home Assistant accepted the call: `script.turn_on` answers
+once the script has started, not when it finishes, and `scene.turn_on` once
+the scene's states have been applied, so it waits for the scene's devices
+(a lock, a cover, one that does not answer). A scene gets 9 s (under the
+client's 10 s busy release) and counts as a slow command (the per-connection
+bound of 4 below); a script gets the ordinary 5 s. A scene that takes
+longer is answered "No answer in time; it may still have gone through." Nothing is predicted: there is no
+optimistic state, and a script's `running`/`idle` arrives as
+`entity_state`.
+
+Tier. Both domains are `confirm` by default: what a scene or script does is
+opaque to the gateway, and it may move a lock or open a door. A tap answers
+`needs: "confirm"` with the gateway's prompt, `Activate “Movie night”
+(scene.movie_night)?` or `Run “Goodnight” (script.goodnight)?`, then the
+usual token flow. They stay `confirm` when `control.tiers.confirm` is
+replaced without naming them. The owner can make one `direct` (it runs on
+the tap) or `locked` (read-only unless on `control.allow`):
+
+```json
+"control": {
+  "entities": {"scene.movie_night": {"tier": "direct"}},
+  "tiers": {"locked": ["lock", "alarm_control_panel", "script"]}
+}
+```
+
+Policy classes `home.scene.run` and `home.script.run` (the startup warning
+probes both when Home Assistant is configured); every outcome is audited
+like any command. The agent (`Home` tool, `command: "run"`) always goes
+through the owner's approval, whatever the tier (a `direct` scene
+included), and is refused outright from a non-interactive turn. A
+`metric`, `gauge` or `spark` may reference a scene or script through
+`source` (display only, as for any entity).
+
+Upgrade note: an existing install whose `home_assistant.domains` is unset
+takes scene and script entities after upgrading. They reach a client only
+when a scene node references them, so screens do not change by themselves,
+and a client that does not know these domains draws them read-only. Near
+`max_entities` they can displace sensors (not binary sensors). To
+keep them out, list `domains` explicitly or add `scene.*` and `script.*` to
+`exclude`.
 
 ### Icons
 
@@ -300,8 +1222,9 @@ The `Canvas` and `Widget` tools are registered whenever the surface is
 enabled, so having them says nothing about whether anyone is looking. Each
 turn the gateway checks which rich clients are attached to that turn's
 session and, if there is one, adds a `Display` section to the system prompt:
-which client, that the canvas is available, and whether the home screen is.
-A turn from Telegram, the TUI or a scheduled job gets no such section, and
+which client, that the canvas is available, and whether the home screen is
+(and, with home devices on and an `entities` client attached, one line
+saying so). A turn from Telegram, the TUI or a scheduled job gets no such section, and
 its prompt is byte-identical to before. The section is dynamic, so it does
 not invalidate the cached static prompt.
 
@@ -366,20 +1289,21 @@ and `put` the tile again. It has no target, so its reply goes nowhere.
   `30m` is 240 turns a day.
 
 ### Wire protocol
-### Wire protocol
 
 All frames share the existing envelope (`type`, `id`, `timestamp`).
 
 | Frame | Direction | Purpose |
 |---|---|---|
 | `chat_message` | client → gateway | The existing chat frame; rich clients may add `attachments: [media id, ...]` (see Images from the user). |
-| `client_hello` | client → gateway | `{client, version, capabilities:["surface.v1"], session_key?, templates?, nodes?}`. Clients that never send it get the plain chat protocol. |
+| `client_hello` | client → gateway | `{client, version, capabilities:["surface.v1"], session_key?, templates?, nodes?, tools?}`. Capabilities: `surface.v1` (the surface), `surface.home.v1` (the home screen), `session.info.v1` (`session_info`), `entities` (home device state and commands; owner connections only). Clients that never send it get the plain chat protocol. |
 | `surface_op` | gateway → client | `{session_key, scope?, op, rev, ...}`; `op` is `canvas.set`, `canvas.patch`, `canvas.clear`, `widget.put`, `widget.patch`, `widget.remove`, `widget.clear` or `snapshot`. |
 | `surface_sync` | client → gateway | Ask for a `snapshot` (`scope: "home"` for the home screen). Send it after learning the session key and whenever `rev` skips. |
 | `surface_event` | client → gateway | `{action_id, widget_id?, request_id?}`: the user activated an `action` node. |
+| `surface_ack` | gateway → client | `{session_key?, action_id, widget_id?, request_id?, ok: true}`: a tap on an action with `mqtt` was published directly and made no turn (see Actions that publish MQTT directly). Clients that do not know it ignore it. |
 | `surface_check` | client → gateway | `{scope: "home", widget_id, item_id, done}`: the user ticked or unticked an item of a `checklist` on a home tile. Applied at once, without an agent turn: the tile is stored with that flag changed (schedule, width and place kept) and every home client gets the `widget.put`. Owner connections only. An unknown tile or item is answered with a home `snapshot`. |
 | `surface_dismiss` | client → gateway | `{scope: "home", widget_id}`: the user closed a home tile. Applied at once, without an agent turn. A tile with a refresh schedule keeps it and is marked `dismissed` (a `widget.put` with `dismissed: true`): clients hide it until its next change, which clears the flag. A tile without a schedule is removed (`widget.remove`). Owner connections only. An unknown id is answered with a home `snapshot`. |
-
+| `entity_state`, `entity_command`, `entity_result` | both | Home device state and commands, for owner clients that declare `entities`. See Home devices. |
+| `client_call`, `client_result` | gateway → client, client → gateway | The agent's `Device` tool calling a tool the client declared. See Tools a client adds. |
 | `session_info` | gateway → client | For clients declaring `session.info.v1`: `{session_key?, model, model_is_default, provider, context_window, context_tokens, message_count, session_cost, busy, models:[{alias, model, provider, current, unavailable}], commands:[{name, args, description, confirm}]}`. Sent after `client_hello` and after every slash command. |
 
 An op with `scope: "home"` belongs to the home screen: it has no session
@@ -392,7 +1316,9 @@ drops frames for a client whose send buffer is full) sends `surface_sync`.
 A `surface_event` becomes an ordinary user turn with the text
 `[surface action] <action_id>`, so the turn lock, approvals, steering and the
 transcript behave as if the user had typed it. Events are accepted only for
-action ids currently on that session's surface.
+action ids currently on that session's surface (or the home screen, for
+clients shown it). An action with `mqtt` may be published directly instead,
+without a turn; see Actions that publish MQTT directly.
 
 Session scoping follows the existing token rules: a non-owner token can only
 attach to, sync or act on its own sessions.
@@ -411,6 +1337,15 @@ command menu, a model picker and a context meter without parsing text.
 `context_tokens` for a context meter: it is the full prompt of the turn's
 last round trip, cached part included. `prompt_tokens` is the turn's sum of
 uncached input, which stays small under prompt caching.
+
+**Replies that wait on the user.** While a rich client is showing a session,
+the prompt asks the model to end a reply that needs the user's answer or
+decision with `[[awaiting-user]]` alone on its last line. The gateway removes
+the marker from the stream, from the stored message and from `stream_end`,
+and sets `stream_end.awaiting_user` to `true` or `false`. The field is absent
+when the model was not asked (no rich client attached), and then a client may
+guess from the text. It is the model's own statement, so it is as reliable as
+the model is at following the instruction.
 
 **Several conversations at once.** A connection may keep more than one
 session going, the way the TUI keeps tabs: `session_switch` with action

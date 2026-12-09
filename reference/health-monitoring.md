@@ -4,14 +4,15 @@ This document describes the health monitoring endpoints implemented in OCGO-016,
 
 ## Overview
 
-The Conduit Gateway provides four health monitoring endpoints:
+The Conduit Gateway provides these health monitoring endpoints:
 
 - `/health` - Enhanced health check with status and uptime
 - `/metrics` - Detailed gateway metrics in JSON format
 - `/diagnostics` - Real-time diagnostic events with filtering
 - `/prometheus` - Prometheus-compatible metrics format
+- `/api/status` - Gateway and host status with health checks, including home devices (owner tokens only)
 
-All endpoints are publicly accessible (no authentication required) but are rate-limited to prevent abuse.
+The first four are publicly accessible (no authentication required) but rate-limited to prevent abuse; `/api/status` needs an owner token.
 
 ## Endpoints
 
@@ -175,6 +176,38 @@ conduit_status{status="healthy"} 1
 - `conduit_websocket_connections` - WebSocket connection count
 - `conduit_queue_depth` - Request queue depth
 - `conduit_status` - Gateway health status (1=healthy, 0=unhealthy)
+
+### `/api/status` - Gateway and Host Status (owner tokens)
+
+`GET /api/status` needs an owner token, because it names the host. It
+reports build, uptime, host readings and a list of `checks`, each
+`{"name", "state", "detail"}` with `state` `ok`, `warn` or `crit`. The
+top-level `status` is `degraded` when any check is not `ok`, and `draining`
+during a graceful restart. Checks: `load`, `memory`, `disk`, `ai` (when AI
+calls failed in the last hour) and `home` (below). The full field list is in
+[docs/rich-client.md](../docs/rich-client.md#gateway-status). `/health` does
+not include these checks.
+
+#### Home check
+
+Present only while home devices are on (`home.enabled`; see
+[Home Control](home.md)). The detail holds counts (entities, available,
+controllable), the age of the last MQTT message on the home sources'
+topics, and for Home Assistant the connection state, entities taken,
+skip counts by reason, zigbee2mqtt devices Home Assistant knows and
+reconnects. It never holds a device name or the Home Assistant host. With
+both MQTT sources and Home Assistant the level is the worse of the two.
+
+| Level | Meaning |
+|---|---|
+| `crit` | The MQTT broker is disconnected (only when MQTT is in use: zigbee2mqtt or mappings are configured, or no Home Assistant source is enabled); the registry's dispatcher stopped; Home Assistant rejected the token (the source stops and does not retry); the Home Assistant source failed to start or its transport stopped; Home Assistant has not connected within 60 s of startup; its WebSocket has been down for more than 60 s |
+| `warn` | Read-only: MQTT is in use (same condition) and `mqtt.publish_allowed` is off; zigbee2mqtt is configured and no device list arrived within 60 s of startup; Home Assistant states come from the REST fallback (read-only, up to 30 s old); a Home Assistant registry change has waited more than 30 s for a refresh (those entities take no commands); Home Assistant registry elements were dropped; the Home Assistant URL is plain `http` |
+| `ok` | Everything else, including the first 60 s while waiting for the zigbee2mqtt device list (the detail says "waiting for the zigbee2mqtt device list"). `home_assistant.read_only` shows in the detail but does not warn |
+
+```bash
+curl -s -H "Authorization: Bearer $CONDUIT_TOKEN" http://localhost:18789/api/status \
+  | jq '.checks[] | select(.name == "home")'
+```
 
 ## Rate Limiting
 

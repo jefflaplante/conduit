@@ -293,6 +293,9 @@ func (g *Gateway) stopAll(shutdownCtx context.Context, server *http.Server) {
 	if g.mqttEvents != nil {
 		g.mqttEvents.Stop()
 	}
+	// Home devices: no messages arrive now either; stop the pusher, the
+	// stale sweep and the registry's dispatcher.
+	g.stopHomeEntities()
 
 	// Stop vector indexer before closing the service it references, then
 	// close the vector search service (no-op when disabled).

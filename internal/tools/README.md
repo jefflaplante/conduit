@@ -21,6 +21,15 @@ internal/tools/
 │   └── tts.go           # text-to-speech conversion
 ├── scheduling/           # Scheduling tools
 │   └── cron.go          # cron job management
+├── display/              # Rich-client tools (need surface.enabled)
+│   ├── canvas.go        # Canvas
+│   ├── widget.go        # Widget
+│   └── device.go        # Device (tools connected clients declare)
+├── home/                 # Home tool (needs home.enabled)
+│   ├── home.go          # parameters, policy classification, SelfTest
+│   ├── home_act.go      # act: validation, tiers, approval
+│   ├── home_list.go     # list and get
+│   └── home_describe.go # describe text
 └── vision/              # Vision tools
     └── image.go         # image analysis
 ```
@@ -255,6 +264,42 @@ Analyze images with vision models for description, object detection, and text ex
   "detectObjects": true
 }
 ```
+
+## Home and Rich-Client Tools
+
+### `Home`
+See and operate home devices through `types.HomeService` (the gateway's
+entity registry). Registered only with `home.enabled`; off unless listed in
+`enabled_tools`. Operator guide: [reference/home.md](../../reference/home.md).
+
+**Parameters:**
+- `action` (string, required): `list`, `get`, `act` or `describe`
+- `domain`, `area`, `query` (string), `controllable_only` (boolean), `limit` (integer, default 50, max 200): `list` filters
+- `entities` (array): `get`, 1 to 20 ids
+- `entity` (string), `command` (string), `value` (object): `act`
+
+**Approval:** `act` refuses `disarm`, freezes the command with
+`Commander.Prepare`, then by tier: `direct` needs the owner's approval
+unless the turn is live and the MQTT tool's exemption covers the compiled
+zigbee2mqtt topic; `confirm` always needs it; `locked` (only on
+`home.control.allow`) needs it and is refused from a non-interactive turn;
+`run` (scene or script) needs it whatever the tier and is refused from a
+non-interactive turn. Output is wrapped as untrusted content.
+
+**Examples:**
+```json
+{"action": "list", "area": "Kitchen"}
+{"action": "act", "entity": "switch.desk_lamp", "command": "toggle"}
+```
+
+### `Canvas`, `Widget`, `Device`
+Rich-client tools (`internal/tools/display`), present only with
+`surface.enabled`. `Canvas` and `Widget` send scene graphs (including
+`entity` nodes and `source` bindings for home devices); `Device` lists,
+describes and calls tools that connected owner clients declare, with an
+optional queue for clients that are away (at-least-once delivery). See
+[docs/rich-client.md](../../docs/rich-client.md) and the
+[Tools Reference](../../reference/tools-reference.md#rich-clients).
 
 ## Configuration
 

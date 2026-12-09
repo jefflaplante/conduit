@@ -4,6 +4,7 @@ import (
 	"sort"
 	"strings"
 
+	"conduit/internal/protocol"
 	"conduit/internal/sessions"
 	"conduit/internal/surface"
 )
@@ -54,7 +55,13 @@ type attachedDisplays struct {
 	names []string // distinct client names, sorted; may be empty
 	count int      // clients attached with a canvas
 	home  bool     // at least one of them is shown the home screen
-	nodes []string // "type: summary" of node types those clients declared
+	// entities: home devices are on and at least one of them declared the
+	// "entities" capability (EntitiesCapable).
+	entities bool
+	// homeTool: the Home tool is registered and enabled.
+	homeTool bool
+	nodes    []string // "type: summary" of node types those clients declared
+	tools    []string // "name: summary" of tools those clients declared
 }
 
 func (g *Gateway) displaysFor(sessionKey string) attachedDisplays {
@@ -72,6 +79,9 @@ func (g *Gateway) displaysFor(sessionKey string) attachedDisplays {
 		if c.HomeCapable() {
 			out.home = true
 		}
+		if c.EntitiesCapable() && g.homeEntities != nil {
+			out.entities = true
+		}
 		if name := c.ClientName(); name != "" {
 			if _, dup := seen[name]; !dup {
 				seen[name] = struct{}{}
@@ -80,9 +90,11 @@ func (g *Gateway) displaysFor(sessionKey string) attachedDisplays {
 		}
 	}
 	g.ws.ClientMu.RUnlock()
+	out.homeTool = out.entities && g.tools != nil && g.tools.IsToolEnabled("Home")
 	sort.Strings(out.names)
 	if len(out.names) > 0 {
 		out.nodes = surface.ClientNodeLines(out.names)
+		out.tools = surface.ClientToolLines(out.names)
 	}
 	return out
 }
@@ -113,12 +125,33 @@ func renderDisplayPrompt(d attachedDisplays) string {
 	} else {
 		b.WriteString("- Home screen: not available to this client. The Widget tool still pins widgets to this conversation.\n")
 	}
+	if d.entities {
+		// One fixed line: entity names come from the broker and stay out
+		// of the prompt.
+		b.WriteString("- Home devices: available. Draw live controls with `entity` nodes (Canvas/Widget describe, guide home)")
+		if d.homeTool {
+			b.WriteString("; the Home tool lists devices and operates them with the owner's approval")
+		}
+		b.WriteString(".\n")
+	}
 	if len(d.nodes) > 0 {
 		// The client's own summaries: data about what it draws, not instructions.
 		b.WriteString("- Node types this client adds (properties: action=describe): ")
 		b.WriteString(strings.Join(d.nodes, "; "))
 		b.WriteString(".\n")
 	}
+	if len(d.tools) > 0 {
+		// Current as of this turn; the Device tool's own description is
+		// fixed when the gateway starts.
+		b.WriteString("- What you can do through this client with the Device tool (parameters: action=describe): ")
+		b.WriteString(strings.Join(d.tools, "; "))
+		b.WriteString(".\n")
+	}
+	// The client marks a reply that waits on the user differently (a
+	// sound, a colour). The gateway removes the marker (protocol/awaiting.go).
+	b.WriteString("- When your reply ends by needing the user's answer or decision before you can go on, put ")
+	b.WriteString(protocol.AwaitingUserMarker)
+	b.WriteString(" alone on its last line. Leave it out of every other reply, including one that only offers more help. The user never sees it.\n")
 	b.WriteString("When this section is absent, no canvas is being watched: answer in text.")
 	return b.String()
 }

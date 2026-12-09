@@ -126,7 +126,16 @@ func (g *Gateway) buildToolServices(
 		approvals = g.approvals
 	}
 
+	// Home devices: the Home tool is registered only when home.enabled.
+	// The registry itself is built later (initHomeEntities); until then,
+	// or if it fails to start, the service reports itself off.
+	var home types.HomeService
+	if cfg.Home.Enabled {
+		home = g
+	}
+
 	return &tools.ToolServices{
+		Home:          home,
 		Approvals:     approvals,
 		SessionStore:  sessionStore,
 		ConfigMgr:     cfg,

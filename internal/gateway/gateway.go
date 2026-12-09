@@ -122,6 +122,13 @@ type Gateway struct {
 	// MQTT event ingest (optional)
 	mqttService *mqtt.Service
 	mqttEvents  *mqttevents.Engine // nil unless mqtt.events is enabled (bd-39mx)
+	// actionMQTT publishes the fixed MQTT message of a tapped surface
+	// action without a turn (rich_client_action_mqtt.go).
+	actionMQTT actionMQTT
+	// homeEntities is the home device registry behind entity nodes,
+	// entity_state and entity_command (rich_client_entities*.go); nil
+	// unless home.enabled.
+	homeEntities *homeEntities
 
 	// Cognition (optional): Brain cognitive architecture, REM cycle and SPAR
 	// reflection (session-end detection and metrics). Held by value so a
@@ -439,7 +446,18 @@ func New(cfg *config.Config) (*Gateway, error) {
 	gw.cognition.initReflection(cfg, executionEngine, logger)
 
 	toolsRegistry.SetServices(gw.buildToolServices(cfg, sessionStore, aiRouter, debugBuffer, skillsManager))
-	initToolPolicy(cfg, toolsRegistry, logger) // conduit-25lt.2: shadow mode
+	// conduit-25lt.2: shadow mode for tools. Taps on surface actions with
+	// a fixed MQTT publish use the same engine (its table is enforced for
+	// them) and the same decision log, and publish through the same MQTT
+	// service as the tool (an adapter over gw.mqttService: one broker
+	// connection).
+	gw.actionMQTT.audit = initToolPolicy(cfg, toolsRegistry, logger)
+	if gw.mqttService != nil {
+		gw.actionMQTT.svc = mqtt.NewServiceAdapter(gw.mqttService)
+	}
+	// Home devices (home.enabled): sources fed by the same MQTT service,
+	// commands through the same broker connection and policy engine.
+	gw.initHomeEntities(cfg)
 
 	// Register MCP tools now that the registry is fully populated.
 	if mcpServer != nil {

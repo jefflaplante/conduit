@@ -82,6 +82,13 @@ func WithNonInteractive(ctx context.Context, source string) context.Context {
 	return context.WithValue(ctx, ctxKeyOrigin{}, Origin{Interactive: false, Source: source})
 }
 
+// WithNonInteractiveSession is WithNonInteractive that also names the
+// session, for records written on behalf of a non-interactive turn after
+// it ended (an audit line). It can never mark a context interactive.
+func WithNonInteractiveSession(ctx context.Context, source, sessionKey string) context.Context {
+	return context.WithValue(ctx, ctxKeyOrigin{}, Origin{Interactive: false, Source: source, SessionKey: sessionKey})
+}
+
 // OriginFrom returns the origin attached to ctx. ok is false when the
 // origin is unknown, which callers must treat as non-interactive.
 func OriginFrom(ctx context.Context) (Origin, bool) {

@@ -15,6 +15,7 @@ import (
 	"conduit/internal/tools/communication"
 	"conduit/internal/tools/core"
 	"conduit/internal/tools/display"
+	"conduit/internal/tools/home"
 	"conduit/internal/tools/scheduling"
 	"conduit/internal/tools/schema"
 	"conduit/internal/tools/types"
@@ -246,7 +247,12 @@ func (r *Registry) registerAllTools() {
 	allTools = append(allTools,
 		display.NewCanvasTool(r.services),
 		display.NewWidgetTool(r.services),
+		display.NewDeviceTool(r.services),
 	)
+
+	// Home devices (nil, and so skipped, unless home.enabled). Like every
+	// tool it is off unless "Home" is in enabled_tools.
+	allTools = append(allTools, home.NewTool(r.services))
 
 	// Debug log tool (optional - requires ring buffer)
 	if r.services.DebugLog != nil {

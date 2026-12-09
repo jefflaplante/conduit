@@ -204,6 +204,8 @@ The `Containerfile` builds a static binary into an Alpine image that runs as uid
 | `sre` | datadog, pagerduty, sre |
 | `iot` | mqtt, unifi |
 
+Home devices (zigbee2mqtt, topic mappings, Home Assistant), the `Home` tool and direct MQTT buttons need no build tag and work in every image; the `mqtt` tag only adds the `MQTT` tool. See [reference/home.md](reference/home.md).
+
 Before pushing, CI runs each variant with a throwaway env and requires `/health` to return 200, the DB and token secret to be created on `/data`, and `conduit status` to find the process.
 
 ### Image Layout

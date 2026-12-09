@@ -3,6 +3,7 @@ package config
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -38,6 +39,7 @@ type Config struct {
 	Vector         VectorConfig                 `json:"vector,omitempty"`
 	RemoteSSH      RemoteSSHConfig              `json:"remote_ssh,omitempty"`
 	MQTT           MQTTConfig                   `json:"mqtt,omitempty"`
+	Home           HomeConfig                   `json:"home,omitempty"` // home devices for rich clients (home.go)
 	Kubernetes     KubernetesConfig             `json:"kubernetes,omitempty"`
 	PagerDuty      PagerDutyConfig              `json:"pagerduty,omitempty"`
 	Datadog        DatadogConfig                `json:"datadog,omitempty"`
@@ -278,8 +280,14 @@ func Parse(data []byte) (*Config, error) {
 	return &cfg, nil
 }
 
-// Save saves the configuration to a file
+// Save saves the configuration to a file. It is meant for a generated
+// default config only: it writes the parsed struct, so ${ENV} references
+// would be lost and a Home Assistant token written as the redaction
+// placeholder (ha.Config.MarshalJSON). It refuses a config holding one.
 func (c *Config) Save(path string) error {
+	if c.Home.HomeAssistant != nil && c.Home.HomeAssistant.Token != "" {
+		return errors.New("refusing to write the config file from a parsed config with a home_assistant token: it would be replaced by the redaction placeholder; edit the file instead")
+	}
 	data, err := json.MarshalIndent(c, "", "  ")
 	if err != nil {
 		return fmt.Errorf("failed to marshal config: %w", err)
@@ -340,6 +348,11 @@ func (c *Config) Validate() error {
 	// Validate MQTT configuration
 	if err := c.MQTT.Validate(); err != nil {
 		return fmt.Errorf("invalid MQTT configuration: %w", err)
+	}
+
+	// Validate home devices (needs MQTT; the policy must build)
+	if err := c.Home.Validate(c.MQTT); err != nil {
+		return fmt.Errorf("invalid home configuration: %w", err)
 	}
 
 	// Validate Kubernetes configuration

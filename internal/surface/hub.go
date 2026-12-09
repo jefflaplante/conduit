@@ -28,6 +28,8 @@ type Hub struct {
 	images    ImageImporter // behind image nodes (image.go)
 
 	home homeState // the session-independent home screen (home.go)
+
+	calls clientCalls // calls to client-declared tools (client_call.go)
 }
 
 // NewHub creates a hub over store.

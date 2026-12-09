@@ -26,6 +26,7 @@ func (a *ServiceAdapter) Status() types.MQTTServiceStatus {
 		ActiveTopics:     s.ActiveTopics,
 		TotalEvents:      s.TotalEvents,
 		PublishAllowed:   s.PublishAllowed,
+		QoS:              s.QoS,
 
 		ApprovalDisabled:     s.ApprovalDisabled,
 		ApprovalExemptTopics: s.ApprovalExemptTopics,
