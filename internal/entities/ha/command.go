@@ -63,6 +63,14 @@ func (s *Source) Execute(ctx context.Context, e entities.Entity, c entities.Comm
 		return err
 	}
 	for i, call := range calls {
+		if i > 0 {
+			// Only climate sends two calls. The first changed the mode;
+			// re-check that the id still names this device and may be
+			// commanded before sending the temperature.
+			if why := s.stillCommandable(e); why != "" {
+				return fail(entities.CodeUnavailable, "%s: %s/%s (mode changed, temperature not set): %s", e.ID, t.domain, call.service, why)
+			}
+		}
 		data := call.data
 		if call.withCode {
 			code, ok := entities.CodeFromContext(ctx)
@@ -82,6 +90,25 @@ func (s *Source) Execute(ctx context.Context, e entities.Entity, c entities.Comm
 		}
 	}
 	return nil
+}
+
+// stillCommandable re-checks, between two calls of one command, what
+// Execute checked before the first: "" when e may still be commanded.
+func (s *Source) stillCommandable(e entities.Entity) string {
+	s.tmu.RLock()
+	defer s.tmu.RUnlock()
+	t, ok := s.taken[e.ID]
+	switch {
+	case !ok:
+		return "no longer a home assistant entity"
+	case !s.wsUp:
+		return "the websocket went down"
+	case s.pendingLocked(e.ID):
+		return "a registry change is pending"
+	case t.identity != e.Identity:
+		return "now refers to a different device"
+	}
+	return ""
 }
 
 // callFailed maps a Caller error to a contract code. Only a *CallError's

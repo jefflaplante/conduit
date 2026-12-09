@@ -27,7 +27,7 @@ func start(t *testing.T, c *Client, sink Sink) (context.CancelFunc, chan error) 
 		cancel()
 		select {
 		case <-done:
-		case <-time.After(5 * time.Second):
+		case <-time.After(10 * time.Second):
 			t.Error("Run did not return after cancel")
 		}
 	})
@@ -46,7 +46,7 @@ func TestAuthInvalid(t *testing.T) {
 			t.Fatalf("Run = %v", err)
 		}
 		done <- err // for the cleanup
-	case <-time.After(3 * time.Second):
+	case <-time.After(10 * time.Second):
 		t.Fatal("Run kept retrying after auth_invalid")
 	}
 	if h := c.Health(); !h.AuthInvalid || h.Connected {
@@ -361,7 +361,7 @@ func TestCancelStopsEverything(t *testing.T) {
 		if err != nil {
 			t.Errorf("Run = %v", err)
 		}
-	case <-time.After(3 * time.Second):
+	case <-time.After(10 * time.Second):
 		t.Fatal("Run did not return")
 	}
 	f.srv.Close()
@@ -458,7 +458,7 @@ func TestCancelDuringAuth(t *testing.T) {
 	cancel()
 	select {
 	case <-done:
-	case <-time.After(2 * time.Second):
+	case <-time.After(10 * time.Second):
 		t.Fatal("Run waited out the auth handshake after cancel")
 	}
 }

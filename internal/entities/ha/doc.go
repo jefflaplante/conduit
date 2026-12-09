@@ -35,9 +35,13 @@
 //     area changes mark nothing (they cannot change which device an
 //     entity id names). Marked entities are not controllable and Execute
 //     refuses them with unavailable until a SetRegistries whose Generation
-//     was read after the mark is applied. HA fires the registry event
-//     before the state changes of a rename, so a swapped entity id is
-//     never commanded under the old identity. Stats reports PendingSince
+//     was read after the mark is applied (the marks are cleared in the
+//     same critical section that installs the new targets). HA fires the
+//     registry event before the state changes of a rename, so once that
+//     event has been received a swapped entity id is never commanded
+//     under the old identity. A command that passed the checks before the
+//     event arrived can still go out: that window is inherent
+//     (milliseconds) and is not closed by a registry re-fetch. Stats reports PendingSince
 //     and PendingStale (a mark older than 30 s: the refresh is not
 //     landing).
 //   - Commands need the WebSocket (SetConnected(true)): only it delivers

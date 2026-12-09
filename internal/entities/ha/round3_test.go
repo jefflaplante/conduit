@@ -106,7 +106,7 @@ func TestRegistryNameWins(t *testing.T) {
 	}
 }
 
-// Reviewer's case (400 events at the cap took 333 ms): at the cap, new entities that sort after every taken
+// Reviewer's case (400 events at the cap each re-selected): at the cap, new entities that sort after every taken
 // one must not each trigger a full re-selection.
 func TestOverCapAddsAreCheap(t *testing.T) {
 	var base, extra []StateEvent
@@ -119,12 +119,13 @@ func TestOverCapAddsAreCheap(t *testing.T) {
 	extra = append(extra, st("light.first", "on", nil)) // sorts before every switch: displaces one
 	s, reg, _ := newSource(t, &Config{MaxEntities: 200})
 	must(t, s.SetStates(base))
-	start := time.Now()
+	before := s.reselections
 	for _, ev := range extra {
 		must(t, s.HandleState(ev))
 	}
-	if d := time.Since(start); d > 150*time.Millisecond {
-		t.Errorf("401 events at the cap took %v", d)
+	// Only light.first (sorts before the last taken entity) re-selects.
+	if n := s.reselections - before; n != 1 {
+		t.Errorf("401 events at the cap: %d full re-selections, want 1", n)
 	}
 	s2, reg2, _ := newSource(t, &Config{MaxEntities: 200})
 	must(t, s2.SetStates(append(append([]StateEvent(nil), base...), extra...)))

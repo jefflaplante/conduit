@@ -111,8 +111,17 @@ func (s *Source) classifyAll() ([]string, Stats) {
 // registry, removing the ones no longer taken and any of extra (ids the
 // caller already dropped from s.taken) that are not taken now. Caller
 // holds s.mu.
-func (s *Source) selectAll(extra ...string) error {
+func (s *Source) selectAll(extra ...string) error { return s.reselect(nil, extra...) }
+
+// reselect is selectAll that first runs clear (pending-mark changes)
+// inside the same tmu critical section that swaps s.taken, so Execute
+// observes the marks and the targets change together.
+func (s *Source) reselect(clear func(), extra ...string) error {
 	s.tmu.Lock()
+	if clear != nil {
+		clear()
+	}
+	s.reselections++
 	elig, st := s.classifyAll()
 	s.overLimit = st.OverLimit
 	s.last = ""
