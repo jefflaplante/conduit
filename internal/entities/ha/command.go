@@ -115,8 +115,10 @@ func (s *Source) stillCommandable(e entities.Entity) string {
 // kind and status are used; the text of any other error is dropped, since
 // a transport might have put request data (an alarm code) into it.
 //
-//   - Transport failures (unavailable, timeout, network, a cancelled or
-//     expired ctx) and not found are unavailable; a rejected token is
+//   - No answer in time (timeout, an expired ctx) is entities.ErrTimeout:
+//     unavailable, outcome unknown (the device may still act).
+//   - Other transport failures (unavailable, network, a cancelled ctx)
+//     and not found are unavailable; a rejected token is
 //     failed with "home assistant rejected the token".
 //   - disarm: every other failure (wrong code, rejected, failed, code
 //     required, an error of unknown type) is entities.ErrWrongCode, so an
@@ -137,7 +139,9 @@ func callFailed(id, what, action string, err error) error {
 		kind, detail = KindNetwork, "cancelled"
 	}
 	switch kind {
-	case KindUnavailable, KindTimeout, KindNetwork:
+	case KindTimeout: // no answer: the device may still have acted
+		return fmt.Errorf("%s: %s: %s: %w", id, what, detail, entities.ErrTimeout)
+	case KindUnavailable, KindNetwork:
 		return fail(entities.CodeUnavailable, "%s: %s: %s", id, what, detail)
 	case KindUnauthorized:
 		return fail(entities.CodeFailed, "%s: %s: home assistant rejected the token", id, what)

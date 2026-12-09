@@ -129,13 +129,19 @@ func TestHAArmNeedsCode(t *testing.T) {
 // outlasts the short budget still succeeds.
 func TestHACommandTimeouts(t *testing.T) {
 	hh := newHAHarness(t, false)
-	hh.h.cmdTimeout, hh.h.slowTimeout = 60*time.Millisecond, 2*time.Second
+	hh.h.haTimeout, hh.h.slowTimeout = 60*time.Millisecond, 2*time.Second
 	c := hh.client(t, "owner", hh.key)
 
 	hh.caller.set(nil, time.Minute) // never answers in time
 	start := time.Now()
 	r := hh.command(t, c, entityCmd("l1", "light.living_room", "turn_on", "", "", ""))
 	wantEntityResult(t, r, "l1", "light.living_room", "unavailable")
+	if r["error"] != "No answer in time; it may still have gone through." || !strings.Contains(hh.logs.String(), "result=timeout_unknown") {
+		t.Errorf("no answer: %v", r)
+	}
+	if recs := hh.audit.records(); !strings.HasPrefix(recs[len(recs)-1].Purpose, "result=timeout_unknown ") {
+		t.Errorf("audit %+v", recs[len(recs)-1])
+	}
 	if d := time.Since(start); d > time.Second {
 		t.Errorf("light took %s", d)
 	}
@@ -178,7 +184,7 @@ func TestHACommandTimeouts(t *testing.T) {
 // gets twice the slow budget, so the second call is not starved.
 func TestHAClimateTwoCallsBudget(t *testing.T) {
 	hh := newHAHarness(t, false)
-	hh.h.cmdTimeout, hh.h.slowTimeout = 60*time.Millisecond, 2*time.Second
+	hh.h.haTimeout, hh.h.slowTimeout = 60*time.Millisecond, 2*time.Second
 	p, err := hh.gw.HomePrepare(entities.Command{Entity: "climate.hallway", Action: "set",
 		Value: map[string]any{"hvac_mode": "cool", "target_temperature": 22}})
 	if err != nil {
@@ -194,27 +200,59 @@ func TestHAClimateTwoCallsBudget(t *testing.T) {
 	if d := hh.h.commandTimeout("climate.hallway", map[string]any{"target_temperature": 22}); d != 2*time.Second {
 		t.Errorf("one call: %s", d)
 	}
+	hh.h.haTimeout, hh.h.slowTimeout = 0, 0 // the defaults
+	for id, want := range map[string]time.Duration{"light.living_room": 5 * time.Second, "lock.back_door": 20 * time.Second,
+		"sensor.unknown": 3 * time.Second} {
+		if d := hh.h.commandTimeout(id, nil); d != want {
+			t.Errorf("%s: %s, want %s", id, d, want)
+		}
+	}
 }
 
-// A slow command never runs inline on the read loop: with the control
-// bound full it is refused, while a fast one still runs inline.
-func TestHASlowCommandRefusedWhenControlBoundFull(t *testing.T) {
+// Slow commands have their own per-connection bound: they run while the
+// shared control bound is full, never fill it, and over their own bound
+// are refused (never run inline on the read loop).
+func TestHASlowCommandsHaveTheirOwnBound(t *testing.T) {
 	hh := newHAHarness(t, false)
 	c := hh.client(t, "owner", hh.key)
 	c.control = make(chan struct{}, 2)
 	c.control <- struct{}{}
 	c.control <- struct{}{}
 	r := hh.command(t, c, entityCmd("k1", "lock.back_door", "lock", "", "", ""))
-	wantEntityResult(t, r, "k1", "lock.back_door", "rate_limited")
+	if r["needs"] != "confirm" {
+		t.Fatalf("slow command with the shared bound full: %v", r)
+	}
+	if len(c.control) != 2 {
+		t.Errorf("a slow command took a shared slot: %d", len(c.control))
+	}
+	c.mu.Lock()
+	sem := c.slowControl
+	c.mu.Unlock()
+	if sem == nil || cap(sem) != maxSlowInFlight {
+		t.Fatalf("slow bound %v", sem)
+	}
+	for deadline := time.Now().Add(3 * time.Second); len(sem) > 0; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the first slow command never released its slot")
+		}
+	}
+	for i := 0; i < maxSlowInFlight; i++ {
+		sem <- struct{}{}
+	}
+	r = hh.command(t, c, entityCmd("k2", "lock.back_door", "lock", "", "", ""))
+	wantEntityResult(t, r, "k2", "lock.back_door", "rate_limited")
+	if !strings.Contains(hh.logs.String(), "result=busy") {
+		t.Error("the refusal was not audited")
+	}
+	// A fast command is unaffected by the slow bound (it runs inline here,
+	// the shared bound being full, as before).
 	r = hh.command(t, c, entityCmd("l1", "light.living_room", "turn_on", "", "", ""))
 	wantEntityResult(t, r, "l1", "light.living_room", "ok")
+	for i := 0; i < maxSlowInFlight; i++ {
+		<-sem
+	}
 	if calls := hh.caller.recorded(); len(calls) != 1 || calls[0].domain != "light" {
 		t.Fatalf("calls %+v", calls)
-	}
-	<-c.control
-	r = hh.command(t, c, entityCmd("k2", "lock.back_door", "lock", "", "", ""))
-	if r["needs"] != "confirm" {
-		t.Errorf("with room: %v", r)
 	}
 }
 

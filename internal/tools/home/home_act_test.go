@@ -352,3 +352,15 @@ func TestActRateLimited(t *testing.T) {
 		t.Errorf("audit %+v", a[len(a)-1])
 	}
 }
+
+// A command that got no answer in time is reported as unknown, never as
+// not sent.
+func TestActNoAnswerIsNotNotSent(t *testing.T) {
+	p := types.HomePrepared{Prepared: entities.Prepared{Text: `Lock “Front door” (lock.front_door)`,
+		Command: entities.Command{Entity: "lock.front_door", Action: "lock"}}}
+	res := executed(p, entities.Result{Code: entities.CodeUnavailable, Error: "No answer in time; it may still have gone through.", NoAnswer: true}, true)
+	if res.Success || !strings.HasPrefix(res.Error, "NOT CONFIRMED (no answer in time)") || strings.Contains(res.Error, "NOT SENT") ||
+		res.ErrorDetails == nil || res.ErrorDetails.Type != "timeout_unknown" {
+		t.Errorf("%+v", res)
+	}
+}

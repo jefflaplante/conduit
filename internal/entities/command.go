@@ -82,6 +82,9 @@ type Result struct {
 	// Prompt is written by the gateway from the registry's name and id.
 	Prompt       string
 	ConfirmToken string
+	// NoAnswer: the source did not answer in time, so the command may
+	// still have been carried out (Code is unavailable).
+	NoAnswer bool
 	// Internal is the underlying error, for the gateway's log only. Never
 	// send it to a client. For disarm it is a fixed text per outcome, so
 	// it cannot contain the alarm code.
@@ -204,33 +207,61 @@ func (c *Commander) Do(ctx context.Context, r Request) Result {
 	ev.Action = cmd.Action
 
 	disarm := cmd.Action == ActionDisarm
-	// A code is used for disarm and, from a tap, for an arm that carries
-	// one (the step after needs "code"); the agent never supplies one.
-	coded := disarm || tap && cmd.Action == ActionArm && !r.Code.IsZero()
+	arm := cmd.Action == ActionArm
 	if disarm && !tap {
 		// A code typed into a chat would be kept in the transcript.
 		return fail(CodeDenied, errf(CodeDenied, "disarm is only possible from a device, with the code"))
 	}
-	if coded && c.codes.locked(e.ID, now) {
+	// Refusals that need no token: nothing is spent.
+	if disarm && c.codes.locked(e.ID, now) {
 		ev.Result = "code_lockout"
 		return fail(CodeRateLimited, errf(CodeRateLimited, "%s: too many wrong codes", e.ID))
 	}
+	if (disarm || arm && !r.Code.IsZero()) && c.codes.running(e.ID) {
+		return fail(CodeRateLimited, errf(CodeRateLimited, "%s: a command with a code is already running", e.ID))
+	}
+	// coded: the code is used, which only a token issued by a needs
+	// "code" step allows (command_code.go).
+	coded := false
 	var binding string
-	if tap && (e.Tier != TierDirect || cmd.Action == ActionUnlock || coded) {
+	if tap && (e.Tier != TierDirect || cmd.Action == ActionUnlock || disarm || arm) {
 		binding, err = bindingOf(r.Conn, e.Identity, cmd)
 		if err != nil {
 			return fail(CodeInvalid, err)
 		}
-		valid := c.tokens.consume(r.ConfirmToken.Reveal(), binding, now)
-		if !valid || disarm && r.Code.IsZero() {
-			needs := NeedsConfirm
-			if disarm {
-				needs = NeedsCode
+		kind, valid := c.tokens.consume(r.ConfirmToken.Reveal(), binding, now)
+		switch {
+		case disarm:
+			if !valid || kind != NeedsCode || r.Code.IsZero() {
+				return c.ask(ev, r.Conn, binding, NeedsCode, promptFor(e, cmd.Action), now)
 			}
-			return c.ask(ev, r.Conn, binding, needs, promptFor(e, cmd.Action), now)
+			coded = true
+		case arm && valid && kind == NeedsCode:
+			if r.Code.IsZero() {
+				return c.ask(ev, r.Conn, binding, NeedsCode, codePrompt(e, ActionArm), now)
+			}
+			coded = true
+		case !valid || kind != NeedsConfirm:
+			return c.ask(ev, r.Conn, binding, NeedsConfirm, promptFor(e, cmd.Action), now)
+		}
+		// A confirmed arm (confirm-step token) runs without a code, even
+		// when the request carries one.
+	}
+	var reserved time.Time
+	if coded {
+		var why string
+		if reserved, why = c.codes.begin(e.ID, now); why != "" {
+			if why == codeLocked {
+				ev.Result = "code_lockout"
+				return fail(CodeRateLimited, errf(CodeRateLimited, "%s: too many wrong codes", e.ID))
+			}
+			return fail(CodeRateLimited, errf(CodeRateLimited, "%s: a command with a code is already running", e.ID))
 		}
 	}
 	if !c.limits.allow(e.ID, c.reg.Policy().Rate(), now) {
+		if coded {
+			c.codes.end(e.ID, reserved, false, now)
+		}
 		return fail(CodeRateLimited, errf(CodeRateLimited, "%s: command rate limit", e.ID))
 	}
 
@@ -238,16 +269,25 @@ func (c *Commander) Do(ctx context.Context, r Request) Result {
 	if coded {
 		execCtx = withCode(ctx, r.Code)
 	}
-	if err := src.Execute(execCtx, e, cmd); err != nil {
-		if coded {
-			return c.codeFailed(ev, tap, e.ID, cmd.Action, err, now)
+	err = src.Execute(execCtx, e, cmd)
+	if coded {
+		c.codes.end(e.ID, reserved, err != nil && errors.Is(err, ErrWrongCode), c.now())
+	}
+	if err != nil {
+		if timedOut(execCtx, err) {
+			return c.noAnswer(ev, tap, cmd.Action, coded, err)
 		}
-		if cmd.Action == ActionArm && errors.Is(err, ErrCodeRequired) {
+		if coded {
+			return c.codeFailed(ev, tap, cmd.Action, err)
+		}
+		if arm && errors.Is(err, ErrCodeRequired) {
 			return c.armNeedsCode(ev, r, e, binding, now)
 		}
 		return fail(CodeOf(err), err)
 	}
-	if coded {
+	if coded && disarm {
+		// Only a disarm proves the code: a panel may accept any code on
+		// arm, so an arm never clears the wrong-code count.
 		c.codes.reset(e.ID)
 	}
 	ev.Result = "ok"

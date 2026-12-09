@@ -175,6 +175,12 @@ func executed(p types.HomePrepared, r entities.Result, approved bool) *types.Too
 			Data: data,
 		}
 	}
+	if r.NoAnswer {
+		res := failure("timeout_unknown", "NOT CONFIRMED (no answer in time): "+p.Text+" may or may not have happened.",
+			"The device did not answer in time; it may still have acted. Check its state with action=get in a few seconds; do not retry automatically.")
+		res.Data = data
+		return res
+	}
 	res := refusal(r.Code, r.Error)
 	res.Data = data
 	return res

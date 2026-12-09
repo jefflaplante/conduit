@@ -72,9 +72,10 @@ type homeEntities struct {
 	// without home.home_assistant. haErr says why it failed to start.
 	ha    *haWiring
 	haErr string
-	// cmdTimeout bounds one command; slowTimeout one to a Home Assistant
-	// lock, cover, alarm panel or thermostat (commandTimeout).
-	cmdTimeout, slowTimeout time.Duration
+	// cmdTimeout bounds one command; haTimeout one to a Home Assistant
+	// entity, slowTimeout one to a Home Assistant lock, cover, alarm panel
+	// or thermostat (commandTimeout).
+	cmdTimeout, haTimeout, slowTimeout time.Duration
 
 	push     *entityPusher
 	logger   *slog.Logger
@@ -175,6 +176,7 @@ func newHomeEntities(hc config.HomeConfig, pub entities.Publisher, logger *slog.
 		usesMQTT:    hc.NeedsMQTT(),
 		readOnly:    hc.NeedsMQTT() && pub == nil,
 		cmdTimeout:  entityCommandTimeout,
+		haTimeout:   haCommandTimeout,
 		slowTimeout: haSlowCommandTimeout,
 		startedAt:   time.Now(),
 		mapTopics:   map[string]struct{}{},

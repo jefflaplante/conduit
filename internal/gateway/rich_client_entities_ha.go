@@ -25,11 +25,17 @@ import (
 //     both know keeps zigbee2mqtt or a mapping as its command path.
 //   - read_only builds the source without a Caller: states, no commands.
 //   - Commands to its locks, covers, alarm panels and thermostats wait for
-//     the device in Home Assistant: they get slowTimeout (20 s), everything
-//     else cmdTimeout (3 s).
+//     the device in Home Assistant: they get slowTimeout (20 s; 40 s for a
+//     thermostat mode and temperature change) and their own per-connection
+//     bound (trySlowControl); its other entities haTimeout (5 s, haclient's
+//     own call timeout); zigbee2mqtt keeps cmdTimeout (3 s).
 //   - auth_invalid ends the transport for good (haclient logs it once at
 //     Error); the health check stays crit until the config changes and
 //     the gateway restarts.
+
+// haCommandTimeout bounds any other command to a Home Assistant entity:
+// haclient allows a service call 5 s.
+const haCommandTimeout = 5 * time.Second
 
 // haSlowCommandTimeout bounds a command to a Home Assistant lock, cover,
 // alarm panel or thermostat: Home Assistant answers those service calls
@@ -190,18 +196,27 @@ func (w *haWiring) stop(logger *slog.Logger) {
 // commandTimeout is the budget of one command to id: slowTimeout for a
 // Home Assistant lock, cover, alarm panel or thermostat, twice that for a
 // thermostat change of mode and temperature (two service calls, each of
-// which may wait for the device), cmdTimeout for everything else.
+// which may wait for the device), haTimeout for any other Home Assistant
+// entity, cmdTimeout for everything else (zigbee2mqtt publishes).
 func (h *homeEntities) commandTimeout(id string, value map[string]any) time.Duration {
-	if h.slowCommand(id) && h.slowTimeout > 0 {
-		if entities.DomainOf(id) == entities.DomainClimate && climateTwoCalls(value) {
-			return 2 * h.slowTimeout
+	if h.ha != nil && h.reg.SourceOf(id) == h.ha.src.Name() {
+		if !haSlowDomains[entities.DomainOf(id)] {
+			return orDefault(h.haTimeout, haCommandTimeout)
 		}
-		return h.slowTimeout
+		slow := orDefault(h.slowTimeout, haSlowCommandTimeout)
+		if entities.DomainOf(id) == entities.DomainClimate && climateTwoCalls(value) {
+			return 2 * slow
+		}
+		return slow
 	}
-	if h.cmdTimeout > 0 {
-		return h.cmdTimeout
+	return orDefault(h.cmdTimeout, entityCommandTimeout)
+}
+
+func orDefault(d, def time.Duration) time.Duration {
+	if d > 0 {
+		return d
 	}
-	return entityCommandTimeout
+	return def
 }
 
 // climateTwoCalls reports whether a climate set becomes two service calls
@@ -220,18 +235,26 @@ func (h *homeEntities) slowCommand(id string) bool {
 	return h.ha != nil && haSlowDomains[entities.DomainOf(id)] && h.reg.SourceOf(id) == h.ha.src.Name()
 }
 
-// tryControl is runControl that refuses instead of running inline when
-// the connection's control bound is full: a slow Home Assistant command
-// inline would stall the connection's read loop for up to 20 s.
-func (g *Gateway) tryControl(what string, client *Client, fn func()) bool {
-	if client.control == nil {
-		g.goSafe(what, client, fn)
-		return true
+// maxSlowInFlight bounds the slow Home Assistant commands one connection
+// may have in flight. They have their own bound, apart from the shared
+// control bound (runControl), so they can never fill it and push other
+// control frames inline onto the read loop.
+const maxSlowInFlight = 4
+
+// trySlowControl runs fn on its own goroutine when the connection has
+// fewer than maxSlowInFlight slow commands in flight, and refuses
+// otherwise: a slow command never runs inline on the read loop.
+func (g *Gateway) trySlowControl(what string, client *Client, fn func()) bool {
+	client.mu.Lock()
+	if client.slowControl == nil {
+		client.slowControl = make(chan struct{}, maxSlowInFlight)
 	}
+	sem := client.slowControl
+	client.mu.Unlock()
 	select {
-	case client.control <- struct{}{}:
+	case sem <- struct{}{}:
 		g.goSafe(what, client, func() {
-			defer func() { <-client.control }()
+			defer func() { <-sem }()
 			fn()
 		})
 		return true

@@ -145,9 +145,10 @@ func TestArmWrongCodeSharesTheLockout(t *testing.T) {
 	if a := f.auditLog(); a[len(a)-1].Result != "code_lockout" {
 		t.Errorf("audit %+v", a[len(a)-1])
 	}
+	// A code without a code-step token is ignored: a fresh confirmation.
 	n := len(f.src.calls())
-	if r := f.tap("c1", alarmID, ActionArm, away, "", "4321"); r.Code != CodeRateLimited || len(f.src.calls()) != n {
-		t.Errorf("arm with a code during lockout: %+v", r)
+	if r := f.tap("c1", alarmID, ActionArm, away, "", "4321"); r.Needs != NeedsConfirm || len(f.src.calls()) != n {
+		t.Errorf("arm with a code and no token during lockout: %+v", r)
 	}
 	// Disarm is locked out too.
 	if r := f.tap("c1", alarmID, ActionDisarm, nil, "", ""); r.Code != CodeRateLimited {
