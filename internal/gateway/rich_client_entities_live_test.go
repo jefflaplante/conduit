@@ -238,7 +238,7 @@ func TestFitDropsHistoryNotTheEntity(t *testing.T) {
 func TestFitSkipsUnencodableEntries(t *testing.T) {
 	logs := &syncBuffer{}
 	p := &entityPusher{g: &Gateway{logger: slog.New(slog.NewTextHandler(logs, nil))}, maxBytes: maxEntitySnapshotBytes}
-	bad := entities.Entity{ID: "sensor.broken\n", Attributes: map[string]any{"x": math.NaN()}}
+	bad := entities.Entity{ID: "sensor.broken\a\u202e", Attributes: map[string]any{"x": math.NaN()}}
 	ok1 := entities.Entity{ID: "sensor.a", State: "1"}
 	ok2 := entities.Entity{ID: "sensor.b", State: "2"}
 	in, rest := p.fit([]entities.Entity{bad, ok1, bad, ok2}, 0)
@@ -250,7 +250,8 @@ func TestFitSkipsUnencodableEntries(t *testing.T) {
 		t.Fatalf("in %v rest %v", in, rest)
 	}
 	out := logs.String()
-	if strings.Count(out, "could not be encoded") != 1 || !strings.Contains(out, "sensor.broken") || strings.Contains(out, "broken\n") {
+	if strings.Count(out, "could not be encoded") != 1 || !strings.Contains(out, "entity=sensor.broken ") && !strings.Contains(out, "entity=sensor.broken\n") ||
+		strings.ContainsAny(out, "\a\u202e") {
 		t.Fatalf("log: %s", out)
 	}
 	// The data in a frame built from what fit accepted encodes.
