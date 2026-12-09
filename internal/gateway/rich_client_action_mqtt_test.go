@@ -47,13 +47,14 @@ func TestTapOnExemptTopicPublishesWithoutATurn(t *testing.T) {
 		t.Fatalf("audit records = %+v", recs)
 	}
 	if r := recs[0]; r.Class != "home.mqtt.publish" || r.Origin != "tap" || r.Decision != policy.Allow ||
-		!strings.Contains(r.Purpose, "result=published") || strings.Contains(r.Purpose, "TOGGLE") {
+		!strings.HasPrefix(r.Purpose, "result=published ") || strings.Contains(r.Purpose, "TOGGLE") {
 		t.Fatalf("audit record = %+v", r)
 	}
 }
 
 // The policy record keeps the topic exactly as published, although the
-// engine lower-cases its target.
+// engine lower-cases its target; the gateway's own fields come first, so a
+// topic cannot forge them and a clip cannot cut them off.
 func TestTapAuditKeepsTheExactTopic(t *testing.T) {
 	h := newTapHarness(t)
 	c := h.owner()
@@ -66,8 +67,46 @@ func TestTapAuditKeepsTheExactTopic(t *testing.T) {
 	if len(recs) != 1 {
 		t.Fatalf("audit = %+v", recs)
 	}
-	if want := "topic_bytes=20 topic=" + deskTopic + " result=published"; !strings.HasPrefix(recs[0].Purpose, want) {
-		t.Fatalf("purpose = %q, want prefix %q", recs[0].Purpose, want)
+	want := `result=published action=desk payload_bytes=2 topic_bytes=20 client="" topic="` + deskTopic + `"`
+	if recs[0].Purpose != want {
+		t.Fatalf("purpose = %q, want %q", recs[0].Purpose, want)
+	}
+
+	// A topic that tries to read like gateway fields, on a refused tap.
+	forged := "home/x result=published action=x"
+	long := "home/" + strings.Repeat("a", surface.MaxMQTTTopicBytes-len("home/"))
+	h = newTapHarness(t)
+	h.mqtt.set(func(st *types.MQTTServiceStatus) {
+		st.Connected = false
+		st.ApprovalExemptTopics = append(st.ApprovalExemptTopics, forged, long)
+	})
+	if _, err := h.gw.surface.Apply(h.key, &surface.Op{Op: surface.OpWidgetPut, Widget: &surface.Widget{
+		ID: "odd", Root: surface.Node{"type": "stack", "children": []interface{}{
+			homeAction("forged", forged, "ON"),
+			homeAction("long", long, "ON"),
+		}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	c = h.owner()
+	h.tap(c, "forged")
+	wantError(t, c, "mqtt_unavailable")
+	h.tap(c, "long")
+	wantError(t, c, "mqtt_unavailable")
+	recs = h.audit.records()
+	if len(recs) != 2 {
+		t.Fatalf("audit = %+v", recs)
+	}
+	p := recs[0].Purpose
+	if !strings.HasPrefix(p, "result=mqtt_unavailable action=forged ") || !strings.HasSuffix(p, `topic="`+forged+`"`) {
+		t.Fatalf("forged purpose = %q", p)
+	}
+	if i := strings.Index(p, "result="); p[i:i+len("result=mqtt_unavailable")] != "result=mqtt_unavailable" {
+		t.Fatalf("the first result= in %q is not the real outcome", p)
+	}
+	p = recs[1].Purpose
+	if !strings.HasPrefix(p, "result=mqtt_unavailable action=long payload_bytes=2 topic_bytes=256 client=") {
+		t.Fatalf("long-topic purpose lost its leading fields: %q", p)
 	}
 }
 
@@ -233,7 +272,7 @@ func TestTapsRefusedWithoutATurn(t *testing.T) {
 				t.Fatal("a refused tap made a turn")
 			}
 			recs := h.audit.records()
-			if len(recs) != 1 || !strings.Contains(recs[0].Purpose, "result="+tc.code) {
+			if len(recs) != 1 || !strings.HasPrefix(recs[0].Purpose, "result="+tc.code+" ") {
 				t.Fatalf("audit = %+v, want one record with result=%s", recs, tc.code)
 			}
 		})
@@ -250,7 +289,7 @@ func TestTapFollowsThePolicyTable(t *testing.T) {
 	if h.turns(t) != 1 || len(h.mqtt.published()) != 0 {
 		t.Fatalf("ask: %d turns, %d publishes; want a turn and no publish", h.turns(t), len(h.mqtt.published()))
 	}
-	if recs := h.audit.records(); len(recs) != 1 || recs[0].Decision != policy.Ask || !strings.Contains(recs[0].Purpose, "result=turn_policy_ask") {
+	if recs := h.audit.records(); len(recs) != 1 || recs[0].Decision != policy.Ask || !strings.HasPrefix(recs[0].Purpose, "result=turn_policy_ask ") {
 		t.Fatalf("ask: audit = %+v", recs)
 	}
 	noFrame(t, c)
@@ -348,7 +387,7 @@ func TestTapWhileDrainingIsDeclined(t *testing.T) {
 	// Only the tap that would have been a direct publish is recorded; the
 	// non-exempt topic and the plain action are not.
 	recs := h.audit.records()
-	if len(recs) != 1 || !strings.Contains(recs[0].Purpose, "topic="+lampTopic+" result=draining") {
+	if len(recs) != 1 || !strings.HasPrefix(recs[0].Purpose, "result=draining action=lamp ") {
 		t.Fatalf("audit = %+v, want one draining record for lamp", recs)
 	}
 }
@@ -371,7 +410,7 @@ func TestDrainAfterThePublishWasScheduled(t *testing.T) {
 	if len(h.mqtt.published()) != 0 {
 		t.Fatal("published after the drain began")
 	}
-	if recs := h.audit.records(); len(recs) != 1 || !strings.Contains(recs[0].Purpose, "result=draining") {
+	if recs := h.audit.records(); len(recs) != 1 || !strings.HasPrefix(recs[0].Purpose, "result=draining ") {
 		t.Fatalf("audit = %+v", recs)
 	}
 }

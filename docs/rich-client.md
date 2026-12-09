@@ -260,8 +260,9 @@ An `action` node is a button. By default a tap is an ordinary user turn
 `#` anywhere, no leading `$`, no control characters (NUL included), no
 leading or trailing white space. `payload` is a non-empty string of at most
 4096 bytes of UTF-8 (JSON goes in as a string), as for the MQTT tool. No
-other keys: QoS is `mqtt.qos` from config and a direct publish is never
-retained. A bad `mqtt` object is a scene error at put or patch time, naming
+other keys: the publish uses `mqtt.qos` from config, which the MQTT client
+raises to at least 1 (as for the MQTT tool) so the broker always acknowledges
+it, and a direct publish is never retained. A bad `mqtt` object is a scene error at put or patch time, naming
 the node and the property.
 
 #### When a tap is a direct publish
@@ -301,7 +302,7 @@ Once a tap is a direct publish it never becomes a turn:
 
 | Outcome | Answer |
 |---|---|
-| Published (at QoS 1 or 2 the broker acknowledged it; at QoS 0 it was sent) | `surface_ack {action_id, widget_id?, request_id?, ok: true}` |
+| Published: the broker acknowledged it (the MQTT client publishes at QoS 1 or more, so a `surface_ack` always means a broker acknowledgement, not delivery to the device) | `surface_ack {action_id, widget_id?, request_id?, ok: true}` |
 | Gateway draining (checked when the tap arrives and again just before sending) | the usual "Gateway is restarting" `system` frame |
 | MQTT is enabled but the broker is not connected | `error_response` code `mqtt_unavailable`. Not a turn: the tool would fail the same way, after a model call |
 | The tool policy says `deny` for `home.mqtt.publish` | `error_response` code `mqtt_refused` |
@@ -320,9 +321,14 @@ client name, result, payload size; never the payload). It is also recorded in
 the tool policy decision log (`<data_dir>/logs/policy-decisions.jsonl`, see
 `conduit policy report`) as class `home.mqtt.publish` with origin `tap` and
 tool `surface_action`. In that record `decision` is the policy table's answer,
-not the outcome; the outcome is `result=` in `purpose`, which starts with
-`topic_bytes=N topic=<topic>`: the topic exactly as published (the record's
-`target` is lower-cased, as for every record). A tap the policy sent to a
+not the outcome; the outcome is in `purpose`, which reads
+`result=<outcome> action=<action id> payload_bytes=<n> topic_bytes=<n> client="<name>" topic="<topic>"`.
+The fields the gateway chooses come first; the client name and the topic come
+last, quoted with Go `%q` escaping (`strconv.Unquote` gives them back), so
+neither can pose as a gateway field. The topic there is exactly as published
+(the record's `target` is lower-cased, as for every record). `purpose` is
+clipped at 300 characters, which can only cut the end of a long topic;
+`topic_bytes` shows its full length. A tap the policy sent to a
 turn is recorded with `result=turn_policy_ask`. A tap that was never a direct
 publish (a non-exempt topic, say) is not recorded here. With
 `tool_policy.mode: off`, or when the decision log cannot be opened, only the

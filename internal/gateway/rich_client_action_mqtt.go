@@ -300,9 +300,9 @@ func (g *Gateway) refuseTap(ev tapEvent, code, text string, err error) {
 // recordTap writes the structured log line and the policy decision record
 // for one tap that was eligible for a direct publish. The payload is never
 // logged, only its size: it may be a lock code. In the policy record,
-// `decision` is the table's answer and the outcome is result= in
-// `purpose`, which also carries the topic exactly as published (the
-// record's target is lower-cased by the engine, as for every caller).
+// `decision` is the table's answer and the outcome is the leading result=
+// of `purpose`, which also carries the topic exactly as published, quoted
+// (the record's target is lower-cased by the engine, as for every caller).
 func (g *Gateway) recordTap(ev tapEvent, result string, err error) {
 	attrs := []any{
 		"component", "surface", "action_id", ev.msg.ActionID, "widget_id", ev.msg.WidgetID,
@@ -320,11 +320,13 @@ func (g *Gateway) recordTap(ev tapEvent, result string, err error) {
 	if g.actionMQTT.audit == nil {
 		return
 	}
-	// The topic goes first, unescaped, after its length in bytes, so it is
-	// recoverable exactly: purpose is clipped at 300 characters and a
-	// topic is at most 256 bytes.
-	purpose := fmt.Sprintf("topic_bytes=%d topic=%s result=%s action=%s client=%s payload_bytes=%d",
-		len(ev.binding.Topic), ev.binding.Topic, result, ev.msg.ActionID, ev.client.ClientName(), len(ev.binding.Payload))
+	// The fields the gateway chooses come first and unquoted; the client
+	// name and the topic, which others choose, come last and quoted (%q),
+	// so they can neither pose as a gateway field nor push one past the
+	// engine's 300-character clip. A clip can only cut the quoted topic's
+	// tail, and topic_bytes shows that it was cut.
+	purpose := fmt.Sprintf("result=%s action=%s payload_bytes=%d topic_bytes=%d client=%q topic=%q",
+		result, ev.msg.ActionID, len(ev.binding.Payload), len(ev.binding.Topic), ev.client.ClientName(), ev.binding.Topic)
 	g.actionMQTT.audit.Observe(tapContext(ev.client, ev.sessionKey), "surface_action", purpose,
 		[]policy.Action{{Class: directPublishClass, Target: ev.binding.Topic}})
 }
