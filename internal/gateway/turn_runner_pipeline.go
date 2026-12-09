@@ -10,6 +10,7 @@ import (
 	"conduit/internal/ai"
 	"conduit/internal/approval"
 	"conduit/internal/channels"
+	"conduit/internal/protocol"
 	"conduit/internal/sessions"
 	"conduit/internal/tools"
 	"conduit/internal/tools/types"
@@ -187,11 +188,15 @@ func (r *TurnRunner) runLocked(ctx, parentCtx context.Context, req TurnRequest, 
 		return nil
 	}
 
-	raw := conv.GetContent()
+	// The model's own mark that it is waiting on the user comes off first:
+	// it is a signal for clients, not text, so nothing downstream (the
+	// silent check, the stored message, any channel, res.Raw) sees it.
+	raw, awaiting := protocol.SplitAwaitingUser(conv.GetContent())
 	res.Raw = raw
 	res.Usage = conv.GetUsage()
 	res.Empty = raw == ""
 	res.Silent = !res.Empty && channels.IsSilentResponse(raw)
+	res.AwaitingUser = awaiting && !res.Empty && !res.Silent
 	content := raw
 
 	// 5b. Path-independent accounting: context warning, session cost,

@@ -197,6 +197,12 @@ type StreamEnd struct {
 	ContextTokens int     `json:"context_tokens,omitempty"`
 	RequestCost   float64 `json:"request_cost,omitempty"` // cost of this request in USD
 	SessionCost   float64 `json:"session_cost,omitempty"` // cumulative session cost in USD
+	// AwaitingUser says whether the reply ends by waiting on the user (an
+	// answer or a decision), as the model itself marked it
+	// (AwaitingUserMarker). Present only when the model was asked to mark
+	// its replies, which is when a rich client is showing the session;
+	// absent means the gateway does not know.
+	AwaitingUser *bool `json:"awaiting_user,omitempty"`
 }
 
 // ToolEvent represents a tool execution lifecycle event

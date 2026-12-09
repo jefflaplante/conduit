@@ -437,3 +437,18 @@ func TestTurnRunner_DirectClientUsesSharedRunner(t *testing.T) {
 	c.handleCommand(sess.Key, "/stop")
 	waitForCond(t, "TUI turn stopped", func() bool { return !gw.turns().Busy(sess.Key) })
 }
+
+// The model's "waiting on the user" marker is a signal, not text: it is
+// stripped before the reply is stored or handed to any channel.
+func TestTurnRunner_AwaitingUserMarkerIsNotStored(t *testing.T) {
+	gw, store, p := newTurnTestGateway(t)
+	sess, _ := store.GetOrCreateSession("42", "telegram")
+	p.content = func(int) string { return "Both are ready. Merge them?\n" + protocol.AwaitingUserMarker }
+
+	gw.handleIncomingMessage(context.Background(), tgMsg("status?"))
+
+	want := []string{"user:status?", "assistant:Both are ready. Merge them?"}
+	if got := transcript(t, store, sess.Key); strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("transcript = %v, want %v", got, want)
+	}
+}

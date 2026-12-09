@@ -98,7 +98,13 @@ func (s *wsTurnSink) Begin(context.Context) ai.StreamCallback {
 		SessionKey: s.sessionKey,
 		RequestID:  s.requestID,
 	})
+	// The model's "waiting on the user" marker is not text for the user.
+	var marker protocol.AwaitingUserFilter
 	return func(delta string, done bool) {
+		delta = marker.Push(delta)
+		if done {
+			delta += marker.Flush()
+		}
 		if delta == "" {
 			return
 		}
@@ -145,6 +151,13 @@ func (s *wsTurnSink) streamEnd(content string, res *TurnResult) {
 		SessionKey: s.sessionKey,
 		RequestID:  s.requestID,
 		Content:    content,
+	}
+	// Only when the model was asked to mark its replies: a rich client is
+	// showing the session (rich_client_display.go). Otherwise the field is
+	// left out and the client is on its own.
+	if res != nil && content != "" && s.g.displaysFor(s.sessionKey).count > 0 {
+		awaiting := res.AwaitingUser
+		end.AwaitingUser = &awaiting
 	}
 	if res != nil && res.Usage != nil {
 		end.PromptTokens = res.Usage.PromptTokens
