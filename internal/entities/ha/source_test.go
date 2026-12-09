@@ -86,8 +86,8 @@ func TestSelection(t *testing.T) {
 func TestNamesAreasDevice(t *testing.T) {
 	s, reg, _ := newSource(t, nil)
 	must(t, s.SetRegistries([]RegistryEntry{
-		{EntityID: "light.a", Name: "  Reading‮ lamp ", OriginalName: "Orig", DeviceID: "d1", AreaID: "den"},
-		{EntityID: "light.b", Name: "​", OriginalName: "Original B", DeviceID: "d1"},
+		{EntityID: "light.a", Name: "  Reading\u202e lamp ", OriginalName: "Orig", DeviceID: "d1", AreaID: "den"},
+		{EntityID: "light.b", Name: "\u200b", OriginalName: "Original B", DeviceID: "d1"},
 		{EntityID: "light.c", DeviceID: "d2", AreaID: "nowhere"},
 	}, []Device{{ID: "d1", Name: "Lamp   device\n", AreaID: "hall"}, {ID: "d2", Name: "Other", AreaID: "hall"}},
 		[]Area{{ID: "den", Name: "Den"}, {ID: "hall", Name: "Hall"}}))

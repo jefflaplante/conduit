@@ -11,8 +11,8 @@ func TestCleanName(t *testing.T) {
 	cases := map[string]string{
 		"":                       "",
 		"  Kitchen \t ceiling\n": "Kitchen ceiling",
-		"Hall‮way​":              "Hallway",
-		"Line break":             "Linebreak",
+		"Hall\u202eway\u200b":    "Hallway",
+		"Line\u2028break":        "Linebreak",
 		"\x00\x01":               "",
 		strings.Repeat("a", 200): strings.Repeat("a", maxNameRunes),
 		"bad \xff utf8":          "bad utf8",

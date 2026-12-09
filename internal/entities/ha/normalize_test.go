@@ -139,7 +139,7 @@ func TestNormalizeGarbage(t *testing.T) {
 	for _, id := range []string{"light.a", "switch.a", "fan.a", "cover.a", "lock.a", "climate.a",
 		"alarm_control_panel.a", "sensor.a", "binary_sensor.a"} {
 		for _, a := range garbage {
-			for _, s := range []string{"on", "off", "open", "locked", "heat", "disarmed", huge, "\x00‮", "12"} {
+			for _, s := range []string{"on", "off", "open", "locked", "heat", "disarmed", huge, "\x00\u202e", "12"} {
 				v := normalize(entities.DomainOf(id), st(id, s, a), nil)
 				if len([]rune(v.state)) > 64 || len([]rune(v.friendly)) > 80 {
 					t.Fatalf("%s: unbounded text", id)
