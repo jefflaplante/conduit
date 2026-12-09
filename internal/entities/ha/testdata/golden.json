@@ -1,0 +1,151 @@
+[
+  {
+    "id": "alarm_control_panel.house",
+    "domain": "alarm_control_panel",
+    "name": "House",
+    "state": "disarmed",
+    "capabilities": [
+      "arm"
+    ],
+    "available": true,
+    "controllable": false,
+    "tier": "locked",
+    "ts": "2026-01-01T10:00:00Z"
+  },
+  {
+    "id": "binary_sensor.back_door",
+    "domain": "binary_sensor",
+    "name": "Back door",
+    "state": "off",
+    "attributes": {
+      "device_class": "door"
+    },
+    "available": true,
+    "controllable": false,
+    "tier": "direct",
+    "ts": "2026-01-01T10:00:00Z"
+  },
+  {
+    "id": "climate.hallway",
+    "domain": "climate",
+    "name": "Hallway",
+    "state": "heat",
+    "attributes": {
+      "humidity": 41,
+      "hvac_action": "heating",
+      "hvac_modes": [
+        "off",
+        "heat"
+      ],
+      "max": 35,
+      "min": 7,
+      "target_temperature": 21,
+      "temperature": 20.5,
+      "unit": "°C"
+    },
+    "capabilities": [
+      "hvac_mode",
+      "target_temperature"
+    ],
+    "available": true,
+    "controllable": true,
+    "tier": "confirm",
+    "ts": "2026-01-01T10:00:00Z"
+  },
+  {
+    "id": "cover.garage_door",
+    "domain": "cover",
+    "name": "Garage door",
+    "state": "open",
+    "attributes": {
+      "position": 100
+    },
+    "capabilities": [
+      "position",
+      "stop"
+    ],
+    "available": true,
+    "controllable": true,
+    "tier": "confirm",
+    "ts": "2026-01-01T10:00:00Z"
+  },
+  {
+    "id": "fan.attic",
+    "domain": "fan",
+    "name": "Attic fan",
+    "state": "on",
+    "attributes": {
+      "percentage": 50
+    },
+    "capabilities": [
+      "on_off",
+      "percentage"
+    ],
+    "available": true,
+    "controllable": true,
+    "tier": "direct",
+    "ts": "2026-01-01T10:00:00Z"
+  },
+  {
+    "id": "light.kitchen_ceiling",
+    "domain": "light",
+    "name": "Kitchen ceiling",
+    "state": "on",
+    "attributes": {
+      "brightness": 62,
+      "color_temp_k": 3000
+    },
+    "capabilities": [
+      "brightness",
+      "color_temp",
+      "on_off"
+    ],
+    "available": true,
+    "controllable": true,
+    "tier": "direct",
+    "ts": "2026-01-01T10:00:00Z"
+  },
+  {
+    "id": "lock.front_door",
+    "domain": "lock",
+    "name": "Front door",
+    "state": "locked",
+    "attributes": {
+      "battery": 80
+    },
+    "capabilities": [
+      "lock"
+    ],
+    "available": true,
+    "controllable": false,
+    "tier": "locked",
+    "ts": "2026-01-01T10:00:00Z"
+  },
+  {
+    "id": "sensor.water_flow",
+    "domain": "sensor",
+    "name": "Water flow",
+    "state": "3.5",
+    "attributes": {
+      "device_class": "volume_flow_rate",
+      "unit": "L/min"
+    },
+    "available": true,
+    "controllable": false,
+    "tier": "direct",
+    "ts": "2026-01-01T10:00:00Z"
+  },
+  {
+    "id": "switch.desk_lamp",
+    "domain": "switch",
+    "name": "Desk lamp",
+    "state": "off",
+    "capabilities": [
+      "on_off"
+    ],
+    "available": true,
+    "controllable": true,
+    "tier": "direct",
+    "ts": "2026-01-01T10:00:00Z"
+  }
+]
