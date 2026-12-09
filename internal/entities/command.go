@@ -58,6 +58,17 @@ type Request struct {
 	// Code is the alarm code. It is read only for disarm, and only for that
 	// one execution; on any other action it is ignored.
 	Code Secret
+	// Identity is the Entity.Identity the command was approved for (from
+	// Prepare). If the id now names a different device, or the entity is
+	// gone, the command is refused as unavailable: an approval given for
+	// one device never switches another. Required for OriginAgent (an
+	// agent request without it is refused); optional for taps, which bind
+	// their confirmation tokens to the identity instead.
+	Identity string
+	// Caller says who asked, for the audit (the agent's turn: session,
+	// origin). Opaque to the commander: it is copied into the audit event
+	// and otherwise unused. Set by the gateway, never by the model.
+	Caller any
 }
 
 // Result is the outcome, shaped like the contract's entity_result.
@@ -86,7 +97,9 @@ type AuditEvent struct {
 	// Conn is the request's connection key (taps; empty for the agent),
 	// so the caller can name the client in its own audit record.
 	Conn string
-	Tier Tier
+	// Caller is the request's Caller, as given.
+	Caller any
+	Tier   Tier
 	// Result is "ok", "needs_confirm", "needs_code", "wrong_code",
 	// "code_lockout" or a contract code.
 	Result string
@@ -145,7 +158,7 @@ func (c *Commander) Do(ctx context.Context, r Request) Result {
 	}
 	now := c.now()
 	tap := r.Origin == OriginTap
-	ev := AuditEvent{Time: now, Entity: cmd.Entity, Domain: DomainOf(cmd.Entity), Action: clipForError(cmd.Action), Origin: r.Origin, Conn: r.Conn}
+	ev := AuditEvent{Time: now, Entity: cmd.Entity, Domain: DomainOf(cmd.Entity), Action: clipForError(cmd.Action), Origin: r.Origin, Conn: r.Conn, Caller: r.Caller}
 	fail := func(code string, detail error) Result {
 		return c.fail(ev, tap, code, detail)
 	}
@@ -164,6 +177,15 @@ func (c *Commander) Do(ctx context.Context, r Request) Result {
 		return fail(CodeUnavailable, errf(CodeUnavailable, "%s is not known", cmd.Entity))
 	}
 	ev.Tier = e.Tier
+	if r.Origin == OriginAgent && r.Identity == "" {
+		// The agent's commands are always prepared and approved for one
+		// device; without its identity there is nothing to hold the
+		// command to.
+		return fail(CodeUnavailable, errf(CodeUnavailable, "%s: the command does not name the device it was approved for", e.ID))
+	}
+	if r.Identity != "" && e.Identity != r.Identity {
+		return fail(CodeUnavailable, errf(CodeUnavailable, "%s now refers to a different device than the one approved", e.ID))
+	}
 	if !e.Available {
 		return fail(CodeUnavailable, errf(CodeUnavailable, "%s is unavailable", e.ID))
 	}

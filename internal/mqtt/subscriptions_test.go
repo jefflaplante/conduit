@@ -180,10 +180,23 @@ func TestSharedSubscriptionOwnerFilters(t *testing.T) {
 	}
 	for in, want := range map[string]string{
 		"$share/g/a/#": "a/#", "$share/g/#": "#", "a/b": "a/b", "$share/nogroup": "$share/nogroup", "$SYS/#": "$SYS/#",
+		"$queue/a/#": "a/#", "$queue/#": "#", "$queue/": "$queue/",
 	} {
 		if got := stripShare(in); got != want {
 			t.Errorf("stripShare(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+// EMQX's $queue/ prefix is a shared subscription too: the owner filter
+// covers the feed filter and its messages stay owner traffic.
+func TestQueueSubscriptionOwnerFilters(t *testing.T) {
+	svc := newFeedService([]string{"$queue/zigbee2mqtt/#"}, 10)
+	if added := svc.AddSubscriptions("zigbee2mqtt/#"); len(added) != 0 {
+		t.Fatalf("feed filter added beside a $queue owner subscription: %v", added)
+	}
+	if svc.feedOnly("zigbee2mqtt/Desk lamp") {
+		t.Fatal("$queue subscription traffic treated as feed-only")
 	}
 }
 

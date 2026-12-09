@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"conduit/internal/approval"
-	"conduit/internal/config"
 	"conduit/internal/policy"
 	"conduit/internal/protocol"
 	"conduit/internal/ratelimit"
@@ -63,9 +62,13 @@ type actionMQTT struct {
 	// broker connection); nil when MQTT is not configured.
 	svc types.MQTTService
 	// guard, when set, is asked before every direct publish and may refuse
-	// it. It is the seam for a later layer that maps a topic to a device
-	// and applies that device's safety tier. Nil allows every topic.
-	guard func(topic string) error
+	// it. With home devices and a zigbee2mqtt source it holds the publish
+	// to the device's entity tier (homeEntities.mqttGuard). Nil allows
+	// every topic.
+	// A refusal whose error has an AuditResult() string method is recorded
+	// with that result (e.g. guard_unmapped_key); the client is told only
+	// to use the device's own control.
+	guard func(topic string, payload []byte) error
 	// audit is the tool policy engine: its table decides deny/ask/allow
 	// for home.mqtt.publish and its decision log records each direct
 	// publish. Nil when the tool policy is off (treated as allow).
@@ -178,18 +181,7 @@ func (g *Gateway) tappedBinding(client *Client, sessionKey, actionID string) *su
 // out: publishing allowed and the topic exempt from approval, judged the
 // way the MQTT tool judges it. The zero status (settings unknown) is not.
 func directPublishExempt(st types.MQTTServiceStatus, topic string) bool {
-	if !st.PublishAllowed {
-		return false
-	}
-	if st.ApprovalDisabled {
-		return true
-	}
-	for _, f := range st.ApprovalExemptTopics {
-		if config.MQTTTopicMatches(f, topic) {
-			return true
-		}
-	}
-	return false
+	return st.PublishAllowed && !st.PublishNeedsApproval(topic)
 }
 
 // tapContext marks a tap as an interactive, human action for the policy.
@@ -239,8 +231,15 @@ func (g *Gateway) runDirectPublish(ctx context.Context, p *directPlan) bool {
 		return true
 	}
 	if guard := g.actionMQTT.guard; guard != nil {
-		if err := guard(ev.binding.Topic); err != nil {
-			g.refuseTap(ev, "mqtt_refused", "That control is not allowed to publish directly; nothing was sent", err)
+		if err := guard(ev.binding.Topic, []byte(ev.binding.Payload)); err != nil {
+			result := "mqtt_refused"
+			var why interface{ AuditResult() string }
+			if errors.As(err, &why) {
+				result = why.AuditResult()
+			}
+			g.recordTap(ev, result, err)
+			g.sendErrorToClient(ev.client, ev.sessionKey, "mqtt_refused",
+				"That control is not allowed to publish directly: use the device's own control instead; nothing was sent")
 			return true
 		}
 	}

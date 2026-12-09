@@ -22,7 +22,9 @@ func TestConcurrentUse(t *testing.T) {
 			reg.Get(e.ID)
 		}
 		if len(changed) > 0 && changed[0].ID == "switch.desk_lamp" {
-			cmd.Do(context.Background(), Request{Origin: OriginAgent, Command: Command{Entity: "switch.hall_switch_l1", Action: ActionTurnOn}})
+			if hall, ok := reg.Get("switch.hall_switch_l1"); ok {
+				cmd.Do(context.Background(), Request{Origin: OriginAgent, Identity: hall.Identity, Command: Command{Entity: hall.ID, Action: ActionTurnOn}})
+			}
 		}
 	})
 	defer cancel()
@@ -84,7 +86,8 @@ func TestConcurrentUse(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := pub.count()
-	res := NewCommander(reg, CommanderOptions{}).Do(context.Background(), Request{Origin: OriginAgent,
+	light, _ := reg.Get("light.kitchen_ceiling")
+	res := NewCommander(reg, CommanderOptions{}).Do(context.Background(), Request{Origin: OriginAgent, Identity: light.Identity,
 		Command: Command{Entity: "light.kitchen_ceiling", Action: ActionTurnOn}})
 	if !res.OK || pub.count() != before+1 {
 		t.Errorf("command after the concurrent phase: %+v, published %d -> %d", res, before, pub.count())

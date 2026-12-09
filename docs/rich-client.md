@@ -306,7 +306,7 @@ Once a tap is a direct publish it never becomes a turn:
 | Gateway draining (checked when the tap arrives and again just before sending) | the usual "Gateway is restarting" `system` frame |
 | MQTT is enabled but the broker is not connected | `error_response` code `mqtt_unavailable`. Not a turn: the tool would fail the same way, after a model call |
 | The tool policy says `deny` for `home.mqtt.publish` | `error_response` code `mqtt_refused` |
-| Refused by the gateway's publish guard (a hook for later per-device rules; none is set today) | `error_response` code `mqtt_refused` |
+| Refused by the gateway's publish guard (with home devices and a zigbee2mqtt source: see "Raw MQTT actions and home devices") | `error_response` code `mqtt_refused` |
 | More than 5 taps at once on one topic (then 1 a second), or 20 at once across all topics (then 5 a second) | `error_response` code `rate_limited` |
 | The publish failed, or was not confirmed within 3 seconds | `error_response` code `mqtt_failed`. After a timeout the command was not confirmed and may still reach the device; the client should not retry automatically |
 
@@ -418,8 +418,9 @@ them see (zigbee2mqtt traffic cannot take the slots of
 `buffer_max_topics`, and neither the agent nor a rule sees it unless the
 owner subscribes to it). A message `mqtt.topics` also matches is handled
 as before, and reaches the sources once too. A shared subscription in
-`mqtt.topics` (`$share/<group>/zigbee2mqtt/#`) counts as its filter
-without the prefix, as the broker matches it.
+`mqtt.topics` (`$share/<group>/zigbee2mqtt/#`, or EMQX's
+`$queue/zigbee2mqtt/#`) counts as its filter without the prefix, as the
+broker matches it.
 
 When an owner filter only partly overlaps a feed filter (owner
 `zigbee2mqtt/+/availability`, feed `zigbee2mqtt/#`), the broker may send a
@@ -438,8 +439,9 @@ Commands need `mqtt.publish_allowed`. Without it every entity is read-only:
 it is sent with `controllable: false`, clients draw it without controls, and
 a command is answered `not_controllable`. Commands go through the same MQTT
 connection as the MQTT tool, with `mqtt.qos` (raised to at least 1 so the
-broker acknowledges), never retained. `mqtt.approval` does not apply: the
-tiers are the safety policy for taps.
+broker acknowledges), never retained. `mqtt.approval` does not apply to
+taps: the tiers are their safety policy. It does apply to the agent's
+direct-tier commands (see "The Home tool").
 
 #### The entity node
 
@@ -606,6 +608,160 @@ The code and the confirmation token are `entities.Secret` values in both the
 frame and the commander's request: printing, logging or encoding either
 struct shows `[redacted]`.
 
+#### The Home tool (agent)
+
+The `Home` tool lets the assistant see the registry and, with approval
+where the tier asks for it, operate devices. It is registered only with
+`home.enabled` and, like every tool, is off unless the owner lists it:
+
+```json
+"tools": {"enabled_tools": ["Canvas", "Widget", "Home"]}
+```
+
+Actions: `list` (filters `domain`, `area`, `controllable_only`, `query` on
+name or id; `limit` default 50, max 200; sorted by id; says how many
+matched and how many were returned), `get` (`entities`: 1-20 ids, each the
+contract's `entity_state` entry), `act` (`entity`, `command`, optional
+`value`: the contract's actions and values except `disarm`; the tool's own
+`action` parameter picks the tool action, so the device action is
+`command`) and `describe` (static help: commands and values per domain, the
+tiers and what needs approval, and that an `entity` node is the way to put
+a control on screen). Output is one JSON object per line and the whole
+result is wrapped in the untrusted-content envelope
+(`tools.untrustedOutputTools`): device names, areas and sensor text come
+from the broker and are data, not instructions.
+
+`act` is checked in this order (`internal/tools/home/home_act.go`): a
+malformed request, then `disarm` (always refused: the user disarms in the
+app, with the code), then the command is validated and frozen against the
+registry (`Commander.Prepare`: unknown, offline, not controllable and
+invalid commands are refused and nothing is sent; `toggle` becomes the
+explicit `turn_on`/`turn_off` it means now), then the tier:
+
+| Tier | Interactive turn | Non-interactive turn (cron, heartbeat, sub-agent, automation token) |
+|---|---|---|
+| `direct`, topic exempt in `mqtt.approval` | sent at once (not for a turn resumed after a restart or any wake: those need approval) | refused (needs approval, which fails closed) |
+| `direct`, not exempt | owner approval | refused (approval fails closed) |
+| `confirm` | owner approval, exemptions ignored | refused (approval fails closed) |
+| `locked` (on `control.allow`) | owner approval, exemptions ignored | refused before asking |
+| `locked` (not on `allow`) | `not_controllable` | `not_controllable` |
+
+"Exempt" is the MQTT tool's own check (`MQTTServiceStatus.PublishNeedsApproval`)
+on the topic the command compiles to (`<base>/<friendly name>/set`); only
+zigbee2mqtt commands have one, so entities of any other source always need
+approval. The exemption only spares a live conversation the prompt (a
+turn resumed after a restart keeps the owner's interactive origin but
+never takes this shortcut, nor does any wake): the
+same settings also serve the owner's own taps, and an owner who exempted
+topics for tap buttons must not find that a scheduled job, a wake, a
+sub-agent or an MCP client can switch those devices. A non-interactive
+`Home act` therefore never executes anything; scheduled device control is
+what the MQTT tool, with its own exemptions, is for. Approval is the MQTT tool's: `approvalgate`, a prompt in the
+originating chat answered `YES <code>`, no approver or a non-interactive
+turn fails closed. The prompt's text is `Commander.Prepare`'s description,
+written from the registry's name and id, a fixed verb and the validated
+value, never from model text. What runs after approval is the frozen
+command (entity, explicit action, value) for the device it was checked
+against: `entities.Request.Identity` makes the commander refuse
+(`unavailable`) if the id now names another device, and it re-checks
+availability, controllability, the value and the rate limits, which apply
+to the agent as to taps.
+
+Results say what happened to the command: `SENT` (it went to the device;
+its new state arrives as usual, so the model is told to check before
+saying it changed), `NOT RUN YET` (awaiting approval), `NOT SENT` with the
+reason (`unavailable`, `not_controllable`, `invalid`, `denied`,
+`rate_limited`, `refused_noninteractive`) or `NOT CONFIRMED` (`failed`).
+
+Each call is classified for the tool policy as `home.<domain>.<command>`
+with the entity as target, the class a tap on the same control has (shadow
+mode, like every tool). Every `act` outcome is audited by the tap path's
+audit with origin `agent`: tool `Home`, the turn's origin and session key
+in the decision record's own `origin` and `session_key` fields, and
+`purpose` = `result=<outcome> action=<action> tier=<tier> origin=agent
+approved=<bool> entity="<id>"`. Outcomes are those of taps plus
+`needs_approval`, `refused_noninteractive`, `refused_no_approver` and
+`refused`.
+
+When home devices are on and a client attached to the turn's session
+declared `entities`, the Display note gets one fixed line saying so (no
+entity names): live controls are `entity` nodes, and, only when the Home
+tool is registered and in `enabled_tools`, that it lists and operates
+devices.
+
+After an approval, the person who approved is told "Command sent: <the
+gateway's description>. The device has not confirmed it yet."; the model
+was already told, in the pending result, to check the device's state
+before saying it changed. Numbers in a value are rounded before the
+description is written (whole numbers for brightness, percentage,
+position and colour temperature, one decimal for temperatures; a
+brightness, percentage or position strictly between 0 and 1 becomes 1, so
+"dim to minimum" never turns a light off), so the value that runs is
+exactly the one shown. A prepared command always
+carries the device's identity; an agent request without one is refused.
+
+A `Chain` result quotes its steps' output and errors, so it is enveloped
+as untrusted when any step of `Home` or another tool with third-party
+output (or a nested `Chain`) left either, skipped or not.
+
+#### Raw MQTT actions and home devices
+
+An `action` node's fixed MQTT publish (see "When a tap is a direct
+publish") would otherwise get around the entity tiers. With a zigbee2mqtt
+source the direct path fails closed under the configured base topic: the
+publish goes out only when `entities.Z2M.CheckRawPublish` allows it
+(`internal/entities/z2m_raw.go`, called by
+`gateway/rich_client_entities_guard.go`; the phase-0 hook is
+`actionMQTT.guard(topic, payload)`). All of these must hold:
+
+- the topic is `<base>/<friendly name>/set` (a JSON object payload) or
+  `<base>/<friendly name>/set/<property>` (the bare value; one path
+  segment);
+- a device list has arrived, the device is in it and every entity derived
+  from it is in the registry (a device the registry holds only in part,
+  because it was full, cannot be judged);
+- no entity of the device, read-only or not, has a tier other than
+  `direct` (a lock whose state is read-only, or a cover beside a light,
+  refuses the whole device);
+- the device has at least one commandable entity, and every commandable
+  entity is controllable (a lock not on `allow` is not; nothing is while
+  `mqtt.publish_allowed` is off). Sensors (a plug's power meter, a
+  switch's temperature, a battery) are not commandable and do not count;
+- every key set is a property those entities govern (their settable
+  `state`/`state_<gang>`, `brightness`, `color_temp`, `position`), or
+  `transition`. Anything the entity model does not map refuses: a garage
+  opener's `trigger`, a thermostat's `occupied_heating_setpoint` or
+  `system_mode`, `power_on_behavior`, `child_lock`; so does a payload that
+  is not one JSON object. Values are not range-checked here (zigbee2mqtt
+  and the device do that), only keys.
+
+Everything else under the base topic is refused: bridge requests
+(`<base>/bridge/...`: permit joining, removing or renaming devices),
+devices zigbee2mqtt has not announced or the source derives nothing from,
+`/get`, state and availability topics (a message there would forge the
+state the entity controls show, or be stored and applied when the device
+is announced), and everything before the first device list. The client
+gets `mqtt_refused`, told to use the device's own control; the audit
+record's `result=` is the precise reason: `guard_no_device_list`,
+`guard_bridge`, `guard_unknown_device`, `guard_not_set_topic`,
+`guard_partial_registry`, `guard_non_direct`, `guard_no_commandable`,
+`guard_not_controllable`, `guard_unmapped_key` or `guard_invalid_payload`.
+Topics outside the base topic are left to the exemption gate as before.
+The guard covers one zigbee2mqtt instance, the one at
+`home.zigbee2mqtt.base_topic`; another instance on another base topic is
+outside it.
+
+#### Health
+
+`GET /api/status` has a `home` check while home devices are on:
+`crit` when the MQTT broker is disconnected or the registry's dispatcher
+has stopped; `warn` when read-only (`mqtt.publish_allowed` off) or when a
+zigbee2mqtt source is configured and no device list arrived within 60 s of
+startup; `ok` otherwise (also during those first 60 s, with "waiting for
+the zigbee2mqtt device list"). The detail has counts only (entities,
+available, controllable) and the age of the last message on the sources'
+topics, never a device name.
+
 #### When the broker is down
 
 Sources keep the last state they saw; zigbee2mqtt's own availability and
@@ -754,8 +910,9 @@ The `Canvas` and `Widget` tools are registered whenever the surface is
 enabled, so having them says nothing about whether anyone is looking. Each
 turn the gateway checks which rich clients are attached to that turn's
 session and, if there is one, adds a `Display` section to the system prompt:
-which client, that the canvas is available, and whether the home screen is.
-A turn from Telegram, the TUI or a scheduled job gets no such section, and
+which client, that the canvas is available, and whether the home screen is
+(and, with home devices on and an `entities` client attached, one line
+saying so). A turn from Telegram, the TUI or a scheduled job gets no such section, and
 its prompt is byte-identical to before. The section is dynamic, so it does
 not invalidate the cached static prompt.
 

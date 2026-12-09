@@ -316,7 +316,9 @@ func TestEndToEndWithSource(t *testing.T) {
 	start(t, c, src)
 	waitFor(t, "entity", func() bool { e, ok := reg.Get("switch.desk_lamp"); return ok && e.Available })
 	cmd := entities.NewCommander(reg, entities.CommanderOptions{})
-	res := cmd.Do(context.Background(), entities.Request{Origin: entities.OriginAgent, Command: entities.Command{Entity: "switch.desk_lamp", Action: "turn_on"}})
+	lamp, _ := reg.Get("switch.desk_lamp")
+	agent := entities.Request{Origin: entities.OriginAgent, Identity: lamp.Identity, Command: entities.Command{Entity: "switch.desk_lamp", Action: "turn_on"}}
+	res := cmd.Do(context.Background(), agent)
 	if !res.OK {
 		t.Fatalf("command: %+v", res)
 	}
@@ -330,8 +332,8 @@ func TestEndToEndWithSource(t *testing.T) {
 	// debounced refresh lands.
 	f.push(map[string]any{"event_type": "entity_registry_updated", "data": map[string]any{"action": "update", "entity_id": "switch.desk_lamp"}})
 	waitFor(t, "pending", func() bool { e, _ := reg.Get("switch.desk_lamp"); return !e.Controllable })
-	res = cmd.Do(context.Background(), entities.Request{Origin: entities.OriginAgent, Command: entities.Command{Entity: "switch.desk_lamp", Action: "turn_on"}})
-	if res.OK {
+	res = cmd.Do(context.Background(), agent)
+	if res.OK || res.Code != entities.CodeNotControllable {
 		t.Fatal("command accepted during a pending registry change")
 	}
 	waitFor(t, "refresh", func() bool { e, _ := reg.Get("switch.desk_lamp"); return e.Controllable })

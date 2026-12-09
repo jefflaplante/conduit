@@ -289,6 +289,35 @@ func (r *Registry) commandTarget(id string) (Entity, Source, bool) {
 	return rec.cur.clone(), r.sources[rec.src].src, true
 }
 
+// Counts returns how many entities the registry holds, how many of them
+// are available and how many controllable, under one read lock and
+// without copying any entity (for status and health checks).
+func (r *Registry) Counts() (total, available, controllable int) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	for _, rec := range r.recs {
+		total++
+		if rec.cur.Available {
+			available++
+		}
+		if rec.cur.Controllable {
+			controllable++
+		}
+	}
+	return total, available, controllable
+}
+
+// SourceOf returns the name of the source that carries the entity's
+// commands now ("" when the id is unknown).
+func (r *Registry) SourceOf(id string) string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if rec := r.recs[id]; rec != nil {
+		return rec.src
+	}
+	return ""
+}
+
 // Filter selects entities for List. Empty fields match everything.
 type Filter struct {
 	Domain           string

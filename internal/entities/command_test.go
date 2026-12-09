@@ -37,14 +37,14 @@ func newCmdFixture(t *testing.T, cfg ControlConfig) *cmdFixture {
 	must(t, f.reg.Apply("fake", []Entity{
 		{ID: "light.kitchen_ceiling", Name: "Kitchen ceiling", State: "off", Available: true, Controllable: true,
 			Capabilities: []string{CapOnOff, CapBrightness, CapColorTemp}, Identity: "fake:1"},
-		{ID: "switch.desk_lamp", Name: "Desk lamp", State: "unknown", Available: true, Controllable: true, Capabilities: []string{CapOnOff}},
+		{ID: "switch.desk_lamp", Name: "Desk lamp", State: "unknown", Available: true, Controllable: true, Capabilities: []string{CapOnOff}, Identity: "fake:lamp"},
 		{ID: "switch.offline", Name: "Offline", Available: false, Controllable: true, Capabilities: []string{CapOnOff}},
 		{ID: "cover.garage_door", Name: "Garage door", State: "closed", Available: true, Controllable: true,
 			Capabilities: []string{CapPosition, CapStop}, Identity: "fake:garage"},
 		{ID: "climate.hallway", Name: "Hallway thermostat", State: "heat", Available: true, Controllable: true,
-			Capabilities: []string{CapTargetTemperature, CapHVACMode}, Attributes: map[string]any{"min": 5, "max": 30, "hvac_modes": []string{"off", "heat"}}},
-		{ID: "lock.front_door", Name: "Front door", State: "locked", Available: true, Controllable: true, Capabilities: []string{CapLock}},
-		{ID: "alarm_control_panel.house", Name: "House alarm", State: "armed_away", Available: true, Controllable: true, Capabilities: []string{CapArm}},
+			Capabilities: []string{CapTargetTemperature, CapHVACMode}, Attributes: map[string]any{"min": 5, "max": 30, "hvac_modes": []string{"off", "heat"}}, Identity: "fake:climate"},
+		{ID: "lock.front_door", Name: "Front door", State: "locked", Available: true, Controllable: true, Capabilities: []string{CapLock}, Identity: "fake:lock"},
+		{ID: "alarm_control_panel.house", Name: "House alarm", State: "armed_away", Available: true, Controllable: true, Capabilities: []string{CapArm}, Identity: "fake:alarm"},
 		{ID: "sensor.water_flow", Name: "Water flow", State: "3", Available: true, Controllable: true},
 	}, nil))
 	f.cmd = NewCommander(f.reg, CommanderOptions{Now: f.clock.Now, Audit: func(e AuditEvent) {
@@ -64,8 +64,14 @@ func (f *cmdFixture) tap(conn, id, action string, value map[string]any, token, c
 	})
 }
 
+// agent sends a command as the agent, for the device that holds id now
+// (as a prepared command would).
 func (f *cmdFixture) agent(id, action string, value map[string]any, code string) Result {
-	return f.cmd.Do(context.Background(), Request{Origin: OriginAgent, Code: NewSecret(code), Command: Command{Entity: id, Action: action, Value: value}})
+	identity := "fake:none"
+	if e, ok := f.reg.Get(id); ok {
+		identity = e.Identity
+	}
+	return f.cmd.Do(context.Background(), Request{Origin: OriginAgent, Identity: identity, Code: NewSecret(code), Command: Command{Entity: id, Action: action, Value: value}})
 }
 
 func TestCommanderCheckOrder(t *testing.T) {

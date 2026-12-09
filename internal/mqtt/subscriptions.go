@@ -19,7 +19,8 @@ import (
 // is handled exactly as before, and reaches both kinds of observer once.
 //
 // Owner filters are compared without a shared-subscription prefix
-// ($share/<group>/), which the broker strips before matching too.
+// ($share/<group>/, or EMQX's $queue/), which the broker strips before
+// matching too.
 //
 // Duplicates: when an owner filter only partly overlaps a feed filter
 // (owner "zigbee2mqtt/+/availability", feed "zigbee2mqtt/#"), MQTT 3.1.1
@@ -95,7 +96,7 @@ func (s *Service) feedOnly(topic string) bool {
 }
 
 // ownerFilters returns the owner's filters as the broker matches them:
-// without a $share/<group>/ prefix.
+// without a $share/<group>/ or $queue/ prefix.
 func ownerFilters(topics []string) []string {
 	out := make([]string, 0, len(topics))
 	for _, t := range topics {
@@ -104,8 +105,12 @@ func ownerFilters(topics []string) []string {
 	return out
 }
 
-// stripShare removes a shared-subscription prefix ($share/<group>/).
+// stripShare removes a shared-subscription prefix: $share/<group>/ (MQTT
+// 5) or $queue/ (EMQX's group-less form).
 func stripShare(f string) string {
+	if filter, ok := strings.CutPrefix(f, "$queue/"); ok && filter != "" {
+		return filter
+	}
 	rest, ok := strings.CutPrefix(f, "$share/")
 	if !ok {
 		return f

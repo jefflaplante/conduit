@@ -59,7 +59,8 @@
       "write_file",
       "exec",
       "list_files",
-      "Brain"
+      "Brain",
+      "Home"
     ],
     "sandbox": {
       "workspace_dir": "./workspace",
