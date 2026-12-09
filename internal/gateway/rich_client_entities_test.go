@@ -187,10 +187,13 @@ func TestEntityDeltasCoalesce(t *testing.T) {
 	eh := newEntityHarness(t, true)
 	c := eh.client(t, "owner", eh.key)
 	eh.entityFrame(t, c)
-	for _, s := range []string{"ON", "OFF", "ON", "OFF", "ON"} {
+	for _, s := range []string{"ON", "OFF", "ON", "OFF"} {
 		eh.h.handleMessage("zigbee2mqtt/Kitchen ceiling", []byte(`{"state":"`+s+`"}`), false)
 	}
-	eh.waitPending(t, "light.kitchen_ceiling", "on")
+	eh.h.handleMessage("zigbee2mqtt/Kitchen ceiling", []byte(`{"state":"ON","brightness":254}`), false)
+	// The registry dispatches in order: once the last view is pending,
+	// every earlier one has been folded into it.
+	eh.waitPendingFn(t, "light.kitchen_ceiling", func(e entities.Entity) bool { return e.Attributes["brightness"] != nil })
 	m := eh.entityFrame(t, c)
 	es := frameEntities(m)
 	if len(es) != 1 || es["light.kitchen_ceiling"]["state"] != "on" {

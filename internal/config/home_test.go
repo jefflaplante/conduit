@@ -22,7 +22,7 @@ func TestHomeConfigParse(t *testing.T) {
 	  "enabled": true,
 	  "zigbee2mqtt": {"base_topic": "zigbee2mqtt", "max_devices_bytes": 0},
 	  "mappings": [{"id": "sensor.water_flow", "name": "Water flow", "topic": "acme/water/state", "path": "flow", "unit": "L/min"}],
-	  "control": {"tiers": {"confirm": ["cover", "climate", "light"]}, "entities": {"switch.desk_lamp": {"tier": "confirm"}},
+	  "control": {"tiers": {"direct": ["switch", "fan"], "confirm": ["cover", "climate", "light"]}, "entities": {"switch.desk_lamp": {"tier": "confirm"}},
 	              "allow": ["lock.front_door"], "rate": {"per_entity_burst": 3}}
 	}`)))
 	if err != nil {

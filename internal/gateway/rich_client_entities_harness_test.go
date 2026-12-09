@@ -229,21 +229,27 @@ func (eh *entityHarness) noEntityFrame(t *testing.T, c *Client) {
 	}
 }
 
-// settle waits until the registry's changes so far have reached the
-// pusher, by checking that the entity's latest view is pending or sent.
+// waitPending waits until the registry has handed the pusher the view of
+// id with this state.
 func (eh *entityHarness) waitPending(t *testing.T, id, state string) {
+	t.Helper()
+	eh.waitPendingFn(t, id, func(e entities.Entity) bool { return e.State == state })
+}
+
+// waitPendingFn waits until the pending view of id satisfies ok.
+func (eh *entityHarness) waitPendingFn(t *testing.T, id string, ok func(entities.Entity) bool) {
 	t.Helper()
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		eh.h.push.mu.Lock()
-		e, ok := eh.h.push.pending[id]
+		e, held := eh.h.push.pending[id]
 		eh.h.push.mu.Unlock()
-		if ok && e.State == state {
+		if held && ok(e) {
 			return
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	t.Fatalf("%s=%s never reached the pusher", id, state)
+	t.Fatalf("the expected view of %s never reached the pusher", id)
 }
 
 func frameEntities(m map[string]interface{}) map[string]map[string]interface{} {
