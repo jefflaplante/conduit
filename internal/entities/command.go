@@ -247,21 +247,23 @@ func (c *Commander) Do(ctx context.Context, r Request) Result {
 		// A confirmed arm (confirm-step token) runs without a code, even
 		// when the request carries one.
 	}
-	var reserved time.Time
 	if coded {
-		var why string
-		if reserved, why = c.codes.begin(e.ID, now); why != "" {
+		reserved, why := c.codes.begin(e.ID, now)
+		if why != "" {
 			if why == codeLocked {
 				ev.Result = "code_lockout"
 				return fail(CodeRateLimited, errf(CodeRateLimited, "%s: too many wrong codes", e.ID))
 			}
 			return fail(CodeRateLimited, errf(CodeRateLimited, "%s: a command with a code is already running", e.ID))
 		}
+		// end runs exactly once on every exit after begin, a panic in the
+		// source included (err is then still nil: the attempt is refunded
+		// and the panic goes on). Only a wrong code from Execute keeps the
+		// reserved attempt; err holds Execute's result on every path that
+		// reaches it, and nil on the rate-limit refusal below.
+		defer func() { c.codes.end(e.ID, reserved, err != nil && errors.Is(err, ErrWrongCode), c.now()) }()
 	}
 	if !c.limits.allow(e.ID, c.reg.Policy().Rate(), now) {
-		if coded {
-			c.codes.end(e.ID, reserved, false, now)
-		}
 		return fail(CodeRateLimited, errf(CodeRateLimited, "%s: command rate limit", e.ID))
 	}
 
@@ -270,9 +272,6 @@ func (c *Commander) Do(ctx context.Context, r Request) Result {
 		execCtx = withCode(ctx, r.Code)
 	}
 	err = src.Execute(execCtx, e, cmd)
-	if coded {
-		c.codes.end(e.ID, reserved, err != nil && errors.Is(err, ErrWrongCode), c.now())
-	}
 	if err != nil {
 		if timedOut(execCtx, err) {
 			return c.noAnswer(ev, tap, cmd.Action, coded, err)
