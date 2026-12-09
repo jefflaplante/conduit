@@ -13,7 +13,8 @@
 //     are never kept. unavailable, unknown and values a domain cannot show
 //     keep the last good state and mark the entity unavailable.
 //   - Taken domains: light, switch, fan, cover, lock, climate,
-//     alarm_control_panel, sensor, binary_sensor (Config.Domains narrows).
+//     alarm_control_panel, scene, script, sensor, binary_sensor
+//     (Config.Domains narrows).
 //     Skipped: invalid ids, disabled or hidden entities, entity_category
 //     config (and diagnostic unless include_diagnostic), exclude globs,
 //     and, while zigbee2mqtt is the Zigbee command path (the default),
@@ -88,6 +89,16 @@
 //     some ignore it. If the second fails the internal error says "mode
 //     changed, temperature not set".
 //   - Locks reporting open/opening are shown as unlocked/unlocking.
+//   - Scenes and scripts (home contract v1.5): a scene is always idle,
+//     with HA's state (the last activation time) as last_run when it
+//     parses; unknown (never activated) is still available. A script is
+//     running (HA on) or idle (off), last_run from last_triggered. No
+//     other HA attribute is kept (not a scene's member entities, not a
+//     script's fields). run is scene.turn_on / script.turn_on with
+//     entity_id alone, never variables or a transition; a running script
+//     is still sent run (HA applies the script's own mode). ok means HA
+//     accepted the call: script.turn_on returns once the script has
+//     started, scene.turn_on once the scene's states are applied.
 //   - Sensor readings that look numeric must be plain finite decimals
 //     (no NaN, Inf, 1e400, hex floats or digit separators) of magnitude at
 //     most 1e12; others keep the last reading.
@@ -107,7 +118,7 @@
 //     c.Run(ctx, src) on its own goroutine. ha.New registers the source.
 //   - Commands to locks, covers, alarm panels and thermostats can take up
 //     to 20 s in HA: pass Commander.Do a ctx of at least 20 s for these
-//     domains (5 s is enough for the others).
+//     domains (5 s is enough for the others, scenes and scripts included).
 //   - Every Set*/Handle*/RegistryChanged method returns an error meant
 //     for a log line (mostly the registry refusing entities when full).
 //   - Commands work only while the transport's WebSocket is up; during a

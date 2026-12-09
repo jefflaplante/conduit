@@ -123,6 +123,38 @@
     "ts": "2026-01-01T10:00:00Z"
   },
   {
+    "id": "scene.movie_night",
+    "domain": "scene",
+    "name": "Movie night",
+    "state": "idle",
+    "attributes": {
+      "last_run": "2026-01-01T09:30:00Z"
+    },
+    "capabilities": [
+      "run"
+    ],
+    "available": true,
+    "controllable": true,
+    "tier": "confirm",
+    "ts": "2026-01-01T10:00:00Z"
+  },
+  {
+    "id": "script.goodnight",
+    "domain": "script",
+    "name": "Goodnight",
+    "state": "running",
+    "attributes": {
+      "last_run": "2026-01-01T09:59:00Z"
+    },
+    "capabilities": [
+      "run"
+    ],
+    "available": true,
+    "controllable": true,
+    "tier": "confirm",
+    "ts": "2026-01-01T10:00:00Z"
+  },
+  {
     "id": "sensor.water_flow",
     "domain": "sensor",
     "name": "Water flow",

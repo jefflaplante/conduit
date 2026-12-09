@@ -33,6 +33,8 @@ func TestGoldenEntities(t *testing.T) {
 		st("alarm_control_panel.house", "disarmed", attrs(t, `{"friendly_name":"House","supported_features":7,"code_arm_required":false}`)),
 		st("sensor.water_flow", "3.5", attrs(t, `{"friendly_name":"Water flow","unit_of_measurement":"L/min","device_class":"volume_flow_rate"}`)),
 		st("binary_sensor.back_door", "off", attrs(t, `{"friendly_name":"Back door","device_class":"door"}`)),
+		st("scene.movie_night", "2026-01-01T09:30:00.123456+00:00", attrs(t, `{"friendly_name":"Movie night","entity_id":["light.kitchen_ceiling"],"id":"1700000000000"}`)),
+		st("script.goodnight", "on", attrs(t, `{"friendly_name":"Goodnight","last_triggered":"2026-01-01T09:59:00+00:00","mode":"single","current":1}`)),
 	}))
 	got, err := json.MarshalIndent(reg.List(entities.Filter{}), "", "  ")
 	must(t, err)

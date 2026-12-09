@@ -28,7 +28,10 @@
 //     alarm_control_panel are always locked, locked entities are only
 //     controllable when allow-listed, sensors are never controllable,
 //     unlock and every confirm/locked command need a confirmation, and
-//     disarm always needs a code and is never available to the agent. An
+//     disarm always needs a code and is never available to the agent;
+//     scene and script take only run (no value) and are confirm unless a
+//     tier list or an entity override names them (confirmByDefault), even
+//     when the owner replaces the default confirm list. An
 //     arm the source refuses with ErrCodeRequired asks a tap for the code
 //     (command_code.go) and is refused to the agent. Wrong codes (disarm
 //     or arm) share one per-entity lockout of coded commands.

@@ -23,7 +23,7 @@ const (
 // listAttributes are the attributes worth a line in a list; get shows all.
 var listAttributes = []string{
 	"brightness", "color_temp_k", "percentage", "position", "temperature", "target_temperature",
-	"target_low", "target_high", "hvac_action", "unit", "device_class", "battery",
+	"target_low", "target_high", "hvac_action", "unit", "device_class", "battery", "last_run",
 }
 
 // listEntry is one line of a list.

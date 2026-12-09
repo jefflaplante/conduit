@@ -33,7 +33,7 @@ const CapabilityEntities = "entities"
 var EntityActions = []string{
 	entities.ActionTurnOn, entities.ActionTurnOff, entities.ActionToggle, entities.ActionSet,
 	entities.ActionOpen, entities.ActionClose, entities.ActionStop, entities.ActionLock,
-	entities.ActionUnlock, entities.ActionArm, entities.ActionDisarm,
+	entities.ActionUnlock, entities.ActionArm, entities.ActionDisarm, entities.ActionRun,
 }
 
 // EntityState carries entity states to a client. With Snapshot the list

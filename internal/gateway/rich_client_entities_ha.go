@@ -43,7 +43,10 @@ const haCommandTimeout = 5 * time.Second
 const haSlowCommandTimeout = 20 * time.Second
 
 // haSlowDomains are the domains whose Home Assistant service calls block
-// until the device answers.
+// until the device answers. scene and script are not among them: a run
+// is an ordinary 5 s call (script.turn_on returns once the script has
+// started; a scene that waits on a slow device longer than that is
+// answered as no answer in time, outcome unknown; see entities/ha).
 var haSlowDomains = map[string]bool{
 	entities.DomainLock: true, entities.DomainCover: true, entities.DomainAlarm: true, entities.DomainClimate: true,
 }

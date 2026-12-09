@@ -35,11 +35,14 @@ const (
 )
 
 // Domains is every domain the source can take, in the order entities are
-// taken when max_entities is reached: controllable domains first, then
-// sensors. Config.Domains can narrow it, never widen it.
+// taken when max_entities is reached: controllable domains first (scenes
+// and scripts among them, home contract v1.5), then sensors.
+// Config.Domains can narrow it, never widen it; an empty Config.Domains
+// takes all of them.
 var Domains = []string{
 	entities.DomainLight, entities.DomainSwitch, entities.DomainFan, entities.DomainCover,
 	entities.DomainLock, entities.DomainClimate, entities.DomainAlarm,
+	entities.DomainScene, entities.DomainScript,
 	entities.DomainBinarySensor, entities.DomainSensor,
 }
 

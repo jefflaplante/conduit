@@ -24,6 +24,11 @@ const (
 	DomainAlarm        = "alarm_control_panel"
 	DomainSensor       = "sensor"
 	DomainBinarySensor = "binary_sensor"
+	// DomainScene and DomainScript are Home Assistant scenes and scripts
+	// (home contract v1.5): one action, run, and no state the gateway can
+	// predict.
+	DomainScene  = "scene"
+	DomainScript = "script"
 )
 
 // Capabilities, as listed in the wire contract.
@@ -38,6 +43,8 @@ const (
 	CapTargetTemperature = "target_temperature"
 	CapHVACMode          = "hvac_mode"
 	CapArm               = "arm"
+	// CapRun is a scene's or script's one control: the run action.
+	CapRun = "run"
 )
 
 // StateUnknown is the state of an entity nothing has reported yet, and of
@@ -122,6 +129,8 @@ const (
 	ActionUnlock  = "unlock"
 	ActionArm     = "arm"
 	ActionDisarm  = "disarm"
+	// ActionRun activates a scene or starts a script. It takes no value.
+	ActionRun = "run"
 )
 
 type entityJSON struct {
@@ -441,7 +450,7 @@ func toFloat(v any) (float64, bool) {
 var knownCapabilities = map[string]bool{
 	CapOnOff: true, CapBrightness: true, CapColorTemp: true, CapPercentage: true,
 	CapPosition: true, CapStop: true, CapLock: true, CapTargetTemperature: true,
-	CapHVACMode: true, CapArm: true,
+	CapHVACMode: true, CapArm: true, CapRun: true,
 }
 
 func cleanCapabilities(in []string) []string {

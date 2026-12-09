@@ -404,7 +404,7 @@ nothing is built and the gateway behaves exactly as without the feature.
 | `zigbee2mqtt` | The zigbee2mqtt source. `base_topic` (default `zigbee2mqtt`, no wildcards), `max_devices_bytes` (cap on the retained `bridge/devices` list, 0 = 8 MiB), optional `name` and `priority` (when two sources report one id, the higher priority wins). Absent or `null`: no zigbee2mqtt source, mappings only. |
 | `mappings` | Plain MQTT topics turned into read-only sensors: `id` (`sensor.*` or `binary_sensor.*`), `name`, `topic` (one exact topic), `path` (dot path into a JSON payload; empty = the whole payload), `unit`, `device_class`, `binary` (`on`/`off` values, required for `binary_sensor`), `area` (optional room name sent with the entity, cleaned like a name), `stale_after` (a Go duration; after it without a message the sensor shows unavailable). At most 500. |
 | `home_assistant` | The Home Assistant source: see "Home Assistant" below. |
-| `control.tiers` | Which domains are `direct` (a tap acts at once), `confirm` (every tap asks first) or `locked` (asks first, and only entities on `allow` can be controlled at all). A list given replaces that tier's default (`direct`: light, switch, fan, media_player; `confirm`: cover, climate, valve; `locked`: lock, alarm_control_panel). `lock` and `alarm_control_panel` are always locked: listing them anywhere else is a startup error. Sensors take no tier. |
+| `control.tiers` | Which domains are `direct` (a tap acts at once), `confirm` (every tap asks first) or `locked` (asks first, and only entities on `allow` can be controlled at all). A list given replaces that tier's default (`direct`: light, switch, fan, media_player; `confirm`: cover, climate, valve; `locked`: lock, alarm_control_panel). `scene` and `script` are in no default list and are `confirm` whenever no list names them, so replacing the `confirm` list does not weaken them; name them under `direct` or `locked` to change that (see "Scenes and scripts"). `lock` and `alarm_control_panel` are always locked: listing them anywhere else is a startup error. Sensors take no tier. |
 | `control.entities` | Per-entity tier overrides, weaker or stricter, except that locks and alarms can only be `locked`. |
 | `control.allow` | Locked-tier entities that may be controlled (still with a confirmation; an alarm's disarm also asks for its code). |
 | `control.rate` | Command limits, per entity and for all entities together (defaults shown). Confirmation requests are limited separately per connection. |
@@ -617,7 +617,8 @@ for byte what they were before.
 
 `request_id` is 1-64 characters of letters, digits, `_ . : -`. `action` is
 one of `turn_on`, `turn_off`, `toggle`, `set`, `open`, `close`, `stop`,
-`lock`, `unlock`, `arm`, `disarm`. `value` is absent or a JSON object of at
+`lock`, `unlock`, `arm`, `disarm`, `run` (scenes and scripts only, no
+value). `value` is absent or a JSON object of at
 most 8 members, each a number, a bool or a string of at most 64 bytes, and
 at most 1 KiB in all. A frame outside these bounds is answered `invalid`
 (with `request_id` and `entity` echoed only when they are usable, `""`
@@ -760,6 +761,7 @@ explicit `turn_on`/`turn_off` it means now), then the tier:
 | `confirm` | owner approval, exemptions ignored | refused (approval fails closed) |
 | `locked` (on `control.allow`) | owner approval, exemptions ignored | refused before asking |
 | `locked` (not on `allow`) | `not_controllable` | `not_controllable` |
+| `run` (a scene or script), any tier | owner approval, exemptions ignored | refused before asking |
 
 "Exempt" is the MQTT tool's own check (`MQTTServiceStatus.PublishNeedsApproval`)
 on the topic the command compiles to (`<base>/<friendly name>/set`); only
@@ -913,7 +915,7 @@ and calls its services for commands (`internal/entities/ha` decides,
     "url": "https://homeassistant.example.com:8123",
     "token": "${HA_TOKEN}",
     "zigbee": "zigbee2mqtt",
-    "domains": ["light", "switch", "fan", "cover", "lock", "climate", "alarm_control_panel", "sensor", "binary_sensor"],
+    "domains": ["light", "switch", "fan", "cover", "lock", "climate", "alarm_control_panel", "scene", "script", "sensor", "binary_sensor"],
     "exclude": ["sensor.*_linkquality"],
     "include_diagnostic": false,
     "max_entities": 2000,
@@ -930,7 +932,7 @@ and calls its services for commands (`internal/entities/ha` decides,
 | `token` | A Home Assistant long-lived access token. Write `${HA_TOKEN}` and put the value in the environment or `secrets_file`. Required when enabled. The gateway never writes the config file from its parsed copy, so the file keeps exactly what you wrote; a token equal to the redaction marker `[redacted]` is a startup error. |
 | `ca_file` | Extra PEM CA for a Home Assistant with a private CA. Certificates are always verified. |
 | `zigbee` | `zigbee2mqtt` (default): entities of devices Home Assistant discovered from zigbee2mqtt are skipped, so the zigbee2mqtt source stays their command path and no Zigbee device appears twice. `home_assistant`: they are taken; only allowed without `home.zigbee2mqtt` (both would show every Zigbee device twice, under two ids; startup fails naming both keys). |
-| `domains` | Narrows the domains taken (default: all of light, switch, fan, cover, lock, climate, alarm_control_panel, sensor, binary_sensor). |
+| `domains` | Narrows the domains taken (default: all of light, switch, fan, cover, lock, climate, alarm_control_panel, scene, script, sensor, binary_sensor). |
 | `exclude` | Entity id globs (`a-z 0-9 _ . *`) never taken. |
 | `include_diagnostic` | Also take `entity_category: diagnostic` entities. |
 | `max_entities` | At most this many entities (default 2000, at most 4000), controllable domains first, then by id. |
@@ -999,6 +1001,70 @@ Policy. Home Assistant entities go through the same tool policy classes
 rate limits as every other entity. For the Home tool they have no MQTT
 topic, so the MQTT approval exemption never applies: every agent command
 to them needs the owner's approval (and a locked one a live conversation).
+
+##### Scenes and scripts
+
+Home Assistant scenes (`scene.*`) and scripts (`script.*`) are entities
+(home contract v1.5). They are taken like any other domain: in the default
+`domains`, subject to `exclude`, `max_entities` (they count as
+controllable domains, taken before sensors) and the hidden, disabled and
+category rules.
+
+| Domain | `state` | attributes | capabilities |
+|---|---|---|---|
+| `scene` | always `idle` | `last_run` (RFC 3339 UTC, when known) | `run` |
+| `script` | `running` (Home Assistant `on`) / `idle` (`off`) | `last_run` (RFC 3339 UTC, when known) | `run` |
+
+A scene's Home Assistant state is the time it was last activated; when it
+parses it becomes `last_run`, otherwise (`unknown`: never activated) it is
+left out and the scene stays available. A script's `last_run` comes from
+its `last_triggered` attribute. `unavailable` makes either unavailable. No
+other Home Assistant attribute is passed on (not a scene's member
+entities, not a script's fields or mode).
+
+The only action is `run`, with no `value` (a value, and `turn_on`,
+`turn_off`, `toggle` or anything else, is `invalid`; `run` on any other
+domain is `invalid`). The gateway calls `scene.turn_on` or `script.turn_on`
+with `entity_id` alone: never variables, a transition or any other data. A
+script that is already running is still sent `run`; Home Assistant decides
+by the script's own mode. A running script cannot be stopped from a tile.
+`ok: true` means Home Assistant accepted the call: `script.turn_on` answers
+once the script has started, not when it finishes, and `scene.turn_on` once
+the scene's states have been applied. Both get the ordinary 5 s; a scene
+that waits on slow devices longer than that is answered "No answer in time;
+it may still have gone through." Nothing is predicted: there is no
+optimistic state, and a script's `running`/`idle` arrives as
+`entity_state`.
+
+Tier. Both domains are `confirm` by default: what a scene or script does is
+opaque to the gateway, and it may move a lock or open a door. A tap answers
+`needs: "confirm"` with the gateway's prompt, `Activate “Movie night”
+(scene.movie_night)?` or `Run “Goodnight” (script.goodnight)?`, then the
+usual token flow. They stay `confirm` when `control.tiers.confirm` is
+replaced without naming them. The owner can make one `direct` (it runs on
+the tap) or `locked` (read-only unless on `control.allow`):
+
+```json
+"control": {
+  "entities": {"scene.movie_night": {"tier": "direct"}},
+  "tiers": {"locked": ["lock", "alarm_control_panel", "script"]}
+}
+```
+
+Policy classes `home.scene.run` and `home.script.run` (the startup warning
+probes both when Home Assistant is configured); every outcome is audited
+like any command. The agent (`Home` tool, `command: "run"`) always goes
+through the owner's approval, whatever the tier (a `direct` scene
+included), and is refused outright from a non-interactive turn. A
+`metric`, `gauge` or `spark` may reference a scene or script through
+`source` (display only, as for any entity).
+
+Upgrade note: an existing install whose `home_assistant.domains` is unset
+takes scene and script entities after upgrading. They reach a client only
+when a scene node references them, so screens do not change by themselves,
+and a client that does not know these domains draws them read-only. To
+keep them out, list `domains` explicitly or add `scene.*` and `script.*` to
+`exclude`.
 
 ### Icons
 

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"conduit/internal/entities"
 )
@@ -132,6 +133,9 @@ func normalize(domain string, ev StateEvent, prev *view) view {
 // parse returns the contract state and attributes, or false when the
 // state is unavailable, unknown or not one this domain has.
 func parse(domain, s string, a map[string]any) (string, map[string]any, bool) {
+	if domain == entities.DomainScene {
+		return parseScene(s)
+	}
 	if s == "" || s == "unavailable" || s == entities.StateUnknown {
 		return "", nil, false
 	}
@@ -196,6 +200,19 @@ func parse(domain, s string, a map[string]any) (string, map[string]any, bool) {
 		if !alarmStates[s] {
 			s = "pending"
 		}
+	case entities.DomainScript:
+		// A script is on while a run of it is in progress.
+		switch s {
+		case "on":
+			s = stateRunning
+		case "off":
+			s = stateIdle
+		default:
+			return "", nil, false
+		}
+		if t, ok := lastRun(str(a, "last_triggered")); ok {
+			attrs["last_run"] = t
+		}
 	case entities.DomainBinarySensor:
 		if s != "on" && s != "off" {
 			return "", nil, false
@@ -217,6 +234,47 @@ func parse(domain, s string, a map[string]any) (string, map[string]any, bool) {
 		return "", nil, false
 	}
 	return s, attrs, true
+}
+
+// Scene and script states (home contract v1.5).
+const (
+	stateIdle    = "idle"
+	stateRunning = "running"
+	// maxTimestampBytes bounds a timestamp before it is parsed; HA's
+	// longest (microseconds and an offset) is 32 bytes.
+	maxTimestampBytes = 40
+)
+
+// parseScene: a Home Assistant scene's state is the time it was last
+// activated, or unknown (never activated since it was created), or
+// unavailable. The contract's state is always idle; a parseable time is
+// last_run; unknown, and anything else that is not a time, is idle with
+// no last_run (still available: the scene can be activated). Only
+// unavailable (or an empty state) makes it unavailable.
+func parseScene(s string) (string, map[string]any, bool) {
+	if s == "" || s == "unavailable" {
+		return "", nil, false
+	}
+	attrs := map[string]any{}
+	if t, ok := lastRun(s); ok {
+		attrs["last_run"] = t
+	}
+	return stateIdle, attrs, true
+}
+
+// lastRun turns an HA timestamp (ISO 8601 with an offset, e.g.
+// "2026-01-01T10:00:00.123456+00:00") into RFC 3339 UTC at whole
+// seconds. Anything longer than maxTimestampBytes, not RFC 3339, or
+// before 1970 is refused.
+func lastRun(s string) (string, bool) {
+	if s == "" || len(s) > maxTimestampBytes {
+		return "", false
+	}
+	t, err := time.Parse(time.RFC3339Nano, s)
+	if err != nil || t.Unix() < 0 {
+		return "", false
+	}
+	return t.UTC().Format(time.RFC3339), true
 }
 
 // saneReading refuses a sensor state that looks numeric but is not a
@@ -308,6 +366,9 @@ func specOf(domain string, a map[string]any) (spec, []string) {
 	case entities.DomainAlarm:
 		sp.settable = true
 		caps = append(caps, entities.CapArm)
+	case entities.DomainScene, entities.DomainScript:
+		sp.settable = true
+		caps = append(caps, entities.CapRun)
 	}
 	return sp, caps
 }
