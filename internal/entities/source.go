@@ -78,14 +78,17 @@ func CodeOf(err error) string {
 type codeKey struct{}
 
 // withCode puts an alarm code on the context for one Execute call. It lives
-// only on that context; the commander never stores it.
-func withCode(ctx context.Context, code string) context.Context {
+// only on that context, as a Secret, so printing the context (its String
+// method shows values through their own String) shows the placeholder; the
+// commander never stores it.
+func withCode(ctx context.Context, code Secret) context.Context {
 	return context.WithValue(ctx, codeKey{}, code)
 }
 
 // CodeFromContext returns the user-entered code for the command being
-// executed (alarm disarm). Sources must not log or return it.
-func CodeFromContext(ctx context.Context) (string, bool) {
-	c, ok := ctx.Value(codeKey{}).(string)
-	return c, ok && c != ""
+// executed (alarm disarm). Sources call Reveal only where the code is
+// used, and must not log or return it.
+func CodeFromContext(ctx context.Context) (Secret, bool) {
+	c, ok := ctx.Value(codeKey{}).(Secret)
+	return c, ok && !c.IsZero()
 }

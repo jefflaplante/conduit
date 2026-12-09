@@ -137,6 +137,8 @@ func (g *Gateway) deliverSurfaceOp(sessionKey string, op *surface.Op) int {
 	if g.ws == nil {
 		return 0
 	}
+	// The op may change which entities the session's clients are shown.
+	g.noteEntitySessionChanged(sessionKey)
 	g.ws.ClientMu.RLock()
 	targets := make([]*Client, 0, 2)
 	for _, c := range g.ws.Clients {
@@ -205,6 +207,9 @@ func (g *Gateway) handleClientHello(client *Client, msg *protocol.ClientHello) {
 	client.setClientName(msg.Client)
 	// The home screen is the owner's: other tokens never receive it.
 	client.setHomeCapable(home && client.Owner && client.SurfaceCapable())
+	// Home device state (rich_client_entities.go): owner surface clients
+	// that declared it, when home devices are on.
+	g.helloEntities(client, hasCapability(msg.Capabilities, protocol.CapabilityEntities))
 	if client.SurfaceCapable() {
 		client.setTemplates(surface.SanitizeTemplates(msg.Templates))
 	} else {
@@ -251,6 +256,7 @@ func (g *Gateway) handleSurfaceSync(client *Client, msg *protocol.SurfaceSync) {
 	}
 	if msg.Scope == surface.HomeScope {
 		g.sendHomeSnapshot(client)
+		g.resendEntitySnapshot(client)
 		return
 	}
 	key, ok := g.surfaceSessionFor(client, msg.SessionKey)
@@ -258,6 +264,7 @@ func (g *Gateway) handleSurfaceSync(client *Client, msg *protocol.SurfaceSync) {
 		return
 	}
 	g.sendSurfaceSnapshot(client, key)
+	g.resendEntitySnapshot(client)
 }
 
 // handleSurfaceEvent turns an activated "action" node into an ordinary user

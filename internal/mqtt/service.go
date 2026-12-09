@@ -35,10 +35,17 @@ type Service struct {
 	cancel         context.CancelFunc
 	wg             sync.WaitGroup
 
-	// observers are called with every inbound event after it is buffered
-	// (bd-39mx: the MQTT event rule engine). Register before Start.
-	obsMu     sync.RWMutex
-	observers []func(Event)
+	// observers are called with every owner event (one an mqtt.topics
+	// filter asked for) after it is buffered (bd-39mx: the MQTT event rule
+	// engine). allObservers also get feed-only events (subscriptions.go).
+	// Register before Start.
+	obsMu        sync.RWMutex
+	observers    []func(Event)
+	allObservers []func(Event)
+
+	// feed holds the feed-only filters the gateway added
+	// (subscriptions.go); started refuses changes after Start.
+	feed feedFilters
 
 	// pruneExited, when non-nil, is closed by the prune goroutine just before
 	// it returns. Used by tests to assert synchronous shutdown ordering.
@@ -58,7 +65,9 @@ func NewService(cfg config.MQTTConfig) *Service {
 
 // Start connects to the broker and begins background maintenance.
 func (s *Service) Start(ctx context.Context) error {
-	s.client = NewClient(s.cfg, s.handleMessage)
+	// The client subscribes to the owner's topics and the feed-only ones;
+	// s.cfg.Topics keeps only the owner's (what Status reports).
+	s.client = NewClient(s.feed.start(s.cfg), s.handleMessage)
 
 	if err := s.client.Connect(ctx); err != nil {
 		return err
@@ -70,8 +79,10 @@ func (s *Service) Start(ctx context.Context) error {
 	return nil
 }
 
-// OnEvent registers fn to be called with every inbound event, on the MQTT
-// callback goroutine, after the event is buffered. fn must not block.
+// OnEvent registers fn to be called with every owner event (one that the
+// owner's mqtt.topics asked for, i.e. everything but feed-only traffic:
+// what every consumer saw before feed-only subscriptions existed), on the
+// MQTT callback goroutine, after the event is buffered. fn must not block.
 func (s *Service) OnEvent(fn func(Event)) {
 	if fn == nil {
 		return
@@ -81,26 +92,56 @@ func (s *Service) OnEvent(fn func(Event)) {
 	s.obsMu.Unlock()
 }
 
+// OnAllEvents registers fn to be called with every inbound event, feed-only
+// ones included, on the MQTT callback goroutine. It is for the consumers
+// the feed-only subscriptions exist for (the gateway's home entity
+// sources); nothing else should see that traffic. fn must not block.
+func (s *Service) OnAllEvents(fn func(Event)) {
+	if fn == nil {
+		return
+	}
+	s.obsMu.Lock()
+	s.allObservers = append(s.allObservers, fn)
+	s.obsMu.Unlock()
+}
+
+// InjectForTest processes e as if the broker had delivered it. It exists
+// for tests in other packages (the gateway's wiring tests, before any
+// broker connects) and must not be called from production code: it
+// bypasses the broker and its subscriptions.
+func (s *Service) InjectForTest(e Event) { s.handleMessage(e) }
+
 // handleMessage is the client's message callback.
 func (s *Service) handleMessage(e Event) {
-	s.buffer.Add(e)
+	// A message only the gateway's feed-only filters asked for goes to the
+	// observers alone: the buffer, retained store and device list the MQTT
+	// tool reads stay as the owner's mqtt.topics make them.
+	owner := !s.feedOnly(e.Topic)
+	if owner {
+		s.buffer.Add(e)
 
-	// Store retained messages persistently
-	if e.Retained {
-		s.retained.Set(e.Topic, e.Payload, e.Timestamp)
-	}
+		// Store retained messages persistently
+		if e.Retained {
+			s.retained.Set(e.Topic, e.Payload, e.Timestamp)
+		}
 
-	// Parse zigbee2mqtt device list
-	if e.Topic == "zigbee2mqtt/bridge/devices" {
-		if err := s.deviceRegistry.Update(e.Payload); err != nil {
-			log.Printf("[MQTT] Failed to parse bridge/devices: %v", err)
+		// Parse zigbee2mqtt device list
+		if e.Topic == "zigbee2mqtt/bridge/devices" {
+			if err := s.deviceRegistry.Update(e.Payload); err != nil {
+				log.Printf("[MQTT] Failed to parse bridge/devices: %v", err)
+			}
 		}
 	}
 
 	s.obsMu.RLock()
-	observers := s.observers
+	observers, all := s.observers, s.allObservers
 	s.obsMu.RUnlock()
-	for _, fn := range observers {
+	if owner {
+		for _, fn := range observers {
+			notifyObserver(fn, e)
+		}
+	}
+	for _, fn := range all {
 		notifyObserver(fn, e)
 	}
 }

@@ -50,12 +50,14 @@ type Request struct {
 	// Shown reports whether the entity is on a scene this client is shown.
 	// Required for OriginTap (nil means nothing is shown); ignored for
 	// OriginAgent.
-	Shown        func(id string) bool
-	Command      Command
-	ConfirmToken string
+	Shown   func(id string) bool
+	Command Command
+	// ConfirmToken and Code are Secrets so no way of printing a Request
+	// shows them.
+	ConfirmToken Secret
 	// Code is the alarm code. It is read only for disarm, and only for that
 	// one execution; on any other action it is ignored.
-	Code string
+	Code Secret
 }
 
 // Result is the outcome, shaped like the contract's entity_result.
@@ -81,7 +83,10 @@ type AuditEvent struct {
 	Domain string
 	Action string
 	Origin Origin
-	Tier   Tier
+	// Conn is the request's connection key (taps; empty for the agent),
+	// so the caller can name the client in its own audit record.
+	Conn string
+	Tier Tier
 	// Result is "ok", "needs_confirm", "needs_code", "wrong_code",
 	// "code_lockout" or a contract code.
 	Result string
@@ -140,7 +145,7 @@ func (c *Commander) Do(ctx context.Context, r Request) Result {
 	}
 	now := c.now()
 	tap := r.Origin == OriginTap
-	ev := AuditEvent{Time: now, Entity: cmd.Entity, Domain: DomainOf(cmd.Entity), Action: clipForError(cmd.Action), Origin: r.Origin}
+	ev := AuditEvent{Time: now, Entity: cmd.Entity, Domain: DomainOf(cmd.Entity), Action: clipForError(cmd.Action), Origin: r.Origin, Conn: r.Conn}
 	fail := func(code string, detail error) Result {
 		return c.fail(ev, tap, code, detail)
 	}
@@ -190,8 +195,8 @@ func (c *Commander) Do(ctx context.Context, r Request) Result {
 		if err != nil {
 			return fail(CodeInvalid, err)
 		}
-		valid := c.tokens.consume(r.ConfirmToken, binding, now)
-		if !valid || disarm && r.Code == "" {
+		valid := c.tokens.consume(r.ConfirmToken.Reveal(), binding, now)
+		if !valid || disarm && r.Code.IsZero() {
 			// r.Code is only ever read for disarm.
 			if !c.issues.allow(r.Conn, RateConfig{PerEntityBurst: issueBurst, PerEntityPerMinute: issuePerMinute}, now) {
 				return fail(CodeRateLimited, errors.New("confirmation requests rate-limited for this connection"))
@@ -237,6 +242,19 @@ func (c *Commander) Do(ctx context.Context, r Request) Result {
 	ev.Result = "ok"
 	c.record(ev)
 	return Result{OK: true}
+}
+
+// ForgetConn drops the confirmation tokens issued to a connection. Call it
+// when the connection closes: its tokens can never be used again, and they
+// would otherwise hold places in the store until they expire.
+func (c *Commander) ForgetConn(conn string) {
+	c.tokens.forget(conn)
+}
+
+// Confirmations is how many unexpired confirmation tokens conn holds (for
+// status and for checking that a closed connection holds none).
+func (c *Commander) Confirmations(conn string) int {
+	return c.tokens.countConn(conn, c.now())
 }
 
 // fail builds a failed Result and records it. ev.Result, when already set,

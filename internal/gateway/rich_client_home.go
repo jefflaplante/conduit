@@ -56,6 +56,10 @@ func (g *Gateway) deliverHomeOp(op *surface.Op) int {
 	if g.ws == nil {
 		return 0
 	}
+	// A tile put, hidden, dismissed or removed may change which entities
+	// home clients are shown. Called under the hub's home lock: this only
+	// marks clients for the pusher's next tick.
+	g.noteEntityHomeChanged()
 	g.ws.ClientMu.RLock()
 	targets := make([]*Client, 0, 2)
 	for _, c := range g.ws.Clients {

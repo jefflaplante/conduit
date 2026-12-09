@@ -70,22 +70,39 @@ type z2mTarget struct {
 	ieee   string
 }
 
+// base is the base topic without surrounding slashes, default "zigbee2mqtt".
+func (cfg Z2MConfig) base() string {
+	if b := strings.Trim(cfg.BaseTopic, "/"); b != "" {
+		return b
+	}
+	return "zigbee2mqtt"
+}
+
+// Validate checks the config the way NewZ2M does, so a bad config can be
+// refused when it is loaded.
+func (cfg Z2MConfig) Validate() error {
+	if strings.ContainsAny(cfg.base(), "+#") {
+		return fmt.Errorf("entities: zigbee2mqtt base topic %q must not contain wildcards", cfg.base())
+	}
+	if cfg.MaxDevicesBytes < 0 {
+		return fmt.Errorf("entities: zigbee2mqtt max_devices_bytes must not be negative")
+	}
+	return nil
+}
+
+// Subscription is the MQTT filter a source for cfg needs (base/#).
+func (cfg Z2MConfig) Subscription() string { return cfg.base() + "/#" }
+
 // NewZ2M creates the source and registers it with reg. pub may be nil, in
 // which case every entity is read-only.
 func NewZ2M(cfg Z2MConfig, reg *Registry, pub Publisher) (*Z2M, error) {
-	base := strings.Trim(cfg.BaseTopic, "/")
-	if base == "" {
-		base = "zigbee2mqtt"
+	if err := cfg.Validate(); err != nil {
+		return nil, err
 	}
-	if strings.ContainsAny(base, "+#") {
-		return nil, fmt.Errorf("entities: zigbee2mqtt base topic %q must not contain wildcards", base)
-	}
+	base := cfg.base()
 	name := cfg.Name
 	if name == "" {
 		name = "zigbee2mqtt"
-	}
-	if cfg.MaxDevicesBytes < 0 {
-		return nil, fmt.Errorf("entities: zigbee2mqtt max_devices_bytes must not be negative")
 	}
 	maxDevices := cfg.MaxDevicesBytes
 	if maxDevices == 0 {
@@ -386,7 +403,9 @@ func (z *Z2M) Execute(ctx context.Context, e Entity, c Command) error {
 		return err
 	}
 	if err := z.pub.Publish(ctx, msg.Topic, msg.Payload); err != nil {
-		return errf(CodeFailed, "publish to zigbee2mqtt failed: %v", err)
+		// A Publisher that knows why (the broker is not connected) says
+		// so with an *Error; anything else is a failed publish.
+		return errf(CodeOf(err), "publish to zigbee2mqtt failed: %v", err)
 	}
 	return nil
 }
