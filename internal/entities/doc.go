@@ -54,13 +54,15 @@
 //   - There is one dispatcher goroutine for all subscribers. A subscriber
 //     cancelled while a change is being delivered may receive that one
 //     change. A subscriber that blocks forever blocks every other
-//     subscriber and Registry.Close (called from outside a subscriber).
+//     subscriber, and the dispatcher never exits (Registry.Done never
+//     closes).
 //
 // # For the wiring code
 //
 //   - Create one Registry (with the Policy built from the "control" config
-//     by NewPolicy; on a config change call SetPolicy) and Close it on
-//     shutdown. Treat control.* config keys as high risk: they decide what
+//     by NewPolicy; on a config change call SetPolicy). On shutdown call
+//     Close, which never waits; to wait for the dispatcher goroutine to
+//     exit, then receive from Done (never inside a subscriber). Treat control.* config keys as high risk: they decide what
 //     the agent and clients may switch.
 //   - Create the sources with NewZ2M and NewMappings (they register
 //     themselves). Subscribe the MQTT client to Z2M.Subscription() and

@@ -1,10 +1,7 @@
 package entities
 
 import (
-	"bytes"
-	"runtime"
 	"sort"
-	"strconv"
 	"sync"
 )
 
@@ -44,7 +41,6 @@ type dispatcher struct {
 	busy       bool
 	closed     bool
 	done       chan struct{}
-	gid        uint64 // the dispatcher goroutine's id, for Close from a subscriber
 
 	subs    func() []func(Change)
 	list    func() []Entity
@@ -57,9 +53,7 @@ func newDispatcher(maxPending int, subs func() []func(Change), list func() []Ent
 		subs: subs, list: list, onPanic: onPanic,
 	}
 	d.cond = sync.NewCond(&d.mu)
-	started := make(chan struct{})
-	go d.run(started)
-	<-started
+	go d.run()
 	return d
 }
 
@@ -86,12 +80,8 @@ func (d *dispatcher) enqueue(changed []Entity) {
 	d.cond.Broadcast()
 }
 
-func (d *dispatcher) run(started chan<- struct{}) {
+func (d *dispatcher) run() {
 	defer close(d.done)
-	d.mu.Lock()
-	d.gid = goroutineID()
-	d.mu.Unlock()
-	close(started)
 	for {
 		d.mu.Lock()
 		for len(d.pending) == 0 && !d.resync && !d.closed {
@@ -162,32 +152,19 @@ func (d *dispatcher) flush() {
 	}
 }
 
-// close stops the goroutine, dropping anything still pending. Called from
-// outside it waits for the delivery in progress to return; called from a
-// subscriber (on the dispatcher goroutine) it cannot wait for itself, so
-// it returns at once and the goroutine exits when that delivery returns.
-// Safe to call more than once.
+// close marks the dispatcher closed and wakes it; it never waits, so it
+// is safe from any goroutine, a subscriber included. The goroutine exits
+// after the delivery in progress (if any) returns; pending changes are
+// dropped. d.done is closed when it has exited. Idempotent.
 func (d *dispatcher) close() {
 	d.mu.Lock()
 	d.closed = true
 	d.cond.Broadcast()
-	self := d.gid == goroutineID()
 	d.mu.Unlock()
-	if !self {
-		<-d.done
-	}
 }
 
-// goroutineID returns the current goroutine's id from its stack header
-// ("goroutine 123 [running]:"). Only used to recognise the dispatcher
-// goroutine in close.
-func goroutineID() uint64 {
-	var buf [64]byte
-	b := buf[:runtime.Stack(buf[:], false)]
-	b = bytes.TrimPrefix(b, []byte("goroutine "))
-	if i := bytes.IndexByte(b, ' '); i > 0 {
-		b = b[:i]
-	}
-	id, _ := strconv.ParseUint(string(b), 10, 64)
-	return id
+func (d *dispatcher) isClosed() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.closed
 }

@@ -81,14 +81,18 @@ func NewRegistry(opts RegistryOptions) *Registry {
 	return r
 }
 
-// Close stops the dispatcher goroutine. Changes not yet delivered are
-// dropped and later changes are not delivered; reads and Apply keep
-// working. Called from outside a subscriber, Close waits for the delivery
-// in progress to return, so a subscriber that blocks forever blocks Close
-// forever. Called from inside a subscriber it returns at once and the
-// dispatcher stops when that delivery returns. Safe to call more than
-// once.
+// Close stops change delivery. It never waits: it marks the dispatcher
+// closed, wakes it and returns, from any goroutine (a subscriber may call
+// it). The dispatcher goroutine exits after the delivery in progress, if
+// any, returns; changes not yet delivered are dropped and later changes
+// are not delivered. Reads and Apply keep working; Subscribe returns a
+// no-op. Idempotent. To wait for the goroutine to exit, use
+// r.Close(); <-r.Done() — but never from inside a subscriber, which would
+// wait for itself.
 func (r *Registry) Close() { r.disp.close() }
+
+// Done is closed when the dispatcher goroutine has exited after Close.
+func (r *Registry) Done() <-chan struct{} { return r.disp.done }
 
 // Register adds a source. Names must be unique and non-empty.
 func (r *Registry) Register(s Source, priority int) error {
@@ -226,8 +230,12 @@ func (r *Registry) refresh(rec *record, now time.Time) (Entity, bool) {
 // beyond twice MaxEntities, the next delivery is a resync. A panic in fn is
 // recovered (see OnSubscriberPanic). The returned cancel is idempotent; a
 // change already being delivered when cancel is called may still reach fn
-// once.
+// once. After Close, Subscribe registers nothing and returns a no-op
+// cancel.
 func (r *Registry) Subscribe(fn func(Change)) (cancel func()) {
+	if r.disp.isClosed() {
+		return func() {}
+	}
 	r.mu.Lock()
 	id := r.nextSub
 	r.nextSub++

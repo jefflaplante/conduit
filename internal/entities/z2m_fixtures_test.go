@@ -228,7 +228,7 @@ func jsonOf(t *testing.T, v any) string {
 func newReg(t *testing.T, opts RegistryOptions) *Registry {
 	t.Helper()
 	r := NewRegistry(opts)
-	t.Cleanup(r.Close)
+	t.Cleanup(func() { r.Close(); <-r.Done() })
 	return r
 }
 

@@ -277,27 +277,72 @@ func TestRegistryCloseFromSubscriber(t *testing.T) {
 	must(t, r.Register(&fakeSource{name: "a"}, 0))
 	returned := make(chan struct{})
 	r.Subscribe(func(Change) {
-		r.Close() // must not wait for itself
+		r.Close() // never waits, so it cannot wait for itself
 		close(returned)
 	})
 	must(t, r.Apply("a", []Entity{{ID: "switch.a"}}, nil))
 	select {
 	case <-returned:
 	case <-time.After(5 * time.Second):
-		t.Fatal("Close from a subscriber deadlocked")
+		t.Fatal("Close from a subscriber blocked")
 	}
 	select {
-	case <-r.disp.done:
+	case <-r.Done():
 	case <-time.After(5 * time.Second):
 		t.Fatal("dispatcher did not stop")
 	}
-	done := make(chan struct{})
-	go func() { r.Close(); close(done) }()
+	r.Close() // second Close from outside returns at once
+	waitGoroutines(t, before)
+}
+
+func TestRegistryCloseDoesNotWaitButDoneDoes(t *testing.T) {
+	before := runtime.NumGoroutine()
+	r := NewRegistry(RegistryOptions{})
+	must(t, r.Register(&fakeSource{name: "a"}, 0))
+	entered, release := make(chan struct{}), make(chan struct{})
+	var finished atomic.Bool
+	r.Subscribe(func(Change) {
+		close(entered)
+		<-release
+		finished.Store(true)
+	})
+	must(t, r.Apply("a", []Entity{{ID: "switch.a"}}, nil))
+	<-entered
+	closed := make(chan struct{})
+	go func() { r.Close(); close(closed) }()
 	select {
-	case <-done:
+	case <-closed:
 	case <-time.After(5 * time.Second):
-		t.Fatal("second Close from outside blocked")
+		t.Fatal("Close waited for the delivery in progress")
 	}
+	select {
+	case <-r.Done():
+		t.Fatal("Done closed while a delivery was in progress")
+	case <-time.After(20 * time.Millisecond):
+	}
+	close(release)
+	<-r.Done()
+	if !finished.Load() {
+		t.Error("Done closed before the delivery returned")
+	}
+	// After Close: Apply works, Subscribe is a no-op, nothing is delivered.
+	called := atomic.Bool{}
+	cancel := r.Subscribe(func(Change) { called.Store(true) })
+	cancel()
+	must(t, r.Apply("a", []Entity{{ID: "switch.b"}}, nil))
+	r.Close()
+	time.Sleep(20 * time.Millisecond)
+	if called.Load() {
+		t.Error("subscriber added after Close was called")
+	}
+	if _, ok := r.Get("switch.b"); !ok {
+		t.Error("Apply after Close lost the entity")
+	}
+	waitGoroutines(t, before)
+}
+
+func waitGoroutines(t *testing.T, before int) {
+	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)
 	for runtime.NumGoroutine() > before && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
