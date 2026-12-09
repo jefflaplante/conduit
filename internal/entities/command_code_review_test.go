@@ -3,6 +3,7 @@ package entities
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -283,5 +284,78 @@ func TestNoAnswerInTime(t *testing.T) {
 	}
 	if a := f.auditLog(); a[len(a)-1].Result != "timeout_unknown" {
 		t.Errorf("audit %+v", a[len(a)-1])
+	}
+}
+
+// A source that panics during a coded disarm: the panic propagates, the
+// entity is not left "already running", and the attempt is not counted.
+func TestCodedExecutionPanicReleasesTheEntity(t *testing.T) {
+	f := newArmFixture(t, true)
+	for i := 0; i < codeFailLimit-1; i++ {
+		disarmWith(t, f, "c1", "0000")
+		f.clock.Add(time.Second)
+	}
+	f.src.mu.Lock()
+	f.src.exec = func(string, Command) error { panic("panel driver bug") }
+	f.src.mu.Unlock()
+	r := f.tap("c1", alarmID, ActionDisarm, nil, "", "")
+	func() {
+		defer func() {
+			if p := recover(); p != "panel driver bug" {
+				t.Errorf("recovered %v", p)
+			}
+		}()
+		f.tap("c1", alarmID, ActionDisarm, nil, r.ConfirmToken, "0000")
+		t.Error("the panic did not propagate")
+	}()
+	if f.cmd.codes.running(alarmID) {
+		t.Fatal("the entity is still marked running")
+	}
+	// Not stuck, and the count is unchanged: one more wrong code (the 5th)
+	// locks out, the panicking one did not count.
+	armPanel(f, true)
+	f.clock.Add(time.Second)
+	if r := disarmWith(t, f, "c1", "0000"); r.Code != CodeDenied {
+		t.Fatalf("after the panic: %+v", r)
+	}
+	if r := disarmWith(t, f, "c1", "4321"); r.Code != CodeRateLimited {
+		t.Fatalf("count changed by the panic: %+v", r)
+	}
+}
+
+// A coded disarm refused by the per-entity command rate limit releases
+// the entity.
+func TestCodedDisarmRateLimitedReleasesTheEntity(t *testing.T) {
+	f := newCmdFixture(t, ControlConfig{Allow: []string{alarmID}, Rate: RateConfig{PerEntityBurst: 1, PerEntityPerMinute: 1}})
+	armPanel(f, true)
+	if r := disarmWith(t, f, "c1", "4321"); !r.OK {
+		t.Fatalf("first disarm: %+v", r)
+	}
+	r := disarmWith(t, f, "c1", "4321")
+	if r.Code != CodeRateLimited || !strings.Contains(r.Internal.Error(), "command rate limit") {
+		t.Fatalf("second disarm: %+v", r)
+	}
+	if f.cmd.codes.running(alarmID) {
+		t.Fatal("stuck running after the rate-limit refusal")
+	}
+	f.clock.Add(2 * time.Minute)
+	if r := disarmWith(t, f, "c1", "4321"); !r.OK {
+		t.Fatalf("later disarm: %+v", r)
+	}
+}
+
+// A confirm-kind token for the disarm binding is no code token: disarm
+// asks for the code and nothing runs.
+func TestDisarmRefusesConfirmKindToken(t *testing.T) {
+	f := newArmFixture(t, true)
+	e, _ := f.reg.Get(alarmID)
+	binding, err := bindingOf("c1", e.Identity, Command{Entity: alarmID, Action: ActionDisarm})
+	must(t, err)
+	tok, err := f.cmd.tokens.issue("c1", binding, NeedsConfirm, f.clock.Now())
+	must(t, err)
+	n := len(f.src.calls())
+	r := f.tap("c1", alarmID, ActionDisarm, nil, tok, "4321")
+	if r.OK || r.Needs != NeedsCode || r.ConfirmToken == tok || len(f.src.calls()) != n {
+		t.Fatalf("%+v (%d calls)", r, len(f.src.calls())-n)
 	}
 }
