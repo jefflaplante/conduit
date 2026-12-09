@@ -639,7 +639,15 @@ otherwise). Checks, in order:
 | Action or value does not suit the device | `invalid` |
 | Confirm needed, rate limits | see below |
 | Publish failed | `failed` |
-| No answer within 3 seconds (Home Assistant: 5, 9 for a scene, or 20 for a lock, cover, alarm panel or thermostat: see "Home Assistant") | `unavailable`, "No answer in time; it may still have gone through.", audited `timeout_unknown` |
+| No answer within 3 seconds (Home Assistant: 5, 9 for a scene, or 20 for a lock, cover, alarm panel or thermostat: see "Home Assistant") | `unavailable`, "No answer in time; it may still have gone through.", with `"no_answer": true` (v1.6), audited `timeout_unknown` |
+
+`no_answer` (contract v1.6) is `true` only on that last row: the outcome is
+unknown and the device may still act. It is only ever sent with `ok: false`
+and `code: "unavailable"`, and is omitted otherwise, so other frames are
+byte for byte what they were. A client shows "No answer in time. It may
+still have gone through." instead of its text for `unavailable` ("Device
+offline"), drops any optimistic state as for a failure and waits for
+`entity_state`; without the field (older gateways) nothing changes.
 
 The policy table is enforced here even while the tool policy is otherwise in
 shadow mode, as for direct MQTT publishes; with `tool_policy.mode: off` it
@@ -987,7 +995,7 @@ Assistant command 5 s; zigbee2mqtt publishes keep 3 s. The gateway's
 budgets and haclient's own call deadlines come from one table
 (`ha.CallClassOf`). A command that gets no answer in time
 is answered `unavailable` with "No answer in time; it may still have gone
-through." and audited `result=timeout_unknown`: the device may have acted. The client contract is unchanged: the client reverts an
+through." and `"no_answer": true`, and audited `result=timeout_unknown`: the device may have acted. The client contract is unchanged: the client reverts an
 optimistic state after 3 s without a confirming `entity_state`, and for a
 lock, cover or alarm control it stops waiting for the `entity_result` after
 10 s and shows "No answer from the gateway". The gateway sends the

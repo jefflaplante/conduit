@@ -1,10 +1,14 @@
 package gateway
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
+	"conduit/internal/entities"
 	"conduit/internal/policy"
+	"conduit/internal/protocol"
 	"conduit/internal/tools/types"
 )
 
@@ -205,8 +209,45 @@ func TestEntityCommandBrokerDown(t *testing.T) {
 	c := eh.client(t, "owner", eh.key)
 	r := eh.command(t, c, entityCmd("ec_1", "light.kitchen_ceiling", "turn_on", "", "", ""))
 	wantEntityResult(t, r, "ec_1", "light.kitchen_ceiling", "unavailable")
+	if _, has := r["no_answer"]; has {
+		t.Errorf("an offline device is not a missing answer: %v", r)
+	}
 	if pubs := eh.mqtt.published(); len(pubs) != 0 {
 		t.Fatalf("published %+v", pubs)
+	}
+}
+
+// no_answer is sent only with ok false and code unavailable: a Result
+// that sets NoAnswer with any other outcome is sent without it.
+func TestEntityResultFrameNoAnswer(t *testing.T) {
+	tap := entityTap{requestID: "ec_1", entity: "lock.back_door", action: "lock"}
+	cases := []struct {
+		name string
+		r    entities.Result
+		want bool
+	}{
+		{"timed out", entities.Result{Code: entities.CodeUnavailable, Error: "No answer in time.", NoAnswer: true}, true},
+		{"offline", entities.Result{Code: entities.CodeUnavailable, Error: "Device offline."}, false},
+		{"ok", entities.Result{OK: true, Code: entities.CodeUnavailable, NoAnswer: true}, false},
+		{"failed", entities.Result{Code: entities.CodeFailed, NoAnswer: true}, false},
+		{"rate limited", entities.Result{Code: entities.CodeRateLimited, NoAnswer: true}, false},
+		{"needs confirm", entities.Result{Code: entities.CodeUnavailable, Needs: entities.NeedsConfirm, NoAnswer: true}, false},
+	}
+	for _, tc := range cases {
+		f := entityResultFrame(tap, tc.r, time.Now())
+		if f.NoAnswer != tc.want {
+			t.Errorf("%s: no_answer = %t, want %t", tc.name, f.NoAnswer, tc.want)
+		}
+		b, err := json.Marshal(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if has := strings.Contains(string(b), `"no_answer"`); has != tc.want {
+			t.Errorf("%s: frame %s", tc.name, b)
+		}
+		if f.RequestID != "ec_1" || f.Entity != "lock.back_door" || f.Type != protocol.TypeEntityResult {
+			t.Errorf("%s: frame %+v", tc.name, f)
+		}
 	}
 }
 
@@ -221,7 +262,7 @@ func TestEntityHomeDisabled(t *testing.T) {
 	}
 	h.gw.handleEntityCommand(c, entityCmd("ec_1", "light.kitchen_ceiling", "turn_on", "", "", ""))
 	r := waitFrame(t, c)
-	if r["type"] != "entity_result" || r["code"] != "unavailable" || r["request_id"] != "ec_1" {
+	if _, has := r["no_answer"]; r["type"] != "entity_result" || r["code"] != "unavailable" || r["request_id"] != "ec_1" || has {
 		t.Fatalf("result %v", r)
 	}
 	noFrame(t, c)
