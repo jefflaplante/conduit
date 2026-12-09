@@ -68,6 +68,7 @@ type Options struct {
 type timing struct {
 	callTimeout      time.Duration // one service call
 	slowCallTimeout  time.Duration // one call to a lock, cover, alarm panel or thermostat
+	sceneCallTimeout time.Duration // one scene.turn_on (waits for the scene's devices)
 	requestTimeout   time.Duration // one WebSocket command during sync
 	handshakeTimeout time.Duration
 	pingInterval     time.Duration
@@ -86,8 +87,9 @@ type timing struct {
 }
 
 var defaultTiming = timing{
-	callTimeout:      5 * time.Second,
-	slowCallTimeout:  20 * time.Second,
+	callTimeout:      ha.OrdinaryCallTimeout,
+	slowCallTimeout:  ha.SlowCallTimeout,
+	sceneCallTimeout: ha.SceneCallTimeout,
 	requestTimeout:   60 * time.Second,
 	handshakeTimeout: 10 * time.Second,
 	pingInterval:     30 * time.Second,

@@ -120,7 +120,7 @@ func TestCleanTextAndLists(t *testing.T) {
 		"zero\u200bwidth":         "zerowidth",
 		"bidi\u202Eevil\u202C":    "bidievil",
 		"isolate\u2066x\u2069":    "isolatex",
-		"line\u2028para\u2029end": "lineparaend",
+		"line\u2028para\u2029end": "line para end",
 		"nbsp\u00a0\u00a0run":     "nbsp run",
 		"bom\ufeff":               "bom",
 		"ctl\x00\x1b[31mred":      "ctl[31mred",

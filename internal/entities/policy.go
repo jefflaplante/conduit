@@ -74,6 +74,15 @@ var DefaultRate = RateConfig{PerEntityBurst: 5, PerEntityPerMinute: 60, GlobalBu
 // rule, not a default.
 var alwaysLocked = map[string]bool{DomainLock: true, DomainAlarm: true}
 
+// confirmByDefault are the domains that are confirm when no tier list
+// names them, whether or not their source can command them: what a scene
+// or script does is opaque to the gateway (it may move a lock or a door).
+// They are deliberately not in DefaultTiers, so a config that replaces
+// the confirm list without naming them leaves them confirm (not the
+// settable fallback, and never direct), and an owner can name them under
+// direct or locked without restating the default confirm list.
+var confirmByDefault = map[string]bool{DomainScene: true, DomainScript: true}
+
 // readOnlyDomains never accept commands, whatever a source claims.
 var readOnlyDomains = map[string]bool{DomainSensor: true, DomainBinarySensor: true}
 
@@ -204,7 +213,8 @@ func validDomain(d string) bool {
 
 // TierOf returns the tier of an entity. settable says whether its source
 // has a command path; it only matters for domains the policy does not list,
-// which are confirm when settable and direct (inert) otherwise.
+// which are confirm when settable and direct (inert) otherwise, except
+// scene and script, which are confirm either way (confirmByDefault).
 func (p *Policy) TierOf(id string, settable bool) Tier {
 	d := DomainOf(id)
 	if alwaysLocked[d] {
@@ -219,7 +229,7 @@ func (p *Policy) TierOf(id string, settable bool) Tier {
 	if t, ok := p.domain[d]; ok {
 		return t
 	}
-	if settable {
+	if settable || confirmByDefault[d] {
 		return TierConfirm
 	}
 	return TierDirect

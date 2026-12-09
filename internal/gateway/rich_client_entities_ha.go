@@ -27,26 +27,33 @@ import (
 //   - Commands to its locks, covers, alarm panels and thermostats wait for
 //     the device in Home Assistant: they get slowTimeout (20 s; 40 s for a
 //     thermostat mode and temperature change) and their own per-connection
-//     bound (trySlowControl); its other entities haTimeout (5 s, haclient's
-//     own call timeout); zigbee2mqtt keeps cmdTimeout (3 s).
+//     bound (trySlowControl); its scenes sceneTimeout (9 s) and the same
+//     bound; its other entities haTimeout (5 s); zigbee2mqtt keeps
+//     cmdTimeout (3 s). The Home Assistant budgets match haclient's call
+//     deadlines through ha.CallClassOf.
 //   - auth_invalid ends the transport for good (haclient logs it once at
 //     Error); the health check stays crit until the config changes and
 //     the gateway restarts.
 
-// haCommandTimeout bounds any other command to a Home Assistant entity:
-// haclient allows a service call 5 s.
-const haCommandTimeout = 5 * time.Second
+// haCommandTimeout bounds any other command to a Home Assistant entity
+// (haclient allows a service call as long).
+const haCommandTimeout = ha.OrdinaryCallTimeout
 
 // haSlowCommandTimeout bounds a command to a Home Assistant lock, cover,
 // alarm panel or thermostat: Home Assistant answers those service calls
-// only once the device has (haclient allows 20 s for them).
-const haSlowCommandTimeout = 20 * time.Second
+// only once the device has.
+const haSlowCommandTimeout = ha.SlowCallTimeout
 
-// haSlowDomains are the domains whose Home Assistant service calls block
-// until the device answers.
-var haSlowDomains = map[string]bool{
-	entities.DomainLock: true, entities.DomainCover: true, entities.DomainAlarm: true, entities.DomainClimate: true,
-}
+// haSceneCommandTimeout bounds a scene: scene.turn_on answers once the
+// scene's devices are set. It stays under the client's 10 s busy release.
+const haSceneCommandTimeout = ha.SceneCallTimeout
+
+// Which Home Assistant commands are slow, and their budgets, come from
+// ha.CallClassOf, the table haclient's call deadlines read too: locks,
+// covers, alarm panels and thermostats (wait for the device), scenes
+// (scene.turn_on waits for its member devices); everything else,
+// script.turn_on included (it returns once the script has started), is
+// ordinary.
 
 // haTransport is what the wiring needs from *haclient.Client; tests
 // substitute a fake.
@@ -196,18 +203,18 @@ func (w *haWiring) stop(logger *slog.Logger) {
 // commandTimeout is the budget of one command to id: slowTimeout for a
 // Home Assistant lock, cover, alarm panel or thermostat, twice that for a
 // thermostat change of mode and temperature (two service calls, each of
-// which may wait for the device), haTimeout for any other Home Assistant
-// entity, cmdTimeout for everything else (zigbee2mqtt publishes).
+// which may wait for the device), sceneTimeout for a scene, haTimeout for
+// any other Home Assistant entity, cmdTimeout for everything else
+// (zigbee2mqtt publishes).
 func (h *homeEntities) commandTimeout(id string, value map[string]any) time.Duration {
 	if h.ha != nil && h.reg.SourceOf(id) == h.ha.src.Name() {
-		if !haSlowDomains[entities.DomainOf(id)] {
-			return orDefault(h.haTimeout, haCommandTimeout)
+		domain := entities.DomainOf(id)
+		d := ha.CallClassOf(domain).Timeout(orDefault(h.haTimeout, haCommandTimeout),
+			orDefault(h.slowTimeout, haSlowCommandTimeout), orDefault(h.sceneTimeout, haSceneCommandTimeout))
+		if domain == entities.DomainClimate && climateTwoCalls(value) {
+			return 2 * d
 		}
-		slow := orDefault(h.slowTimeout, haSlowCommandTimeout)
-		if entities.DomainOf(id) == entities.DomainClimate && climateTwoCalls(value) {
-			return 2 * slow
-		}
-		return slow
+		return d
 	}
 	return orDefault(h.cmdTimeout, entityCommandTimeout)
 }
@@ -230,9 +237,9 @@ func climateTwoCalls(value map[string]any) bool {
 }
 
 // slowCommand reports whether a command to id goes to Home Assistant in a
-// domain whose service calls wait for the device.
+// domain whose service calls wait for devices (a slow domain or a scene).
 func (h *homeEntities) slowCommand(id string) bool {
-	return h.ha != nil && haSlowDomains[entities.DomainOf(id)] && h.reg.SourceOf(id) == h.ha.src.Name()
+	return h.ha != nil && ha.CallClassOf(entities.DomainOf(id)) != ha.CallOrdinary && h.reg.SourceOf(id) == h.ha.src.Name()
 }
 
 // maxSlowInFlight bounds the slow Home Assistant commands one connection

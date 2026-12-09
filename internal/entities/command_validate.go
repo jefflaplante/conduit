@@ -20,6 +20,10 @@ const (
 var hvacModes = map[string]bool{"off": true, "heat": true, "cool": true, "heat_cool": true, "auto": true}
 var armModes = map[string]bool{"home": true, "away": true, "night": true}
 
+// runDomains are the domains whose only action is run (home contract
+// v1.5).
+var runDomains = map[string]bool{DomainScene: true, DomainScript: true}
+
 // resolveToggle turns toggle into an explicit turn_on/turn_off from the
 // entity's known state, so nothing ever sends a blind TOGGLE to a device.
 func resolveToggle(e Entity, c Command) (Command, error) {
@@ -48,7 +52,17 @@ func resolveToggle(e Entity, c Command) (Command, error) {
 // CodeInvalid; value contents are named only by key, never echoed for
 // arm/disarm.
 func validateCommand(e Entity, c Command) error {
+	if runDomains[e.Domain] != (c.Action == ActionRun) {
+		// A scene or script takes run and nothing else; nothing else
+		// takes run.
+		return unsupported(e, c)
+	}
 	switch c.Action {
+	case ActionRun:
+		if !hasCap(e, CapRun) {
+			return unsupported(e, c)
+		}
+		return noValue(c)
 	case ActionTurnOn:
 		if !hasCap(e, CapOnOff) {
 			return unsupported(e, c)

@@ -96,11 +96,19 @@ func (g *Gateway) HomePrepare(cmd entities.Command) (types.HomePrepared, error) 
 }
 
 // HomeExecute implements types.HomeService. Do audits the outcome through
-// auditEntityEvent, which recognises the agent by its Origin.
+// auditEntityEvent, which recognises the agent by its Origin. run (a scene
+// or script) is refused unless the caller is approved and interactive.
 func (g *Gateway) HomeExecute(ctx context.Context, p entities.Prepared, caller types.HomeCaller) entities.Result {
 	h := g.homeEntities
 	if h == nil {
 		return entities.Result{Code: errHomeOff.Code, Error: errHomeOff.Msg}
+	}
+	if p.Command.Action == entities.ActionRun && !(caller.Approved && caller.Interactive) {
+		// A scene or script runs only with a person's approval in a live
+		// conversation. The Home tool already asks for it; this holds for
+		// any other caller of HomeExecute too.
+		g.auditAgentEntity(p.Command.Entity, p.Command.Action, string(p.Tier), "refused_unapproved", "run without an approval in an interactive turn", caller)
+		return entities.Result{Code: entities.CodeDenied, Error: "a scene or script runs only after the owner approves it in a live conversation; nothing was sent"}
 	}
 	if g.draining() {
 		g.auditAgentEntity(p.Command.Entity, p.Command.Action, string(p.Tier), "draining", "", caller)

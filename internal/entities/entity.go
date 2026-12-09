@@ -24,6 +24,11 @@ const (
 	DomainAlarm        = "alarm_control_panel"
 	DomainSensor       = "sensor"
 	DomainBinarySensor = "binary_sensor"
+	// DomainScene and DomainScript are Home Assistant scenes and scripts
+	// (home contract v1.5): one action, run, and no state the gateway can
+	// predict.
+	DomainScene  = "scene"
+	DomainScript = "script"
 )
 
 // Capabilities, as listed in the wire contract.
@@ -38,6 +43,8 @@ const (
 	CapTargetTemperature = "target_temperature"
 	CapHVACMode          = "hvac_mode"
 	CapArm               = "arm"
+	// CapRun is a scene's or script's one control: the run action.
+	CapRun = "run"
 )
 
 // StateUnknown is the state of an entity nothing has reported yet, and of
@@ -122,6 +129,8 @@ const (
 	ActionUnlock  = "unlock"
 	ActionArm     = "arm"
 	ActionDisarm  = "disarm"
+	// ActionRun activates a scene or starts a script. It takes no value.
+	ActionRun = "run"
 )
 
 type entityJSON struct {
@@ -286,10 +295,11 @@ func sanitize(e Entity) (Entity, bool) {
 }
 
 // cleanText makes untrusted text safe to show and to put in a prompt: it
-// drops invalid UTF-8 and every control (Cc), format (Cf: zero-width
-// characters, bidi overrides and isolates), line-separator (Zl) and
-// paragraph-separator (Zp) character, collapses whitespace runs to one
-// space, trims, and clips to max runes.
+// drops invalid UTF-8 and every control (Cc) and format (Cf: zero-width
+// characters, bidi overrides and isolates) character, turns line (Zl) and
+// paragraph (Zp) separators into spaces like any other whitespace (so
+// "Movie\u2028night" reads "Movie night", never as two lines), collapses
+// whitespace runs to one space, trims, and clips to max runes.
 func cleanText(s string, max int) string {
 	if s == "" {
 		return s
@@ -298,10 +308,10 @@ func cleanText(s string, max int) string {
 	n := 0
 	space := false
 	for _, r := range strings.ToValidUTF8(s, "") {
-		if r == utf8.RuneError || unicode.In(r, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp) {
+		if r == utf8.RuneError || unicode.In(r, unicode.Cc, unicode.Cf) {
 			continue
 		}
-		if unicode.IsSpace(r) {
+		if unicode.IsSpace(r) || unicode.In(r, unicode.Zl, unicode.Zp) {
 			space = n > 0
 			continue
 		}
@@ -441,7 +451,7 @@ func toFloat(v any) (float64, bool) {
 var knownCapabilities = map[string]bool{
 	CapOnOff: true, CapBrightness: true, CapColorTemp: true, CapPercentage: true,
 	CapPosition: true, CapStop: true, CapLock: true, CapTargetTemperature: true,
-	CapHVACMode: true, CapArm: true,
+	CapHVACMode: true, CapArm: true, CapRun: true,
 }
 
 func cleanCapabilities(in []string) []string {

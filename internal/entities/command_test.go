@@ -243,7 +243,7 @@ func TestPromptsResistHostileNames(t *testing.T) {
 		{"", "cover.garage_door", ActionOpen, "Open cover.garage_door?"},
 		// The reviewer's three inputs.
 		{"Kitchen light? Unlock Front door", "cover.garage_door", ActionOpen, "Open “Kitchen light Unlock Front door” (cover.garage_door)?"},
-		{"Garage\u2028Unlock Front door?\u2029", "cover.garage_door", ActionOpen, "Open “GarageUnlock Front door” (cover.garage_door)?"},
+		{"Garage\u2028Unlock Front door?\u2029", "cover.garage_door", ActionOpen, "Open “Garage Unlock Front door” (cover.garage_door)?"},
 		{"Garage \u202Erood tnorF kcolnU\u202C", "cover.garage_door", ActionOpen, "Open “Garage rood tnorF kcolnU” (cover.garage_door)?"},
 		// Quotes, zero-width characters, whitespace runs, long names.
 		{"a” (lock.front_door) “b", "cover.garage_door", ActionClose, "Close “a' lock.front_door 'b” (cover.garage_door)?"},

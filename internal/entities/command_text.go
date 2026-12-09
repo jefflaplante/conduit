@@ -14,6 +14,16 @@ var verbs = map[string]string{
 	ActionTurnOn: "Turn on", ActionTurnOff: "Turn off", ActionSet: "Change",
 	ActionOpen: "Open", ActionClose: "Close", ActionStop: "Stop",
 	ActionLock: "Lock", ActionUnlock: "Unlock", ActionArm: "Arm", ActionDisarm: "Disarm",
+	ActionRun: "Run",
+}
+
+// verbFor is the verb of a prompt or description: verbs, except that a
+// scene is activated (home contract v1.5).
+func verbFor(e Entity, action string) string {
+	if action == ActionRun && DomainOf(e.ID) == DomainScene {
+		return "Activate"
+	}
+	return verbs[action]
 }
 
 // genericMessages are the only error texts a client is sent for a tap.
@@ -57,7 +67,7 @@ func promptFor(e Entity, action string) string {
 	if action == ActionDisarm {
 		return codePrompt(e, ActionDisarm)
 	}
-	return verbs[action] + " " + target(e) + "?"
+	return verbFor(e, action) + " " + target(e) + "?"
 }
 
 // Prepared is a command checked against the registry at one moment,
@@ -167,7 +177,7 @@ func (c *Commander) Describe(cmd Command) (string, Tier, error) {
 // describe writes the verb, the target and the validated value in key
 // order.
 func describe(e Entity, cmd Command) string {
-	s := verbs[cmd.Action] + " " + target(e)
+	s := verbFor(e, cmd.Action) + " " + target(e)
 	if len(cmd.Value) > 0 {
 		keys := make([]string, 0, len(cmd.Value))
 		for k := range cmd.Value {

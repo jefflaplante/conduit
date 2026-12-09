@@ -227,6 +227,19 @@ func compile(id string, t target, c entities.Command) ([]serviceCall, error) {
 		return compileClimate(id, t, c)
 	case entities.DomainAlarm:
 		return compileAlarm(id, t, c)
+	case entities.DomainScene, entities.DomainScript:
+		// scene.turn_on / script.turn_on with entity_id alone: never
+		// variables, a transition or any other key, whatever the command
+		// carried. HA answers script.turn_on once the script has STARTED,
+		// not when it finishes (the script integration runs it in the
+		// background; calling script.<name> instead would wait), so this
+		// is an ordinary 5 s call. A scene's turn_on waits until HA has
+		// applied the scene's states, so it has its own 9 s class
+		// (timeouts.go). Neither behaviour has been verified against a
+		// real instance.
+		if c.Action == entities.ActionRun && noValue {
+			return one("turn_on")
+		}
 	}
 	return bad()
 }

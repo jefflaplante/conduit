@@ -289,6 +289,12 @@ func TestServiceCallOverWebSocket(t *testing.T) {
 	if err := c.CallService(short, "lock", "slow_lock", nil); !errors.As(err, &ce) || ce.Kind != ha.KindTimeout {
 		t.Errorf("caller's shorter ctx not honoured: %v", err)
 	}
+	// A scene gets its own class (shortened here; 9 s by default): longer
+	// than a light's.
+	time.Sleep(400 * time.Millisecond)
+	if err := c.CallService(ctx, "scene", "slow_light", nil); err != nil {
+		t.Errorf("scene within its timeout: %v", err)
+	}
 	f.mu.Lock()
 	rest := len(f.restCalls)
 	f.mu.Unlock()
@@ -444,7 +450,7 @@ func TestCancelDuringAuth(t *testing.T) {
 	}))
 	defer srv.Close()
 	c, err := newClient(Options{Config: ha.Config{URL: srv.URL, Token: testToken}}, timing{
-		callTimeout: time.Second, slowCallTimeout: time.Second, requestTimeout: time.Second, handshakeTimeout: time.Minute,
+		callTimeout: time.Second, slowCallTimeout: time.Second, sceneCallTimeout: time.Second, requestTimeout: time.Second, handshakeTimeout: time.Minute,
 		pingInterval: time.Minute, readTimeout: time.Minute, backoffMin: time.Second, backoffMax: time.Second,
 		stableAfter: time.Minute, pollInterval: time.Minute, registryMinGap: time.Second, registryDebounce: time.Second,
 		maxMessage: 1 << 20, maxQueued: 10})

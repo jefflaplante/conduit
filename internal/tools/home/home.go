@@ -44,7 +44,7 @@ var toolActions = []string{"list", "get", "act", "describe"}
 var agentCommands = []string{
 	entities.ActionTurnOn, entities.ActionTurnOff, entities.ActionToggle, entities.ActionSet,
 	entities.ActionOpen, entities.ActionClose, entities.ActionStop, entities.ActionLock,
-	entities.ActionUnlock, entities.ActionArm,
+	entities.ActionUnlock, entities.ActionArm, entities.ActionRun,
 }
 
 // Name implements types.Tool.
@@ -52,7 +52,7 @@ func (t *Tool) Name() string { return ToolName }
 
 // Description implements types.Tool.
 func (t *Tool) Description() string {
-	return "See and operate the owner's home devices (lights, switches, covers, locks, thermostats, sensors). " +
+	return "See and operate the owner's home devices (lights, switches, covers, locks, thermostats, sensors, Home Assistant scenes and scripts). " +
 		"`list` finds devices (filters: domain, area, controllable_only, query), `get` reads up to 20 by id, " +
 		"`act` sends one command (`entity`, `command`, optional `value`), `describe` explains commands, values and approval. " +
 		"Commands need the owner's approval in this chat (some lights and switches the owner exempted run at once, in a live conversation only); nothing runs from scheduled or automated turns, and an alarm can never be disarmed by you. " +
@@ -70,7 +70,7 @@ func (t *Tool) Parameters() map[string]interface{} {
 				"type": "string", "enum": toolActions,
 				"description": "list: find devices. get: read devices by id. act: send one command. describe: commands, values and approval rules.",
 			},
-			"domain":            map[string]interface{}{"type": "string", "description": "list: only this domain, e.g. light, switch, cover, sensor."},
+			"domain":            map[string]interface{}{"type": "string", "description": "list: only this domain, e.g. light, switch, cover, sensor, scene, script."},
 			"area":              map[string]interface{}{"type": "string", "description": "list: only this area, when the devices report one."},
 			"controllable_only": map[string]interface{}{"type": "boolean", "description": "list: only devices that accept commands."},
 			"query":             map[string]interface{}{"type": "string", "description": "list: only devices whose name or id contains this text (any case)."},
@@ -86,7 +86,7 @@ func (t *Tool) Parameters() map[string]interface{} {
 			},
 			"value": map[string]interface{}{
 				"type":        "object",
-				"description": "act: the command's value, e.g. {\"brightness\": 40} for turn_on or set, {\"position\": 50} for a cover, {\"mode\": \"away\"} for arm.",
+				"description": "act: the command's value, e.g. {\"brightness\": 40} for turn_on or set, {\"position\": 50} for a cover, {\"mode\": \"away\"} for arm. run (scenes and scripts) takes none.",
 			},
 		},
 		"required": []string{"action"},

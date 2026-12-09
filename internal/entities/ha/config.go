@@ -35,12 +35,17 @@ const (
 )
 
 // Domains is every domain the source can take, in the order entities are
-// taken when max_entities is reached: controllable domains first, then
-// sensors. Config.Domains can narrow it, never widen it.
+// taken when max_entities is reached: device domains first, then binary
+// sensors, then scenes and scripts (home contract v1.5; after the binary
+// sensors, so they never displace a door or motion sensor, and before the
+// sensors, so thousands of readings do not starve them), then sensors.
+// Config.Domains can narrow it, never widen it; an empty Config.Domains
+// takes all of them.
 var Domains = []string{
 	entities.DomainLight, entities.DomainSwitch, entities.DomainFan, entities.DomainCover,
 	entities.DomainLock, entities.DomainClimate, entities.DomainAlarm,
-	entities.DomainBinarySensor, entities.DomainSensor,
+	entities.DomainBinarySensor, entities.DomainScene, entities.DomainScript,
+	entities.DomainSensor,
 }
 
 // Config configures the Home Assistant source and its transport. The

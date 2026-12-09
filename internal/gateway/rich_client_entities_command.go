@@ -29,8 +29,9 @@ import (
 //     ask in; the user asks the assistant instead);
 //  8. Commander.Do (availability, controllability, value, confirmation
 //     or code, rate limits, publish), with a 3-second budget (5 seconds
-//     for a Home Assistant entity, 20 for a Home Assistant lock, cover,
-//     alarm panel or thermostat: commandTimeout). Such a slow command has
+//     for a Home Assistant entity, 9 for a Home Assistant scene, 20 for a
+//     Home Assistant lock, cover, alarm panel or thermostat:
+//     commandTimeout). Such a slow command (scenes included) has
 //     its own per-connection bound of 4 and never runs inline on the read
 //     loop: over it, it is refused rate_limited (trySlowControl). No answer
 //     in time is unavailable, audited "timeout_unknown" (the device may

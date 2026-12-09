@@ -20,7 +20,9 @@ import (
 //  3. the command is validated against the registry and frozen
 //     (HomePrepare): unknown, offline or read-only devices and bad values
 //     are refused, nothing is sent;
-//  4. by tier: direct needs approval unless the turn is interactive AND
+//  4. run (a scene or script) always needs approval and is refused
+//     outright from a non-interactive turn, whatever its tier;
+//     otherwise by tier: direct needs approval unless the turn is interactive AND
 //     the MQTT tool would publish the same topic without asking
 //     (HomePrepared.Exempt); confirm always needs approval; locked always
 //     needs approval and is refused outright from a non-interactive turn
@@ -79,6 +81,19 @@ func (t *Tool) act(ctx context.Context, args map[string]interface{}) *types.Tool
 		return refusal(entities.CodeUnavailable, p.Text+" is offline")
 	}
 
+	if p.Command.Action == entities.ActionRun {
+		// A scene or script does whatever its author made it do (a lock, a
+		// door): whatever its tier, it always needs the owner's approval
+		// and never runs from a turn without a person in it, so it never
+		// reaches the exemption shortcut below.
+		if !caller.Interactive {
+			t.svc.HomeAudit(entity, p.Command.Action, p.Tier, "refused_noninteractive", "run from "+caller.Source, caller)
+			return failure("refused_noninteractive", fmt.Sprintf(
+				"NOT SENT: %s runs a scene or script, which you may do only in a live conversation with the owner, who approves it; this turn is not one (origin: %s). Do not retry from here.",
+				p.Text, caller.Source))
+		}
+		return t.requestApproval(ctx, p, caller)
+	}
 	needsApproval := true
 	switch p.Tier {
 	case entities.TierLocked:

@@ -55,6 +55,10 @@ var homePolicyProbe = []string{
 	"home.climate.set", "home.valve.open", "home.lock.unlock", "home.alarm_control_panel.disarm",
 }
 
+// homeHAPolicyProbe is added to homePolicyProbe when a Home Assistant
+// source is configured.
+var homeHAPolicyProbe = []string{"home.alarm_control_panel.arm", "home.scene.run", "home.script.run"}
+
 // homeEntities is the wiring of the home entity registry.
 type homeEntities struct {
 	reg  *entities.Registry
@@ -74,8 +78,9 @@ type homeEntities struct {
 	haErr string
 	// cmdTimeout bounds one command; haTimeout one to a Home Assistant
 	// entity, slowTimeout one to a Home Assistant lock, cover, alarm panel
-	// or thermostat (commandTimeout).
-	cmdTimeout, haTimeout, slowTimeout time.Duration
+	// or thermostat, sceneTimeout one to a Home Assistant scene
+	// (commandTimeout).
+	cmdTimeout, haTimeout, slowTimeout, sceneTimeout time.Duration
 
 	push     *entityPusher
 	logger   *slog.Logger
@@ -173,16 +178,17 @@ func newHomeEntities(hc config.HomeConfig, pub entities.Publisher, logger *slog.
 		return nil, err
 	}
 	h := &homeEntities{
-		usesMQTT:    hc.NeedsMQTT(),
-		readOnly:    hc.NeedsMQTT() && pub == nil,
-		cmdTimeout:  entityCommandTimeout,
-		haTimeout:   haCommandTimeout,
-		slowTimeout: haSlowCommandTimeout,
-		startedAt:   time.Now(),
-		mapTopics:   map[string]struct{}{},
-		logger:      logger,
-		dropLogs:    ratelimit.NewTokenBuckets(homeDropLogBurst, homeDropLogRate, 1),
-		quietLogs:   ratelimit.NewTokenBuckets(homeDropLogBurst, homeDropLogRate, 1),
+		usesMQTT:     hc.NeedsMQTT(),
+		readOnly:     hc.NeedsMQTT() && pub == nil,
+		cmdTimeout:   entityCommandTimeout,
+		haTimeout:    haCommandTimeout,
+		slowTimeout:  haSlowCommandTimeout,
+		sceneTimeout: haSceneCommandTimeout,
+		startedAt:    time.Now(),
+		mapTopics:    map[string]struct{}{},
+		logger:       logger,
+		dropLogs:     ratelimit.NewTokenBuckets(homeDropLogBurst, homeDropLogRate, 1),
+		quietLogs:    ratelimit.NewTokenBuckets(homeDropLogBurst, homeDropLogRate, 1),
 	}
 	h.reg = entities.NewRegistry(entities.RegistryOptions{
 		Policy: policyCfg,
@@ -293,8 +299,9 @@ func (g *Gateway) warnHomePolicy() {
 	}
 	probe := homePolicyProbe
 	if h := g.homeEntities; h != nil && h.ha != nil {
-		// Home Assistant brings alarm panels that can be armed.
-		probe = append(append([]string(nil), probe...), "home.alarm_control_panel.arm")
+		// Home Assistant brings alarm panels that can be armed, and
+		// scenes and scripts that can be run.
+		probe = append(append([]string(nil), probe...), homeHAPolicyProbe...)
 	}
 	var refused []string
 	for _, r := range eng.Evaluate(tapContext(&Client{}, ""), probeActions(probe)) {
