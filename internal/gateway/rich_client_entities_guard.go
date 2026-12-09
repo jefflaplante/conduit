@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"errors"
 	"fmt"
 
 	"conduit/internal/entities"
@@ -10,39 +11,56 @@ import (
 // may publish a fixed topic and payload directly when the owner exempted
 // the topic from approval (rich_client_action_mqtt.go). With home devices
 // on, that publish must not get around what the entity control of the
-// same device would ask for, so the direct path refuses:
+// same device would ask for. Under the configured zigbee2mqtt base topic
+// the guard fails closed: it ALLOWS only the command topic
+// (<base>/<name>/set or /set/<attribute>) of a device that
 //
-//   - anything under <base>/bridge: zigbee2mqtt's own requests (permit
-//     joining, remove or rename a device, restart), always;
-//   - <base>/<known device>/set (and /set/<attribute>) unless every entity
-//     of that device is direct and controllable: a cover, a lock or any
-//     other guarded entity goes through its entity control, which
-//     confirms;
-//   - <base>/<known device> and its /availability: a message there would
-//     forge the state the device's entity controls show.
+//   - is in the current device list (so nothing passes before the first
+//     list arrives) and derives at least one entity,
+//   - has every derived entity in the registry (a device only partly in
+//     it cannot be judged), and
+//   - has no commandable entity that is not direct and controllable.
+//     Entities with no command path at all (sensors, the power meter of a
+//     plug) do not count; a locked or confirm-tier entity, or one the
+//     policy makes uncontrollable (a lock not on control.allow, every
+//     entity while publishing is off), refuses the whole device.
 //
-// Topics outside the base topic and topics of devices zigbee2mqtt has not
-// announced are left to the exemption gate as before. A refusal is the
-// tap path's mqtt_refused answer and audit (runDirectPublish).
-
-// mqttGuard is installed as actionMQTT.guard when the zigbee2mqtt source
-// is configured. The error is for the log and the audit; the client is
-// told to use the device's own control.
+// Everything else under the base topic is REFUSED: bridge requests
+// (permit join, remove or rename a device), devices the source does not
+// know, /get, and state and availability topics (a message there would
+// forge the state the entity controls show, or be applied to a device
+// when it is announced). Topics outside the base topic are left to the
+// exemption gate as before. The guard covers the one zigbee2mqtt instance
+// configured (home.zigbee2mqtt.base_topic).
+//
+// A refusal is the tap path's mqtt_refused answer and audit
+// (runDirectPublish); the error is for the log and the audit, and the
+// client is told to use the device's own control.
 func (h *homeEntities) mqttGuard(topic string) error {
-	role, list := h.z2m.ClassifyTopic(topic)
-	switch role {
-	case entities.TopicBridge:
-		return fmt.Errorf("zigbee2mqtt bridge topics are never published directly")
-	case entities.TopicDeviceState:
-		return fmt.Errorf("the topic is a known device's state topic")
-	case entities.TopicCommand:
-		if len(list) == 0 {
-			return fmt.Errorf("the device's entities are not in the registry")
+	info := h.z2m.ClassifyTopic(topic)
+	if !info.UnderBase {
+		return nil
+	}
+	switch {
+	case !info.DeviceList:
+		return errors.New("no zigbee2mqtt device list has arrived yet")
+	case info.Role == entities.TopicBridge:
+		return errors.New("zigbee2mqtt bridge topics are never published directly")
+	case info.Role == entities.TopicOther:
+		return errors.New("the topic names no device the gateway knows")
+	case info.Role != entities.TopicCommand:
+		return fmt.Errorf("only a device's set topic may be published directly (this is %s)", info.Role)
+	}
+	for _, e := range info.Entities {
+		if !e.InRegistry {
+			return fmt.Errorf("the device's entity %s is not in the registry", e.ID)
 		}
-		for _, e := range list {
-			if e.Tier != entities.TierDirect || !e.Controllable {
-				return fmt.Errorf("the device has entity %s (tier %s, controllable %t): use its entity control", e.ID, e.Tier, e.Controllable)
-			}
+		if !e.Commandable {
+			continue // a sensor of the same device: nothing to command
+		}
+		if e.View.Tier != entities.TierDirect || !e.View.Controllable {
+			return fmt.Errorf("the device has entity %s (tier %s, controllable %t): use its entity control",
+				e.ID, e.View.Tier, e.View.Controllable)
 		}
 	}
 	return nil

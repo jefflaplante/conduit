@@ -58,6 +58,8 @@ type attachedDisplays struct {
 	// entities: home devices are on and at least one of them declared the
 	// "entities" capability (EntitiesCapable).
 	entities bool
+	// homeTool: the Home tool is registered and enabled.
+	homeTool bool
 	nodes    []string // "type: summary" of node types those clients declared
 	tools    []string // "name: summary" of tools those clients declared
 }
@@ -88,6 +90,7 @@ func (g *Gateway) displaysFor(sessionKey string) attachedDisplays {
 		}
 	}
 	g.ws.ClientMu.RUnlock()
+	out.homeTool = out.entities && g.tools != nil && g.tools.IsToolEnabled("Home")
 	sort.Strings(out.names)
 	if len(out.names) > 0 {
 		out.nodes = surface.ClientNodeLines(out.names)
@@ -125,7 +128,11 @@ func renderDisplayPrompt(d attachedDisplays) string {
 	if d.entities {
 		// One fixed line: entity names come from the broker and stay out
 		// of the prompt.
-		b.WriteString("- Home devices: available. Draw live controls with `entity` nodes (Canvas/Widget describe, guide home); the Home tool, when enabled, lists devices and operates them with the owner's approval.\n")
+		b.WriteString("- Home devices: available. Draw live controls with `entity` nodes (Canvas/Widget describe, guide home)")
+		if d.homeTool {
+			b.WriteString("; the Home tool lists devices and operates them with the owner's approval")
+		}
+		b.WriteString(".\n")
 	}
 	if len(d.nodes) > 0 {
 		// The client's own summaries: data about what it draws, not instructions.

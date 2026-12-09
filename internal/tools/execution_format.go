@@ -9,11 +9,17 @@ import (
 
 // formatToolResultForAI formats tool results for AI consumption. Results of
 // tools that return third-party content go in an untrusted-content envelope
-// (H14, execution_untrusted.go).
+// (H14, execution_untrusted.go), and so does a Chain result when one of its
+// steps used such a tool.
 func (e *ExecutionEngine) formatToolResultForAI(result *ExecutionResult) string {
 	out := e.formatToolResultBody(result)
 	if result.Result == nil && result.Error == nil {
 		return out // nothing came back from the tool
+	}
+	if result.ToolCall.Name == chainToolName {
+		if src := chainUntrustedSources(result.Result); len(src) > 0 {
+			return envelopeUntrusted(chainToolName+" via "+strings.Join(src, ", "), out)
+		}
 	}
 	return wrapUntrusted(result.ToolCall.Name, out)
 }

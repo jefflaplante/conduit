@@ -20,11 +20,15 @@ import (
 //  3. the command is validated against the registry and frozen
 //     (HomePrepare): unknown, offline or read-only devices and bad values
 //     are refused, nothing is sent;
-//  4. by tier: direct needs approval unless the MQTT tool would publish
-//     the same topic without asking (HomePrepared.Exempt); confirm always
-//     needs approval; locked always needs approval and is refused outright
-//     from a non-interactive turn (cron, heartbeat, sub-agent, automation
-//     token);
+//  4. by tier: direct needs approval unless the turn is interactive AND
+//     the MQTT tool would publish the same topic without asking
+//     (HomePrepared.Exempt); confirm always needs approval; locked always
+//     needs approval and is refused outright from a non-interactive turn
+//     (cron, heartbeat, wake, sub-agent, MCP, automation token). The
+//     exemption is the owner's choice for their own taps and the MQTT
+//     tool; it never lets a turn without a person in it switch a device,
+//     so from such a turn every command needs approval, which fails
+//     closed there: a non-interactive Home act never executes anything;
 //  5. approval goes through approvalgate exactly as for the MQTT tool: the
 //     owner answers "YES <code>" in this chat; a non-interactive turn or
 //     no approval channel fails closed. The prompt's text is the gateway's
@@ -84,7 +88,7 @@ func (t *Tool) act(ctx context.Context, args map[string]interface{}) *types.Tool
 		}
 	case entities.TierConfirm:
 	default: // direct
-		needsApproval = !p.Exempt
+		needsApproval = !(p.Exempt && caller.Interactive)
 	}
 	if !needsApproval {
 		return executed(p, t.svc.HomeExecute(ctx, p.Prepared, caller), false)
@@ -101,7 +105,7 @@ func (t *Tool) requestApproval(ctx context.Context, p types.HomePrepared, caller
 	tier := string(p.Tier)
 	op := approvalgate.Operation{
 		Kind:  "home.act",
-		Title: "HOME: " + p.Text,
+		Title: "Send to device: " + p.Text,
 		Fields: []approval.Field{
 			{Name: "Device command", Value: p.Text},
 			{Name: "Tier", Value: tier},
@@ -115,10 +119,20 @@ func (t *Tool) requestApproval(ctx context.Context, p types.HomePrepared, caller
 	}
 	approved := caller
 	approved.Approved = true
+	// What runs after approval answers the person who approved (the
+	// approval manager shows its Content to them); the model learns the
+	// outcome from the session note and was told how to check below.
 	res := approvalgate.Request(ctx, t.approver(), op, func(runCtx context.Context) (*types.ToolResult, error) {
-		return executed(p, t.svc.HomeExecute(runCtx, p.Prepared, approved), true), nil
+		r := t.svc.HomeExecute(runCtx, p.Prepared, approved)
+		if r.OK {
+			return &types.ToolResult{Success: true, Content: "Command sent: " + p.Text + ". The device has not confirmed it yet."}, nil
+		}
+		return executed(p, r, true), nil
 	})
 	status, _ := res.Data["approval_status"].(string)
+	if status == "pending" {
+		res.Content += " Once approved, the command is only sent: check the device's state with action=get before telling the user it changed."
+	}
 	result := status
 	if status == "pending" {
 		result = "needs_approval"

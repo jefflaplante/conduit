@@ -2,6 +2,9 @@ package entities
 
 import (
 	"context"
+	"fmt"
+	"sort"
+	"strings"
 	"testing"
 )
 
@@ -95,55 +98,156 @@ func TestZ2MPreparedCommandSurvivesNoSwap(t *testing.T) {
 
 func TestZ2MClassifyTopic(t *testing.T) {
 	reg, z, _ := newZ2M(t, Z2MConfig{})
+	if info := z.ClassifyTopic("zigbee2mqtt/Desk lamp/set"); !info.UnderBase || info.DeviceList || info.Role != TopicOther {
+		t.Fatalf("before any device list: %+v", info)
+	}
 	if !z.DevicesReceived().IsZero() {
 		t.Fatal("device list reported before any arrived")
 	}
+	powerSensor := `{"type":"numeric","name":"power","property":"power","access":1,"unit":"W"}`
 	send(t, z, "zigbee2mqtt/bridge/devices", "["+
 		deviceWith("0x1", "Desk lamp", switchExpose("", "state"))+","+
 		deviceWith("0x2", "Upstairs", switchExpose("", "state"))+","+
 		deviceWith("0x3", "Upstairs/set/Fan", switchExpose("", "state"))+","+
+		deviceWith("0x5", "Coffee plug", switchExpose("", "state"), powerSensor)+","+
 		deviceWith("0x4", "Bare")+"]")
-	if z.DevicesReceived().IsZero() {
+	if z.DevicesReceived().IsZero() || z.BaseTopic() != "zigbee2mqtt" {
 		t.Fatal("device list not recorded")
 	}
-	if z.BaseTopic() != "zigbee2mqtt" {
-		t.Fatal(z.BaseTopic())
+	type want struct {
+		under bool
+		role  TopicRole
+		ids   string
 	}
-	_, bare := reg.Get("switch.bare")
-	for topic, want := range map[string]struct {
-		role TopicRole
-		ids  string
-	}{
-		"zigbee2mqtt/bridge":                       {TopicBridge, ""},
-		"zigbee2mqtt/bridge/request/permit_join":   {TopicBridge, ""},
-		"zigbee2mqtt/bridge/request/device/remove": {TopicBridge, ""},
-		"zigbee2mqtt/Desk lamp/set":                {TopicCommand, "switch.desk_lamp"},
-		"zigbee2mqtt/Desk lamp/set/state":          {TopicCommand, "switch.desk_lamp"},
-		"zigbee2mqtt/Desk lamp":                    {TopicDeviceState, "switch.desk_lamp"},
-		"zigbee2mqtt/Desk lamp/availability":       {TopicDeviceState, "switch.desk_lamp"},
-		"zigbee2mqtt/Desk lamp/get":                {TopicOther, ""},
-		"zigbee2mqtt/Upstairs/set":                 {TopicCommand, "switch.upstairs"},
-		"zigbee2mqtt/Upstairs/set/Fan/set":         {TopicCommand, "switch.upstairs_set_fan"}, // longest name wins
-		"zigbee2mqtt/Unknown/set":                  {TopicOther, ""},
-		"zigbee2mqtt":                              {TopicOther, ""},
-		"zigbee2mqttx/Desk lamp/set":               {TopicOther, ""},
-		"acme/Desk lamp/set":                       {TopicOther, ""},
-		"zigbee2mqtt/desk lamp/set":                {TopicOther, ""}, // topics are case-sensitive
+	for topic, w := range map[string]want{
+		"zigbee2mqtt/bridge":                       {true, TopicBridge, "[]"},
+		"zigbee2mqtt/bridge/request/permit_join":   {true, TopicBridge, "[]"},
+		"zigbee2mqtt/bridge/request/device/remove": {true, TopicBridge, "[]"},
+		"zigbee2mqtt/Desk lamp/set":                {true, TopicCommand, "[switch.desk_lamp]"},
+		"zigbee2mqtt/Desk lamp/set/state":          {true, TopicCommand, "[switch.desk_lamp]"},
+		"zigbee2mqtt/Desk lamp":                    {true, TopicDeviceState, "[switch.desk_lamp]"},
+		"zigbee2mqtt/Desk lamp/availability":       {true, TopicDeviceState, "[switch.desk_lamp]"},
+		"zigbee2mqtt/Desk lamp/get":                {true, TopicDeviceOther, "[switch.desk_lamp]"},
+		"zigbee2mqtt/Upstairs/set":                 {true, TopicCommand, "[switch.upstairs]"},
+		"zigbee2mqtt/Upstairs/set/Fan/set":         {true, TopicCommand, "[switch.upstairs_set_fan]"}, // longest name wins
+		"zigbee2mqtt/Coffee plug/set":              {true, TopicCommand, "[sensor.coffee_plug_power switch.coffee_plug]"},
+		"zigbee2mqtt/Unknown/set":                  {true, TopicOther, "[]"},
+		"zigbee2mqtt/Bare/set":                     {true, TopicOther, "[]"}, // no entity derived: not known
+		"zigbee2mqtt":                              {true, TopicOther, "[]"},
+		"zigbee2mqtt/desk lamp/set":                {true, TopicOther, "[]"}, // topics are case-sensitive
+		"zigbee2mqttx/Desk lamp/set":               {false, TopicOther, "[]"},
+		"acme/Desk lamp/set":                       {false, TopicOther, "[]"},
 	} {
-		role, es := z.ClassifyTopic(topic)
-		got := ""
-		if len(es) > 0 {
-			got = es[0].ID
+		info := z.ClassifyTopic(topic)
+		var got []string
+		for _, e := range info.Entities {
+			if !e.InRegistry || e.View.ID != e.ID {
+				t.Errorf("%q: %s not in the registry view", topic, e.ID)
+			}
+			got = append(got, e.ID)
 		}
-		if role != want.role || got != want.ids || len(es) > 1 {
-			t.Errorf("%q: %s %v, want %s %s", topic, role, ids(es), want.role, want.ids)
+		sort.Strings(got)
+		if info.UnderBase != w.under || info.Role != w.role || fmt.Sprint(got) != w.ids || info.UnderBase && !info.DeviceList {
+			t.Errorf("%q: %+v %v, want %+v", topic, info, got, w)
 		}
 	}
-	// A device the source derives nothing from is not one it knows.
-	if role, es := z.ClassifyTopic("zigbee2mqtt/Bare/set"); bare || role != TopicOther || len(es) != 0 {
-		t.Errorf("a device with no entities: %s %v", role, ids(es))
+	for _, e := range z.ClassifyTopic("zigbee2mqtt/Coffee plug/set").Entities {
+		if e.Commandable != (e.ID == "switch.coffee_plug") {
+			t.Errorf("%s commandable = %v", e.ID, e.Commandable)
+		}
 	}
 	if e := mustGet(t, reg, "switch.desk_lamp"); e.Tier != TierDirect || !e.Controllable {
 		t.Errorf("fixture: %+v", e)
+	}
+}
+
+// An entity the registry refused (full) is reported as not in it, so a
+// caller can tell a device that is only partly in the registry.
+func TestZ2MClassifyTopicPartialRegistry(t *testing.T) {
+	reg := newReg(t, RegistryOptions{MaxEntities: 1})
+	z, err := NewZ2M(Z2MConfig{}, reg, &fakePublisher{})
+	must(t, err)
+	lockExpose := `{"type":"lock","features":[{"type":"binary","name":"state","property":"state","access":7,"value_on":"LOCK","value_off":"UNLOCK"}]}`
+	_ = z.HandleMessage("zigbee2mqtt/bridge/devices", []byte("["+deviceWith("0x1", "Combo", switchExpose("", "state_l1"), lockExpose)+"]"), true)
+	info := z.ClassifyTopic("zigbee2mqtt/Combo/set")
+	in := 0
+	for _, e := range info.Entities {
+		if e.InRegistry {
+			in++
+		}
+	}
+	if info.Role != TopicCommand || len(info.Entities) != 2 || in != 1 {
+		t.Fatalf("%+v", info)
+	}
+}
+
+func TestRegistryCounts(t *testing.T) {
+	f := newCmdFixture(t, ControlConfig{Allow: []string{"lock.front_door"}})
+	total, avail, ctrl := f.reg.Counts()
+	all := f.reg.List(Filter{})
+	wantAvail, wantCtrl := 0, 0
+	for _, e := range all {
+		if e.Available {
+			wantAvail++
+		}
+		if e.Controllable {
+			wantCtrl++
+		}
+	}
+	if total != len(all) || avail != wantAvail || ctrl != wantCtrl || total != 8 || avail != 7 {
+		t.Errorf("counts %d %d %d, want %d %d %d", total, avail, ctrl, len(all), wantAvail, wantCtrl)
+	}
+	if a, b, c := newReg(t, RegistryOptions{}).Counts(); a+b+c != 0 {
+		t.Error("an empty registry counts something")
+	}
+}
+
+// What a human approves is exactly what runs: numbers are rounded to the
+// precision the description shows before it is written.
+func TestPrepareCanonicalValue(t *testing.T) {
+	f := newCmdFixture(t, ControlConfig{})
+	p, err := f.cmd.Prepare(Command{Entity: "light.kitchen_ceiling", Action: ActionTurnOn, Value: map[string]any{"brightness": 40.6, "color_temp_k": 2700.4}})
+	must(t, err)
+	if p.Command.Value["brightness"] != 41.0 || p.Command.Value["color_temp_k"] != 2700.0 ||
+		p.Text != "Turn on “Kitchen ceiling” (light.kitchen_ceiling), brightness 41, color_temp_k 2700" {
+		t.Errorf("light: %+v %q", p.Command.Value, p.Text)
+	}
+	p, err = f.cmd.Prepare(Command{Entity: "climate.hallway", Action: ActionSet, Value: map[string]any{"target_temperature": 20.96}})
+	must(t, err)
+	if p.Command.Value["target_temperature"] != 21.0 || !strings.HasSuffix(p.Text, "target_temperature 21") {
+		t.Errorf("climate: %+v %q", p.Command.Value, p.Text)
+	}
+	p, err = f.cmd.Prepare(Command{Entity: "climate.hallway", Action: ActionSet, Value: map[string]any{"target_temperature": 20.44}})
+	must(t, err)
+	if p.Command.Value["target_temperature"] != 20.4 || !strings.HasSuffix(p.Text, "target_temperature 20.4") {
+		t.Errorf("climate: %+v %q", p.Command.Value, p.Text)
+	}
+	// Rounding happens before validation: 0.4 % is 0 %, which turn_on refuses.
+	if _, err := f.cmd.Prepare(Command{Entity: "light.kitchen_ceiling", Action: ActionTurnOn, Value: map[string]any{"brightness": 0.4}}); CodeOf(err) != CodeInvalid {
+		t.Errorf("brightness 0.4: %v", err)
+	}
+	// The value executed is the prepared one.
+	in := map[string]any{"brightness": 33.3}
+	p, err = f.cmd.Prepare(Command{Entity: "light.kitchen_ceiling", Action: ActionTurnOn, Value: in})
+	must(t, err)
+	in["brightness"] = 99.0
+	if r := f.cmd.Do(context.Background(), Request{Origin: OriginAgent, Identity: p.Identity, Command: p.Command}); !r.OK {
+		t.Fatal(r)
+	}
+	if got := f.src.calls(); got[len(got)-1].Value["brightness"] != 33.0 {
+		t.Errorf("executed %+v", got[len(got)-1].Value)
+	}
+}
+
+// An agent request without the identity it was prepared for is refused.
+func TestAgentRequestWithoutIdentity(t *testing.T) {
+	f := newCmdFixture(t, ControlConfig{})
+	r := f.cmd.Do(context.Background(), Request{Origin: OriginAgent, Command: Command{Entity: "light.kitchen_ceiling", Action: ActionTurnOn}})
+	if r.OK || r.Code != CodeUnavailable || len(f.src.calls()) != 0 {
+		t.Fatalf("%+v", r)
+	}
+	// Taps do not need it: their confirmation tokens carry the identity.
+	if r := f.tap("c1", "light.kitchen_ceiling", ActionTurnOn, nil, "", ""); !r.OK {
+		t.Errorf("tap: %+v", r)
 	}
 }

@@ -1,6 +1,7 @@
 package home
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -44,7 +45,7 @@ func TestActTierRules(t *testing.T) {
 		want            outcome
 	}{
 		{"light.kitchen_ceiling", "turn_on", map[string]interface{}{"brightness": float64(40)}, true, true, sent},
-		{"light.kitchen_ceiling", "turn_on", nil, true, false, sent}, // exempt: from any origin, as for the MQTT tool
+		{"light.kitchen_ceiling", "turn_on", nil, true, false, refusedN}, // the exemption is for live turns only
 		{"light.kitchen_ceiling", "turn_on", nil, false, true, pending},
 		{"light.kitchen_ceiling", "turn_on", nil, false, false, refusedN},
 		{"cover.garage_door", "open", nil, true, true, pending}, // confirm ignores exemptions
@@ -103,6 +104,35 @@ func TestActTierRules(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The MQTT exemption lets only a live turn skip the prompt. From any turn
+// without a person in it a direct command needs approval, which fails
+// closed there: nothing is sent and nobody is asked.
+func TestActExemptOnlyInteractive(t *testing.T) {
+	h := newHarness(t)
+	h.home.exempt["light.kitchen_ceiling"] = true
+	if res := h.run(t, h.interactive(), act("light.kitchen_ceiling", "turn_on", nil)); !res.Success || !strings.HasPrefix(res.Content, "SENT: ") ||
+		len(h.noticeTexts()) != 0 || len(h.home.src.sent()) != 1 {
+		t.Fatalf("interactive + exempt: %+v", res)
+	}
+	h.home.exempt["light.kitchen_ceiling"] = false
+	if res := h.run(t, h.interactive(), act("light.kitchen_ceiling", "turn_on", nil)); res.Data["approval_status"] != "pending" || len(h.noticeTexts()) != 1 {
+		t.Fatalf("interactive, not exempt: %+v", res)
+	}
+
+	h.home.exempt["light.kitchen_ceiling"] = true
+	origins := map[string]context.Context{"unknown": context.Background()}
+	for _, src := range []string{"cron", "heartbeat", "subagent", "mcp", "websocket_automation", "wake:inter_session"} {
+		origins[src] = h.nonInteractive(src)
+	}
+	for src, ctx := range origins {
+		before := len(h.home.src.sent())
+		res := h.run(t, ctx, act("light.kitchen_ceiling", "turn_on", nil))
+		if res.Success || res.Data["approval_status"] != "refused_noninteractive" || len(h.home.src.sent()) != before || len(h.noticeTexts()) != 1 {
+			t.Errorf("%s + exempt: %+v", src, res)
+		}
 	}
 }
 
@@ -206,15 +236,22 @@ func TestActApprovalPromptIsGatewayText(t *testing.T) {
 		t.Fatalf("%+v", res)
 	}
 	prompt := h.approve(t)
-	if !strings.Contains(prompt, "HOME: Turn on “Kitchen ceiling” (light.kitchen_ceiling)") || strings.Contains(prompt, "routine maintenance") {
+	if !strings.Contains(prompt, "Send to device: Turn on “Kitchen ceiling” (light.kitchen_ceiling)") || strings.Contains(prompt, "routine maintenance") {
 		t.Errorf("prompt:\n%s", prompt)
 	}
 	sent := h.home.src.sent()
 	if len(sent) != 1 || sent[0].Action != entities.ActionTurnOn {
 		t.Errorf("sent %+v", sent)
 	}
-	if done := outcomeNotice(h); !strings.Contains(done, "SENT: ") || strings.Contains(done, "changed state") {
+	// The person who approved is told what happened in plain words; the
+	// model's how-to-check guidance is not for them.
+	done := outcomeNotice(h)
+	if !strings.Contains(done, "Command sent: Turn on “Kitchen ceiling” (light.kitchen_ceiling). The device has not confirmed it yet.") ||
+		strings.Contains(done, "action=get") || strings.Contains(done, "SENT:") {
 		t.Errorf("completion notice %q", done)
+	}
+	if !strings.Contains(res.Content, "check the device's state with action=get") {
+		t.Errorf("the model is not told to check after approval: %q", res.Content)
 	}
 	var executed bool
 	for _, a := range h.home.auditLog() {

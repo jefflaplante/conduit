@@ -14,7 +14,7 @@ import (
 
 func TestHomeServiceOff(t *testing.T) {
 	g := &Gateway{}
-	if st := g.HomeStatus(); st.Enabled {
+	if st := g.HomeStatus(); st.Enabled || g.HomeEnabled() {
 		t.Fatalf("status %+v", st)
 	}
 	if g.HomeList(entities.Filter{}) != nil {
@@ -34,7 +34,7 @@ func TestHomeServiceOff(t *testing.T) {
 func TestHomeServiceStatusAndRead(t *testing.T) {
 	eh := newEntityHarness(t, true)
 	st := eh.gw.HomeStatus()
-	if !st.Enabled || st.ReadOnly || !st.Connected || !st.Zigbee2MQTT || st.DevicesAt.IsZero() {
+	if !eh.gw.HomeEnabled() || !st.Enabled || st.ReadOnly || !st.Connected || !st.Zigbee2MQTT || st.DevicesAt.IsZero() {
 		t.Fatalf("status %+v", st)
 	}
 	if st.Entities != 6 || st.Available != 6 || st.Controllable != 5 { // the sensor is read-only
@@ -151,6 +151,23 @@ func TestHomeExecuteAndAudit(t *testing.T) {
 	}
 }
 
+// A prepared command without the device identity is refused, not run
+// with the identity check skipped.
+func TestHomeExecuteWithoutIdentity(t *testing.T) {
+	eh := newEntityHarness(t, true)
+	p, err := eh.gw.HomePrepare(entities.Command{Entity: "switch.desk_lamp", Action: "turn_on"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Prepared.Identity = ""
+	if r := eh.gw.HomeExecute(context.Background(), p.Prepared, types.HomeCaller{Source: "telegram", Interactive: true}); r.OK || r.Code != entities.CodeUnavailable {
+		t.Errorf("%+v", r)
+	}
+	if len(eh.mqtt.published()) != 0 {
+		t.Error("published without an identity")
+	}
+}
+
 func TestHomeExecuteWhileDraining(t *testing.T) {
 	eh := newEntityHarness(t, true)
 	p, err := eh.gw.HomePrepare(entities.Command{Entity: "switch.desk_lamp", Action: "turn_on"})
@@ -184,6 +201,10 @@ func TestDisplayNoteHomeDevicesLine(t *testing.T) {
 	d := eh.gw.displaysFor(eh.key)
 	if !d.entities || !strings.Contains(renderDisplayPrompt(d), "- Home devices: available.") {
 		t.Fatalf("entities client attached: %+v", d)
+	}
+	// The harness's registry has no Home tool, so the line names none.
+	if d.homeTool || strings.Contains(renderDisplayPrompt(d), "Home tool") {
+		t.Errorf("the Home tool is mentioned without being enabled: %+v", d)
 	}
 	if strings.Contains(renderDisplayPrompt(d), "Kitchen ceiling") {
 		t.Error("an entity name reached the prompt")

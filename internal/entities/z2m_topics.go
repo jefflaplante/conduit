@@ -5,15 +5,16 @@ import (
 	"time"
 )
 
-// TopicRole says what a topic is to the zigbee2mqtt source, for a caller
-// that publishes raw MQTT and must not get around the entity tiers.
+// TopicRole says what a topic under the base topic is to the zigbee2mqtt
+// source, for a caller that publishes raw MQTT and must not get around the
+// entity tiers.
 type TopicRole int
 
 // Topic roles.
 const (
-	// TopicOther is outside the base topic, the base topic itself, or under
-	// it without naming a known device (a device zigbee2mqtt has not
-	// announced, or another sub-topic such as /get).
+	// TopicOther is the base topic itself, or a topic under it that names
+	// no known device: a device zigbee2mqtt has not announced or derives no
+	// entity from, or anything before the first device list.
 	TopicOther TopicRole = iota
 	// TopicBridge is <base>/bridge or below: zigbee2mqtt's own requests
 	// (permit join, remove or rename a device, restart, ...).
@@ -24,6 +25,8 @@ const (
 	// the source reads a device's state from. A message published there
 	// would forge that state.
 	TopicDeviceState
+	// TopicDeviceOther is any other sub-topic of a known device (/get, ...).
+	TopicDeviceOther
 )
 
 func (r TopicRole) String() string {
@@ -34,61 +37,87 @@ func (r TopicRole) String() string {
 		return "command"
 	case TopicDeviceState:
 		return "device_state"
+	case TopicDeviceOther:
+		return "device_other"
 	}
 	return "other"
+}
+
+// TopicEntity is one entity the source derives from a device.
+type TopicEntity struct {
+	ID string
+	// Commandable: the source has a command path for this entity at all
+	// (a settable property), whatever the policy says. Sensors are not.
+	Commandable bool
+	// InRegistry: the registry holds the entity; View is its current view
+	// (tier, controllable) when it does.
+	InRegistry bool
+	View       Entity
+}
+
+// TopicInfo is what ClassifyTopic knows about a topic.
+type TopicInfo struct {
+	// UnderBase: the topic is the base topic or below it. Everything else
+	// in TopicInfo is zero when it is not.
+	UnderBase bool
+	// DeviceList: a bridge/devices list has been accepted.
+	DeviceList bool
+	Role       TopicRole
+	// Entities: for a known device's topics, every entity the source
+	// derives from it.
+	Entities []TopicEntity
 }
 
 // BaseTopic is the base topic, without surrounding slashes.
 func (z *Z2M) BaseTopic() string { return z.base }
 
-// ClassifyTopic returns topic's role and, for a known device's topics, the
-// registry's current view of every entity derived from that device. A
-// device the source derives no entity from is not known (TopicOther). The
-// list may still come back empty if the registry refused the entities
-// (full); a caller deciding on safety treats that as unknown-but-ours. Friendly
-// names may contain "/", so the longest known name that fits wins, as in
-// HandleMessage.
-func (z *Z2M) ClassifyTopic(topic string) (TopicRole, []Entity) {
-	rest, ok := strings.CutPrefix(topic, z.base+"/")
-	if !ok || rest == "" {
-		return TopicOther, nil
+// ClassifyTopic says what topic is to this source. A device is known when
+// it is in the current device list and the source derives at least one
+// entity from it. Friendly names may contain "/", so the longest known
+// name that fits wins, as in HandleMessage.
+func (z *Z2M) ClassifyTopic(topic string) TopicInfo {
+	var info TopicInfo
+	rest, under := strings.CutPrefix(topic, z.base+"/")
+	if !under && topic != z.base {
+		return info
 	}
-	if rest == "bridge" || strings.HasPrefix(rest, "bridge/") {
-		return TopicBridge, nil
-	}
-	role, best := TopicOther, ""
-	var ids []string
+	info.UnderBase = true
 	z.specMu.RLock()
+	info.DeviceList = !z.devicesAt.IsZero()
+	if rest == "bridge" || strings.HasPrefix(rest, "bridge/") {
+		z.specMu.RUnlock()
+		info.Role = TopicBridge
+		return info
+	}
+	best := ""
+	var found []TopicEntity
 	for name, d := range z.devices {
 		var r TopicRole
 		switch {
+		case len(d.entities) == 0 || (rest != name && !strings.HasPrefix(rest, name+"/")):
+			continue
 		case rest == name+"/set" || strings.HasPrefix(rest, name+"/set/"):
 			r = TopicCommand
 		case rest == name || rest == name+"/availability":
 			r = TopicDeviceState
 		default:
-			continue
+			r = TopicDeviceOther
 		}
 		if best != "" && len(name) <= len(best) {
 			continue // two names that fit have different lengths
 		}
-		role, best = r, name
-		ids = ids[:0]
+		info.Role, best = r, name
+		found = found[:0]
 		for _, e := range d.entities {
-			ids = append(ids, e.id)
+			found = append(found, TopicEntity{ID: e.id, Commandable: e.settable})
 		}
 	}
 	z.specMu.RUnlock()
-	if role == TopicOther {
-		return TopicOther, nil
+	for i := range found {
+		found[i].View, found[i].InRegistry = z.reg.Get(found[i].ID)
 	}
-	out := make([]Entity, 0, len(ids))
-	for _, id := range ids {
-		if e, ok := z.reg.Get(id); ok {
-			out = append(out, e)
-		}
-	}
-	return role, out
+	info.Entities = found
+	return info
 }
 
 // DevicesReceived is when a bridge/devices list was last accepted (zero

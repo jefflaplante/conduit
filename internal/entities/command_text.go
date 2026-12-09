@@ -2,6 +2,7 @@ package entities
 
 import (
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 )
@@ -79,7 +80,9 @@ type Prepared struct {
 
 // Prepare validates cmd against the current registry the way Do will
 // (known, controllable, action and value valid for the entity) and
-// returns it frozen with its description. It does not execute,
+// returns it frozen with its description. Numbers in the value are
+// rounded first (canonicalValue), so the description shows exactly the
+// value that executes. It does not execute,
 // rate-limit or audit, and does not look at availability (Do checks that
 // when it runs). toggle is resolved now from the entity's state, so what
 // is approved is the explicit action the description names. disarm is
@@ -96,9 +99,7 @@ func (c *Commander) Prepare(cmd Command) (Prepared, error) {
 	if !e.Controllable {
 		return p, errf(CodeNotControllable, "%s cannot be controlled", e.ID)
 	}
-	if len(cmd.Value) == 0 {
-		cmd.Value = nil
-	}
+	cmd.Value = canonicalValue(cmd.Value)
 	cmd, err := resolveToggle(e, cmd)
 	if err == nil {
 		err = validateCommand(e, cmd)
@@ -112,6 +113,36 @@ func (c *Commander) Prepare(cmd Command) (Prepared, error) {
 	p.Command = cmd
 	p.Text = describe(e, cmd)
 	return p, nil
+}
+
+// canonicalValue returns a copy of v (nil for an empty one) with every
+// number rounded to the precision a description shows: whole numbers for
+// brightness, percentage, position and colour temperature, one decimal
+// for temperatures. What a human approves is then exactly what runs.
+// Anything that is not a number is copied as is (validation judges it).
+func canonicalValue(v map[string]any) map[string]any {
+	if len(v) == 0 {
+		return nil
+	}
+	out := make(map[string]any, len(v))
+	for k, x := range v {
+		f, ok := toFloat(x)
+		if !ok {
+			out[k] = x
+			continue
+		}
+		switch k {
+		case "target_temperature", "target_low", "target_high":
+			f = math.Round(f*10) / 10
+		default:
+			f = math.Round(f)
+		}
+		if f == 0 {
+			f = 0 // no -0
+		}
+		out[k] = f
+	}
+	return out
 }
 
 // Describe validates cmd against the current registry and returns a

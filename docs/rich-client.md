@@ -640,7 +640,7 @@ explicit `turn_on`/`turn_off` it means now), then the tier:
 
 | Tier | Interactive turn | Non-interactive turn (cron, heartbeat, sub-agent, automation token) |
 |---|---|---|
-| `direct`, topic exempt in `mqtt.approval` | sent at once | sent at once |
+| `direct`, topic exempt in `mqtt.approval` | sent at once | refused (needs approval, which fails closed) |
 | `direct`, not exempt | owner approval | refused (approval fails closed) |
 | `confirm` | owner approval, exemptions ignored | refused (approval fails closed) |
 | `locked` (on `control.allow`) | owner approval, exemptions ignored | refused before asking |
@@ -649,7 +649,12 @@ explicit `turn_on`/`turn_off` it means now), then the tier:
 "Exempt" is the MQTT tool's own check (`MQTTServiceStatus.PublishNeedsApproval`)
 on the topic the command compiles to (`<base>/<friendly name>/set`); only
 zigbee2mqtt commands have one, so entities of any other source always need
-approval. Approval is the MQTT tool's: `approvalgate`, a prompt in the
+approval. The exemption only spares a live conversation the prompt: the
+same settings also serve the owner's own taps, and an owner who exempted
+topics for tap buttons must not find that a scheduled job, a wake, a
+sub-agent or an MCP client can switch those devices. A non-interactive
+`Home act` therefore never executes anything; scheduled device control is
+what the MQTT tool, with its own exemptions, is for. Approval is the MQTT tool's: `approvalgate`, a prompt in the
 originating chat answered `YES <code>`, no approver or a non-interactive
 turn fails closed. The prompt's text is `Commander.Prepare`'s description,
 written from the registry's name and id, a fixed verb and the validated
@@ -678,27 +683,53 @@ approved=<bool> entity="<id>"`. Outcomes are those of taps plus
 
 When home devices are on and a client attached to the turn's session
 declared `entities`, the Display note gets one fixed line saying so (no
-entity names): live controls are `entity` nodes, and the Home tool, when
-enabled, lists and operates devices.
+entity names): live controls are `entity` nodes, and, only when the Home
+tool is registered and in `enabled_tools`, that it lists and operates
+devices.
+
+After an approval, the person who approved is told "Command sent: <the
+gateway's description>. The device has not confirmed it yet."; the model
+was already told, in the pending result, to check the device's state
+before saying it changed. Numbers in a value are rounded before the
+description is written (whole numbers for brightness, percentage,
+position and colour temperature, one decimal for temperatures), so the
+value that runs is exactly the one shown. A prepared command always
+carries the device's identity; an agent request without one is refused.
+
+A `Chain` result quotes its steps' output, so it is enveloped as
+untrusted when any step used `Home` or another tool with third-party
+output.
 
 #### Raw MQTT actions and home devices
 
-An `action` node's fixed MQTT publish (see "When a tap is a direct publish") would
-otherwise get around the entity tiers. With a zigbee2mqtt source the
-direct path refuses, with `mqtt_refused` and the usual audit, telling the
-user to use the device's own control:
+An `action` node's fixed MQTT publish (see "When a tap is a direct
+publish") would otherwise get around the entity tiers. With a zigbee2mqtt
+source the direct path fails closed under the configured base topic
+(`gateway/rich_client_entities_guard.go`). It allows only
+`<base>/<friendly name>/set` (or `/set/<attribute>`) of a device that:
 
-- anything under `<base>/bridge` (permit joining, removing or renaming
-  devices), always;
-- `<base>/<friendly name>/set` and `/set/<attribute>` of a device the
-  registry knows, unless every entity of that device is `direct` and
-  controllable (friendly names may contain `/`; the longest known name
-  wins);
-- `<base>/<friendly name>` and its `/availability`, which would forge the
-  state its entity controls show.
+- is in the current device list and derives at least one entity
+  (nothing under the base topic passes before the first list arrives);
+- has every derived entity in the registry (a device the registry holds
+  only in part, because it was full, cannot be judged);
+- has no commandable entity that is not `direct` and controllable.
+  Entities with no command path (the power or energy meter of a plug, a
+  switch's temperature sensor, a battery) do not count; one confirm or
+  locked entity, or one the policy makes uncontrollable (a lock not on
+  `allow`, everything while `mqtt.publish_allowed` is off), refuses the
+  whole device. Friendly names may contain `/`; the longest known name
+  wins.
 
-Topics outside the base topic, and set topics of devices zigbee2mqtt has
-not announced, are left to the exemption gate as before.
+Everything else under the base topic is refused with `mqtt_refused` and the
+usual audit, telling the user to use the device's own control: bridge
+requests (`<base>/bridge/...`: permit joining, removing or renaming
+devices), devices zigbee2mqtt has not announced or the source derives
+nothing from, `/get`, and state and availability topics (a message there
+would forge the state the entity controls show, or be stored and applied
+when the device is announced). Topics outside the base topic are left to
+the exemption gate as before. The guard covers one zigbee2mqtt instance,
+the one at `home.zigbee2mqtt.base_topic`; another instance on another base
+topic is outside it.
 
 #### Health
 

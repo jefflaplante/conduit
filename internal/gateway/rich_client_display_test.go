@@ -39,9 +39,13 @@ func TestDisplayPromptSaysWhatIsAttached(t *testing.T) {
 		t.Errorf("no entities client: no home devices line:\n%s", owner)
 	}
 	devices := renderDisplayPrompt(attachedDisplays{count: 1, home: true, entities: true})
-	if !strings.Contains(devices, "- Home devices: available. Draw live controls with `entity` nodes") ||
-		strings.Count(devices, "Home devices") != 1 {
-		t.Errorf("entities client: line missing:\n%s", devices)
+	if !strings.Contains(devices, "- Home devices: available. Draw live controls with `entity` nodes (Canvas/Widget describe, guide home).\n") ||
+		strings.Count(devices, "Home devices") != 1 || strings.Contains(devices, "Home tool") {
+		t.Errorf("entities client, Home tool off: %s", devices)
+	}
+	withTool := renderDisplayPrompt(attachedDisplays{count: 1, home: true, entities: true, homeTool: true})
+	if !strings.Contains(withTool, "guide home); the Home tool lists devices and operates them with the owner's approval.\n") {
+		t.Errorf("entities client, Home tool on: %s", withTool)
 	}
 	other := renderDisplayPrompt(attachedDisplays{count: 2})
 	if !strings.Contains(other, "A rich client is showing") || !strings.Contains(other, "Home screen: not available") {

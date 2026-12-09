@@ -22,7 +22,9 @@ func TestConcurrentUse(t *testing.T) {
 			reg.Get(e.ID)
 		}
 		if len(changed) > 0 && changed[0].ID == "switch.desk_lamp" {
-			cmd.Do(context.Background(), Request{Origin: OriginAgent, Command: Command{Entity: "switch.hall_switch_l1", Action: ActionTurnOn}})
+			if hall, ok := reg.Get("switch.hall_switch_l1"); ok {
+				cmd.Do(context.Background(), Request{Origin: OriginAgent, Identity: hall.Identity, Command: Command{Entity: hall.ID, Action: ActionTurnOn}})
+			}
 		}
 	})
 	defer cancel()

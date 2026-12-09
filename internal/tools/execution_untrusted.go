@@ -3,6 +3,9 @@ package tools
 import (
 	"regexp"
 	"strings"
+
+	"conduit/internal/chain"
+	"conduit/internal/tools/types"
 )
 
 // Untrusted-content envelope (H14). Results of tools that return third-party
@@ -42,6 +45,31 @@ func wrapUntrusted(tool, s string) string {
 		return s
 	}
 	return envelopeUntrusted(tool, s)
+}
+
+// chainToolName is the Chain tool's name (tools/core/chain.go).
+const chainToolName = "Chain"
+
+// chainUntrustedSources lists the tools with third-party output that the
+// steps of a Chain run used (from its step_results), so the Chain result,
+// which quotes each step's output, is enveloped as theirs would be. A
+// nested Chain step counts too: its own steps are not visible here.
+// Skipped steps produced nothing.
+func chainUntrustedSources(res *types.ToolResult) []string {
+	if res == nil {
+		return nil
+	}
+	steps, _ := res.Data["step_results"].([]chain.StepResult)
+	var out []string
+	for _, st := range steps {
+		if st.Skipped || !(untrustedOutputTools[st.ToolName] || st.ToolName == chainToolName) {
+			continue
+		}
+		if !containsString(out, st.ToolName) {
+			out = append(out, st.ToolName)
+		}
+	}
+	return out
 }
 
 // envelopeUntrusted wraps s in the untrusted-content envelope naming source

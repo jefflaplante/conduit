@@ -58,10 +58,12 @@ type Request struct {
 	// Code is the alarm code. It is read only for disarm, and only for that
 	// one execution; on any other action it is ignored.
 	Code Secret
-	// Identity, when set, is the Entity.Identity the command was approved
-	// for (from Prepare). If the id now names a different device, or the
-	// entity is gone, the command is refused as unavailable: an approval
-	// given for one device never switches another.
+	// Identity is the Entity.Identity the command was approved for (from
+	// Prepare). If the id now names a different device, or the entity is
+	// gone, the command is refused as unavailable: an approval given for
+	// one device never switches another. Required for OriginAgent (an
+	// agent request without it is refused); optional for taps, which bind
+	// their confirmation tokens to the identity instead.
 	Identity string
 	// Caller says who asked, for the audit (the agent's turn: session,
 	// origin). Opaque to the commander: it is copied into the audit event
@@ -175,6 +177,12 @@ func (c *Commander) Do(ctx context.Context, r Request) Result {
 		return fail(CodeUnavailable, errf(CodeUnavailable, "%s is not known", cmd.Entity))
 	}
 	ev.Tier = e.Tier
+	if r.Origin == OriginAgent && r.Identity == "" {
+		// The agent's commands are always prepared and approved for one
+		// device; without its identity there is nothing to hold the
+		// command to.
+		return fail(CodeUnavailable, errf(CodeUnavailable, "%s: the command does not name the device it was approved for", e.ID))
+	}
 	if r.Identity != "" && e.Identity != r.Identity {
 		return fail(CodeUnavailable, errf(CodeUnavailable, "%s now refers to a different device than the one approved", e.ID))
 	}

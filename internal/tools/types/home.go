@@ -13,7 +13,11 @@ import (
 // (HomeStatus().Enabled false), and then lists nothing and refuses
 // commands as unavailable.
 type HomeService interface {
-	// HomeStatus reports whether home devices are running and how.
+	// HomeEnabled reports whether home devices are running. It is cheap
+	// (every tool call asks).
+	HomeEnabled() bool
+	// HomeStatus reports whether home devices are running and how, with
+	// counts (for SelfTest and health; it asks the broker's status too).
 	HomeStatus() HomeStatus
 	// HomeList returns copies of the matching entities, sorted by id.
 	HomeList(f entities.Filter) []entities.Entity
@@ -57,7 +61,10 @@ type HomePrepared struct {
 	Topic string
 	// Exempt: Topic is set and the owner's MQTT approval settings would
 	// let the MQTT tool publish to it without asking
-	// (MQTTServiceStatus.PublishNeedsApproval false).
+	// (MQTTServiceStatus.PublishNeedsApproval false). The Home tool honours
+	// it for interactive turns only: those settings also serve the owner's
+	// own taps, and must not let a turn with no person in it switch a
+	// device.
 	Exempt bool
 }
 

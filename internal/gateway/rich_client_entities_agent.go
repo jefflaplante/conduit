@@ -28,7 +28,10 @@ var _ types.HomeService = (*Gateway)(nil)
 // errHomeOff is the answer to every command while home devices are off.
 var errHomeOff = &entities.Error{Code: entities.CodeUnavailable, Msg: "home devices are not enabled on this gateway"}
 
-// HomeStatus implements types.HomeService.
+// HomeEnabled implements types.HomeService.
+func (g *Gateway) HomeEnabled() bool { return g.homeEntities != nil }
+
+// HomeStatus implements types.HomeService. It copies no entity.
 func (g *Gateway) HomeStatus() types.HomeStatus {
 	h := g.homeEntities
 	if h == nil {
@@ -38,15 +41,7 @@ func (g *Gateway) HomeStatus() types.HomeStatus {
 	if svc := g.actionMQTT.svc; svc != nil {
 		st.Connected = svc.Status().Connected
 	}
-	for _, e := range h.reg.List(entities.Filter{}) {
-		st.Entities++
-		if e.Available {
-			st.Available++
-		}
-		if e.Controllable {
-			st.Controllable++
-		}
-	}
+	st.Entities, st.Available, st.Controllable = h.reg.Counts()
 	if h.z2m != nil {
 		st.DevicesAt = h.z2m.DevicesReceived()
 	}

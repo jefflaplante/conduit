@@ -105,20 +105,14 @@ func (f *fakeHome) auditLog() []auditRec {
 	return append([]auditRec(nil), f.audits...)
 }
 
+func (f *fakeHome) HomeEnabled() bool { return !f.disabled }
+
 func (f *fakeHome) HomeStatus() types.HomeStatus {
 	if f.disabled {
 		return types.HomeStatus{}
 	}
 	st := types.HomeStatus{Enabled: true, ReadOnly: f.readOnly, Connected: !f.disconnected}
-	for _, e := range f.reg.List(entities.Filter{}) {
-		st.Entities++
-		if e.Available {
-			st.Available++
-		}
-		if e.Controllable {
-			st.Controllable++
-		}
-	}
+	st.Entities, st.Available, st.Controllable = f.reg.Counts()
 	return st
 }
 
