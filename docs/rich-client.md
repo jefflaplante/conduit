@@ -497,6 +497,15 @@ command menu, a model picker and a context meter without parsing text.
 last round trip, cached part included. `prompt_tokens` is the turn's sum of
 uncached input, which stays small under prompt caching.
 
+**Replies that wait on the user.** While a rich client is showing a session,
+the prompt asks the model to end a reply that needs the user's answer or
+decision with `[[awaiting-user]]` alone on its last line. The gateway removes
+the marker from the stream, from the stored message and from `stream_end`,
+and sets `stream_end.awaiting_user` to `true` or `false`. The field is absent
+when the model was not asked (no rich client attached), and then a client may
+guess from the text. It is the model's own statement, so it is as reliable as
+the model is at following the instruction.
+
 **Several conversations at once.** A connection may keep more than one
 session going, the way the TUI keeps tabs: `session_switch` with action
 `create` makes a new session (the answer, action `created`, carries its

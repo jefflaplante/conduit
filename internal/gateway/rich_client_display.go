@@ -4,6 +4,7 @@ import (
 	"sort"
 	"strings"
 
+	"conduit/internal/protocol"
 	"conduit/internal/sessions"
 	"conduit/internal/surface"
 )
@@ -128,6 +129,11 @@ func renderDisplayPrompt(d attachedDisplays) string {
 		b.WriteString(strings.Join(d.tools, "; "))
 		b.WriteString(".\n")
 	}
+	// The client marks a reply that waits on the user differently (a
+	// sound, a colour). The gateway removes the marker (protocol/awaiting.go).
+	b.WriteString("- When your reply ends by needing the user's answer or decision before you can go on, put ")
+	b.WriteString(protocol.AwaitingUserMarker)
+	b.WriteString(" alone on its last line. Leave it out of every other reply, including one that only offers more help. The user never sees it.\n")
 	b.WriteString("When this section is absent, no canvas is being watched: answer in text.")
 	return b.String()
 }

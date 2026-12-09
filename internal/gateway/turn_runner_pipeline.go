@@ -10,6 +10,7 @@ import (
 	"conduit/internal/ai"
 	"conduit/internal/approval"
 	"conduit/internal/channels"
+	"conduit/internal/protocol"
 	"conduit/internal/sessions"
 	"conduit/internal/tools"
 	"conduit/internal/tools/types"
@@ -192,7 +193,14 @@ func (r *TurnRunner) runLocked(ctx, parentCtx context.Context, req TurnRequest, 
 	res.Usage = conv.GetUsage()
 	res.Empty = raw == ""
 	res.Silent = !res.Empty && channels.IsSilentResponse(raw)
-	content := raw
+	// The model's own mark that it is waiting on the user. It is a signal
+	// for clients, not text: it is not stored and not delivered.
+	content, awaiting := protocol.SplitAwaitingUser(raw)
+	res.AwaitingUser = awaiting && !res.Silent
+	if content == "" && !res.Empty {
+		// The marker and nothing else: there is no reply to deliver.
+		res.Empty = true
+	}
 
 	// 5b. Path-independent accounting: context warning, session cost,
 	// auto-compaction (conduit-31jg.49 — previously WS-only).

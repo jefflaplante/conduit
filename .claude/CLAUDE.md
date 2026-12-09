@@ -148,7 +148,7 @@ The binary is `bin/conduit`. Default behavior (no subcommand) starts the server.
 - internal/ssh/ — SSH server via Wish with key management (server.go, keys.go)
 - internal/tui/ — BubbleTea terminal UI: chat view, sidebar, tab bar, status bar, tool activity display, Lipgloss styling, client interface
 - internal/version/ — Version info injected via ldflags at build time
-- internal/protocol/ — Message type definitions (messages.go) shared across packages
+- internal/protocol/ — Message type definitions (messages.go) shared across packages. awaiting.go: the `[[awaiting-user]]` marker the model ends a reply with when it waits on the user (asked for in the Display note only); the turn pipeline strips it (`TurnResult.AwaitingUser`), the WS sink keeps it out of deltas and reports `stream_end.awaiting_user`
 - internal/tokens/ — Token generation (generator.go) and formatting (format.go) utilities
 - internal/approval/ — Generic human-in-the-loop approval primitive (manager, request origin)
 - internal/policy/ — Tool action policy (conduit-25lt.2): tools implement policy.Classifier (Message, email skill, google_workspace) to map a call to dotted action classes; one allow/ask/deny table (config `tool_policy`, refused by update_config) plus the origin rule (non-interactive: ask→deny). Shadow mode only: Registry.ExecuteTool records every decision to <data_dir>/logs/policy-decisions.jsonl and never blocks; `conduit policy report` reviews it

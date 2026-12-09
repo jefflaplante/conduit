@@ -18,6 +18,9 @@ func TestDisplayPromptSaysWhatIsAttached(t *testing.T) {
 			t.Errorf("owner note lacks %q:\n%s", want, owner)
 		}
 	}
+	if !strings.Contains(owner, "[[awaiting-user]] alone on its last line") {
+		t.Errorf("the note must ask for the waiting-on-the-user marker:\n%s", owner)
+	}
 	if strings.Contains(owner, "Node types this client adds") {
 		t.Errorf("a client that declares no node types must not change the note:\n%s", owner)
 	}

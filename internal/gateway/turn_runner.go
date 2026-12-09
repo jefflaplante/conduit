@@ -224,6 +224,10 @@ type TurnResult struct {
 	Silent bool
 	// Empty: the model returned no text at all.
 	Empty bool
+	// AwaitingUser: the model ended its reply with the marker that says it
+	// is waiting on the user (protocol.AwaitingUserMarker). The marker is
+	// not in Content.
+	AwaitingUser bool
 
 	Response    ai.ConversationResponse
 	Usage       *ai.Usage
