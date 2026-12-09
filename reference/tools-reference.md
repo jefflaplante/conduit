@@ -529,6 +529,62 @@ Query MQTT device data and optionally publish messages. Requires `mqtt.enabled: 
 
 Publish is gated by `mqtt.publish_allowed` config (default `false`) and then by human approval unless `mqtt.approval.required` is `false` or the topic matches `mqtt.approval.exempt`.
 
+### Home
+
+See and operate home devices (the gateway's entity registry: zigbee2mqtt,
+MQTT topic mappings, Home Assistant). Registered only with `home.enabled`
+and, like every tool, off unless `"Home"` is in `tools.enabled_tools`. See
+[Home Control](home.md) for setup and the safety model.
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `action` | string | Yes | `list`, `get`, `act` or `describe` |
+| `domain` | string | No | list: only this domain (`light`, `cover`, `sensor`, `scene`, ...) |
+| `area` | string | No | list: only this area (exact name), when the source reports one |
+| `controllable_only` | bool | No | list: only devices that accept commands |
+| `query` | string | No | list: name or id contains this text (any case) |
+| `limit` | int | No | list: default 50, max 200 |
+| `entities` | string[] | get | 1 to 20 entity ids |
+| `entity` | string | act | The entity id |
+| `command` | string | act | `turn_on`, `turn_off`, `toggle`, `set`, `open`, `close`, `stop`, `lock`, `unlock`, `arm`, `run` (never `disarm`) |
+| `value` | object | No | act: e.g. `{"brightness": 40}`, `{"position": 50}`, `{"mode": "away"}`; `run` takes none |
+
+```json
+{"action": "list", "domain": "light", "controllable_only": true}
+{"action": "get", "entities": ["light.kitchen_ceiling", "sensor.water_flow"]}
+{"action": "act", "entity": "light.kitchen_ceiling", "command": "turn_on", "value": {"brightness": 40}}
+{"action": "act", "entity": "scene.movie_night", "command": "run"}
+{"action": "describe"}
+```
+
+`list` returns one JSON object per line, sorted by id, after a line saying
+how many matched and how many were returned. The whole result is wrapped as
+untrusted content: device names, areas and sensor text come from the
+devices and are data, not instructions.
+
+`act` approval, by tier:
+
+| Tier | Interactive turn | Non-interactive turn (cron, heartbeat, sub-agent, wake, automation token) |
+|---|---|---|
+| `direct`, zigbee2mqtt topic exempt in `mqtt.approval` | sent at once in a live conversation (not a turn resumed after a restart) | approval needed, which fails closed: not sent |
+| `direct`, not exempt (and every Home Assistant entity) | owner approval (`YES <code>` in the chat) | not sent |
+| `confirm` | owner approval | not sent |
+| `locked`, on `home.control.allow` | owner approval | refused before asking |
+| `locked`, not on `allow` | `not_controllable` | `not_controllable` |
+| `run` (scene or script), any tier | owner approval | refused before asking |
+
+`disarm` is always refused; an `arm` that needs a code is refused with the
+advice to arm in the app. The command is validated and frozen before the
+prompt (`toggle` becomes the explicit `turn_on` or `turn_off`, numbers are
+rounded to what the prompt shows), and what runs after approval is that
+command for the device it was checked against. Results start with `SENT`
+(the command went out; check the state with `get` before saying it
+changed), `NOT RUN YET` (awaiting approval), `NOT SENT` with a reason
+(`unavailable`, `not_controllable`, `invalid`, `denied`, `rate_limited`,
+`refused_noninteractive`) or `NOT CONFIRMED`. Each `act` is classified
+`home.<domain>.<command>` for the tool policy and audited with origin
+`agent`.
+
 ## Infrastructure / SRE
 
 ### Kubernetes
@@ -583,6 +639,60 @@ Multi-cluster Kubernetes management with security tiers. Requires `kubernetes.en
 ```
 
 **Security Model:** Operations are classified into read/modify/dangerous tiers. Each cluster has a `safety_level` that caps allowed operations. Namespace restrictions enforced via `allowed_namespaces`. Secret values always redacted.
+
+## Rich Clients
+
+These tools exist only with `surface.enabled` and are off unless listed in
+`tools.enabled_tools`. The full protocol is in
+[docs/rich-client.md](../docs/rich-client.md).
+
+### Canvas
+
+Draw on the client's large, transient work area with a declarative scene
+graph (`set`, `patch`, `clear`, `get`, `templates`, `describe`). The node
+types are listed in the tool description; `describe` returns their
+properties and the guides `home`, `layout`, `links`, `prose` and `weather`.
+Two node features concern home devices:
+
+- `entity`: a live device control, `{"type": "entity", "entity": "light.kitchen_ceiling"}`,
+  with optional `label` and `show` (`auto`, `toggle`, `slider`, `value`,
+  `buttons`). The client shows the state and the controls the device's
+  tier allows.
+- `source` on `metric`, `gauge` and `spark`: `{"entity": "sensor.water_flow", "attribute": "..."}`
+  shows a device's live reading instead of a written value (display only).
+
+### Widget
+
+Pin small persistent tiles (`put`, `patch`, `remove`, `clear`, `list`,
+`describe`). `slot: "home"` puts a tile on the saved home screen; a home
+tile can carry `refresh_every` (an interval or cron expression) to be
+refreshed by an agent turn. A tile of `entity` nodes needs no refresh.
+
+### Device
+
+Run tools that connected owner clients declare (for example a
+notification). Actions: `list`, `describe`, and `call` with `tool` and
+`args`.
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `action` | string | Yes | `list`, `describe` or `call` |
+| `tools` | string[] | No | describe: the tools to describe (all when omitted) |
+| `tool` | string | call | The device tool to run |
+| `args` | object | No | call: arguments, as `describe` lists them |
+
+```json
+{"action": "call", "tool": "notify", "args": {"title": "Backup finished", "level": "info"}}
+```
+
+- A call reaches only clients connected now; with none it fails with
+  `no_device` and nothing is delivered, unless the tool queues (below).
+- A tool its client declared with `queue: true` is kept for an away client
+  (at most 20 calls and 7 days per client name) and sent when it next
+  connects. A call a connected client did not answer in time is kept and
+  re-sent with the same call id, so delivery is **at least once**: a client
+  must skip a call id it has already carried out.
+- Every call is classified `device.call.<tool>` for the tool policy.
 
 ## Adding Custom Tools
 

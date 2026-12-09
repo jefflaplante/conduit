@@ -22,10 +22,10 @@ it can do is draw a misleading picture.
   (standard library only). The node vocabulary the agent sees is generated
   from the same table the validator uses, and disclosed in two steps so a turn
   that draws nothing does not pay for all of it: `surface.SchemaIndex()` (one
-  line per node type, about 2,100 characters) goes in the tool description,
+  line per node type, about 2,500 characters) goes in the tool description,
   and the `describe` action returns the properties and usage notes of the node
-  types asked for, plus guides (`layout`, `links`, `prose`, `weather`).
-  `surface.SchemaDoc()` is the whole text (about 9,400 characters).
+  types asked for, plus guides (`home`, `layout`, `links`, `prose`, `weather`).
+  `surface.SchemaDoc()` is the whole text (about 15,000 characters).
 - `Canvas` is the large transient work area (`set`, `patch`, `clear`, `get`,
   `templates`, `describe`).
 - `Widget` pins small persistent tiles (`put`, `patch`, `remove`, `clear`,
@@ -639,7 +639,7 @@ otherwise). Checks, in order:
 | Action or value does not suit the device | `invalid` |
 | Confirm needed, rate limits | see below |
 | Publish failed | `failed` |
-| No answer within 3 seconds (Home Assistant: 5, 9 for a scene, or 20 for a lock, cover, alarm panel or thermostat: see "Home Assistant") | `unavailable`, "No answer in time; it may still have gone through.", audited `timeout_unknown` |
+| No answer within 3 seconds (Home Assistant: 5, 9 for a scene, 20 for a lock, cover, alarm panel or thermostat, 40 for a thermostat mode and temperature change: see "Home Assistant") | `unavailable`, "No answer in time; it may still have gone through.", audited `timeout_unknown` |
 
 The policy table is enforced here even while the tool policy is otherwise in
 shadow mode, as for direct MQTT publishes; with `tool_policy.mode: off` it
@@ -871,8 +871,10 @@ outside it.
 #### Health
 
 `GET /api/status` has a `home` check while home devices are on:
-`crit` when the MQTT broker is disconnected or the registry's dispatcher
-has stopped; `warn` when read-only (`mqtt.publish_allowed` off) or when a
+`crit` when the MQTT broker is disconnected (only when an MQTT source,
+zigbee2mqtt or mappings, is configured) or the registry's dispatcher
+has stopped; `warn` when an MQTT source is read-only (`mqtt.publish_allowed`
+off) or when a
 zigbee2mqtt source is configured and no device list arrived within 60 s of
 startup; `ok` otherwise (also during those first 60 s, with "waiting for
 the zigbee2mqtt device list"). The detail has counts only (entities,
@@ -886,7 +888,8 @@ the token, the source failed to start or its transport stopped, it has not
 connected within 60 s of startup, or its WebSocket has been down for more
 than 60 s; `warn` when states come from the REST fallback (read-only), a
 registry change has waited more than 30 s for a refresh, registry elements
-were dropped, or the URL is plain `http`. Its detail has counts only:
+were dropped, or the URL is plain `http`. `read_only` is named in the
+detail but does not warn. Its detail has counts only:
 entities taken, skipped by reason, zigbee2mqtt devices Home Assistant also
 knows, reconnects; never a name or the URL's host. Without MQTT sources the
 broker is not part of the check.
@@ -1277,21 +1280,21 @@ and `put` the tile again. It has no target, so its reply goes nowhere.
   `30m` is 240 turns a day.
 
 ### Wire protocol
-### Wire protocol
 
 All frames share the existing envelope (`type`, `id`, `timestamp`).
 
 | Frame | Direction | Purpose |
 |---|---|---|
 | `chat_message` | client → gateway | The existing chat frame; rich clients may add `attachments: [media id, ...]` (see Images from the user). |
-| `client_hello` | client → gateway | `{client, version, capabilities:["surface.v1"], session_key?, templates?, nodes?, tools?}`. Clients that never send it get the plain chat protocol. |
+| `client_hello` | client → gateway | `{client, version, capabilities:["surface.v1"], session_key?, templates?, nodes?, tools?}`. Capabilities: `surface.v1` (the surface), `surface.home.v1` (the home screen), `session.info.v1` (`session_info`), `entities` (home device state and commands; owner connections only). Clients that never send it get the plain chat protocol. |
 | `surface_op` | gateway → client | `{session_key, scope?, op, rev, ...}`; `op` is `canvas.set`, `canvas.patch`, `canvas.clear`, `widget.put`, `widget.patch`, `widget.remove`, `widget.clear` or `snapshot`. |
 | `surface_sync` | client → gateway | Ask for a `snapshot` (`scope: "home"` for the home screen). Send it after learning the session key and whenever `rev` skips. |
 | `surface_event` | client → gateway | `{action_id, widget_id?, request_id?}`: the user activated an `action` node. |
 | `surface_ack` | gateway → client | `{session_key?, action_id, widget_id?, request_id?, ok: true}`: a tap on an action with `mqtt` was published directly and made no turn (see Actions that publish MQTT directly). Clients that do not know it ignore it. |
 | `surface_check` | client → gateway | `{scope: "home", widget_id, item_id, done}`: the user ticked or unticked an item of a `checklist` on a home tile. Applied at once, without an agent turn: the tile is stored with that flag changed (schedule, width and place kept) and every home client gets the `widget.put`. Owner connections only. An unknown tile or item is answered with a home `snapshot`. |
 | `surface_dismiss` | client → gateway | `{scope: "home", widget_id}`: the user closed a home tile. Applied at once, without an agent turn. A tile with a refresh schedule keeps it and is marked `dismissed` (a `widget.put` with `dismissed: true`): clients hide it until its next change, which clears the flag. A tile without a schedule is removed (`widget.remove`). Owner connections only. An unknown id is answered with a home `snapshot`. |
-
+| `entity_state`, `entity_command`, `entity_result` | both | Home device state and commands, for owner clients that declare `entities`. See Home devices. |
+| `client_call`, `client_result` | gateway → client, client → gateway | The agent's `Device` tool calling a tool the client declared. See Tools a client adds. |
 | `session_info` | gateway → client | For clients declaring `session.info.v1`: `{session_key?, model, model_is_default, provider, context_window, context_tokens, message_count, session_cost, busy, models:[{alias, model, provider, current, unavailable}], commands:[{name, args, description, confirm}]}`. Sent after `client_hello` and after every slash command. |
 
 An op with `scope: "home"` belongs to the home screen: it has no session

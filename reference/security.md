@@ -194,6 +194,111 @@ Guarantees:
 
 The claude-code MCP bridge (`127.0.0.1:18790`) exposes Bash/Write/Message, so it requires `Authorization: Bearer <token>`. The token is a dedicated 0600 secret (`{data_dir}/auth/mcp_token`), compared in constant time; the SDK's DNS-rebinding and cross-origin protections remain enabled. `mcp.require_auth` unset = warn-only transition (unauthenticated requests served and logged, wrong tokens rejected); set it to `true` once clients send the header. MCP tool calls go through the ExecutionEngine (timeout, truncation, reflection, panic recovery) and are non-interactive for approvals, so owner-account email sends fail closed. Details: [docs/claude-code-provider.md](../docs/claude-code-provider.md#authentication).
 
+## Home Control
+
+Home devices (`home` config, see [Home Control](home.md)) let a rich client
+and the agent switch real devices: lights, but also locks, garage doors and
+an alarm. This section is the threat model in short. The full rules are in
+[docs/rich-client.md, "Home devices"](../docs/rich-client.md#home-devices).
+
+**Who can command.** Only an owner connection that declares the `entities`
+capability receives device names and states or may send `entity_command`.
+Every other connection is answered `denied` and sees nothing. Tokens without
+an explicit role count as owner, and the gateway logs a warning when such a
+token declares `entities`; tag tokens that must not switch devices with
+`conduit token set-role <id> automation`. A client can only command
+devices on an `entity` node of a scene it is currently shown (`not_shown`
+otherwise), so it cannot reach arbitrary ids.
+
+**Tap versus agent.** A tap is the owner acting: the tier decides
+(`direct` acts, `confirm` asks in the client, `locked` acts only for ids on
+`home.control.allow`, after a confirmation). The agent never gets a tap's
+trust. Its `Home` tool needs the owner's `YES <code>` approval for every
+command except a `direct` zigbee2mqtt device whose command topic the owner
+exempted in `mqtt.approval`, and that shortcut applies only in a live
+conversation (never cron, heartbeat, sub-agent, wake, MCP, automation token
+or a turn resumed after a restart). Locked devices and scenes or scripts are
+refused outright from a turn nobody can answer. The agent can never disarm
+and never supplies an alarm code.
+
+**Confirmations are bound.** A confirmation token is issued by the gateway,
+single use, valid 60 seconds, and bound to the connection, the device's
+identity, the action and the value; a mismatch gets a fresh confirmation.
+The prompt is written from the registry name and the id, never from a tile
+label or model text. Agent approvals freeze the validated command (numbers
+rounded to what the prompt shows), and what runs is that command for the
+device it was checked against.
+
+**Alarm codes.** A code is accepted only with a token from a code step for
+that connection, device, action and value. It is used for that one command
+and never logged, audited or stored; the frame and request types print it
+as `[redacted]` under every format. Five wrong codes in 10 minutes for one
+alarm refuse its coded commands from the gateway for 5 minutes; only one
+coded command runs per alarm at a time, and each reserves its attempt before
+it runs, so slow panels and parallel connections cannot bypass the limit.
+A failed Home Assistant disarm that is not a transport, missing-service or
+token failure counts as a wrong code (fail closed).
+
+**Identity checks.** Every entity carries the identity of the physical
+device behind its id (`ha:<platform>:<unique id>` for Home Assistant). A
+command is refused (`unavailable`) when the id now names another device.
+When Home Assistant reports an entity or device registry change, the
+affected entities take no commands until the registries have been fetched
+again; the health check warns if that takes over 30 seconds.
+
+**Keys the agent cannot change.** `update_config` refuses `home.enabled`,
+everything under `home.control` (tiers, allow list, rate limits) and
+everything under `home.home_assistant` (URL, token, CA, which devices are
+taken, `read_only`), even with approval, as it refuses `tool_policy`. It can
+propose `mqtt.publish_allowed` and `mqtt.approval` changes, which the owner
+approves; a change that widens an exemption is flagged `LOWERS HUMAN
+APPROVAL`. Read those prompts with care: an exempt topic is one the agent
+and direct-publish buttons can switch without asking.
+
+**The Home Assistant token.** It is expanded from `${HA_TOKEN}` at load and
+never written back: the config file is only rewritten from its own text,
+`Config.Save` refuses a parsed config holding the token, and a token equal
+to the redaction marker `[redacted]` is a load error. It is never logged or
+put into errors. TLS is always verified (`ca_file` adds a private CA), no
+proxy is used, redirects are not followed. An `http://` URL sends the token
+in clear: the gateway warns at startup and the health check warns.
+
+**Known limitation: `secrets_file` is not protected.** The config file, its
+`.bak` and its approved snapshot are in the sandbox-protected set: the
+agent's `Write`, `Edit` and `Bash` tools refuse them. The `secrets_file`
+and the process environment are not in that set. A value written as
+`${VAR}` in config.json is therefore only as safe as the file it comes
+from. Mitigation: write `home.home_assistant.url` literally in config.json
+(never `${HA_URL}`), so the destination of the token and every command
+cannot be changed outside config.json; keep `secrets_file` outside
+`tools.sandbox.allowed_paths`.
+
+**Untrusted device text.** Device names, areas and sensor text come from the
+broker and Home Assistant. The registry strips control and format
+characters and bounds their length, and the `Home` tool's output (and a
+`Chain` result that includes it) is wrapped as untrusted content.
+
+**Raw MQTT buttons.** An `action` node's fixed MQTT publish is sent without
+a turn only for approval-exempt topics. With a zigbee2mqtt source, a
+publish under its base topic must also pass a guard: only `<device>/set`
+of a known device whose every entity is `direct` and controllable, with
+keys those entities govern. Bridge requests, `/get`, state and
+availability topics are refused, so a button cannot forge device state or
+reach a lock through raw MQTT.
+
+**Policy classes.** Device commands are classified
+`home.<domain>.<action>` (for example `home.lock.unlock`, `home.scene.run`;
+`home.invalid` for a malformed frame), direct publishes `home.mqtt.publish`,
+and `Device` tool calls `device.call.<tool>`. On the two tap paths the
+`tool_policy` table is enforced even in shadow mode (`deny` refuses; `ask`
+refuses an entity tap and turns an MQTT button tap into a turn); for the
+agent's tools it is recorded like every other tool. Every tap decision,
+refused or carried out, and every agent `act` is written to
+`<data_dir>/logs/policy-decisions.jsonl` (origin `tap` or `agent`, never a
+value or code), reviewable with `conduit policy report`. Frames over the
+per-connection rate and frames from connections that may not command are
+not recorded, so a client cannot flood the log.
+
 ## Security Architecture
 
 ### Authentication Flow

@@ -12,6 +12,7 @@ Reference for the Conduit Gateway HTTP endpoints and WebSocket protocol.
 | `/ws` | WebSocket | Yes | Real-time WebSocket API |
 | `/api/channels/status` | GET | Yes | Channel adapter status |
 | `/debug/prompt` | GET | Yes | System prompt debug inspection |
+| `/api/status` | GET | Owner | Gateway and host status with health checks (`load`, `memory`, `disk`, `ai`, `home`); see [docs/rich-client.md](../docs/rich-client.md#gateway-status) |
 
 ### Health Check
 
@@ -275,6 +276,31 @@ Common error codes:
 - `session_not_found` - Invalid session key
 - `tool_error` - Tool execution failed
 - `provider_error` - AI provider error
+
+## Rich-Client Frames
+
+Native clients that send `client_hello` get more frames. This is a summary;
+[docs/rich-client.md](../docs/rich-client.md) is the full specification.
+
+`client_hello` declares capabilities, for example
+`{"type": "client_hello", "client": "acme-app", "version": "1.0", "capabilities": ["surface.v1", "surface.home.v1", "session.info.v1", "entities"]}`.
+`entities` asks for home device state and lets an owner connection send
+device commands. Only owner connections that declare it receive device
+names or states.
+
+| Frame | Direction | Purpose |
+|---|---|---|
+| `entity_state` | gateway → client | Device states: `snapshot: true` is the full set the client is shown (an empty set is `"entities": []`); otherwise a delta merged by `id`. Each entry has `id`, `domain`, `name`, `state`, `attributes`, `capabilities`, `available`, `controllable`, `tier`, `ts`, and optionally `area` and (snapshots only) `history`. At most one frame per 250 ms per client, at most 512 KiB each |
+| `entity_command` | client → gateway | A tap on a device control: `request_id` (1-64 of letters, digits, `_ . : -`), `entity`, `action` (`turn_on`, `turn_off`, `toggle`, `set`, `open`, `close`, `stop`, `lock`, `unlock`, `arm`, `disarm`, `run`), optional `value` (object of at most 8 scalar members, 1 KiB), and on the second step `confirm_token` and, for a code, `code` |
+| `entity_result` | gateway → client | The answer: `request_id`, `entity`, `ok`, and on failure `code` (`unavailable`, `rate_limited`, `denied`, `invalid`, `not_shown`, `not_controllable`, `failed`) and `error`, or `needs` (`confirm` or `code`) with `prompt` and a fresh `confirm_token` (single use, 60 s) |
+| `surface_ack` | gateway → client | A tap on an `action` node with a fixed `mqtt` publish was published directly, with no agent turn: `{action_id, widget_id?, request_id?, ok: true}`. A refused direct publish is an `error_response` with code `mqtt_unavailable`, `mqtt_refused`, `rate_limited` or `mqtt_failed` |
+| `client_call` / `client_result` | gateway → client / client → gateway | The agent's `Device` tool calling a tool the client declared; a queued call carries `queued_at`, and a repeat after no answer keeps its `call_id` (at-least-once) |
+
+`stream_end` carries `awaiting_user` (`true` or `false`) while a rich client
+is showing the session: the model was asked to end a reply that waits on the
+user's answer with `[[awaiting-user]]`, which the gateway removes from the
+stream, the stored message and `stream_end`. The field is absent when the
+model was not asked.
 
 ## Rate Limiting
 
