@@ -74,9 +74,12 @@ const (
 	// KindWrongCode: the alarm panel rejected the code. Only from HA's
 	// structured WebSocket error (translation_key "invalid_code").
 	KindWrongCode
-	// KindRejected: HA refused the call (HTTP 400) without saying why in a
-	// form the transport can trust: over REST a rejected alarm code cannot
-	// be told from any other validation error.
+	// KindRejected: HA refused the call without saying why in a form the
+	// transport can trust (e.g. an HTTP 400, where a rejected alarm code
+	// cannot be told from any other validation error). internal/haclient
+	// does not return it (it sends calls over the WebSocket only); it is
+	// for transports without structured errors, and counts as a wrong
+	// code for disarm.
 	KindRejected
 	// KindCodeRequired: the panel needs a code for this action and none
 	// was given (translation_key "code_arm_required").

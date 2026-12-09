@@ -199,19 +199,28 @@ func (s *session) dispatch(f frame) {
 				ev.EntityID = d.EntityID
 			}
 			s.q.push(ev)
-		case "entity_registry_updated", "device_registry_updated", "area_registry_updated":
+		case "entity_registry_updated":
 			// Reported to the source at once, so a renamed or swapped
 			// entity id stops taking commands before its state events are
-			// applied; the registries are fetched later (debounced).
+			// applied; the registries are fetched later (debounced). An
+			// event without ids marks every entity.
 			var ids []string
-			if f.Event.EventType == "entity_registry_updated" {
-				for _, id := range []string{f.Event.Data.EntityID, f.Event.Data.OldEntityID} {
-					if id != "" {
-						ids = append(ids, id)
-					}
+			for _, id := range []string{f.Event.Data.EntityID, f.Event.Data.OldEntityID} {
+				if id != "" {
+					ids = append(ids, id)
 				}
 			}
 			s.c.deliverErr("registry change", s.sink.RegistryChanged(ids...))
+			s.q.registryChanged()
+		case "device_registry_updated":
+			// Only that device's entities wait (a device change can alter
+			// the Zigbee classification); without a device id nothing is
+			// marked.
+			s.c.deliverErr("device change", s.sink.DeviceChanged(f.Event.Data.DeviceID))
+			s.q.registryChanged()
+		case "area_registry_updated":
+			// Names and areas only: cannot change which device an entity
+			// id names, so nothing is marked.
 			s.q.registryChanged()
 		}
 	}

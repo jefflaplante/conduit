@@ -129,10 +129,23 @@ func (s *session) deliver(ctx context.Context, sink Sink, lastRefresh time.Time)
 			timer.Stop()
 		}
 	}()
+	check := time.NewTicker(c.t.pendingCheck)
+	defer check.Stop()
+	var warned time.Time
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
+		case <-check.C:
+			since := sink.PendingSince()
+			stale := !since.IsZero() && time.Since(since) > c.t.pendingStale
+			c.stale.Store(stale)
+			if stale && time.Since(warned) > c.t.pendingWarnEvery {
+				warned = time.Now()
+				c.log.Warn("home assistant: registry changes waiting for a refresh; those entities take no commands",
+					"pending_for", time.Since(since).Round(time.Second).String())
+			}
+			continue
 		case <-s.q.signal:
 		case <-timerC:
 			timerC = nil

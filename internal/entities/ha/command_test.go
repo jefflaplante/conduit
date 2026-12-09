@@ -90,8 +90,13 @@ func TestExecuteServiceCalls(t *testing.T) {
 			[]recorded{call("climate", "set_temperature", C, "target_temp_low", 19.0, "target_temp_high", 23.0)}, ""},
 		{"climate mode", C, "set", map[string]any{"hvac_mode": "cool"},
 			[]recorded{call("climate", "set_hvac_mode", C, "hvac_mode", "cool")}, ""},
-		{"climate mode and temp in one call", C, "set", map[string]any{"target_temperature": 20, "hvac_mode": "heat"},
-			[]recorded{call("climate", "set_temperature", C, "hvac_mode", "heat", "temperature", 20.0)}, ""},
+		{"climate mode then temp, two calls", C, "set", map[string]any{"target_temperature": 20, "hvac_mode": "heat"},
+			[]recorded{call("climate", "set_hvac_mode", C, "hvac_mode", "heat"), call("climate", "set_temperature", C, "temperature", 20.0)}, ""},
+		{"climate mode and range", C, "set", map[string]any{"target_low": 19, "target_high": 23, "hvac_mode": "cool"},
+			[]recorded{call("climate", "set_hvac_mode", C, "hvac_mode", "cool"),
+				call("climate", "set_temperature", C, "target_temp_low", 19.0, "target_temp_high", 23.0)}, ""},
+		{"climate bad mode with temp sends nothing", C, "set", map[string]any{"target_temperature": 20, "hvac_mode": "auto"}, nil, entities.CodeInvalid},
+		{"climate mode with bad temp sends nothing", C, "set", map[string]any{"target_temperature": 99, "hvac_mode": "heat"}, nil, entities.CodeInvalid},
 		{"climate mode not listed", C, "set", map[string]any{"hvac_mode": "auto"}, nil, entities.CodeInvalid},
 		{"climate extra mode", C, "set", map[string]any{"hvac_mode": "dry"}, nil, entities.CodeInvalid},
 		{"climate below min", C, "set", map[string]any{"target_temperature": 5}, nil, entities.CodeInvalid},
@@ -188,6 +193,35 @@ func TestExecuteCallErrors(t *testing.T) {
 		}
 		if strings.Contains(err.Error(), "1234") {
 			t.Errorf("foreign error text kept: %v", err)
+		}
+	}
+}
+
+func TestClimateTwoCallFailures(t *testing.T) {
+	for _, failing := range []string{"set_hvac_mode", "set_temperature"} {
+		s, reg, fc := commandFixture(t)
+		fc.err = func(_, service string) error {
+			if service == failing {
+				return &CallError{Status: 500}
+			}
+			return nil
+		}
+		err := s.Execute(context.Background(), get(t, reg, "climate.hallway"), entities.Command{Entity: "climate.hallway", Action: "set",
+			Value: map[string]any{"hvac_mode": "heat", "target_temperature": 20}})
+		if entities.CodeOf(err) != entities.CodeFailed {
+			t.Errorf("%s failing: %v", failing, err)
+		}
+		partial := strings.Contains(err.Error(), "mode changed, temperature not set")
+		n := len(fc.recorded())
+		switch failing {
+		case "set_hvac_mode":
+			if n != 1 || partial {
+				t.Errorf("mode failed: %d calls, %v", n, err)
+			}
+		case "set_temperature":
+			if n != 2 || !partial {
+				t.Errorf("temperature failed after the mode: %d calls, %v", n, err)
+			}
 		}
 	}
 }

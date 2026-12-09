@@ -1,7 +1,6 @@
 package haclient
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -15,15 +14,17 @@ import (
 	"conduit/internal/httpsafe"
 )
 
-// CallService implements ha.Caller. While the WebSocket session is up the
-// call goes over it (HA answers a failed call there with a structured
-// error, which is how a rejected alarm code is recognized); otherwise it
-// is POST {url}/api/services/{domain}/{service}. HA's service calls
-// block until the device answers, so calls to locks, covers, alarm panels
-// and thermostats (Z-Wave locks, garage doors) get 20 s, others 5 s;
-// always within the caller's ctx. Never retried (a retry could switch a
-// device twice). Errors are *ha.CallError. The request body is never
-// logged and no error carries HA's answer text.
+// CallService implements ha.Caller. Calls go over the WebSocket session
+// only: there HA reports a failed call as a structured error (how a
+// rejected or missing alarm code is recognized), and only the socket
+// delivers the registry events that detect an entity id moving to another
+// device. While the socket is down CallService fails with KindNetwork
+// (the source refuses commands then anyway). HA's service calls block
+// until the device answers, so calls to locks, covers, alarm panels and
+// thermostats (Z-Wave locks, garage doors) get 20 s, others 5 s, always
+// within the caller's ctx. Never retried (a retry could switch a device
+// twice). Errors are *ha.CallError. The request body is never logged and
+// no error carries HA's answer text.
 func (c *Client) CallService(ctx context.Context, domain, service string, data map[string]any) error {
 	if !validName(domain) || !validName(service) {
 		return &ha.CallError{Kind: ha.KindNotFound}
@@ -36,67 +37,19 @@ func (c *Client) CallService(ctx context.Context, domain, service string, data m
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	path := "/api/services/" + domain + "/" + service
-	var err error
-	via := "rest"
-	if s := c.live(); s != nil {
-		via = "websocket"
-		err = s.callService(ctx, domain, service, data)
-	} else {
-		err = c.restCall(ctx, path, data)
+	s := c.live()
+	if s == nil {
+		c.log.Warn("home assistant service call refused: websocket down", "path", path)
+		return &ha.CallError{Kind: ha.KindNetwork}
 	}
+	err := s.callService(ctx, domain, service, data)
 	var ce *ha.CallError
 	if errors.As(err, &ce) {
-		c.log.Warn("home assistant service call failed", "path", path, "via", via, "status", ce.Status, "kind", ce.Kind.String())
+		c.log.Warn("home assistant service call failed", "path", path, "kind", ce.Kind.String())
 	} else if err == nil {
-		c.log.Debug("home assistant service call", "path", path, "via", via)
+		c.log.Debug("home assistant service call", "path", path)
 	}
 	return err
-}
-
-func (c *Client) restCall(ctx context.Context, path string, data map[string]any) error {
-	body, err := json.Marshal(data)
-	if err != nil {
-		return &ha.CallError{Kind: ha.KindFailed}
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+path, bytes.NewReader(body))
-	if err != nil {
-		return &ha.CallError{Kind: ha.KindFailed}
-	}
-	req.Header.Set("Content-Type", "application/json")
-	c.authorize(req)
-	resp, err := c.http.Do(req)
-	if err != nil {
-		return &ha.CallError{Kind: netKind(ctx, err)}
-	}
-	defer resp.Body.Close()
-	// Drained (bounded) so the connection can be reused; never read.
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, httpsafe.ErrorBodyLimit))
-	if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusCreated {
-		return nil
-	}
-	return &ha.CallError{Status: resp.StatusCode, Kind: statusKind(resp.StatusCode, path)}
-}
-
-// statusKind classifies a REST answer by status alone; the body is never
-// inspected. HA answers ServiceNotFound and validation errors
-// (ServiceValidationError, among them a rejected alarm code) with 400 and
-// nothing a client can rely on to tell them apart, so a 400 on
-// alarm_disarm is KindRejected (the source counts it as a wrong code) and
-// any other 400 is a plain failure.
-func statusKind(status int, path string) ha.ErrorKind {
-	switch status {
-	case http.StatusUnauthorized, http.StatusForbidden:
-		return ha.KindUnauthorized
-	case http.StatusNotFound:
-		return ha.KindNotFound
-	case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
-		return ha.KindUnavailable
-	case http.StatusBadRequest:
-		if path == "/api/services/alarm_control_panel/alarm_disarm" {
-			return ha.KindRejected
-		}
-	}
-	return ha.KindFailed
 }
 
 // netKind classifies a transport error: a timeout (ours or the network's)

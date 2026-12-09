@@ -29,14 +29,23 @@
 //     device is missing, is not taken. While a registry change is pending,
 //     a new entity without an entry is not taken.
 //   - Registry changes: RegistryChanged marks the named ids (an
-//     entity_registry_updated event's entity_id and old_entity_id), or all
-//     entities, not controllable; Execute refuses them with unavailable
-//     until a SetRegistries whose Generation was read after the change is
-//     applied. HA fires the registry event before the state changes of a
-//     rename, so a swapped entity id is never commanded under the old
-//     identity.
-//   - Name: the friendly_name attribute (HA's composed name, reflecting a
-//     user rename), else the registry name, else "<device> <original_name>"
+//     entity_registry_updated event's entity_id and old_entity_id; all
+//     entities when it names none) and DeviceChanged marks one device's
+//     entities (a device change can alter the Zigbee classification);
+//     area changes mark nothing (they cannot change which device an
+//     entity id names). Marked entities are not controllable and Execute
+//     refuses them with unavailable until a SetRegistries whose Generation
+//     was read after the mark is applied. HA fires the registry event
+//     before the state changes of a rename, so a swapped entity id is
+//     never commanded under the old identity. Stats reports PendingSince
+//     and PendingStale (a mark older than 30 s: the refresh is not
+//     landing).
+//   - Commands need the WebSocket (SetConnected(true)): only it delivers
+//     the registry events above. SetConnected(false) marks everything
+//     pending, so states that keep arriving through the REST fallback are
+//     shown (available) but read-only until a reconnect's registry fetch.
+//   - Name: the registry name (a user's explicit rename), else the
+//     friendly_name attribute (HA's composed name), else "<device> <original_name>"
 //     (HA keeps only the entity's own part, e.g. "Lock", in
 //     original_name), else the entity id. Area: the entity's, else its
 //     device's.
@@ -47,18 +56,21 @@
 //     one cannot be detected.
 //   - Controllable is the source's view (the registry's policy decides
 //     tiers and the allow list): settable domains, when a Caller is
-//     present, and no registry change pending. Sensors never; nothing in
+//     present, the WebSocket up, and no registry change pending. Sensors never; nothing in
 //     read-only mode (nil Caller).
 //   - Commands become service calls (command.go). The alarm code is read
 //     from entities.CodeFromContext only while the request body is built
 //     (disarm requires it; arm sends it when present). Failures are
 //     classified by *CallError Kind, never by text, and no error carries
-//     Caller text. Transport failures are unavailable. A failed disarm
-//     that is not a transport failure or a rejected token is
+//     Caller text. Transport failures and not found are unavailable. A
+//     failed disarm that is not one of those or a rejected token is
 //     entities.ErrWrongCode whatever HA said (KindWrongCode, KindRejected,
-//     not found, failed, unknown), so an unrecognized rejection counts
-//     toward the commander's wrong-code lockout. KindCodeRequired becomes
-//     entities.ErrCodeRequired.
+//     failed, code required, unknown), so an unrecognized rejection counts
+//     toward the commander's wrong-code lockout. The trade-off: an alarm
+//     integration that raises unstructured errors for other reasons can
+//     lock the tile's disarm for 5 minutes after 5 such failures in 10
+//     minutes; the panel's keypad and the Home Assistant app are not
+//     affected. Elsewhere KindCodeRequired becomes entities.ErrCodeRequired.
 //
 // # Limits
 //
@@ -67,7 +79,10 @@
 //     fan_only, anything else) are shown as the state but never offered:
 //     hvac_modes lists only the contract's modes the device has; hvac_mode
 //     is a capability when at least two are settable. A mode with a
-//     temperature is one climate.set_temperature call.
+//     temperature is two calls (set_hvac_mode, then set_temperature): HA
+//     passes set_temperature's hvac_mode to integrations unchecked and
+//     some ignore it. If the second fails the internal error says "mode
+//     changed, temperature not set".
 //   - Locks reporting open/opening are shown as unlocked/unlocking.
 //   - Sensor readings that look numeric must be plain finite decimals
 //     (no NaN, Inf, 1e400, hex floats or digit separators) of magnitude at
@@ -91,8 +106,14 @@
 //     domains (5 s is enough for the others).
 //   - Every Set*/Handle*/RegistryChanged method returns an error meant
 //     for a log line (mostly the registry refusing entities when full).
-//   - Health facts: Connected (the transport's view), Live (a full state
+//   - Commands work only while the transport's WebSocket is up; during a
+//     REST fallback the tiles are read-only (controllable false). Show
+//     that, not an error.
+//   - Health facts: Connected (the WebSocket is up), Live (a full state
 //     dump arrived since the last disconnect), LastEvent, Stats (counts,
-//     computed on call) and ZigbeeIEEE (the zigbee2mqtt devices HA knows,
-//     to compare with the zigbee2mqtt source).
+//     computed on call; PendingStale means registry changes have waited
+//     over 30 s for a refresh and those entities take no commands: a
+//     health check should surface it), PendingSince and ZigbeeIEEE (the
+//     zigbee2mqtt devices HA knows, to compare with the zigbee2mqtt
+//     source).
 package ha

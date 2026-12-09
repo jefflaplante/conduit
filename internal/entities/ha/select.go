@@ -115,6 +115,10 @@ func (s *Source) selectAll(extra ...string) error {
 	s.tmu.Lock()
 	elig, st := s.classifyAll()
 	s.overLimit = st.OverLimit
+	s.last = ""
+	if len(elig) > 0 {
+		s.last = elig[len(elig)-1]
+	}
 	old := s.taken
 	s.taken = make(map[string]target, len(elig))
 	for _, id := range elig {
@@ -204,21 +208,22 @@ func (s *Source) entity(id, ident string) entities.Entity {
 	return entities.Entity{
 		ID: id, Name: displayName(id, v.friendly, e, dev.name), Area: area, Device: dev.name, State: v.state,
 		Attributes: attrs, Capabilities: append([]string(nil), v.caps...), Available: s.live && v.ok,
-		Controllable: s.caller != nil && v.spec.settable && !s.pendingLocked(id), Identity: ident,
+		Controllable: s.caller != nil && v.spec.settable && s.wsUp && !s.pendingLocked(id), Identity: ident,
 	}
 }
 
-// displayName prefers HA's composed full name (the friendly_name
-// attribute, which already reflects a user's rename), then the registry
-// name the user set, then "<device name> <original_name>" (current HA
-// keeps only the entity's own part, e.g. "Lock", in original_name), then
-// the entity id.
+// displayName prefers the registry name (set only by a user's rename in
+// HA, so it is an explicit override), then HA's composed full name (the
+// friendly_name attribute; HA builds it from the registry name, so the two
+// normally agree, and differ only for customize/YAML overrides), then
+// "<device name> <original_name>" (current HA keeps only the entity's own
+// part, e.g. "Lock", in original_name), then the entity id.
 func displayName(id, friendly string, e RegistryEntry, device string) string {
-	if friendly != "" {
-		return friendly
-	}
 	if n := entities.CleanName(e.Name); n != "" {
 		return n
+	}
+	if friendly != "" {
+		return friendly
 	}
 	var parts []string
 	if device != "" {

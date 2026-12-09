@@ -163,6 +163,8 @@ type wsEvent struct {
 		NewState *rawState `json:"new_state"`
 		// entity_registry_updated: the renamed entity's previous id.
 		OldEntityID string `json:"old_entity_id"`
+		// device_registry_updated: the changed device.
+		DeviceID string `json:"device_id"`
 	} `json:"data"`
 }
 

@@ -80,23 +80,36 @@ type Source struct {
 	views             map[string]*view  // by entity id, in the configured domains only
 	unit              string
 	ieee              []string
-	overLimit         int // eligible entities not taken at the last full selection
-	ignored           int // states outside the configured domains, last dump
-	untracked         int // states dropped beyond the tracking bound since the last dump
+	overLimit         int    // eligible entities not taken (cap reached)
+	last              string // the taken id last in take order; "" = recompute
+	ignored           int    // states outside the configured domains, last dump
+	untracked         int    // states dropped beyond the tracking bound since the last dump
 	regGen            uint64
 
 	// tmu guards what Execute and the health getters read; writers hold mu
 	// as well.
-	tmu        sync.RWMutex
-	taken      map[string]target
-	live       bool
-	pending    map[string]uint64 // entity id -> generation of its registry change
-	pendingAll uint64            // generation of an all-entities change; 0 = none
+	tmu          sync.RWMutex
+	taken        map[string]target
+	live         bool
+	wsUp         bool            // SetConnected(true): commands possible
+	pending      map[string]mark // entity id -> its registry change
+	pendingAll   uint64          // generation of an all-entities mark; 0 = none
+	pendingAllAt time.Time
 
 	connected atomic.Bool
 	lastEvent atomic.Int64 // unix nanoseconds of the last state handed in
 	now       func() time.Time
 }
+
+// mark is one pending registry change of an entity.
+type mark struct {
+	gen uint64
+	at  time.Time
+}
+
+// StalePending is how long a registry mark may wait for a refresh before
+// Stats reports it as stale (a refresh not landing).
+const StalePending = 30 * time.Second
 
 type deviceInfo struct {
 	name, area string
@@ -142,6 +155,10 @@ type Stats struct {
 	// entities when PendingAll).
 	PendingRegistry int  `json:"pending_registry"`
 	PendingAll      bool `json:"pending_all"`
+	// PendingSince is when the oldest pending mark was made (zero: none);
+	// PendingStale is true when that is longer than StalePending ago.
+	PendingSince time.Time `json:"pending_since,omitzero"`
+	PendingStale bool      `json:"pending_stale"`
 }
 
 // New creates the source and registers it with reg under cfg.Name
@@ -165,7 +182,7 @@ func New(cfg Config, reg *entities.Registry, caller Caller) (*Source, error) {
 	s := &Source{
 		cfg: cfg, name: cfg.name(), max: cfg.maxEntities(), domains: domains, reg: reg, caller: caller,
 		entries: map[string]RegistryEntry{}, devices: map[string]deviceInfo{}, areas: map[string]string{},
-		views: map[string]*view{}, taken: map[string]target{}, pending: map[string]uint64{}, now: time.Now,
+		views: map[string]*view{}, taken: map[string]target{}, pending: map[string]mark{}, now: time.Now,
 	}
 	s.track = trackFactor * s.max
 	if err := reg.Register(s, cfg.Priority); err != nil {
@@ -185,37 +202,103 @@ func (s *Source) RegistryGeneration() uint64 {
 	return s.regGen
 }
 
-// RegistryChanged is called as soon as HA reports a registry change,
-// before the registries are fetched again. The named entity ids (an
-// entity_registry_updated event's entity_id and old_entity_id), or every
-// entity when none are named (device and area registry changes), become
-// not controllable and Execute refuses them with unavailable until a
-// SetRegistries fetched after this call is applied: an entity id that now
-// names another device must never be commanded under the old identity.
-// It may be called from a goroutine other than the one delivering states.
+// RegistryChanged is called as soon as HA reports an entity registry
+// change, before the registries are fetched again. The named entity ids
+// (the event's entity_id and old_entity_id), or every entity when none are
+// named, become not controllable and Execute refuses them with
+// unavailable until a SetRegistries fetched after this call is applied:
+// an entity id that now names another device must never be commanded
+// under the old identity. It may be called from a goroutine other than
+// the one delivering states.
 func (s *Source) RegistryChanged(entityIDs ...string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.regGen++
-	gen := s.regGen
+	if len(entityIDs) == 0 {
+		return s.markAll()
+	}
+	return s.markIDs(entityIDs)
+}
+
+// DeviceChanged is called as soon as HA reports a device registry change
+// for deviceID: that device's entities wait for the refresh (a device
+// change can alter the Zigbee classification). An area change needs no
+// call: it cannot change which device an entity id names.
+func (s *Source) DeviceChanged(deviceID string) error {
+	if deviceID == "" {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	var ids []string
-	s.tmu.Lock()
-	if len(entityIDs) == 0 || len(s.pending)+len(entityIDs) > maxPending {
-		s.pendingAll = gen
-	} else {
-		for _, id := range entityIDs {
-			if id != "" {
-				s.pending[id] = gen
-				ids = append(ids, id)
-			}
+	for id, e := range s.entries {
+		if e.DeviceID == deviceID {
+			ids = append(ids, id)
 		}
 	}
-	all := s.pendingAll == gen
-	s.tmu.Unlock()
-	if all {
-		return s.publishAll()
+	if len(ids) == 0 {
+		return nil
 	}
-	return s.publish(ids)
+	return s.markIDs(ids)
+}
+
+// markIDs marks ids pending. Caller holds s.mu.
+func (s *Source) markIDs(ids []string) error {
+	s.regGen++
+	now := s.now()
+	s.tmu.Lock()
+	if len(s.pending)+len(ids) > maxPending {
+		s.tmu.Unlock()
+		return s.markAll()
+	}
+	var marked []string
+	for _, id := range ids {
+		if id != "" {
+			m := mark{gen: s.regGen, at: now}
+			if old, already := s.pending[id]; already {
+				m.at = old.at // keep the age of the oldest change
+			}
+			s.pending[id] = m
+			marked = append(marked, id)
+		}
+	}
+	s.tmu.Unlock()
+	return s.publish(marked)
+}
+
+// markAll marks every entity pending. Caller holds s.mu.
+func (s *Source) markAll() error {
+	s.regGen++
+	s.tmu.Lock()
+	if s.pendingAll == 0 {
+		s.pendingAllAt = s.now()
+	}
+	s.pendingAll = s.regGen
+	s.tmu.Unlock()
+	return s.publishAll()
+}
+
+// oldestPendingLocked is the oldest pending mark's time (zero when none).
+// Caller holds tmu.
+func (s *Source) oldestPendingLocked() time.Time {
+	oldest := time.Time{}
+	if s.pendingAll != 0 {
+		oldest = s.pendingAllAt
+	}
+	for _, m := range s.pending {
+		if oldest.IsZero() || m.at.Before(oldest) {
+			oldest = m.at
+		}
+	}
+	return oldest
+}
+
+// PendingSince is when the oldest registry mark still waiting for a
+// refresh was made (zero: none). A transport logs when it is older than
+// StalePending.
+func (s *Source) PendingSince() time.Time {
+	s.tmu.RLock()
+	defer s.tmu.RUnlock()
+	return s.oldestPendingLocked()
 }
 
 // SetRegistries replaces the entity, device and area registries, clears
@@ -272,8 +355,8 @@ func (s *Source) SetRegistries(r Registries) error {
 	}
 	sort.Strings(s.ieee)
 	s.tmu.Lock()
-	for id, g := range s.pending {
-		if g <= r.Generation {
+	for id, m := range s.pending {
+		if m.gen <= r.Generation {
 			delete(s.pending, id)
 		}
 	}
@@ -355,6 +438,9 @@ func (s *Source) HandleStates(evs []StateEvent) error {
 				delete(s.taken, id)
 				delete(touched, id)
 				removed[id] = true
+				if id == s.last {
+					s.last = ""
+				}
 			}
 			continue
 		}
@@ -376,8 +462,13 @@ func (s *Source) HandleStates(evs []StateEvent) error {
 			s.taken[id] = s.newTarget(id)
 			touched[id] = true
 			delete(removed, id)
+			if s.last != "" && s.less(s.last, id) {
+				s.last = id
+			}
+		case s.less(id, s.lastTaken()):
+			full = true // it would displace a taken entity
 		default:
-			full = true
+			s.overLimit++ // sorts after every taken entity: never taken at this cap
 		}
 	}
 	s.tmu.Unlock()
@@ -410,22 +501,31 @@ func (s *Source) HandleStates(evs []StateEvent) error {
 	return s.reg.Apply(s.name, up, rm)
 }
 
-// SetConnected records whether the transport has a live data path.
-// false marks every entity of this source unavailable, keeping its last
-// values; true alone does not make them available again: the next
-// SetStates does.
+// SetConnected records whether the transport's WebSocket session is up.
+// Commands need it: only the socket delivers the registry events that
+// detect an entity id moving to another device.
+//
+// false marks every entity unavailable (keeping its last values) and not
+// controllable, and marks all entities pending, so only registries fetched
+// after a reconnect make them commandable again. States the transport
+// still delivers meanwhile (the REST fallback's SetStates) make them
+// available but read-only. true alone does not make entities available or
+// commandable: the next SetStates and SetRegistries do.
 func (s *Source) SetConnected(up bool) error {
 	s.connected.Store(up)
-	if up {
-		return nil
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.tmu.Lock()
-	was := s.live
-	s.live = false
+	changed := s.wsUp != up
+	s.wsUp = up
+	if !up {
+		s.live = false
+	}
 	s.tmu.Unlock()
-	if !was {
+	if !up {
+		return s.markAll() // republishes everything
+	}
+	if !changed {
 		return nil
 	}
 	return s.publishAll()
@@ -454,6 +554,8 @@ func (s *Source) Stats() Stats {
 	_, st := s.classifyAll()
 	st.Taken = len(s.taken)
 	st.PendingRegistry, st.PendingAll = len(s.pending), s.pendingAll != 0
+	st.PendingSince = s.oldestPendingLocked()
+	st.PendingStale = !st.PendingSince.IsZero() && s.now().Sub(st.PendingSince) > StalePending
 	s.tmu.RUnlock()
 	return st
 }
@@ -467,7 +569,7 @@ func (s *Source) ZigbeeIEEE() []string {
 	return append([]string(nil), s.ieee...)
 }
 
-// Connected reports the last SetConnected value.
+// Connected reports the last SetConnected value (the WebSocket is up).
 func (s *Source) Connected() bool { return s.connected.Load() }
 
 // Live reports whether entities can be available: a full state dump has
@@ -488,6 +590,19 @@ func (s *Source) LastEvent() time.Time {
 }
 
 func (s *Source) noteEvent() { s.lastEvent.Store(s.now().UnixNano()) }
+
+// lastTaken is the taken id that sorts last in take order. Caller holds
+// s.mu and tmu.
+func (s *Source) lastTaken() string {
+	if s.last == "" {
+		for id := range s.taken {
+			if s.last == "" || s.less(s.last, id) {
+				s.last = id
+			}
+		}
+	}
+	return s.last
+}
 
 // pendingLocked reports whether id waits for a registry refresh. Caller
 // holds tmu.

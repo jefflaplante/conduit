@@ -283,25 +283,41 @@ func (f *fakeHA) connCount() int {
 
 // recSink records what the client delivers.
 type recSink struct {
-	mu         sync.Mutex
-	log        []string
-	dumps      [][]ha.StateEvent
-	events     []ha.StateEvent
-	entries    []ha.RegistryEntry
-	devices    []ha.Device
-	areas      []ha.Area
-	regs       int
-	unit       string
-	connected  bool
-	changed    [][]string
-	gen        uint64
-	incomplete bool
+	mu           sync.Mutex
+	log          []string
+	dumps        [][]ha.StateEvent
+	events       []ha.StateEvent
+	entries      []ha.RegistryEntry
+	devices      []ha.Device
+	areas        []ha.Area
+	regs         int
+	unit         string
+	connected    bool
+	changed      [][]string
+	devChanged   []string
+	pendingSince time.Time
+	gen          uint64
+	incomplete   bool
 }
 
 func (s *recSink) RegistryGeneration() uint64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.gen
+}
+
+func (s *recSink) DeviceChanged(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.note("device_changed")
+	s.devChanged = append(s.devChanged, id)
+	return nil
+}
+
+func (s *recSink) PendingSince() time.Time {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.pendingSince
 }
 
 func (s *recSink) RegistryChanged(ids ...string) error {
@@ -367,6 +383,7 @@ func (s *recSink) snapshot() recSink {
 	return recSink{log: append([]string(nil), s.log...), dumps: append([][]ha.StateEvent(nil), s.dumps...),
 		events: append([]ha.StateEvent(nil), s.events...), entries: s.entries, devices: s.devices, areas: s.areas,
 		regs: s.regs, unit: s.unit, connected: s.connected, changed: append([][]string(nil), s.changed...),
+		devChanged: append([]string(nil), s.devChanged...),
 		incomplete: s.incomplete}
 }
 
@@ -383,6 +400,9 @@ var testTiming = timing{
 	pollInterval:     40 * time.Millisecond,
 	registryMinGap:   200 * time.Millisecond,
 	registryDebounce: 50 * time.Millisecond,
+	pendingCheck:     20 * time.Millisecond,
+	pendingStale:     100 * time.Millisecond,
+	pendingWarnEvery: time.Hour,
 	maxMessage:       32 << 10,
 	maxQueued:        100,
 }

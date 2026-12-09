@@ -33,6 +33,8 @@ var ErrAuthInvalid = errors.New("home assistant rejected the access token (auth_
 type Sink interface {
 	RegistryGeneration() uint64
 	RegistryChanged(entityIDs ...string) error
+	DeviceChanged(deviceID string) error
+	PendingSince() time.Time
 	SetRegistries(r ha.Registries) error
 	SetStates(all []ha.StateEvent) error
 	HandleStates(evs []ha.StateEvent) error
@@ -76,6 +78,9 @@ type timing struct {
 	pollInterval     time.Duration // REST fallback while the socket is down
 	registryMinGap   time.Duration // registry refreshes at most this often
 	registryDebounce time.Duration // wait this long after a registry event for more
+	pendingCheck     time.Duration // how often to look for registry marks no refresh clears
+	pendingStale     time.Duration // marks older than this are stale
+	pendingWarnEvery time.Duration // at most one stale warning per this
 	maxMessage       int64
 	maxQueued        int // distinct entities waiting for the sink before a resync
 }
@@ -93,6 +98,9 @@ var defaultTiming = timing{
 	pollInterval:     30 * time.Second,
 	registryMinGap:   5 * time.Second,
 	registryDebounce: time.Second,
+	pendingCheck:     10 * time.Second,
+	pendingStale:     ha.StalePending,
+	pendingWarnEvery: 5 * time.Minute,
 	maxMessage:       32 << 20,
 	maxQueued:        5000,
 }
@@ -124,6 +132,7 @@ type Client struct {
 	connected   atomic.Bool
 	via         atomic.Value // string: viaWebSocket, viaREST or ""
 	dropped     atomic.Pointer[Dropped]
+	stale       atomic.Bool
 	authInvalid atomic.Bool
 	reconnects  atomic.Int64
 	lastMsg     atomic.Int64
@@ -197,20 +206,23 @@ func newClient(opts Options, t timing) (*Client, error) {
 type Health struct {
 	Connected bool `json:"connected"` // WebSocket authenticated and synced
 	// Via is where states come from: "websocket", "rest" (the fallback
-	// poll: states up to 30 s old, commands over REST) or "" (none yet).
-	Via         string    `json:"via"`
-	PlainHTTP   bool      `json:"plain_http"`   // the URL is http://: token and commands unencrypted
-	Dropped     Dropped   `json:"dropped"`      // unreadable registry elements in the last fetch
-	AuthInvalid bool      `json:"auth_invalid"` // Run stopped: the token was rejected
-	LastMessage time.Time `json:"last_message"` // last frame from HA (zero: none)
-	Reconnects  int64     `json:"reconnects"`
-	LastError   string    `json:"last_error,omitempty"` // never holds the token or request data
+	// poll: states up to 30 s old, no commands) or "" (none yet).
+	Via       string  `json:"via"`
+	PlainHTTP bool    `json:"plain_http"` // the URL is http://: token and commands unencrypted
+	Dropped   Dropped `json:"dropped"`    // unreadable registry elements in the last fetch
+	// RegistryPendingStale: entities have waited longer than 30 s for a
+	// registry refresh that has not landed (they take no commands).
+	RegistryPendingStale bool      `json:"registry_pending_stale"`
+	AuthInvalid          bool      `json:"auth_invalid"` // Run stopped: the token was rejected
+	LastMessage          time.Time `json:"last_message"` // last frame from HA (zero: none)
+	Reconnects           int64     `json:"reconnects"`
+	LastError            string    `json:"last_error,omitempty"` // never holds the token or request data
 }
 
 // Health returns the current health facts.
 func (c *Client) Health() Health {
 	h := Health{Connected: c.connected.Load(), Via: c.via.Load().(string), PlainHTTP: c.plainHTTP,
-		Dropped: *c.dropped.Load(), AuthInvalid: c.authInvalid.Load(),
+		Dropped: *c.dropped.Load(), RegistryPendingStale: c.stale.Load(), AuthInvalid: c.authInvalid.Load(),
 		Reconnects: c.reconnects.Load(), LastError: c.lastErr.Load().(string)}
 	if n := c.lastMsg.Load(); n != 0 {
 		h.LastMessage = time.Unix(0, n)
@@ -289,6 +301,7 @@ func (c *Client) setDown(sink Sink) {
 	c.ses = nil
 	c.mu.Unlock()
 	c.connected.Store(false)
+	c.stale.Store(false)
 	c.deliverMu.Lock()
 	if c.via.Load() == viaWebSocket {
 		c.via.Store("")

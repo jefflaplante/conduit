@@ -122,11 +122,17 @@ func TestRegistryRefreshDebounced(t *testing.T) {
 	}
 	for i := 0; i < 5; i++ {
 		f.push(map[string]any{"event_type": "entity_registry_updated", "data": map[string]any{"action": "update"}})
-		f.push(map[string]any{"event_type": "area_registry_updated", "data": map[string]any{}})
+		f.push(map[string]any{"event_type": "area_registry_updated", "data": map[string]any{"action": "update", "area_id": "kitchen"}})
+		f.push(map[string]any{"event_type": "device_registry_updated", "data": map[string]any{"action": "update", "device_id": "d1"}})
+		f.push(map[string]any{"event_type": "device_registry_updated", "data": map[string]any{"action": "update"}})
 	}
-	waitFor(t, "all registry changes", func() bool { return len(sink.snapshot().changed) == 11 })
-	if got := sink.snapshot().changed[10]; len(got) != 0 {
-		t.Errorf("area change named ids %v", got)
+	waitFor(t, "all registry changes", func() bool { s := sink.snapshot(); return len(s.changed) == 6 && len(s.devChanged) == 10 })
+	snap := sink.snapshot()
+	if got := snap.changed[5]; len(got) != 0 {
+		t.Errorf("entity event without ids named %v", got)
+	}
+	if snap.devChanged[0] != "d1" || snap.devChanged[1] != "" {
+		t.Errorf("device changes %v", snap.devChanged)
 	}
 	waitFor(t, "refresh", func() bool { return sink.snapshot().regs == 2 })
 	time.Sleep(3 * testTiming.registryMinGap)
@@ -237,6 +243,9 @@ func TestServiceCallOverWebSocket(t *testing.T) {
 			return false, map[string]any{"code": "service_validation_error", "message": "Invalid code"} // no key: not trusted
 		case "unlock":
 			return false, map[string]any{"code": "unauthorized", "message": "Unauthorized"}
+		case "slow_light", "slow_lock":
+			time.Sleep(300 * time.Millisecond) // the fake answers in order: keep these last
+			return true, nil
 		case "lock":
 			return false, map[string]any{"code": "not_found", "message": "Service lock.lock not found."}
 		}
@@ -264,6 +273,21 @@ func TestServiceCallOverWebSocket(t *testing.T) {
 		} else if strings.Contains(err.Error(), "4321") || strings.Contains(err.Error(), "Validation") {
 			t.Errorf("%s: HA text in error: %v", service, err)
 		}
+	}
+	// Timeouts: 5 s class (shortened here) for a light, 20 s class for a
+	// lock, within the caller's ctx.
+	var ce *ha.CallError
+	if err := c.CallService(ctx, "light", "slow_light", nil); !errors.As(err, &ce) || ce.Kind != ha.KindTimeout {
+		t.Errorf("light past its timeout: %v", err)
+	}
+	time.Sleep(400 * time.Millisecond)
+	if err := c.CallService(ctx, "lock", "slow_lock", nil); err != nil {
+		t.Errorf("lock within its longer timeout: %v", err)
+	}
+	short, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+	defer cancel()
+	if err := c.CallService(short, "lock", "slow_lock", nil); !errors.As(err, &ce) || ce.Kind != ha.KindTimeout {
+		t.Errorf("caller's shorter ctx not honoured: %v", err)
 	}
 	f.mu.Lock()
 	rest := len(f.restCalls)
@@ -313,7 +337,10 @@ func TestEndToEndWithSource(t *testing.T) {
 	waitFor(t, "refresh", func() bool { e, _ := reg.Get("switch.desk_lamp"); return e.Controllable })
 	f.drop()
 	waitFor(t, "unavailable", func() bool { e, _ := reg.Get("switch.desk_lamp"); return !e.Available })
-	waitFor(t, "available again", func() bool { e, _ := reg.Get("switch.desk_lamp"); return e.Available })
+	waitFor(t, "available and controllable again after the resync", func() bool {
+		e, _ := reg.Get("switch.desk_lamp")
+		return e.Available && e.Controllable
+	})
 }
 
 func TestCancelStopsEverything(t *testing.T) {
@@ -363,6 +390,27 @@ func TestQueueBounded(t *testing.T) {
 	if _, _, reg := q.take(); !reg {
 		t.Error("registry flag lost")
 	}
+}
+
+func TestStaleRegistryMarks(t *testing.T) {
+	f := newFakeHA(t)
+	logs := &syncBuffer{}
+	sink := &recSink{}
+	c := newTestClient(t, f, logs)
+	start(t, c, sink)
+	waitFor(t, "sync", func() bool { return c.Health().Connected })
+	sink.mu.Lock()
+	sink.pendingSince = time.Now().Add(-time.Minute)
+	sink.mu.Unlock()
+	waitFor(t, "stale flag", func() bool { return c.Health().RegistryPendingStale })
+	time.Sleep(5 * testTiming.pendingCheck)
+	if n := strings.Count(logs.String(), "waiting for a refresh"); n != 1 {
+		t.Errorf("%d stale warnings, want 1 (rate-limited)", n)
+	}
+	sink.mu.Lock()
+	sink.pendingSince = time.Time{}
+	sink.mu.Unlock()
+	waitFor(t, "stale cleared", func() bool { return !c.Health().RegistryPendingStale })
 }
 
 func TestResultBeforeIDAndDroppedElements(t *testing.T) {

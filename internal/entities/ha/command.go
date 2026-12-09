@@ -26,8 +26,12 @@ type serviceCall struct {
 // is not live, or when the entity is unavailable; it re-checks what only
 // the device knows (supported features, colour temperature and
 // temperature ranges, hvac modes) and sends one service call, or two for a
-// climate change of both mode and temperature (mode first; the first
-// failure stops it). The alarm code is read from the context only while
+// climate change of both mode and temperature (set_hvac_mode, then
+// set_temperature; the first failure stops it, and a failure of the
+// second says "mode changed, temperature not set" in the internal
+// error). Commands need the WebSocket: while the source is not connected
+// (SetConnected(false), including while states come from the REST
+// fallback) every command is refused with unavailable. The alarm code is read from the context only while
 // the disarm request is built and never appears in an error.
 func (s *Source) Execute(ctx context.Context, e entities.Entity, c entities.Command) error {
 	if s.caller == nil {
@@ -35,12 +39,14 @@ func (s *Source) Execute(ctx context.Context, e entities.Entity, c entities.Comm
 	}
 	s.tmu.RLock()
 	t, ok := s.taken[e.ID]
-	live := s.live
+	live, wsUp := s.live, s.wsUp
 	pending := s.pendingLocked(e.ID)
 	s.tmu.RUnlock()
 	switch {
 	case !ok:
 		return fail(entities.CodeUnavailable, "%s is not a home assistant entity", e.ID)
+	case !wsUp:
+		return fail(entities.CodeUnavailable, "%s: commands need the home assistant websocket, which is down", e.ID)
 	case pending:
 		return fail(entities.CodeUnavailable, "%s: a home assistant registry change is pending", e.ID)
 	case t.identity != e.Identity:
@@ -68,11 +74,11 @@ func (s *Source) Execute(ctx context.Context, e entities.Entity, c entities.Comm
 			}
 		}
 		if err := s.caller.CallService(ctx, t.domain, call.service, data); err != nil {
-			step := ""
-			if len(calls) > 1 {
-				step = fmt.Sprintf(" (step %d of %d)", i+1, len(calls))
+			what := t.domain + "/" + call.service
+			if i > 0 { // only climate: set_hvac_mode succeeded
+				what += " (mode changed, temperature not set)"
 			}
-			return callFailed(e.ID, t.domain+"/"+call.service+step, c.Action, err)
+			return callFailed(e.ID, what, c.Action, err)
 		}
 	}
 	return nil
@@ -83,14 +89,14 @@ func (s *Source) Execute(ctx context.Context, e entities.Entity, c entities.Comm
 // a transport might have put request data (an alarm code) into it.
 //
 //   - Transport failures (unavailable, timeout, network, a cancelled or
-//     expired ctx) are unavailable; a rejected token is failed with
-//     "home assistant rejected the token".
-//   - disarm: every other failure (wrong code, rejected, not found,
-//     failed, an error of unknown type) is entities.ErrWrongCode, so an
+//     expired ctx) and not found are unavailable; a rejected token is
+//     failed with "home assistant rejected the token".
+//   - disarm: every other failure (wrong code, rejected, failed, code
+//     required, an error of unknown type) is entities.ErrWrongCode, so an
 //     unrecognized rejection counts toward the commander's wrong-code
 //     lockout instead of allowing unlimited guessing (fail closed).
 //   - Otherwise: wrong code is ErrWrongCode, code required is
-//     entities.ErrCodeRequired, not found is unavailable, the rest failed.
+//     entities.ErrCodeRequired, the rest failed.
 func callFailed(id, what, action string, err error) error {
 	kind := KindFailed
 	detail := "transport error"
@@ -109,6 +115,9 @@ func callFailed(id, what, action string, err error) error {
 	case KindUnauthorized:
 		return fail(entities.CodeFailed, "%s: %s: home assistant rejected the token", id, what)
 	}
+	if kind == KindNotFound { // the service or entity is gone; no code was checked
+		return fail(entities.CodeUnavailable, "%s: %s: %s", id, what, detail)
+	}
 	if action == entities.ActionDisarm {
 		return fmt.Errorf("%s: %s: rejected (%s), counted as a wrong code: %w", id, what, kind, entities.ErrWrongCode)
 	}
@@ -117,8 +126,6 @@ func callFailed(id, what, action string, err error) error {
 		return fmt.Errorf("%s: %s: %w", id, what, entities.ErrWrongCode)
 	case KindCodeRequired:
 		return fmt.Errorf("%s: %s: %w", id, what, entities.ErrCodeRequired)
-	case KindNotFound:
-		return fail(entities.CodeUnavailable, "%s: %s: %s", id, what, detail)
 	}
 	return fail(entities.CodeFailed, "%s: %s: %s", id, what, detail)
 }
@@ -245,13 +252,15 @@ func compileLight(id string, t target, c entities.Command) ([]serviceCall, error
 	return []serviceCall{{service: "turn_on", data: d}}, nil
 }
 
-// compileClimate sends one call. climate.set_temperature takes an
-// optional hvac_mode and switches the mode before applying the
-// temperature (home-assistant.io/actions/climate.set_temperature: "If not
-// set, the current mode is kept"; SET_TEMPERATURE_SCHEMA in
-// homeassistant/components/climate/__init__.py), so a mode and a
-// temperature together are one set_temperature call; a mode alone is
-// set_hvac_mode.
+// compileClimate checks everything before anything is sent (the mode
+// against the device's hvac_modes, temperatures against its min/max) and
+// returns one or two calls. A mode with a temperature is two calls:
+// set_hvac_mode, then set_temperature without hvac_mode. climate's
+// set_temperature schema accepts hvac_mode, but core passes it through to
+// the integration's async_set_temperature(**kwargs) without validating it
+// or calling async_set_hvac_mode (homeassistant/components/climate/
+// services.py), and integrations that ignore it report success with the
+// mode unchanged.
 func compileClimate(id string, t target, c entities.Command) ([]serviceCall, error) {
 	if c.Action != entities.ActionSet || len(c.Value) == 0 {
 		return nil, fail(entities.CodeInvalid, "%s does not support %s", id, c.Action)
@@ -264,6 +273,7 @@ func compileClimate(id string, t target, c entities.Command) ([]serviceCall, err
 		hi = t.spec.maxT
 	}
 	d := data(id)
+	mode := ""
 	for _, k := range sortedKeys(c.Value) {
 		v := c.Value[k]
 		switch k {
@@ -272,7 +282,7 @@ func compileClimate(id string, t target, c entities.Command) ([]serviceCall, err
 			if !ok || !slices.Contains(t.spec.modes, m) {
 				return nil, fail(entities.CodeInvalid, "%s does not support that hvac_mode", id)
 			}
-			d["hvac_mode"] = m
+			mode = m
 		case "target_temperature":
 			if t.spec.features&climateTargetTemp == 0 {
 				return nil, fail(entities.CodeInvalid, "%s takes no single target temperature", id)
@@ -305,10 +315,15 @@ func compileClimate(id string, t target, c entities.Command) ([]serviceCall, err
 		return nil, fail(entities.CodeInvalid, "give either target_temperature or target_low and target_high")
 	case hasLo && l.(float64) > h.(float64):
 		return nil, fail(entities.CodeInvalid, "target_low is above target_high")
-	case single || hasLo:
-		return []serviceCall{{service: "set_temperature", data: d}}, nil
 	}
-	return []serviceCall{{service: "set_hvac_mode", data: d}}, nil
+	var calls []serviceCall
+	if mode != "" {
+		calls = append(calls, serviceCall{service: "set_hvac_mode", data: data(id, "hvac_mode", mode)})
+	}
+	if single || hasLo {
+		calls = append(calls, serviceCall{service: "set_temperature", data: d})
+	}
+	return calls, nil
 }
 
 var armServices = map[string]struct {

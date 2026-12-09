@@ -67,6 +67,7 @@ func newSource(t *testing.T, cfg *Config) (*Source, *entities.Registry, *fakeCal
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
+	must(t, s.SetConnected(true)) // the WebSocket is up unless a test says otherwise
 	return s, reg, fc
 }
 

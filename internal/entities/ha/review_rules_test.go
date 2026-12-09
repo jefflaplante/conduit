@@ -64,7 +64,7 @@ func TestDisarmFailureMapping(t *testing.T) {
 		{&CallError{Kind: KindWrongCode}, entities.CodeDenied, true},
 		{&CallError{Status: 400, Kind: KindRejected}, entities.CodeDenied, true},
 		{&CallError{Kind: KindFailed}, entities.CodeDenied, true},
-		{&CallError{Kind: KindNotFound}, entities.CodeDenied, true},
+		{&CallError{Kind: KindNotFound}, entities.CodeUnavailable, false}, // no code was checked
 		{&CallError{Kind: KindCodeRequired}, entities.CodeDenied, true},
 		{errors.New("odd"), entities.CodeDenied, true},
 		{&CallError{Kind: KindUnauthorized}, entities.CodeFailed, false},
