@@ -59,13 +59,13 @@ func shownAll(string) bool { return true }
 
 func (f *cmdFixture) tap(conn, id, action string, value map[string]any, token, code string) Result {
 	return f.cmd.Do(context.Background(), Request{
-		Origin: OriginTap, Conn: conn, Shown: shownAll, ConfirmToken: token, Code: code,
+		Origin: OriginTap, Conn: conn, Shown: shownAll, ConfirmToken: NewSecret(token), Code: NewSecret(code),
 		Command: Command{Entity: id, Action: action, Value: value},
 	})
 }
 
 func (f *cmdFixture) agent(id, action string, value map[string]any, code string) Result {
-	return f.cmd.Do(context.Background(), Request{Origin: OriginAgent, Code: code, Command: Command{Entity: id, Action: action, Value: value}})
+	return f.cmd.Do(context.Background(), Request{Origin: OriginAgent, Code: NewSecret(code), Command: Command{Entity: id, Action: action, Value: value}})
 }
 
 func TestCommanderCheckOrder(t *testing.T) {
@@ -311,7 +311,7 @@ func TestCommanderCodeOnlyForDisarm(t *testing.T) {
 	f := newCmdFixture(t, ControlConfig{Allow: []string{"alarm_control_panel.house"}})
 	f.src.setErr(fmt.Errorf("light failed on the bus"))
 	// A code on another action is ignored: not passed on, not used to blank words.
-	r := f.cmd.Do(context.Background(), Request{Origin: OriginTap, Conn: "c1", Shown: shownAll, Code: "light",
+	r := f.cmd.Do(context.Background(), Request{Origin: OriginTap, Conn: "c1", Shown: shownAll, Code: NewSecret("light"),
 		Command: Command{Entity: "light.kitchen_ceiling", Action: ActionTurnOn}})
 	if r.Code != CodeFailed || !strings.Contains(r.Internal.Error(), "light failed") || f.src.lastCode() != "" {
 		t.Errorf("turn_on with a code: %+v (source saw %q)", r, f.src.lastCode())
@@ -319,7 +319,7 @@ func TestCommanderCodeOnlyForDisarm(t *testing.T) {
 	if a := f.auditLog(); !strings.Contains(a[len(a)-1].Detail, "light failed") {
 		t.Errorf("audit detail altered: %+v", a[len(a)-1])
 	}
-	if r := f.cmd.Do(context.Background(), Request{Origin: OriginTap, Conn: "c1", Shown: shownAll, Code: "x",
+	if r := f.cmd.Do(context.Background(), Request{Origin: OriginTap, Conn: "c1", Shown: shownAll, Code: NewSecret("x"),
 		Command: Command{Entity: "switch.desk_lamp", Action: ActionTurnOff}}); r.Code != CodeFailed {
 		t.Errorf("command with a stray code was not executed: %+v", r)
 	}

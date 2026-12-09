@@ -90,7 +90,7 @@ func TestZ2MDeviceSwapCannotRedirectCommands(t *testing.T) {
 	send(t, z, "zigbee2mqtt/bridge/devices", "["+cover("0xa", "Garage door")+","+cover("0xb", "Shed door")+"]")
 	cmd := NewCommander(reg, CommanderOptions{})
 	tap := func(token string) Result {
-		return cmd.Do(context.Background(), Request{Origin: OriginTap, Conn: "c1", Shown: shownAll, ConfirmToken: token,
+		return cmd.Do(context.Background(), Request{Origin: OriginTap, Conn: "c1", Shown: shownAll, ConfirmToken: NewSecret(token),
 			Command: Command{Entity: "cover.garage_door", Action: ActionOpen}})
 	}
 	r := tap("")

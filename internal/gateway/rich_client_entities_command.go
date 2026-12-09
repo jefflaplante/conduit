@@ -14,21 +14,26 @@ import (
 // turn. The order of checks:
 //
 //  1. home devices off: unavailable (nothing is configured to act on);
-//  2. not an owner connection, or no "entities" capability: denied;
-//  3. a malformed frame (request id, entity id, action, value shape and
+//  2. more than 20 frames at once, then 5 a second, on this connection:
+//     rate_limited;
+//  3. not an owner connection, or no "entities" capability: denied;
+//  4. a malformed frame (request id, entity id, action, value shape and
 //     size): invalid;
-//  4. the gateway is draining: unavailable;
-//  5. off the read loop, with the shown set computed now: an entity the
+//  5. the gateway is draining: unavailable;
+//  6. off the read loop, with the shown set computed now: an entity the
 //     client is not shown goes straight to the commander, which answers
 //     not_shown before it looks at anything else;
-//  6. the tool policy table for home.<domain>.<action>: deny refuses
+//  7. the tool policy table for home.<domain>.<action>: deny refuses
 //     (denied), ask refuses too (denied: a device control has no turn to
 //     ask in; the user asks the assistant instead);
-//  7. Commander.Do (availability, controllability, value, confirmation
+//  8. Commander.Do (availability, controllability, value, confirmation
 //     or code, rate limits, publish), with a 3-second budget.
 //
 // The alarm code is only ever passed to Do: it is not logged, audited or
-// kept. Every refusal and every outcome is audited (auditEntity).
+// kept. Steps 2 and 3 write nothing but a rate-limited debug line, so a
+// client sending frames at line rate cannot flood the log or push real
+// decisions out of the policy decision log; from step 4 on every refusal
+// and outcome is audited (auditEntity), and step 2 bounds how often.
 
 const (
 	// entityCommandTimeout bounds one command, publish included.
@@ -75,8 +80,14 @@ func (g *Gateway) handleEntityCommand(client *Client, msg *protocol.EntityComman
 		g.replyEntity(tap, entities.Result{Code: entities.CodeUnavailable, Error: "Home devices are not enabled on this gateway."})
 		return
 	}
+	if !h.cmdLimit.Allow(client.ID) {
+		h.quiet("entity_command rate-limited", client, "rate_limited")
+		g.replyEntity(tap, entities.Result{Code: entities.CodeRateLimited, Error: "Too many requests; try again shortly."})
+		return
+	}
 	if !client.Owner || !client.EntitiesCapable() {
-		g.refuseEntity(tap, "", entities.CodeDenied, "Not allowed.", "not an owner connection with the entities capability")
+		h.quiet("entity_command refused", client, "not an owner connection with the entities capability")
+		g.replyEntity(tap, entities.Result{Code: entities.CodeDenied, Error: "Not allowed."})
 		return
 	}
 	value, err := msg.Validate()
@@ -122,7 +133,14 @@ func (g *Gateway) runEntityCommand(h *homeEntities, tap entityTap, req entities.
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), entityCommandTimeout)
 	defer cancel()
-	g.replyEntity(tap, h.cmd.Do(ctx, req)) // Do audits through auditEntityEvent
+	res := h.cmd.Do(ctx, req) // Do audits through auditEntityEvent
+	if tap.client.Gone() {
+		// The connection closed while Do ran: a token it issued now could
+		// outlive the ForgetConn the close already did.
+		h.cmd.ForgetConn(tap.client.ID)
+		return
+	}
+	g.replyEntity(tap, res)
 }
 
 // refuseEntity answers a command the gateway refused before the commander

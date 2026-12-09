@@ -45,18 +45,23 @@ type Client struct {
 	// shutdown breadcrumb, so it lives behind mu. Use SessionKey() /
 	// SetSessionKey() (ws_client.go). done is closed when the read loop
 	// exits so the send-pump stops instead of leaking until shutdown.
-	mu          sync.Mutex
-	sessionKey  string
-	watched     []string           // sessions this connection has open, newest last (Watches)
-	surface     bool               // declared surface.v1 in client_hello (rich_client.go)
-	templates   []surface.Template // layouts the client offered in client_hello (rich_client.go)
-	home        bool               // owner client that declared surface.home.v1 (rich_client_home.go)
-	entities    bool               // owner surface client that declared "entities" (rich_client_entities.go)
-	sessionInfo bool               // declared session.info.v1 in client_hello (rich_client_session.go)
-	clientName  string             // what the client called itself in client_hello, sanitized (rich_client_display.go)
-	clientTools []string           // tools it declared in client_hello and the gateway accepted (rich_client_calls.go)
-	done        chan struct{}
-	doneOnce    sync.Once
+	mu         sync.Mutex
+	sessionKey string
+	watched    []string           // sessions this connection has open, newest last (Watches)
+	surface    bool               // declared surface.v1 in client_hello (rich_client.go)
+	templates  []surface.Template // layouts the client offered in client_hello (rich_client.go)
+	home       bool               // owner client that declared surface.home.v1 (rich_client_home.go)
+	entities   bool               // owner surface client that declared "entities" (rich_client_entities.go)
+	// roleUntagged: the token has no explicit role and counts as owner by
+	// default (auth.TokenRole). Set at connect, never changed.
+	roleUntagged bool
+	// untaggedHomeWarn logs once that such a token controls home devices.
+	untaggedHomeWarn sync.Once
+	sessionInfo      bool     // declared session.info.v1 in client_hello (rich_client_session.go)
+	clientName       string   // what the client called itself in client_hello, sanitized (rich_client_display.go)
+	clientTools      []string // tools it declared in client_hello and the gateway accepted (rich_client_calls.go)
+	done             chan struct{}
+	doneOnce         sync.Once
 	// overflowOnce guards closing a client that stopped reading (ws_chat.go).
 	overflowOnce sync.Once
 	// control bounds the session and command requests one connection may
@@ -275,15 +280,16 @@ func (g *Gateway) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 	}
 
 	client := &Client{
-		ID:         fmt.Sprintf("client_%d", time.Now().UnixNano()),
-		Role:       authResult.AuthInfo.ClientName, // Store authenticated client name
-		UserID:     authResult.AuthInfo.ClientName, // Default user identity from auth
-		TokenID:    authResult.AuthInfo.TokenID,    // Track token for revocation
-		Owner:      role == auth.RoleOwner,
-		Conn:       conn,
-		Send:       make(chan []byte, 256),
-		CloseFrame: make(chan []byte, 1),
-		control:    make(chan struct{}, maxControlInFlight),
+		ID:           fmt.Sprintf("client_%d", time.Now().UnixNano()),
+		Role:         authResult.AuthInfo.ClientName, // Store authenticated client name
+		UserID:       authResult.AuthInfo.ClientName, // Default user identity from auth
+		TokenID:      authResult.AuthInfo.TokenID,    // Track token for revocation
+		Owner:        role == auth.RoleOwner,
+		roleUntagged: !explicitRole,
+		Conn:         conn,
+		Send:         make(chan []byte, 256),
+		CloseFrame:   make(chan []byte, 1),
+		control:      make(chan struct{}, maxControlInFlight),
 	}
 
 	g.ws.ClientMu.Lock()

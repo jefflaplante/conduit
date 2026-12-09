@@ -108,6 +108,19 @@ func (s *tokenStore) evictFromLargest() {
 	}
 }
 
+// countConn counts conn's unexpired tokens.
+func (s *tokenStore) countConn(conn string, now time.Time) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := 0
+	for _, p := range s.list {
+		if p.conn == conn && now.Before(p.expires) {
+			n++
+		}
+	}
+	return n
+}
+
 // forget drops every token of conn.
 func (s *tokenStore) forget(conn string) {
 	s.mu.Lock()

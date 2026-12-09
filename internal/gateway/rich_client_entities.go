@@ -32,11 +32,27 @@ const (
 	// homeStopWait bounds the wait for the registry's dispatcher and the
 	// stale sweep at shutdown.
 	homeStopWait = 2 * time.Second
-	// Rate of the debug lines for messages a source could not use: a
-	// noisy device must not flood the log.
+	// Rate of the debug lines for messages a source could not use and
+	// for refused commands: a noisy device or client must not flood the
+	// log.
 	homeDropLogBurst = 10
 	homeDropLogRate  = 0.2 // per second
+
+	// entity_command frames per connection, before anything else is done
+	// with them: 20 at once, then 5 a second. Over it the frame is
+	// answered rate_limited and neither logged (beyond the rate-limited
+	// debug line) nor audited.
+	entityCmdBurst   = 20
+	entityCmdRate    = 5.0
+	entityCmdMaxKeys = 4096
 )
+
+// homePolicyProbe is one class per domain the startup check evaluates
+// (warnHomePolicy).
+var homePolicyProbe = []string{
+	"home.light.turn_on", "home.switch.turn_on", "home.fan.turn_on", "home.cover.open",
+	"home.climate.set", "home.valve.open", "home.lock.unlock", "home.alarm_control_panel.disarm",
+}
 
 // homeEntities is the wiring of the home entity registry.
 type homeEntities struct {
@@ -50,6 +66,10 @@ type homeEntities struct {
 	push     *entityPusher
 	logger   *slog.Logger
 	dropLogs *ratelimit.TokenBuckets
+	// quietLogs bounds the debug lines for refused commands; cmdLimit
+	// bounds entity_command frames per connection.
+	quietLogs *ratelimit.TokenBuckets
+	cmdLimit  *ratelimit.TokenBuckets
 
 	unsubscribe func()
 	stopSweep   context.CancelFunc
@@ -95,6 +115,7 @@ func (g *Gateway) initHomeEntities(cfg *config.Config) {
 	h.startSweep()
 	h.push.start()
 	g.homeEntities = h
+	g.warnHomePolicy()
 	g.logger.Info("home devices enabled", "component", "home", "zigbee2mqtt", h.z2m != nil,
 		"mappings", len(cfg.Home.Mappings), "read_only", h.readOnly, "subscriptions_added", added)
 	if h.readOnly {
@@ -110,9 +131,11 @@ func newHomeEntities(hc config.HomeConfig, pub entities.Publisher, logger *slog.
 		return nil, err
 	}
 	h := &homeEntities{
-		readOnly: pub == nil,
-		logger:   logger,
-		dropLogs: ratelimit.NewTokenBuckets(homeDropLogBurst, homeDropLogRate, 1),
+		readOnly:  pub == nil,
+		logger:    logger,
+		dropLogs:  ratelimit.NewTokenBuckets(homeDropLogBurst, homeDropLogRate, 1),
+		quietLogs: ratelimit.NewTokenBuckets(homeDropLogBurst, homeDropLogRate, 1),
+		cmdLimit:  ratelimit.NewTokenBuckets(entityCmdBurst, entityCmdRate, entityCmdMaxKeys),
 	}
 	h.reg = entities.NewRegistry(entities.RegistryOptions{
 		Policy: policyCfg,
@@ -180,6 +203,45 @@ func (h *homeEntities) logDrop(err error) {
 		return
 	}
 	h.logger.Debug("home entity message not used", "component", "home", "error", err.Error())
+}
+
+// quiet logs a refused command at debug, rate-limited across all
+// connections, and nothing else: a client sending frames at line rate
+// cannot flood the log or the policy decision log.
+func (h *homeEntities) quiet(msg string, client *Client, reason string) {
+	if !h.quietLogs.Allow("") {
+		return
+	}
+	h.logger.Debug(msg, "component", "home", "client_id", client.ID, "reason", reason)
+}
+
+// warnHomePolicy logs one warning when the tool policy table refuses
+// home device taps: a table entry or default of ask or deny for home.*
+// refuses every tap for that class (there is no turn to ask in).
+func (g *Gateway) warnHomePolicy() {
+	eng := g.actionMQTT.audit
+	if eng == nil {
+		return
+	}
+	var refused []string
+	for _, r := range eng.Evaluate(tapContext(&Client{}, ""), probeActions()) {
+		if r.Decision != policy.Allow {
+			refused = append(refused, r.Class+"="+string(r.Decision))
+		}
+	}
+	if len(refused) > 0 {
+		g.logger.Warn("tool_policy refuses home device taps: ask and deny both refuse a tap. "+
+			`Add "home": "allow" to tool_policy.classes to allow them (the confirm and locked tiers still apply)`,
+			"component", "home", "classes", refused)
+	}
+}
+
+func probeActions() []policy.Action {
+	out := make([]policy.Action, 0, len(homePolicyProbe))
+	for _, c := range homePolicyProbe {
+		out = append(out, policy.Action{Class: c})
+	}
+	return out
 }
 
 // stop ends the pusher, the sweep and the registry. Called after the MQTT
@@ -270,6 +332,12 @@ func (g *Gateway) helloEntities(client *Client, declared bool) {
 	if h == nil {
 		return
 	}
+	if capable && client.roleUntagged {
+		client.untaggedHomeWarn.Do(func() {
+			g.logger.Warn("a token with no role is controlling home devices (untagged tokens count as owner); tag it with `conduit token set-role`",
+				"component", "home", "client_id", client.ID, "token_id", client.TokenID, "client", client.ClientName())
+		})
+	}
 	if capable {
 		h.push.add(client)
 	} else {
@@ -285,11 +353,11 @@ func (g *Gateway) resendEntitySnapshot(client *Client) {
 	}
 }
 
-// noteEntitySessionChanged marks the clients watching sessionKey for a
-// shown-set check on the next tick.
+// noteEntitySessionChanged marks the clients whose active session is
+// sessionKey for a shown-set check on the next tick.
 func (g *Gateway) noteEntitySessionChanged(sessionKey string) {
 	if h := g.homeEntities; h != nil {
-		h.push.checkWatching(sessionKey)
+		h.push.checkActive(sessionKey)
 	}
 }
 
@@ -310,12 +378,12 @@ func (g *Gateway) forgetEntityClient(client *Client) {
 }
 
 // shownEntities is the sorted set of entity ids the client is shown: the
-// home screen's (for a home client) and that of every session the
-// connection has open (a rich client keeps several threads, each with its
-// canvas and widgets, and receives surface ops for all of them), visible
-// nodes only. A client that is not entities-capable is shown nothing. The
-// same function decides what state a client is pushed and which entities
-// it may command.
+// visible home tiles (for a home client) and the visible canvas and
+// widgets of the ONE session the connection has open now (its active
+// session; Aegis moves it with the thread on screen). Sessions it watched
+// earlier do not count. A client that is not entities-capable is shown
+// nothing. The same function decides what state a client is pushed and
+// which entities it may command.
 func (g *Gateway) shownEntities(client *Client) []string {
 	if !client.EntitiesCapable() || g.surface == nil {
 		return nil
@@ -327,8 +395,8 @@ func (g *Gateway) shownEntities(client *Client) []string {
 			set[id] = struct{}{}
 		}
 	}
-	for _, k := range client.WatchedSessions() {
-		sess, _ := g.surface.Store().ShownEntities(k)
+	if key := client.SessionKey(); key != "" {
+		sess, _ := g.surface.Store().ShownEntities(key)
 		for _, id := range sess {
 			set[id] = struct{}{}
 		}

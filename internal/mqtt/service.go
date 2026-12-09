@@ -40,6 +40,10 @@ type Service struct {
 	obsMu     sync.RWMutex
 	observers []func(Event)
 
+	// feed holds the feed-only filters the gateway added
+	// (subscriptions.go); started refuses changes after Start.
+	feed feedFilters
+
 	// pruneExited, when non-nil, is closed by the prune goroutine just before
 	// it returns. Used by tests to assert synchronous shutdown ordering.
 	pruneExited chan struct{}
@@ -58,7 +62,9 @@ func NewService(cfg config.MQTTConfig) *Service {
 
 // Start connects to the broker and begins background maintenance.
 func (s *Service) Start(ctx context.Context) error {
-	s.client = NewClient(s.cfg, s.handleMessage)
+	// The client subscribes to the owner's topics and the feed-only ones;
+	// s.cfg.Topics keeps only the owner's (what Status reports).
+	s.client = NewClient(s.feed.start(s.cfg), s.handleMessage)
 
 	if err := s.client.Connect(ctx); err != nil {
 		return err
@@ -81,19 +87,29 @@ func (s *Service) OnEvent(fn func(Event)) {
 	s.obsMu.Unlock()
 }
 
+// HandleEvent processes an event as if the broker had delivered it: for
+// callers that feed the service from elsewhere (replay, and tests of what
+// observers see before the broker connects).
+func (s *Service) HandleEvent(e Event) { s.handleMessage(e) }
+
 // handleMessage is the client's message callback.
 func (s *Service) handleMessage(e Event) {
-	s.buffer.Add(e)
+	// A message only the gateway's feed-only filters asked for goes to the
+	// observers alone: the buffer, retained store and device list the MQTT
+	// tool reads stay as the owner's mqtt.topics make them.
+	if !s.feedOnly(e.Topic) {
+		s.buffer.Add(e)
 
-	// Store retained messages persistently
-	if e.Retained {
-		s.retained.Set(e.Topic, e.Payload, e.Timestamp)
-	}
+		// Store retained messages persistently
+		if e.Retained {
+			s.retained.Set(e.Topic, e.Payload, e.Timestamp)
+		}
 
-	// Parse zigbee2mqtt device list
-	if e.Topic == "zigbee2mqtt/bridge/devices" {
-		if err := s.deviceRegistry.Update(e.Payload); err != nil {
-			log.Printf("[MQTT] Failed to parse bridge/devices: %v", err)
+		// Parse zigbee2mqtt device list
+		if e.Topic == "zigbee2mqtt/bridge/devices" {
+			if err := s.deviceRegistry.Update(e.Payload); err != nil {
+				log.Printf("[MQTT] Failed to parse bridge/devices: %v", err)
+			}
 		}
 	}
 

@@ -409,9 +409,17 @@ in the approval prompt).
 
 The gateway subscribes to `<base_topic>/#` and to every mapping topic even
 when `mqtt.topics` does not list them; a filter already covered by
-`mqtt.topics` (for example `#`) is not subscribed twice. The broker replays
-retained messages on every (re)connect, so the device list and the last
-states are back after a restart.
+`mqtt.topics` (for example `#`) is not subscribed twice. These extra
+subscriptions are feed-only: a message that only they match goes to the
+home device sources and nowhere else, so the MQTT tool's buffer, retained
+store, device list and reported subscriptions are exactly what
+`mqtt.topics` makes them (zigbee2mqtt traffic cannot take the slots of
+`buffer_max_topics`, and the agent does not see it unless the owner
+subscribes to it). A message `mqtt.topics` also matches is handled as
+before. The subscriptions and the sources are set up before the MQTT
+service connects, and the broker replays retained messages on every
+(re)connect, so the device list and the last states are back after a
+restart.
 
 Commands need `mqtt.publish_allowed`. Without it every entity is read-only:
 it is sent with `controllable: false`, clients draw it without controls, and
@@ -440,10 +448,19 @@ surface (`surface.v1`) and declares `"entities"` in `client_hello.capabilities`.
 Other connections never receive device names or states and cannot send
 commands (their commands are answered `denied`). A client is shown the
 entities on the visible nodes of the home screen (home clients; hidden and
-dismissed tiles do not count) and of every session it has open (its canvas
-and pinned widgets that are not hidden), because a client keeps several
-threads and receives surface ops for all of them. The same set decides
+dismissed tiles do not count) and of the ONE session the connection has
+open now, its active session (canvas and pinned widgets that are not
+hidden). The active session is the one the connection last switched to
+(`session_switch`), created, attached in `client_hello` or chatted in;
+sessions it only watches (`session_switch` action `watch`) do not count, so
+a rich client with several threads moves its active session with the thread
+on screen. A change of active session sends a snapshot. The same set decides
 which entities it may command.
+
+Tokens without an explicit role count as owner (see `conduit token
+set-role`). When such a token declares `entities`, the gateway logs a
+warning once per connection: tag the token so that only a token you meant
+to be an owner can switch devices.
 
 #### `entity_state` (gateway to client)
 
@@ -460,18 +477,23 @@ which entities it may command.
 A snapshot (`snapshot: true`) is everything the client is shown; the client
 drops what is not in it, so an empty set is sent as `"entities": []`. It is
 sent after `client_hello`, after `surface_sync`, after a resync of the
-registry, and whenever the set of entities the client is shown changes (a
-scene op on a session it has open or on the home screen, a session it opens,
-a tile hidden, dismissed or removed). Otherwise changes go out as deltas
+registry, when the active session changes, and whenever the set of entities
+the client is shown changes (a scene op on its active session or on the
+home screen, a tile hidden, dismissed or removed). Otherwise changes go out as deltas
 (`snapshot` absent: merge by `id`), only with the entities that client is
 shown. An entity that disappears from the registry arrives as a placeholder:
 `state: "unknown"`, `available: false`, `controllable: false`, `name: ""`.
 
 Each client gets at most one `entity_state` frame per 250 ms (four a
 second), holding the latest state of every entity that changed in that
-time. Frames are queued without blocking; when a client's send buffer is
-full the frame is skipped and the client gets a full snapshot on a later
-tick instead (it is not disconnected for entity traffic). In a narrow race a
+time. Frames are queued without blocking. A client whose send buffer is
+more than half full is skipped for the tick and owed a snapshot, so entity
+frames never take the room its other frames need (a full buffer closes the
+connection on any other frame); a change it missed brings a catch-up
+snapshot, at most one a second. It is never disconnected for entity
+traffic. A frame over 512 KiB is not sent as is: a snapshot is clipped to
+its first entities by id (a warning is logged once per client) and a delta
+that large becomes a snapshot. In a narrow race a
 delta can briefly show an older state than the snapshot just before it; the
 newer state follows on the next tick.
 
@@ -497,7 +519,8 @@ otherwise). Checks, in order:
 | Check | Answer |
 |---|---|
 | Home devices are off | `unavailable` (nothing recorded) |
-| Not an owner connection with the `entities` capability | `denied` |
+| More than 20 frames at once on this connection, then more than 5 a second | `rate_limited` (nothing recorded; a rate-limited debug line) |
+| Not an owner connection with the `entities` capability | `denied` (nothing recorded; a rate-limited debug line) |
 | Malformed frame | `invalid` |
 | Gateway draining (checked on arrival and again before acting) | `unavailable`, nothing sent |
 | The entity is not on a scene the client is shown | `not_shown` (before anything about the entity is looked up) |
@@ -511,7 +534,12 @@ otherwise). Checks, in order:
 
 The policy table is enforced here even while the tool policy is otherwise in
 shadow mode, as for direct MQTT publishes; with `tool_policy.mode: off` it
-does not apply. Note that a `tool_policy.default` of `ask` refuses every tap.
+does not apply. Both `ask` and `deny` refuse a tap, so a
+`tool_policy.default` of `ask` refuses every tap; at startup the gateway
+logs one warning when the table refuses any home class and names the fix,
+`"home": "allow"` in `tool_policy.classes`. `allow` only lets the tap
+reach the commander: the confirm and locked tiers, the allow list and the
+disarm code still apply.
 
 Two-step commands. Every command on a `confirm` or `locked` entity, and every
 `unlock`, is first answered
@@ -542,7 +570,8 @@ The state change itself arrives as `entity_state`, not in the result.
 
 #### Audit
 
-Every decision, refused or carried out, writes a log line (entity, action,
+Every decision from a capable owner connection, refused or carried out,
+writes a log line (entity, action,
 tier, result, client; the underlying error at warn for failures; never a
 value or code) and a record in the tool policy decision log with class
 `home.<domain>.<action>` (`home.invalid` for a frame without a valid entity
@@ -552,6 +581,12 @@ or action), origin `tap`, tool `entity_command` and target the entity id.
 gateway fields first and the entity id and client name last, `%q`-quoted.
 Outcomes are `ok`, `needs_confirm`, `needs_code`, `wrong_code`,
 `code_lockout`, `draining`, `policy_deny`, `policy_ask` or a result code.
+Frames over the per-connection rate and frames from connections that may
+not command are not recorded, so a client cannot push real decisions out of
+the log; the rate bounds how many invalid frames an owner can get recorded.
+The code and the confirmation token are `entities.Secret` values in both the
+frame and the commander's request: printing, logging or encoding either
+struct shows `[redacted]`.
 
 #### When the broker is down
 

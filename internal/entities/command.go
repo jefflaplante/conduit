@@ -50,12 +50,14 @@ type Request struct {
 	// Shown reports whether the entity is on a scene this client is shown.
 	// Required for OriginTap (nil means nothing is shown); ignored for
 	// OriginAgent.
-	Shown        func(id string) bool
-	Command      Command
-	ConfirmToken string
+	Shown   func(id string) bool
+	Command Command
+	// ConfirmToken and Code are Secrets so no way of printing a Request
+	// shows them.
+	ConfirmToken Secret
 	// Code is the alarm code. It is read only for disarm, and only for that
 	// one execution; on any other action it is ignored.
-	Code string
+	Code Secret
 }
 
 // Result is the outcome, shaped like the contract's entity_result.
@@ -193,8 +195,8 @@ func (c *Commander) Do(ctx context.Context, r Request) Result {
 		if err != nil {
 			return fail(CodeInvalid, err)
 		}
-		valid := c.tokens.consume(r.ConfirmToken, binding, now)
-		if !valid || disarm && r.Code == "" {
+		valid := c.tokens.consume(r.ConfirmToken.Reveal(), binding, now)
+		if !valid || disarm && r.Code.IsZero() {
 			// r.Code is only ever read for disarm.
 			if !c.issues.allow(r.Conn, RateConfig{PerEntityBurst: issueBurst, PerEntityPerMinute: issuePerMinute}, now) {
 				return fail(CodeRateLimited, errors.New("confirmation requests rate-limited for this connection"))
@@ -218,7 +220,7 @@ func (c *Commander) Do(ctx context.Context, r Request) Result {
 
 	execCtx := ctx
 	if disarm {
-		execCtx = withCode(ctx, r.Code)
+		execCtx = withCode(ctx, r.Code.Reveal())
 	}
 	if err := src.Execute(execCtx, e, cmd); err != nil {
 		if !disarm {
@@ -247,6 +249,12 @@ func (c *Commander) Do(ctx context.Context, r Request) Result {
 // would otherwise hold places in the store until they expire.
 func (c *Commander) ForgetConn(conn string) {
 	c.tokens.forget(conn)
+}
+
+// Confirmations is how many unexpired confirmation tokens conn holds (for
+// status and for checking that a closed connection holds none).
+func (c *Commander) Confirmations(conn string) int {
+	return c.tokens.countConn(conn, c.now())
 }
 
 // fail builds a failed Result and records it. ev.Result, when already set,

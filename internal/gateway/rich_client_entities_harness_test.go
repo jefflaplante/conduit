@@ -275,7 +275,7 @@ func frameIDs(m map[string]interface{}) []string {
 func entityCmd(reqID, entity, action, value, token, code string) *protocol.EntityCommand {
 	m := &protocol.EntityCommand{
 		BaseMessage: protocol.BaseMessage{Type: protocol.TypeEntityCommand},
-		RequestID:   reqID, Entity: entity, Action: action, ConfirmToken: token, Code: code,
+		RequestID:   reqID, Entity: entity, Action: action, ConfirmToken: entities.NewSecret(token), Code: entities.NewSecret(code),
 	}
 	if value != "" {
 		m.Value = json.RawMessage(value)

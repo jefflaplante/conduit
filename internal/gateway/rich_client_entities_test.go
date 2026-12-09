@@ -146,16 +146,29 @@ func TestEntitySnapshotAfterHomeTileHiddenOrDismissed(t *testing.T) {
 	}
 }
 
-// Opening another session changes what the client is shown.
-func TestEntitySnapshotAfterSessionSwitch(t *testing.T) {
+// Only the active session counts: switching moves what the client is
+// shown, and a session it merely watches is not shown.
+func TestEntityShownSetFollowsTheActiveSession(t *testing.T) {
 	eh := newEntityHarness(t, true)
 	eh.setCanvas(t, eh.other, "switch.not_there_yet")
 	c := eh.client(t, "owner", eh.key)
 	eh.entityFrame(t, c)
 	c.SetSessionKey(eh.other)
 	m := eh.entityFrame(t, c)
-	if ids := frameEntities(m); ids["switch.not_there_yet"] == nil || ids["light.kitchen_ceiling"] == nil {
-		t.Fatalf("after switch (both sessions open): %v", frameIDs(m))
+	if m["snapshot"] != true || !reflect.DeepEqual(frameIDs(m), []string{"switch.desk_lamp", "switch.not_there_yet"}) {
+		t.Fatalf("after switch: %v", frameIDs(m))
+	}
+	// The old session is now only watched: its entities are not pushed.
+	if !c.Watches(eh.key) {
+		t.Fatal("fixture: the old session should still be watched")
+	}
+	eh.h.handleMessage("zigbee2mqtt/Kitchen ceiling", []byte(`{"state":"ON"}`), false)
+	eh.waitPending(t, "light.kitchen_ceiling", "on")
+	eh.noEntityFrame(t, c)
+	// Back again: a snapshot with the first session's entities.
+	c.SetSessionKey(eh.key)
+	if m := eh.entityFrame(t, c); m["snapshot"] != true || frameEntities(m)["light.kitchen_ceiling"]["state"] != "on" {
+		t.Fatalf("after switching back: %v", m)
 	}
 }
 

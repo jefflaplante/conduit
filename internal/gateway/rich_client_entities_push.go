@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
-	"strings"
 	"sync"
 	"time"
 
@@ -19,17 +18,20 @@ import (
 // tick (four per second):
 //
 //   - a snapshot when the client asked for one (client_hello,
-//     surface_sync), after a resync, after a frame for it could not be
-//     queued, and when the set of entities it is shown changed (a scene
-//     op on a session it has open or on the home screen, a session it
-//     opened or switched to, a tile hidden, dismissed or removed);
+//     surface_sync), after a resync, when its active session changed, when
+//     the set of entities it is shown changed (a scene op on its active
+//     session or on the home screen, a tile hidden, dismissed or removed),
+//     and after a frame for it was not sent (at most one such catch-up
+//     snapshot a second);
 //   - otherwise a delta with the changes of the tick that it is shown.
 //
-// Frames are queued without blocking. When a client's send buffer is full
-// the frame is not queued and the client gets a full snapshot on a later
-// tick instead, so no change is lost for good and a slow client is not
-// disconnected for entity traffic. Nothing here holds the pusher's lock
-// while calling into the surface store or sending.
+// A client whose send buffer is more than half full is skipped for the
+// tick (it is owed a snapshot instead), so entity frames never fill the
+// buffer that its other frames need: sendToClient closes a connection
+// whose buffer is full. Frames are queued without blocking and a slow
+// client is never disconnected for entity traffic. A snapshot over
+// maxBytes is clipped to its first entities by id. Nothing here holds the
+// pusher's lock while calling into the surface store or sending.
 //
 // A delta computed from changes the registry dispatched just before a
 // snapshot may, in a narrow race, briefly show an older state than that
@@ -42,12 +44,19 @@ const (
 	// maxPendingEntityChanges bounds the changes kept between ticks; past
 	// it every client gets a snapshot instead.
 	maxPendingEntityChanges = 2 * entities.DefaultMaxEntities
+	// staleSnapshotEvery is the least time between two catch-up snapshots
+	// for one client.
+	staleSnapshotEvery = time.Second
+	// maxEntitySnapshotBytes caps one entity_state frame.
+	maxEntitySnapshotBytes = 512 << 10
 )
 
 type entityPusher struct {
 	g        *Gateway
 	reg      *entities.Registry
 	interval time.Duration
+	now      func() time.Time
+	maxBytes int
 
 	mu      sync.Mutex
 	pending map[string]entities.Entity
@@ -67,14 +76,18 @@ type entityClient struct {
 	forced bool // send a snapshot on the next tick
 	check  bool // recompute the shown set on the next tick
 
-	watchKey string              // the client's open sessions when last checked
-	shown    map[string]struct{} // ids of the last snapshot sent
-	stale    bool                // a frame could not be queued: snapshot next
+	active    string              // the client's active session when last served
+	shown     map[string]struct{} // ids of the last snapshot sent
+	owed      bool                // a snapshot was due but the buffer had no room
+	recheck   bool                // a check was due but the buffer had no room
+	stale     bool                // a delta was not sent: catch-up snapshot due
+	lastStale time.Time           // when the last catch-up snapshot went out
+	clipped   bool                // the clip warning was logged
 }
 
 func newEntityPusher(g *Gateway, reg *entities.Registry) *entityPusher {
 	return &entityPusher{
-		g: g, reg: reg, interval: entityPushInterval,
+		g: g, reg: reg, interval: entityPushInterval, now: time.Now, maxBytes: maxEntitySnapshotBytes,
 		pending: map[string]entities.Entity{}, clients: map[string]*entityClient{},
 		stopCh: make(chan struct{}), done: make(chan struct{}),
 	}
@@ -153,12 +166,15 @@ func (p *entityPusher) force(id string) {
 	p.mu.Unlock()
 }
 
-// checkWatching marks the clients that have sessionKey open.
-func (p *entityPusher) checkWatching(sessionKey string) {
+// checkActive marks the clients whose active session is sessionKey.
+func (p *entityPusher) checkActive(sessionKey string) {
+	if sessionKey == "" {
+		return
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	for _, ec := range p.clients {
-		if ec.client.Watches(sessionKey) {
+		if ec.client.SessionKey() == sessionKey {
 			ec.check = true
 		}
 	}
@@ -201,20 +217,41 @@ func (p *entityPusher) serve(w entityWork, pending map[string]entities.Entity) {
 		p.remove(c.ID)
 		return
 	}
-	// Opening or switching a session changes what the client is shown
-	// without any scene op; its list of open sessions is cheap to read.
-	if wk := strings.Join(c.WatchedSessions(), "\x00"); wk != ec.watchKey {
-		ec.watchKey, w.check = wk, true
+	// Moving to another session changes what the client is shown without
+	// any scene op; its active session is cheap to read.
+	if a := c.SessionKey(); a != ec.active {
+		ec.active, w.forced = a, true
 	}
-	snapshot := w.forced || ec.stale
-	if snapshot || w.check {
+	forced := w.forced || ec.owed
+	check := w.check || ec.recheck
+	now := p.now()
+	catchUp := ec.stale && now.Sub(ec.lastStale) >= staleSnapshotEvery
+
+	// Headroom: leave the client's buffer to its other frames.
+	if len(c.Send)*2 > cap(c.Send) {
+		ec.owed, ec.recheck = forced, check
+		if !ec.stale && p.hasShown(ec, pending) {
+			ec.stale = true
+		}
+		return
+	}
+	ec.owed, ec.recheck = false, false
+
+	if forced || catchUp || check {
 		ids := p.g.shownEntities(c)
 		set := idSet(ids)
-		if snapshot || !sameIDs(set, ec.shown) {
-			ok := p.send(c, true, p.reg.Snapshot(ids))
-			ec.shown, ec.stale = set, !ok
+		if forced || catchUp || !sameIDs(set, ec.shown) {
+			ok := p.sendSnapshot(ec, p.reg.Snapshot(ids))
+			ec.shown = set
+			if catchUp || !ok {
+				ec.lastStale = now // catch-ups (and retries) at most once a second
+			}
+			ec.stale = !ok
 			return
 		}
+	}
+	if ec.stale {
+		return // a catch-up snapshot is due; a delta would not be enough
 	}
 	var delta []entities.Entity
 	for id, e := range pending {
@@ -225,28 +262,76 @@ func (p *entityPusher) serve(w entityWork, pending map[string]entities.Entity) {
 	if len(delta) == 0 {
 		return
 	}
-	sortEntities(delta)
-	if !p.send(c, false, delta) {
+	sort.Slice(delta, func(i, j int) bool { return delta[i].ID < delta[j].ID })
+	data, err := p.frame(false, delta)
+	if err != nil || len(data) > p.maxBytes || !trySend(c, data) {
 		ec.stale = true
 	}
 }
 
-// send queues one entity_state frame without blocking and reports whether
-// it was queued.
-func (p *entityPusher) send(c *Client, snapshot bool, list []entities.Entity) bool {
+// hasShown reports whether pending holds a change the client is shown.
+func (p *entityPusher) hasShown(ec *entityClient, pending map[string]entities.Entity) bool {
+	for id := range pending {
+		if _, ok := ec.shown[id]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+// sendSnapshot queues a snapshot, clipped to the size cap (its first
+// entities; the list arrives sorted by id), and reports whether it was
+// queued.
+func (p *entityPusher) sendSnapshot(ec *entityClient, list []entities.Entity) bool {
+	data, err := p.frame(true, list)
+	if err == nil && len(data) > p.maxBytes {
+		list = p.clip(list)
+		if !ec.clipped {
+			ec.clipped = true
+			p.g.logger.Warn("entity snapshot clipped to the size cap: the client is shown more entities than fit in one frame",
+				"component", "home", "client_id", ec.client.ID, "sent", len(list), "cap_bytes", p.maxBytes)
+		}
+		data, err = p.frame(true, list)
+	}
+	if err != nil {
+		p.g.logger.Error("entity_state not sent", "component", "home", "client_id", ec.client.ID, "error", err)
+		return false
+	}
+	return trySend(ec.client, data)
+}
+
+// clip returns the longest prefix of list whose frame fits the cap.
+func (p *entityPusher) clip(list []entities.Entity) []entities.Entity {
+	budget := p.maxBytes - 256 // the frame's own fields
+	n := 0
+	for i, e := range list {
+		b, err := json.Marshal(e)
+		if err != nil {
+			break
+		}
+		budget -= len(b) + 1
+		if budget < 0 {
+			break
+		}
+		n = i + 1
+	}
+	return list[:n]
+}
+
+func (p *entityPusher) frame(snapshot bool, list []entities.Entity) ([]byte, error) {
 	if list == nil {
 		list = []entities.Entity{}
 	}
 	now := time.Now()
-	data, err := json.Marshal(&protocol.EntityState{
+	return json.Marshal(&protocol.EntityState{
 		BaseMessage: protocol.BaseMessage{Type: protocol.TypeEntityState, ID: fmt.Sprintf("es_%d", now.UnixNano()), Timestamp: now},
 		Snapshot:    snapshot,
 		Entities:    list,
 	})
-	if err != nil {
-		p.g.logger.Error("entity_state not sent", "component", "home", "client_id", c.ID, "error", err)
-		return false
-	}
+}
+
+// trySend queues data without blocking and reports whether it was queued.
+func trySend(c *Client, data []byte) bool {
 	select {
 	case c.Send <- data:
 		return true
@@ -273,8 +358,4 @@ func sameIDs(a, b map[string]struct{}) bool {
 		}
 	}
 	return true
-}
-
-func sortEntities(list []entities.Entity) {
-	sort.Slice(list, func(i, j int) bool { return list[i].ID < list[j].ID })
 }

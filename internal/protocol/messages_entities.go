@@ -48,16 +48,16 @@ type EntityState struct {
 
 // EntityCommand is one tap on an entity control. Value is kept raw until
 // Validate has bounded it. Code (an alarm code) and ConfirmToken are
-// secrets: String and LogValue leave them out, and nothing may log the
-// frame any other way.
+// entities.Secret: however the frame is printed, logged or encoded they
+// show as a placeholder, and only Reveal reads them.
 type EntityCommand struct {
 	BaseMessage
 	RequestID    string          `json:"request_id"`
 	Entity       string          `json:"entity"`
 	Action       string          `json:"action"`
 	Value        json.RawMessage `json:"value,omitempty"`
-	ConfirmToken string          `json:"confirm_token,omitempty"`
-	Code         string          `json:"code,omitempty"`
+	ConfirmToken entities.Secret `json:"confirm_token"`
+	Code         entities.Secret `json:"code"`
 }
 
 // EntityResult answers one entity_command. RequestID and Entity are echoed
@@ -91,7 +91,7 @@ func (m *EntityCommand) String() string {
 		return "entity_command <nil>"
 	}
 	return fmt.Sprintf("entity_command request_id=%q entity=%q action=%q value_bytes=%d confirmed=%t code=%t",
-		m.RequestID, m.Entity, m.Action, len(m.Value), m.ConfirmToken != "", m.Code != "")
+		m.RequestID, m.Entity, m.Action, len(m.Value), !m.ConfirmToken.IsZero(), !m.Code.IsZero())
 }
 
 // LogValue is what slog records for the frame: never the code or token.
@@ -102,7 +102,7 @@ func (m *EntityCommand) LogValue() slog.Value {
 	return slog.GroupValue(
 		slog.String("request_id", m.RequestID), slog.String("entity", m.Entity),
 		slog.String("action", m.Action), slog.Int("value_bytes", len(m.Value)),
-		slog.Bool("confirmed", m.ConfirmToken != ""), slog.Bool("code", m.Code != ""))
+		slog.Bool("confirmed", !m.ConfirmToken.IsZero()), slog.Bool("code", !m.Code.IsZero()))
 }
 
 // ValidEntityRequestID reports whether id is a usable request id: 1 to 64
@@ -139,10 +139,10 @@ func (m *EntityCommand) Validate() (map[string]any, error) {
 	if !known {
 		return nil, errors.New("unknown action")
 	}
-	if len(m.ConfirmToken) > MaxEntityTokenBytes || !utf8.ValidString(m.ConfirmToken) {
+	if m.ConfirmToken.Len() > MaxEntityTokenBytes || !utf8.ValidString(m.ConfirmToken.Reveal()) {
 		return nil, errors.New("confirm_token is too long")
 	}
-	if len(m.Code) > MaxEntityCodeBytes || !utf8.ValidString(m.Code) {
+	if m.Code.Len() > MaxEntityCodeBytes || !utf8.ValidString(m.Code.Reveal()) {
 		return nil, errors.New("code is too long")
 	}
 	return decodeEntityValue(m.Value)

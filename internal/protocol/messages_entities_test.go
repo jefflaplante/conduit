@@ -22,7 +22,7 @@ func TestParseEntityCommand(t *testing.T) {
 	if !ok {
 		t.Fatalf("parsed %T", parsed)
 	}
-	if m.RequestID != "ec_1" || m.Entity != "light.kitchen_ceiling" || m.Action != "turn_on" || m.ConfirmToken != "ct_x" || m.Code != "1234" {
+	if m.RequestID != "ec_1" || m.Entity != "light.kitchen_ceiling" || m.Action != "turn_on" || m.ConfirmToken.Reveal() != "ct_x" || m.Code.Reveal() != "1234" {
 		t.Fatalf("%+v", m)
 	}
 	v, err := m.Validate()
@@ -31,16 +31,33 @@ func TestParseEntityCommand(t *testing.T) {
 	}
 }
 
-// Neither the code nor the token can reach a log through the frame.
+// Neither the code nor the token can reach a log or an encoding through
+// the frame, however it is printed, by value or by pointer.
 func TestEntityCommandNeverPrintsSecrets(t *testing.T) {
-	m := &EntityCommand{RequestID: "ec_2", Entity: "alarm_control_panel.house", Action: "disarm", Code: "987654", ConfirmToken: "ct_secret"}
-	var buf bytes.Buffer
-	slog.New(slog.NewTextHandler(&buf, nil)).Info("frame", "msg", m)
-	for _, s := range []string{m.String(), fmt.Sprint(m), fmt.Sprintf("%v", m), buf.String()} {
+	m := &EntityCommand{RequestID: "ec_2", Entity: "alarm_control_panel.house", Action: "disarm",
+		Code: entities.NewSecret("987654"), ConfirmToken: entities.NewSecret("ct_secret")}
+	var outs []string
+	for _, v := range []any{*m, m} {
+		for _, verb := range []string{"%v", "%+v", "%#v", "%s"} {
+			outs = append(outs, fmt.Sprintf(verb, v))
+		}
+		var buf bytes.Buffer
+		slog.New(slog.NewTextHandler(&buf, nil)).Info("frame", "msg", v, slog.Any("any", v))
+		slog.New(slog.NewJSONHandler(&buf, nil)).Info("frame", "msg", v)
+		outs = append(outs, buf.String())
+		b, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		outs = append(outs, string(b))
+	}
+	for _, s := range outs {
 		if strings.Contains(s, "987654") || strings.Contains(s, "ct_secret") {
 			t.Fatalf("secret printed: %s", s)
 		}
 	}
+	var buf bytes.Buffer
+	slog.New(slog.NewTextHandler(&buf, nil)).Info("frame", "msg", m)
 	if !strings.Contains(buf.String(), "code=true") {
 		t.Fatalf("log = %s", buf.String())
 	}
@@ -78,8 +95,10 @@ func TestEntityCommandValidate(t *testing.T) {
 			m.Value = json.RawMessage(`{"a":"` + strings.Repeat("x", MaxEntityValueBytes) + `"}`)
 		}, false},
 		{"long string", func(m *EntityCommand) { m.Value = json.RawMessage(`{"a":"` + strings.Repeat("x", 65) + `"}`) }, false},
-		{"long token", func(m *EntityCommand) { m.ConfirmToken = strings.Repeat("t", MaxEntityTokenBytes+1) }, false},
-		{"long code", func(m *EntityCommand) { m.Code = strings.Repeat("1", MaxEntityCodeBytes+1) }, false},
+		{"long token", func(m *EntityCommand) {
+			m.ConfirmToken = entities.NewSecret(strings.Repeat("t", MaxEntityTokenBytes+1))
+		}, false},
+		{"long code", func(m *EntityCommand) { m.Code = entities.NewSecret(strings.Repeat("1", MaxEntityCodeBytes+1)) }, false},
 	} {
 		m := ok
 		tc.mut(&m)
