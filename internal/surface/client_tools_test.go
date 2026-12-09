@@ -3,6 +3,7 @@ package surface
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -20,6 +21,10 @@ func resetClientTools(t *testing.T) {
 		clientTools.perClient = map[string]map[string]clientToolInfo{}
 		clientTools.path = ""
 		clientTools.Unlock()
+		clientQueue.Lock()
+		clientQueue.byClient = map[string][]queuedCall{}
+		clientQueue.path = ""
+		clientQueue.Unlock()
 		SetClientLiveness(nil)
 	}
 	reset()
@@ -47,12 +52,17 @@ type fakeDispatcher struct {
 	mu      sync.Mutex
 	sent    []string        // "client:tool"
 	down    map[string]bool // connection keys that cannot be sent to
+	calls   []OutgoingCall  // every call offered to Send
 	answer  func(target ClientTarget, callID string)
 }
 
 func (f *fakeDispatcher) Targets(tool, sessionKey string) []ClientTarget { return f.targets }
 
-func (f *fakeDispatcher) Send(target ClientTarget, callID, tool string, args map[string]interface{}) bool {
+func (f *fakeDispatcher) Send(target ClientTarget, call OutgoingCall) bool {
+	callID, tool := call.ID, call.Tool
+	f.mu.Lock()
+	f.calls = append(f.calls, call)
+	f.mu.Unlock()
 	f.mu.Lock()
 	down := f.down[target.Key]
 	if !down {
@@ -367,4 +377,216 @@ func TestClientToolIndexIsConsistentWhileDeclaring(t *testing.T) {
 		}
 	}
 	<-done
+}
+
+// A tool declared with queue is kept for a client that is not connected
+// and sent when it next connects, marked with when it was made.
+func TestQueuedCallsReachAClientWhenItConnects(t *testing.T) {
+	resetClientTools(t)
+	path := filepath.Join(t.TempDir(), "surface", "client-queue.json")
+	if err := UseClientQueueFile(path); err != nil {
+		t.Fatal(err)
+	}
+	queuing := notifyTool()
+	queuing.Queue = true
+	DeclareClientTools("mac", []ClientTool{queuing})
+	DeclareClientTools("phone", []ClientTool{queuing})
+	DeclareClientTools("wall", []ClientTool{notifyTool()}) // offers notify, does not ask for it to be kept
+	hub := NewHub(NewStore(DefaultLimits(), 4))
+	fake := &fakeDispatcher{hub: hub, targets: []ClientTarget{{Key: "c1", Name: "mac"}}}
+	fake.answer = func(target ClientTarget, callID string) { hub.ResolveClientCall(target.Key, callID, true, "shown", "") }
+	hub.SetClientDispatcher(fake)
+	ctx := context.Background()
+	args := map[string]interface{}{"title": "Disk is nearly full"}
+
+	// The Mac is connected, the phone is not.
+	results, err := hub.CallClients(ctx, "", "notify", args)
+	if err != nil || len(results) != 2 {
+		t.Fatalf("call: %v %v", results, err)
+	}
+	if !results[0].OK || results[0].Client != "mac" || results[0].Queued {
+		t.Errorf("mac = %+v", results[0])
+	}
+	if results[1].Client != "phone" || !results[1].Queued || results[1].OK {
+		t.Errorf("phone = %+v", results[1])
+	}
+	if QueuedClientCalls("phone") != 1 || QueuedClientCalls("mac") != 0 || QueuedClientCalls("wall") != 0 {
+		t.Fatalf("queue: phone %d, mac %d, wall %d", QueuedClientCalls("phone"), QueuedClientCalls("mac"), QueuedClientCalls("wall"))
+	}
+	if st, err := os.Stat(path); err != nil || st.Mode().Perm() != 0o600 {
+		t.Fatalf("queue file: %v %v", st, err)
+	}
+
+	// Nobody connected: queued for both, and that is the whole result.
+	fake.targets = nil
+	results, err = hub.CallClients(ctx, "", "notify", map[string]interface{}{"title": "Second"})
+	if err != nil || len(results) != 2 || !results[0].Queued || !results[1].Queued {
+		t.Fatalf("nobody connected: %v %v", results, err)
+	}
+
+	// A gateway restart keeps the queue.
+	clientQueue.Lock()
+	clientQueue.byClient = map[string][]queuedCall{}
+	clientQueue.Unlock()
+	if err := UseClientQueueFile(path); err != nil {
+		t.Fatal(err)
+	}
+	if QueuedClientCalls("phone") != 2 {
+		t.Fatalf("after reload the phone has %d", QueuedClientCalls("phone"))
+	}
+
+	// The phone connects: both arrive, oldest first, marked as late.
+	fake.mu.Lock()
+	fake.calls = nil
+	fake.mu.Unlock()
+	if sent := hub.DeliverQueued(ClientTarget{Key: "c2", Name: "phone"}); sent != 2 {
+		t.Fatalf("delivered %d", sent)
+	}
+	if len(fake.calls) != 2 || fake.calls[0].Args["title"] != "Disk is nearly full" || fake.calls[1].Args["title"] != "Second" {
+		t.Fatalf("delivered calls = %+v", fake.calls)
+	}
+	if fake.calls[0].QueuedAt.IsZero() || fake.calls[0].ID == "" {
+		t.Errorf("a queued call must carry when it was made: %+v", fake.calls[0])
+	}
+	if QueuedClientCalls("phone") != 0 || hub.DeliverQueued(ClientTarget{Key: "c2", Name: "phone"}) != 0 {
+		t.Error("delivered calls are still queued")
+	}
+
+	// A connection that drops during delivery keeps what was not sent.
+	fake.down = map[string]bool{"c3": true}
+	if sent := hub.DeliverQueued(ClientTarget{Key: "c3", Name: "mac"}); sent != 0 || QueuedClientCalls("mac") != 1 {
+		t.Errorf("after a failed delivery: sent %d, still queued %d", sent, QueuedClientCalls("mac"))
+	}
+
+	// Old calls are not delivered, and the queue is bounded.
+	clientQueue.Lock()
+	clientQueue.byClient["phone"] = []queuedCall{{Tool: "notify", Args: args, QueuedAt: time.Now().Add(-8 * 24 * time.Hour)}}
+	clientQueue.Unlock()
+	if QueuedClientCalls("phone") != 0 {
+		t.Error("an expired call is still counted")
+	}
+	for i := 0; i < maxQueuedPerClient+5; i++ {
+		enqueueClientCall("phone", "", "notify", args, time.Now())
+	}
+	if got := QueuedClientCalls("phone"); got != maxQueuedPerClient {
+		t.Errorf("queue holds %d, limit is %d", got, maxQueuedPerClient)
+	}
+
+	// A one-at-a-time tool with a client there to take it queues nothing.
+	speak := ClientTool{Name: "speak", Summary: "say it", Queue: true, Params: []ClientProp{{Name: "text", Kind: "text", Required: true}}}
+	DeclareClientTools("mac", []ClientTool{queuing, speak})
+	DeclareClientTools("phone", []ClientTool{queuing, speak})
+	fake.down = nil
+	fake.targets = []ClientTarget{{Key: "c1", Name: "mac"}}
+	fake.answer = func(target ClientTarget, callID string) { hub.ResolveClientCall(target.Key, callID, true, "said", "") }
+	takeQueuedCalls("phone", time.Now())
+	if results, err := hub.CallClients(ctx, "", "speak", map[string]interface{}{"text": "hi"}); err != nil || len(results) != 1 || results[0].Queued {
+		t.Errorf("speak: %v %v", results, err)
+	}
+	if QueuedClientCalls("phone") != 0 {
+		t.Error("a call that one connected client took was also queued for another")
+	}
+}
+
+// A client the gateway still counts as connected but that does not answer
+// (a suspended phone) gets the call again when it next connects, under the
+// same call id, so a client that did act on it can skip the repeat.
+func TestACallNobodyAnsweredIsKept(t *testing.T) {
+	resetClientTools(t)
+	old := ClientCallTimeout
+	ClientCallTimeout = 30 * time.Millisecond
+	t.Cleanup(func() { ClientCallTimeout = old })
+
+	queuing := notifyTool()
+	queuing.Queue = true
+	DeclareClientTools("mac", []ClientTool{queuing})
+	DeclareClientTools("phone", []ClientTool{queuing})
+	DeclareClientTools("wall", []ClientTool{notifyTool()})
+	hub := NewHub(NewStore(DefaultLimits(), 4))
+	fake := &fakeDispatcher{hub: hub, targets: []ClientTarget{
+		{Key: "c1", Name: "mac"}, {Key: "c2", Name: "phone"}, {Key: "c3", Name: "wall"},
+	}}
+	fake.answer = func(target ClientTarget, callID string) {
+		if target.Name == "mac" {
+			hub.ResolveClientCall(target.Key, callID, true, "shown", "")
+		}
+	}
+	hub.SetClientDispatcher(fake)
+
+	results, err := hub.CallClients(context.Background(), "", "notify", map[string]interface{}{"title": "Disk is nearly full"})
+	if err != nil || len(results) != 3 {
+		t.Fatalf("call: %v %v", results, err)
+	}
+	byClient := map[string]ClientCallResult{}
+	for _, r := range results {
+		byClient[r.Client] = r
+	}
+	if !byClient["mac"].OK || byClient["mac"].Queued {
+		t.Errorf("mac = %+v", byClient["mac"])
+	}
+	if !byClient["phone"].Queued || byClient["phone"].Error != "" {
+		t.Errorf("a silent client that asked for queueing must be queued: %+v", byClient["phone"])
+	}
+	if byClient["wall"].Queued || byClient["wall"].Error != "no answer" {
+		t.Errorf("a silent client that did not ask stays a failure: %+v", byClient["wall"])
+	}
+	if QueuedClientCalls("phone") != 1 || QueuedClientCalls("mac") != 0 || QueuedClientCalls("wall") != 0 {
+		t.Fatalf("queue: phone %d, mac %d, wall %d", QueuedClientCalls("phone"), QueuedClientCalls("mac"), QueuedClientCalls("wall"))
+	}
+
+	// The id the phone was first sent is the id it gets again.
+	fake.mu.Lock()
+	sentBefore := append([]OutgoingCall(nil), fake.calls...)
+	fake.calls = nil
+	fake.mu.Unlock()
+	if sent := hub.DeliverQueued(ClientTarget{Key: "c4", Name: "phone"}); sent != 1 {
+		t.Fatalf("delivered %d", sent)
+	}
+	again := fake.calls[0]
+	found := false
+	for _, c := range sentBefore {
+		if c.ID == again.ID {
+			found = true
+		}
+	}
+	if !found || again.QueuedAt.IsZero() {
+		t.Errorf("the repeat must reuse the first id and say when it was made: %+v (first round %+v)", again, sentBefore)
+	}
+
+	// A connection that closes before answering is kept the same way.
+	fake.answer = func(target ClientTarget, callID string) {
+		if target.Name == "phone" {
+			hub.FailClientCalls(target.Key)
+			return
+		}
+		hub.ResolveClientCall(target.Key, callID, true, "shown", "")
+	}
+	results, err = hub.CallClients(context.Background(), "", "notify", map[string]interface{}{"title": "Second"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range results {
+		if r.Client == "phone" && !r.Queued {
+			t.Errorf("phone after a disconnect = %+v", r)
+		}
+	}
+	if QueuedClientCalls("phone") != 1 {
+		t.Errorf("phone has %d queued", QueuedClientCalls("phone"))
+	}
+}
+
+// Saving drops what has expired for every client, not only the one touched.
+func TestSavingTheQueueDropsExpiredCalls(t *testing.T) {
+	resetClientTools(t)
+	args := map[string]interface{}{"title": "x"}
+	clientQueue.Lock()
+	clientQueue.byClient["gone"] = []queuedCall{{Tool: "notify", Args: args, QueuedAt: time.Now().Add(-8 * 24 * time.Hour)}}
+	clientQueue.Unlock()
+	enqueueClientCall("phone", "", "notify", args, time.Now())
+	clientQueue.Lock()
+	_, kept := clientQueue.byClient["gone"]
+	clientQueue.Unlock()
+	if kept {
+		t.Error("an expired client's calls were kept")
+	}
 }

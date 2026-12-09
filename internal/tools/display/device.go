@@ -34,7 +34,7 @@ func (t *DeviceTool) Description() string {
 	text := "Act through the user's own devices (their desktop and phone apps): for example get their attention with a notification. " +
 		"The devices declare what they offer, so the set changes without notice: `list` shows it now, `describe` gives a tool's parameters, `call` runs one with `tool` and `args`. " +
 		"A call only reaches devices that are connected at that moment. The result says which devices answered and what each did. " +
-		"If none is connected the call fails with no_device and nothing was delivered: when the matter cannot wait, reach the user another way (for example the Message tool). " +
+		"If none is connected the call fails with no_device and nothing was delivered, unless the tool keeps calls for a device that is away: then the result says `Queued`, meaning the user has not seen it yet. Either way, when the matter cannot wait, reach the user another way (for example the Message tool). " +
 		"Use it sparingly and only for what the user would want to be interrupted for."
 	if index := surface.ClientToolIndex(); index != "" {
 		text += "\nDevice tools known when the gateway started (device names in brackets):\n" + index
@@ -120,28 +120,44 @@ func (t *DeviceTool) Execute(ctx context.Context, args map[string]interface{}) (
 }
 
 // deviceResult renders the devices' answers. The call succeeded when at
-// least one device did what was asked.
+// least one device did what was asked, or will: a device that is not
+// connected and keeps calls gets it when it next connects. The text keeps
+// "done" and "queued" apart, because queued means the user has not seen it.
 func deviceResult(tool string, results []surface.ClientCallResult) *types.ToolResult {
-	var done, failed []string
+	var done, queued, failed []string
 	for _, r := range results {
-		if r.OK {
+		switch {
+		case r.Queued:
+			queued = append(queued, r.Client)
+		case r.OK:
 			line := r.Client
 			if r.Text != "" {
 				line += " (" + r.Text + ")"
 			}
 			done = append(done, line)
-		} else {
+		default:
 			failed = append(failed, r.Client+" ("+r.Error+")")
 		}
 	}
 	data := map[string]interface{}{"tool": tool, "results": results}
-	if len(done) == 0 {
+	if len(done) == 0 && len(queued) == 0 {
 		res := failure("device_failed", tool+" was not carried out: "+strings.Join(failed, "; "),
 			"If this cannot wait, reach the user another way, for example the Message tool.")
 		res.Data = data
 		return res
 	}
-	content := tool + " done on " + strings.Join(done, ", ") + "."
+	var content string
+	if len(done) > 0 {
+		content = tool + " done on " + strings.Join(done, ", ") + "."
+	} else {
+		content = tool + " has not happened yet: no device that offers it answered."
+	}
+	if len(queued) > 0 {
+		content += " Queued for " + strings.Join(queued, ", ") + ": kept and delivered when that device next connects, which may be hours away."
+		if len(done) == 0 {
+			content += " If this cannot wait, also reach the user another way, for example the Message tool."
+		}
+	}
 	if len(failed) > 0 {
 		content += " Not on " + strings.Join(failed, "; ") + "."
 	}

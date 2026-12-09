@@ -33,8 +33,12 @@ type ClientTool struct {
 	// the tool: "one" (the default: a client showing the calling session if
 	// there is one, else any) or "all" (every one of them, as for a
 	// notification).
-	Deliver string       `json:"deliver,omitempty"`
-	Params  []ClientProp `json:"params,omitempty"`
+	Deliver string `json:"deliver,omitempty"`
+	// Queue: a call that cannot reach this client because it is not
+	// connected is kept and sent when it next connects (client_queue.go).
+	// For things still worth doing later, such as a notification.
+	Queue  bool         `json:"queue,omitempty"`
+	Params []ClientProp `json:"params,omitempty"`
 }
 
 const maxClientTools = 32
@@ -46,6 +50,7 @@ type clientToolInfo struct {
 	summary string
 	notes   string
 	all     bool
+	queue   bool
 	clients []string // names of the clients that declare it, sorted
 }
 
@@ -139,7 +144,7 @@ func rebuildClientToolsLocked() {
 			if err != nil {
 				continue
 			}
-			info := clientToolInfo{params: params, summary: t.Summary, notes: t.Notes, all: t.Deliver == "all"}
+			info := clientToolInfo{params: params, summary: t.Summary, notes: t.Notes, all: t.Deliver == "all", queue: t.Queue}
 			if perClient[client] == nil {
 				perClient[client] = map[string]clientToolInfo{}
 			}
@@ -195,6 +200,19 @@ func clientToolOf(client, name string) (clientToolInfo, bool) {
 	defer clientTools.RUnlock()
 	info, ok := clientTools.perClient[client][name]
 	return info, ok
+}
+
+// clientsDeclaring returns what each client name declared for the tool.
+func clientsDeclaring(name string) map[string]clientToolInfo {
+	clientTools.RLock()
+	defer clientTools.RUnlock()
+	out := map[string]clientToolInfo{}
+	for client, tools := range clientTools.perClient {
+		if info, ok := tools[name]; ok {
+			out[client] = info
+		}
+	}
+	return out
 }
 
 // ClientToolIndex is one line per declared tool, for the Device tool's
@@ -270,10 +288,14 @@ func DescribeClientTools(names []string) string {
 		b.WriteString(strings.TrimSpace(info.summary + ". " + info.notes))
 		b.WriteString(" Offered by " + strings.Join(info.clients, ", "))
 		if info.all {
-			b.WriteString("; a call goes to every connected one.\n")
+			b.WriteString("; a call goes to every connected one.")
 		} else {
-			b.WriteString("; a call goes to one connected one.\n")
+			b.WriteString("; a call goes to one connected one.")
 		}
+		if info.queue {
+			b.WriteString(" A device that is not connected gets it when it next connects; the result says `queued`, which means the user has not seen it yet.")
+		}
+		b.WriteString("\n")
 	}
 	if len(unknown) > 0 {
 		b.WriteString("Not device tools: " + strings.Join(unknown, ", ") + ". Device tools: " + strings.Join(known, ", ") + ".\n")

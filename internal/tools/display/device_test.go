@@ -18,7 +18,8 @@ type answering struct {
 
 func (a answering) Targets(tool, sessionKey string) []surface.ClientTarget { return a.targets }
 
-func (a answering) Send(target surface.ClientTarget, callID, tool string, args map[string]interface{}) bool {
+func (a answering) Send(target surface.ClientTarget, call surface.OutgoingCall) bool {
+	callID := call.ID
 	go func() {
 		if a.ok {
 			a.hub.ResolveClientCall(target.Key, callID, true, "shown", "")
@@ -100,5 +101,18 @@ func TestDeviceTool(t *testing.T) {
 	hub.SetClientDispatcher(answering{hub: hub, ok: false, targets: []surface.ClientTarget{{Key: "c1", Name: "test-device"}}})
 	if res := run(call); res.Success || res.ErrorDetails.Type != "device_failed" || !strings.Contains(res.Content+res.Error, "notifications are off") {
 		t.Errorf("refused: %+v", res)
+	}
+
+	// A tool that keeps calls: with its only device away, the call is a
+	// success that plainly says nothing has been shown yet.
+	surface.DeclareClientTools("test-phone", []surface.ClientTool{{
+		Name: "remind", Summary: "show a reminder", Deliver: "all", Queue: true,
+		Params: []surface.ClientProp{{Name: "title", Kind: "string", Required: true}},
+	}})
+	t.Cleanup(func() { surface.DeclareClientTools("test-phone", nil) })
+	hub.SetClientDispatcher(answering{hub: hub, ok: true})
+	res = run(map[string]interface{}{"action": "call", "tool": "remind", "args": map[string]interface{}{"title": "x"}})
+	if !res.Success || !strings.Contains(res.Content, "has not happened yet") || !strings.Contains(res.Content, "Queued for test-phone") {
+		t.Errorf("queued: %+v", res)
 	}
 }
