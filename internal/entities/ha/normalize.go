@@ -1,7 +1,9 @@
 package ha
 
 import (
+	"errors"
 	"math"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -27,14 +29,13 @@ type view struct {
 // spec is what Execute needs to know about the device beyond its
 // capabilities.
 type spec struct {
-	settable        bool // the source has a command path for this kind of entity
-	features        int  // supported_features
-	minK, maxK      float64
-	modes           []string // hvac modes that may be set: the contract's five, as HA lists them
-	minT, maxT      float64
-	hasMinT         bool
-	hasMaxT         bool
-	codeArmRequired bool
+	settable   bool // the source has a command path for this kind of entity
+	features   int  // supported_features
+	minK, maxK float64
+	modes      []string // hvac modes that may be set: the contract's five, as HA lists them
+	minT, maxT float64
+	hasMinT    bool
+	hasMaxT    bool
 }
 
 // Home Assistant supported_features bits used here.
@@ -48,7 +49,6 @@ const (
 
 	climateTargetTemp      = 1
 	climateTargetTempRange = 2
-	climateTurnOff         = 128
 
 	alarmArmHome  = 1
 	alarmArmAway  = 2
@@ -71,9 +71,11 @@ const (
 var contractModes = []string{"off", "heat", "cool", "heat_cool", "auto"}
 
 var (
-	climateStates = set("off", "heat", "cool", "heat_cool", "auto", "dry", "fan_only")
-	coverStates   = set("open", "closed", "opening", "closing")
-	alarmStates   = set("disarmed", "armed_home", "armed_away", "armed_night", "armed_vacation",
+	coverStates = set("open", "closed", "opening", "closing")
+	// alarmStates are the contract's (v1.2). Any other state HA reports is
+	// shown as pending: transitional, so a client never takes it for
+	// disarmed.
+	alarmStates = set("disarmed", "armed_home", "armed_away", "armed_night", "armed_vacation",
 		"armed_custom_bypass", "arming", "disarming", "pending", "triggered")
 	// Newer locks also report open and opening (an unlatched door); the
 	// contract has neither, and both mean the door is not locked.
@@ -172,7 +174,10 @@ func parse(domain, s string, a map[string]any) (string, map[string]any, bool) {
 		}
 		s = m
 	case entities.DomainClimate:
-		if !climateStates[s] {
+		// The hvac mode, shown as text: the contract's five, dry and
+		// fan_only (contract v1.2), or any other mode a device reports.
+		// Only the contract's five can ever be set (spec.modes).
+		if s = entities.CleanState(s); s == "" {
 			return "", nil, false
 		}
 		for from, to := range map[string]string{"current_temperature": "temperature", "temperature": "target_temperature",
@@ -189,7 +194,7 @@ func parse(domain, s string, a map[string]any) (string, map[string]any, bool) {
 		}
 	case entities.DomainAlarm:
 		if !alarmStates[s] {
-			return "", nil, false
+			s = "pending"
 		}
 	case entities.DomainBinarySensor:
 		if s != "on" && s != "off" {
@@ -197,8 +202,8 @@ func parse(domain, s string, a map[string]any) (string, map[string]any, bool) {
 		}
 		addClass(attrs, a)
 	case entities.DomainSensor:
-		if f, err := strconv.ParseFloat(s, 64); err == nil && !(math.Abs(f) <= maxSensorMagnitude) {
-			return "", nil, false // NaN, ±Inf or absurdly large: keep the last reading
+		if !saneReading(s) {
+			return "", nil, false // keep the last reading
 		}
 		s = entities.CleanState(s)
 		if s == "" {
@@ -213,6 +218,25 @@ func parse(domain, s string, a map[string]any) (string, map[string]any, bool) {
 	}
 	return s, attrs, true
 }
+
+// saneReading refuses a sensor state that looks numeric but is not a
+// plain finite decimal of sane size: "NaN", "Inf", "1e400" (ParseFloat
+// gives +Inf with ErrRange), hex floats ("0x1p4") and digit separators
+// ("1_000"). Text that is not numeric at all ("charging") passes.
+func saneReading(s string) bool {
+	_, err := strconv.ParseFloat(s, 64)
+	numeric := err == nil || errors.Is(err, strconv.ErrRange)
+	if !numeric {
+		return true
+	}
+	if !decimalPattern.MatchString(s) || err != nil {
+		return false
+	}
+	f, _ := strconv.ParseFloat(s, 64)
+	return math.Abs(f) <= maxSensorMagnitude
+}
+
+var decimalPattern = regexp.MustCompile(`^[+-]?([0-9]+\.?[0-9]*|\.[0-9]+)([eE][+-]?[0-9]+)?$`)
 
 func addClass(attrs, a map[string]any) {
 	if c := cleanClip(str(a, "device_class"), maxClassRunes); c != "" {
@@ -284,7 +308,6 @@ func specOf(domain string, a map[string]any) (spec, []string) {
 	case entities.DomainAlarm:
 		sp.settable = true
 		caps = append(caps, entities.CapArm)
-		sp.codeArmRequired = a["code_arm_required"] == true
 	}
 	return sp, caps
 }

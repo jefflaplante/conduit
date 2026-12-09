@@ -33,8 +33,15 @@ func TestConcurrency(t *testing.T) {
 			_ = s.HandleState(StateEvent{EntityID: fmt.Sprintf("switch.s%d", i%20), Removed: true})
 		}
 	})
+	run(100, func(i int) {
+		_ = s.RegistryChanged("light.kitchen_ceiling")
+		_ = s.HandleStates([]StateEvent{st("switch.desk_lamp", "off", nil), st(fmt.Sprintf("fan.f%d", i%5), "on", nil)})
+		if i%10 == 0 {
+			_ = s.RegistryChanged()
+		}
+	})
 	run(50, func(i int) {
-		_ = s.SetRegistries([]RegistryEntry{{EntityID: "light.kitchen_ceiling", UniqueID: fmt.Sprintf("u%d", i%2)}}, nil, nil)
+		_ = setRegs(s, []RegistryEntry{{EntityID: "light.kitchen_ceiling", UniqueID: fmt.Sprintf("u%d", i%2)}}, nil, nil)
 	})
 	run(30, func(i int) {
 		_ = s.SetConnected(i%2 == 0)

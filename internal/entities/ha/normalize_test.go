@@ -108,10 +108,6 @@ func TestNormalizeSpec(t *testing.T) {
 	if v.spec.hasMinT || v.spec.hasMaxT || v.attrs["min"] != nil {
 		t.Errorf("inverted temperature range kept: %+v", v.spec)
 	}
-	v = normalize("alarm_control_panel", st("alarm_control_panel.a", "disarmed", attrs(t, `{"code_arm_required":"yes"}`)), nil)
-	if v.spec.codeArmRequired {
-		t.Error("non-bool code_arm_required taken as true")
-	}
 	v = normalize("cover", st("cover.a", "open", attrs(t, `{"supported_features":0}`)), nil)
 	if v.spec.settable {
 		t.Error("cover without features is settable")

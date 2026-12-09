@@ -37,7 +37,7 @@ func TestSelection(t *testing.T) {
 		{ID: "dbridge", Name: "Bridge", Identifiers: [][2]string{{"mqtt", "zigbee2mqtt_bridge_0x00124b0000000001"}}},
 		{ID: "d2", Name: "Door", Identifiers: [][2]string{{"mqtt", "other_0x1"}, {"zwave_js", "1-2"}}},
 	}
-	must(t, s.SetRegistries(entries, devices, nil))
+	must(t, setRegs(s, entries, devices, nil))
 	var states []StateEvent
 	for _, e := range entries {
 		if e.EntityID != "cover.no_state" {
@@ -63,7 +63,7 @@ func TestSelection(t *testing.T) {
 
 	// include_diagnostic and zigbee: home_assistant.
 	s2, reg2, _ := newSource(t, &Config{IncludeDiagnostic: true, Zigbee: ZigbeeViaHA})
-	must(t, s2.SetRegistries(entries, devices, nil))
+	must(t, setRegs(s2, entries, devices, nil))
 	must(t, s2.SetStates(states))
 	for _, id := range []string{"sensor.signal", "light.zigbee_bulb", "sensor.zigbee_bridge_state"} {
 		if _, ok := reg2.Get(id); !ok {
@@ -76,7 +76,7 @@ func TestSelection(t *testing.T) {
 
 	// domains narrows.
 	s3, reg3, _ := newSource(t, &Config{Domains: []string{"lock"}})
-	must(t, s3.SetRegistries(entries, devices, nil))
+	must(t, setRegs(s3, entries, devices, nil))
 	must(t, s3.SetStates(states))
 	if got := ids(reg3); !reflect.DeepEqual(got, []string{"lock.front_door"}) {
 		t.Errorf("domains [lock] took %v", got)
@@ -85,23 +85,30 @@ func TestSelection(t *testing.T) {
 
 func TestNamesAreasDevice(t *testing.T) {
 	s, reg, _ := newSource(t, nil)
-	must(t, s.SetRegistries([]RegistryEntry{
-		{EntityID: "light.a", Name: "  Reading\u202e lamp ", OriginalName: "Orig", DeviceID: "d1", AreaID: "den"},
-		{EntityID: "light.b", Name: "\u200b", OriginalName: "Original B", DeviceID: "d1"},
-		{EntityID: "light.c", DeviceID: "d2", AreaID: "nowhere"},
-	}, []Device{{ID: "d1", Name: "Lamp   device\n", AreaID: "hall"}, {ID: "d2", Name: "Other", AreaID: "hall"}},
-		[]Area{{ID: "den", Name: "Den"}, {ID: "hall", Name: "Hall"}}))
+	must(t, setRegs(s, []RegistryEntry{
+		{EntityID: "lock.front_door", OriginalName: "Lock", DeviceID: "d1"},
+		{EntityID: "sensor.front_door_battery", OriginalName: "Battery", DeviceID: "d1", AreaID: "porch"},
+		{EntityID: "light.a", Name: "  Reading\u202e lamp ", OriginalName: "Orig", DeviceID: "d2"},
+		{EntityID: "light.b", OriginalName: "Ceiling", DeviceID: "d2"},
+		{EntityID: "light.c", DeviceID: "d3"},
+		{EntityID: "light.d"},
+	}, []Device{{ID: "d1", Name: "Front door", AreaID: "hall"}, {ID: "d2", Name: "Lamp   device\n", AreaID: "hall"}, {ID: "d3", Name: "Ceiling"}},
+		[]Area{{ID: "porch", Name: "Porch"}, {ID: "hall", Name: "Hall"}}))
 	must(t, s.SetStates([]StateEvent{
-		st("light.a", "on", map[string]any{"friendly_name": "Friendly A"}),
-		st("light.b", "on", map[string]any{"friendly_name": "Friendly B"}),
-		st("light.c", "on", map[string]any{"friendly_name": "Friendly C"}),
-		st("light.d", "on", map[string]any{"friendly_name": "Friendly D"}),
+		st("lock.front_door", "locked", nil),
+		st("sensor.front_door_battery", "90", map[string]any{"friendly_name": "Front door Battery"}),
+		st("light.a", "on", nil),
+		st("light.b", "on", map[string]any{"friendly_name": "Lamp device Ceiling (renamed)"}),
+		st("light.c", "on", nil),
+		st("light.d", "on", nil),
 	}))
 	for id, want := range map[string][3]string{
-		"light.a": {"Reading lamp", "Den", "Lamp device"},
-		"light.b": {"Original B", "Hall", "Lamp device"},
-		"light.c": {"Friendly C", "Hall", "Other"},
-		"light.d": {"Friendly D", "", ""},
+		"lock.front_door":           {"Front door Lock", "Hall", "Front door"},
+		"sensor.front_door_battery": {"Front door Battery", "Porch", "Front door"},
+		"light.a":                   {"Reading lamp", "Hall", "Lamp device"},
+		"light.b":                   {"Lamp device Ceiling (renamed)", "Hall", "Lamp device"},
+		"light.c":                   {"Ceiling", "", "Ceiling"},
+		"light.d":                   {"light.d", "", ""},
 	} {
 		e := get(t, reg, id)
 		if got := [3]string{e.Name, e.Area, e.Device}; got != want {
@@ -113,15 +120,16 @@ func TestNamesAreasDevice(t *testing.T) {
 func TestIdentity(t *testing.T) {
 	s, reg, _ := newSource(t, nil)
 	long := strings.Repeat("u", 200)
-	must(t, s.SetRegistries([]RegistryEntry{
-		{EntityID: "light.a", UniqueID: "abc"},
-		{EntityID: "light.long1", UniqueID: long + "1"},
-		{EntityID: "light.long2", UniqueID: long + "2"},
+	must(t, setRegs(s, []RegistryEntry{
+		{EntityID: "light.a", Platform: "template", UniqueID: "1"},
+		{EntityID: "light.c", Platform: "hue", UniqueID: "1"},
+		{EntityID: "light.long1", Platform: "x", UniqueID: long + "1"},
+		{EntityID: "light.long2", Platform: "x", UniqueID: long + "2"},
 	}, nil, nil))
-	must(t, s.SetStates([]StateEvent{st("light.a", "on", nil), st("light.b", "on", nil),
+	must(t, s.SetStates([]StateEvent{st("light.a", "on", nil), st("light.b", "on", nil), st("light.c", "on", nil),
 		st("light.long1", "on", nil), st("light.long2", "on", nil)}))
-	if got := get(t, reg, "light.a").Identity; got != "ha:abc" {
-		t.Errorf("unique id identity = %q", got)
+	if a, c := get(t, reg, "light.a").Identity, get(t, reg, "light.c").Identity; a != "ha:template:1" || c != "ha:hue:1" {
+		t.Errorf("same unique id on two platforms: %q %q", a, c)
 	}
 	if got := get(t, reg, "light.b").Identity; got != "ha:light.b" {
 		t.Errorf("entity id identity = %q", got)

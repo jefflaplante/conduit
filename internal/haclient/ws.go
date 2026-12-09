@@ -20,6 +20,7 @@ var errSessionClosed = errors.New("home assistant websocket closed")
 type session struct {
 	c    *Client
 	conn *websocket.Conn
+	sink Sink
 	q    *queue
 	wmu  sync.Mutex // one writer at a time (WriteControl may run beside it)
 
@@ -55,10 +56,16 @@ func (c *Client) session(ctx context.Context, sink Sink) error {
 	}
 	defer conn.Close()
 	conn.SetReadLimit(c.t.maxMessage)
-	if err := c.authenticate(conn); err != nil {
+	stopAuth := context.AfterFunc(ctx, func() { _ = conn.Close() }) // auth honours ctx
+	err = c.authenticate(conn)
+	stopAuth()
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		return err
 	}
-	s := &session{c: c, conn: conn, q: newQueue(c.t.maxQueued), pending: map[int]*pendingReq{}, done: make(chan struct{})}
+	s := &session{c: c, conn: conn, sink: sink, q: newQueue(c.t.maxQueued), pending: map[int]*pendingReq{}, done: make(chan struct{})}
 	sctx, cancel := context.WithCancel(ctx)
 	stop := context.AfterFunc(sctx, func() { _ = conn.Close() }) // unblocks the reader
 	var wg sync.WaitGroup
@@ -193,6 +200,18 @@ func (s *session) dispatch(f frame) {
 			}
 			s.q.push(ev)
 		case "entity_registry_updated", "device_registry_updated", "area_registry_updated":
+			// Reported to the source at once, so a renamed or swapped
+			// entity id stops taking commands before its state events are
+			// applied; the registries are fetched later (debounced).
+			var ids []string
+			if f.Event.EventType == "entity_registry_updated" {
+				for _, id := range []string{f.Event.Data.EntityID, f.Event.Data.OldEntityID} {
+					if id != "" {
+						ids = append(ids, id)
+					}
+				}
+			}
+			s.c.deliverErr("registry change", s.sink.RegistryChanged(ids...))
 			s.q.registryChanged()
 		}
 	}
@@ -334,10 +353,17 @@ func (s *session) callService(ctx context.Context, domain, service string, data 
 	return &ha.CallError{Kind: wsKind(*r.err)}
 }
 
-// wsKind classifies a call_service error object by HA's error codes
-// (websocket_api const: unauthorized, not_found, timeout,
-// service_validation_error, home_assistant_error, invalid_format,
-// unknown_error).
+// wsKind classifies a call_service error object by HA's error code
+// (homeassistant/components/websocket_api/const.py: unauthorized,
+// not_found, timeout, service_validation_error, home_assistant_error,
+// invalid_format, unknown_error) and, for validation errors, by the
+// translation key only (never by message text):
+//   - "invalid_code": a rejected alarm code (raised as
+//     ServiceValidationError by alarm platforms, e.g.
+//     homeassistant/components/manual/alarm_control_panel.py).
+//   - "code_arm_required": arming needs a code and none was given
+//     (homeassistant/components/alarm_control_panel/__init__.py,
+//     check_code_arm_required).
 func wsKind(e wsError) ha.ErrorKind {
 	switch e.Code {
 	case "unauthorized":
@@ -347,8 +373,11 @@ func wsKind(e wsError) ha.ErrorKind {
 	case "timeout":
 		return ha.KindTimeout
 	}
-	if mentionsWrongCode(e.TranslationKey + " " + e.Message) {
+	switch e.TranslationKey {
+	case "invalid_code":
 		return ha.KindWrongCode
+	case "code_arm_required":
+		return ha.KindCodeRequired
 	}
 	return ha.KindFailed
 }

@@ -16,8 +16,8 @@ type serviceCall struct {
 	service string
 	data    map[string]any
 	// withCode: add the alarm code from the context when the request is
-	// sent, never earlier.
-	withCode bool
+	// sent, never earlier. needCode: refuse without one (disarm).
+	withCode, needCode bool
 }
 
 // Execute implements entities.Source. It refuses with unavailable when
@@ -36,10 +36,13 @@ func (s *Source) Execute(ctx context.Context, e entities.Entity, c entities.Comm
 	s.tmu.RLock()
 	t, ok := s.taken[e.ID]
 	live := s.live
+	pending := s.pendingLocked(e.ID)
 	s.tmu.RUnlock()
 	switch {
 	case !ok:
 		return fail(entities.CodeUnavailable, "%s is not a home assistant entity", e.ID)
+	case pending:
+		return fail(entities.CodeUnavailable, "%s: a home assistant registry change is pending", e.ID)
 	case t.identity != e.Identity:
 		return fail(entities.CodeUnavailable, "%s now refers to a different device", e.ID)
 	case !live:
@@ -57,17 +60,19 @@ func (s *Source) Execute(ctx context.Context, e entities.Entity, c entities.Comm
 		data := call.data
 		if call.withCode {
 			code, ok := entities.CodeFromContext(ctx)
-			if !ok {
+			if !ok && call.needCode {
 				return fail(entities.CodeInvalid, "%s: disarm needs a code", e.ID)
 			}
-			data["code"] = code.Reveal()
+			if ok {
+				data["code"] = code.Reveal()
+			}
 		}
 		if err := s.caller.CallService(ctx, t.domain, call.service, data); err != nil {
 			step := ""
 			if len(calls) > 1 {
 				step = fmt.Sprintf(" (step %d of %d)", i+1, len(calls))
 			}
-			return callFailed(e.ID, t.domain+"/"+call.service+step, err)
+			return callFailed(e.ID, t.domain+"/"+call.service+step, c.Action, err)
 		}
 	}
 	return nil
@@ -76,26 +81,46 @@ func (s *Source) Execute(ctx context.Context, e entities.Entity, c entities.Comm
 // callFailed maps a Caller error to a contract code. Only a *CallError's
 // kind and status are used; the text of any other error is dropped, since
 // a transport might have put request data (an alarm code) into it.
-func callFailed(id, what string, err error) error {
+//
+//   - Transport failures (unavailable, timeout, network, a cancelled or
+//     expired ctx) are unavailable; a rejected token is failed with
+//     "home assistant rejected the token".
+//   - disarm: every other failure (wrong code, rejected, not found,
+//     failed, an error of unknown type) is entities.ErrWrongCode, so an
+//     unrecognized rejection counts toward the commander's wrong-code
+//     lockout instead of allowing unlimited guessing (fail closed).
+//   - Otherwise: wrong code is ErrWrongCode, code required is
+//     entities.ErrCodeRequired, not found is unavailable, the rest failed.
+func callFailed(id, what, action string, err error) error {
+	kind := KindFailed
+	detail := "transport error"
 	var ce *CallError
-	if !errors.As(err, &ce) {
-		switch {
-		case errors.Is(err, context.DeadlineExceeded):
-			return fail(entities.CodeUnavailable, "%s: %s timed out", id, what)
-		case errors.Is(err, context.Canceled):
-			return fail(entities.CodeUnavailable, "%s: %s was cancelled", id, what)
-		}
-		return fail(entities.CodeFailed, "%s: %s failed (transport error)", id, what)
+	switch {
+	case errors.As(err, &ce):
+		kind, detail = ce.Kind, ce.Error()
+	case errors.Is(err, context.DeadlineExceeded):
+		kind, detail = KindTimeout, "timed out"
+	case errors.Is(err, context.Canceled):
+		kind, detail = KindNetwork, "cancelled"
 	}
-	switch ce.Kind {
-	case KindWrongCode:
-		return fmt.Errorf("%s: %s: %w", id, what, entities.ErrWrongCode)
+	switch kind {
+	case KindUnavailable, KindTimeout, KindNetwork:
+		return fail(entities.CodeUnavailable, "%s: %s: %s", id, what, detail)
 	case KindUnauthorized:
 		return fail(entities.CodeFailed, "%s: %s: home assistant rejected the token", id, what)
-	case KindNotFound, KindUnavailable, KindTimeout, KindNetwork:
-		return fail(entities.CodeUnavailable, "%s: %s: %s", id, what, ce.Error())
 	}
-	return fail(entities.CodeFailed, "%s: %s: %s", id, what, ce.Error())
+	if action == entities.ActionDisarm {
+		return fmt.Errorf("%s: %s: rejected (%s), counted as a wrong code: %w", id, what, kind, entities.ErrWrongCode)
+	}
+	switch kind {
+	case KindWrongCode:
+		return fmt.Errorf("%s: %s: %w", id, what, entities.ErrWrongCode)
+	case KindCodeRequired:
+		return fmt.Errorf("%s: %s: %w", id, what, entities.ErrCodeRequired)
+	case KindNotFound:
+		return fail(entities.CodeUnavailable, "%s: %s: %s", id, what, detail)
+	}
+	return fail(entities.CodeFailed, "%s: %s: %s", id, what, detail)
 }
 
 func fail(code, format string, args ...any) *entities.Error {
@@ -190,15 +215,11 @@ func compileLight(id string, t target, c entities.Command) ([]serviceCall, error
 			if !slices.Contains(t.caps, entities.CapBrightness) {
 				return nil, fail(entities.CodeInvalid, "%s has no brightness", id)
 			}
-			lo := 0.0
-			if c.Action == entities.ActionTurnOn {
-				lo = 1
-			}
-			f, err := ranged(v, k, lo, 100)
+			f, err := ranged(v, k, 0, 100)
 			if err != nil {
 				return nil, err
 			}
-			if f == 0 { // set brightness 0 is off
+			if f == 0 { // brightness 0 is off (the commander refuses it for turn_on; set sends it)
 				if len(c.Value) > 1 {
 					return nil, fail(entities.CodeInvalid, "brightness 0 turns %s off and takes no other value", id)
 				}
@@ -224,16 +245,14 @@ func compileLight(id string, t target, c entities.Command) ([]serviceCall, error
 	return []serviceCall{{service: "turn_on", data: d}}, nil
 }
 
+// compileClimate sends one call. climate.set_temperature takes an
+// optional hvac_mode and switches the mode before applying the
+// temperature (home-assistant.io/actions/climate.set_temperature: "If not
+// set, the current mode is kept"; SET_TEMPERATURE_SCHEMA in
+// homeassistant/components/climate/__init__.py), so a mode and a
+// temperature together are one set_temperature call; a mode alone is
+// set_hvac_mode.
 func compileClimate(id string, t target, c entities.Command) ([]serviceCall, error) {
-	if c.Action == entities.ActionTurnOff && len(c.Value) == 0 {
-		switch {
-		case t.spec.features&climateTurnOff != 0:
-			return []serviceCall{{service: "turn_off", data: data(id)}}, nil
-		case slices.Contains(t.spec.modes, "off"):
-			return []serviceCall{{service: "set_hvac_mode", data: data(id, "hvac_mode", "off")}}, nil
-		}
-		return nil, fail(entities.CodeInvalid, "%s cannot be turned off", id)
-	}
 	if c.Action != entities.ActionSet || len(c.Value) == 0 {
 		return nil, fail(entities.CodeInvalid, "%s does not support %s", id, c.Action)
 	}
@@ -244,8 +263,7 @@ func compileClimate(id string, t target, c entities.Command) ([]serviceCall, err
 	if t.spec.hasMaxT {
 		hi = t.spec.maxT
 	}
-	var calls []serviceCall
-	temp := data(id)
+	d := data(id)
 	for _, k := range sortedKeys(c.Value) {
 		v := c.Value[k]
 		switch k {
@@ -254,7 +272,7 @@ func compileClimate(id string, t target, c entities.Command) ([]serviceCall, err
 			if !ok || !slices.Contains(t.spec.modes, m) {
 				return nil, fail(entities.CodeInvalid, "%s does not support that hvac_mode", id)
 			}
-			calls = append(calls, serviceCall{service: "set_hvac_mode", data: data(id, "hvac_mode", m)})
+			d["hvac_mode"] = m
 		case "target_temperature":
 			if t.spec.features&climateTargetTemp == 0 {
 				return nil, fail(entities.CodeInvalid, "%s takes no single target temperature", id)
@@ -263,7 +281,7 @@ func compileClimate(id string, t target, c entities.Command) ([]serviceCall, err
 			if err != nil {
 				return nil, err
 			}
-			temp["temperature"] = f
+			d["temperature"] = f
 		case "target_low", "target_high":
 			if t.spec.features&climateTargetTempRange == 0 {
 				return nil, fail(entities.CodeInvalid, "%s takes no target range", id)
@@ -272,14 +290,14 @@ func compileClimate(id string, t target, c entities.Command) ([]serviceCall, err
 			if err != nil {
 				return nil, err
 			}
-			temp[map[string]string{"target_low": "target_temp_low", "target_high": "target_temp_high"}[k]] = f
+			d[map[string]string{"target_low": "target_temp_low", "target_high": "target_temp_high"}[k]] = f
 		default:
 			return nil, fail(entities.CodeInvalid, "set does not take %q", clip(k))
 		}
 	}
-	_, single := temp["temperature"]
-	l, hasLo := temp["target_temp_low"]
-	h, hasHi := temp["target_temp_high"]
+	_, single := d["temperature"]
+	l, hasLo := d["target_temp_low"]
+	h, hasHi := d["target_temp_high"]
 	switch {
 	case hasLo != hasHi:
 		return nil, fail(entities.CodeInvalid, "target_low and target_high go together")
@@ -287,11 +305,10 @@ func compileClimate(id string, t target, c entities.Command) ([]serviceCall, err
 		return nil, fail(entities.CodeInvalid, "give either target_temperature or target_low and target_high")
 	case hasLo && l.(float64) > h.(float64):
 		return nil, fail(entities.CodeInvalid, "target_low is above target_high")
+	case single || hasLo:
+		return []serviceCall{{service: "set_temperature", data: d}}, nil
 	}
-	if single || hasLo {
-		calls = append(calls, serviceCall{service: "set_temperature", data: temp}) // after set_hvac_mode
-	}
-	return calls, nil
+	return []serviceCall{{service: "set_hvac_mode", data: d}}, nil
 }
 
 var armServices = map[string]struct {
@@ -309,7 +326,7 @@ func compileAlarm(id string, t target, c entities.Command) ([]serviceCall, error
 		if len(c.Value) > 0 {
 			return nil, fail(entities.CodeInvalid, "disarm takes no value")
 		}
-		return []serviceCall{{service: "alarm_disarm", data: data(id), withCode: true}}, nil
+		return []serviceCall{{service: "alarm_disarm", data: data(id), withCode: true, needCode: true}}, nil
 	case entities.ActionArm:
 		m, ok := onlyKey(c.Value, "mode")
 		mode, isStr := m.(string)
@@ -317,12 +334,10 @@ func compileAlarm(id string, t target, c entities.Command) ([]serviceCall, error
 		if !ok || !isStr || !known || t.spec.features&svc.feature == 0 {
 			return nil, fail(entities.CodeInvalid, "%s does not support that arm mode", id)
 		}
-		if t.spec.codeArmRequired {
-			// The contract has no code for arm (v1): a panel that needs one
-			// to arm cannot be armed from a tile.
-			return nil, fail(entities.CodeInvalid, "%s needs a code to arm, which this client cannot send", id)
-		}
-		return []serviceCall{{service: svc.service, data: data(id)}}, nil
+		// Not refused locally when code_arm_required: HA may hold a
+		// default code for the panel. A code on the context is sent;
+		// HA's "code required" answer becomes entities.ErrCodeRequired.
+		return []serviceCall{{service: svc.service, data: data(id), withCode: true}}, nil
 	}
 	return nil, fail(entities.CodeInvalid, "%s does not support %s", id, c.Action)
 }

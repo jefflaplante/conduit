@@ -75,7 +75,21 @@ func TestConcurrentUse(t *testing.T) {
 		}
 	}()
 	wg.Wait()
-	if notified.Load() == 0 || pub.count() == 0 {
-		t.Errorf("notified %d, published %d", notified.Load(), pub.count())
+	// The concurrent phase is a race and no-panic exercise: the command
+	// goroutine may run entirely inside a bridge-offline window, so whether
+	// it published is not asserted. Deterministically: with the bridge
+	// online, a command from a fresh commander (the phase above spent the
+	// shared rate budget) publishes.
+	if err := z.HandleMessage("zigbee2mqtt/bridge/state", []byte("online"), false); err != nil {
+		t.Fatal(err)
+	}
+	before := pub.count()
+	res := NewCommander(reg, CommanderOptions{}).Do(context.Background(), Request{Origin: OriginAgent,
+		Command: Command{Entity: "light.kitchen_ceiling", Action: ActionTurnOn}})
+	if !res.OK || pub.count() != before+1 {
+		t.Errorf("command after the concurrent phase: %+v, published %d -> %d", res, before, pub.count())
+	}
+	if notified.Load() == 0 {
+		t.Error("no change notified")
 	}
 }

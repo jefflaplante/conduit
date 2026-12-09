@@ -102,3 +102,8 @@ func get(t *testing.T, reg *entities.Registry, id string) entities.Entity {
 }
 
 func ctxBG() context.Context { return context.Background() }
+
+// setRegs applies registries fetched now (clearing pending marks).
+func setRegs(s *Source, e []RegistryEntry, d []Device, a []Area) error {
+	return s.SetRegistries(Registries{Entries: e, Devices: d, Areas: a, Generation: s.RegistryGeneration()})
+}

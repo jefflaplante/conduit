@@ -71,11 +71,20 @@ const (
 	KindTimeout
 	// KindNetwork: Home Assistant could not be reached.
 	KindNetwork
-	// KindWrongCode: the alarm panel rejected the code.
+	// KindWrongCode: the alarm panel rejected the code. Only from HA's
+	// structured WebSocket error (translation_key "invalid_code").
 	KindWrongCode
+	// KindRejected: HA refused the call (HTTP 400) without saying why in a
+	// form the transport can trust: over REST a rejected alarm code cannot
+	// be told from any other validation error.
+	KindRejected
+	// KindCodeRequired: the panel needs a code for this action and none
+	// was given (translation_key "code_arm_required").
+	KindCodeRequired
 )
 
-var kindNames = [...]string{"failed", "unauthorized", "not_found", "unavailable", "timeout", "network", "wrong_code"}
+var kindNames = [...]string{"failed", "unauthorized", "not_found", "unavailable", "timeout", "network", "wrong_code",
+	"rejected", "code_required"}
 
 func (k ErrorKind) String() string {
 	if k >= 0 && int(k) < len(kindNames) {

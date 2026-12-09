@@ -3,6 +3,8 @@ package haclient
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"runtime"
 	"strings"
@@ -11,6 +13,8 @@ import (
 
 	"conduit/internal/entities"
 	"conduit/internal/entities/ha"
+
+	"github.com/gorilla/websocket"
 )
 
 // start runs c until the test ends and returns Run's result channel.
@@ -72,14 +76,14 @@ func TestInitialSyncOrder(t *testing.T) {
 		t.Errorf("sync content: unit %q dump %+v", s.unit, s.dumps[0])
 	}
 	// Elements of the wrong shape are skipped, nulls are empty strings.
-	if len(s.areas) != 1 || len(s.entries) != 1 || s.entries[0].UniqueID != "u-light" || s.entries[0].DeviceID != "" {
+	if len(s.areas) != 1 || len(s.entries) != 2 || s.entries[0].UniqueID != "u-light" || s.entries[0].DeviceID != "" || s.entries[0].Platform != "hue" {
 		t.Errorf("registries: %+v %+v", s.areas, s.entries)
 	}
 	if d := s.devices[0]; d.Name != "Ceiling bulb" || !reflect.DeepEqual(d.Identifiers, [][2]string{{"hue", "x"}, {"mqtt", "zigbee2mqtt_0x00158d0001aaaaaa"}}) {
 		t.Errorf("device %+v", d)
 	}
-	if !c.Health().Connected {
-		t.Error("health not connected")
+	if h := c.Health(); !h.Connected || h.Via != "websocket" || h.Dropped != (Dropped{Areas: 1}) || s.incomplete {
+		t.Errorf("health %+v incomplete=%v", h, s.incomplete)
 	}
 }
 
@@ -110,9 +114,19 @@ func TestRegistryRefreshDebounced(t *testing.T) {
 	c := newTestClient(t, f, &syncBuffer{})
 	start(t, c, sink)
 	waitFor(t, "sync", func() bool { return len(sink.snapshot().dumps) == 1 })
+	f.push(map[string]any{"event_type": "entity_registry_updated", "data": map[string]any{"action": "update",
+		"entity_id": "lock.b", "old_entity_id": "lock.a", "changes": map[string]any{"entity_id": "lock.a"}}})
+	waitFor(t, "immediate registry change", func() bool { return len(sink.snapshot().changed) == 1 })
+	if got := sink.snapshot().changed[0]; !reflect.DeepEqual(got, []string{"lock.b", "lock.a"}) || sink.snapshot().regs != 1 {
+		t.Errorf("RegistryChanged(%v) before refresh? regs=%d", got, sink.snapshot().regs)
+	}
 	for i := 0; i < 5; i++ {
 		f.push(map[string]any{"event_type": "entity_registry_updated", "data": map[string]any{"action": "update"}})
 		f.push(map[string]any{"event_type": "area_registry_updated", "data": map[string]any{}})
+	}
+	waitFor(t, "all registry changes", func() bool { return len(sink.snapshot().changed) == 11 })
+	if got := sink.snapshot().changed[10]; len(got) != 0 {
+		t.Errorf("area change named ids %v", got)
 	}
 	waitFor(t, "refresh", func() bool { return sink.snapshot().regs == 2 })
 	time.Sleep(3 * testTiming.registryMinGap)
@@ -181,6 +195,9 @@ func TestRESTFallbackWhileSocketDown(t *testing.T) {
 	c := newTestClient(t, f, &syncBuffer{})
 	start(t, c, sink)
 	waitFor(t, "a poll", func() bool { return len(sink.snapshot().dumps) >= 1 })
+	if h := c.Health(); h.Via != "rest" || h.Connected {
+		t.Errorf("health during fallback %+v", h)
+	}
 	if d := sink.snapshot().dumps[0]; len(d) != 2 || d[1].EntityID != "switch.desk_lamp" {
 		t.Errorf("polled dump %+v", d)
 	}
@@ -213,6 +230,11 @@ func TestServiceCallOverWebSocket(t *testing.T) {
 				"translation_key": "invalid_code", "translation_domain": "manual"}
 		case "alarm_arm_away":
 			return false, map[string]any{"code": "service_validation_error", "message": "Arming requires a code but none was given for alarm_control_panel.house"}
+		case "alarm_arm_home":
+			return false, map[string]any{"code": "service_validation_error", "message": "Arming requires a code but none was given for alarm_control_panel.house",
+				"translation_key": "code_arm_required", "translation_domain": "alarm_control_panel"}
+		case "alarm_arm_night":
+			return false, map[string]any{"code": "service_validation_error", "message": "Invalid code"} // no key: not trusted
 		case "unlock":
 			return false, map[string]any{"code": "unauthorized", "message": "Unauthorized"}
 		case "lock":
@@ -233,6 +255,7 @@ func TestServiceCallOverWebSocket(t *testing.T) {
 		t.Errorf("service_data %v", gotData)
 	}
 	for service, kind := range map[string]ha.ErrorKind{"alarm_disarm": ha.KindWrongCode, "alarm_arm_away": ha.KindFailed,
+		"alarm_arm_home": ha.KindCodeRequired, "alarm_arm_night": ha.KindFailed,
 		"unlock": ha.KindUnauthorized, "lock": ha.KindNotFound, "open_cover": ha.KindFailed} {
 		err := c.CallService(ctx, "x", service, map[string]any{"entity_id": "x.y", "code": "4321"})
 		var ce *ha.CallError
@@ -276,15 +299,25 @@ func TestEndToEndWithSource(t *testing.T) {
 	if d := <-called; d["entity_id"] != "switch.desk_lamp" {
 		t.Errorf("data %v", d)
 	}
-	if e, _ := reg.Get("light.kitchen_ceiling"); e.Name != "Ceiling" || e.Area != "Kitchen" || e.Identity != "ha:u-light" {
+	if e, _ := reg.Get("light.kitchen_ceiling"); e.Name != "Ceiling" || e.Area != "Kitchen" || e.Identity != "ha:hue:u-light" {
 		t.Errorf("light %+v", e)
 	}
+	// A registry change makes the entity uncommandable at once, until the
+	// debounced refresh lands.
+	f.push(map[string]any{"event_type": "entity_registry_updated", "data": map[string]any{"action": "update", "entity_id": "switch.desk_lamp"}})
+	waitFor(t, "pending", func() bool { e, _ := reg.Get("switch.desk_lamp"); return !e.Controllable })
+	res = cmd.Do(context.Background(), entities.Request{Origin: entities.OriginAgent, Command: entities.Command{Entity: "switch.desk_lamp", Action: "turn_on"}})
+	if res.OK {
+		t.Fatal("command accepted during a pending registry change")
+	}
+	waitFor(t, "refresh", func() bool { e, _ := reg.Get("switch.desk_lamp"); return e.Controllable })
 	f.drop()
 	waitFor(t, "unavailable", func() bool { e, _ := reg.Get("switch.desk_lamp"); return !e.Available })
 	waitFor(t, "available again", func() bool { e, _ := reg.Get("switch.desk_lamp"); return e.Available })
 }
 
 func TestCancelStopsEverything(t *testing.T) {
+	runtime.GC()
 	before := runtime.NumGoroutine()
 	f := newFakeHA(t)
 	sink := &recSink{}
@@ -302,8 +335,8 @@ func TestCancelStopsEverything(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("Run did not return")
 	}
-	f.srv.CloseClientConnections()
-	waitFor(t, "goroutines to exit", func() bool { return runtime.NumGoroutine() <= before+2 })
+	f.srv.Close()
+	waitFor(t, "goroutines back to the baseline", func() bool { return runtime.NumGoroutine() <= before })
 	if err := c.Run(context.Background(), sink); err == nil {
 		t.Error("second Run accepted")
 	}
@@ -329,5 +362,53 @@ func TestQueueBounded(t *testing.T) {
 	q.registryChanged()
 	if _, _, reg := q.take(); !reg {
 		t.Error("registry flag lost")
+	}
+}
+
+func TestResultBeforeIDAndDroppedElements(t *testing.T) {
+	f := newFakeHA(t)
+	f.resultLast = true
+	f.badEntries = true
+	sink := &recSink{}
+	c := newTestClient(t, f, &syncBuffer{})
+	start(t, c, sink)
+	waitFor(t, "sync", func() bool { return len(sink.snapshot().dumps) == 1 })
+	s := sink.snapshot()
+	if s.unit != "°F" {
+		t.Errorf("result sent before id not decoded: unit %q", s.unit)
+	}
+	if !s.incomplete || c.Health().Dropped.Entries != 1 {
+		t.Errorf("dropped entry: incomplete=%v health %+v", s.incomplete, c.Health().Dropped)
+	}
+}
+
+func TestCancelDuringAuth(t *testing.T) {
+	// A server that upgrades and then says nothing.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		_, _, _ = c.ReadMessage()
+	}))
+	defer srv.Close()
+	c, err := newClient(Options{Config: ha.Config{URL: srv.URL, Token: testToken}}, timing{
+		callTimeout: time.Second, slowCallTimeout: time.Second, requestTimeout: time.Second, handshakeTimeout: time.Minute,
+		pingInterval: time.Minute, readTimeout: time.Minute, backoffMin: time.Second, backoffMax: time.Second,
+		stableAfter: time.Minute, pollInterval: time.Minute, registryMinGap: time.Second, registryDebounce: time.Second,
+		maxMessage: 1 << 20, maxQueued: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- c.Run(ctx, &recSink{}) }()
+	time.Sleep(100 * time.Millisecond)
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Run waited out the auth handshake after cancel")
 	}
 }

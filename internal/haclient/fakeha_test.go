@@ -37,6 +37,10 @@ type fakeHA struct {
 	restCalls  []restCall
 	restStatus func(path string) (int, string)
 	statesGets int
+	// resultLast: send get_config's result with "result" before "id".
+	resultLast bool
+	// badEntries: an entity registry element of the wrong shape.
+	badEntries bool
 }
 
 type restCall struct {
@@ -45,8 +49,18 @@ type restCall struct {
 }
 
 type fakeConn struct {
-	c  *websocket.Conn
-	mu sync.Mutex
+	c    *websocket.Conn
+	mu   sync.Mutex
+	subs map[string]any // event type -> subscription id
+}
+
+// haResult is a result frame with HA's field order (id first).
+type haResult struct {
+	ID      any            `json:"id"`
+	Type    string         `json:"type"`
+	Success bool           `json:"success"`
+	Result  any            `json:"result"`
+	Error   map[string]any `json:"error,omitempty"`
 }
 
 func (fc *fakeConn) send(v any) error {
@@ -88,7 +102,7 @@ func (f *fakeHA) serveWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer c.Close()
-	fc := &fakeConn{c: c}
+	fc := &fakeConn{c: c, subs: map[string]any{}}
 	_ = fc.send(map[string]any{"type": "auth_required", "ha_version": "2026.1.0"})
 	var auth struct {
 		Type        string `json:"type"`
@@ -121,11 +135,26 @@ func (f *fakeHA) serveWS(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		f.received[idx] = append(f.received[idx], typ)
 		f.mu.Unlock()
-		result := func(v any) { _ = fc.send(map[string]any{"id": id, "type": "result", "success": true, "result": v}) }
+		result := func(v any) { _ = fc.send(haResult{ID: id, Type: "result", Success: true, Result: v}) }
 		switch typ {
 		case "get_config":
-			result(map[string]any{"unit_system": map[string]any{"temperature": "°F"}, "location_name": "x"})
+			cfg := map[string]any{"unit_system": map[string]any{"temperature": "°F"}, "location_name": "x"}
+			f.mu.Lock()
+			last := f.resultLast
+			f.mu.Unlock()
+			if last {
+				b, _ := json.Marshal(cfg)
+				idb, _ := json.Marshal(id)
+				fc.mu.Lock()
+				_ = c.WriteMessage(websocket.TextMessage, []byte(`{"type":"result","success":true,"result":`+string(b)+`,"id":`+string(idb)+`}`))
+				fc.mu.Unlock()
+				continue
+			}
+			result(cfg)
 		case "subscribe_events":
+			fc.mu.Lock()
+			fc.subs[m["event_type"].(string)] = id
+			fc.mu.Unlock()
 			result(nil)
 		case "config/area_registry/list":
 			result([]any{map[string]any{"area_id": "kitchen", "name": "Kitchen"}, "garbage"})
@@ -133,9 +162,15 @@ func (f *fakeHA) serveWS(w http.ResponseWriter, r *http.Request) {
 			result([]any{map[string]any{"id": "d1", "name": "Bulb", "name_by_user": "Ceiling bulb", "area_id": "kitchen",
 				"identifiers": []any{[]any{"hue", "x"}, []any{1, 2}, []any{"mqtt", "zigbee2mqtt_0x00158d0001aaaaaa"}}}})
 		case "config/entity_registry/list":
-			result([]any{map[string]any{"entity_id": "light.kitchen_ceiling", "unique_id": "u-light", "device_id": nil,
+			list := []any{map[string]any{"entity_id": "light.kitchen_ceiling", "unique_id": "u-light", "device_id": nil,
 				"area_id": "kitchen", "name": nil, "original_name": "Ceiling", "disabled_by": nil, "platform": "hue"},
-				map[string]any{"entity_id": 7}})
+				map[string]any{"entity_id": "switch.desk_lamp", "unique_id": "u-switch", "platform": "shelly"}}
+			f.mu.Lock()
+			if f.badEntries {
+				list = append(list, map[string]any{"entity_id": 7})
+			}
+			f.mu.Unlock()
+			result(list)
 		case "get_states":
 			f.mu.Lock()
 			f.statesGets++
@@ -156,9 +191,9 @@ func (f *fakeHA) serveWS(w http.ResponseWriter, r *http.Request) {
 			if on != nil {
 				okCall, errObj = on(m["domain"].(string), m["service"].(string), data)
 			}
-			_ = fc.send(map[string]any{"id": id, "type": "result", "success": okCall, "result": nil, "error": errObj})
+			_ = fc.send(haResult{ID: id, Type: "result", Success: okCall, Error: errObj})
 		default:
-			_ = fc.send(map[string]any{"id": id, "type": "result", "success": false, "error": map[string]any{"code": "unknown_command"}})
+			_ = fc.send(haResult{ID: id, Type: "result", Error: map[string]any{"code": "unknown_command", "message": "Unknown command."}})
 		}
 	}
 }
@@ -200,7 +235,8 @@ func (f *fakeHA) serveService(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write([]byte("[]"))
 }
 
-// push sends an event on the current connection.
+// push sends an event on the current connection under the id of the
+// subscription for its event type, as HA does.
 func (f *fakeHA) push(event map[string]any) {
 	f.mu.Lock()
 	fc := f.conn
@@ -208,7 +244,13 @@ func (f *fakeHA) push(event map[string]any) {
 	if fc == nil {
 		f.t.Fatal("no connection to push to")
 	}
-	if err := fc.send(map[string]any{"id": 2, "type": "event", "event": event}); err != nil {
+	fc.mu.Lock()
+	sub, ok := fc.subs[event["event_type"].(string)]
+	fc.mu.Unlock()
+	if !ok {
+		f.t.Fatalf("no subscription for %v", event["event_type"])
+	}
+	if err := fc.send(map[string]any{"id": sub, "type": "event", "event": event}); err != nil {
 		f.t.Fatalf("push: %v", err)
 	}
 }
@@ -241,25 +283,44 @@ func (f *fakeHA) connCount() int {
 
 // recSink records what the client delivers.
 type recSink struct {
-	mu        sync.Mutex
-	log       []string
-	dumps     [][]ha.StateEvent
-	events    []ha.StateEvent
-	entries   []ha.RegistryEntry
-	devices   []ha.Device
-	areas     []ha.Area
-	regs      int
-	unit      string
-	connected bool
+	mu         sync.Mutex
+	log        []string
+	dumps      [][]ha.StateEvent
+	events     []ha.StateEvent
+	entries    []ha.RegistryEntry
+	devices    []ha.Device
+	areas      []ha.Area
+	regs       int
+	unit       string
+	connected  bool
+	changed    [][]string
+	gen        uint64
+	incomplete bool
+}
+
+func (s *recSink) RegistryGeneration() uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.gen
+}
+
+func (s *recSink) RegistryChanged(ids ...string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.gen++
+	s.note("registry_changed")
+	s.changed = append(s.changed, ids)
+	return nil
 }
 
 func (s *recSink) note(x string) { s.log = append(s.log, x) }
 
-func (s *recSink) SetRegistries(e []ha.RegistryEntry, d []ha.Device, a []ha.Area) error {
+func (s *recSink) SetRegistries(r ha.Registries) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.note("registries")
-	s.entries, s.devices, s.areas = e, d, a
+	s.entries, s.devices, s.areas = r.Entries, r.Devices, r.Areas
+	s.incomplete = r.EntriesIncomplete || r.DevicesIncomplete
 	s.regs++
 	return nil
 }
@@ -272,11 +333,11 @@ func (s *recSink) SetStates(all []ha.StateEvent) error {
 	return nil
 }
 
-func (s *recSink) HandleState(ev ha.StateEvent) error {
+func (s *recSink) HandleStates(evs []ha.StateEvent) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.note("event")
-	s.events = append(s.events, ev)
+	s.note("events")
+	s.events = append(s.events, evs...)
 	return nil
 }
 
@@ -305,11 +366,13 @@ func (s *recSink) snapshot() recSink {
 	defer s.mu.Unlock()
 	return recSink{log: append([]string(nil), s.log...), dumps: append([][]ha.StateEvent(nil), s.dumps...),
 		events: append([]ha.StateEvent(nil), s.events...), entries: s.entries, devices: s.devices, areas: s.areas,
-		regs: s.regs, unit: s.unit, connected: s.connected}
+		regs: s.regs, unit: s.unit, connected: s.connected, changed: append([][]string(nil), s.changed...),
+		incomplete: s.incomplete}
 }
 
 var testTiming = timing{
 	callTimeout:      200 * time.Millisecond,
+	slowCallTimeout:  400 * time.Millisecond,
 	requestTimeout:   2 * time.Second,
 	handshakeTimeout: 2 * time.Second,
 	pingInterval:     50 * time.Millisecond,

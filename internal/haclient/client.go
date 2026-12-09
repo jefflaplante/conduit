@@ -27,14 +27,32 @@ import (
 var ErrAuthInvalid = errors.New("home assistant rejected the access token (auth_invalid)")
 
 // Sink receives what the WebSocket session and the REST fallback learn.
-// *ha.Source implements it. Calls come from one goroutine at a time.
+// *ha.Source implements it. RegistryChanged is called from the reader as
+// soon as a registry event arrives; every other call comes from one
+// goroutine at a time.
 type Sink interface {
-	SetRegistries(entries []ha.RegistryEntry, devices []ha.Device, areas []ha.Area) error
+	RegistryGeneration() uint64
+	RegistryChanged(entityIDs ...string) error
+	SetRegistries(r ha.Registries) error
 	SetStates(all []ha.StateEvent) error
-	HandleState(ev ha.StateEvent) error
+	HandleStates(evs []ha.StateEvent) error
 	SetConnected(up bool) error
 	SetUnitSystem(unit string) error
 }
+
+// Dropped counts registry list elements that could not be read in the
+// last registry fetch.
+type Dropped struct {
+	Entries int `json:"entries"`
+	Devices int `json:"devices"`
+	Areas   int `json:"areas"`
+}
+
+// Where states currently come from (Health.Via).
+const (
+	viaWebSocket = "websocket"
+	viaREST      = "rest"
+)
 
 // Options configures a Client.
 type Options struct {
@@ -47,6 +65,7 @@ type Options struct {
 // timing holds the intervals and limits; tests shorten them.
 type timing struct {
 	callTimeout      time.Duration // one service call
+	slowCallTimeout  time.Duration // one call to a lock, cover, alarm panel or thermostat
 	requestTimeout   time.Duration // one WebSocket command during sync
 	handshakeTimeout time.Duration
 	pingInterval     time.Duration
@@ -63,6 +82,7 @@ type timing struct {
 
 var defaultTiming = timing{
 	callTimeout:      5 * time.Second,
+	slowCallTimeout:  20 * time.Second,
 	requestTimeout:   60 * time.Second,
 	handshakeTimeout: 10 * time.Second,
 	pingInterval:     30 * time.Second,
@@ -100,7 +120,10 @@ type Client struct {
 	gen       uint64
 	up        bool
 
+	plainHTTP   bool
 	connected   atomic.Bool
+	via         atomic.Value // string: viaWebSocket, viaREST or ""
+	dropped     atomic.Pointer[Dropped]
 	authInvalid atomic.Bool
 	reconnects  atomic.Int64
 	lastMsg     atomic.Int64
@@ -136,6 +159,10 @@ func newClient(opts Options, t timing) (*Client, error) {
 	}
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.TLSClientConfig = tlsCfg
+	// No proxy: Home Assistant is a LAN service, and through an
+	// environment proxy an http:// URL would carry the token and alarm
+	// codes to the proxy in clear text.
+	tr.Proxy = nil
 	tr.MaxIdleConnsPerHost = 4
 	log := opts.Logger
 	if log == nil {
@@ -152,17 +179,28 @@ func newClient(opts Options, t timing) (*Client, error) {
 			// request (and possibly an alarm code) away.
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
-		dial: &websocket.Dialer{HandshakeTimeout: t.handshakeTimeout, TLSClientConfig: tlsCfg, Proxy: http.ProxyFromEnvironment},
-		log:  log.With("component", "home_assistant"),
-		t:    t,
+		dial:      &websocket.Dialer{HandshakeTimeout: t.handshakeTimeout, TLSClientConfig: tlsCfg, Proxy: nil},
+		log:       log.With("component", "home_assistant"),
+		t:         t,
+		plainHTTP: strings.HasPrefix(base, "http://"),
 	}
 	c.lastErr.Store("")
+	c.via.Store("")
+	c.dropped.Store(&Dropped{})
+	if c.plainHTTP {
+		c.log.Warn("home assistant url is http: the token and commands are sent unencrypted on the network", "url", base)
+	}
 	return c, nil
 }
 
 // Health is the transport's state for status pages and logs.
 type Health struct {
-	Connected   bool      `json:"connected"`    // WebSocket authenticated and synced
+	Connected bool `json:"connected"` // WebSocket authenticated and synced
+	// Via is where states come from: "websocket", "rest" (the fallback
+	// poll: states up to 30 s old, commands over REST) or "" (none yet).
+	Via         string    `json:"via"`
+	PlainHTTP   bool      `json:"plain_http"`   // the URL is http://: token and commands unencrypted
+	Dropped     Dropped   `json:"dropped"`      // unreadable registry elements in the last fetch
 	AuthInvalid bool      `json:"auth_invalid"` // Run stopped: the token was rejected
 	LastMessage time.Time `json:"last_message"` // last frame from HA (zero: none)
 	Reconnects  int64     `json:"reconnects"`
@@ -171,7 +209,8 @@ type Health struct {
 
 // Health returns the current health facts.
 func (c *Client) Health() Health {
-	h := Health{Connected: c.connected.Load(), AuthInvalid: c.authInvalid.Load(),
+	h := Health{Connected: c.connected.Load(), Via: c.via.Load().(string), PlainHTTP: c.plainHTTP,
+		Dropped: *c.dropped.Load(), AuthInvalid: c.authInvalid.Load(),
 		Reconnects: c.reconnects.Load(), LastError: c.lastErr.Load().(string)}
 	if n := c.lastMsg.Load(); n != 0 {
 		h.LastMessage = time.Unix(0, n)
@@ -201,6 +240,7 @@ func (c *Client) Run(ctx context.Context, sink Sink) error {
 	defer func() {
 		cancel()
 		wg.Wait()
+		c.http.CloseIdleConnections()
 	}()
 
 	backoff := c.t.backoffMin
@@ -250,6 +290,9 @@ func (c *Client) setDown(sink Sink) {
 	c.mu.Unlock()
 	c.connected.Store(false)
 	c.deliverMu.Lock()
+	if c.via.Load() == viaWebSocket {
+		c.via.Store("")
+	}
 	c.up = false
 	c.gen++
 	if err := sink.SetConnected(false); err != nil {

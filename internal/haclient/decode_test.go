@@ -8,14 +8,15 @@ import (
 
 func TestReadFrameStreamsAndTolerates(t *testing.T) {
 	var got []rawState
+	var dropped int
 	target := func(id int) func(*json.Decoder) error {
 		if id == 5 {
-			return listOf(&got)
+			return listOf(&got, &dropped)
 		}
 		return nil
 	}
 	f, err := readFrame(strings.NewReader(`{"id":5,"type":"result","success":true,"result":[{"entity_id":"switch.a","state":"on"},{"entity_id":3},{"entity_id":"switch.b","state":"off","attributes":{"x":[1,{"y":null}]}}],"extra":{"a":1}}`), target)
-	if err != nil || !f.Success || f.ID != 5 || len(got) != 2 || got[1].EntityID != "switch.b" {
+	if err != nil || !f.Success || f.ID != 5 || len(got) != 2 || got[1].EntityID != "switch.b" || dropped != 1 {
 		t.Fatalf("frame %+v err %v got %+v", f, err, got)
 	}
 	got = nil

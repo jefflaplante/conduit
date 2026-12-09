@@ -13,7 +13,7 @@ import (
 func commandFixture(t *testing.T) (*Source, *entities.Registry, *fakeCaller) {
 	t.Helper()
 	s, reg, fc := newSource(t, nil)
-	must(t, s.SetRegistries([]RegistryEntry{{EntityID: "light.kitchen_ceiling", UniqueID: "u1"}}, nil, nil))
+	must(t, setRegs(s, []RegistryEntry{{EntityID: "light.kitchen_ceiling", UniqueID: "u1"}}, nil, nil))
 	must(t, s.SetStates([]StateEvent{
 		st("light.kitchen_ceiling", "on", attrs(t, `{"supported_color_modes":["color_temp","hs"],"min_color_temp_kelvin":2000,"max_color_temp_kelvin":6500}`)),
 		st("light.onoff", "off", attrs(t, `{"supported_color_modes":["onoff"]}`)),
@@ -25,7 +25,6 @@ func commandFixture(t *testing.T) (*Source, *entities.Registry, *fakeCaller) {
 		st("lock.front_door", "locked", nil),
 		st("climate.hallway", "heat", attrs(t, `{"supported_features":131,"hvac_modes":["off","heat","cool","dry"],"min_temp":7,"max_temp":35}`)),
 		st("climate.basic", "heat", attrs(t, `{"supported_features":1,"hvac_modes":["heat","off"]}`)),
-		st("climate.nooff", "heat", attrs(t, `{"supported_features":1,"hvac_modes":["heat","cool"]}`)),
 		st("alarm_control_panel.house", "armed_away", attrs(t, `{"supported_features":3,"code_arm_required":false}`)),
 		st("alarm_control_panel.strict", "disarmed", attrs(t, `{"supported_features":7,"code_arm_required":true}`)),
 		st("sensor.water_flow", "3", nil),
@@ -58,7 +57,7 @@ func TestExecuteServiceCalls(t *testing.T) {
 		{"light set 0 is off", L, "set", map[string]any{"brightness": 0},
 			[]recorded{call("light", "turn_off", L)}, ""},
 		{"light set 0 plus ct", L, "set", map[string]any{"brightness": 0, "color_temp_k": 3000}, nil, entities.CodeInvalid},
-		{"light on 0", L, "turn_on", map[string]any{"brightness": 0}, nil, entities.CodeInvalid},
+		{"light on 0 is off", L, "turn_on", map[string]any{"brightness": 0}, []recorded{call("light", "turn_off", L)}, ""},
 		{"light over 100", L, "set", map[string]any{"brightness": 101}, nil, entities.CodeInvalid},
 		{"light ct out of range", L, "turn_on", map[string]any{"color_temp_k": 500}, nil, entities.CodeInvalid},
 		{"light unknown key", L, "turn_on", map[string]any{"rgb": 1}, nil, entities.CodeInvalid},
@@ -91,8 +90,8 @@ func TestExecuteServiceCalls(t *testing.T) {
 			[]recorded{call("climate", "set_temperature", C, "target_temp_low", 19.0, "target_temp_high", 23.0)}, ""},
 		{"climate mode", C, "set", map[string]any{"hvac_mode": "cool"},
 			[]recorded{call("climate", "set_hvac_mode", C, "hvac_mode", "cool")}, ""},
-		{"climate mode then temp", C, "set", map[string]any{"target_temperature": 20, "hvac_mode": "heat"},
-			[]recorded{call("climate", "set_hvac_mode", C, "hvac_mode", "heat"), call("climate", "set_temperature", C, "temperature", 20.0)}, ""},
+		{"climate mode and temp in one call", C, "set", map[string]any{"target_temperature": 20, "hvac_mode": "heat"},
+			[]recorded{call("climate", "set_temperature", C, "hvac_mode", "heat", "temperature", 20.0)}, ""},
 		{"climate mode not listed", C, "set", map[string]any{"hvac_mode": "auto"}, nil, entities.CodeInvalid},
 		{"climate extra mode", C, "set", map[string]any{"hvac_mode": "dry"}, nil, entities.CodeInvalid},
 		{"climate below min", C, "set", map[string]any{"target_temperature": 5}, nil, entities.CodeInvalid},
@@ -101,17 +100,15 @@ func TestExecuteServiceCalls(t *testing.T) {
 		{"climate inverted range", C, "set", map[string]any{"target_low": 25, "target_high": 20}, nil, entities.CodeInvalid},
 		{"climate both kinds", C, "set", map[string]any{"target_temperature": 20, "target_low": 19, "target_high": 23}, nil, entities.CodeInvalid},
 		{"climate range unsupported", "climate.basic", "set", map[string]any{"target_low": 19, "target_high": 23}, nil, entities.CodeInvalid},
-		{"climate turn_off service", C, "turn_off", nil, []recorded{call("climate", "turn_off", C)}, ""},
-		{"climate turn_off mode", "climate.basic", "turn_off", nil,
-			[]recorded{call("climate", "set_hvac_mode", "climate.basic", "hvac_mode", "off")}, ""},
-		{"climate cannot turn off", "climate.nooff", "turn_off", nil, nil, entities.CodeInvalid},
+		{"climate turn_off is not a climate action", C, "turn_off", nil, nil, entities.CodeInvalid},
 		{"climate bad key", C, "set", map[string]any{"fan_mode": "auto"}, nil, entities.CodeInvalid},
 		{"arm away", "alarm_control_panel.house", "arm", map[string]any{"mode": "away"},
 			[]recorded{call("alarm_control_panel", "alarm_arm_away", "alarm_control_panel.house")}, ""},
 		{"arm home", "alarm_control_panel.house", "arm", map[string]any{"mode": "home"},
 			[]recorded{call("alarm_control_panel", "alarm_arm_home", "alarm_control_panel.house")}, ""},
 		{"arm night unsupported", "alarm_control_panel.house", "arm", map[string]any{"mode": "night"}, nil, entities.CodeInvalid},
-		{"arm code required", "alarm_control_panel.strict", "arm", map[string]any{"mode": "away"}, nil, entities.CodeInvalid},
+		{"arm with code_arm_required is sent", "alarm_control_panel.strict", "arm", map[string]any{"mode": "away"},
+			[]recorded{call("alarm_control_panel", "alarm_arm_away", "alarm_control_panel.strict")}, ""},
 		{"arm bad mode", "alarm_control_panel.house", "arm", map[string]any{"mode": "vacation"}, nil, entities.CodeInvalid},
 		{"disarm without code", "alarm_control_panel.house", "disarm", nil, nil, entities.CodeInvalid},
 		{"sensor", "sensor.water_flow", "turn_on", nil, nil, entities.CodeNotControllable},
@@ -143,7 +140,7 @@ func TestExecuteIdentity(t *testing.T) {
 	s, reg, fc := commandFixture(t)
 	old := get(t, reg, "light.kitchen_ceiling")
 	// A rename in HA gives the entity id to another device (unique id u2).
-	must(t, s.SetRegistries([]RegistryEntry{{EntityID: "light.kitchen_ceiling", UniqueID: "u2"}}, nil, nil))
+	must(t, setRegs(s, []RegistryEntry{{EntityID: "light.kitchen_ceiling", UniqueID: "u2"}}, nil, nil))
 	err := s.Execute(context.Background(), old, entities.Command{Entity: old.ID, Action: "turn_on"})
 	if entities.CodeOf(err) != entities.CodeUnavailable || !strings.Contains(err.Error(), "different device") {
 		t.Fatalf("stale identity: %v", err)
@@ -191,26 +188,6 @@ func TestExecuteCallErrors(t *testing.T) {
 		}
 		if strings.Contains(err.Error(), "1234") {
 			t.Errorf("foreign error text kept: %v", err)
-		}
-	}
-}
-
-func TestClimateTwoStepFailure(t *testing.T) {
-	for _, failing := range []string{"set_hvac_mode", "set_temperature"} {
-		s, reg, fc := commandFixture(t)
-		fc.err = func(_, service string) error {
-			if service == failing {
-				return &CallError{Status: 500}
-			}
-			return nil
-		}
-		err := s.Execute(context.Background(), get(t, reg, "climate.hallway"), entities.Command{Entity: "climate.hallway", Action: "set",
-			Value: map[string]any{"hvac_mode": "heat", "target_temperature": 20}})
-		if entities.CodeOf(err) != entities.CodeFailed || !strings.Contains(err.Error(), failing) {
-			t.Errorf("%s failing: %v", failing, err)
-		}
-		if n := len(fc.recorded()); failing == "set_hvac_mode" && n != 1 || failing == "set_temperature" && n != 2 {
-			t.Errorf("%s failing: %d calls", failing, n)
 		}
 	}
 }

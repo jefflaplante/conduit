@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"sort"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -12,15 +13,20 @@ import (
 	"conduit/internal/entities"
 )
 
-// Bounds on what the transport may hand in. Larger inputs are cut
-// deterministically (by id) and counted in Stats.
+// Bounds on what the transport may hand in.
 const (
-	// trackFactor * max_entities states (and registry entries) are kept,
-	// so entities beyond the cap can take a freed place without a resync.
-	trackFactor    = 4
-	maxDevices     = 20000
-	maxAreas       = 2000
+	// trackFactor * max_entities states are kept, so entities beyond the
+	// cap can take a freed place without a resync. Only states are cut.
+	trackFactor = 4
+	// maxEntries bounds the entity registry. It is never cut by
+	// max_entities (a cut entry would lose its filters); beyond it the
+	// registry counts as incomplete and entities without an entry are not
+	// taken.
+	maxEntries     = 100000
+	maxDevices     = 50000
+	maxAreas       = 5000
 	maxIdentifiers = 16
+	maxPending     = 10000 // pending registry marks before all are marked
 	maxIdentityLen = 128
 	identityPrefix = "ha:"
 	hashedIdentity = "ha:sha256:"
@@ -31,13 +37,31 @@ const (
 	zigbeeIdentPfx = "zigbee2mqtt_"
 )
 
+// Registries is one fetch of HA's three registries.
+type Registries struct {
+	Entries []RegistryEntry
+	Devices []Device
+	Areas   []Area
+	// EntriesIncomplete and DevicesIncomplete say the transport dropped
+	// elements it could not read. The source then fails closed: an entity
+	// without a registry entry, or whose device is missing, is not taken
+	// (its filters and Zigbee check cannot be applied).
+	EntriesIncomplete bool
+	DevicesIncomplete bool
+	// Generation is RegistryGeneration() read before the registries were
+	// fetched. Registry changes reported later (RegistryChanged) stay
+	// pending after this set is applied, because the fetch may predate
+	// them.
+	Generation uint64
+}
+
 // Source is the Home Assistant entity source. The transport feeds it
 // registries and states; it keeps a normalized view of each entity,
 // decides which entities are taken, writes them to the registry, and turns
 // commands into service calls through the Caller. All methods are safe for
 // concurrent use.
 type Source struct {
-	cfg     Config
+	cfg     Config // Token cleared: the source never uses it
 	name    string
 	max     int
 	track   int
@@ -47,22 +71,27 @@ type Source struct {
 
 	// mu serializes every update, including the registry Apply it ends
 	// with, so updates reach the registry in arrival order.
-	mu        sync.Mutex
-	entries   map[string]RegistryEntry
-	devices   map[string]deviceInfo
-	areas     map[string]string // id -> cleaned name
-	views     map[string]*view  // by entity id, in the configured domains only
-	unit      string
-	ieee      []string
-	stats     Stats
-	ignored   int // states outside the configured domains, last dump
-	untracked int // states dropped beyond the tracking bound since the last dump
+	mu                sync.Mutex
+	entries           map[string]RegistryEntry
+	entriesIncomplete bool
+	devicesIncomplete bool
+	devices           map[string]deviceInfo
+	areas             map[string]string // id -> cleaned name
+	views             map[string]*view  // by entity id, in the configured domains only
+	unit              string
+	ieee              []string
+	overLimit         int // eligible entities not taken at the last full selection
+	ignored           int // states outside the configured domains, last dump
+	untracked         int // states dropped beyond the tracking bound since the last dump
+	regGen            uint64
 
 	// tmu guards what Execute and the health getters read; writers hold mu
 	// as well.
-	tmu   sync.RWMutex
-	taken map[string]target
-	live  bool
+	tmu        sync.RWMutex
+	taken      map[string]target
+	live       bool
+	pending    map[string]uint64 // entity id -> generation of its registry change
+	pendingAll uint64            // generation of an all-entities change; 0 = none
 
 	connected atomic.Bool
 	lastEvent atomic.Int64 // unix nanoseconds of the last state handed in
@@ -83,7 +112,7 @@ type target struct {
 	caps      []string // shared with the view; never written
 }
 
-// Stats counts what the last selection did. Counts only; no ids.
+// Stats counts what the selection does, computed when asked. Counts only.
 type Stats struct {
 	Taken int `json:"taken"`
 	// OverLimit eligible entities were not taken because max_entities was
@@ -98,6 +127,9 @@ type Stats struct {
 	InvalidID int `json:"invalid_id"`
 	// Zigbee entities were left to the zigbee2mqtt source.
 	Zigbee int `json:"zigbee"`
+	// Unresolved: no registry entry (or no device) while the registry is
+	// incomplete or a registry change is pending: not taken (fail closed).
+	Unresolved int `json:"unresolved"`
 	// NoState: in the entity registry, eligible, but HA reported no state.
 	NoState int `json:"no_state"`
 	// OtherDomain: states in the last full dump outside the configured
@@ -106,6 +138,10 @@ type Stats struct {
 	// Untracked: states dropped because more than 4 x max_entities were
 	// tracked.
 	Untracked int `json:"untracked"`
+	// PendingRegistry: entities waiting for a registry refresh (all
+	// entities when PendingAll).
+	PendingRegistry int  `json:"pending_registry"`
+	PendingAll      bool `json:"pending_all"`
 }
 
 // New creates the source and registers it with reg under cfg.Name
@@ -119,6 +155,7 @@ func New(cfg Config, reg *entities.Registry, caller Caller) (*Source, error) {
 	if reg == nil {
 		return nil, errors.New("home_assistant: nil registry")
 	}
+	cfg.Token = ""
 	domains := map[string]int{}
 	for rank, d := range Domains {
 		if len(cfg.Domains) == 0 || contains(cfg.Domains, d) {
@@ -128,7 +165,7 @@ func New(cfg Config, reg *entities.Registry, caller Caller) (*Source, error) {
 	s := &Source{
 		cfg: cfg, name: cfg.name(), max: cfg.maxEntities(), domains: domains, reg: reg, caller: caller,
 		entries: map[string]RegistryEntry{}, devices: map[string]deviceInfo{}, areas: map[string]string{},
-		views: map[string]*view{}, taken: map[string]target{}, now: time.Now,
+		views: map[string]*view{}, taken: map[string]target{}, pending: map[string]uint64{}, now: time.Now,
 	}
 	s.track = trackFactor * s.max
 	if err := reg.Register(s, cfg.Priority); err != nil {
@@ -140,24 +177,65 @@ func New(cfg Config, reg *entities.Registry, caller Caller) (*Source, error) {
 // Name implements entities.Source.
 func (s *Source) Name() string { return s.name }
 
-// SetRegistries replaces the entity, device and area registries and
-// re-selects. Call it after the initial sync and whenever HA reports a
-// registry change. The error is for a log line.
-func (s *Source) SetRegistries(entries []RegistryEntry, devices []Device, areas []Area) error {
+// RegistryGeneration counts RegistryChanged calls. A transport reads it
+// before fetching the registries and passes it in Registries.Generation.
+func (s *Source) RegistryGeneration() uint64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.entries = map[string]RegistryEntry{}
-	for _, e := range s.sortedEntries(entries) {
-		if _, ok := s.domains[entities.DomainOf(e.EntityID)]; !ok {
-			continue
+	return s.regGen
+}
+
+// RegistryChanged is called as soon as HA reports a registry change,
+// before the registries are fetched again. The named entity ids (an
+// entity_registry_updated event's entity_id and old_entity_id), or every
+// entity when none are named (device and area registry changes), become
+// not controllable and Execute refuses them with unavailable until a
+// SetRegistries fetched after this call is applied: an entity id that now
+// names another device must never be commanded under the old identity.
+// It may be called from a goroutine other than the one delivering states.
+func (s *Source) RegistryChanged(entityIDs ...string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.regGen++
+	gen := s.regGen
+	var ids []string
+	s.tmu.Lock()
+	if len(entityIDs) == 0 || len(s.pending)+len(entityIDs) > maxPending {
+		s.pendingAll = gen
+	} else {
+		for _, id := range entityIDs {
+			if id != "" {
+				s.pending[id] = gen
+				ids = append(ids, id)
+			}
 		}
-		if len(s.entries) == s.track {
+	}
+	all := s.pendingAll == gen
+	s.tmu.Unlock()
+	if all {
+		return s.publishAll()
+	}
+	return s.publish(ids)
+}
+
+// SetRegistries replaces the entity, device and area registries, clears
+// the registry changes it covers (those reported before r.Generation was
+// read) and re-selects. The error is for a log line.
+func (s *Source) SetRegistries(r Registries) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.entries = make(map[string]RegistryEntry, min(len(r.Entries), maxEntries))
+	s.entriesIncomplete = r.EntriesIncomplete || len(r.Entries) > maxEntries
+	for _, e := range s.sortedEntries(r.Entries) {
+		if len(s.entries) == maxEntries {
 			break
 		}
-		s.entries[e.EntityID] = e
+		if _, ok := s.domains[entities.DomainOf(e.EntityID)]; ok {
+			s.entries[e.EntityID] = e
+		}
 	}
 	s.areas = map[string]string{}
-	for _, a := range areas {
+	for _, a := range r.Areas {
 		if len(s.areas) == maxAreas {
 			break
 		}
@@ -166,9 +244,10 @@ func (s *Source) SetRegistries(entries []RegistryEntry, devices []Device, areas 
 		}
 	}
 	s.devices = map[string]deviceInfo{}
+	s.devicesIncomplete = r.DevicesIncomplete || len(r.Devices) > maxDevices
 	seen := map[string]bool{}
-	s.ieee = s.ieee[:0:0]
-	for _, d := range devices {
+	s.ieee = nil
+	for _, d := range r.Devices {
 		if len(s.devices) == maxDevices {
 			break
 		}
@@ -191,7 +270,17 @@ func (s *Source) SetRegistries(entries []RegistryEntry, devices []Device, areas 
 		}
 		s.devices[d.ID] = info
 	}
-	sortStrings(s.ieee)
+	sort.Strings(s.ieee)
+	s.tmu.Lock()
+	for id, g := range s.pending {
+		if g <= r.Generation {
+			delete(s.pending, id)
+		}
+	}
+	if s.pendingAll <= r.Generation {
+		s.pendingAll = 0
+	}
+	s.tmu.Unlock()
 	return s.selectAll()
 }
 
@@ -213,7 +302,7 @@ func (s *Source) SetStates(all []StateEvent) error {
 		if ev.Removed {
 			continue
 		}
-		if len(s.views) == s.track {
+		if _, dup := s.views[ev.EntityID]; !dup && len(s.views) == s.track {
 			s.untracked++
 			continue
 		}
@@ -227,47 +316,98 @@ func (s *Source) SetStates(all []StateEvent) error {
 	return s.selectAll()
 }
 
-// HandleState applies one state_changed event. An update of an entity
-// already taken touches only that entity; a new or removed entity
-// re-selects, so a freed place is filled deterministically.
-func (s *Source) HandleState(ev StateEvent) error {
-	domain := entities.DomainOf(ev.EntityID)
-	if _, ok := s.domains[domain]; !ok {
-		return nil
-	}
+// HandleState applies one state_changed event; see HandleStates.
+func (s *Source) HandleState(ev StateEvent) error { return s.HandleStates([]StateEvent{ev}) }
+
+// HandleStates applies a batch of state_changed events (in order). An
+// update of a taken entity rebuilds only that entity; a new entity is
+// taken directly while there is room; only a new entity at the cap, or the
+// removal of a taken entity while others wait over the cap, re-selects,
+// once per batch. One registry Apply per batch.
+func (s *Source) HandleStates(evs []StateEvent) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if len(evs) == 0 {
+		return nil
+	}
 	s.noteEvent()
-	prev, known := s.views[ev.EntityID]
-	if ev.Removed {
-		if !known {
-			return nil
-		}
-		delete(s.views, ev.EntityID)
-		return s.selectAll()
-	}
-	if !known && len(s.views) >= s.track {
-		s.untracked++
-		s.stats.Untracked = s.untracked
-		return nil
-	}
-	v := normalize(domain, ev, prev)
-	s.views[ev.EntityID] = &v
-	if !known {
-		return s.selectAll()
-	}
-	s.tmu.RLock()
-	t, taken := s.taken[ev.EntityID]
-	s.tmu.RUnlock()
-	if !taken {
-		return nil
-	}
-	e := s.entity(ev.EntityID, t.identity)
+	touched := map[string]bool{}
+	removed := map[string]bool{}
+	full := false
 	s.tmu.Lock()
-	t.available, t.spec, t.caps = v.ok, v.spec, v.caps
-	s.taken[ev.EntityID] = t
+	for _, ev := range evs {
+		id := ev.EntityID
+		domain := entities.DomainOf(id)
+		if _, ok := s.domains[domain]; !ok {
+			continue
+		}
+		prev, known := s.views[id]
+		_, isTaken := s.taken[id]
+		if ev.Removed {
+			if !known {
+				continue
+			}
+			delete(s.views, id)
+			if isTaken {
+				if s.overLimit > 0 {
+					full = true
+				}
+				delete(s.taken, id)
+				delete(touched, id)
+				removed[id] = true
+			}
+			continue
+		}
+		if !known && len(s.views) >= s.track {
+			s.untracked++
+			continue
+		}
+		v := normalize(domain, ev, prev)
+		s.views[id] = &v
+		switch {
+		case isTaken:
+			t := s.taken[id]
+			t.available, t.spec, t.caps = v.ok, v.spec, v.caps
+			s.taken[id] = t
+			touched[id] = true
+		case known: // tracked, not taken: its eligibility does not depend on its state
+		case s.classify(id) != reasonEligible:
+		case len(s.taken) < s.max:
+			s.taken[id] = s.newTarget(id)
+			touched[id] = true
+			delete(removed, id)
+		default:
+			full = true
+		}
+	}
 	s.tmu.Unlock()
-	return s.reg.Apply(s.name, []entities.Entity{e}, nil)
+	if full {
+		rm := make([]string, 0, len(removed))
+		for id := range removed {
+			rm = append(rm, id)
+		}
+		return s.selectAll(rm...)
+	}
+	if len(touched) == 0 && len(removed) == 0 {
+		return nil
+	}
+	ids := make([]string, 0, len(touched))
+	for id := range touched {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	var rm []string
+	for id := range removed {
+		rm = append(rm, id)
+	}
+	sort.Strings(rm)
+	up := make([]entities.Entity, 0, len(ids))
+	s.tmu.RLock()
+	for _, id := range ids {
+		up = append(up, s.entity(id, s.taken[id].identity))
+	}
+	s.tmu.RUnlock()
+	return s.reg.Apply(s.name, up, rm)
 }
 
 // SetConnected records whether the transport has a live data path.
@@ -306,11 +446,16 @@ func (s *Source) SetUnitSystem(unit string) error {
 	return s.publishAll()
 }
 
-// Stats returns the counts of the last selection.
+// Stats classifies every known entity (O(n); for status pages).
 func (s *Source) Stats() Stats {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.stats
+	s.tmu.RLock()
+	_, st := s.classifyAll()
+	st.Taken = len(s.taken)
+	st.PendingRegistry, st.PendingAll = len(s.pending), s.pendingAll != 0
+	s.tmu.RUnlock()
+	return st
 }
 
 // ZigbeeIEEE returns the IEEE addresses of the zigbee2mqtt devices Home
@@ -344,19 +489,28 @@ func (s *Source) LastEvent() time.Time {
 
 func (s *Source) noteEvent() { s.lastEvent.Store(s.now().UnixNano()) }
 
-// identity is "ha:" + the registry unique id (stable across renames), else
-// "ha:" + the entity id. One that would exceed the registry's identity
-// bound is replaced by a hash of the unique id, so truncation can never
-// make two devices share an identity.
+// pendingLocked reports whether id waits for a registry refresh. Caller
+// holds tmu.
+func (s *Source) pendingLocked(id string) bool {
+	_, ok := s.pending[id]
+	return ok || s.pendingAll != 0
+}
+
+// identity names the HA entity behind an id. HA keys an entity by domain,
+// platform and unique id, so the identity is "ha:<platform>:<unique id>",
+// or "ha:sha256:<hex>" of domain, platform and unique id (NUL-separated)
+// when that would exceed the registry's identity bound (truncation could
+// make two devices share one). An entity without a registry entry (or
+// without a unique id) has "ha:<entity id>": HA cannot rename such
+// entities from its UI, and a swap of one cannot be detected.
 func identity(entityID string, e RegistryEntry, hasEntry bool) string {
-	key := entityID
-	if hasEntry && e.UniqueID != "" {
-		key = e.UniqueID
+	if !hasEntry || e.UniqueID == "" {
+		return identityPrefix + entityID
 	}
-	if id := identityPrefix + key; len(id) <= maxIdentityLen {
+	if id := identityPrefix + e.Platform + ":" + e.UniqueID; len(id) <= maxIdentityLen {
 		return id
 	}
-	sum := sha256.Sum256([]byte(key))
+	sum := sha256.Sum256([]byte(entities.DomainOf(entityID) + "\x00" + e.Platform + "\x00" + e.UniqueID))
 	return hashedIdentity + hex.EncodeToString(sum[:])
 }
 

@@ -78,6 +78,9 @@ func (c Config) Validate() error {
 	if c.Enabled && strings.TrimSpace(c.Token) == "" {
 		return fmt.Errorf("home_assistant: token is empty (set it, e.g. \"${HA_TOKEN}\")")
 	}
+	if strings.TrimSpace(c.Token) == entities.SecretPlaceholder {
+		return fmt.Errorf("home_assistant: token is the redaction placeholder %q: the config was written back from a redacted copy; set the real token again", entities.SecretPlaceholder)
+	}
 	if strings.ContainsAny(c.Token, "\r\n") {
 		return fmt.Errorf("home_assistant: token contains a line break")
 	}
@@ -174,8 +177,10 @@ func (c Config) LogValue() slog.Value {
 }
 
 // MarshalJSON writes the config with the token replaced by
-// entities.SecretPlaceholder. Code that writes the config file back must
-// keep the original token text (e.g. "${HA_TOKEN}") itself.
+// entities.SecretPlaceholder. Never write the config file back from this
+// output: keep the raw config text (e.g. "${HA_TOKEN}"). Validate refuses
+// a token equal to the placeholder, so a config destroyed that way fails
+// loudly at the next load instead of failing authentication.
 func (c Config) MarshalJSON() ([]byte, error) { return json.Marshal(c.redact()) }
 
 func knownDomain(d string) bool {

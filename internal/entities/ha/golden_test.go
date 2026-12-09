@@ -19,7 +19,7 @@ var updateGolden = flag.Bool("update-ha-golden", false, "rewrite testdata/golden
 func TestGoldenEntities(t *testing.T) {
 	s, reg, _ := newSource(t, nil)
 	must(t, s.SetUnitSystem("°C"))
-	must(t, s.SetRegistries(
+	must(t, setRegs(s,
 		[]RegistryEntry{{EntityID: "light.kitchen_ceiling", UniqueID: "u-1", Name: "Kitchen ceiling", DeviceID: "d1"}},
 		[]Device{{ID: "d1", Name: "Ceiling", AreaID: "kitchen"}}, []Area{{ID: "kitchen", Name: "Kitchen"}}))
 	must(t, s.SetStates([]StateEvent{

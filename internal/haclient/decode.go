@@ -108,9 +108,9 @@ func toAreas(raw []rawArea) []ha.Area {
 
 // listOf returns a decoder that streams a JSON array into *dst one element
 // at a time, so a large result is never held twice. An element of the
-// wrong shape is skipped (HA schema drift must not cut the connection);
-// at most maxListItems are kept.
-func listOf[T any](dst *[]T) func(*json.Decoder) error {
+// wrong shape is skipped and counted in *dropped (HA schema drift must not
+// cut the connection), as is every element beyond maxListItems.
+func listOf[T any](dst *[]T, dropped *int) func(*json.Decoder) error {
 	return func(dec *json.Decoder) error {
 		tok, err := dec.Token()
 		if err != nil {
@@ -128,12 +128,15 @@ func listOf[T any](dst *[]T) func(*json.Decoder) error {
 			var te *json.UnmarshalTypeError
 			switch {
 			case errors.As(err, &te):
+				*dropped++
 				continue
 			case err != nil:
 				return err
 			}
 			if len(*dst) < maxListItems {
 				*dst = append(*dst, v)
+			} else {
+				*dropped++
 			}
 		}
 		_, err = dec.Token() // ']'
@@ -158,6 +161,8 @@ type wsEvent struct {
 	Data      struct {
 		EntityID string    `json:"entity_id"`
 		NewState *rawState `json:"new_state"`
+		// entity_registry_updated: the renamed entity's previous id.
+		OldEntityID string `json:"old_entity_id"`
 	} `json:"data"`
 }
 

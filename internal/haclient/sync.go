@@ -89,12 +89,13 @@ func (s *session) run(ctx context.Context, sink Sink) error {
 			return err
 		}
 	}
-	entries, devices, areas, err := s.registries(ctx)
+	regs, err := s.registries(ctx, sink)
 	if err != nil {
 		return err
 	}
 	var states []rawState
-	if err := s.command(ctx, "get_states", nil, listOf(&states)); err != nil {
+	var dropped int
+	if err := s.command(ctx, "get_states", nil, listOf(&states, &dropped)); err != nil {
 		return err
 	}
 	c.deliverMu.Lock()
@@ -106,17 +107,19 @@ func (s *session) run(ctx context.Context, sink Sink) error {
 			c.log.Warn("home assistant: unit system", "error", err.Error())
 		}
 	}
-	c.deliverErr("registries", sink.SetRegistries(entries, devices, areas))
+	c.deliverErr("registries", sink.SetRegistries(regs))
 	c.deliverErr("states", sink.SetStates(toStates(states)))
 	c.up = true
 	c.gen++
+	c.via.Store(viaWebSocket)
 	c.deliverMu.Unlock()
 	c.setUp(s)
-	c.log.Info("home assistant connected", "path", "/api/websocket", "entities", len(entries), "states", len(states))
+	c.log.Info("home assistant connected", "path", "/api/websocket", "entities", len(regs.Entries), "states", len(states))
 	return s.deliver(ctx, sink, time.Now())
 }
 
-// deliver is the event loop after the sync.
+// deliver is the event loop after the sync: one HandleStates batch per
+// drain of the queue.
 func (s *session) deliver(ctx context.Context, sink Sink, lastRefresh time.Time) error {
 	c := s.c
 	var timer *time.Timer
@@ -133,27 +136,29 @@ func (s *session) deliver(ctx context.Context, sink Sink, lastRefresh time.Time)
 		case <-s.q.signal:
 		case <-timerC:
 			timerC = nil
-			entries, devices, areas, err := s.registries(ctx)
+			regs, err := s.registries(ctx, sink)
 			if err != nil {
 				return err
 			}
 			lastRefresh = time.Now()
 			c.deliverMu.Lock()
-			c.deliverErr("registries", sink.SetRegistries(entries, devices, areas))
+			c.deliverErr("registries", sink.SetRegistries(regs))
 			c.deliverMu.Unlock()
 			continue
 		}
 		events, resync, registry := s.q.take()
 		if registry && timerC == nil {
 			// Debounced: wait for more registry events, and never refresh
-			// more often than registryMinGap.
+			// more often than registryMinGap. The source already refuses
+			// commands to the changed entities (RegistryChanged).
 			wait := max(c.t.registryDebounce, c.t.registryMinGap-time.Since(lastRefresh))
 			timer = time.NewTimer(wait)
 			timerC = timer.C
 		}
 		if resync {
 			var states []rawState
-			if err := s.command(ctx, "get_states", nil, listOf(&states)); err != nil {
+			var dropped int
+			if err := s.command(ctx, "get_states", nil, listOf(&states, &dropped)); err != nil {
 				return err
 			}
 			c.log.Warn("home assistant: event backlog dropped; resynced all states", "states", len(states))
@@ -166,31 +171,42 @@ func (s *session) deliver(ctx context.Context, sink Sink, lastRefresh time.Time)
 			continue
 		}
 		c.deliverMu.Lock()
-		for _, ev := range events {
-			c.deliverErr("state", sink.HandleState(ev))
-		}
+		c.deliverErr("states", sink.HandleStates(events))
 		c.deliverMu.Unlock()
 	}
 }
 
-func (s *session) registries(ctx context.Context) ([]ha.RegistryEntry, []ha.Device, []ha.Area, error) {
+// registries fetches all three registries. The sink's registry generation
+// is read first, so changes reported during the fetch stay pending. An
+// element that cannot be read is dropped and counted; a dropped entity or
+// device element marks that registry incomplete, so the source fails
+// closed for entities it cannot resolve.
+func (s *session) registries(ctx context.Context, sink Sink) (ha.Registries, error) {
+	gen := sink.RegistryGeneration()
 	var areas []rawArea
 	var devices []rawDevice
 	var entries []rawEntry
-	if err := s.command(ctx, "config/area_registry/list", nil, listOf(&areas)); err != nil {
-		return nil, nil, nil, err
+	var d Dropped
+	if err := s.command(ctx, "config/area_registry/list", nil, listOf(&areas, &d.Areas)); err != nil {
+		return ha.Registries{}, err
 	}
-	if err := s.command(ctx, "config/device_registry/list", nil, listOf(&devices)); err != nil {
-		return nil, nil, nil, err
+	if err := s.command(ctx, "config/device_registry/list", nil, listOf(&devices, &d.Devices)); err != nil {
+		return ha.Registries{}, err
 	}
-	if err := s.command(ctx, "config/entity_registry/list", nil, listOf(&entries)); err != nil {
-		return nil, nil, nil, err
+	if err := s.command(ctx, "config/entity_registry/list", nil, listOf(&entries, &d.Entries)); err != nil {
+		return ha.Registries{}, err
 	}
-	return toEntries(entries), toDevices(devices), toAreas(areas), nil
+	s.c.dropped.Store(&d)
+	if d != (Dropped{}) {
+		s.c.log.Warn("home assistant: unreadable registry elements dropped; entities they would describe are not taken",
+			"entries", d.Entries, "devices", d.Devices, "areas", d.Areas)
+	}
+	return ha.Registries{Entries: toEntries(entries), Devices: toDevices(devices), Areas: toAreas(areas),
+		EntriesIncomplete: d.Entries > 0, DevicesIncomplete: d.Devices > 0, Generation: gen}, nil
 }
 
 // deliverErr logs what the sink refused (the registry full, a bad unit).
-// Rate is bounded by HA's event rate; the text holds ids and counts only.
+// The text holds ids and counts only.
 func (c *Client) deliverErr(what string, err error) {
 	if err != nil {
 		c.log.Warn("home assistant: sink refused "+what, "error", err.Error())

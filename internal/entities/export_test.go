@@ -2,6 +2,8 @@ package entities
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"math"
 	"strings"
 	"testing"
@@ -45,5 +47,12 @@ func TestNumber(t *testing.T) {
 		if _, good := Number(v); good {
 			t.Errorf("Number(%#v) accepted", v)
 		}
+	}
+}
+
+func TestErrCodeRequired(t *testing.T) {
+	err := fmt.Errorf("alarm_control_panel.house: %w", ErrCodeRequired)
+	if !errors.Is(err, ErrCodeRequired) || CodeOf(err) != CodeInvalid || errors.Is(err, ErrWrongCode) {
+		t.Errorf("ErrCodeRequired wrapped: is=%v code=%s", errors.Is(err, ErrCodeRequired), CodeOf(err))
 	}
 }

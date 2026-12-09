@@ -9,7 +9,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"strings"
 	"time"
 
 	"conduit/internal/entities/ha"
@@ -19,15 +18,22 @@ import (
 // CallService implements ha.Caller. While the WebSocket session is up the
 // call goes over it (HA answers a failed call there with a structured
 // error, which is how a rejected alarm code is recognized); otherwise it
-// is POST {url}/api/services/{domain}/{service}. Either way it is bounded
-// by a 5 s timeout and never retried (a retry could switch a device
-// twice). Errors are *ha.CallError. The request body is never logged and
-// no error carries HA's answer text.
+// is POST {url}/api/services/{domain}/{service}. HA's service calls
+// block until the device answers, so calls to locks, covers, alarm panels
+// and thermostats (Z-Wave locks, garage doors) get 20 s, others 5 s;
+// always within the caller's ctx. Never retried (a retry could switch a
+// device twice). Errors are *ha.CallError. The request body is never
+// logged and no error carries HA's answer text.
 func (c *Client) CallService(ctx context.Context, domain, service string, data map[string]any) error {
 	if !validName(domain) || !validName(service) {
 		return &ha.CallError{Kind: ha.KindNotFound}
 	}
-	ctx, cancel := context.WithTimeout(ctx, c.t.callTimeout)
+	timeout := c.t.callTimeout
+	switch domain {
+	case "lock", "cover", "alarm_control_panel", "climate":
+		timeout = c.t.slowCallTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	path := "/api/services/" + domain + "/" + service
 	var err error
@@ -63,16 +69,21 @@ func (c *Client) restCall(ctx context.Context, path string, data map[string]any)
 		return &ha.CallError{Kind: netKind(ctx, err)}
 	}
 	defer resp.Body.Close()
-	// Bounded: only needed to classify, then dropped.
-	text, _ := httpsafe.ReadLimited(resp.Body, httpsafe.ErrorBodyLimit)
+	// Drained (bounded) so the connection can be reused; never read.
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, httpsafe.ErrorBodyLimit))
 	if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusCreated {
 		return nil
 	}
-	return &ha.CallError{Status: resp.StatusCode, Kind: statusKind(resp.StatusCode, string(text))}
+	return &ha.CallError{Status: resp.StatusCode, Kind: statusKind(resp.StatusCode, path)}
 }
 
-// statusKind classifies a REST answer.
-func statusKind(status int, body string) ha.ErrorKind {
+// statusKind classifies a REST answer by status alone; the body is never
+// inspected. HA answers ServiceNotFound and validation errors
+// (ServiceValidationError, among them a rejected alarm code) with 400 and
+// nothing a client can rely on to tell them apart, so a 400 on
+// alarm_disarm is KindRejected (the source counts it as a wrong code) and
+// any other 400 is a plain failure.
+func statusKind(status int, path string) ha.ErrorKind {
 	switch status {
 	case http.StatusUnauthorized, http.StatusForbidden:
 		return ha.KindUnauthorized
@@ -80,33 +91,12 @@ func statusKind(status int, body string) ha.ErrorKind {
 		return ha.KindNotFound
 	case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
 		return ha.KindUnavailable
-	case http.StatusBadRequest, http.StatusInternalServerError:
-		if mentionsWrongCode(body) {
-			return ha.KindWrongCode
+	case http.StatusBadRequest:
+		if path == "/api/services/alarm_control_panel/alarm_disarm" {
+			return ha.KindRejected
 		}
 	}
 	return ha.KindFailed
-}
-
-// mentionsWrongCode reports whether HA's error text says an alarm code was
-// rejected. What is matched, case-insensitively: the translation key
-// "invalid_code" (HA's alarm integrations, e.g. manual, raise
-// ServiceValidationError with translation_key "invalid_code" and the
-// message "Invalid alarm code provided"), or text containing "code" together
-// with "invalid", "incorrect" or "wrong" ("Invalid code", "Incorrect code
-// given"). "Arming requires a code but none was given" matches none of
-// these: it is a plain failure. Over REST, HA may answer such an error with
-// a bare 500 whose body names nothing; that stays a generic failure, which
-// is why calls go over the WebSocket when it is up.
-func mentionsWrongCode(text string) bool {
-	t := strings.ToLower(text)
-	if strings.Contains(t, "invalid_code") {
-		return true
-	}
-	if !strings.Contains(t, "code") {
-		return false
-	}
-	return strings.Contains(t, "invalid") || strings.Contains(t, "incorrect") || strings.Contains(t, "wrong")
 }
 
 // netKind classifies a transport error: a timeout (ours or the network's)
@@ -182,6 +172,7 @@ func (c *Client) poll(ctx context.Context, sink Sink) {
 		c.noteMessage()
 		c.deliverMu.Lock()
 		if !c.up && c.gen == gen {
+			c.via.Store(viaREST)
 			if err := sink.SetStates(states); err != nil {
 				c.log.Warn("home assistant: applying states", "error", err.Error())
 			}
