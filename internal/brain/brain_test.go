@@ -742,45 +742,60 @@ func TestStaleColumnExists(t *testing.T) {
 	assert.False(t, entry.Stale)
 }
 
+// rankedRecallQuery and seedRankedRecall set up three long-term entries that
+// match one, two and three of the query's terms, so their recall order is
+// decided by the match score (steps of a third of the match weight) and not
+// by near-ties.
+//
+// Recall is not read-only: it bumps access counts and accessed_at on every
+// hit, and those feed the next call's score. Entries that match the same
+// number of terms differ only by microseconds of recency on the first call
+// and can tie exactly on the second, when the key tie-break takes over, so
+// comparing the order of two successive calls over such entries is a coin
+// toss (the old seeds, all matching "solar" alone, failed CI that way).
+// Spreading is off for the same reason: it would add warmth between calls.
+const rankedRecallQuery = "solar billing rate"
+
+var rankedRecallOrder = []string{"solar.billing", "solar.inverter", "solar.panel_dimensions"}
+
+func seedRankedRecall(t *testing.T) (*Brain, context.Context) {
+	t.Helper()
+	b := newTestBrain(t, WithSpreadingEnabled(false))
+	ctx := testCtx("user1")
+	// solar + billing + rate, solar + billing, solar.
+	require.NoError(t, b.Store(ctx, "solar.billing", "energy rate per kWh on the monthly bill", TierLongTerm, "test"))
+	require.NoError(t, b.Store(ctx, "solar.inverter", "billing contact for the installer", TierLongTerm, "test"))
+	require.NoError(t, b.Store(ctx, "solar.panel_dimensions", "each panel is 1m by 1.7m aluminum frame", TierLongTerm, "test"))
+	return b, ctx
+}
+
+func entryKeys(entries []*Entry) []string {
+	keys := make([]string, len(entries))
+	for i, e := range entries {
+		keys[i] = e.Key
+	}
+	return keys
+}
+
 // TestRecallWithContext_EmptyContextMatchesRecall verifies that recall with an
 // empty context returns identical ordering to baseline Recall (no score change).
 func TestRecallWithContext_EmptyContextMatchesRecall(t *testing.T) {
-	b := newTestBrain(t)
-	ctx := testCtx("user1")
+	b, ctx := seedRankedRecall(t)
 
-	// Seed three entries that all match "solar" fuzzy but differ in their other content.
-	require.NoError(t, b.Store(ctx, "solar.panel_dimensions", "each panel is 1m by 1.7m aluminum frame", TierLongTerm, "test"))
-	require.NoError(t, b.Store(ctx, "solar.billing", "energy rate is 0.12 per kWh on the monthly bill", TierLongTerm, "test"))
-	require.NoError(t, b.Store(ctx, "solar.inverter", "SMA Sunny Boy 7.7kW, warranty 10 years", TierLongTerm, "test"))
-
-	baseline, err := b.Recall(ctx, "solar", 10)
+	baseline, err := b.Recall(ctx, rankedRecallQuery, 10)
 	require.NoError(t, err)
-	require.Len(t, baseline, 3)
+	require.Equal(t, rankedRecallOrder, entryKeys(baseline), "baseline order is by match score")
 
-	// Empty context string — must produce the same ordering.
-	empty, err := b.RecallWithContext(ctx, "solar", 10, "")
+	// Empty context string: must produce the same ordering.
+	empty, err := b.RecallWithContext(ctx, rankedRecallQuery, 10, "")
 	require.NoError(t, err)
-	require.Len(t, empty, 3)
+	assert.Equal(t, rankedRecallOrder, entryKeys(empty), "empty context must not change ordering")
 
-	baselineKeys := make([]string, len(baseline))
-	for i, e := range baseline {
-		baselineKeys[i] = e.Key
-	}
-	emptyKeys := make([]string, len(empty))
-	for i, e := range empty {
-		emptyKeys[i] = e.Key
-	}
-	assert.Equal(t, baselineKeys, emptyKeys, "empty context must not change ordering")
-
-	// Whitespace-only context tokenizes to nothing — also identical ordering.
-	whitespace, err := b.RecallWithContext(ctx, "solar", 10, "   ")
+	// Whitespace-only context tokenizes to nothing: also identical ordering.
+	require.Empty(t, TokenizeQuery("   "))
+	whitespace, err := b.RecallWithContext(ctx, rankedRecallQuery, 10, "   ")
 	require.NoError(t, err)
-	require.Len(t, whitespace, 3)
-	whitespaceKeys := make([]string, len(whitespace))
-	for i, e := range whitespace {
-		whitespaceKeys[i] = e.Key
-	}
-	assert.Equal(t, baselineKeys, whitespaceKeys, "whitespace-only context must not change ordering")
+	assert.Equal(t, rankedRecallOrder, entryKeys(whitespace), "whitespace-only context must not change ordering")
 }
 
 // TestRecallWithContext_BoostsOverlappingEntry verifies that a context string
@@ -822,30 +837,16 @@ func TestRecallWithContext_BoostsOverlappingEntry(t *testing.T) {
 // TestRecallWithContext_NoOverlapNoChange verifies that a context that matches
 // no entries leaves ordering undisturbed (no boost applied anywhere).
 func TestRecallWithContext_NoOverlapNoChange(t *testing.T) {
-	b := newTestBrain(t)
-	ctx := testCtx("user1")
+	b, ctx := seedRankedRecall(t)
 
-	require.NoError(t, b.Store(ctx, "solar.panel_dimensions", "each panel is 1m by 1.7m aluminum frame", TierLongTerm, "test"))
-	require.NoError(t, b.Store(ctx, "solar.billing", "energy rate is 0.12 per kWh on the monthly bill", TierLongTerm, "test"))
-	require.NoError(t, b.Store(ctx, "solar.inverter", "SMA Sunny Boy 7.7kW, warranty 10 years", TierLongTerm, "test"))
-
-	baseline, err := b.Recall(ctx, "solar", 10)
+	baseline, err := b.Recall(ctx, rankedRecallQuery, 10)
 	require.NoError(t, err)
+	require.Equal(t, rankedRecallOrder, entryKeys(baseline), "baseline order is by match score")
 
 	// Context tokens that do not appear in any entry.
-	withCtx, err := b.RecallWithContext(ctx, "solar", 10, "xyzzy quokka")
+	withCtx, err := b.RecallWithContext(ctx, rankedRecallQuery, 10, "xyzzy quokka")
 	require.NoError(t, err)
-	require.Len(t, withCtx, len(baseline))
-
-	baselineKeys := make([]string, len(baseline))
-	for i, e := range baseline {
-		baselineKeys[i] = e.Key
-	}
-	withCtxKeys := make([]string, len(withCtx))
-	for i, e := range withCtx {
-		withCtxKeys[i] = e.Key
-	}
-	assert.Equal(t, baselineKeys, withCtxKeys, "non-overlapping context must not change ordering")
+	assert.Equal(t, rankedRecallOrder, entryKeys(withCtx), "non-overlapping context must not change ordering")
 }
 
 // -------------------- TTL / Expiry tests --------------------
