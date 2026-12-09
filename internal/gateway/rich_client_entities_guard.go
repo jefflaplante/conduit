@@ -55,6 +55,8 @@ func (h *homeEntities) mqttGuard(topic string) error {
 		if !e.InRegistry {
 			return fmt.Errorf("the device's entity %s is not in the registry", e.ID)
 		}
+	}
+	for _, e := range info.Entities {
 		if !e.Commandable {
 			continue // a sensor of the same device: nothing to command
 		}

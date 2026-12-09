@@ -175,7 +175,8 @@ func TestDirectPublishGuardReadOnly(t *testing.T) {
 func TestDirectPublishGuardPartialRegistry(t *testing.T) {
 	reg := entities.NewRegistry(entities.RegistryOptions{MaxEntities: 1})
 	t.Cleanup(reg.Close)
-	z, err := entities.NewZ2M(entities.Z2MConfig{}, reg, entities.Publisher(nil))
+	pub := entityPublisher{svc: &fakeMQTT{}}
+	z, err := entities.NewZ2M(entities.Z2MConfig{}, reg, pub)
 	if err != nil {
 		t.Fatal(err)
 	}
