@@ -102,6 +102,9 @@ func (s *wsTurnSink) Begin(context.Context) ai.StreamCallback {
 	var marker protocol.AwaitingUserFilter
 	return func(delta string, done bool) {
 		delta = marker.Push(delta)
+		if done {
+			delta += marker.Flush()
+		}
 		if delta == "" {
 			return
 		}

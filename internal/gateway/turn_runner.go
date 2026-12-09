@@ -226,7 +226,7 @@ type TurnResult struct {
 	Empty bool
 	// AwaitingUser: the model ended its reply with the marker that says it
 	// is waiting on the user (protocol.AwaitingUserMarker). The marker is
-	// not in Content.
+	// in neither Content nor Raw.
 	AwaitingUser bool
 
 	Response    ai.ConversationResponse

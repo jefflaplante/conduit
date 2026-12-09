@@ -188,19 +188,16 @@ func (r *TurnRunner) runLocked(ctx, parentCtx context.Context, req TurnRequest, 
 		return nil
 	}
 
-	raw := conv.GetContent()
+	// The model's own mark that it is waiting on the user comes off first:
+	// it is a signal for clients, not text, so nothing downstream (the
+	// silent check, the stored message, any channel, res.Raw) sees it.
+	raw, awaiting := protocol.SplitAwaitingUser(conv.GetContent())
 	res.Raw = raw
 	res.Usage = conv.GetUsage()
 	res.Empty = raw == ""
 	res.Silent = !res.Empty && channels.IsSilentResponse(raw)
-	// The model's own mark that it is waiting on the user. It is a signal
-	// for clients, not text: it is not stored and not delivered.
-	content, awaiting := protocol.SplitAwaitingUser(raw)
-	res.AwaitingUser = awaiting && !res.Silent
-	if content == "" && !res.Empty {
-		// The marker and nothing else: there is no reply to deliver.
-		res.Empty = true
-	}
+	res.AwaitingUser = awaiting && !res.Empty && !res.Silent
+	content := raw
 
 	// 5b. Path-independent accounting: context warning, session cost,
 	// auto-compaction (conduit-31jg.49 — previously WS-only).

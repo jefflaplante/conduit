@@ -43,16 +43,14 @@ func TestAwaitingUserFilterNeverShowsTheMarker(t *testing.T) {
 			for i := 0; i < len(reply); i += size {
 				shown.WriteString(f.Push(reply[i:min(i+size, len(reply))]))
 			}
+			shown.WriteString(f.Flush())
 			got := shown.String()
 			if strings.Contains(got, AwaitingUserMarker) {
 				t.Fatalf("size %d: the marker was shown: %q", size, got)
 			}
-			// What is shown is the reply up to a held tail: a prefix of
-			// the reply, and at least everything before the tail.
-			if !strings.HasPrefix(reply, got) {
-				t.Fatalf("size %d: shown text %q is not a prefix of %q", size, got, reply)
-			}
-			if strings.HasSuffix(strings.TrimRight(reply, " \n"), AwaitingUserMarker) && strings.TrimRight(got, " \n") != want {
+			// With the end of the stream flushed, what was shown is the
+			// reply without its marker; only trailing space may differ.
+			if strings.TrimRight(got, " \n") != strings.TrimRight(want, " \n") {
 				t.Fatalf("size %d: shown %q, want %q", size, got, want)
 			}
 		}

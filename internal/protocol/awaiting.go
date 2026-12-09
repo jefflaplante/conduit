@@ -24,8 +24,7 @@ func SplitAwaitingUser(reply string) (string, bool) {
 // AwaitingUserFilter keeps the marker out of a reply as it streams. Text
 // goes in as it arrives; what comes out is everything except a tail that
 // could still turn out to be the marker, which is held until more text
-// shows it is not. The complete reply, marker removed, follows in
-// StreamEnd, so a tail still held when the stream ends is never owed.
+// shows it is not, or until Flush at the end of the stream.
 type AwaitingUserFilter struct {
 	held string
 }
@@ -48,4 +47,15 @@ func (f *AwaitingUserFilter) Push(delta string) string {
 	cut := len(trimmed) - keep
 	f.held = s[cut:]
 	return s[:cut]
+}
+
+// Flush returns what is still held when the stream ends, unless it is the
+// marker: a reply that really ends in "[" must not lose it.
+func (f *AwaitingUserFilter) Flush() string {
+	held := f.held
+	f.held = ""
+	if strings.TrimRight(held, " \t\r\n") == AwaitingUserMarker {
+		return ""
+	}
+	return held
 }
