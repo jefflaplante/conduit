@@ -78,6 +78,7 @@ const (
 	kindLink   // an http or https address the client opens in the user's browser
 	kindMQTT   // an action's fixed MQTT publish (action_mqtt.go)
 	kindEntity // a home entity id (entity_node.go)
+	kindSource // a live reading of a home entity (source_binding.go)
 )
 
 type propSpec struct {
@@ -92,6 +93,9 @@ type propSpec struct {
 type nodeSpec struct {
 	props     map[string]propSpec
 	container bool
+	// sourceValue names the value property that a `source` binding makes
+	// optional (source_binding.go); "" for nodes that take no source.
+	sourceValue string
 }
 
 // Tones are the semantic colors a node may ask for. The client maps them to
@@ -202,14 +206,15 @@ var specs = map[string]nodeSpec{
 		"href":   link(true),
 		"detail": str(false), // a second, quieter line: the source, a date
 	}},
-	"metric": {props: map[string]propSpec{
-		"label": str(true),
-		"value": str(true),
-		"unit":  str(false),
-		"delta": str(false),
-		"trend": enum("up", "down", "flat"),
-		"icon":  enum(WeatherIcons...), // drawn beside the value
-		"size":  enum("s", "m"),        // s: a compact reading, for a grid of several
+	"metric": {sourceValue: "value", props: map[string]propSpec{
+		"label":  str(true),
+		"value":  str(true),
+		"source": sourceProp,
+		"unit":   str(false),
+		"delta":  str(false),
+		"trend":  enum("up", "down", "flat"),
+		"icon":   enum(WeatherIcons...), // drawn beside the value
+		"size":   enum("s", "m"),        // s: a compact reading, for a grid of several
 	}},
 	// The days (or hours) ahead, side by side: a label, a symbol, the
 	// high and low, and one more line. The client lays them out in equal
@@ -229,21 +234,23 @@ var specs = map[string]nodeSpec{
 		"size":  enum("s", "m", "l", "xl"),
 		"label": str(false), // what it means, for a caption and for assistive technology
 	}},
-	"gauge": {props: map[string]propSpec{
-		"label": str(false),
-		"value": num(true),
-		"min":   num(false),
-		"max":   num(false),
-		"unit":  str(false),
-		"style": enum("arc", "ring", "bar"),
+	"gauge": {sourceValue: "value", props: map[string]propSpec{
+		"label":  str(false),
+		"value":  num(true),
+		"source": sourceProp,
+		"min":    num(false),
+		"max":    num(false),
+		"unit":   str(false),
+		"style":  enum("arc", "ring", "bar"),
 	}},
 	"progress": {props: map[string]propSpec{
 		"label": str(false),
 		"value": rng(true, 0, 1),
 	}},
-	"spark": {props: map[string]propSpec{
+	"spark": {sourceValue: "values", props: map[string]propSpec{
 		"label":  str(false),
 		"values": {kind: kindNumbers, required: true},
+		"source": sourceProp,
 	}},
 	"chart": {props: map[string]propSpec{
 		"kind":     enum("line", "area", "bar"),
@@ -508,8 +515,9 @@ func (v *validator) node(n Node, path string, depth int) error {
 		}
 	}
 
+	_, sourced := n["source"] // validated above; only nodes with a sourceValue take it
 	for key, ps := range spec.props {
-		if ps.required {
+		if ps.required && !(sourced && key == spec.sourceValue) {
 			if _, present := n[key]; !present {
 				return verr(path+"."+key, "is required for %q", typ)
 			}

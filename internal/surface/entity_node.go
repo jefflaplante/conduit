@@ -78,6 +78,7 @@ func (s *Store) reindexEntities(st *sessionState) {
 			collectEntities(w.Root, next)
 		}
 	}
+	reindexSources(st)
 	if sameIDSet(st.entities, next) {
 		return
 	}

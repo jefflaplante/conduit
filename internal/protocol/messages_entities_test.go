@@ -142,3 +142,23 @@ func TestEntityFramesWireShape(t *testing.T) {
 		t.Fatalf("empty code sent: %s", b)
 	}
 }
+
+// An entry without area or history is byte-identical to the v1.2 wire
+// form (old clients see nothing new); with them, the keys are "area" and
+// "history".
+func TestEntityStateAreaAndHistoryOmittedWhenEmpty(t *testing.T) {
+	e := entities.Entity{ID: "sensor.water_flow", Domain: "sensor", Name: "Water flow", State: "3.5", Available: true, History: []float64{}}
+	b, err := json.Marshal(&EntityState{BaseMessage: BaseMessage{Type: TypeEntityState}, Snapshot: true, Entities: []entities.Entity{e}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `"entities":[{"id":"sensor.water_flow","domain":"sensor","name":"Water flow","state":"3.5","available":true,"controllable":false,"tier":"direct"}]`
+	if !strings.Contains(string(b), want) {
+		t.Fatalf("frame = %s", b)
+	}
+	e.Area, e.History = "Kitchen", []float64{3, 3.5}
+	b, _ = json.Marshal(&EntityState{BaseMessage: BaseMessage{Type: TypeEntityState}, Snapshot: true, Entities: []entities.Entity{e}})
+	if !strings.Contains(string(b), `"area":"Kitchen"`) || !strings.Contains(string(b), `"history":[3,3.5]`) {
+		t.Fatalf("frame = %s", b)
+	}
+}

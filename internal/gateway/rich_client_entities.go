@@ -452,43 +452,11 @@ func (g *Gateway) forgetEntityClient(client *Client) {
 	}
 }
 
-// shownEntities is the sorted set of entity ids the client is shown: the
-// visible home tiles (for a home client) and the visible canvas and
-// widgets of the ONE session the connection has open now (its active
-// session; Aegis moves it with the thread on screen). Sessions it watched
-// earlier do not count. A client that is not entities-capable is shown
-// nothing. The same rule decides what state a client is pushed and which
-// entities it may command.
-func (g *Gateway) shownEntities(client *Client) []string {
-	home, session := g.shownEntityGroups(client)
-	ids := append(append([]string(nil), home...), session...)
-	sort.Strings(ids)
-	return ids
-}
-
-// shownEntityGroups is shownEntities in two sorted groups: the home
-// screen's ids, then the active session's that are not on the home screen.
-func (g *Gateway) shownEntityGroups(client *Client) (home, session []string) {
-	if !client.EntitiesCapable() || g.surface == nil {
-		return nil, nil
-	}
-	onHome := map[string]struct{}{}
-	if client.HomeCapable() {
-		home, _ = g.surface.HomeShownEntities()
-		for _, id := range home {
-			onHome[id] = struct{}{}
-		}
-	}
-	if key := client.SessionKey(); key != "" {
-		ids, _ := g.surface.Store().ShownEntities(key)
-		for _, id := range ids {
-			if _, dup := onHome[id]; !dup {
-				session = append(session, id)
-			}
-		}
-	}
-	return home, session
-}
+// What a client is shown comes in two kinds, kept apart by type so one
+// cannot be used for the other (rich_client_entities_shown.go):
+// commandableEntities (entity nodes only) decides entity_command, and
+// stateEntities (entity nodes and `source` references) decides what state
+// is pushed.
 
 // entityClass is the policy action class of a command:
 // home.<domain>.<action>, or home.invalid for a frame that names no valid

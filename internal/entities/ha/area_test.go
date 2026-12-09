@@ -1,0 +1,57 @@
+package ha
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"conduit/internal/entities"
+)
+
+// The entity's own area wins over its device's; an area rename in HA
+// reaches the registry (and so clients, as a delta) after the registry
+// refresh, and area names are cleaned like other names.
+func TestAreaFromEntityThenDevice(t *testing.T) {
+	s, reg, _ := newSource(t, nil)
+	entries := []RegistryEntry{
+		{EntityID: "climate.hallway", UniqueID: "u-1", DeviceID: "d1", AreaID: "hall"},
+		{EntityID: "sensor.water_flow", UniqueID: "u-2", DeviceID: "d1"},
+		{EntityID: "sensor.desk_plug_power", UniqueID: "u-3", DeviceID: "d2"},
+	}
+	devices := []Device{{ID: "d1", Name: "Thermostat", AreaID: "kitchen"}, {ID: "d2", Name: "Plug"}}
+	areas := []Area{{ID: "hall", Name: "Hall"}, {ID: "kitchen", Name: "Kitchen​\n"}}
+	must(t, setRegs(s, entries, devices, areas))
+	must(t, s.SetStates([]StateEvent{
+		st("climate.hallway", "heat", nil), st("sensor.water_flow", "3.5", nil), st("sensor.desk_plug_power", "12", nil),
+	}))
+	for id, want := range map[string]string{"climate.hallway": "Hall", "sensor.water_flow": "Kitchen", "sensor.desk_plug_power": ""} {
+		if got := get(t, reg, id).Area; got != want {
+			t.Errorf("%s area %q, want %q", id, got, want)
+		}
+	}
+
+	got := make(chan entities.Entity, 64)
+	cancel := reg.Subscribe(func(c entities.Change) {
+		for _, e := range c.Entities {
+			got <- e
+		}
+	})
+	defer cancel()
+	areas[1].Name = "Kitchen " + strings.Repeat("k", 200) // renamed in HA
+	must(t, setRegs(s, entries, devices, areas))
+	e := get(t, reg, "sensor.water_flow")
+	if !strings.HasPrefix(e.Area, "Kitchen k") || len([]rune(e.Area)) > 80 {
+		t.Fatalf("renamed area %q", e.Area)
+	}
+	timeout := time.After(5 * time.Second)
+	for {
+		select {
+		case c := <-got:
+			if c.ID == "sensor.water_flow" && c.Area == e.Area {
+				return
+			}
+		case <-timeout:
+			t.Fatal("rename not delivered to subscribers")
+		}
+	}
+}

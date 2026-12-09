@@ -64,10 +64,13 @@ var (
 	clientEnumPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.\-]{0,39}$`)
 )
 
-// reservedProps are the property names every node already has.
+// reservedProps are the property names every node already has, plus
+// "source": a live device binding (source_binding.go) belongs to the
+// built-in metric, gauge and spark only, so no client-declared node may
+// carry a property of that name.
 func reservedProp(name string) bool {
 	switch name {
-	case "type", "id", "tone", "href", "children":
+	case "type", "id", "tone", "href", "children", "source":
 		return true
 	}
 	_, layout := layoutProps[name]

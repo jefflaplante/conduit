@@ -20,7 +20,7 @@ var nodeSummaries = map[string]string{
 	"divider":     "a thin rule between sections",
 	"entity":      "a home device (light, switch, cover, lock, sensor) with its live state and controls",
 	"forecast":    "the days ahead side by side: label, weather icon, high and low",
-	"gauge":       "one value on a dial between min and max",
+	"gauge":       "one value on a dial between min and max, or a live home device reading (source)",
 	"graph":       "nodes and edges: a topology or dependency map",
 	"grid":        "children in columns",
 	"html":        "your own HTML and CSS, optionally with pictures and inline scripts",
@@ -30,12 +30,12 @@ var nodeSummaries = map[string]string{
 	"link":        "a headline or reference that opens a web page",
 	"log":         "lines of monospaced output",
 	"markdown":    "prose the client typesets: headings, lists, tables, code",
-	"metric":      "one labelled number, with unit, change and optional icon",
+	"metric":      "one labelled number, with unit, change and optional icon, or a live home device reading (source)",
 	"panel":       "a titled box around children",
 	"path":        "a small vector drawing from SVG path data",
 	"progress":    "a bar for a fraction done",
 	"spacer":      "empty room between nodes",
-	"spark":       "a tiny trend line",
+	"spark":       "a tiny trend line, or the recent trend of a live home device reading (source)",
 	"stack":       "children in a column or a row",
 	"status_list": "items each with a state: ok, warn, crit",
 	"table":       "columns and rows of short text",
@@ -56,7 +56,9 @@ var nodeNotes = map[string]string{
 	"image":     "Give `path` (a file in your workspace: PNG, JPEG, GIF, WebP, TIFF or SVG, up to 20 MB) or `url`, plus `alt`; the gateway stores it and fills in media, media_type, w and h, which you leave alone. Set `height` to bound it, `fit` cover to crop instead of letterbox. To show a chart or diagram you made, write the file first, then put an image node on the canvas.",
 	"link":      "label, href, optional detail such as the source and date. See guide links.",
 	"markdown":  "One node holds a whole answer (headings, bullet and numbered lists, block quotes, fenced code, tables, rules, **bold**, *italic*, `code`, links; images are not loaded) and the client typesets it.",
-	"metric":    "`size` \"s\" is a compact reading drawn as one row (icon, label, value) for a grid of several, two to a row on a home tile; `icon` draws a weather symbol beside the value.",
+	"metric":    "`size` \"s\" is a compact reading drawn as one row (icon, label, value) for a grid of several, two to a row on a home tile; `icon` draws a weather symbol beside the value. With `source` {entity, attribute?} it shows a home device's live reading instead: `entity` is the device's entity id, `attribute` one of its attributes (a-z, 0-9, _; up to 40 characters), and without `attribute` its state. The gateway and the client keep it current without you; `value` is then optional and, when given, is what shows until the reading arrives or while the device is unavailable. A source is display only: it never makes the device controllable (use an entity node for a control). An attribute binding shows no unit unless you set `unit`. Example: {\"type\": \"metric\", \"label\": \"Flow\", \"source\": {\"entity\": \"sensor.water_flow\"}}.",
+	"gauge":     "Set min and max for the dial. With `source` {entity, attribute?} it shows a home device's live reading instead: `entity` is the device's entity id, `attribute` one of its attributes (a-z, 0-9, _; up to 40 characters), and without `attribute` its state. The gateway and the client keep it current without you; `value` is then optional and, when given, is what shows until the reading arrives or while the device is unavailable. A source is display only: it never makes the device controllable (use an entity node for a control). An attribute binding shows no unit unless you set `unit`. Example: {\"type\": \"gauge\", \"label\": \"Hallway\", \"min\": 10, \"max\": 30, \"source\": {\"entity\": \"climate.hallway\", \"attribute\": \"temperature\"}}.",
+	"spark":     "`values` is the series, oldest first. With `source` {entity, attribute?} it shows a home device's live reading instead: `entity` is the device's entity id, `attribute` one of its attributes (a-z, 0-9, _; up to 40 characters), and without `attribute` its state. The gateway and the client keep it current without you; `values` is then optional and, when given, is what shows until the reading arrives or while the device is unavailable. A source is display only: it never makes the device controllable (use an entity node for a control). Bound to the state, it starts with the readings the gateway has kept (up to 120) and grows as the reading changes; bound to an attribute, it starts from the current reading. Example: {\"type\": \"spark\", \"label\": \"Power\", \"source\": {\"entity\": \"sensor.desk_plug_power\"}}.",
 	"path":      "shapes[].d is SVG path data limited to the commands M L H V C Q Z (absolute or relative), drawn in a width x height box.",
 	"template":  "Optional: it asks the client for one of its own ready-made layouts by `name` and fills it with children that each carry `slot`; Canvas action=templates lists what the attached client offers. A client that lacks the template just stacks the children, so never depend on one.",
 	"text":      "For a single line or label, shaped with style, size, weight, italic and align. For prose use markdown.",
@@ -64,7 +66,7 @@ var nodeNotes = map[string]string{
 
 // guides are how to combine nodes for a purpose, pulled in on demand.
 var guides = map[string]string{
-	"home":    "To show or control home devices (lights, switches, fans, covers, locks, thermostats, sensors) use one `entity` node per device, named by its entity id; the gateway fills in the live state and the client offers the controls the owner's safety policy allows, with any confirmation done on the device. Group them with stack, grid or panel; a home tile of entity nodes stays current by itself and needs no refresh schedule. Use an `action` node only for something that is not a single device: a request you should act on (it comes back as a turn), or a fixed MQTT message (`mqtt`) for a device that has no entity id. Never use an action with `mqtt` for a device that has an entity id: the entity node shows its state and goes through the safety policy. When the Home tool is enabled, its list action finds the entity ids; prefer drawing an entity node over operating a device yourself when the user wants a control.",
+	"home":    "To show or control home devices (lights, switches, fans, covers, locks, thermostats, sensors) use one `entity` node per device, named by its entity id; the gateway fills in the live state and the client offers the controls the owner's safety policy allows, with any confirmation done on the device. To show only a reading (a flow, a temperature, a power draw) as a number, dial or trend, give a metric, gauge or spark a `source` {entity, attribute?} instead of a value: it stays live, and is display only. Group them with stack, grid or panel; a home tile of entity nodes stays current by itself and needs no refresh schedule. Use an `action` node only for something that is not a single device: a request you should act on (it comes back as a turn), or a fixed MQTT message (`mqtt`) for a device that has no entity id. Never use an action with `mqtt` for a device that has an entity id: the entity node shows its state and goes through the safety policy. When the Home tool is enabled, its list action finds the entity ids; prefer drawing an entity node over operating a device yourself when the user wants a control.",
 	"layout":  "The layout is yours to design: nest stack, grid and panel however best shows the information, and size or place any node inside its parent with the layout properties. span = grid columns covered; grow = share of the spare room along the parent stack's axis (0 keeps natural size); width/height = fixed points (content taller than a fixed height scrolls inside it, so give long text, logs and lists a height when they should not push the layout down); place = position in its cell. In a row, an icon keeps its own size and the other children share the width. The client may reflow on a narrow screen.",
 	"links":   "Whenever what you show came from a web page the user may want to read (a news story, a ticket, a dashboard, a document, a source), link it. Use a `link` node for a headline or reference (label, href, optional detail such as the source and date), `href` on any other node or on a timeline event, status_list item or kv pair, `row_links` on a table, or an ordinary [text](https://...) link inside markdown. Only http and https addresses are accepted; use the real address of the page you read, never a guessed one.",
 	"prose":   "For prose use markdown: one node holds a whole answer and the client typesets it. Use text for a single line or label. Use html only for layouts and interactive screens the other nodes cannot express. Properties of kind `text` may be long; plain `string` properties are short.",
@@ -251,6 +253,8 @@ func describeKind(ps propSpec) string {
 		return "{topic*=string, payload*=string}"
 	case kindEntity:
 		return "entity id"
+	case kindSource:
+		return "{entity*=entity id, attribute=string}"
 	case kindBool:
 		return "bool"
 	case kindNumber:

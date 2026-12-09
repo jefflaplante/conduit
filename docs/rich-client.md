@@ -394,7 +394,7 @@ nothing is built and the gateway behaves exactly as without the feature.
 |---|---|
 | `enabled` | Turns the feature on. Requires `mqtt.enabled` when `zigbee2mqtt` or `mappings` is configured, or when there is no enabled `home_assistant` source (startup fails otherwise). Home Assistant alone needs no MQTT. |
 | `zigbee2mqtt` | The zigbee2mqtt source. `base_topic` (default `zigbee2mqtt`, no wildcards), `max_devices_bytes` (cap on the retained `bridge/devices` list, 0 = 8 MiB), optional `name` and `priority` (when two sources report one id, the higher priority wins). Absent or `null`: no zigbee2mqtt source, mappings only. |
-| `mappings` | Plain MQTT topics turned into read-only sensors: `id` (`sensor.*` or `binary_sensor.*`), `name`, `topic` (one exact topic), `path` (dot path into a JSON payload; empty = the whole payload), `unit`, `device_class`, `binary` (`on`/`off` values, required for `binary_sensor`), `stale_after` (a Go duration; after it without a message the sensor shows unavailable). At most 500. |
+| `mappings` | Plain MQTT topics turned into read-only sensors: `id` (`sensor.*` or `binary_sensor.*`), `name`, `topic` (one exact topic), `path` (dot path into a JSON payload; empty = the whole payload), `unit`, `device_class`, `binary` (`on`/`off` values, required for `binary_sensor`), `area` (optional room name sent with the entity, cleaned like a name), `stale_after` (a Go duration; after it without a message the sensor shows unavailable). At most 500. |
 | `home_assistant` | The Home Assistant source: see "Home Assistant" below. |
 | `control.tiers` | Which domains are `direct` (a tap acts at once), `confirm` (every tap asks first) or `locked` (asks first, and only entities on `allow` can be controlled at all). A list given replaces that tier's default (`direct`: light, switch, fan, media_player; `confirm`: cover, climate, valve; `locked`: lock, alarm_control_panel). `lock` and `alarm_control_panel` are always locked: listing them anywhere else is a startup error. Sensors take no tier. |
 | `control.entities` | Per-entity tier overrides, weaker or stricter, except that locks and alarms can only be `locked`. |
@@ -474,8 +474,11 @@ hidden). The active session is the one the connection last switched to
 (`session_switch`), created, attached in `client_hello` or chatted in;
 sessions it only watches (`session_switch` action `watch`) do not count, so
 a rich client with several threads moves its active session with the thread
-on screen. A change of active session sends a snapshot. The same set decides
-which entities it may command.
+on screen. A change of active session sends a snapshot. On those scenes,
+the entities of `entity` nodes are shown for state and for commands;
+entities a metric, gauge or spark only references through `source` (see
+"Live values") are shown for state only, and a tap on one is answered
+`not_shown`.
 
 Tokens without an explicit role count as owner (see `conduit token
 set-role`). When such a token declares `entities`, the gateway logs a
@@ -522,6 +525,70 @@ a snapshot. In a narrow race a
 delta can briefly show an older state than the snapshot just before it; the
 newer state follows on the next tick.
 
+#### Live values
+
+A `metric`, `gauge` or `spark` can show a device's reading instead of a
+value written into the scene (home contract v1.3):
+
+```json
+{"type": "metric", "label": "Flow", "source": {"entity": "sensor.water_flow"}}
+{"type": "gauge", "label": "Hallway", "min": 10, "max": 30, "source": {"entity": "climate.hallway", "attribute": "temperature"}}
+{"type": "spark", "label": "Power", "source": {"entity": "sensor.desk_plug_power"}}
+```
+
+- `source.entity` is required when `source` is present and follows the
+  entity node's id rule. `source.attribute` is optional: 1 to 40
+  characters of `a-z`, `0-9` and `_` (the registry's own attribute-key
+  rule, so any attribute an entity carries can be named); without it the
+  node shows the entity's `state`. Any other key in `source` is refused.
+  Only these three built-in node types take `source`; a client-declared
+  node cannot have a property of that name.
+- With a valid `source` the node's own value (`value` for metric and
+  gauge, `values` for spark) is optional; when given, the client shows it
+  until the reading arrives or while the entity is unavailable. Without
+  `source`, validation is exactly as before.
+- Display only. The referenced entities are shown for state (in the
+  snapshot and in deltas, under the same visibility rule as `entity`
+  nodes: visible home tiles plus the active session), never for commands:
+  a tap on an entity only a `source` names is `not_shown`, and the raw MQTT
+  guard and the Home tool are unaffected. Only an `entity` node makes a
+  device controllable.
+- The entity's `unit` describes its `state` only; a node bound to an
+  attribute shows no unit unless the node sets `unit`.
+
+History. For an entity a visible `spark` is bound to by its state (no
+`attribute`), a snapshot's entry carries `"history": [numbers]`, oldest
+first, at most 120 points: the numeric readings of the state the gateway
+has seen. Deltas never carry it, nor do entries for attribute bindings,
+and it is omitted when empty. The gateway records a reading only when the
+state parses as a finite number, the entity is available, and the value
+differs from the last one recorded. Recording starts when a spark first
+references the entity (from the reading at that moment) and continues
+while one does: the sparks on visible home tiles (also while no client is
+connected, so a kiosk that reconnects finds its trend) and on each
+entities client's active session, refreshed at least once a second. An
+entity no longer referenced is kept 15 minutes, so a tab switch does not
+lose it, and then dropped. At most 256 entities are tracked; beyond that
+the least recently referenced one that is not currently referenced makes
+room, and when all are referenced the extra sparks get no history (they
+still get live values). History is in memory only: after a restart every
+series starts again from the current reading. It counts toward the
+512 KiB frame cap: an entry that fits only without its history is sent
+without it, never dropped, and the parts of an oversized snapshot sent as
+deltas carry none.
+
+Areas. An entry may carry `"area": "Kitchen"`: the room the source puts
+the entity in, cleaned like names (controls and invisible characters
+removed, at most 80 characters) and omitted when unknown. Home Assistant
+gives the entity's own area, else its device's; renaming an area in Home
+Assistant reaches clients as a delta after the registry refresh that the
+area event triggers. Mappings take an optional `area`; zigbee2mqtt
+devices have none. The Home tool's `list` filters on it (`area`, exact
+name) and shows it, like names, inside its untrusted-output envelope.
+
+With no `source` in any scene and no area, `entity_state` frames are byte
+for byte what they were before.
+
 #### `entity_command` (client to gateway) and `entity_result`
 
 ```json
@@ -548,7 +615,7 @@ otherwise). Checks, in order:
 | Not an owner connection with the `entities` capability | `denied` (nothing recorded; a rate-limited debug line) |
 | Malformed frame | `invalid` |
 | Gateway draining (checked on arrival and again before acting) | `unavailable`, nothing sent |
-| The entity is not on a scene the client is shown | `not_shown` (before anything about the entity is looked up) |
+| The entity is not on an `entity` node of a scene the client is shown (a `source` reference does not count) | `not_shown` (before anything about the entity is looked up) |
 | The tool policy table answers `deny` for `home.<domain>.<action>` (`home.light.turn_on`) | `denied` |
 | It answers `ask` | `denied`, with a message to ask the assistant: a tap has no turn to ask in |
 | Unknown or unavailable device, or broker not connected | `unavailable` |
