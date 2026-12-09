@@ -44,8 +44,8 @@ func rawErr(reason, format string, args ...any) error {
 }
 
 // maxRawPayload bounds the payload parsed here (zigbee2mqtt set messages
-// are small).
-const maxRawPayload = 16 << 10
+// are small; a phase-0 action payload is at most 4 KiB anyway).
+const maxRawPayload = 4 << 10
 
 // transitionKey is zigbee2mqtt's fade time; it changes nothing by itself.
 const transitionKey = "transition"
@@ -119,20 +119,39 @@ func (z *Z2M) CheckRawPublish(topic string, payload []byte) error {
 	if len(payload) > maxRawPayload {
 		return rawErr(RawInvalidPayload, "payload too large")
 	}
+	// json.Unmarshal refuses anything after the object but whitespace.
 	var obj map[string]json.RawMessage
-	dec := json.NewDecoder(bytes.NewReader(payload))
-	if err := dec.Decode(&obj); err != nil || obj == nil || dec.More() {
+	if err := json.Unmarshal(payload, &obj); err != nil || obj == nil {
 		return rawErr(RawInvalidPayload, "a set payload must be one JSON object")
 	}
 	if len(obj) == 0 {
 		return rawErr(RawInvalidPayload, "the set payload sets nothing")
 	}
-	for k := range obj {
+	for k, v := range obj {
 		if k != transitionKey && !allowed[k] {
 			return rawErr(RawUnmappedKey, "property %q is not one the gateway models", clipForError(k))
 		}
+		if !jsonScalar(v) {
+			// {"state": {"power_on_behavior": "on"}} would set what the key
+			// check never saw.
+			return rawErr(RawInvalidPayload, "the value of %q must be a string, number or boolean", clipForError(k))
+		}
 	}
 	return nil
+}
+
+// jsonScalar reports whether v is a JSON string, number or boolean (not
+// null, an object or an array).
+func jsonScalar(v json.RawMessage) bool {
+	b := bytes.TrimSpace(v)
+	if len(b) == 0 {
+		return false
+	}
+	switch b[0] {
+	case '{', '[', 'n':
+		return false
+	}
+	return true
 }
 
 // setAttribute returns what follows "/set/" in a command topic, and

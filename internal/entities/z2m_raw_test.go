@@ -71,6 +71,15 @@ func TestCheckRawPublish(t *testing.T) {
 		{"zigbee2mqtt/Desk light/set", `null`, RawInvalidPayload},
 		{"zigbee2mqtt/Desk light/set", `[{"state":"ON"}]`, RawInvalidPayload},
 		{"zigbee2mqtt/Desk light/set", `{"state":"ON"}{"power_on_behavior":"on"}`, RawInvalidPayload},
+		{"zigbee2mqtt/Desk light/set", `{"state":"ON"}]`, RawInvalidPayload},
+		{"zigbee2mqtt/Desk light/set", `{"state":"ON"}}`, RawInvalidPayload},
+		{"zigbee2mqtt/Desk light/set", "{\"state\":\"ON\"}\n\t ", "ok"},
+		{"zigbee2mqtt/Desk light/set", `{"state":{"power_on_behavior":"on"}}`, RawInvalidPayload},
+		{"zigbee2mqtt/Desk light/set", `{"state":["ON"]}`, RawInvalidPayload},
+		{"zigbee2mqtt/Desk light/set", `{"state":null}`, RawInvalidPayload},
+		{"zigbee2mqtt/Desk light/set", `{"state":"ON","transition":{"x":1}}`, RawInvalidPayload},
+		{"zigbee2mqtt/Desk light/set", `{"state":"ON","brightness":120,"transition":0.5}`, "ok"},
+		{"zigbee2mqtt/Desk light/set", `{"state":true}`, "ok"},
 		{"zigbee2mqtt/Desk light/set/state", `ON`, "ok"},
 		{"zigbee2mqtt/Desk light/set/brightness", `10`, "ok"},
 		{"zigbee2mqtt/Desk light/set/power_on_behavior", `on`, RawUnmappedKey},
@@ -97,6 +106,8 @@ func TestCheckRawPublish(t *testing.T) {
 		// Outside the base topic: not this source's.
 		{"acme/Desk light/set", `anything`, "ok"},
 	}
+	big := `{"state":"` + strings.Repeat("x", 4<<10) + `"}`
+	cases = append(cases, struct{ topic, payload, want string }{"zigbee2mqtt/Desk light/set", big, RawInvalidPayload})
 	for _, c := range cases {
 		if got := rawReason(z.CheckRawPublish(c.topic, []byte(c.payload))); got != c.want {
 			t.Errorf("%s %s: %s, want %s", c.topic, c.payload, got, c.want)
