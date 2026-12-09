@@ -62,7 +62,10 @@ type EntityCommand struct {
 
 // EntityResult answers one entity_command. RequestID and Entity are echoed
 // (always present, "" when the frame's own was unusable); Code, Error,
-// Needs, Prompt and ConfirmToken follow the contract.
+// Needs, Prompt and ConfirmToken follow the contract. NoAnswer (contract
+// v1.6) marks a command that got no answer in time, so the device may
+// still act; it is only ever sent with OK false and Code "unavailable",
+// and omitted otherwise so older clients see the frames they always did.
 type EntityResult struct {
 	BaseMessage
 	RequestID    string `json:"request_id"`
@@ -73,6 +76,7 @@ type EntityResult struct {
 	Needs        string `json:"needs,omitempty"`
 	Prompt       string `json:"prompt,omitempty"`
 	ConfirmToken string `json:"confirm_token,omitempty"`
+	NoAnswer     bool   `json:"no_answer,omitempty"`
 }
 
 // Bounds on an entity_command.

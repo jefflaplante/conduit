@@ -162,3 +162,25 @@ func TestEntityStateAreaAndHistoryOmittedWhenEmpty(t *testing.T) {
 		t.Fatalf("frame = %s", b)
 	}
 }
+
+// no_answer (contract v1.6) is omitted when false, so a result without it
+// is byte-identical to the frame older clients already decode; when set
+// it is the key "no_answer".
+func TestEntityResultNoAnswerWire(t *testing.T) {
+	r := &EntityResult{BaseMessage: BaseMessage{Type: TypeEntityResult, ID: "er_1"}, RequestID: "ec_1",
+		Entity: "lock.back_door", Code: "unavailable", Error: "Device offline."}
+	b, err := json.Marshal(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"type":"entity_result","id":"er_1","timestamp":"0001-01-01T00:00:00Z","request_id":"ec_1",` +
+		`"entity":"lock.back_door","ok":false,"code":"unavailable","error":"Device offline."}`
+	if string(b) != want {
+		t.Fatalf("frame =\n%s\nwant\n%s", b, want)
+	}
+	r.NoAnswer = true
+	b, _ = json.Marshal(r)
+	if string(b) != strings.TrimSuffix(want, "}")+`,"no_answer":true}` {
+		t.Fatalf("frame = %s", b)
+	}
+}
