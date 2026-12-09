@@ -77,6 +77,7 @@ const (
 	kindRows
 	kindID
 	kindLink // an http or https address the client opens in the user's browser
+	kindMQTT // an action's fixed MQTT publish (action_mqtt.go)
 )
 
 type propSpec struct {
@@ -336,6 +337,7 @@ var specs = map[string]nodeSpec{
 		"action_id": {kind: kindID, required: true},
 		"label":     str(true),
 		"confirm":   str(false),
+		"mqtt":      {kind: kindMQTT},
 	}},
 }
 
@@ -600,6 +602,8 @@ func (v *validator) prop(ps propSpec, val interface{}, path string) error {
 		if !ok || !ValidLink(s) {
 			return verr(path, "must be a full http:// or https:// address")
 		}
+	case kindMQTT:
+		return validateActionMQTT(val, path)
 	case kindBool:
 		if _, ok := val.(bool); !ok {
 			return verr(path, "must be true or false")

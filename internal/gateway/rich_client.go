@@ -264,6 +264,8 @@ func (g *Gateway) handleSurfaceSync(client *Client, msg *protocol.SurfaceSync) {
 // turn, so the turn lock, approvals, steering and the transcript apply
 // exactly as if the user had typed it. Only actions currently on the
 // session's surface are accepted: a stale or invented action id is dropped.
+// An action that carries a fixed MQTT publish may be published directly
+// instead, without a turn (rich_client_action_mqtt.go).
 func (g *Gateway) handleSurfaceEvent(ctx context.Context, client *Client, msg *protocol.SurfaceEvent) {
 	if g.surface == nil || !client.SurfaceCapable() {
 		return
@@ -284,6 +286,22 @@ func (g *Gateway) handleSurfaceEvent(ctx context.Context, client *Client, msg *p
 		return
 	}
 
+	// Decide first whether this tap is a direct publish at all
+	// (rich_client_action_mqtt.go); a nil plan means an ordinary turn.
+	plan := g.planDirectPublish(client, key, msg)
+
+	// Same admission rules as a typed chat message (see handleClientRead).
+	if g.draining() {
+		if plan.direct() {
+			g.recordTap(plan.ev, "draining", nil)
+		}
+		g.sendDrainingNotice(client)
+		return
+	}
+	if plan != nil && g.runDirectPublish(ctx, plan) {
+		return
+	}
+
 	text := fmt.Sprintf("[surface action] %s", msg.ActionID)
 	if msg.WidgetID != "" {
 		text += fmt.Sprintf(" (widget %s)", msg.WidgetID)
@@ -298,15 +316,6 @@ func (g *Gateway) handleSurfaceEvent(ctx context.Context, client *Client, msg *p
 		RequestID:  msg.RequestID,
 		Text:       text,
 	}
-
-	// Same admission rules as a typed chat message (see handleClientRead).
-	if g.shutdownMgr != nil && g.shutdownMgr.IsDraining() {
-		g.sendToClient(client, map[string]string{
-			"type":    "system",
-			"content": "Gateway is restarting — not accepting new requests.",
-		})
-		return
-	}
 	select {
 	case g.ws.MsgSemaphore <- struct{}{}:
 		g.goSafe("surface_event", client, func() {
@@ -316,4 +325,19 @@ func (g *Gateway) handleSurfaceEvent(ctx context.Context, client *Client, msg *p
 	default:
 		g.recordWebSocketDrop(client, chat, "msg_semaphore_full")
 	}
+}
+
+// draining reports whether the gateway is shutting down and refuses new
+// requests.
+func (g *Gateway) draining() bool {
+	return g.shutdownMgr != nil && g.shutdownMgr.IsDraining()
+}
+
+// sendDrainingNotice tells a client that its request was not accepted
+// because the gateway is restarting.
+func (g *Gateway) sendDrainingNotice(client *Client) {
+	g.sendToClient(client, map[string]string{
+		"type":    "system",
+		"content": "Gateway is restarting — not accepting new requests.",
+	})
 }

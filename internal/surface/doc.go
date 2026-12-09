@@ -14,7 +14,7 @@ import (
 
 // nodeSummaries is the index: what each node type is for, in a few words.
 var nodeSummaries = map[string]string{
-	"action":      "a button that sends its action_id back to you as a user turn",
+	"action":      "a button that sends its action_id back to you as a user turn, or publishes a fixed MQTT message",
 	"chart":       "a line, bar or area chart of number series",
 	"checklist":   "a to-do list the user ticks off on a home tile",
 	"divider":     "a thin rule between sections",
@@ -45,7 +45,7 @@ var nodeSummaries = map[string]string{
 
 // nodeNotes is what the property list alone does not say about a node.
 var nodeNotes = map[string]string{
-	"action":    "It emits its action_id back to you as a user turn when the user activates it.",
+	"action":    "It emits its action_id back to you as a user turn when the user activates it. With `mqtt` {topic, payload} (one exact topic, no + or #, no control characters or surrounding spaces, up to 256 bytes; payload a non-empty string up to 4096 bytes, JSON written as a string) a tap on a connection of the owner publishes that payload directly and produces no turn, so you are not told; this happens only while the owner's MQTT config allows publishing and exempts that exact topic from approval, and the owner's tool policy does not ask about home.mqtt.publish. Otherwise the tap is an ordinary turn as before, and you publish with the MQTT tool, where approval applies. QoS comes from the owner's config (at least 1) and the message is never retained. Use the same mqtt on every visible node that shares an action_id, or the tap falls back to a turn.",
 	"checklist": "Items: id, label, done, optional detail and href; ids unique within the tile. On a home tile the user ticks items off themselves and the gateway records it at once without a turn, so you are not told: when you update such a tile, read it first (Widget list) and keep each item's `done` as you find it unless the user asked you to change it. Elsewhere a checklist is shown but cannot be ticked.",
 	"forecast":  "days: label \"Mon\", icon, high \"48°\", low \"42°\", detail such as \"45%\" for rain. The client lines the days up in equal columns. See guide weather.",
 	"grid":      "Use `columns`, or `min_cell` (points) to fit as many columns as the width allows.",
@@ -244,6 +244,8 @@ func describeKind(ps propSpec) string {
 		return "id"
 	case kindLink:
 		return "url"
+	case kindMQTT:
+		return "{topic*=string, payload*=string}"
 	case kindBool:
 		return "bool"
 	case kindNumber:

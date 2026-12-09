@@ -246,6 +246,118 @@ without an agent turn. The agent is not told, so the schema notes ask it to
 read the tile before rewriting it and to keep each item's `done`. On a
 canvas or a pinned widget the list is shown and cannot be ticked.
 
+### Actions that publish MQTT directly
+
+An `action` node is a button. By default a tap is an ordinary user turn
+(see Wire protocol). An action may instead carry a fixed MQTT publish:
+
+```json
+{"type": "action", "action_id": "office_lamp", "label": "Lamp",
+ "mqtt": {"topic": "home/office/lamp/set", "payload": "{\"state\":\"TOGGLE\"}"}}
+```
+
+`topic` is one exact topic: non-empty, at most 256 bytes of UTF-8, no `+` or
+`#` anywhere, no leading `$`, no control characters (NUL included), no
+leading or trailing white space. `payload` is a non-empty string of at most
+4096 bytes of UTF-8 (JSON goes in as a string), as for the MQTT tool. No
+other keys: the publish uses `mqtt.qos` from config, which the MQTT client
+raises to at least 1 (as for the MQTT tool) so the broker always acknowledges
+it, and a direct publish is never retained. A bad `mqtt` object is a scene error at put or patch time, naming
+the node and the property.
+
+#### When a tap is a direct publish
+
+A tap on such an action is published straight to the broker, with no agent
+turn, no stored message and nothing in the transcript, when all of these
+hold:
+
+- the tap comes from an owner connection (any other token's tap is a turn);
+- every node the user can see with that `action_id` (canvas, pinned widgets,
+  and home tiles for clients shown the home screen; hidden or dismissed
+  tiles do not count) carries the same `mqtt`;
+- MQTT is enabled in config (`mqtt.enabled`), so the gateway has an MQTT
+  service; this does not depend on the `with_mqtt` build tag, which only adds
+  the MQTT tool;
+- `mqtt.publish_allowed` is true and the topic is exempt from approval
+  (`mqtt.approval.required` false, or an `mqtt.approval.exempt` filter
+  matches it), the same rule under which the MQTT tool publishes without
+  asking;
+- the tool policy table (`tool_policy`) does not answer `ask` for class
+  `home.mqtt.publish`.
+
+If any of these fails, the tap is an ordinary turn as before, and the model
+publishes through the MQTT tool, where approval applies. There is no approval
+prompt outside a session. MQTT not enabled at all is in this group: the tap is
+a turn.
+
+The tool policy table is enforced on this path even while the tool policy is
+otherwise in shadow mode (this path has no earlier behaviour to keep): `deny`
+refuses the tap, `ask` makes it a turn, `allow` (the default when nothing is
+configured) publishes. With `tool_policy.mode: off` there is no table and the
+path behaves as `allow`; the approval exemption still applies.
+
+#### How a direct publish is answered
+
+Once a tap is a direct publish it never becomes a turn:
+
+| Outcome | Answer |
+|---|---|
+| Published: the broker acknowledged it (the MQTT client publishes at QoS 1 or more, so a `surface_ack` always means a broker acknowledgement, not delivery to the device) | `surface_ack {action_id, widget_id?, request_id?, ok: true}` |
+| Gateway draining (checked when the tap arrives and again just before sending) | the usual "Gateway is restarting" `system` frame |
+| MQTT is enabled but the broker is not connected | `error_response` code `mqtt_unavailable`. Not a turn: the tool would fail the same way, after a model call |
+| The tool policy says `deny` for `home.mqtt.publish` | `error_response` code `mqtt_refused` |
+| Refused by the gateway's publish guard (a hook for later per-device rules; none is set today) | `error_response` code `mqtt_refused` |
+| More than 5 taps at once on one topic (then 1 a second), or 20 at once across all topics (then 5 a second) | `error_response` code `rate_limited` |
+| The publish failed, or was not confirmed within 3 seconds | `error_response` code `mqtt_failed`. After a timeout the command was not confirmed and may still reach the device; the client should not retry automatically |
+
+The rate limit is per topic, so several buttons driving one device share one
+allowance; a topic refused by its own limit does not use up the shared one.
+Nothing is queued or retried.
+
+#### Audit
+
+Every direct publish, sent or refused, writes a log line (topic, action id,
+client name, result, payload size; never the payload). It is also recorded in
+the tool policy decision log (`<data_dir>/logs/policy-decisions.jsonl`, see
+`conduit policy report`) as class `home.mqtt.publish` with origin `tap` and
+tool `surface_action`. In that record `decision` is the policy table's answer,
+not the outcome; the outcome is in `purpose`, which reads
+`result=<outcome> action=<action id> payload_bytes=<n> topic_bytes=<n> client="<name>" topic="<topic>"`.
+The fields the gateway chooses come first; the client name and the topic come
+last, quoted with Go `%q` escaping (`strconv.Unquote` gives them back), so
+neither can pose as a gateway field. The topic there is exactly as published
+(the record's `target` is lower-cased, as for every record). `purpose` is
+clipped at 300 characters, which can only cut the end of a long topic;
+`topic_bytes` shows its full length. A tap the policy sent to a
+turn is recorded with `result=turn_policy_ask`. A tap that was never a direct
+publish (a non-exempt topic, say) is not recorded here. With
+`tool_policy.mode: off`, or when the decision log cannot be opened, only the
+log line is written.
+
+#### Operator note
+
+A direct publish happens only for topics you exempt, so exempt exact topics,
+one per device command:
+
+```json
+"mqtt": {
+  "enabled": true,
+  "broker_url": "tcp://broker.example:1883",
+  "topics": ["home/#"],
+  "publish_allowed": true,
+  "qos": 1,
+  "approval": {"exempt": ["home/office/lamp/set"]}
+}
+```
+
+An exempt entry is an MQTT topic filter, and the exemption applies to the
+MQTT tool as well, so the model may publish there without asking too. A
+filter such as `zigbee2mqtt/+/set` exempts every device under it, locks and
+garage doors included. `*` is not a wildcard: it matches only a level that is
+literally `*`. To keep a device's taps as turns while its topic stays exempt
+for the tool, or to block taps entirely, use `tool_policy` class
+`home.mqtt.publish` (`ask` or `deny`).
+
 ### Icons
 
 An `icon` node draws a symbol by `name` in the client's own artwork (`size`
@@ -462,6 +574,7 @@ All frames share the existing envelope (`type`, `id`, `timestamp`).
 | `surface_op` | gateway → client | `{session_key, scope?, op, rev, ...}`; `op` is `canvas.set`, `canvas.patch`, `canvas.clear`, `widget.put`, `widget.patch`, `widget.remove`, `widget.clear` or `snapshot`. |
 | `surface_sync` | client → gateway | Ask for a `snapshot` (`scope: "home"` for the home screen). Send it after learning the session key and whenever `rev` skips. |
 | `surface_event` | client → gateway | `{action_id, widget_id?, request_id?}`: the user activated an `action` node. |
+| `surface_ack` | gateway → client | `{session_key?, action_id, widget_id?, request_id?, ok: true}`: a tap on an action with `mqtt` was published directly and made no turn (see Actions that publish MQTT directly). Clients that do not know it ignore it. |
 | `surface_check` | client → gateway | `{scope: "home", widget_id, item_id, done}`: the user ticked or unticked an item of a `checklist` on a home tile. Applied at once, without an agent turn: the tile is stored with that flag changed (schedule, width and place kept) and every home client gets the `widget.put`. Owner connections only. An unknown tile or item is answered with a home `snapshot`. |
 | `surface_dismiss` | client → gateway | `{scope: "home", widget_id}`: the user closed a home tile. Applied at once, without an agent turn. A tile with a refresh schedule keeps it and is marked `dismissed` (a `widget.put` with `dismissed: true`): clients hide it until its next change, which clears the flag. A tile without a schedule is removed (`widget.remove`). Owner connections only. An unknown id is answered with a home `snapshot`. |
 
@@ -477,7 +590,9 @@ drops frames for a client whose send buffer is full) sends `surface_sync`.
 A `surface_event` becomes an ordinary user turn with the text
 `[surface action] <action_id>`, so the turn lock, approvals, steering and the
 transcript behave as if the user had typed it. Events are accepted only for
-action ids currently on that session's surface.
+action ids currently on that session's surface (or the home screen, for
+clients shown it). An action with `mqtt` may be published directly instead,
+without a turn; see Actions that publish MQTT directly.
 
 Session scoping follows the existing token rules: a non-owner token can only
 attach to, sync or act on its own sessions.

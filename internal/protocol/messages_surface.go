@@ -16,6 +16,8 @@ const (
 	TypeSurfaceDismiss MessageType = "surface_dismiss"
 	// client -> gateway: the user ticked or unticked a checklist item on a home tile
 	TypeSurfaceCheck MessageType = "surface_check"
+	// gateway -> client: an action's direct MQTT publish went out (no turn)
+	TypeSurfaceAck MessageType = "surface_ack"
 	// gateway -> client: run one of the tools the client declared
 	TypeClientCall MessageType = "client_call"
 	// client -> gateway: the outcome of a client_call
@@ -179,6 +181,18 @@ type SurfaceEvent struct {
 	RequestID  string `json:"request_id,omitempty"`
 	ActionID   string `json:"action_id"`
 	WidgetID   string `json:"widget_id,omitempty"` // empty when the action is on the canvas
+}
+
+// SurfaceAck tells the client that the action it activated was handled
+// without a turn: its fixed MQTT publish was sent. A failure is an
+// error_response instead. Clients that do not know the frame ignore it.
+type SurfaceAck struct {
+	BaseMessage
+	SessionKey string `json:"session_key,omitempty"`
+	RequestID  string `json:"request_id,omitempty"`
+	ActionID   string `json:"action_id"`
+	WidgetID   string `json:"widget_id,omitempty"`
+	OK         bool   `json:"ok"`
 }
 
 // SurfaceDismiss removes a home tile because the user closed it in the
