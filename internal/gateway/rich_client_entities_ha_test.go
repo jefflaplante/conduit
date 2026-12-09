@@ -136,7 +136,8 @@ func TestHACommandTimeouts(t *testing.T) {
 	start := time.Now()
 	r := hh.command(t, c, entityCmd("l1", "light.living_room", "turn_on", "", "", ""))
 	wantEntityResult(t, r, "l1", "light.living_room", "unavailable")
-	if r["error"] != "No answer in time; it may still have gone through." || !strings.Contains(hh.logs.String(), "result=timeout_unknown") {
+	if r["error"] != "No answer in time; it may still have gone through." || r["no_answer"] != true ||
+		!strings.Contains(hh.logs.String(), "result=timeout_unknown") {
 		t.Errorf("no answer: %v", r)
 	}
 	if recs := hh.audit.records(); !strings.HasPrefix(recs[len(recs)-1].Purpose, "result=timeout_unknown ") {

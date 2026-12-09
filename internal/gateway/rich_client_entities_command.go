@@ -34,8 +34,8 @@ import (
 //     commandTimeout). Such a slow command (scenes included) has
 //     its own per-connection bound of 4 and never runs inline on the read
 //     loop: over it, it is refused rate_limited (trySlowControl). No answer
-//     in time is unavailable, audited "timeout_unknown" (the device may
-//     have acted).
+//     in time is unavailable with no_answer, audited "timeout_unknown"
+//     (the device may have acted).
 //
 // The alarm code is only ever passed to Do: it is not logged, audited or
 // kept. Steps 2 and 3 write nothing but a rate-limited debug line, so a
@@ -176,8 +176,16 @@ func (g *Gateway) refuseEntity(tap entityTap, result, code, text, detail string)
 // replyEntity sends the entity_result for one command. Result.Internal is
 // never sent (the audit line carries it).
 func (g *Gateway) replyEntity(tap entityTap, r entities.Result) {
-	now := time.Now()
-	g.sendToClient(tap.client, &protocol.EntityResult{
+	g.sendToClient(tap.client, entityResultFrame(tap, r, time.Now()))
+}
+
+// entityResultFrame turns a Result into its entity_result. no_answer is
+// sent only with ok false and code unavailable (contract v1.6): a Result
+// that sets NoAnswer with any other outcome is sent without it, so a
+// client never shows "may still have gone through" for an answer that is
+// known.
+func entityResultFrame(tap entityTap, r entities.Result, now time.Time) *protocol.EntityResult {
+	return &protocol.EntityResult{
 		BaseMessage:  protocol.BaseMessage{Type: protocol.TypeEntityResult, ID: fmt.Sprintf("er_%d", now.UnixNano()), Timestamp: now},
 		RequestID:    tap.requestID,
 		Entity:       tap.entity,
@@ -187,7 +195,8 @@ func (g *Gateway) replyEntity(tap entityTap, r entities.Result) {
 		Needs:        r.Needs,
 		Prompt:       r.Prompt,
 		ConfirmToken: r.ConfirmToken,
-	})
+		NoAnswer:     r.NoAnswer && !r.OK && r.Code == entities.CodeUnavailable && r.Needs == "",
+	}
 }
 
 // auditEntityEvent is the commander's audit callback: it runs on the
