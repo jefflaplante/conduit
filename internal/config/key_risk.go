@@ -34,6 +34,7 @@ var riskSections = map[string]string{
 	"agent_heartbeat": "unattended runs and where alerts go",
 	"heartbeat":       "unattended runs",
 	"maintenance":     "data retention",
+	"home":            "device control",
 }
 
 // riskKeySubstrings mark a key anywhere in a path.
@@ -57,6 +58,12 @@ var riskKeySubstrings = []struct{ sub, reason string }{
 func KeyRisk(path []string) string {
 	if len(path) == 0 {
 		return ""
+	}
+	// What home devices the agent and clients may switch, and how. Refused
+	// by update_config outright (HomeSafetyChanged); classified here too
+	// so every prompt that shows the key flags it.
+	if IsHomeSafetyKey(path) {
+		return "home device safety policy (what may be switched without asking; the owner edits it in the config file)"
 	}
 	if r, ok := riskSections[strings.ToLower(path[0])]; ok {
 		return r

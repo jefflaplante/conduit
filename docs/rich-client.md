@@ -358,6 +358,210 @@ literally `*`. To keep a device's taps as turns while its topic stays exempt
 for the tool, or to block taps entirely, use `tool_policy` class
 `home.mqtt.publish` (`ask` or `deny`).
 
+### Home devices
+
+With `home.enabled` the gateway keeps a registry of home devices (lights,
+switches, fans, covers, locks, alarm panels, sensors) built from zigbee2mqtt
+and from plain MQTT topics, shows their live state in `entity` nodes and lets
+the owner control them with a tap, without an agent turn. The registry,
+sources and safety policy are `internal/entities`; the wiring is
+`internal/gateway/rich_client_entities*.go`. With `home.enabled` unset
+nothing is built and the gateway behaves exactly as without the feature.
+
+#### Config
+
+```json
+"home": {
+  "enabled": true,
+  "zigbee2mqtt": {"base_topic": "zigbee2mqtt", "max_devices_bytes": 0},
+  "mappings": [
+    {"id": "sensor.water_flow", "name": "Water flow", "topic": "acme/water/state",
+     "path": "flow", "unit": "L/min", "stale_after": "10m"},
+    {"id": "binary_sensor.shed_door", "name": "Shed door", "topic": "acme/shed/door",
+     "binary": {"on": "open", "off": "closed"}}
+  ],
+  "control": {
+    "tiers": {"direct": ["light", "switch", "fan"], "confirm": ["cover", "climate", "valve"]},
+    "entities": {"switch.coffee_plug": {"tier": "confirm"}},
+    "allow": ["lock.front_door"],
+    "rate": {"per_entity_burst": 5, "per_entity_per_minute": 60, "global_burst": 20, "global_per_minute": 300}
+  }
+}
+```
+
+| Key | Meaning |
+|---|---|
+| `enabled` | Turns the feature on. Requires `mqtt.enabled` (startup fails otherwise). |
+| `zigbee2mqtt` | The zigbee2mqtt source. `base_topic` (default `zigbee2mqtt`, no wildcards), `max_devices_bytes` (cap on the retained `bridge/devices` list, 0 = 8 MiB), optional `name` and `priority` (when two sources report one id, the higher priority wins). Absent or `null`: no zigbee2mqtt source, mappings only. |
+| `mappings` | Plain MQTT topics turned into read-only sensors: `id` (`sensor.*` or `binary_sensor.*`), `name`, `topic` (one exact topic), `path` (dot path into a JSON payload; empty = the whole payload), `unit`, `device_class`, `binary` (`on`/`off` values, required for `binary_sensor`), `stale_after` (a Go duration; after it without a message the sensor shows unavailable). At most 500. |
+| `control.tiers` | Which domains are `direct` (a tap acts at once), `confirm` (every tap asks first) or `locked` (asks first, and only entities on `allow` can be controlled at all). A list given replaces that tier's default (`direct`: light, switch, fan, media_player; `confirm`: cover, climate, valve; `locked`: lock, alarm_control_panel). `lock` and `alarm_control_panel` are always locked: listing them anywhere else is a startup error. Sensors take no tier. |
+| `control.entities` | Per-entity tier overrides, weaker or stricter, except that locks and alarms can only be `locked`. |
+| `control.allow` | Locked-tier entities that may be controlled (still with a confirmation; an alarm's disarm also asks for its code). |
+| `control.rate` | Command limits, per entity and for all entities together (defaults shown). Confirmation requests are limited separately per connection. |
+
+The whole policy and every mapping are checked when the config is loaded, so
+a bad one fails at startup with the offending key named. `home.enabled` and
+everything under `home.control` are refused by `update_config` (like
+`tool_policy`): the agent cannot add a lock to `allow` or make a garage door
+`direct`, whatever it is told; the owner edits them in the config file. The
+other `home` keys are ordinary device-control settings (flagged as sensitive
+in the approval prompt).
+
+The gateway subscribes to `<base_topic>/#` and to every mapping topic even
+when `mqtt.topics` does not list them; a filter already covered by
+`mqtt.topics` (for example `#`) is not subscribed twice. The broker replays
+retained messages on every (re)connect, so the device list and the last
+states are back after a restart.
+
+Commands need `mqtt.publish_allowed`. Without it every entity is read-only:
+it is sent with `controllable: false`, clients draw it without controls, and
+a command is answered `not_controllable`. Commands go through the same MQTT
+connection as the MQTT tool, with `mqtt.qos` (raised to at least 1 so the
+broker acknowledges), never retained. `mqtt.approval` does not apply: the
+tiers are the safety policy for taps.
+
+#### The entity node
+
+```json
+{"type": "entity", "entity": "light.kitchen_ceiling", "label": "Ceiling", "show": "auto"}
+```
+
+`entity` is required: `^[a-z_]+\.[a-z0-9_]+$`, at most 96 characters.
+`label` (optional) replaces the device's name on screen; `show` is `auto`
+(default), `toggle`, `slider`, `value` or `buttons`. It is a leaf and takes
+the common props (`id`, `tone`, layout). An id the gateway does not know is
+still a valid scene; it is sent as unavailable. The agent's guide `home`
+says when to use `entity` rather than an `action` with `mqtt`.
+
+#### Who is shown what
+
+A client gets entity state only when it is an owner connection, renders the
+surface (`surface.v1`) and declares `"entities"` in `client_hello.capabilities`.
+Other connections never receive device names or states and cannot send
+commands (their commands are answered `denied`). A client is shown the
+entities on the visible nodes of the home screen (home clients; hidden and
+dismissed tiles do not count) and of every session it has open (its canvas
+and pinned widgets that are not hidden), because a client keeps several
+threads and receives surface ops for all of them. The same set decides
+which entities it may command.
+
+#### `entity_state` (gateway to client)
+
+```json
+{"type": "entity_state", "snapshot": true, "entities": [
+  {"id": "light.kitchen_ceiling", "domain": "light", "name": "Kitchen ceiling",
+   "state": "on", "attributes": {"brightness": 62, "color_temp_k": 3000},
+   "capabilities": ["on_off", "brightness", "color_temp"],
+   "available": true, "controllable": true, "tier": "direct",
+   "ts": "2026-01-01T10:00:00Z"}
+]}
+```
+
+A snapshot (`snapshot: true`) is everything the client is shown; the client
+drops what is not in it, so an empty set is sent as `"entities": []`. It is
+sent after `client_hello`, after `surface_sync`, after a resync of the
+registry, and whenever the set of entities the client is shown changes (a
+scene op on a session it has open or on the home screen, a session it opens,
+a tile hidden, dismissed or removed). Otherwise changes go out as deltas
+(`snapshot` absent: merge by `id`), only with the entities that client is
+shown. An entity that disappears from the registry arrives as a placeholder:
+`state: "unknown"`, `available: false`, `controllable: false`, `name: ""`.
+
+Each client gets at most one `entity_state` frame per 250 ms (four a
+second), holding the latest state of every entity that changed in that
+time. Frames are queued without blocking; when a client's send buffer is
+full the frame is skipped and the client gets a full snapshot on a later
+tick instead (it is not disconnected for entity traffic). In a narrow race a
+delta can briefly show an older state than the snapshot just before it; the
+newer state follows on the next tick.
+
+#### `entity_command` (client to gateway) and `entity_result`
+
+```json
+{"type": "entity_command", "request_id": "ec_1", "entity": "light.kitchen_ceiling",
+ "action": "turn_on", "value": {"brightness": 40}}
+```
+
+```json
+{"type": "entity_result", "request_id": "ec_1", "entity": "light.kitchen_ceiling", "ok": true}
+```
+
+`request_id` is 1-64 characters of letters, digits, `_ . : -`. `action` is
+one of `turn_on`, `turn_off`, `toggle`, `set`, `open`, `close`, `stop`,
+`lock`, `unlock`, `arm`, `disarm`. `value` is absent or a JSON object of at
+most 8 members, each a number, a bool or a string of at most 64 bytes, and
+at most 1 KiB in all. A frame outside these bounds is answered `invalid`
+(with `request_id` and `entity` echoed only when they are usable, `""`
+otherwise). Checks, in order:
+
+| Check | Answer |
+|---|---|
+| Home devices are off | `unavailable` (nothing recorded) |
+| Not an owner connection with the `entities` capability | `denied` |
+| Malformed frame | `invalid` |
+| Gateway draining (checked on arrival and again before acting) | `unavailable`, nothing sent |
+| The entity is not on a scene the client is shown | `not_shown` (before anything about the entity is looked up) |
+| The tool policy table answers `deny` for `home.<domain>.<action>` (`home.light.turn_on`) | `denied` |
+| It answers `ask` | `denied`, with a message to ask the assistant: a tap has no turn to ask in |
+| Unknown or unavailable device, or broker not connected | `unavailable` |
+| Not controllable (sensor, locked and not allowed, read-only) | `not_controllable` |
+| Action or value does not suit the device | `invalid` |
+| Confirm needed, rate limits | see below |
+| Publish failed or not acknowledged within 3 seconds | `failed` (it may still reach the device) |
+
+The policy table is enforced here even while the tool policy is otherwise in
+shadow mode, as for direct MQTT publishes; with `tool_policy.mode: off` it
+does not apply. Note that a `tool_policy.default` of `ask` refuses every tap.
+
+Two-step commands. Every command on a `confirm` or `locked` entity, and every
+`unlock`, is first answered
+
+```json
+{"type": "entity_result", "request_id": "ec_2", "entity": "cover.garage_door", "ok": false,
+ "needs": "confirm", "prompt": "Open “Garage door” (cover.garage_door)?", "confirm_token": "ct_..."}
+```
+
+and carried out when the client re-sends the same entity, action and value
+with a new `request_id` and that `confirm_token`. `disarm` always answers
+`needs: "code"`, and the re-send carries the typed `code` as well. A token is
+bound to the connection, the device, the action and the value, is single use
+and expires after 60 seconds; a mismatch or an expired token gets `needs`
+again with a fresh token. Tokens of a connection are dropped when it closes.
+`prompt` is written by the gateway from the registry's name and the id,
+never from the node's label. After 5 wrong codes in 10 minutes an alarm's
+disarm is refused (`rate_limited`) for 5 minutes. The code is used for that
+one publish only: it is never logged, audited or stored, and the frame's own
+`String`/`LogValue` leave it out.
+
+Rate limits: per entity 5 commands at once then 60 a minute, 20 at once and
+300 a minute across all entities (configurable under `control.rate`);
+confirmation requests 10 at once then 30 a minute per connection. A refused
+command is `rate_limited`.
+
+The state change itself arrives as `entity_state`, not in the result.
+
+#### Audit
+
+Every decision, refused or carried out, writes a log line (entity, action,
+tier, result, client; the underlying error at warn for failures; never a
+value or code) and a record in the tool policy decision log with class
+`home.<domain>.<action>` (`home.invalid` for a frame without a valid entity
+or action), origin `tap`, tool `entity_command` and target the entity id.
+`decision` is the table's answer; the outcome leads `purpose`:
+`result=<outcome> action=<action> tier=<tier> entity="<id>" client="<name>"`,
+gateway fields first and the entity id and client name last, `%q`-quoted.
+Outcomes are `ok`, `needs_confirm`, `needs_code`, `wrong_code`,
+`code_lockout`, `draining`, `policy_deny`, `policy_ask` or a result code.
+
+#### When the broker is down
+
+Sources keep the last state they saw; zigbee2mqtt's own availability and
+bridge state mark devices unavailable when it reports them. A command while
+the broker is not connected is answered `unavailable` and nothing is queued
+or retried. Mapped sensors with `stale_after` turn unavailable when their
+topic goes quiet. After a reconnect the retained messages bring the state
+back.
+
 ### Icons
 
 An `icon` node draws a symbol by `name` in the client's own artwork (`size`

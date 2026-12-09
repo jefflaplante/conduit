@@ -1,0 +1,212 @@
+package gateway
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"conduit/internal/entities"
+	"conduit/internal/policy"
+	"conduit/internal/protocol"
+)
+
+// entity_command: a tap on an entity node's control, carried out without a
+// turn. The order of checks:
+//
+//  1. home devices off: unavailable (nothing is configured to act on);
+//  2. not an owner connection, or no "entities" capability: denied;
+//  3. a malformed frame (request id, entity id, action, value shape and
+//     size): invalid;
+//  4. the gateway is draining: unavailable;
+//  5. off the read loop, with the shown set computed now: an entity the
+//     client is not shown goes straight to the commander, which answers
+//     not_shown before it looks at anything else;
+//  6. the tool policy table for home.<domain>.<action>: deny refuses
+//     (denied), ask refuses too (denied: a device control has no turn to
+//     ask in; the user asks the assistant instead);
+//  7. Commander.Do (availability, controllability, value, confirmation
+//     or code, rate limits, publish), with a 3-second budget.
+//
+// The alarm code is only ever passed to Do: it is not logged, audited or
+// kept. Every refusal and every outcome is audited (auditEntity).
+
+const (
+	// entityCommandTimeout bounds one command, publish included.
+	entityCommandTimeout = 3 * time.Second
+	// entityCommandTool names these decisions in the policy log.
+	entityCommandTool = "entity_command"
+)
+
+func validEntityAction(a string) bool {
+	for _, x := range protocol.EntityActions {
+		if a == x {
+			return true
+		}
+	}
+	return false
+}
+
+// entityTap is one command and what is known about it for the reply, the
+// log and the audit. Only validated fields are kept.
+type entityTap struct {
+	client    *Client
+	requestID string // echoed; "" when the frame's was unusable
+	entity    string // echoed; "" when the frame's was unusable
+	action    string // "" when unusable
+}
+
+func (t entityTap) class() string { return entityClass(t.entity, t.action) }
+
+func (g *Gateway) handleEntityCommand(client *Client, msg *protocol.EntityCommand) {
+	tap := entityTap{client: client}
+	if protocol.ValidEntityRequestID(msg.RequestID) {
+		tap.requestID = msg.RequestID
+	}
+	if entities.ValidID(msg.Entity) {
+		tap.entity = msg.Entity
+	}
+	if validEntityAction(msg.Action) {
+		tap.action = msg.Action
+	}
+	h := g.homeEntities
+	if h == nil {
+		// Home devices are off: answer so the client can revert at once,
+		// but record nothing (no feature, no decision).
+		g.replyEntity(tap, entities.Result{Code: entities.CodeUnavailable, Error: "Home devices are not enabled on this gateway."})
+		return
+	}
+	if !client.Owner || !client.EntitiesCapable() {
+		g.refuseEntity(tap, "", entities.CodeDenied, "Not allowed.", "not an owner connection with the entities capability")
+		return
+	}
+	value, err := msg.Validate()
+	if err != nil {
+		g.refuseEntity(tap, "", entities.CodeInvalid, "Invalid command.", err.Error())
+		return
+	}
+	if g.draining() {
+		g.refuseEntity(tap, "draining", entities.CodeUnavailable, "The gateway is restarting; nothing was sent.", "")
+		return
+	}
+	req := entities.Request{
+		Origin:       entities.OriginTap,
+		Conn:         client.ID,
+		Command:      entities.Command{Entity: tap.entity, Action: tap.action, Value: value},
+		ConfirmToken: msg.ConfirmToken,
+		Code:         msg.Code,
+	}
+	// The publish waits for the broker: off the read loop, bounded per
+	// connection like other control frames. It finishes even if the
+	// connection goes away, since the tap was already made.
+	g.runControl("entity_command", client, func() { g.runEntityCommand(h, tap, req) })
+}
+
+func (g *Gateway) runEntityCommand(h *homeEntities, tap entityTap, req entities.Request) {
+	if g.draining() {
+		g.refuseEntity(tap, "draining", entities.CodeUnavailable, "The gateway is restarting; nothing was sent.", "")
+		return
+	}
+	shown := idSet(g.shownEntities(tap.client))
+	req.Shown = func(id string) bool { _, ok := shown[id]; return ok }
+	if req.Shown(tap.entity) {
+		switch g.entityPolicy(tap.client, tap.class(), tap.entity) {
+		case policy.Deny:
+			g.refuseEntity(tap, "policy_deny", entities.CodeDenied,
+				"The tool policy does not allow this control; nothing was sent.", "tool policy: deny")
+			return
+		case policy.Ask:
+			g.refuseEntity(tap, "policy_ask", entities.CodeDenied,
+				"This device needs the assistant's approval under the tool policy: ask the assistant to do it.", "tool policy: ask")
+			return
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), entityCommandTimeout)
+	defer cancel()
+	g.replyEntity(tap, h.cmd.Do(ctx, req)) // Do audits through auditEntityEvent
+}
+
+// refuseEntity answers a command the gateway refused before the commander
+// and audits it. result defaults to the code.
+func (g *Gateway) refuseEntity(tap entityTap, result, code, text, detail string) {
+	if result == "" {
+		result = code
+	}
+	g.auditEntity(tap.client, tap.entity, tap.action, "", result, detail)
+	g.replyEntity(tap, entities.Result{Code: code, Error: text})
+}
+
+// replyEntity sends the entity_result for one command. Result.Internal is
+// never sent (the audit line carries it).
+func (g *Gateway) replyEntity(tap entityTap, r entities.Result) {
+	now := time.Now()
+	g.sendToClient(tap.client, &protocol.EntityResult{
+		BaseMessage:  protocol.BaseMessage{Type: protocol.TypeEntityResult, ID: fmt.Sprintf("er_%d", now.UnixNano()), Timestamp: now},
+		RequestID:    tap.requestID,
+		Entity:       tap.entity,
+		OK:           r.OK,
+		Code:         r.Code,
+		Error:        r.Error,
+		Needs:        r.Needs,
+		Prompt:       r.Prompt,
+		ConfirmToken: r.ConfirmToken,
+	})
+}
+
+// auditEntityEvent is the commander's audit callback: it runs on the
+// command's goroutine, inside Do.
+func (g *Gateway) auditEntityEvent(ev entities.AuditEvent) {
+	var client *Client
+	if g.ws != nil && ev.Conn != "" {
+		g.ws.ClientMu.RLock()
+		client = g.ws.Clients[ev.Conn]
+		g.ws.ClientMu.RUnlock()
+	}
+	if client == nil {
+		client = &Client{ID: ev.Conn} // the connection closed meanwhile
+	}
+	action := ev.Action
+	if !validEntityAction(action) {
+		action = ""
+	}
+	g.auditEntity(client, ev.Entity, action, string(ev.Tier), ev.Result, ev.Detail)
+}
+
+// auditEntity writes the structured log line and the policy decision
+// record for one command decision. No command value is ever passed here,
+// so an alarm code cannot reach either. In the policy record the class is
+// home.<domain>.<action>, the origin "tap", the target the entity id, and
+// purpose starts with the outcome: the fields the gateway chooses come
+// first and unquoted, the entity id and client name (chosen by others)
+// last and quoted, so they cannot pose as gateway fields or push one past
+// the engine's clip. detail (the underlying error, which may hold broker
+// text) goes to the log line only.
+func (g *Gateway) auditEntity(client *Client, entity, action, tier, result, detail string) {
+	attrs := []any{
+		"component", "home", "entity", entity, "action", action, "tier", tier, "result", result,
+		"client", client.ClientName(), "client_id", client.ID,
+	}
+	if detail != "" {
+		attrs = append(attrs, "detail", detail)
+	}
+	switch result {
+	case "ok", "needs_confirm", "needs_code":
+		g.logger.Info("home entity command", attrs...)
+	default:
+		g.logger.Warn("home entity command", attrs...)
+	}
+	eng := g.actionMQTT.audit
+	if eng == nil {
+		return
+	}
+	if tier == "" {
+		tier = "-"
+	}
+	shownAction := action
+	if shownAction == "" {
+		shownAction = "-"
+	}
+	purpose := fmt.Sprintf("result=%s action=%s tier=%s entity=%q client=%q",
+		result, shownAction, tier, entity, client.ClientName())
+	eng.Observe(tapContext(client, client.SessionKey()), entityCommandTool, purpose,
+		[]policy.Action{{Class: entityClass(entity, action), Target: entity}})
+}

@@ -108,6 +108,19 @@ func (s *tokenStore) evictFromLargest() {
 	}
 }
 
+// forget drops every token of conn.
+func (s *tokenStore) forget(conn string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	keep := s.list[:0]
+	for _, p := range s.list {
+		if p.conn != conn {
+			keep = append(keep, p)
+		}
+	}
+	s.list = keep
+}
+
 // prune drops expired tokens. Caller holds s.mu.
 func (s *tokenStore) prune(now time.Time) {
 	keep := s.list[:0]

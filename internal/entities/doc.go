@@ -85,4 +85,6 @@
 //     commander, Close included, but must hand off to per-connection send
 //     queues without blocking. Report OnSubscriberPanic in the log.
 //   - Commander.Do reads Request.Code only for disarm.
+//   - Call Commander.ForgetConn when a connection closes; its tokens
+//     can never be used again.
 package entities

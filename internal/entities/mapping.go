@@ -92,22 +92,11 @@ func NewMappings(name string, cfgs []MappingConfig, reg *Registry, priority int,
 	if now == nil {
 		now = time.Now
 	}
-	if len(cfgs) > maxMappings {
-		return nil, fmt.Errorf("entities: %d topic mappings exceed the limit of %d", len(cfgs), maxMappings)
+	byTopic, err := buildMappings(cfgs)
+	if err != nil {
+		return nil, err
 	}
-	m := &Mappings{name: name, reg: reg, now: now, byTopic: map[string][]*mapping{}}
-	ids := map[string]bool{}
-	for i, c := range cfgs {
-		mp, err := validateMapping(c)
-		if err != nil {
-			return nil, fmt.Errorf("entities: mapping %d: %w", i, err)
-		}
-		if ids[c.ID] {
-			return nil, fmt.Errorf("entities: mapping %d: duplicate id %q", i, c.ID)
-		}
-		ids[c.ID] = true
-		m.byTopic[c.Topic] = append(m.byTopic[c.Topic], mp)
-	}
+	m := &Mappings{name: name, reg: reg, now: now, byTopic: byTopic}
 	if err := reg.Register(m, priority); err != nil {
 		return nil, err
 	}
@@ -121,6 +110,33 @@ func NewMappings(name string, cfgs []MappingConfig, reg *Registry, priority int,
 		return nil, err
 	}
 	return m, nil
+}
+
+// ValidateMappings checks mapping configs the way NewMappings does, without
+// a registry, so a bad config can be refused when it is loaded.
+func ValidateMappings(cfgs []MappingConfig) error {
+	_, err := buildMappings(cfgs)
+	return err
+}
+
+func buildMappings(cfgs []MappingConfig) (map[string][]*mapping, error) {
+	if len(cfgs) > maxMappings {
+		return nil, fmt.Errorf("entities: %d topic mappings exceed the limit of %d", len(cfgs), maxMappings)
+	}
+	byTopic := map[string][]*mapping{}
+	ids := map[string]bool{}
+	for i, c := range cfgs {
+		mp, err := validateMapping(c)
+		if err != nil {
+			return nil, fmt.Errorf("entities: mapping %d: %w", i, err)
+		}
+		if ids[c.ID] {
+			return nil, fmt.Errorf("entities: mapping %d: duplicate id %q", i, c.ID)
+		}
+		ids[c.ID] = true
+		byTopic[c.Topic] = append(byTopic[c.Topic], mp)
+	}
+	return byTopic, nil
 }
 
 func validateMapping(c MappingConfig) (*mapping, error) {

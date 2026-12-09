@@ -125,6 +125,10 @@ type Gateway struct {
 	// actionMQTT publishes the fixed MQTT message of a tapped surface
 	// action without a turn (rich_client_action_mqtt.go).
 	actionMQTT actionMQTT
+	// homeEntities is the home device registry behind entity nodes,
+	// entity_state and entity_command (rich_client_entities*.go); nil
+	// unless home.enabled.
+	homeEntities *homeEntities
 
 	// Cognition (optional): Brain cognitive architecture, REM cycle and SPAR
 	// reflection (session-end detection and metrics). Held by value so a
@@ -451,6 +455,9 @@ func New(cfg *config.Config) (*Gateway, error) {
 	if gw.mqttService != nil {
 		gw.actionMQTT.svc = mqtt.NewServiceAdapter(gw.mqttService)
 	}
+	// Home devices (home.enabled): sources fed by the same MQTT service,
+	// commands through the same broker connection and policy engine.
+	gw.initHomeEntities(cfg)
 
 	// Register MCP tools now that the registry is fully populated.
 	if mcpServer != nil {

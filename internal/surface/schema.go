@@ -76,8 +76,9 @@ const (
 	kindObjects
 	kindRows
 	kindID
-	kindLink // an http or https address the client opens in the user's browser
-	kindMQTT // an action's fixed MQTT publish (action_mqtt.go)
+	kindLink   // an http or https address the client opens in the user's browser
+	kindMQTT   // an action's fixed MQTT publish (action_mqtt.go)
+	kindEntity // a home entity id (entity_node.go)
 )
 
 type propSpec struct {
@@ -339,6 +340,8 @@ var specs = map[string]nodeSpec{
 		"confirm":   str(false),
 		"mqtt":      {kind: kindMQTT},
 	}},
+	// A home device's state and controls (entity_node.go).
+	"entity": entityNodeSpec,
 }
 
 // linkProp is accepted on every node, like "id" and "tone": the whole node
@@ -604,6 +607,8 @@ func (v *validator) prop(ps propSpec, val interface{}, path string) error {
 		}
 	case kindMQTT:
 		return validateActionMQTT(val, path)
+	case kindEntity:
+		return validateEntityRef(val, path)
 	case kindBool:
 		if _, ok := val.(bool); !ok {
 			return verr(path, "must be true or false")

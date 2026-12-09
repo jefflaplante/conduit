@@ -51,6 +51,7 @@ type Client struct {
 	surface     bool               // declared surface.v1 in client_hello (rich_client.go)
 	templates   []surface.Template // layouts the client offered in client_hello (rich_client.go)
 	home        bool               // owner client that declared surface.home.v1 (rich_client_home.go)
+	entities    bool               // owner surface client that declared "entities" (rich_client_entities.go)
 	sessionInfo bool               // declared session.info.v1 in client_hello (rich_client_session.go)
 	clientName  string             // what the client called itself in client_hello, sanitized (rich_client_display.go)
 	clientTools []string           // tools it declared in client_hello and the gateway accepted (rich_client_calls.go)
@@ -385,6 +386,8 @@ func (g *Gateway) handleClientRead(ctx context.Context, client *Client) {
 
 		// A device call waiting on this connection cannot be answered now.
 		g.failClientCalls(client)
+		// Nor can its entity confirmations be used; stop pushing to it.
+		g.forgetEntityClient(client)
 
 		// Sessions this connection asked to be stopped when nobody has
 		// them open start their grace period now.
@@ -462,6 +465,8 @@ func (g *Gateway) handleClientRead(ctx context.Context, client *Client) {
 			g.runSafe("client_result", client, func() { g.handleClientResult(client, msg) })
 		case *protocol.SurfaceDismiss:
 			g.runControl("surface_dismiss", client, func() { g.handleSurfaceDismiss(client, msg) })
+		case *protocol.EntityCommand:
+			g.handleEntityCommand(client, msg)
 		case *protocol.HealthCheck:
 			g.sendToClient(client, &protocol.HealthCheck{
 				BaseMessage: protocol.BaseMessage{
