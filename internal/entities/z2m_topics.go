@@ -49,6 +49,10 @@ type TopicEntity struct {
 	// Commandable: the source has a command path for this entity at all
 	// (a settable property), whatever the policy says. Sensors are not.
 	Commandable bool
+	// Props are the device properties a set message may carry for this
+	// entity: its settable state, brightness, colour temperature and
+	// position properties (what the source itself would publish for it).
+	Props []string
 	// InRegistry: the registry holds the entity; View is its current view
 	// (tier, controllable) when it does.
 	InRegistry bool
@@ -109,7 +113,7 @@ func (z *Z2M) ClassifyTopic(topic string) TopicInfo {
 		info.Role, best = r, name
 		found = found[:0]
 		for _, e := range d.entities {
-			found = append(found, TopicEntity{ID: e.id, Commandable: e.settable})
+			found = append(found, TopicEntity{ID: e.id, Commandable: e.settable, Props: e.settableProps()})
 		}
 	}
 	z.specMu.RUnlock()
@@ -118,6 +122,34 @@ func (z *Z2M) ClassifyTopic(topic string) TopicInfo {
 	}
 	info.Entities = found
 	return info
+}
+
+// settableProps lists the properties a set message for e may carry.
+// Only immutable fields are read.
+func (e *z2mEntity) settableProps() []string {
+	var out []string
+	if e.stateProp != "" && e.stateSettable {
+		out = append(out, e.stateProp)
+	}
+	if e.brightProp != "" && hasCapList(e.caps, CapBrightness) {
+		out = append(out, e.brightProp)
+	}
+	if e.ctProp != "" && hasCapList(e.caps, CapColorTemp) {
+		out = append(out, e.ctProp)
+	}
+	if e.posProp != "" && e.posSettable {
+		out = append(out, e.posProp)
+	}
+	return out
+}
+
+func hasCapList(caps []string, c string) bool {
+	for _, x := range caps {
+		if x == c {
+			return true
+		}
+	}
+	return false
 }
 
 // DevicesReceived is when a bridge/devices list was last accepted (zero

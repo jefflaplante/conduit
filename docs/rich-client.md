@@ -640,7 +640,7 @@ explicit `turn_on`/`turn_off` it means now), then the tier:
 
 | Tier | Interactive turn | Non-interactive turn (cron, heartbeat, sub-agent, automation token) |
 |---|---|---|
-| `direct`, topic exempt in `mqtt.approval` | sent at once | refused (needs approval, which fails closed) |
+| `direct`, topic exempt in `mqtt.approval` | sent at once (not for a turn resumed after a restart or any wake: those need approval) | refused (needs approval, which fails closed) |
 | `direct`, not exempt | owner approval | refused (approval fails closed) |
 | `confirm` | owner approval, exemptions ignored | refused (approval fails closed) |
 | `locked` (on `control.allow`) | owner approval, exemptions ignored | refused before asking |
@@ -649,7 +649,9 @@ explicit `turn_on`/`turn_off` it means now), then the tier:
 "Exempt" is the MQTT tool's own check (`MQTTServiceStatus.PublishNeedsApproval`)
 on the topic the command compiles to (`<base>/<friendly name>/set`); only
 zigbee2mqtt commands have one, so entities of any other source always need
-approval. The exemption only spares a live conversation the prompt: the
+approval. The exemption only spares a live conversation the prompt (a
+turn resumed after a restart keeps the owner's interactive origin but
+never takes this shortcut, nor does any wake): the
 same settings also serve the owner's own taps, and an owner who exempted
 topics for tap buttons must not find that a scheduled job, a wake, a
 sub-agent or an MCP client can switch those devices. A non-interactive
@@ -692,44 +694,62 @@ gateway's description>. The device has not confirmed it yet."; the model
 was already told, in the pending result, to check the device's state
 before saying it changed. Numbers in a value are rounded before the
 description is written (whole numbers for brightness, percentage,
-position and colour temperature, one decimal for temperatures), so the
-value that runs is exactly the one shown. A prepared command always
+position and colour temperature, one decimal for temperatures; a
+brightness, percentage or position strictly between 0 and 1 becomes 1, so
+"dim to minimum" never turns a light off), so the value that runs is
+exactly the one shown. A prepared command always
 carries the device's identity; an agent request without one is refused.
 
-A `Chain` result quotes its steps' output, so it is enveloped as
-untrusted when any step used `Home` or another tool with third-party
-output.
+A `Chain` result quotes its steps' output and errors, so it is enveloped
+as untrusted when any step of `Home` or another tool with third-party
+output (or a nested `Chain`) left either, skipped or not.
 
 #### Raw MQTT actions and home devices
 
 An `action` node's fixed MQTT publish (see "When a tap is a direct
 publish") would otherwise get around the entity tiers. With a zigbee2mqtt
-source the direct path fails closed under the configured base topic
-(`gateway/rich_client_entities_guard.go`). It allows only
-`<base>/<friendly name>/set` (or `/set/<attribute>`) of a device that:
+source the direct path fails closed under the configured base topic: the
+publish goes out only when `entities.Z2M.CheckRawPublish` allows it
+(`internal/entities/z2m_raw.go`, called by
+`gateway/rich_client_entities_guard.go`; the phase-0 hook is
+`actionMQTT.guard(topic, payload)`). All of these must hold:
 
-- is in the current device list and derives at least one entity
-  (nothing under the base topic passes before the first list arrives);
-- has every derived entity in the registry (a device the registry holds
-  only in part, because it was full, cannot be judged);
-- has no commandable entity that is not `direct` and controllable.
-  Entities with no command path (the power or energy meter of a plug, a
-  switch's temperature sensor, a battery) do not count; one confirm or
-  locked entity, or one the policy makes uncontrollable (a lock not on
-  `allow`, everything while `mqtt.publish_allowed` is off), refuses the
-  whole device. Friendly names may contain `/`; the longest known name
-  wins.
+- the topic is `<base>/<friendly name>/set` (a JSON object payload) or
+  `<base>/<friendly name>/set/<property>` (the bare value; one path
+  segment);
+- a device list has arrived, the device is in it and every entity derived
+  from it is in the registry (a device the registry holds only in part,
+  because it was full, cannot be judged);
+- no entity of the device, read-only or not, has a tier other than
+  `direct` (a lock whose state is read-only, or a cover beside a light,
+  refuses the whole device);
+- the device has at least one commandable entity, and every commandable
+  entity is controllable (a lock not on `allow` is not; nothing is while
+  `mqtt.publish_allowed` is off). Sensors (a plug's power meter, a
+  switch's temperature, a battery) are not commandable and do not count;
+- every key set is a property those entities govern (their settable
+  `state`/`state_<gang>`, `brightness`, `color_temp`, `position`), or
+  `transition`. Anything the entity model does not map refuses: a garage
+  opener's `trigger`, a thermostat's `occupied_heating_setpoint` or
+  `system_mode`, `power_on_behavior`, `child_lock`; so does a payload that
+  is not one JSON object. Values are not range-checked here (zigbee2mqtt
+  and the device do that), only keys.
 
-Everything else under the base topic is refused with `mqtt_refused` and the
-usual audit, telling the user to use the device's own control: bridge
-requests (`<base>/bridge/...`: permit joining, removing or renaming
-devices), devices zigbee2mqtt has not announced or the source derives
-nothing from, `/get`, and state and availability topics (a message there
-would forge the state the entity controls show, or be stored and applied
-when the device is announced). Topics outside the base topic are left to
-the exemption gate as before. The guard covers one zigbee2mqtt instance,
-the one at `home.zigbee2mqtt.base_topic`; another instance on another base
-topic is outside it.
+Everything else under the base topic is refused: bridge requests
+(`<base>/bridge/...`: permit joining, removing or renaming devices),
+devices zigbee2mqtt has not announced or the source derives nothing from,
+`/get`, state and availability topics (a message there would forge the
+state the entity controls show, or be stored and applied when the device
+is announced), and everything before the first device list. The client
+gets `mqtt_refused`, told to use the device's own control; the audit
+record's `result=` is the precise reason: `guard_no_device_list`,
+`guard_bridge`, `guard_unknown_device`, `guard_not_set_topic`,
+`guard_partial_registry`, `guard_non_direct`, `guard_no_commandable`,
+`guard_not_controllable`, `guard_unmapped_key` or `guard_invalid_payload`.
+Topics outside the base topic are left to the exemption gate as before.
+The guard covers one zigbee2mqtt instance, the one at
+`home.zigbee2mqtt.base_topic`; another instance on another base topic is
+outside it.
 
 #### Health
 

@@ -222,9 +222,28 @@ func TestPrepareCanonicalValue(t *testing.T) {
 	if p.Command.Value["target_temperature"] != 20.4 || !strings.HasSuffix(p.Text, "target_temperature 20.4") {
 		t.Errorf("climate: %+v %q", p.Command.Value, p.Text)
 	}
-	// Rounding happens before validation: 0.4 % is 0 %, which turn_on refuses.
-	if _, err := f.cmd.Prepare(Command{Entity: "light.kitchen_ceiling", Action: ActionTurnOn, Value: map[string]any{"brightness": 0.4}}); CodeOf(err) != CodeInvalid {
-		t.Errorf("brightness 0.4: %v", err)
+	// Just above 0 is the minimum, never off; exactly 0 stays 0.
+	for _, c := range []struct {
+		action string
+		in     float64
+		want   float64
+	}{{ActionSet, 0.4, 1}, {ActionTurnOn, 0.4, 1}, {ActionSet, 0.001, 1}, {ActionSet, 0, 0}, {ActionSet, 1.4, 1}, {ActionSet, 99.6, 100}} {
+		p, err := f.cmd.Prepare(Command{Entity: "light.kitchen_ceiling", Action: c.action, Value: map[string]any{"brightness": c.in}})
+		must(t, err)
+		if p.Command.Value["brightness"] != c.want {
+			t.Errorf("%s brightness %v -> %v, want %v", c.action, c.in, p.Command.Value["brightness"], c.want)
+		}
+	}
+	for k, in := range map[string]float64{"percentage": 0.2, "position": 0.9} {
+		if got := canonicalValue(map[string]any{k: in})[k]; got != 1.0 {
+			t.Errorf("%s %v -> %v", k, in, got)
+		}
+		if got := canonicalValue(map[string]any{k: 0.0})[k]; got != 0.0 {
+			t.Errorf("%s 0 -> %v", k, got)
+		}
+	}
+	if got := canonicalValue(map[string]any{"color_temp_k": 0.4})["color_temp_k"]; got != 0.0 {
+		t.Errorf("color_temp_k keeps plain rounding: %v", got)
 	}
 	// The value executed is the prepared one.
 	in := map[string]any{"brightness": 33.3}

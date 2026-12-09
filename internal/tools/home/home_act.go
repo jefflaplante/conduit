@@ -24,7 +24,9 @@ import (
 //     the MQTT tool would publish the same topic without asking
 //     (HomePrepared.Exempt); confirm always needs approval; locked always
 //     needs approval and is refused outright from a non-interactive turn
-//     (cron, heartbeat, wake, sub-agent, MCP, automation token). The
+//     (cron, heartbeat, wake, sub-agent, MCP, automation token); a turn
+//     resumed after a restart, though interactive, never takes the
+//     exemption shortcut (liveTurn). The
 //     exemption is the owner's choice for their own taps and the MQTT
 //     tool; it never lets a turn without a person in it switch a device,
 //     so from such a turn every command needs approval, which fails
@@ -88,7 +90,7 @@ func (t *Tool) act(ctx context.Context, args map[string]interface{}) *types.Tool
 		}
 	case entities.TierConfirm:
 	default: // direct
-		needsApproval = !(p.Exempt && caller.Interactive)
+		needsApproval = !(p.Exempt && liveTurn(ctx, caller))
 	}
 	if !needsApproval {
 		return executed(p, t.svc.HomeExecute(ctx, p.Prepared, caller), false)
@@ -139,6 +141,19 @@ func (t *Tool) requestApproval(ctx context.Context, p types.HomePrepared, caller
 	}
 	t.svc.HomeAudit(p.Command.Entity, p.Command.Action, p.Tier, result, "", caller)
 	return res
+}
+
+// liveTurn reports whether a person is in this turn now: an interactive
+// origin that is not a wake. A turn resumed after a restart keeps the
+// owner's interactive origin (so it may still ask them to approve), but
+// nobody just asked for anything, so it never takes the exemption
+// shortcut. Only the shortcut looks at this; how such turns are classified
+// elsewhere is unchanged.
+func liveTurn(ctx context.Context, caller types.HomeCaller) bool {
+	if !caller.Interactive || caller.Source == types.WakeSourceRestartResume {
+		return false
+	}
+	return types.WakeSource(ctx) == ""
 }
 
 func (t *Tool) approver() approval.Requester {

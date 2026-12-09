@@ -22,7 +22,7 @@ COMMANDS AND VALUES (by domain)
 A device only takes what its capabilities list (get shows them). toggle is turned into turn_on or turn_off from the state the gateway knows, and that is what is approved and sent.
 
 TIERS AND APPROVAL
-- direct (lights, switches, fans by default): needs the owner's approval, unless this is a live conversation with the owner and the owner exempted the device's MQTT topic from approval (mqtt.approval), as for the MQTT tool; then it is sent at once. From a scheduled job, heartbeat, sub-agent or automation every command needs approval, which cannot be given there, so nothing is sent.
+- direct (lights, switches, fans by default): needs the owner's approval, unless this is a live conversation with the owner (not one resumed after a restart) and the owner exempted the device's MQTT topic from approval (mqtt.approval), as for the MQTT tool; then it is sent at once. From a scheduled job, heartbeat, sub-agent or automation every command needs approval, which cannot be given there, so nothing is sent.
 - confirm (covers, thermostats, valves by default): always needs the owner's approval.
 - locked (locks, alarms): controllable only if the owner put it on home.control.allow; always needs approval, and only from a live conversation with the owner: never from a scheduled job, heartbeat, sub-agent or automation.
 Approval works like the MQTT tool's: the owner gets a prompt in this chat written by the gateway from the device's own name and id, and replies YES <code>. Until then nothing is sent; do not re-issue the command. The command that runs is the one approved, for the device it was checked against: if the device went offline or the id now names another device, it is refused.

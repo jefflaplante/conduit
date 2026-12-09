@@ -53,8 +53,10 @@ const chainToolName = "Chain"
 // chainUntrustedSources lists the tools with third-party output that the
 // steps of a Chain run used (from its step_results), so the Chain result,
 // which quotes each step's output, is enveloped as theirs would be. A
-// nested Chain step counts too: its own steps are not visible here.
-// Skipped steps produced nothing.
+// nested Chain step counts too: its own steps are not visible here. A
+// step counts when the Chain output quotes anything of it, output or
+// error text, whether it was skipped or not (a step skipped through
+// on_error: skip still has its error printed).
 func chainUntrustedSources(res *types.ToolResult) []string {
 	if res == nil {
 		return nil
@@ -62,7 +64,7 @@ func chainUntrustedSources(res *types.ToolResult) []string {
 	steps, _ := res.Data["step_results"].([]chain.StepResult)
 	var out []string
 	for _, st := range steps {
-		if st.Skipped || !(untrustedOutputTools[st.ToolName] || st.ToolName == chainToolName) {
+		if st.Output == "" && st.Error == "" || !(untrustedOutputTools[st.ToolName] || st.ToolName == chainToolName) {
 			continue
 		}
 		if !containsString(out, st.ToolName) {

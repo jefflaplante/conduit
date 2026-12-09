@@ -24,6 +24,11 @@ const (
 	energyExp    = `{"type":"numeric","name":"energy","property":"energy","access":1,"unit":"kWh"}`
 	tempExp      = `{"type":"numeric","name":"temperature","property":"temperature","access":1,"unit":"°C"}`
 	batteryExp   = `{"type":"numeric","name":"battery","property":"battery","access":1,"unit":"%"}`
+	contactExp   = `{"type":"binary","name":"contact","property":"contact","access":1,"value_on":false,"value_off":true}`
+	triggerExp   = `{"type":"binary","name":"trigger","property":"trigger","access":2,"value_on":true,"value_off":false}`
+	climateExp   = `{"type":"climate","features":[{"type":"numeric","name":"occupied_heating_setpoint","property":"occupied_heating_setpoint","access":7}]}`
+	lockROExp    = `{"type":"lock","features":[{"type":"binary","name":"state","property":"state","access":1,"value_on":"LOCK","value_off":"UNLOCK"}]}`
+	powerOnExp   = `{"type":"enum","name":"power_on_behavior","property":"power_on_behavior","access":7,"values":["off","on"]}`
 )
 
 func guardDevice(ieee, name string, exposes ...string) string {
@@ -33,21 +38,30 @@ func guardDevice(ieee, name string, exposes ...string) string {
 
 // guardDevices: a metering plug, a switch with a temperature sensor, a
 // light with a battery, a lock, a light and a lock in one device, a cover,
-// and a device nothing is derived from.
+// a device nothing is derived from, and the controls the entity model
+// does not map (a garage opener's trigger, a thermostat, a lock whose
+// state is read-only, a light's power-on behaviour).
 var guardDevices = "[" + strings.Join([]string{
 	guardDevice("0x00000000000000b1", "Coffee plug", switchExp, powerExp, energyExp),
 	guardDevice("0x00000000000000b2", "Hall switch", switchExp, tempExp),
-	guardDevice("0x00000000000000b3", "Porch light", lightExpose, batteryExp),
+	guardDevice("0x00000000000000b3", "Porch light", lightExpose, batteryExp, powerOnExp),
 	guardDevice("0x00000000000000b4", "Front door", lockExp),
 	guardDevice("0x00000000000000b5", "Gate combo", lightExpose, lockExp),
 	guardDevice("0x00000000000000b6", "Garage door", coverExp),
 	guardDevice("0x00000000000000b7", "Bare thing"),
+	guardDevice("0x00000000000000b8", "Garage opener", contactExp, triggerExp),
+	guardDevice("0x00000000000000b9", "Hall thermostat", climateExp, tempExp, batteryExp),
+	guardDevice("0x00000000000000ba", "Side door", lockROExp),
 }, ",") + "]"
 
+// guardCase is one action; result is the audit result= of a refusal
+// ("" when it is published).
 type guardCase struct {
-	action, topic string
-	published     bool
+	action, topic, payload string
+	result                 string
 }
+
+func (c guardCase) published() bool { return c.result == "" }
 
 // newGuardHarness is the tap harness with home devices (zigbee2mqtt,
 // locks on the allow list so a lock is controllable and still refused
@@ -78,7 +92,7 @@ func newGuardHarness(t *testing.T, publish, devices bool, cases []guardCase) (*t
 	kids := []interface{}{}
 	for _, c := range cases {
 		kids = append(kids, map[string]interface{}{"type": "action", "action_id": c.action, "label": c.action,
-			"mqtt": map[string]interface{}{"topic": c.topic, "payload": `{"state":"ON"}`}})
+			"mqtt": map[string]interface{}{"topic": c.topic, "payload": c.payload}})
 	}
 	if _, err := h.gw.surface.Apply(h.key, &surface.Op{Op: surface.OpCanvasSet,
 		Canvas: &surface.Canvas{Root: surface.Node{"type": "stack", "children": kids}}}); err != nil {
@@ -87,66 +101,68 @@ func newGuardHarness(t *testing.T, publish, devices bool, cases []guardCase) (*t
 	return h, he
 }
 
-// tapCases taps each case once and checks the answer, the publish and the
-// refusal text; it returns how many were refused.
-func tapCases(t *testing.T, h *tapHarness, cases []guardCase) int {
+// tapCases taps each case once and checks the answer, the publish, the
+// refusal text and the audit record's result.
+func tapCases(t *testing.T, h *tapHarness, cases []guardCase) {
 	t.Helper()
 	c := h.owner()
-	refused := 0
 	for _, tc := range cases {
-		before := len(h.mqtt.published())
+		before, recs := len(h.mqtt.published()), len(h.audit.records())
 		h.tap(c, tc.action)
 		msg := waitFrame(t, c)
 		got := len(h.mqtt.published()) - before
-		if tc.published {
+		if tc.published() {
 			if msg["type"] != "surface_ack" || got != 1 {
-				t.Errorf("%s (%s): %v, %d published; want published", tc.action, tc.topic, msg, got)
+				t.Errorf("%s (%s %s): %v, %d published; want published", tc.action, tc.topic, tc.payload, msg, got)
 			}
 			continue
 		}
-		refused++
 		if msg["type"] != "error_response" || msg["code"] != "mqtt_refused" || got != 0 {
-			t.Errorf("%s (%s): %v, %d published; want refused", tc.action, tc.topic, msg, got)
+			t.Errorf("%s (%s %s): %v, %d published; want refused", tc.action, tc.topic, tc.payload, msg, got)
 		}
-		if text, _ := msg["message"].(string); !strings.Contains(text, "use the device's own control") {
+		if text, _ := msg["message"].(string); !strings.Contains(text, "use the device's own control") || strings.Contains(text, "guard_") {
 			t.Errorf("%s: refusal text %q", tc.action, msg["message"])
 		}
+		all := h.audit.records()
+		if len(all) != recs+1 || !strings.HasPrefix(all[len(all)-1].Purpose, "result="+tc.result+" ") || all[len(all)-1].Class != "home.mqtt.publish" {
+			t.Errorf("%s: audit %+v, want result=%s", tc.action, all[recs:], tc.result)
+		}
 	}
-	return refused
 }
+
+const on = `{"state":"ON"}`
 
 func TestDirectPublishGuard(t *testing.T) {
 	cases := []guardCase{
-		{"plug", "zigbee2mqtt/Coffee plug/set", true},            // switch + power/energy sensors
-		{"plug_attr", "zigbee2mqtt/Coffee plug/set/state", true}, // one attribute
-		{"hall", "zigbee2mqtt/Hall switch/set", true},            // switch + temperature sensor
-		{"porch", "zigbee2mqtt/Porch light/set", true},           // light + battery
-		{"front", "zigbee2mqtt/Front door/set", false},           // lock (allowed, still locked tier)
-		{"combo", "zigbee2mqtt/Gate combo/set", false},           // a light and a lock in one device
-		{"garage", "zigbee2mqtt/Garage door/set", false},         // cover: confirm
-		{"bare", "zigbee2mqtt/Bare thing/set", false},            // nothing derived from it
-		{"unknown", "zigbee2mqtt/Not announced/set", false},      // not in the device list
-		{"permit_join", "zigbee2mqtt/bridge/request/permit_join", false},
-		{"remove", "zigbee2mqtt/bridge/request/device/remove", false},
-		{"bridge", "zigbee2mqtt/bridge", false},
-		{"base", "zigbee2mqtt", false},
-		{"state", "zigbee2mqtt/Porch light", false},              // forges state
-		{"avail", "zigbee2mqtt/Coffee plug/availability", false}, // forges availability
-		{"pending", "zigbee2mqtt/Not announced", false},          // state kept for a later device
-		{"get", "zigbee2mqtt/Coffee plug/get", false},
-		{"other", "home/office/lamp/set", true}, // outside the base topic
+		{"plug", "zigbee2mqtt/Coffee plug/set", `{"state":"OFF"}`, ""}, // switch + power/energy sensors
+		{"plug_attr", "zigbee2mqtt/Coffee plug/set/state", "ON", ""},   // one attribute, bare value
+		{"hall", "zigbee2mqtt/Hall switch/set", on, ""},                // switch + temperature sensor
+		{"porch", "zigbee2mqtt/Porch light/set", on, ""},               // light + battery
+		{"porch_fade", "zigbee2mqtt/Porch light/set", `{"state":"ON","transition":1}`, ""},
+		{"porch_pob", "zigbee2mqtt/Porch light/set", `{"state":"ON","power_on_behavior":"on"}`, "guard_unmapped_key"},
+		{"porch_attr", "zigbee2mqtt/Porch light/set/power_on_behavior", "on", "guard_unmapped_key"},
+		{"porch_deep", "zigbee2mqtt/Porch light/set/state/extra", "ON", "guard_unmapped_key"},
+		{"porch_text", "zigbee2mqtt/Porch light/set", "ON", "guard_invalid_payload"},
+		{"opener", "zigbee2mqtt/Garage opener/set", `{"trigger":true}`, "guard_no_commandable"},
+		{"opener_attr", "zigbee2mqtt/Garage opener/set/trigger", "true", "guard_no_commandable"},
+		{"thermostat", "zigbee2mqtt/Hall thermostat/set", `{"occupied_heating_setpoint":30}`, "guard_no_commandable"},
+		{"side", "zigbee2mqtt/Side door/set", `{"state":"UNLOCK"}`, "guard_non_direct"}, // lock with a read-only state
+		{"front", "zigbee2mqtt/Front door/set", `{"state":"UNLOCK"}`, "guard_non_direct"},
+		{"combo", "zigbee2mqtt/Gate combo/set", on, "guard_non_direct"}, // a light and a lock in one device
+		{"garage", "zigbee2mqtt/Garage door/set", `{"state":"OPEN"}`, "guard_non_direct"},
+		{"bare", "zigbee2mqtt/Bare thing/set", on, "guard_unknown_device"},
+		{"unknown", "zigbee2mqtt/Not announced/set", on, "guard_unknown_device"},
+		{"permit_join", "zigbee2mqtt/bridge/request/permit_join", `{"value":true}`, "guard_bridge"},
+		{"remove", "zigbee2mqtt/bridge/request/device/remove", `{"id":"x"}`, "guard_bridge"},
+		{"base", "zigbee2mqtt", on, "guard_unknown_device"},
+		{"state", "zigbee2mqtt/Porch light", on, "guard_not_set_topic"},
+		{"avail", "zigbee2mqtt/Coffee plug/availability", "online", "guard_not_set_topic"},
+		{"pending", "zigbee2mqtt/Not announced", on, "guard_unknown_device"},
+		{"get", "zigbee2mqtt/Coffee plug/get", `{"state":""}`, "guard_not_set_topic"},
+		{"other", "home/office/lamp/set", on, ""}, // outside the base topic
 	}
 	h, _ := newGuardHarness(t, true, true, cases)
-	refused := tapCases(t, h, cases)
-	var audited int
-	for _, r := range h.audit.records() {
-		if strings.HasPrefix(r.Purpose, "result=mqtt_refused ") && r.Class == "home.mqtt.publish" {
-			audited++
-		}
-	}
-	if audited != refused {
-		t.Errorf("%d refusals audited, want %d", audited, refused)
-	}
+	tapCases(t, h, cases)
 	if n := h.turns(t); n != 0 {
 		t.Errorf("%d turns", n)
 	}
@@ -155,17 +171,17 @@ func TestDirectPublishGuard(t *testing.T) {
 // Before the first device list nothing under the base topic is known, so
 // nothing under it is published; once the list arrives a direct device is.
 func TestDirectPublishGuardBeforeTheDeviceList(t *testing.T) {
-	cases := []guardCase{{"plug", "zigbee2mqtt/Coffee plug/set", false}, {"other", "home/office/lamp/set", true}}
+	cases := []guardCase{{"plug", "zigbee2mqtt/Coffee plug/set", on, "guard_no_device_list"}, {"other", "home/office/lamp/set", on, ""}}
 	h, he := newGuardHarness(t, true, false, cases)
 	tapCases(t, h, cases)
 	he.handleMessage("zigbee2mqtt/bridge/devices", []byte(guardDevices), true)
-	tapCases(t, h, []guardCase{{"plug", "zigbee2mqtt/Coffee plug/set", true}})
+	tapCases(t, h, []guardCase{{"plug", "zigbee2mqtt/Coffee plug/set", on, ""}})
 }
 
 // With publishing off for entities (read-only), no device is controllable,
 // so a raw publish to a known device's set topic is refused too.
 func TestDirectPublishGuardReadOnly(t *testing.T) {
-	cases := []guardCase{{"plug", "zigbee2mqtt/Coffee plug/set", false}, {"other", "home/office/lamp/set", true}}
+	cases := []guardCase{{"plug", "zigbee2mqtt/Coffee plug/set", on, "guard_not_controllable"}, {"other", "home/office/lamp/set", on, ""}}
 	h, _ := newGuardHarness(t, false, true, cases)
 	tapCases(t, h, cases)
 }
@@ -185,7 +201,7 @@ func TestDirectPublishGuardPartialRegistry(t *testing.T) {
 		t.Fatalf("fixture: %d entities", total)
 	}
 	he := &homeEntities{z2m: z}
-	if err := he.mqttGuard("zigbee2mqtt/Gate combo/set"); err == nil || !strings.Contains(err.Error(), "not in the registry") {
+	if err := he.mqttGuard("zigbee2mqtt/Gate combo/set", []byte(on)); err == nil || !strings.HasPrefix(err.Error(), "guard_partial_registry") {
 		t.Errorf("partly registered device: %v", err)
 	}
 }

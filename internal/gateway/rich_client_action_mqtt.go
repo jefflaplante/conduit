@@ -65,7 +65,10 @@ type actionMQTT struct {
 	// it. With home devices and a zigbee2mqtt source it holds the publish
 	// to the device's entity tier (homeEntities.mqttGuard). Nil allows
 	// every topic.
-	guard func(topic string) error
+	// A refusal whose error has an AuditResult() string method is recorded
+	// with that result (e.g. guard_unmapped_key); the client is told only
+	// to use the device's own control.
+	guard func(topic string, payload []byte) error
 	// audit is the tool policy engine: its table decides deny/ask/allow
 	// for home.mqtt.publish and its decision log records each direct
 	// publish. Nil when the tool policy is off (treated as allow).
@@ -228,8 +231,15 @@ func (g *Gateway) runDirectPublish(ctx context.Context, p *directPlan) bool {
 		return true
 	}
 	if guard := g.actionMQTT.guard; guard != nil {
-		if err := guard(ev.binding.Topic); err != nil {
-			g.refuseTap(ev, "mqtt_refused", "That control is not allowed to publish directly: use the device's own control instead; nothing was sent", err)
+		if err := guard(ev.binding.Topic, []byte(ev.binding.Payload)); err != nil {
+			result := "mqtt_refused"
+			var why interface{ AuditResult() string }
+			if errors.As(err, &why) {
+				result = why.AuditResult()
+			}
+			g.recordTap(ev, result, err)
+			g.sendErrorToClient(ev.client, ev.sessionKey, "mqtt_refused",
+				"That control is not allowed to publish directly: use the device's own control instead; nothing was sent")
 			return true
 		}
 	}

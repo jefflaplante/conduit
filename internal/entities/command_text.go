@@ -118,7 +118,9 @@ func (c *Commander) Prepare(cmd Command) (Prepared, error) {
 // canonicalValue returns a copy of v (nil for an empty one) with every
 // number rounded to the precision a description shows: whole numbers for
 // brightness, percentage, position and colour temperature, one decimal
-// for temperatures. What a human approves is then exactly what runs.
+// for temperatures; a brightness, percentage or position strictly between
+// 0 and 1 becomes 1, never 0 (which means off). What a human approves is
+// then exactly what runs.
 // Anything that is not a number is copied as is (validation judges it).
 func canonicalValue(v map[string]any) map[string]any {
 	if len(v) == 0 {
@@ -134,6 +136,14 @@ func canonicalValue(v map[string]any) map[string]any {
 		switch k {
 		case "target_temperature", "target_low", "target_high":
 			f = math.Round(f*10) / 10
+		case "brightness", "percentage", "position":
+			// 0 means off (or closed); a value just above it must not
+			// round to that.
+			if f > 0 && f < 1 {
+				f = 1
+			} else {
+				f = math.Round(f)
+			}
 		default:
 			f = math.Round(f)
 		}

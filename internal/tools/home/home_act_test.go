@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"conduit/internal/approval"
 	"conduit/internal/entities"
 	"conduit/internal/tools/types"
 )
@@ -133,6 +134,29 @@ func TestActExemptOnlyInteractive(t *testing.T) {
 		if res.Success || res.Data["approval_status"] != "refused_noninteractive" || len(h.home.src.sent()) != before || len(h.noticeTexts()) != 1 {
 			t.Errorf("%s + exempt: %+v", src, res)
 		}
+	}
+}
+
+// A turn resumed after a restart keeps the owner's interactive origin but
+// has no live message from them: it may ask for approval, never skip it.
+func TestActRestartResumeNeedsApproval(t *testing.T) {
+	h := newHarness(t)
+	h.home.exempt["light.kitchen_ceiling"] = true
+	o := h.origin
+	o.Source = types.WakeSourceRestartResume
+	resumed := approval.WithInteractiveOrigin(types.WithWakeSource(types.WithRequestContext(context.Background(), "telegram", "owner", "s1"), types.WakeSourceRestartResume), o)
+	res := h.run(t, resumed, act("light.kitchen_ceiling", "turn_on", nil))
+	if res.Data["approval_status"] != "pending" || len(h.home.src.sent()) != 0 || len(h.noticeTexts()) != 1 {
+		t.Fatalf("resumed turn took the shortcut: %+v", res)
+	}
+	h.approve(t)
+	if len(h.home.src.sent()) != 1 {
+		t.Error("approved command not sent")
+	}
+	// Any wake marker on an interactive context is not a live turn either.
+	woken := types.WithWakeSource(h.interactive(), types.WakeSourceInterSession)
+	if res := h.run(t, woken, act("light.kitchen_ceiling", "turn_on", nil)); res.Data["approval_status"] != "pending" {
+		t.Errorf("woken turn took the shortcut: %+v", res)
 	}
 }
 
