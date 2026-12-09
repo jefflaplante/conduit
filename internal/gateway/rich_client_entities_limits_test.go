@@ -321,7 +321,7 @@ func TestEventRulesDoNotSeeFeedOnlyTraffic(t *testing.T) {
 	cfg.MQTT.Events = &config.MQTTEventsConfig{Enabled: true, Rules: []config.MQTTEventRule{{
 		ID: "everything", Topic: "#",
 		Condition: config.MQTTEventCondition{Type: "threshold", Op: "gte", Value: 0},
-		Action:    config.MQTTEventAction{Type: "queue", PromptTemplate: "A reading arrived; note it."},
+		Action:    config.MQTTEventAction{Type: "queue", PromptTemplate: "A reading arrived on a watched topic; check whether the value matters and note it."},
 	}}}
 	gw, _, _ := newTestGatewayWithRouter(t)
 	gw.mqttService = mqtt.NewService(cfg.MQTT)
