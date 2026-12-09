@@ -34,6 +34,8 @@ type MQTTServiceStatus struct {
 	ActiveTopics     int      `json:"active_topics"`
 	TotalEvents      int64    `json:"total_events"`
 	PublishAllowed   bool     `json:"publish_allowed"`
+	// QoS is the configured mqtt.qos (0-2).
+	QoS byte `json:"qos"`
 
 	// Approval for publishes (config mqtt.approval.required and
 	// mqtt.approval.exempt). The zero value means every publish
