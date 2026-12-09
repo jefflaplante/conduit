@@ -47,7 +47,9 @@
 //     translation key only (invalid_code: wrong code; code_arm_required:
 //     code required). Timeouts: 20 s for lock, cover,
 //     alarm_control_panel and climate (HA's calls block until the device
-//     answers), 5 s otherwise, within the caller's ctx. Never retried,
+//     answers), 9 s for scene (scene.turn_on waits for its member
+//     devices), 5 s otherwise, from the one table in entities/ha
+//     (ha.CallClassOf), within the caller's ctx. Never retried,
 //     redirects never followed (REST poll), TLS always verified (ca_file
 //     adds a private CA), no proxy (an environment proxy would see an
 //     http:// URL's token in clear). An http:// URL is logged once as
