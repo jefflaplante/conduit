@@ -28,11 +28,13 @@ import (
 //     (denied), ask refuses too (denied: a device control has no turn to
 //     ask in; the user asks the assistant instead);
 //  8. Commander.Do (availability, controllability, value, confirmation
-//     or code, rate limits, publish), with a 3-second budget, or 20
-//     seconds for a Home Assistant lock, cover, alarm panel or thermostat
-//     (commandTimeout). Such a slow command never runs inline on the read
-//     loop: when the connection's control bound is full it is refused
-//     rate_limited (tryControl).
+//     or code, rate limits, publish), with a 3-second budget (5 seconds
+//     for a Home Assistant entity, 20 for a Home Assistant lock, cover,
+//     alarm panel or thermostat: commandTimeout). Such a slow command has
+//     its own per-connection bound of 4 and never runs inline on the read
+//     loop: over it, it is refused rate_limited (trySlowControl). No answer
+//     in time is unavailable, audited "timeout_unknown" (the device may
+//     have acted).
 //
 // The alarm code is only ever passed to Do: it is not logged, audited or
 // kept. Steps 2 and 3 write nothing but a rate-limited debug line, so a
@@ -120,9 +122,9 @@ func (g *Gateway) handleEntityCommand(client *Client, msg *protocol.EntityComman
 		g.runControl("entity_command", client, run)
 		return
 	}
-	if !g.tryControl("entity_command", client, run) {
+	if !g.trySlowControl("entity_command", client, run) {
 		g.refuseEntity(tap, "busy", entities.CodeRateLimited, "Too many requests; try again shortly.",
-			"too many control frames in flight on this connection for a slow home assistant command")
+			"too many slow home assistant commands in flight on this connection")
 	}
 }
 

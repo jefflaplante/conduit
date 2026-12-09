@@ -96,7 +96,7 @@
     ],
     "home_assistant": {
       "enabled": false,
-      "url": "${HA_URL}",
+      "url": "https://homeassistant.example.com:8123",
       "token": "${HA_TOKEN}",
       "zigbee": "zigbee2mqtt",
       "exclude": ["sensor.*_linkquality"],

@@ -197,6 +197,22 @@ func TestExecuteCallErrors(t *testing.T) {
 	}
 }
 
+// No answer in time is entities.ErrTimeout (the device may still act),
+// for disarm too, and never a wrong code.
+func TestExecuteTimeoutIsUnknownOutcome(t *testing.T) {
+	for _, e := range []error{&CallError{Kind: KindTimeout}, context.DeadlineExceeded} {
+		s, reg, fc := commandFixture(t)
+		fc.err = func(string, string) error { return e }
+		err := s.Execute(context.Background(), get(t, reg, "switch.desk_lamp"), entities.Command{Entity: "switch.desk_lamp", Action: "turn_on"})
+		if !errors.Is(err, entities.ErrTimeout) || entities.CodeOf(err) != entities.CodeUnavailable {
+			t.Errorf("%v: %v", e, err)
+		}
+		if err := callFailed("alarm_control_panel.house", "a/b", entities.ActionDisarm, e); !errors.Is(err, entities.ErrTimeout) || errors.Is(err, entities.ErrWrongCode) {
+			t.Errorf("disarm %v: %v", e, err)
+		}
+	}
+}
+
 func TestClimateTwoCallFailures(t *testing.T) {
 	for _, failing := range []string{"set_hvac_mode", "set_temperature"} {
 		s, reg, fc := commandFixture(t)

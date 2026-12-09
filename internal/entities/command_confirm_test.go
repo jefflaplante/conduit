@@ -106,11 +106,11 @@ func TestTokenStoreLimits(t *testing.T) {
 	var s tokenStore
 	now := newClock().Now()
 	// Per connection: the ninth token evicts that connection's oldest only.
-	other, err := s.issue("victim", "v", now)
+	other, err := s.issue("victim", "v", NeedsConfirm, now)
 	must(t, err)
 	var first, last string
 	for i := 0; i <= maxConnTokens; i++ {
-		tok, err := s.issue("flood", fmt.Sprintf("b%d", i), now)
+		tok, err := s.issue("flood", fmt.Sprintf("b%d", i), NeedsConfirm, now)
 		must(t, err)
 		if i == 0 {
 			first = tok
@@ -120,29 +120,29 @@ func TestTokenStoreLimits(t *testing.T) {
 	if s.len() != maxConnTokens+1 {
 		t.Errorf("%d tokens", s.len())
 	}
-	if s.consume(first, "b0", now) {
+	if consumed(&s, first, "b0", now) {
 		t.Error("flooding connection kept more than its cap")
 	}
-	if !s.consume(last, fmt.Sprintf("b%d", maxConnTokens), now) || !s.consume(other, "v", now) {
+	if !consumed(&s, last, fmt.Sprintf("b%d", maxConnTokens), now) || !consumed(&s, other, "v", now) {
 		t.Error("newest token or another connection's token lost")
 	}
 	// Global cap across many connections.
 	var oldest string
 	for i := 0; i <= maxTokens; i++ {
-		tok, err := s.issue(fmt.Sprintf("c%d", i), "x", now)
+		tok, err := s.issue(fmt.Sprintf("c%d", i), "x", NeedsConfirm, now)
 		must(t, err)
 		if i == 0 {
 			oldest = tok
 		}
 	}
-	if s.len() != maxTokens || s.consume(oldest, "x", now) {
+	if s.len() != maxTokens || consumed(&s, oldest, "x", now) {
 		t.Errorf("global cap: %d tokens", s.len())
 	}
-	if s.consume("", "", now) {
+	if consumed(&s, "", "", now) {
 		t.Error("empty token accepted")
 	}
 	// Expired tokens are pruned on issue.
-	_, err = s.issue("x", "x", now.Add(2*tokenTTL))
+	_, err = s.issue("x", "x", NeedsConfirm, now.Add(2*tokenTTL))
 	must(t, err)
 	if s.len() != 1 {
 		t.Errorf("%d tokens after prune", s.len())
@@ -280,18 +280,24 @@ func TestLimiterBoundsBuckets(t *testing.T) {
 func TestTokenStoreGlobalCapSparesQuietConnections(t *testing.T) {
 	var s tokenStore
 	now := newClock().Now()
-	quiet, err := s.issue("quiet", "q", now)
+	quiet, err := s.issue("quiet", "q", NeedsConfirm, now)
 	must(t, err)
 	for c := 0; c < 40; c++ {
 		for i := 0; i < maxConnTokens; i++ {
-			_, err := s.issue(fmt.Sprintf("flood%d", c), "x", now)
+			_, err := s.issue(fmt.Sprintf("flood%d", c), "x", NeedsConfirm, now)
 			must(t, err)
 		}
 	}
 	if s.len() > maxTokens {
 		t.Errorf("%d tokens", s.len())
 	}
-	if !s.consume(quiet, "q", now) {
+	if !consumed(&s, quiet, "q", now) {
 		t.Error("40 flooding connections evicted the quiet connection's token")
 	}
+}
+
+// consumed is tokenStore.consume's validity alone.
+func consumed(s *tokenStore, tok, binding string, now time.Time) bool {
+	_, ok := s.consume(tok, binding, now)
+	return ok
 }

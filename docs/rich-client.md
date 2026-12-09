@@ -637,7 +637,8 @@ otherwise). Checks, in order:
 | Not controllable (sensor, locked and not allowed, read-only) | `not_controllable` |
 | Action or value does not suit the device | `invalid` |
 | Confirm needed, rate limits | see below |
-| Publish failed or not acknowledged within 3 seconds (20 seconds for a Home Assistant lock, cover, alarm panel or thermostat: see "Home Assistant") | `failed` or `unavailable` (it may still reach the device) |
+| Publish failed | `failed` |
+| No answer within 3 seconds (Home Assistant: 5, or 20 for a lock, cover, alarm panel or thermostat: see "Home Assistant") | `unavailable`, "No answer in time; it may still have gone through.", audited `timeout_unknown` |
 
 The policy table is enforced here even while the tool policy is otherwise in
 shadow mode, as for direct MQTT publishes; with `tool_policy.mode: off` it
@@ -674,10 +675,22 @@ connection, device, entity, action and value; the re-send with that token
 and the typed `code` is carried out with the code. A changed value or an
 expired token starts over with a fresh confirmation.
 
+A code is used only with a token issued by a `needs: "code"` step for that
+connection, device, entity, action and value. A code sent with a
+confirmation token, or with none, is ignored: an arm then runs as a plain
+confirmed arm (no code reaches the panel) and a disarm is asked for its
+code again. A code token is never accepted as a confirmation, nor for
+another action.
+
 After 5 wrong codes in 10 minutes for one alarm (disarm and arm-with-a-code
 count together) every command to it that carries a code is refused
 (`rate_limited`) for 5 minutes: disarm, and an arm that needs a code. An
-arm on a panel that needs no code is never blocked. The code is used for
+arm on a panel that needs no code is never blocked. Only a successful
+disarm clears the count (a panel may accept any code on arm). At most one
+command with a code runs per alarm at a time (another is `rate_limited` at
+once, its token kept), and each reserves its attempt in the count before
+it runs, given back unless the code was wrong, so the limit holds however
+slow the panel is and however many connections try. The code is used for
 that one command only: it is never logged, audited or stored, and the
 frame's own `String`/`LogValue` leave it out.
 
@@ -700,7 +713,9 @@ or action), origin `tap`, tool `entity_command` and target the entity id.
 `result=<outcome> action=<action> tier=<tier> entity="<id>" client="<name>"`,
 gateway fields first and the entity id and client name last, `%q`-quoted.
 Outcomes are `ok`, `needs_confirm`, `needs_code`, `wrong_code`,
-`code_lockout`, `draining`, `policy_deny`, `policy_ask` or a result code.
+`code_lockout`, `timeout_unknown` (no answer in time: the device may have
+acted), `busy` (too many slow Home Assistant commands in flight on the
+connection), `draining`, `policy_deny`, `policy_ask` or a result code.
 Frames over the per-connection rate and frames from connections that may
 not command are not recorded, so a client cannot push real decisions out of
 the log; the rate bounds how many invalid frames an owner can get recorded.
@@ -895,7 +910,7 @@ and calls its services for commands (`internal/entities/ha` decides,
   "enabled": true,
   "home_assistant": {
     "enabled": true,
-    "url": "${HA_URL}",
+    "url": "https://homeassistant.example.com:8123",
     "token": "${HA_TOKEN}",
     "zigbee": "zigbee2mqtt",
     "domains": ["light", "switch", "fan", "cover", "lock", "climate", "alarm_control_panel", "sensor", "binary_sensor"],
@@ -911,7 +926,7 @@ and calls its services for commands (`internal/entities/ha` decides,
 | Key | Meaning |
 |---|---|
 | `enabled` | Turns the source on. |
-| `url` | `http` or `https` with a host, no user info, query or fragment, e.g. `https://ha.example.com:8123`. `${HA_URL}` is expanded. An `http` URL sends the token and every command unencrypted: the gateway logs one warning at startup and the health check warns. |
+| `url` | `http` or `https` with a host, no user info, query or fragment, e.g. `https://homeassistant.example.com:8123`. Write it literally in config.json, not as `${HA_URL}` (which would be expanded): the URL decides where the token and every command are sent, and config.json is protected from the agent's file tools (only `update_config`, which refuses this key, changes it), while an environment variable or the `secrets_file` is not. An `http` URL sends the token and every command unencrypted: the gateway logs one warning at startup and the health check warns. |
 | `token` | A Home Assistant long-lived access token. Write `${HA_TOKEN}` and put the value in the environment or `secrets_file`. Required when enabled. The gateway never writes the config file from its parsed copy, so the file keeps exactly what you wrote; a token equal to the redaction marker `[redacted]` is a startup error. |
 | `ca_file` | Extra PEM CA for a Home Assistant with a private CA. Certificates are always verified. |
 | `zigbee` | `zigbee2mqtt` (default): entities of devices Home Assistant discovered from zigbee2mqtt are skipped, so the zigbee2mqtt source stays their command path and no Zigbee device appears twice. `home_assistant`: they are taken; only allowed without `home.zigbee2mqtt` (both would show every Zigbee device twice, under two ids; startup fails naming both keys). |
@@ -965,16 +980,19 @@ Slow commands. Home Assistant answers a service call for a lock, cover,
 alarm panel or thermostat only once the device has acted, which can take
 many seconds. These commands get 20 s (the tap's and the agent's), and a
 thermostat change of both mode and temperature, which is two service calls,
-40 s; every other command 3 s. The client contract is unchanged: the client reverts an
+40 s; every other Home Assistant command 5 s (haclient's own call timeout),
+and zigbee2mqtt publishes keep 3 s. A command that gets no answer in time
+is answered `unavailable` with "No answer in time; it may still have gone
+through." and audited `result=timeout_unknown`: the device may have acted. The client contract is unchanged: the client reverts an
 optimistic state after 3 s without a confirming `entity_state`, and for a
 lock, cover or alarm control it stops waiting for the `entity_result` after
 10 s and shows "No answer from the gateway". The gateway sends the
 `entity_result` as soon as Home Assistant answers, even after those 10 s;
 the client then ignores it, and the state change still arrives as
-`entity_state`, which the client applies whenever it comes. Such a slow
-command never runs on the connection's read loop: when the connection
-already has 8 control frames in flight it is answered `rate_limited`
-instead of stalling the connection.
+`entity_state`, which the client applies whenever it comes. Slow commands have
+their own bound of 4 in flight per connection, apart from the 8 shared by
+the other control frames, so they can never fill that one; a fifth is
+answered `rate_limited` instead of running on the connection's read loop.
 
 Policy. Home Assistant entities go through the same tool policy classes
 (`home.<domain>.<action>`), tiers, allow list, confirmations, codes and

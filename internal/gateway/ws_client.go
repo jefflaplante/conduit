@@ -71,6 +71,9 @@ type Client struct {
 	// control bounds the session and command requests one connection may
 	// have in flight (runControl). nil on test clients: unbounded.
 	control chan struct{}
+	// slowControl bounds the slow Home Assistant commands in flight
+	// (trySlowControl); made on first use under mu.
+	slowControl chan struct{}
 }
 
 // maxControlInFlight is how many session_switch and command frames of one
