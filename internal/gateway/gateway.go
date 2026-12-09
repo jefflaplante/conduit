@@ -122,6 +122,9 @@ type Gateway struct {
 	// MQTT event ingest (optional)
 	mqttService *mqtt.Service
 	mqttEvents  *mqttevents.Engine // nil unless mqtt.events is enabled (bd-39mx)
+	// actionMQTT publishes the fixed MQTT message of a tapped surface
+	// action without a turn (rich_client_action_mqtt.go).
+	actionMQTT actionMQTT
 
 	// Cognition (optional): Brain cognitive architecture, REM cycle and SPAR
 	// reflection (session-end detection and metrics). Held by value so a
@@ -439,7 +442,9 @@ func New(cfg *config.Config) (*Gateway, error) {
 	gw.cognition.initReflection(cfg, executionEngine, logger)
 
 	toolsRegistry.SetServices(gw.buildToolServices(cfg, sessionStore, aiRouter, debugBuffer, skillsManager))
-	initToolPolicy(cfg, toolsRegistry, logger) // conduit-25lt.2: shadow mode
+	// conduit-25lt.2: shadow mode. Direct publishes from surface actions
+	// are recorded in the same decision log.
+	gw.actionMQTT.audit = initToolPolicy(cfg, toolsRegistry, logger)
 
 	// Register MCP tools now that the registry is fully populated.
 	if mcpServer != nil {

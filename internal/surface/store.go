@@ -77,7 +77,7 @@ type sessionState struct {
 	rev      uint64
 	canvas   *Canvas
 	widgets  map[string]*Widget
-	actions  map[string]struct{} // action ids currently on screen
+	actions  map[string]actionRef // action ids currently on screen (action_mqtt.go)
 	lastUsed time.Time
 }
 
@@ -109,7 +109,7 @@ func (s *Store) state(sessionKey string) *sessionState {
 		if len(s.sessions) >= s.maxSessions {
 			s.evictOldest()
 		}
-		st = &sessionState{widgets: map[string]*Widget{}, actions: map[string]struct{}{}}
+		st = &sessionState{widgets: map[string]*Widget{}, actions: map[string]actionRef{}}
 		s.sessions[sessionKey] = st
 		s.loadLocked(sessionKey, st)
 	}
@@ -360,10 +360,10 @@ func collectIDs(n Node) []string {
 	return out
 }
 
-func collectActions(n Node, into map[string]struct{}) {
+func collectActions(n Node, into map[string]actionRef) {
 	if t, _ := n["type"].(string); t == "action" {
 		if id, _ := n["action_id"].(string); id != "" {
-			into[id] = struct{}{}
+			addActionRef(into, id, actionMQTTOf(n))
 		}
 	}
 	kids, _ := n["children"].([]interface{})
@@ -375,7 +375,7 @@ func collectActions(n Node, into map[string]struct{}) {
 }
 
 func (s *Store) reindexActions(st *sessionState) {
-	st.actions = map[string]struct{}{}
+	st.actions = map[string]actionRef{}
 	if st.canvas != nil && st.canvas.Root != nil {
 		collectActions(st.canvas.Root, st.actions)
 	}

@@ -246,6 +246,77 @@ without an agent turn. The agent is not told, so the schema notes ask it to
 read the tile before rewriting it and to keep each item's `done`. On a
 canvas or a pinned widget the list is shown and cannot be ticked.
 
+### Actions that publish MQTT directly
+
+An `action` node is a button. By default a tap is an ordinary user turn
+(see Wire protocol). An action may instead carry a fixed MQTT publish:
+
+```json
+{"type": "action", "action_id": "office_lamp", "label": "Lamp",
+ "mqtt": {"topic": "home/office/lamp/set", "payload": "{\"state\":\"TOGGLE\"}"}}
+```
+
+`topic` is one exact topic: non-empty, at most 256 bytes of UTF-8, no `+` or
+`#` anywhere, no leading `$`, no NUL. `payload` is a string of at most 4096
+bytes of UTF-8 (JSON goes in as a string); `""` is allowed and publishes an
+empty message. No other keys: QoS is `mqtt.qos` from config and a direct
+publish is never retained. A bad `mqtt` object is a scene error at put or
+patch time, naming the node and the property.
+
+A tap on such an action is published straight to the broker, with no agent
+turn, no stored message and nothing in the transcript, when all of these hold:
+
+- the tap comes from an owner connection (any other token's tap is a turn);
+- the MQTT service is configured, `mqtt.publish_allowed` is true, and the
+  topic is exempt from approval (`mqtt.approval.required` false, or an
+  `mqtt.approval.exempt` filter matches it), the same rule under which the
+  MQTT tool publishes without asking;
+- every node on screen with that `action_id` (canvas, pinned widgets, home
+  tiles) carries the same `mqtt`.
+
+If publishing is off or the topic needs approval, the tap is an ordinary turn
+as before, and the model publishes through the MQTT tool, where approval
+applies. There is no approval prompt outside a session.
+
+Once a tap takes the direct path it is answered without a turn:
+
+| Outcome | Answer |
+|---|---|
+| Published (broker acknowledged at QoS 1 and 2) | `surface_ack {action_id, widget_id?, request_id?, ok: true}` |
+| Gateway draining | the usual "Gateway is restarting" `system` frame |
+| No MQTT service, or the broker is not connected | `error_response` code `mqtt_unavailable` |
+| More than 5 taps at once on one action (then 1 a second), or 20 at once across all actions (then 5 a second) | `error_response` code `rate_limited` |
+| Refused by the gateway's publish guard (a hook for later per-device rules; none is set today) | `error_response` code `mqtt_refused` |
+| The publish failed or timed out (3 s) | `error_response` code `mqtt_failed` |
+
+Nothing is queued or retried. Every direct publish, sent or refused, is
+logged (topic, action id, client name, result, payload size; never the
+payload) and recorded in the tool policy decision log
+(`<data_dir>/logs/policy-decisions.jsonl`, see `conduit policy report`) as
+class `home.mqtt.publish` with origin `tap`, the topic as target and the
+result in `purpose`. The log lower-cases the target; the log line keeps the
+topic as published.
+
+Operator note. A direct publish happens only for topics you exempt, so
+exempt exact topics, one per device command:
+
+```json
+"mqtt": {
+  "enabled": true,
+  "broker_url": "tcp://broker.example:1883",
+  "topics": ["home/#"],
+  "publish_allowed": true,
+  "qos": 1,
+  "approval": {"exempt": ["home/office/lamp/set"]}
+}
+```
+
+An exempt entry is an MQTT topic filter, and the exemption applies to the
+MQTT tool as well, so the model may publish there without asking too. A
+filter such as `zigbee2mqtt/+/set` exempts every device under it, locks and
+garage doors included. `*` is not a wildcard: it matches only a level that is
+literally `*`.
+
 ### Icons
 
 An `icon` node draws a symbol by `name` in the client's own artwork (`size`
@@ -462,6 +533,7 @@ All frames share the existing envelope (`type`, `id`, `timestamp`).
 | `surface_op` | gateway → client | `{session_key, scope?, op, rev, ...}`; `op` is `canvas.set`, `canvas.patch`, `canvas.clear`, `widget.put`, `widget.patch`, `widget.remove`, `widget.clear` or `snapshot`. |
 | `surface_sync` | client → gateway | Ask for a `snapshot` (`scope: "home"` for the home screen). Send it after learning the session key and whenever `rev` skips. |
 | `surface_event` | client → gateway | `{action_id, widget_id?, request_id?}`: the user activated an `action` node. |
+| `surface_ack` | gateway → client | `{session_key?, action_id, widget_id?, request_id?, ok: true}`: a tap on an action with `mqtt` was published directly and made no turn (see Actions that publish MQTT directly). Clients that do not know it ignore it. |
 | `surface_check` | client → gateway | `{scope: "home", widget_id, item_id, done}`: the user ticked or unticked an item of a `checklist` on a home tile. Applied at once, without an agent turn: the tile is stored with that flag changed (schedule, width and place kept) and every home client gets the `widget.put`. Owner connections only. An unknown tile or item is answered with a home `snapshot`. |
 | `surface_dismiss` | client → gateway | `{scope: "home", widget_id}`: the user closed a home tile. Applied at once, without an agent turn. A tile with a refresh schedule keeps it and is marked `dismissed` (a `widget.put` with `dismissed: true`): clients hide it until its next change, which clears the flag. A tile without a schedule is removed (`widget.remove`). Owner connections only. An unknown id is answered with a home `snapshot`. |
 
@@ -477,7 +549,9 @@ drops frames for a client whose send buffer is full) sends `surface_sync`.
 A `surface_event` becomes an ordinary user turn with the text
 `[surface action] <action_id>`, so the turn lock, approvals, steering and the
 transcript behave as if the user had typed it. Events are accepted only for
-action ids currently on that session's surface.
+action ids currently on that session's surface (or the home screen, for
+clients shown it). An action with `mqtt` may be published directly instead,
+without a turn; see Actions that publish MQTT directly.
 
 Session scoping follows the existing token rules: a non-owner token can only
 attach to, sync or act on its own sessions.

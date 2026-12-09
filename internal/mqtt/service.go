@@ -17,6 +17,9 @@ type ServiceStatus struct {
 	ActiveTopics     int      `json:"active_topics"`
 	TotalEvents      int64    `json:"total_events"`
 	PublishAllowed   bool     `json:"publish_allowed"`
+	// QoS is the configured mqtt.qos, used by publishes that do not choose
+	// their own (a surface action's direct publish).
+	QoS byte `json:"qos"`
 
 	ApprovalDisabled     bool     `json:"approval_disabled,omitempty"`
 	ApprovalExemptTopics []string `json:"approval_exempt_topics,omitempty"`
@@ -167,10 +170,20 @@ func (s *Service) Status() ServiceStatus {
 		ActiveTopics:     s.buffer.ActiveTopics(),
 		TotalEvents:      s.buffer.TotalEvents(),
 		PublishAllowed:   s.cfg.PublishAllowed,
+		QoS:              configuredQoS(s.cfg.QoS),
 
 		ApprovalDisabled:     !s.cfg.Approval.Enabled(),
 		ApprovalExemptTopics: s.cfg.Approval.Exempt,
 	}
+}
+
+// configuredQoS clamps mqtt.qos to 0-2 (config validation already rejects
+// anything else).
+func configuredQoS(q int) byte {
+	if q < 0 || q > 2 {
+		return 0
+	}
+	return byte(q)
 }
 
 // Recent returns the most recent events across all topics.
