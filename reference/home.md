@@ -338,9 +338,11 @@ has acted. The gateway's budgets:
 | Any other Home Assistant command, scripts included | 5 s |
 | zigbee2mqtt publish | 3 s |
 
-A command that gets no answer in time is answered "No answer in time; it
-may still have gone through." and audited `timeout_unknown`: the device may
-have acted. Nothing is retried.
+A command that gets no answer in time is answered `unavailable` with
+`"no_answer": true` and audited `timeout_unknown`: the device may have
+acted. A client that knows the flag (the Aegis client does) shows "No
+answer in time. It may still have gone through." instead of "Device
+offline", which it shows for a plain `unavailable`. Nothing is retried.
 
 ## Locks and the alarm
 
@@ -545,7 +547,8 @@ chose it. See [Health Monitoring](health-monitoring.md#home-check).
 | Tile shows the device but no controls | `controllable: false`: a sensor; a lock or alarm not on `control.allow`; `mqtt.publish_allowed` off (zigbee2mqtt); `read_only` (Home Assistant); Home Assistant on the REST fallback | Check the `home` health detail; add the id to `allow`; turn on `publish_allowed`; remove `read_only`; fix the WebSocket |
 | `entity_result` code `not_shown` | The device is not on an `entity` node of a scene this client shows now (home tiles and the client's active session). A `source` reference does not count | Put an `entity` node for it on a visible tile or the open session's canvas |
 | `rate_limited` | Per device: 5 commands at once, then 60 a minute; all devices: 20 at once, then 300 a minute; per connection: 20 frames at once, then 5 a second, 10 confirmation requests at once, then 30 a minute, and 4 slow Home Assistant commands in flight; or the alarm code lockout | Wait. Raise `control.rate` if your use is legitimate (the other limits are fixed) |
-| "No answer in time; it may still have gone through." | The device or Home Assistant did not answer within the budget (see the timeouts table) | Check the device's state before retrying. A slow lock or cover may still finish |
+| "No answer in time. It may still have gone through." (`entity_result` with `"no_answer": true`) | The device or Home Assistant did not answer within the budget (see the timeouts table). The outcome is unknown | Check the device's state before retrying. A slow lock or cover may still finish |
+| "Device offline" (`unavailable` without `no_answer`) | The device is unknown or unavailable, the broker or Home Assistant WebSocket is down, a Home Assistant registry change is pending, or the gateway is restarting. The command did not go through as asked (one exception: a thermostat whose mode was set but whose temperature then failed) | Check the `home` health check and the device's own availability |
 | State shows `unknown` | The device has not reported yet; the id is not in the registry (a typo, a renamed zigbee2mqtt device, an excluded or skipped Home Assistant entity) | Ask the agent to `list` devices, or read the Home Assistant skip counts in the health detail |
 | Entity missing entirely | `domains` or `exclude` leaves it out; hidden, disabled or a config/diagnostic entity; over `max_entities`; Home Assistant registries were incomplete (fail closed) | Check the "skipped" counts in the `home` health detail and adjust |
 | Zigbee device does not appear at all | Home Assistant only, with the default `zigbee: "zigbee2mqtt"`: devices discovered from zigbee2mqtt are skipped | Add `home.zigbee2mqtt`, or set `home_assistant.zigbee` to `home_assistant` |

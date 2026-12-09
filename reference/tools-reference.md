@@ -581,7 +581,9 @@ command for the device it was checked against. Results start with `SENT`
 (the command went out; check the state with `get` before saying it
 changed), `NOT RUN YET` (awaiting approval), `NOT SENT` with a reason
 (`unavailable`, `not_controllable`, `invalid`, `denied`, `rate_limited`,
-`refused_noninteractive`) or `NOT CONFIRMED`. Each `act` is classified
+`refused_noninteractive`) or `NOT CONFIRMED` (`failed`, or
+`timeout_unknown` when the device did not answer in time and may still
+act; check with `get`, do not retry automatically). Each `act` is classified
 `home.<domain>.<command>` for the tool policy and audited with origin
 `agent`.
 
