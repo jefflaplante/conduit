@@ -316,8 +316,10 @@ func TestCommanderDescribe(t *testing.T) {
 func TestCommanderRateLimits(t *testing.T) {
 	f := newCmdFixture(t, ControlConfig{Rate: RateConfig{PerEntityBurst: 2, PerEntityPerMinute: 60, GlobalBurst: 3, GlobalPerMinute: 60}})
 	on := func(id string) Result { return f.tap("c", id, ActionTurnOn, nil, "", "") }
-	if !on("light.kitchen_ceiling").OK || !on("light.kitchen_ceiling").OK {
-		t.Fatal("burst refused")
+	for i := 0; i < 2; i++ {
+		if !on("light.kitchen_ceiling").OK {
+			t.Fatalf("burst refused at %d", i)
+		}
 	}
 	if r := on("light.kitchen_ceiling"); r.Code != CodeRateLimited {
 		t.Errorf("per-entity: %+v", r)
