@@ -32,7 +32,7 @@ func TestHAHealthLevels(t *testing.T) {
 		}
 		return c
 	}
-	want := func(name string, state hoststat.State, sub string) {
+	want := func(name string, state, sub string) {
 		t.Helper()
 		if c := check(); c.State != state || !strings.Contains(c.Detail, sub) {
 			t.Errorf("%s: %+v, want %s with %q", name, c, state, sub)
