@@ -63,8 +63,11 @@ type Config struct {
 	Exclude           []string `json:"exclude,omitempty"`
 	IncludeDiagnostic bool     `json:"include_diagnostic,omitempty"`
 	MaxEntities       int      `json:"max_entities,omitempty"`
-	Priority          int      `json:"priority,omitempty"`
-	Name              string   `json:"name,omitempty"`
+	// ReadOnly shows Home Assistant's entities without a command path: the
+	// wiring passes ha.New a nil Caller, so nothing is controllable.
+	ReadOnly bool   `json:"read_only,omitempty"`
+	Priority int    `json:"priority,omitempty"`
+	Name     string `json:"name,omitempty"`
 }
 
 // Validate checks the config. URL and token are required only when
@@ -172,7 +175,7 @@ func (c Config) LogValue() slog.Value {
 		slog.Bool("enabled", c.Enabled), slog.String("url", c.URL),
 		slog.Bool("token_set", c.Token != ""), slog.String("zigbee", c.Zigbee),
 		slog.Any("domains", c.Domains), slog.Int("exclude", len(c.Exclude)),
-		slog.Int("max_entities", c.maxEntities()), slog.String("name", c.name()),
+		slog.Int("max_entities", c.maxEntities()), slog.String("name", c.name()), slog.Bool("read_only", c.ReadOnly),
 	)
 }
 

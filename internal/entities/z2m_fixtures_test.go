@@ -183,6 +183,9 @@ type fakeSource struct {
 	got  []Command
 	code string // last code seen in the context
 	err  error
+	// exec, when set, decides the outcome from the code and command
+	// instead of err.
+	exec func(code string, c Command) error
 }
 
 func (f *fakeSource) Name() string { return f.name }
@@ -193,6 +196,9 @@ func (f *fakeSource) Execute(ctx context.Context, _ Entity, c Command) error {
 	f.got = append(f.got, c)
 	code, _ := CodeFromContext(ctx)
 	f.code = code.Reveal()
+	if f.exec != nil {
+		return f.exec(f.code, c)
+	}
 	return f.err
 }
 

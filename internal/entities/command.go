@@ -55,8 +55,10 @@ type Request struct {
 	// ConfirmToken and Code are Secrets so no way of printing a Request
 	// shows them.
 	ConfirmToken Secret
-	// Code is the alarm code. It is read only for disarm, and only for that
-	// one execution; on any other action it is ignored.
+	// Code is the alarm code. It is read only for a tap's disarm and arm
+	// (an arm with a code is the second step after needs "code"), and only
+	// for that one execution; on any other action, and from the agent, it
+	// is ignored.
 	Code Secret
 	// Identity is the Entity.Identity the command was approved for (from
 	// Prepare). If the id now names a different device, or the entity is
@@ -202,38 +204,30 @@ func (c *Commander) Do(ctx context.Context, r Request) Result {
 	ev.Action = cmd.Action
 
 	disarm := cmd.Action == ActionDisarm
-	if disarm {
-		if !tap {
-			// A code typed into a chat would be kept in the transcript.
-			return fail(CodeDenied, errf(CodeDenied, "disarm is only possible from a device, with the code"))
-		}
-		if c.codes.locked(e.ID, now) {
-			ev.Result = "code_lockout"
-			return fail(CodeRateLimited, errf(CodeRateLimited, "%s: too many wrong codes", e.ID))
-		}
+	// A code is used for disarm and, from a tap, for an arm that carries
+	// one (the step after needs "code"); the agent never supplies one.
+	coded := disarm || tap && cmd.Action == ActionArm && !r.Code.IsZero()
+	if disarm && !tap {
+		// A code typed into a chat would be kept in the transcript.
+		return fail(CodeDenied, errf(CodeDenied, "disarm is only possible from a device, with the code"))
 	}
-	if tap && (e.Tier != TierDirect || cmd.Action == ActionUnlock || disarm) {
-		binding, err := bindingOf(r.Conn, e.Identity, cmd)
+	if coded && c.codes.locked(e.ID, now) {
+		ev.Result = "code_lockout"
+		return fail(CodeRateLimited, errf(CodeRateLimited, "%s: too many wrong codes", e.ID))
+	}
+	var binding string
+	if tap && (e.Tier != TierDirect || cmd.Action == ActionUnlock || coded) {
+		binding, err = bindingOf(r.Conn, e.Identity, cmd)
 		if err != nil {
 			return fail(CodeInvalid, err)
 		}
 		valid := c.tokens.consume(r.ConfirmToken.Reveal(), binding, now)
 		if !valid || disarm && r.Code.IsZero() {
-			// r.Code is only ever read for disarm.
-			if !c.issues.allow(r.Conn, RateConfig{PerEntityBurst: issueBurst, PerEntityPerMinute: issuePerMinute}, now) {
-				return fail(CodeRateLimited, errors.New("confirmation requests rate-limited for this connection"))
-			}
-			tok, err := c.tokens.issue(r.Conn, binding, now)
-			if err != nil {
-				return fail(CodeFailed, err)
-			}
-			res := Result{Needs: NeedsConfirm, Prompt: promptFor(e, cmd.Action), ConfirmToken: tok}
-			ev.Result = "needs_confirm"
+			needs := NeedsConfirm
 			if disarm {
-				res.Needs, ev.Result = NeedsCode, "needs_code"
+				needs = NeedsCode
 			}
-			c.record(ev)
-			return res
+			return c.ask(ev, r.Conn, binding, needs, promptFor(e, cmd.Action), now)
 		}
 	}
 	if !c.limits.allow(e.ID, c.reg.Policy().Rate(), now) {
@@ -241,24 +235,19 @@ func (c *Commander) Do(ctx context.Context, r Request) Result {
 	}
 
 	execCtx := ctx
-	if disarm {
+	if coded {
 		execCtx = withCode(ctx, r.Code)
 	}
 	if err := src.Execute(execCtx, e, cmd); err != nil {
-		if !disarm {
-			return fail(CodeOf(err), err)
+		if coded {
+			return c.codeFailed(ev, tap, e.ID, cmd.Action, err, now)
 		}
-		// A source's text about a disarm could echo the code; report a
-		// fixed text per outcome instead.
-		if errors.Is(err, ErrWrongCode) {
-			c.codes.fail(e.ID, now)
-			ev.Result = "wrong_code"
-			return fail(CodeDenied, errors.New("disarm: the alarm rejected the code"))
+		if cmd.Action == ActionArm && errors.Is(err, ErrCodeRequired) {
+			return c.armNeedsCode(ev, r, e, binding, now)
 		}
-		code := CodeOf(err)
-		return fail(code, errors.New("disarm: the source reported "+code))
+		return fail(CodeOf(err), err)
 	}
-	if disarm {
+	if coded {
 		c.codes.reset(e.ID)
 	}
 	ev.Result = "ok"
