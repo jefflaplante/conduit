@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"conduit/internal/approval"
 	"conduit/internal/entities"
@@ -79,8 +80,8 @@ func TestHASceneScriptSnapshotAndRun(t *testing.T) {
 		if last.domain != tc.domain || last.service != "turn_on" || !reflect.DeepEqual(last.data, map[string]any{"entity_id": tc.id}) {
 			t.Errorf("call %+v", last)
 		}
-		if last.left > haCommandTimeout {
-			t.Errorf("%s budget %s, want the ordinary one", tc.id, last.left)
+		if budget := map[string]time.Duration{haScene: haSceneCommandTimeout, haScript: haCommandTimeout}[tc.id]; last.left > budget || last.left < budget-2*time.Second {
+			t.Errorf("%s budget %s, want %s", tc.id, last.left, budget)
 		}
 	}
 	// A value or another action is invalid and calls nothing.
@@ -102,8 +103,40 @@ func TestHASceneScriptSnapshotAndRun(t *testing.T) {
 	if !classes["home.scene.run"] || !classes["home.script.run"] {
 		t.Errorf("audited classes %v", classes)
 	}
-	if hh.h.slowCommand(haScene) || hh.h.commandTimeout(haScript, nil) != haCommandTimeout {
-		t.Error("scene/script are not ordinary Home Assistant commands")
+	// A scene waits for its devices: 9 s and the slow-command bound; a
+	// script returns once started: the ordinary 5 s.
+	if !hh.h.slowCommand(haScene) || hh.h.commandTimeout(haScene, nil) != 9*time.Second {
+		t.Error("a scene is not a slow 9 s Home Assistant command")
+	}
+	if hh.h.slowCommand(haScript) || hh.h.commandTimeout(haScript, nil) != 5*time.Second {
+		t.Error("a script is not an ordinary 5 s Home Assistant command")
+	}
+}
+
+// The budgets are injectable: a scene waits longer than a script (no real
+// 9 s wait here), and a scene that never answers is "no answer in time".
+func TestHASceneBudget(t *testing.T) {
+	hh := newHAHarness(t, false)
+	addHAScenes(t, hh)
+	pol, err := entities.NewPolicy(entities.ControlConfig{Entities: map[string]entities.EntityOverride{
+		haScene: {Tier: entities.TierDirect}, haScript: {Tier: entities.TierDirect}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hh.h.reg.SetPolicy(pol)
+	hh.h.haTimeout, hh.h.sceneTimeout = 60*time.Millisecond, 2*time.Second
+	hh.setCanvas(t, hh.key, haScene, haScript)
+	c := hh.client(t, "owner", hh.key)
+	hh.caller.set(nil, 150*time.Millisecond) // longer than the ordinary budget
+	wantEntityResult(t, hh.command(t, c, entityCmd("b1", haScene, "run", "", "", "")), "b1", haScene, "ok")
+	r := hh.command(t, c, entityCmd("b2", haScript, "run", "", "", ""))
+	wantEntityResult(t, r, "b2", haScript, "unavailable")
+	hh.h.sceneTimeout = 60 * time.Millisecond
+	hh.caller.set(nil, time.Minute)
+	r = hh.command(t, c, entityCmd("b3", haScene, "run", "", "", ""))
+	wantEntityResult(t, r, "b3", haScene, "unavailable")
+	if r["error"] != "No answer in time; it may still have gone through." {
+		t.Errorf("scene without an answer: %v", r)
 	}
 }
 
@@ -180,6 +213,42 @@ func TestHASceneHomeTool(t *testing.T) {
 	}
 	if calls := hh.caller.recorded(); len(calls) != 1 || calls[0].service != "turn_on" || len(calls[0].data) != 1 {
 		t.Errorf("calls %+v", calls)
+	}
+}
+
+// HomeExecute itself refuses run unless the caller was approved in an
+// interactive turn, whoever calls it.
+func TestHASceneHomeExecuteNeedsApprovedInteractive(t *testing.T) {
+	hh := newHAHarness(t, false)
+	addHAScenes(t, hh)
+	p, err := hh.gw.HomePrepare(entities.Command{Entity: haScript, Action: entities.ActionRun})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []types.HomeCaller{
+		{}, {Interactive: true}, {Approved: true}, {Approved: true, Source: "cron", SessionKey: "cron_job1"},
+	} {
+		res := hh.gw.HomeExecute(context.Background(), p.Prepared, c)
+		if res.OK || res.Code != entities.CodeDenied {
+			t.Errorf("caller %+v: %+v", c, res)
+		}
+	}
+	if n := len(hh.caller.recorded()); n != 0 {
+		t.Fatalf("%d calls", n)
+	}
+	if !strings.Contains(hh.logs.String(), "result=refused_unapproved") {
+		t.Error("refusal not audited")
+	}
+	if res := hh.gw.HomeExecute(context.Background(), p.Prepared, types.HomeCaller{Approved: true, Interactive: true}); !res.OK {
+		t.Fatalf("approved interactive run: %+v", res)
+	}
+	// Other actions are unchanged: the Home tool gates them.
+	lp, err := hh.gw.HomePrepare(entities.Command{Entity: "light.living_room", Action: "turn_off"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res := hh.gw.HomeExecute(context.Background(), lp.Prepared, types.HomeCaller{Interactive: true}); !res.OK {
+		t.Errorf("light: %+v", res)
 	}
 }
 

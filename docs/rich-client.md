@@ -639,7 +639,7 @@ otherwise). Checks, in order:
 | Action or value does not suit the device | `invalid` |
 | Confirm needed, rate limits | see below |
 | Publish failed | `failed` |
-| No answer within 3 seconds (Home Assistant: 5, or 20 for a lock, cover, alarm panel or thermostat: see "Home Assistant") | `unavailable`, "No answer in time; it may still have gone through.", audited `timeout_unknown` |
+| No answer within 3 seconds (Home Assistant: 5, 9 for a scene, or 20 for a lock, cover, alarm panel or thermostat: see "Home Assistant") | `unavailable`, "No answer in time; it may still have gone through.", audited `timeout_unknown` |
 
 The policy table is enforced here even while the tool policy is otherwise in
 shadow mode, as for direct MQTT publishes; with `tool_policy.mode: off` it
@@ -915,7 +915,7 @@ and calls its services for commands (`internal/entities/ha` decides,
     "url": "https://homeassistant.example.com:8123",
     "token": "${HA_TOKEN}",
     "zigbee": "zigbee2mqtt",
-    "domains": ["light", "switch", "fan", "cover", "lock", "climate", "alarm_control_panel", "scene", "script", "sensor", "binary_sensor"],
+    "domains": ["light", "switch", "fan", "cover", "lock", "climate", "alarm_control_panel", "binary_sensor", "scene", "script", "sensor"],
     "exclude": ["sensor.*_linkquality"],
     "include_diagnostic": false,
     "max_entities": 2000,
@@ -932,10 +932,10 @@ and calls its services for commands (`internal/entities/ha` decides,
 | `token` | A Home Assistant long-lived access token. Write `${HA_TOKEN}` and put the value in the environment or `secrets_file`. Required when enabled. The gateway never writes the config file from its parsed copy, so the file keeps exactly what you wrote; a token equal to the redaction marker `[redacted]` is a startup error. |
 | `ca_file` | Extra PEM CA for a Home Assistant with a private CA. Certificates are always verified. |
 | `zigbee` | `zigbee2mqtt` (default): entities of devices Home Assistant discovered from zigbee2mqtt are skipped, so the zigbee2mqtt source stays their command path and no Zigbee device appears twice. `home_assistant`: they are taken; only allowed without `home.zigbee2mqtt` (both would show every Zigbee device twice, under two ids; startup fails naming both keys). |
-| `domains` | Narrows the domains taken (default: all of light, switch, fan, cover, lock, climate, alarm_control_panel, scene, script, sensor, binary_sensor). |
+| `domains` | Narrows the domains taken (default: all of light, switch, fan, cover, lock, climate, alarm_control_panel, binary_sensor, scene, script, sensor). |
 | `exclude` | Entity id globs (`a-z 0-9 _ . *`) never taken. |
 | `include_diagnostic` | Also take `entity_category: diagnostic` entities. |
-| `max_entities` | At most this many entities (default 2000, at most 4000), controllable domains first, then by id. |
+| `max_entities` | At most this many entities (default 2000, at most 4000), taken in domain order (light, switch, fan, cover, lock, climate, alarm_control_panel, binary_sensor, scene, script, sensor), then by id. |
 | `read_only` | Show states only: the source is built without a command path, so every Home Assistant entity is `controllable: false`. |
 | `priority`, `name` | Registry priority and source name. With `priority` 0 (the default) the source ranks below the MQTT sources, so an id both report keeps zigbee2mqtt or a mapping as its command path. |
 
@@ -982,8 +982,10 @@ Slow commands. Home Assistant answers a service call for a lock, cover,
 alarm panel or thermostat only once the device has acted, which can take
 many seconds. These commands get 20 s (the tap's and the agent's), and a
 thermostat change of both mode and temperature, which is two service calls,
-40 s; every other Home Assistant command 5 s (haclient's own call timeout),
-and zigbee2mqtt publishes keep 3 s. A command that gets no answer in time
+40 s; a scene, which waits for its member devices, 9 s; every other Home
+Assistant command 5 s; zigbee2mqtt publishes keep 3 s. The gateway's
+budgets and haclient's own call deadlines come from one table
+(`ha.CallClassOf`). A command that gets no answer in time
 is answered `unavailable` with "No answer in time; it may still have gone
 through." and audited `result=timeout_unknown`: the device may have acted. The client contract is unchanged: the client reverts an
 optimistic state after 3 s without a confirming `entity_state`, and for a
@@ -991,7 +993,7 @@ lock, cover or alarm control it stops waiting for the `entity_result` after
 10 s and shows "No answer from the gateway". The gateway sends the
 `entity_result` as soon as Home Assistant answers, even after those 10 s;
 the client then ignores it, and the state change still arrives as
-`entity_state`, which the client applies whenever it comes. Slow commands have
+`entity_state`, which the client applies whenever it comes. Slow commands (scenes included) have
 their own bound of 4 in flight per connection, apart from the 8 shared by
 the other control frames, so they can never fill that one; a fifth is
 answered `rate_limited` instead of running on the connection's read loop.
@@ -1006,8 +1008,8 @@ to them needs the owner's approval (and a locked one a live conversation).
 
 Home Assistant scenes (`scene.*`) and scripts (`script.*`) are entities
 (home contract v1.5). They are taken like any other domain: in the default
-`domains`, subject to `exclude`, `max_entities` (they count as
-controllable domains, taken before sensors) and the hidden, disabled and
+`domains`, subject to `exclude`, `max_entities` (taken after the device
+domains and binary sensors and before sensors) and the hidden, disabled and
 category rules.
 
 | Domain | `state` | attributes | capabilities |
@@ -1030,9 +1032,11 @@ script that is already running is still sent `run`; Home Assistant decides
 by the script's own mode. A running script cannot be stopped from a tile.
 `ok: true` means Home Assistant accepted the call: `script.turn_on` answers
 once the script has started, not when it finishes, and `scene.turn_on` once
-the scene's states have been applied. Both get the ordinary 5 s; a scene
-that waits on slow devices longer than that is answered "No answer in time;
-it may still have gone through." Nothing is predicted: there is no
+the scene's states have been applied, so it waits for the scene's devices
+(a lock, a cover, one that does not answer). A scene gets 9 s (under the
+client's 10 s busy release) and counts as a slow command (the per-connection
+bound of 4 below); a script gets the ordinary 5 s. A scene that takes
+longer is answered "No answer in time; it may still have gone through." Nothing is predicted: there is no
 optimistic state, and a script's `running`/`idle` arrives as
 `entity_state`.
 
@@ -1062,7 +1066,8 @@ included), and is refused outright from a non-interactive turn. A
 Upgrade note: an existing install whose `home_assistant.domains` is unset
 takes scene and script entities after upgrading. They reach a client only
 when a scene node references them, so screens do not change by themselves,
-and a client that does not know these domains draws them read-only. To
+and a client that does not know these domains draws them read-only. Near
+`max_entities` they can displace sensors (not binary sensors). To
 keep them out, list `domains` explicitly or add `scene.*` and `script.*` to
 `exclude`.
 

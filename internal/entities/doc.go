@@ -12,8 +12,9 @@
 //     entry of the wire contract's entity_state message. Entity.Identity
 //     names the physical device behind the id; it is never sent.
 //   - Registry stores entities by id, bounds and cleans everything a
-//     source supplies (broker data is untrusted: names lose control,
-//     format and line-separator characters), computes Tier and
+//     source supplies (broker data is untrusted: names lose control and
+//     format characters, line and paragraph separators become spaces),
+//     computes Tier and
 //     Controllable from the Policy, and delivers real changes only to
 //     subscribers.
 //   - Source owns entities and carries their commands. Z2M derives

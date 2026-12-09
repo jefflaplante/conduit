@@ -390,6 +390,7 @@ func (s *recSink) snapshot() recSink {
 var testTiming = timing{
 	callTimeout:      200 * time.Millisecond,
 	slowCallTimeout:  400 * time.Millisecond,
+	sceneCallTimeout: 600 * time.Millisecond,
 	requestTimeout:   2 * time.Second,
 	handshakeTimeout: 2 * time.Second,
 	pingInterval:     50 * time.Millisecond,

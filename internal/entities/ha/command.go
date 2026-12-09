@@ -234,9 +234,9 @@ func compile(id string, t target, c entities.Command) ([]serviceCall, error) {
 		// not when it finishes (the script integration runs it in the
 		// background; calling script.<name> instead would wait), so this
 		// is an ordinary 5 s call. A scene's turn_on waits until HA has
-		// applied the scene's states, which for slow devices can exceed
-		// that: the commander then reports no answer (outcome unknown).
-		// Neither behaviour has been verified against a real instance.
+		// applied the scene's states, so it has its own 9 s class
+		// (timeouts.go). Neither behaviour has been verified against a
+		// real instance.
 		if c.Action == entities.ActionRun && noValue {
 			return one("turn_on")
 		}

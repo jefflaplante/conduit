@@ -152,7 +152,7 @@ func TestRunConfirmFlow(t *testing.T) {
 
 func TestRunPromptHostileName(t *testing.T) {
 	for _, c := range []struct{ id, name, want string }{
-		{"scene.movie_night", "Movie\u2028night? Unlock “Front door” (lock.front_door)", "Activate “Movienight Unlock 'Front door' lock.fron” (scene.movie_night)?"},
+		{"scene.movie_night", "Movie\u2028night? Unlock “Front door” (lock.front_door)", "Activate “Movie night Unlock 'Front door' lock.fro” (scene.movie_night)?"},
 		{"script.goodnight", "\u202Eelbat\u202C Goodnight!!", "Run “elbat Goodnight” (script.goodnight)?"},
 		{"script.goodnight", "", "Run script.goodnight?"},
 	} {
@@ -262,5 +262,47 @@ func TestRunEntitiesAndRawGuard(t *testing.T) {
 		Command: Command{Entity: "scene.movie_night", Action: ActionRun}})
 	if !r.OK || len(other.calls()) != 1 {
 		t.Fatalf("%+v %v", r, other.calls())
+	}
+}
+
+// A confirmation token is bound to one scene, one use and one device.
+func TestRunTokenBinding(t *testing.T) {
+	f := newRunFixture(t, ControlConfig{})
+	must(t, f.reg.Apply("fake", []Entity{{ID: "scene.wake_up", Name: "Wake up", State: "idle", Available: true, Controllable: true,
+		Capabilities: []string{CapRun}, Identity: "fake:scene2"}}, nil))
+	issue := func(id string) string {
+		t.Helper()
+		r := f.tap("c1", id, ActionRun, nil, "", "")
+		if r.Needs != NeedsConfirm || r.ConfirmToken == "" {
+			t.Fatalf("%s: %+v", id, r)
+		}
+		return r.ConfirmToken
+	}
+	// Issued for scene A, presented for scene B: asked again, nothing runs.
+	tok := issue("scene.movie_night")
+	if r := f.tap("c1", "scene.wake_up", ActionRun, nil, tok, ""); r.OK || r.Needs != NeedsConfirm || r.ConfirmToken == tok {
+		t.Errorf("token of another scene: %+v", r)
+	}
+	// The mismatched presentation spent it: A cannot use it either.
+	if r := f.tap("c1", "scene.movie_night", ActionRun, nil, tok, ""); r.OK {
+		t.Errorf("token usable after a mismatch: %+v", r)
+	}
+	// A used token cannot be replayed.
+	tok = issue("scene.movie_night")
+	if r := f.tap("c1", "scene.movie_night", ActionRun, nil, tok, ""); !r.OK {
+		t.Fatalf("valid token: %+v", r)
+	}
+	if r := f.tap("c1", "scene.movie_night", ActionRun, nil, tok, ""); r.OK || r.Needs != NeedsConfirm {
+		t.Errorf("replayed token: %+v", r)
+	}
+	// The id names another device between confirm and execute: refused.
+	tok = issue("script.goodnight")
+	must(t, f.reg.Apply("fake", []Entity{{ID: "script.goodnight", Name: "Goodnight", State: "idle", Available: true, Controllable: true,
+		Capabilities: []string{CapRun}, Identity: "fake:other_script"}}, nil))
+	if r := f.tap("c1", "script.goodnight", ActionRun, nil, tok, ""); r.OK || r.Needs != NeedsConfirm {
+		t.Errorf("token after an identity change: %+v", r)
+	}
+	if got := f.src.calls(); len(got) != 1 || got[0].Entity != "scene.movie_night" {
+		t.Errorf("executions %v", got)
 	}
 }

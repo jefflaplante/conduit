@@ -14,7 +14,7 @@ func TestCleanName(t *testing.T) {
 		"":                       "",
 		"  Kitchen \t ceiling\n": "Kitchen ceiling",
 		"Hall\u202eway\u200b":    "Hallway",
-		"Line\u2028break":        "Linebreak",
+		"Line\u2028break":        "Line break",
 		"\x00\x01":               "",
 		strings.Repeat("a", 200): strings.Repeat("a", maxNameRunes),
 		"bad \xff utf8":          "bad utf8",

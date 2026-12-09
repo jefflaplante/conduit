@@ -13,14 +13,15 @@
 //     are never kept. unavailable, unknown and values a domain cannot show
 //     keep the last good state and mark the entity unavailable.
 //   - Taken domains: light, switch, fan, cover, lock, climate,
-//     alarm_control_panel, scene, script, sensor, binary_sensor
+//     alarm_control_panel, binary_sensor, scene, script, sensor
 //     (Config.Domains narrows).
 //     Skipped: invalid ids, disabled or hidden entities, entity_category
 //     config (and diagnostic unless include_diagnostic), exclude globs,
 //     and, while zigbee2mqtt is the Zigbee command path (the default),
 //     every entity of a device HA discovered from zigbee2mqtt (identifier
 //     ("mqtt", "zigbee2mqtt_...")), so no Zigbee device appears twice.
-//     The rest is sorted by domain (controllable domains first) and id and
+//     The rest is sorted by domain (device domains, then binary sensors,
+//     scenes, scripts, then sensors: the Domains order) and id and
 //     cut at max_entities, so the same input takes the same entities.
 //     Only states are cut (at 4 x max_entities); registry entries never
 //     are (bound 100,000).
@@ -98,7 +99,8 @@
 //     entity_id alone, never variables or a transition; a running script
 //     is still sent run (HA applies the script's own mode). ok means HA
 //     accepted the call: script.turn_on returns once the script has
-//     started, scene.turn_on once the scene's states are applied.
+//     started, scene.turn_on once the scene's states are applied (hence
+//     the scene's longer budget, timeouts.go).
 //   - Sensor readings that look numeric must be plain finite decimals
 //     (no NaN, Inf, 1e400, hex floats or digit separators) of magnitude at
 //     most 1e12; others keep the last reading.
@@ -118,7 +120,9 @@
 //     c.Run(ctx, src) on its own goroutine. ha.New registers the source.
 //   - Commands to locks, covers, alarm panels and thermostats can take up
 //     to 20 s in HA: pass Commander.Do a ctx of at least 20 s for these
-//     domains (5 s is enough for the others, scenes and scripts included).
+//     domains, 9 s for a scene (it waits for its member devices), 5 s for
+//     the others, scripts included. CallClassOf/CallClass.Timeout is the
+//     one table the gateway and haclient read.
 //   - Every Set*/Handle*/RegistryChanged method returns an error meant
 //     for a log line (mostly the registry refusing entities when full).
 //   - Commands work only while the transport's WebSocket is up; during a

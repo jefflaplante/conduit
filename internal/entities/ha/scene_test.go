@@ -27,6 +27,8 @@ func TestNormalizeSceneAndScript(t *testing.T) {
 		{"scene unavailable", "scene", "unavailable", "", "unknown", false, nil},
 		{"script running", "script", "on", `{"last_triggered":"2026-01-01T09:59:58.5+00:00","mode":"single","current":1}`, "running", true, "2026-01-01T09:59:58Z"},
 		{"script idle", "script", "off", `{"last_triggered":null}`, "idle", true, nil},
+		{"scene with a battery", "scene", "unknown", `{"battery_level":50,"link_quality":80}`, "idle", true, nil},
+		{"script with a battery", "script", "off", `{"battery_level":50}`, "idle", true, nil},
 		{"script bad last_triggered", "script", "off", "{\"last_triggered\":\"\u202e2026\"}", "idle", true, nil},
 		{"script number last_triggered", "script", "off", `{"last_triggered":12}`, "idle", true, nil},
 		{"script unknown", "script", "unknown", "", "unknown", false, nil},
@@ -97,13 +99,19 @@ func TestSelectScenesAndScripts(t *testing.T) {
 		t.Errorf("script %+v", sp)
 	}
 
-	// max_entities: scenes and scripts are taken before the sensors.
-	s2, reg2, _ := newSource(t, &Config{MaxEntities: 3})
-	must(t, setRegs(s2, entries, nil, nil))
-	must(t, s2.SetStates(states(t)))
-	want = []string{"light.kitchen_ceiling", "scene.movie_night", "script.goodnight"}
-	if got := ids(reg2); !reflect.DeepEqual(got, want) {
-		t.Errorf("capped %v", got)
+	// max_entities: scenes and scripts are taken after the binary sensors
+	// and before the sensors.
+	for max, want := range map[int][]string{
+		2: {"binary_sensor.back_door", "light.kitchen_ceiling"},
+		3: {"binary_sensor.back_door", "light.kitchen_ceiling", "scene.movie_night"},
+		4: {"binary_sensor.back_door", "light.kitchen_ceiling", "scene.movie_night", "script.goodnight"},
+	} {
+		s2, reg2, _ := newSource(t, &Config{MaxEntities: max})
+		must(t, setRegs(s2, entries, nil, nil))
+		must(t, s2.SetStates(states(t)))
+		if got := ids(reg2); !reflect.DeepEqual(got, want) {
+			t.Errorf("max_entities %d took %v", max, got)
+		}
 	}
 
 	// A narrowed domains list without them takes none.

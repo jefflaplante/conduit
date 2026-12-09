@@ -295,10 +295,11 @@ func sanitize(e Entity) (Entity, bool) {
 }
 
 // cleanText makes untrusted text safe to show and to put in a prompt: it
-// drops invalid UTF-8 and every control (Cc), format (Cf: zero-width
-// characters, bidi overrides and isolates), line-separator (Zl) and
-// paragraph-separator (Zp) character, collapses whitespace runs to one
-// space, trims, and clips to max runes.
+// drops invalid UTF-8 and every control (Cc) and format (Cf: zero-width
+// characters, bidi overrides and isolates) character, turns line (Zl) and
+// paragraph (Zp) separators into spaces like any other whitespace (so
+// "Movie\u2028night" reads "Movie night", never as two lines), collapses
+// whitespace runs to one space, trims, and clips to max runes.
 func cleanText(s string, max int) string {
 	if s == "" {
 		return s
@@ -307,10 +308,10 @@ func cleanText(s string, max int) string {
 	n := 0
 	space := false
 	for _, r := range strings.ToValidUTF8(s, "") {
-		if r == utf8.RuneError || unicode.In(r, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp) {
+		if r == utf8.RuneError || unicode.In(r, unicode.Cc, unicode.Cf) {
 			continue
 		}
-		if unicode.IsSpace(r) {
+		if unicode.IsSpace(r) || unicode.In(r, unicode.Zl, unicode.Zp) {
 			space = n > 0
 			continue
 		}

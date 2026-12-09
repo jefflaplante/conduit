@@ -113,7 +113,8 @@ func normalize(domain string, ev StateEvent, prev *view) view {
 		v.spec, v.caps = specOf(domain, a)
 		return v
 	}
-	if b, ok := number(a, "battery_level"); ok && b >= 0 && b <= 100 {
+	// A scene or script keeps last_run only: no generic device attribute.
+	if b, ok := number(a, "battery_level"); ok && b >= 0 && b <= 100 && domain != entities.DomainScene && domain != entities.DomainScript {
 		attrs["battery"] = math.Round(b)
 	}
 	v := view{state: state, ok: true, attrs: attrs, friendly: friendly}

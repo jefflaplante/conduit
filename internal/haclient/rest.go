@@ -21,7 +21,8 @@ import (
 // device. While the socket is down CallService fails with KindNetwork
 // (the source refuses commands then anyway). HA's service calls block
 // until the device answers, so calls to locks, covers, alarm panels and
-// thermostats (Z-Wave locks, garage doors) get 20 s, others 5 s, always
+// thermostats (Z-Wave locks, garage doors) get 20 s, scenes 9 s (a scene
+// waits for its member devices), others 5 s, always
 // within the caller's ctx. Never retried (a retry could switch a device
 // twice). Errors are *ha.CallError. The request body is never logged and
 // no error carries HA's answer text.
@@ -29,11 +30,9 @@ func (c *Client) CallService(ctx context.Context, domain, service string, data m
 	if !validName(domain) || !validName(service) {
 		return &ha.CallError{Kind: ha.KindNotFound}
 	}
-	timeout := c.t.callTimeout
-	switch domain {
-	case "lock", "cover", "alarm_control_panel", "climate":
-		timeout = c.t.slowCallTimeout
-	}
+	// The per-domain budget comes from ha.CallClassOf, the table the
+	// gateway's command budgets read too.
+	timeout := ha.CallClassOf(domain).Timeout(c.t.callTimeout, c.t.slowCallTimeout, c.t.sceneCallTimeout)
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	name := domain + "." + service // logged as the service, never with data
