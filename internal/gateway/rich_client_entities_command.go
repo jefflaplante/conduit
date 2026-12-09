@@ -148,7 +148,7 @@ func (g *Gateway) runEntityCommand(h *homeEntities, tap entityTap, req entities.
 	// The client stops waiting after 10 s for a lock, cover or alarm
 	// (3 s for its optimistic state); a slower answer is still sent, and
 	// the state change arrives as entity_state either way.
-	ctx, cancel := context.WithTimeout(context.Background(), h.commandTimeout(tap.entity))
+	ctx, cancel := context.WithTimeout(context.Background(), h.commandTimeout(tap.entity, req.Command.Value))
 	defer cancel()
 	res := h.cmd.Do(ctx, req) // Do audits through auditEntityEvent
 	if tap.client.Gone() {

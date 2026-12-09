@@ -188,16 +188,30 @@ func (w *haWiring) stop(logger *slog.Logger) {
 }
 
 // commandTimeout is the budget of one command to id: slowTimeout for a
-// Home Assistant lock, cover, alarm panel or thermostat, cmdTimeout for
-// everything else.
-func (h *homeEntities) commandTimeout(id string) time.Duration {
+// Home Assistant lock, cover, alarm panel or thermostat, twice that for a
+// thermostat change of mode and temperature (two service calls, each of
+// which may wait for the device), cmdTimeout for everything else.
+func (h *homeEntities) commandTimeout(id string, value map[string]any) time.Duration {
 	if h.slowCommand(id) && h.slowTimeout > 0 {
+		if entities.DomainOf(id) == entities.DomainClimate && climateTwoCalls(value) {
+			return 2 * h.slowTimeout
+		}
 		return h.slowTimeout
 	}
 	if h.cmdTimeout > 0 {
 		return h.cmdTimeout
 	}
 	return entityCommandTimeout
+}
+
+// climateTwoCalls reports whether a climate set becomes two service calls
+// (set_hvac_mode, then set_temperature).
+func climateTwoCalls(value map[string]any) bool {
+	_, mode := value["hvac_mode"]
+	_, t := value["target_temperature"]
+	_, lo := value["target_low"]
+	_, hi := value["target_high"]
+	return mode && (t || lo || hi)
 }
 
 // slowCommand reports whether a command to id goes to Home Assistant in a

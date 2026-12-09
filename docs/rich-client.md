@@ -881,8 +881,9 @@ a code is refused with the advice to arm it from the app.
 
 Slow commands. Home Assistant answers a service call for a lock, cover,
 alarm panel or thermostat only once the device has acted, which can take
-many seconds. These commands get 20 s (the tap's and the agent's); every
-other command 3 s. The client contract is unchanged: the client reverts an
+many seconds. These commands get 20 s (the tap's and the agent's), and a
+thermostat change of both mode and temperature, which is two service calls,
+40 s; every other command 3 s. The client contract is unchanged: the client reverts an
 optimistic state after 3 s without a confirming `entity_state`, and for a
 lock, cover or alarm control it stops waiting for the `entity_result` after
 10 s and shows "No answer from the gateway". The gateway sends the

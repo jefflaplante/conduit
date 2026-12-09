@@ -174,6 +174,28 @@ func TestHACommandTimeouts(t *testing.T) {
 	}
 }
 
+// A thermostat change of mode and temperature is two service calls: it
+// gets twice the slow budget, so the second call is not starved.
+func TestHAClimateTwoCallsBudget(t *testing.T) {
+	hh := newHAHarness(t, false)
+	hh.h.cmdTimeout, hh.h.slowTimeout = 60*time.Millisecond, 2*time.Second
+	p, err := hh.gw.HomePrepare(entities.Command{Entity: "climate.hallway", Action: "set",
+		Value: map[string]any{"hvac_mode": "cool", "target_temperature": 22}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res := hh.gw.HomeExecute(context.Background(), p.Prepared, types.HomeCaller{Interactive: true}); !res.OK {
+		t.Fatalf("%+v", res)
+	}
+	calls := hh.caller.recorded()
+	if len(calls) != 2 || calls[0].service != "set_hvac_mode" || calls[1].service != "set_temperature" || calls[0].left < 3*time.Second {
+		t.Fatalf("calls %+v", calls)
+	}
+	if d := hh.h.commandTimeout("climate.hallway", map[string]any{"target_temperature": 22}); d != 2*time.Second {
+		t.Errorf("one call: %s", d)
+	}
+}
+
 // A slow command never runs inline on the read loop: with the control
 // bound full it is refused, while a fast one still runs inline.
 func TestHASlowCommandRefusedWhenControlBoundFull(t *testing.T) {

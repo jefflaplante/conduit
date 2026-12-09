@@ -106,7 +106,7 @@ func (g *Gateway) HomeExecute(ctx context.Context, p entities.Prepared, caller t
 		g.auditAgentEntity(p.Command.Entity, p.Command.Action, string(p.Tier), "draining", "", caller)
 		return entities.Result{Code: entities.CodeUnavailable, Error: "the gateway is restarting; nothing was sent"}
 	}
-	ctx, cancel := context.WithTimeout(ctx, h.commandTimeout(p.Command.Entity))
+	ctx, cancel := context.WithTimeout(ctx, h.commandTimeout(p.Command.Entity, p.Command.Value))
 	defer cancel()
 	return h.cmd.Do(ctx, entities.Request{
 		Origin: entities.OriginAgent, Command: p.Command, Identity: p.Identity, Caller: caller,
