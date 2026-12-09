@@ -322,9 +322,9 @@ func (g *Gateway) log() *slog.Logger {
 	return slog.Default()
 }
 
-// homeSafetyRefusal is update_config's answer to a change of home.enabled
-// or home.control.
-const homeSafetyRefusal = "home.enabled and home.control cannot be changed through update_config; the owner edits them in the config file"
+// homeSafetyRefusal is update_config's answer to a change of home.enabled,
+// home.control or home.home_assistant.
+const homeSafetyRefusal = "home.enabled, home.control and home.home_assistant cannot be changed through update_config; the owner edits them in the config file"
 
 // planConfigUpdate builds a validated plan. Caller holds g.reload.mu.
 func (g *Gateway) planConfigUpdate(patch map[string]interface{}) (*configPlan, error) {

@@ -9,7 +9,9 @@ import (
 )
 
 // Confirmation tokens. A token is bound to the connection, the entity, the
-// (resolved) action and the canonical JSON of the value; it is single use
+// (resolved) action and the canonical JSON of the value, and records the
+// step it was issued for (NeedsConfirm or NeedsCode): the commander uses a
+// code only with a token issued by a needs "code" step. It is single use
 // and expires after tokenTTL. A connection holds at most maxConnTokens
 // (issuing one more evicts that connection's oldest), and at most
 // maxTokens are outstanding overall (evicting the oldest token of the
@@ -26,6 +28,7 @@ type pendingToken struct {
 	conn    string
 	token   string
 	binding string
+	kind    string // NeedsConfirm or NeedsCode
 	expires time.Time
 }
 
@@ -34,8 +37,8 @@ type tokenStore struct {
 	list []pendingToken // oldest first
 }
 
-// issue returns a fresh token for binding.
-func (s *tokenStore) issue(conn, binding string, now time.Time) (string, error) {
+// issue returns a fresh token for binding, issued by a step of kind.
+func (s *tokenStore) issue(conn, binding, kind string, now time.Time) (string, error) {
 	var b [tokenEntropy]byte
 	if _, err := rand.Read(b[:]); err != nil {
 		return "", err
@@ -59,17 +62,17 @@ func (s *tokenStore) issue(conn, binding string, now time.Time) (string, error) 
 	if len(s.list) >= maxTokens {
 		s.evictFromLargest()
 	}
-	s.list = append(s.list, pendingToken{conn: conn, token: tok, binding: binding, expires: now.Add(tokenTTL)})
+	s.list = append(s.list, pendingToken{conn: conn, token: tok, binding: binding, kind: kind, expires: now.Add(tokenTTL)})
 	return tok, nil
 }
 
 // consume removes the token if it is outstanding, whatever the outcome, and
-// reports whether it was valid for binding at now. Every outstanding token
-// is compared in constant time, so timing says nothing about which ones
-// exist.
-func (s *tokenStore) consume(tok, binding string, now time.Time) bool {
+// reports whether it was valid for binding at now and the kind of step
+// that issued it. Every outstanding token is compared in constant time, so
+// timing says nothing about which ones exist.
+func (s *tokenStore) consume(tok, binding string, now time.Time) (kind string, valid bool) {
 	if tok == "" {
-		return false
+		return "", false
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -80,12 +83,14 @@ func (s *tokenStore) consume(tok, binding string, now time.Time) bool {
 		}
 	}
 	if found < 0 {
-		return false
+		return "", false
 	}
 	p := s.list[found]
 	s.list = append(s.list[:found], s.list[found+1:]...)
-	return now.Before(p.expires) &&
-		subtle.ConstantTimeCompare([]byte(p.binding), []byte(binding)) == 1
+	if now.Before(p.expires) && subtle.ConstantTimeCompare([]byte(p.binding), []byte(binding)) == 1 {
+		return p.kind, true
+	}
+	return "", false
 }
 
 // evictFromLargest removes the oldest token of the connection holding the

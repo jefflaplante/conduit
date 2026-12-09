@@ -55,8 +55,10 @@ type Request struct {
 	// ConfirmToken and Code are Secrets so no way of printing a Request
 	// shows them.
 	ConfirmToken Secret
-	// Code is the alarm code. It is read only for disarm, and only for that
-	// one execution; on any other action it is ignored.
+	// Code is the alarm code. It is read only for a tap's disarm and arm
+	// (an arm with a code is the second step after needs "code"), and only
+	// for that one execution; on any other action, and from the agent, it
+	// is ignored.
 	Code Secret
 	// Identity is the Entity.Identity the command was approved for (from
 	// Prepare). If the id now names a different device, or the entity is
@@ -80,6 +82,9 @@ type Result struct {
 	// Prompt is written by the gateway from the registry's name and id.
 	Prompt       string
 	ConfirmToken string
+	// NoAnswer: the source did not answer in time, so the command may
+	// still have been carried out (Code is unavailable).
+	NoAnswer bool
 	// Internal is the underlying error, for the gateway's log only. Never
 	// send it to a client. For disarm it is a fixed text per outcome, so
 	// it cannot contain the alarm code.
@@ -202,63 +207,86 @@ func (c *Commander) Do(ctx context.Context, r Request) Result {
 	ev.Action = cmd.Action
 
 	disarm := cmd.Action == ActionDisarm
-	if disarm {
-		if !tap {
-			// A code typed into a chat would be kept in the transcript.
-			return fail(CodeDenied, errf(CodeDenied, "disarm is only possible from a device, with the code"))
-		}
-		if c.codes.locked(e.ID, now) {
-			ev.Result = "code_lockout"
-			return fail(CodeRateLimited, errf(CodeRateLimited, "%s: too many wrong codes", e.ID))
-		}
+	arm := cmd.Action == ActionArm
+	if disarm && !tap {
+		// A code typed into a chat would be kept in the transcript.
+		return fail(CodeDenied, errf(CodeDenied, "disarm is only possible from a device, with the code"))
 	}
-	if tap && (e.Tier != TierDirect || cmd.Action == ActionUnlock || disarm) {
-		binding, err := bindingOf(r.Conn, e.Identity, cmd)
+	// Refusals that need no token: nothing is spent.
+	if disarm && c.codes.locked(e.ID, now) {
+		ev.Result = "code_lockout"
+		return fail(CodeRateLimited, errf(CodeRateLimited, "%s: too many wrong codes", e.ID))
+	}
+	if (disarm || arm && !r.Code.IsZero()) && c.codes.running(e.ID) {
+		return fail(CodeRateLimited, errf(CodeRateLimited, "%s: a command with a code is already running", e.ID))
+	}
+	// coded: the code is used, which only a token issued by a needs
+	// "code" step allows (command_code.go).
+	coded := false
+	var binding string
+	if tap && (e.Tier != TierDirect || cmd.Action == ActionUnlock || disarm || arm) {
+		binding, err = bindingOf(r.Conn, e.Identity, cmd)
 		if err != nil {
 			return fail(CodeInvalid, err)
 		}
-		valid := c.tokens.consume(r.ConfirmToken.Reveal(), binding, now)
-		if !valid || disarm && r.Code.IsZero() {
-			// r.Code is only ever read for disarm.
-			if !c.issues.allow(r.Conn, RateConfig{PerEntityBurst: issueBurst, PerEntityPerMinute: issuePerMinute}, now) {
-				return fail(CodeRateLimited, errors.New("confirmation requests rate-limited for this connection"))
+		kind, valid := c.tokens.consume(r.ConfirmToken.Reveal(), binding, now)
+		switch {
+		case disarm:
+			if !valid || kind != NeedsCode || r.Code.IsZero() {
+				return c.ask(ev, r.Conn, binding, NeedsCode, promptFor(e, cmd.Action), now)
 			}
-			tok, err := c.tokens.issue(r.Conn, binding, now)
-			if err != nil {
-				return fail(CodeFailed, err)
+			coded = true
+		case arm && valid && kind == NeedsCode:
+			if r.Code.IsZero() {
+				return c.ask(ev, r.Conn, binding, NeedsCode, codePrompt(e, ActionArm), now)
 			}
-			res := Result{Needs: NeedsConfirm, Prompt: promptFor(e, cmd.Action), ConfirmToken: tok}
-			ev.Result = "needs_confirm"
-			if disarm {
-				res.Needs, ev.Result = NeedsCode, "needs_code"
-			}
-			c.record(ev)
-			return res
+			coded = true
+		case !valid || kind != NeedsConfirm:
+			return c.ask(ev, r.Conn, binding, NeedsConfirm, promptFor(e, cmd.Action), now)
 		}
+		// A confirmed arm (confirm-step token) runs without a code, even
+		// when the request carries one.
+	}
+	if coded {
+		reserved, why := c.codes.begin(e.ID, now)
+		if why != "" {
+			if why == codeLocked {
+				ev.Result = "code_lockout"
+				return fail(CodeRateLimited, errf(CodeRateLimited, "%s: too many wrong codes", e.ID))
+			}
+			return fail(CodeRateLimited, errf(CodeRateLimited, "%s: a command with a code is already running", e.ID))
+		}
+		// end runs exactly once on every exit after begin, a panic in the
+		// source included (err is then still nil: the attempt is refunded
+		// and the panic goes on). Only a wrong code from Execute keeps the
+		// reserved attempt; err holds Execute's result on every path that
+		// reaches it, and nil on the rate-limit refusal below.
+		defer func() { c.codes.end(e.ID, reserved, err != nil && errors.Is(err, ErrWrongCode), c.now()) }()
 	}
 	if !c.limits.allow(e.ID, c.reg.Policy().Rate(), now) {
 		return fail(CodeRateLimited, errf(CodeRateLimited, "%s: command rate limit", e.ID))
 	}
 
 	execCtx := ctx
-	if disarm {
+	if coded {
 		execCtx = withCode(ctx, r.Code)
 	}
-	if err := src.Execute(execCtx, e, cmd); err != nil {
-		if !disarm {
-			return fail(CodeOf(err), err)
+	err = src.Execute(execCtx, e, cmd)
+	if err != nil {
+		if timedOut(execCtx, err) {
+			return c.noAnswer(ev, tap, cmd.Action, coded, err)
 		}
-		// A source's text about a disarm could echo the code; report a
-		// fixed text per outcome instead.
-		if errors.Is(err, ErrWrongCode) {
-			c.codes.fail(e.ID, now)
-			ev.Result = "wrong_code"
-			return fail(CodeDenied, errors.New("disarm: the alarm rejected the code"))
+		if coded {
+			return c.codeFailed(ev, tap, cmd.Action, err)
 		}
-		code := CodeOf(err)
-		return fail(code, errors.New("disarm: the source reported "+code))
+		if arm && errors.Is(err, ErrCodeRequired) {
+			return c.armNeedsCode(ev, r, e, binding, now)
+		}
+		return fail(CodeOf(err), err)
 	}
-	if disarm {
+	if coded && disarm {
+		// Only a disarm proves the code: a panel may accept any code on
+		// arm, so an arm never clears the wrong-code count.
 		c.codes.reset(e.ID)
 	}
 	ev.Result = "ok"

@@ -218,3 +218,35 @@ func TestSelfTest(t *testing.T) {
 		t.Errorf("no approver: %+v", r)
 	}
 }
+
+// Home Assistant: the broker is not needed without MQTT sources, and act
+// stays available while any source can command.
+func TestSelfTestHomeAssistant(t *testing.T) {
+	h := newHarness(t)
+	h.home.mqttUnused, h.home.disconnected = true, true
+	h.home.hass = &types.HomeAssistantStatus{Connected: true}
+	r := h.tool.SelfTest(context.Background(), nil)
+	if r.Status != types.SelfTestStatusOK {
+		t.Fatalf("home assistant only: %+v", r)
+	}
+	for _, d := range r.Dependencies {
+		if d.Name == "MQTTBroker" && d.Required {
+			t.Errorf("broker required without MQTT sources: %+v", d)
+		}
+	}
+	h.home.hass = &types.HomeAssistantStatus{Connected: false}
+	if r := h.tool.SelfTest(context.Background(), nil); r.Status != types.SelfTestStatusDegraded ||
+		!strings.Contains(r.Message, "Home Assistant is not connected") || fmt.Sprint(r.UnavailableCapabilities) != "[act]" {
+		t.Errorf("home assistant down: %+v", r)
+	}
+	// Both sources: MQTT read-only, Home Assistant up: degraded, act kept.
+	h.home.mqttUnused, h.home.disconnected, h.home.readOnly = false, false, true
+	h.home.hass = &types.HomeAssistantStatus{Connected: true}
+	if r := h.tool.SelfTest(context.Background(), nil); r.Status != types.SelfTestStatusDegraded || len(r.UnavailableCapabilities) != 0 {
+		t.Errorf("mixed: %+v", r)
+	}
+	h.home.hass = &types.HomeAssistantStatus{Connected: true, ReadOnly: true}
+	if r := h.tool.SelfTest(context.Background(), nil); fmt.Sprint(r.UnavailableCapabilities) != "[act]" {
+		t.Errorf("both read-only: %+v", r)
+	}
+}

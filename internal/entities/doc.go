@@ -28,7 +28,10 @@
 //     alarm_control_panel are always locked, locked entities are only
 //     controllable when allow-listed, sensors are never controllable,
 //     unlock and every confirm/locked command need a confirmation, and
-//     disarm always needs a code and is never available to the agent.
+//     disarm always needs a code and is never available to the agent. An
+//     arm the source refuses with ErrCodeRequired asks a tap for the code
+//     (command_code.go) and is refused to the agent. Wrong codes (disarm
+//     or arm) share one per-entity lockout of coded commands.
 //   - Commander.Do is the single entry point for commands; see its doc for
 //     the order of checks. Confirmation tokens are single use, expire after
 //     60 s and are bound to the connection, the entity's Identity, the
@@ -93,7 +96,7 @@
 //     dispatcher goroutine and may call back into the registry and the
 //     commander, Close included, but must hand off to per-connection send
 //     queues without blocking. Report OnSubscriberPanic in the log.
-//   - Commander.Do reads Request.Code only for disarm.
+//   - Commander.Do reads Request.Code only for a tap's disarm and arm.
 //   - Call Commander.ForgetConn when a connection closes; its tokens
 //     can never be used again.
 package entities

@@ -28,7 +28,13 @@ import (
 //     (denied), ask refuses too (denied: a device control has no turn to
 //     ask in; the user asks the assistant instead);
 //  8. Commander.Do (availability, controllability, value, confirmation
-//     or code, rate limits, publish), with a 3-second budget.
+//     or code, rate limits, publish), with a 3-second budget (5 seconds
+//     for a Home Assistant entity, 20 for a Home Assistant lock, cover,
+//     alarm panel or thermostat: commandTimeout). Such a slow command has
+//     its own per-connection bound of 4 and never runs inline on the read
+//     loop: over it, it is refused rate_limited (trySlowControl). No answer
+//     in time is unavailable, audited "timeout_unknown" (the device may
+//     have acted).
 //
 // The alarm code is only ever passed to Do: it is not logged, audited or
 // kept. Steps 2 and 3 write nothing but a rate-limited debug line, so a
@@ -37,7 +43,8 @@ import (
 // and outcome is audited (auditEntity), and step 2 bounds how often.
 
 const (
-	// entityCommandTimeout bounds one command, publish included.
+	// entityCommandTimeout bounds one command, publish included (Home
+	// Assistant's slow domains: haSlowCommandTimeout).
 	entityCommandTimeout = 3 * time.Second
 	// entityCommandTool names these decisions in the policy log.
 	entityCommandTool = "entity_command"
@@ -110,7 +117,15 @@ func (g *Gateway) handleEntityCommand(client *Client, msg *protocol.EntityComman
 	// The publish waits for the broker: off the read loop, bounded per
 	// connection like other control frames. It finishes even if the
 	// connection goes away, since the tap was already made.
-	g.runControl("entity_command", client, func() { g.runEntityCommand(h, tap, req) })
+	run := func() { g.runEntityCommand(h, tap, req) }
+	if !h.slowCommand(tap.entity) {
+		g.runControl("entity_command", client, run)
+		return
+	}
+	if !g.trySlowControl("entity_command", client, run) {
+		g.refuseEntity(tap, "busy", entities.CodeRateLimited, "Too many requests; try again shortly.",
+			"too many slow home assistant commands in flight on this connection")
+	}
 }
 
 func (g *Gateway) runEntityCommand(h *homeEntities, tap entityTap, req entities.Request) {
@@ -132,7 +147,10 @@ func (g *Gateway) runEntityCommand(h *homeEntities, tap entityTap, req entities.
 			return
 		}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), entityCommandTimeout)
+	// The client stops waiting after 10 s for a lock, cover or alarm
+	// (3 s for its optimistic state); a slower answer is still sent, and
+	// the state change arrives as entity_state either way.
+	ctx, cancel := context.WithTimeout(context.Background(), h.commandTimeout(tap.entity, req.Command.Value))
 	defer cancel()
 	res := h.cmd.Do(ctx, req) // Do audits through auditEntityEvent
 	if tap.client.Gone() {

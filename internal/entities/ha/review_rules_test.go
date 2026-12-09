@@ -91,7 +91,9 @@ func TestDisarmFailureMapping(t *testing.T) {
 	}
 }
 
-// Arm sends a code when the context holds one (through the commander).
+// Arm sends a code when the context holds one (through the commander):
+// HA's code-required answer makes the commander ask for the code
+// (contract v1.2), and the re-sent request carries it.
 func TestArmSendsCodeFromContext(t *testing.T) {
 	_, reg, fc := commandFixture(t)
 	pol, err := entities.NewPolicy(entities.ControlConfig{Allow: []string{"alarm_control_panel.strict"}})
@@ -104,10 +106,18 @@ func TestArmSendsCodeFromContext(t *testing.T) {
 	r := cmd.Do(context.Background(), req)
 	req.ConfirmToken = entities.NewSecret(r.ConfirmToken)
 	r = cmd.Do(context.Background(), req)
-	if r.OK || r.Code != entities.CodeInvalid || !errors.Is(r.Internal, entities.ErrCodeRequired) && !strings.Contains(r.Internal.Error(), "code is required") {
-		t.Errorf("arm needing a code: %+v", r)
+	if r.OK || r.Needs != entities.NeedsCode || r.ConfirmToken == "" {
+		t.Fatalf("arm needing a code: %+v", r)
 	}
 	if calls := fc.recorded(); len(calls) != 1 || calls[0].Data["code"] != nil {
+		t.Errorf("calls %+v", calls)
+	}
+	fc.err = nil
+	req.ConfirmToken, req.Code = entities.NewSecret(r.ConfirmToken), entities.NewSecret("2468")
+	if r = cmd.Do(context.Background(), req); !r.OK {
+		t.Fatalf("arm with the code: %+v", r)
+	}
+	if calls := fc.recorded(); len(calls) != 2 || calls[1].Data["code"] != "2468" || !strings.HasSuffix(calls[1].Service, "alarm_arm_away") {
 		t.Errorf("calls %+v", calls)
 	}
 }

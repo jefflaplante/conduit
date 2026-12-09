@@ -361,8 +361,9 @@ for the tool, or to block taps entirely, use `tool_policy` class
 ### Home devices
 
 With `home.enabled` the gateway keeps a registry of home devices (lights,
-switches, fans, covers, locks, alarm panels, sensors) built from zigbee2mqtt
-and from plain MQTT topics, shows their live state in `entity` nodes and lets
+switches, fans, covers, locks, alarm panels, thermostats, sensors) built
+from zigbee2mqtt, from plain MQTT topics and from Home Assistant (see "Home
+Assistant" below), shows their live state in `entity` nodes and lets
 the owner control them with a tap, without an agent turn. The registry,
 sources and safety policy are `internal/entities`; the wiring is
 `internal/gateway/rich_client_entities*.go`. With `home.enabled` unset
@@ -391,19 +392,23 @@ nothing is built and the gateway behaves exactly as without the feature.
 
 | Key | Meaning |
 |---|---|
-| `enabled` | Turns the feature on. Requires `mqtt.enabled` (startup fails otherwise). |
+| `enabled` | Turns the feature on. Requires `mqtt.enabled` when `zigbee2mqtt` or `mappings` is configured, or when there is no enabled `home_assistant` source (startup fails otherwise). Home Assistant alone needs no MQTT. |
 | `zigbee2mqtt` | The zigbee2mqtt source. `base_topic` (default `zigbee2mqtt`, no wildcards), `max_devices_bytes` (cap on the retained `bridge/devices` list, 0 = 8 MiB), optional `name` and `priority` (when two sources report one id, the higher priority wins). Absent or `null`: no zigbee2mqtt source, mappings only. |
 | `mappings` | Plain MQTT topics turned into read-only sensors: `id` (`sensor.*` or `binary_sensor.*`), `name`, `topic` (one exact topic), `path` (dot path into a JSON payload; empty = the whole payload), `unit`, `device_class`, `binary` (`on`/`off` values, required for `binary_sensor`), `stale_after` (a Go duration; after it without a message the sensor shows unavailable). At most 500. |
+| `home_assistant` | The Home Assistant source: see "Home Assistant" below. |
 | `control.tiers` | Which domains are `direct` (a tap acts at once), `confirm` (every tap asks first) or `locked` (asks first, and only entities on `allow` can be controlled at all). A list given replaces that tier's default (`direct`: light, switch, fan, media_player; `confirm`: cover, climate, valve; `locked`: lock, alarm_control_panel). `lock` and `alarm_control_panel` are always locked: listing them anywhere else is a startup error. Sensors take no tier. |
 | `control.entities` | Per-entity tier overrides, weaker or stricter, except that locks and alarms can only be `locked`. |
 | `control.allow` | Locked-tier entities that may be controlled (still with a confirmation; an alarm's disarm also asks for its code). |
 | `control.rate` | Command limits, per entity and for all entities together (defaults shown). Confirmation requests are limited separately per connection. |
 
-The whole policy and every mapping are checked when the config is loaded, so
-a bad one fails at startup with the offending key named. `home.enabled` and
-everything under `home.control` are refused by `update_config` (like
-`tool_policy`): the agent cannot add a lock to `allow` or make a garage door
-`direct`, whatever it is told; the owner edits them in the config file. The
+The whole policy, every mapping and the Home Assistant section are checked
+when the config is loaded, so a bad one fails at startup with the offending
+key named. `home.enabled`, everything under `home.control` and everything
+under `home.home_assistant` are refused by `update_config` (like
+`tool_policy`): the agent cannot add a lock to `allow`, make a garage door
+`direct`, point the Home Assistant URL (and with it the token and every
+command) at another host, trust another CA or widen which devices are
+taken, whatever it is told; the owner edits them in the config file. The
 other `home` keys are ordinary device-control settings (flagged as sensitive
 in the approval prompt).
 
@@ -550,7 +555,8 @@ otherwise). Checks, in order:
 | Not controllable (sensor, locked and not allowed, read-only) | `not_controllable` |
 | Action or value does not suit the device | `invalid` |
 | Confirm needed, rate limits | see below |
-| Publish failed or not acknowledged within 3 seconds | `failed` (it may still reach the device) |
+| Publish failed | `failed` |
+| No answer within 3 seconds (Home Assistant: 5, or 20 for a lock, cover, alarm panel or thermostat: see "Home Assistant") | `unavailable`, "No answer in time; it may still have gone through.", audited `timeout_unknown` |
 
 The policy table is enforced here even while the tool policy is otherwise in
 shadow mode, as for direct MQTT publishes; with `tool_policy.mode: off` it
@@ -576,10 +582,35 @@ bound to the connection, the device, the action and the value, is single use
 and expires after 60 seconds; a mismatch or an expired token gets `needs`
 again with a fresh token. Tokens of a connection are dropped when it closes.
 `prompt` is written by the gateway from the registry's name and the id,
-never from the node's label. After 5 wrong codes in 10 minutes an alarm's
-disarm is refused (`rate_limited`) for 5 minutes. The code is used for that
-one publish only: it is never logged, audited or stored, and the frame's own
-`String`/`LogValue` leave it out.
+never from the node's label.
+
+`arm` (contract v1.2) asks for a confirmation like every locked-tier command
+and is carried out without a code. When the panel answers that it needs a
+code to arm (a Home Assistant panel with `code_arm_required`), the result is
+`needs: "code"` with the prompt `Enter the code to arm “House alarm”
+(alarm_control_panel.house)` and a fresh token bound to the same
+connection, device, entity, action and value; the re-send with that token
+and the typed `code` is carried out with the code. A changed value or an
+expired token starts over with a fresh confirmation.
+
+A code is used only with a token issued by a `needs: "code"` step for that
+connection, device, entity, action and value. A code sent with a
+confirmation token, or with none, is ignored: an arm then runs as a plain
+confirmed arm (no code reaches the panel) and a disarm is asked for its
+code again. A code token is never accepted as a confirmation, nor for
+another action.
+
+After 5 wrong codes in 10 minutes for one alarm (disarm and arm-with-a-code
+count together) every command to it that carries a code is refused
+(`rate_limited`) for 5 minutes: disarm, and an arm that needs a code. An
+arm on a panel that needs no code is never blocked. Only a successful
+disarm clears the count (a panel may accept any code on arm). At most one
+command with a code runs per alarm at a time (another is `rate_limited` at
+once, its token kept), and each reserves its attempt in the count before
+it runs, given back unless the code was wrong, so the limit holds however
+slow the panel is and however many connections try. The code is used for
+that one command only: it is never logged, audited or stored, and the
+frame's own `String`/`LogValue` leave it out.
 
 Rate limits: per entity 5 commands at once then 60 a minute, 20 at once and
 300 a minute across all entities (configurable under `control.rate`);
@@ -600,7 +631,9 @@ or action), origin `tap`, tool `entity_command` and target the entity id.
 `result=<outcome> action=<action> tier=<tier> entity="<id>" client="<name>"`,
 gateway fields first and the entity id and client name last, `%q`-quoted.
 Outcomes are `ok`, `needs_confirm`, `needs_code`, `wrong_code`,
-`code_lockout`, `draining`, `policy_deny`, `policy_ask` or a result code.
+`code_lockout`, `timeout_unknown` (no answer in time: the device may have
+acted), `busy` (too many slow Home Assistant commands in flight on the
+connection), `draining`, `policy_deny`, `policy_ask` or a result code.
 Frames over the per-connection rate and frames from connections that may
 not command are not recorded, so a client cannot push real decisions out of
 the log; the rate bounds how many invalid frames an owner can get recorded.
@@ -762,6 +795,18 @@ the zigbee2mqtt device list"). The detail has counts only (entities,
 available, controllable) and the age of the last message on the sources'
 topics, never a device name.
 
+With Home Assistant configured the check also covers it (with both sources
+the level is the worse of the two, and the detail has a part per source,
+`mqtt: ...` and `home assistant: ...`): `crit` when Home Assistant rejected
+the token, the source failed to start or its transport stopped, it has not
+connected within 60 s of startup, or its WebSocket has been down for more
+than 60 s; `warn` when states come from the REST fallback (read-only), a
+registry change has waited more than 30 s for a refresh, registry elements
+were dropped, or the URL is plain `http`. Its detail has counts only:
+entities taken, skipped by reason, zigbee2mqtt devices Home Assistant also
+knows, reconnects; never a name or the URL's host. Without MQTT sources the
+broker is not part of the check.
+
 #### When the broker is down
 
 Sources keep the last state they saw; zigbee2mqtt's own availability and
@@ -770,6 +815,108 @@ the broker is not connected is answered `unavailable` and nothing is queued
 or retried. Mapped sensors with `stale_after` turn unavailable when their
 topic goes quiet. After a reconnect the retained messages bring the state
 back.
+
+#### Home Assistant
+
+A Home Assistant source reads entities over Home Assistant's WebSocket API
+and calls its services for commands (`internal/entities/ha` decides,
+`internal/haclient` talks to Home Assistant, the wiring is
+`internal/gateway/rich_client_entities_ha*.go`). It needs no MQTT.
+
+```json
+"home": {
+  "enabled": true,
+  "home_assistant": {
+    "enabled": true,
+    "url": "https://homeassistant.example.com:8123",
+    "token": "${HA_TOKEN}",
+    "zigbee": "zigbee2mqtt",
+    "domains": ["light", "switch", "fan", "cover", "lock", "climate", "alarm_control_panel", "sensor", "binary_sensor"],
+    "exclude": ["sensor.*_linkquality"],
+    "include_diagnostic": false,
+    "max_entities": 2000,
+    "read_only": false
+  },
+  "control": {"allow": ["lock.front_door", "alarm_control_panel.house"]}
+}
+```
+
+| Key | Meaning |
+|---|---|
+| `enabled` | Turns the source on. |
+| `url` | `http` or `https` with a host, no user info, query or fragment, e.g. `https://homeassistant.example.com:8123`. Write it literally in config.json, not as `${HA_URL}` (which would be expanded): the URL decides where the token and every command are sent, and config.json is protected from the agent's file tools (only `update_config`, which refuses this key, changes it), while an environment variable or the `secrets_file` is not. An `http` URL sends the token and every command unencrypted: the gateway logs one warning at startup and the health check warns. |
+| `token` | A Home Assistant long-lived access token. Write `${HA_TOKEN}` and put the value in the environment or `secrets_file`. Required when enabled. The gateway never writes the config file from its parsed copy, so the file keeps exactly what you wrote; a token equal to the redaction marker `[redacted]` is a startup error. |
+| `ca_file` | Extra PEM CA for a Home Assistant with a private CA. Certificates are always verified. |
+| `zigbee` | `zigbee2mqtt` (default): entities of devices Home Assistant discovered from zigbee2mqtt are skipped, so the zigbee2mqtt source stays their command path and no Zigbee device appears twice. `home_assistant`: they are taken; only allowed without `home.zigbee2mqtt` (both would show every Zigbee device twice, under two ids; startup fails naming both keys). |
+| `domains` | Narrows the domains taken (default: all of light, switch, fan, cover, lock, climate, alarm_control_panel, sensor, binary_sensor). |
+| `exclude` | Entity id globs (`a-z 0-9 _ . *`) never taken. |
+| `include_diagnostic` | Also take `entity_category: diagnostic` entities. |
+| `max_entities` | At most this many entities (default 2000, at most 4000), controllable domains first, then by id. |
+| `read_only` | Show states only: the source is built without a command path, so every Home Assistant entity is `controllable: false`. |
+| `priority`, `name` | Registry priority and source name. With `priority` 0 (the default) the source ranks below the MQTT sources, so an id both report keeps zigbee2mqtt or a mapping as its command path. |
+
+Skipped: disabled and hidden entities, `entity_category: config` (and
+`diagnostic` unless `include_diagnostic`), excluded ids, ids the registry
+cannot hold, and with `zigbee: zigbee2mqtt` every entity of a
+zigbee2mqtt-discovered device. When Home Assistant's registries could not
+be read completely, entities whose registry entry or device is missing are
+not taken (fail closed). The health detail counts each reason and how many
+zigbee2mqtt devices Home Assistant knows; nothing joins the two sources'
+ids.
+
+Commands need the WebSocket. While it is down the gateway polls
+`GET /api/states` every 30 s so tiles are not blind, but every Home
+Assistant entity is then `controllable: false` (only the socket delivers
+the registry events that tell when an id moved to another device).
+Reconnects use backoff from 1 s to 60 s with a full resync. A token
+Home Assistant rejects (`auth_invalid`) stops the source for good: it is
+logged once at error, the health check is `crit`, and nothing retries
+until the config is fixed and the gateway restarted (Home Assistant bans
+clients that keep failing).
+
+Registry changes: when Home Assistant reports that an entity (or its
+device) changed in its registry, that entity takes no commands
+(`unavailable`) until the registries have been fetched again, normally
+within seconds. If a refresh does not land within 30 s the health check
+warns.
+
+Alarm codes. `disarm` always asks for the code; `arm` asks for it when the
+panel needs one (see the two-step commands above). A failed disarm that is
+not a transport failure, a missing service or a rejected token counts as a
+wrong code, whatever Home Assistant said: an integration that rejects
+codes with unstructured errors cannot be told apart from one that rejects
+a wrong code, and counting it is what stops guessing. The trade-off,
+stated plainly: with such an integration 5 failed disarms in 10 minutes
+lock the alarm's coded commands (disarm, and an arm that needs a code) out
+for 5 minutes even when nobody typed a wrong code. (For arm only Home
+Assistant's structured wrong-code answer counts.) Only the gateway's taps are locked out: the
+panel's own keypad and the Home Assistant app are unaffected. The agent
+can never supply a code: its `disarm` is refused, and an `arm` that needs
+a code is refused with the advice to arm it from the app.
+
+Slow commands. Home Assistant answers a service call for a lock, cover,
+alarm panel or thermostat only once the device has acted, which can take
+many seconds. These commands get 20 s (the tap's and the agent's), and a
+thermostat change of both mode and temperature, which is two service calls,
+40 s; every other Home Assistant command 5 s (haclient's own call timeout),
+and zigbee2mqtt publishes keep 3 s. A command that gets no answer in time
+is answered `unavailable` with "No answer in time; it may still have gone
+through." and audited `result=timeout_unknown`: the device may have acted. The client contract is unchanged: the client reverts an
+optimistic state after 3 s without a confirming `entity_state`, and for a
+lock, cover or alarm control it stops waiting for the `entity_result` after
+10 s and shows "No answer from the gateway". The gateway sends the
+`entity_result` as soon as Home Assistant answers, even after those 10 s;
+the client then ignores it, and the state change still arrives as
+`entity_state`, which the client applies whenever it comes. Slow commands have
+their own bound of 4 in flight per connection, apart from the 8 shared by
+the other control frames, so they can never fill that one; a fifth is
+answered `rate_limited` instead of running on the connection's read loop.
+
+Policy. Home Assistant entities go through the same tool policy classes
+(`home.<domain>.<action>`), tiers, allow list, confirmations, codes and
+rate limits as every other entity. For the Home tool they have no MQTT
+topic, so the MQTT approval exemption never applies: every agent command
+to them needs the owner's approval (and a locked one a live conversation).
 
 ### Icons
 

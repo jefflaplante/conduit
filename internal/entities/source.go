@@ -62,14 +62,16 @@ func errf(code, format string, args ...any) *Error {
 
 // ErrWrongCode is what a source returns (directly or wrapped) when the
 // alarm rejected the code. It reaches the client as "denied"; the
-// commander counts it and locks disarm out after repeated failures.
+// commander counts it (for disarm and for an arm with a code) and, after
+// repeated failures, locks out every coded command to that entity.
 var ErrWrongCode = &Error{Code: CodeDenied, Msg: "wrong code"}
 
 // ErrCodeRequired is what a source returns (directly or wrapped) when the
 // device refused an action because it needs a code that was not given
-// (an alarm panel that requires a code to arm). It reaches the client as
-// "invalid" for now; the commander can recognize it with errors.Is to ask
-// for a code instead.
+// (an alarm panel that requires a code to arm). For a tap's arm the
+// commander asks for the code (needs "code") and executes again with it;
+// for the agent's arm it is a refusal (only a person can enter a code);
+// after any other action it reaches the client as "invalid".
 var ErrCodeRequired = &Error{Code: CodeInvalid, Msg: "a code is required"}
 
 // CodeOf returns the contract code for err: the code of an *Error in its

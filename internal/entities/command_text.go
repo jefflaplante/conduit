@@ -55,7 +55,7 @@ func target(e Entity) string {
 // verb, so a scene label can never put words in a confirmation.
 func promptFor(e Entity, action string) string {
 	if action == ActionDisarm {
-		return "Enter the code to disarm " + target(e)
+		return codePrompt(e, ActionDisarm)
 	}
 	return verbs[action] + " " + target(e) + "?"
 }
