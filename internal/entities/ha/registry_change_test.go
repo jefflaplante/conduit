@@ -6,7 +6,6 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-	"time"
 
 	"conduit/internal/entities"
 )
@@ -161,21 +160,23 @@ func TestBatchesAreCheap(t *testing.T) {
 	evs := mk(1000) // 2,000 entities
 	s, reg, _ := newSource(t, nil)
 	must(t, s.SetStates(evs[:100]))
-	start := time.Now()
+	// Deterministic: under the cap, new entities never trigger a full
+	// re-selection, batched or one by one.
+	before := s.reselections
 	for i := 100; i < len(evs); i += 100 {
 		must(t, s.HandleStates(evs[i:min(i+100, len(evs))]))
 	}
-	if d := time.Since(start); d > 500*time.Millisecond {
-		t.Errorf("2,000 entities in batches took %v", d)
+	if n := s.reselections - before; n != 0 {
+		t.Errorf("2,000 entities in batches: %d full re-selections, want 0", n)
 	}
 	s2, reg2, _ := newSource(t, nil)
 	must(t, s2.SetStates(evs[:100]))
-	start = time.Now()
+	before = s2.reselections
 	for _, ev := range evs[100:] {
 		must(t, s2.HandleState(ev))
 	}
-	if d := time.Since(start); d > 2*time.Second {
-		t.Errorf("one by one took %v", d)
+	if n := s2.reselections - before; n != 0 {
+		t.Errorf("one by one: %d full re-selections, want 0", n)
 	}
 	if a, b := reg.List(entities.Filter{}), reg2.List(entities.Filter{}); !reflect.DeepEqual(a, b) || len(a) != DefaultMaxEntities {
 		t.Errorf("batch and one-by-one differ (%d vs %d entities)", len(a), len(b))
@@ -191,12 +192,12 @@ func TestBatchesAreCheap(t *testing.T) {
 		t.Error("a switch was cut before sensors")
 	}
 	// A state change of a taken entity rebuilds only that entity.
-	start = time.Now()
+	before = s.reselections
 	for i := 0; i < 1000; i++ {
 		must(t, s.HandleState(st("switch.w0001", []string{"on", "off"}[i%2], nil)))
 	}
-	if d := time.Since(start); d > 500*time.Millisecond {
-		t.Errorf("1,000 single changes took %v", d)
+	if n := s.reselections - before; n != 0 {
+		t.Errorf("1,000 single changes: %d full re-selections, want 0", n)
 	}
 	must(t, s.HandleState(st("switch.w0001", "off", nil)))
 	if e := get(t, reg, "switch.w0001"); e.State != "off" {

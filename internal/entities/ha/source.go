@@ -81,6 +81,7 @@ type Source struct {
 	unit              string
 	ieee              []string
 	overLimit         int    // eligible entities not taken (cap reached)
+	reselections      int    // full re-selections so far (tests assert on it)
 	last              string // the taken id last in take order; "" = recompute
 	ignored           int    // states outside the configured domains, last dump
 	untracked         int    // states dropped beyond the tracking bound since the last dump
@@ -354,17 +355,20 @@ func (s *Source) SetRegistries(r Registries) error {
 		s.devices[d.ID] = info
 	}
 	sort.Strings(s.ieee)
-	s.tmu.Lock()
-	for id, m := range s.pending {
-		if m.gen <= r.Generation {
-			delete(s.pending, id)
+	// The marks are cleared in the same tmu critical section that
+	// rebuilds the targets: Execute must never see "no mark" together
+	// with a target from before this refresh (a swapped id's old
+	// identity).
+	return s.reselect(func() {
+		for id, m := range s.pending {
+			if m.gen <= r.Generation {
+				delete(s.pending, id)
+			}
 		}
-	}
-	if s.pendingAll <= r.Generation {
-		s.pendingAll = 0
-	}
-	s.tmu.Unlock()
-	return s.selectAll()
+		if s.pendingAll <= r.Generation {
+			s.pendingAll = 0
+		}
+	})
 }
 
 // SetStates replaces every state with a full dump (get_states, or the
@@ -393,10 +397,9 @@ func (s *Source) SetStates(all []StateEvent) error {
 		s.views[ev.EntityID] = &v
 	}
 	s.noteEvent()
-	s.tmu.Lock()
-	s.live = true
-	s.tmu.Unlock()
-	return s.selectAll()
+	// live flips with the new targets (their availability comes from the
+	// new views), in one tmu critical section.
+	return s.reselect(func() { s.live = true })
 }
 
 // HandleState applies one state_changed event; see HandleStates.

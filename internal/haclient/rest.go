@@ -36,18 +36,18 @@ func (c *Client) CallService(ctx context.Context, domain, service string, data m
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	path := "/api/services/" + domain + "/" + service
+	name := domain + "." + service // logged as the service, never with data
 	s := c.live()
 	if s == nil {
-		c.log.Warn("home assistant service call refused: websocket down", "path", path)
+		c.log.Warn("home assistant service call refused: websocket down", "service", name)
 		return &ha.CallError{Kind: ha.KindNetwork}
 	}
 	err := s.callService(ctx, domain, service, data)
 	var ce *ha.CallError
 	if errors.As(err, &ce) {
-		c.log.Warn("home assistant service call failed", "path", path, "kind", ce.Kind.String())
+		c.log.Warn("home assistant service call failed", "service", name, "kind", ce.Kind.String())
 	} else if err == nil {
-		c.log.Debug("home assistant service call", "path", path)
+		c.log.Debug("home assistant service call", "service", name)
 	}
 	return err
 }

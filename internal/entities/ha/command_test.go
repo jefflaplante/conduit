@@ -226,6 +226,34 @@ func TestClimateTwoCallFailures(t *testing.T) {
 	}
 }
 
+// Between set_hvac_mode and set_temperature the entity is re-checked: if
+// the socket went down or a registry change arrived, the temperature is
+// not sent.
+func TestClimateSecondCallRechecks(t *testing.T) {
+	for _, during := range []string{"disconnect", "registry change"} {
+		s, reg, fc := commandFixture(t)
+		fc.err = func(_, service string) error {
+			if service == "set_hvac_mode" {
+				// As if HA's event arrived while the call was in flight.
+				if during == "disconnect" {
+					_ = s.SetConnected(false)
+				} else {
+					_ = s.RegistryChanged("climate.hallway")
+				}
+			}
+			return nil
+		}
+		err := s.Execute(context.Background(), get(t, reg, "climate.hallway"), entities.Command{Entity: "climate.hallway", Action: "set",
+			Value: map[string]any{"hvac_mode": "heat", "target_temperature": 20}})
+		if entities.CodeOf(err) != entities.CodeUnavailable || !strings.Contains(err.Error(), "mode changed, temperature not set") {
+			t.Errorf("%s: %v", during, err)
+		}
+		if n := len(fc.recorded()); n != 1 {
+			t.Errorf("%s: %d calls, want only set_hvac_mode", during, n)
+		}
+	}
+}
+
 // Disarm through the commander: the code reaches the service call data
 // and nothing else, and a rejected code is a wrong code.
 func TestDisarmCode(t *testing.T) {
