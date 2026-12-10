@@ -117,6 +117,13 @@ type targetFunc func(context.Context, DBTarget, *sql.DB) (detail, warning string
 // named member_brains#<n> (the target's position among members), with the
 // member's path and id scrubbed from the text.
 func (c *DBCare) eachTarget(ctx context.Context, verb string, fn targetFunc) Result {
+	return c.eachTargetErr(ctx, verb, fn, nil)
+}
+
+// eachTargetErr is eachTarget with classify applied to every error,
+// including one from opening the database (SQLite reads the header there,
+// so a damaged file can fail before fn runs).
+func (c *DBCare) eachTargetErr(ctx context.Context, verb string, fn targetFunc, classify func(error) error) Result {
 	var (
 		outs     []DBOutcome
 		failed   []string
@@ -147,6 +154,9 @@ func (c *DBCare) eachTarget(ctx context.Context, verb string, fn targetFunc) Res
 			out.OK, out.Skipped, out.Detail = true, true, "not present"
 			members.skipped += boolInt(member)
 		case err != nil:
+			if classify != nil {
+				err = classify(err)
+			}
 			msg := scrub(err.Error())
 			failed = append(failed, name+": "+msg)
 			out.Detail = msg
@@ -337,18 +347,22 @@ func (t *IntegrityTask) Run(ctx context.Context, _ bool) Result {
 		timeout = DefaultIntegrityTimeout
 	}
 	corrupt := false
-	res := t.Care.eachTarget(ctx, "checked", func(ctx context.Context, _ DBTarget, db *sql.DB) (string, string, error) {
+	// SQLite refusing a file as damaged (on open or during the check) is a
+	// failed check, not an access problem.
+	classify := func(err error) error {
+		if !IsCorrupt(err) || strings.Contains(err.Error(), IntegrityFailedMark) {
+			return err
+		}
+		corrupt = true
+		return fmt.Errorf("%s: %s: %w", IntegrityFailedMark, pragma, err)
+	}
+	res := t.Care.eachTargetErr(ctx, "checked", func(ctx context.Context, _ DBTarget, db *sql.DB) (string, string, error) {
 		dbCtx, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()
 		msgs, err := integrityRows(dbCtx, db, pragma)
 		switch {
 		case err != nil && dbCtx.Err() != nil && ctx.Err() == nil:
 			return pragma + ": incomplete", fmt.Sprintf("integrity check incomplete (timed out after %v)", timeout), nil
-		case err != nil && IsCorrupt(err):
-			// SQLite refused the file as damaged before the check could
-			// report rows: that is a failed check, not an access problem.
-			corrupt = true
-			return "", "", fmt.Errorf("%s: %s: %w", IntegrityFailedMark, pragma, err)
 		case err != nil:
 			return "", "", err
 		case len(msgs) == 1 && msgs[0] == "ok":
@@ -356,7 +370,7 @@ func (t *IntegrityTask) Run(ctx context.Context, _ bool) Result {
 		}
 		corrupt = true
 		return "", "", fmt.Errorf("%s: %s: %s", IntegrityFailedMark, pragma, strings.Join(msgs, "; "))
-	})
+	}, classify)
 	if corrupt {
 		res.Summary = IntegrityFailedMark + "; " + res.Summary
 	}

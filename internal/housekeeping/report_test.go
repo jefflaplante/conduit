@@ -334,3 +334,26 @@ func TestIsCorrupt(t *testing.T) {
 		}
 	}
 }
+
+// Item 3: SQLite refusing a file as damaged when it is opened is a failed
+// integrity check (critical); any other open error is not.
+func TestIntegrity_OpenErrorsClassified(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "brain.db")
+	if err := os.WriteFile(path, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for msg, damaged := range map[string]bool{
+		"file is not a database (26)":           true,
+		"database disk image is malformed (11)": true,
+		"unable to open database file (14)":     false,
+	} {
+		care := &DBCare{
+			Targets: func() []DBTarget { return []DBTarget{{Name: "brain", Path: path}} },
+			Open:    func(string) (*sql.DB, error) { return nil, errors.New(msg) },
+		}
+		res := (&IntegrityTask{Care: care}).Run(context.Background(), false)
+		if res.OK || strings.Contains(res.Summary, IntegrityFailedMark) != damaged {
+			t.Errorf("%q: %+v", msg, res)
+		}
+	}
+}
