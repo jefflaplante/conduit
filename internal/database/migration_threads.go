@@ -69,3 +69,50 @@ func addThreads(tx *sql.Tx) error {
 	}
 	return nil
 }
+
+// addThreadMemos is migration 23: thread memos (internal/threads/memo.go).
+// A memo row is keyed by an id derived from (principal, session key), so a
+// memo never moves to another thread; (principal, session_key) is unique.
+// state is waiting (no usable memo: reason, attempts, next_attempt_at),
+// ready or deleted (the thread is gone, the memo stays). Times use
+// StoredTimeLayout.
+func addThreadMemos(tx *sql.Tx) error {
+	for _, q := range []string{
+		`CREATE TABLE IF NOT EXISTS thread_memos (
+			id                TEXT PRIMARY KEY,
+			principal         TEXT NOT NULL,
+			thread_id         TEXT NOT NULL,
+			session_key       TEXT NOT NULL,
+			title             TEXT NOT NULL DEFAULT '',
+			thread_created_at TEXT,
+			archived_at       TEXT,
+			deleted_at        TEXT,
+			message_count     INTEGER NOT NULL DEFAULT 0,
+			epoch             INTEGER NOT NULL DEFAULT 0,
+			activity          TEXT,
+			summary           TEXT NOT NULL DEFAULT '',
+			model             TEXT NOT NULL DEFAULT '',
+			cost_usd          REAL NOT NULL DEFAULT 0,
+			state             TEXT NOT NULL,
+			reason            TEXT NOT NULL DEFAULT '',
+			attempts          INTEGER NOT NULL DEFAULT 0,
+			next_attempt_at   TEXT,
+			brain_key         TEXT NOT NULL DEFAULT '',
+			created_at        TEXT NOT NULL,
+			updated_at        TEXT NOT NULL
+		)`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_thread_memos_session ON thread_memos(principal, session_key)`,
+		`CREATE INDEX IF NOT EXISTS idx_thread_memos_updated ON thread_memos(principal, updated_at)`,
+		`CREATE TABLE IF NOT EXISTS thread_memo_spend (
+			principal TEXT NOT NULL,
+			day       TEXT NOT NULL,
+			usd       REAL NOT NULL DEFAULT 0,
+			PRIMARY KEY (principal, day)
+		)`,
+	} {
+		if _, err := tx.Exec(q); err != nil {
+			return err
+		}
+	}
+	return nil
+}

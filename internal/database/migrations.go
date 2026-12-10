@@ -407,6 +407,16 @@ func GetMigrations() []Migration {
 			Name:    "create_threads",
 			Func:    addThreads,
 		},
+		{
+			// Thread memos (owner decision 8): thread_memos keeps the memo
+			// of an archived thread, written and committed before
+			// retention deletes the thread, and kept after it;
+			// thread_memo_spend is the per-principal daily spend on memo
+			// model calls. Additive and replay-safe.
+			Version: 23,
+			Name:    "create_thread_memos",
+			Func:    addThreadMemos,
+		},
 	}
 }
 

@@ -22,3 +22,21 @@ func TestThreadsConfig(t *testing.T) {
 		t.Fatal("invalid values accepted")
 	}
 }
+
+func TestThreadsMemoConfig(t *testing.T) {
+	var c ThreadsConfig
+	if c.EffectiveMemoMaxPerRun() != 10 || c.EffectiveMemoDailyUSD() != 1.0 {
+		t.Fatal("memo defaults")
+	}
+	zero := 0.0
+	c.MemoDailyUSD = &zero
+	if c.EffectiveMemoDailyUSD() != 0 {
+		t.Fatal("0 must turn owner model memos off")
+	}
+	var me multiError
+	neg := -1.0
+	validateThreads(&me, ThreadsConfig{MemoMaxPerRun: -1, MemoDailyUSD: &neg})
+	if len(me.errs) != 2 {
+		t.Fatalf("errors = %v", me.errs)
+	}
+}

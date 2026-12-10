@@ -33,10 +33,11 @@ func ThreadRootCmd() *cobra.Command {
 		Long: `Synced threads are the conversations rich clients (the app) show in their
 thread list. 'list' shows them with their retention state; 'delete' removes
 one archived thread with its session, messages, search rows and session
-surface now, without waiting for retention. Titles are shown only by
+surface now, without waiting for retention; 'memo' lists, shows and deletes
+the memos retention writes before it deletes a thread. Titles are shown only by
 'list'; nothing here is logged with a title.`,
 	}
-	cmd.AddCommand(threadListCmd(), threadDeleteCmd())
+	cmd.AddCommand(threadListCmd(), threadDeleteCmd(), threadMemoCmd())
 	return cmd
 }
 
@@ -102,6 +103,8 @@ type threadRow struct {
 	ArchivedAt     string `json:"archived_at,omitempty"`
 	ExpiresAt      string `json:"expires_at,omitempty"`
 	RetentionState string `json:"retention_state,omitempty"`
+	MemoState      string `json:"memo_state,omitempty"`
+	MemoReason     string `json:"memo_reason,omitempty"`
 }
 
 func threadList(ctx context.Context, out io.Writer, db *sql.DB, policy threads.RetentionPolicy, who string, titles, asJSON bool, now time.Time) error {
@@ -152,6 +155,12 @@ func threadList(ctx context.Context, out io.Writer, db *sql.DB, policy threads.R
 				r.ExpiresAt = exp.UTC().Format(time.RFC3339)
 			}
 			r.RetentionState = st
+			if m, err := store.MemoFor(ctx, t.Principal, t.SessionKey); err == nil {
+				r.MemoState = m.State
+				if m.State == threads.MemoWaiting {
+					r.MemoReason = m.Reason
+				}
+			}
 		} else if t.Keep {
 			r.RetentionState = threads.StateKept
 		}
@@ -178,10 +187,14 @@ func threadList(ctx context.Context, out io.Writer, db *sql.DB, policy threads.R
 		return nil
 	}
 	w := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(w, "PRINCIPAL\tID\tSTATE\tMESSAGES\tARCHIVED\tEXPIRES\tRETENTION\tTITLE")
+	fmt.Fprintln(w, "PRINCIPAL\tID\tSTATE\tMESSAGES\tARCHIVED\tEXPIRES\tRETENTION\tMEMO\tTITLE")
 	for _, r := range rows {
-		fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%s\t%s\t%s\t%s\n", r.Principal, r.ID, r.State, r.Messages,
-			dash(r.ArchivedAt), dash(r.ExpiresAt), dash(threadStateText(r.RetentionState)), r.Title)
+		memo := r.MemoState
+		if r.MemoReason != "" {
+			memo += " (" + r.MemoReason + ")"
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%s\t%s\t%s\t%s\t%s\n", r.Principal, r.ID, r.State, r.Messages,
+			dash(r.ArchivedAt), dash(r.ExpiresAt), dash(threadStateText(r.RetentionState)), dash(memo), r.Title)
 	}
 	return w.Flush()
 }
@@ -204,7 +217,7 @@ func dash(s string) string {
 
 func threadStateText(s string) string {
 	if s == threads.StateWaiting {
-		return "waiting for summary"
+		return "due (deleted after its memo)"
 	}
 	return s
 }

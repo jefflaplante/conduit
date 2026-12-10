@@ -301,9 +301,26 @@ func newMaintenanceScheduler(env *maintenanceEnv) (*maintenance.Scheduler, func(
 		cleanup()
 		return nil, nil, fmt.Errorf("failed to register session cleanup task: %w", err)
 	}
-	// Synced threads past their retention (reported only; see
-	// thread_maintenance.go).
-	if err := scheduler.RegisterTask(&threadRetentionTask{db: db, policy: threadPolicy(env.cfg), now: time.Now}); err != nil {
+	// Synced threads past their retention, deleted only after their memo
+	// (thread_maintenance.go).
+	var threadSearch *sql.DB
+	threadTask := &threadRetentionTask{
+		db: db, policy: threadPolicy(env.cfg), now: time.Now, dryRun: maintenanceDryRun, running: gatewayRunning,
+		searchDB: func() *sql.DB {
+			if threadSearch == nil {
+				if threadSearch = openSearchIndex(env); threadSearch != nil {
+					closers = append(closers, func() { threadSearch.Close() })
+				}
+			}
+			return threadSearch
+		},
+		audit: func(d threadDeletion) {
+			if err := auditThreadDeletion(env.cfg, "retention", d); err != nil {
+				fmt.Fprintf(os.Stderr, "Warning: thread deletion not audited: %v\n", err)
+			}
+		},
+	}
+	if err := scheduler.RegisterTask(threadTask); err != nil {
 		cleanup()
 		return nil, nil, fmt.Errorf("failed to register thread retention task: %w", err)
 	}
@@ -657,8 +674,8 @@ func displayMaintenanceResults(out io.Writer, env *maintenanceEnv, order []strin
 		if rep, ok := r.Details.(*maintenance.PruneReport); ok {
 			printPruneReport(out, rep)
 		}
-		if rep, ok := r.Details.(*ThreadRetentionReport); ok && len(rep.Threads) > 0 {
-			fmt.Fprintf(out, "Waiting for summary: %d thread(s) (see 'conduit thread list').\n", rep.WaitingForSummary)
+		if rep, ok := r.Details.(*ThreadRetentionReport); ok {
+			printThreadRetention(out, rep)
 		}
 		if r.Error != nil {
 			fmt.Fprintf(out, "Error: %v\n", r.Error)

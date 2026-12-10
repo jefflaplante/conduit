@@ -10,7 +10,8 @@ import (
 	"conduit/internal/threads"
 )
 
-// thread_history, thread_message_get, thread_archived, thread_settings.
+// thread_history, thread_message_get, thread_archived, thread_settings
+// (memo frames: ws_threads_memos.go).
 // Every lookup is by (principal, thread id) in SQL, so an id of another
 // principal is "not_found" exactly like an unknown one.
 
@@ -167,6 +168,7 @@ func (g *Gateway) handleThreadArchived(client *Client, msg *protocol.ThreadArchi
 				ThreadInfo: g.threadInfo(h.Thread, days), Snippet: h.Snippet, MessageID: h.Message,
 			})
 		}
+		g.withMemoStates(ctx, p.ID, out.Threads)
 		g.sendThreadFrame(client, out, msg.RequestID)
 		return
 	}
@@ -179,6 +181,7 @@ func (g *Gateway) handleThreadArchived(client *Client, msg *protocol.ThreadArchi
 		out.Threads = append(out.Threads, protocol.ThreadArchivedEntry{ThreadInfo: g.threadInfo(t, days)})
 	}
 	out.Next = next
+	g.withMemoStates(ctx, p.ID, out.Threads)
 	g.sendThreadFrame(client, out, msg.RequestID)
 }
 
@@ -194,7 +197,7 @@ func (g *Gateway) threadSettingsFrame(ctx context.Context, principalID, requestI
 		Chosen:           chosen != nil,
 		DefaultDays:      svc.policy.Effective(p.IsMember(), nil),
 		RetentionChoices: append([]int(nil), threads.RetentionChoices...),
-		Pruning:          threads.StateWaiting,
+		Pruning:          threads.PruningMemoFirst,
 		MaxOpen:          threads.MaxOpen,
 		MaxKept:          threads.MaxKept,
 	}

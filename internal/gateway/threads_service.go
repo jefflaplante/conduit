@@ -48,7 +48,9 @@ type threadsService struct {
 	policy threads.RetentionPolicy
 
 	idxMu sync.RWMutex
-	index map[string]threads.Ref // session key -> thread
+	// pruneMu keeps retention runs from overlapping.
+	pruneMu sync.Mutex
+	index   map[string]threads.Ref // session key -> thread
 }
 
 // threadSvc returns the thread service, or nil when the gateway has no
@@ -198,45 +200,6 @@ func (g *Gateway) removeOrphanThread(ctx context.Context, t threads.Thread) {
 	}
 	g.logger.Info("threads: removed a thread whose session is gone", "thread", t.ID, "principal", t.Principal)
 	g.deliverThreadOpLocked(t.Principal, &protocol.ThreadOp{Op: protocol.ThreadOpRemove, Rev: rev, ID: t.ID, Reason: "deleted"})
-}
-
-// threadPrunable says whether a due thread may be deleted now and why not.
-// Deletion needs a memo of the thread first (owner decision 8), which this
-// gateway does not write yet: every due thread waits for its summary.
-// The turn and approval checks stay first so a memo can never be taken of
-// a thread that is still changing.
-func (g *Gateway) threadPrunable(t threads.Thread) (bool, string) {
-	if g.ws != nil && g.turns().Busy(t.SessionKey) {
-		return false, "running"
-	}
-	if g.approvals != nil && len(g.approvals.Pending(t.SessionKey)) > 0 {
-		return false, "approval_pending"
-	}
-	return false, threads.StateWaiting
-}
-
-// threadRetentionRun checks archived threads against their retention. It
-// deletes nothing while memos do not exist; it logs how many threads are
-// due (ids only, at debug).
-func (g *Gateway) threadRetentionRun(ctx context.Context) {
-	svc := g.threadsSvc
-	plan, err := svc.store.RetentionPlan(ctx, time.Now(), svc.retentionDays)
-	if err != nil {
-		g.logger.Warn("threads: retention check failed", "error", err)
-		return
-	}
-	counts := map[string]int{}
-	for _, c := range plan {
-		_, why := g.threadPrunable(c.Thread)
-		counts[why]++
-		g.logger.Debug("threads: archived thread past retention kept", "thread", c.Thread.ID,
-			"principal", c.Thread.Principal, "reason", why)
-	}
-	if len(plan) > 0 {
-		g.logger.Info("threads: archived threads past retention are kept until their summary exists",
-			"due", len(plan), "waiting_for_summary", counts[threads.StateWaiting],
-			"running", counts["running"], "approval_pending", counts["approval_pending"])
-	}
 }
 
 // threadBusyChanged is the turn runner's start/end hook: it sends

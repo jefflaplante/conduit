@@ -88,8 +88,12 @@ const (
 	StateKept      = "kept"                // keep is set: never pruned
 	StateForever   = "forever"             // retention is forever
 	StateScheduled = "scheduled"           // will be due at expires_at
-	StateWaiting   = "waiting_for_summary" // due, kept until a memo exists
+	StateWaiting   = "waiting_for_summary" // due: deleted once its memo is written
 )
+
+// PruningMemoFirst is thread_settings.pruning: a due thread is deleted
+// only after its memo is committed (prune.go).
+const PruningMemoFirst = "memo_first"
 
 // Expiry returns when an archived thread becomes due (zero when it never
 // does) and its retention state at now.
