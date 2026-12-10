@@ -48,7 +48,7 @@ func (pb *PromptBuilder) buildMemberSectionList(ctx context.Context, session *se
 	name := principal.DisplayName(ctx)
 	// Phase 2: with a memory tool in the member's catalog the member has
 	// memory of their own; its sections carry only the member's data.
-	hasMemory := pb.memberHasMemory(member)
+	hasMemory := pb.memberHasMemory(ctx, member)
 
 	raw := []promptSection{
 		{name: "Identity", priority: 1, build: pb.buildMemberIdentitySection},
@@ -57,7 +57,7 @@ func (pb *PromptBuilder) buildMemberSectionList(ctx context.Context, session *se
 		{name: "Wake Context", priority: 1, dynamic: true, build: func() string { return buildWakeContextSection(wakeSource) }},
 		{name: "Display", priority: 1, dynamic: true, build: func() string { return buildDisplaySection(displayPrompt) }},
 		{name: "Project Context", priority: 2, build: func() string { return pb.buildMemberSoulSection(ctx) }},
-		{name: "Tooling", priority: 2, build: func() string { return pb.buildMemberToolingSection(member) }},
+		{name: "Tooling", priority: 2, build: func() string { return pb.buildMemberToolingSection(ctx, member) }},
 		{name: "Tool Strategy", priority: 3, build: buildMemberToolStrategySection},
 		{name: "Tool Integrity", priority: 3, build: func() string { return pb.buildToolCallStyleSection() }},
 		{name: "Error Recovery", priority: 3, build: func() string { return buildErrorRecoverySection(false) }},
@@ -71,7 +71,7 @@ func (pb *PromptBuilder) buildMemberSectionList(ctx context.Context, session *se
 		// (the member edits them), so they are dynamic: re-read every turn,
 		// never served stale from the static prompt cache.
 		raw = append(raw,
-			promptSection{name: "Member Memory", priority: 2, build: func() string { return pb.buildMemberMemorySection(member) }},
+			promptSection{name: "Member Memory", priority: 2, build: func() string { return pb.buildMemberMemorySection(ctx, member) }},
 			promptSection{name: "Member Profile", priority: 2, dynamic: true, build: func() string { return pb.buildMemberProfileSection(ctx, member) }},
 			promptSection{name: "Member Recall", priority: 3, dynamic: true, build: func() string { return pb.buildMemberRecallSection(ctx, member) }},
 		)
@@ -133,10 +133,10 @@ func (pb *PromptBuilder) buildMemberSoulSection(ctx context.Context) string {
 
 // buildMemberToolingSection lists the tools a member's catalog carries:
 // the builder's tools that the member allowlist admits.
-func (pb *PromptBuilder) buildMemberToolingSection(member principal.Principal) string {
+func (pb *PromptBuilder) buildMemberToolingSection(ctx context.Context, member principal.Principal) string {
 	var names []string
 	for _, t := range pb.tools {
-		if member.ToolAllowed(t.Name) {
+		if principal.ToolAllowedIn(ctx, member, t.Name) {
 			names = append(names, t.Name)
 		}
 	}

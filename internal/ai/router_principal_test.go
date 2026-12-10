@@ -24,7 +24,7 @@ func TestMemberCatalog(t *testing.T) {
 		}
 		return out
 	}
-	member := memberCatalog(principal.With(context.Background(), ana), nil, all)
+	member := memberCatalog(principal.WithMemory(principal.With(context.Background(), ana), true), nil, all)
 	if got := names(member); len(got) != 4 || got[0] != "WebSearch" || got[1] != "Canvas" || got[2] != "MemorySearch" || got[3] != "Notes" {
 		t.Fatalf("member catalog = %v", got)
 	}
@@ -36,12 +36,14 @@ func TestMemberCatalog(t *testing.T) {
 	if all[6].Description != "owner search over the workspace" {
 		t.Fatal("the shared catalog was modified")
 	}
+	// Memory off, or a path without the switch (a side call on a member's
+	// session, owner work on it): no memory tools.
 	recorded := &sessions.Session{Key: "s", Context: map[string]string{sessions.ContextPrincipal: "m_ana"}}
-	if got := memberCatalog(context.Background(), recorded, all); len(got) != 4 {
-		t.Fatalf("member session without a turn principal = %v", names(got))
-	}
-	if got := memberCatalog(principal.With(context.Background(), principal.Owner), recorded, all); len(got) != 4 {
-		t.Fatalf("owner work on a member session got the owner catalog: %v", names(got))
+	for _, ctx := range []context.Context{context.Background(), principal.With(context.Background(), principal.Owner),
+		principal.WithMemory(principal.With(context.Background(), ana), false)} {
+		if got := memberCatalog(ctx, recorded, all); len(got) != 2 || got[0].Name != "WebSearch" || got[1].Name != "Canvas" {
+			t.Fatalf("member catalog without memory = %v", names(got))
+		}
 	}
 	// Owner and system: unchanged but for the member-only Notes.
 	for _, ctx := range []context.Context{principal.With(context.Background(), principal.Owner), context.Background()} {

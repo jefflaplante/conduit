@@ -107,7 +107,7 @@ func (b *Brain) enforceWMCapLocked(userID string, protect map[string]bool, now t
 func (b *Brain) promoteEvicted(entries []Entry) {
 	for _, e := range entries {
 		if err := b.storeLTM(e.Key, e.Value, e.Source, time.Now(), e.ExpiresAt, 1.0, false, e.Context); err != nil {
-			log.Printf("Brain: failed to promote cap-evicted WM key %q: %v", e.Key, err)
+			log.Printf("Brain: failed to promote cap-evicted WM key %s: %v", b.logKey(e.Key), err)
 		}
 	}
 }
@@ -118,7 +118,7 @@ func (b *Brain) promoteEvicted(entries []Entry) {
 func (b *Brain) promoteThenDrop(refs []wmRef) {
 	for _, r := range refs {
 		if err := b.storeLTM(r.entry.Key, r.entry.Value, r.entry.Source, time.Now(), r.entry.ExpiresAt, 1.0, false, r.entry.Context); err != nil {
-			log.Printf("Brain: failed to promote idle hot WM key %q (kept in WM): %v", r.entry.Key, err)
+			log.Printf("Brain: failed to promote idle hot WM key %s (kept in WM): %v", b.logKey(r.entry.Key), err)
 			continue
 		}
 		b.mu.Lock()

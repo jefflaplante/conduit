@@ -23,7 +23,27 @@ func memberCtx(t *testing.T) context.Context {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return principal.With(types.WithRequestContext(context.Background(), "websocket", "principal:m_ana", "sess-m"), p)
+	// Memory on: the member's memory tools are part of their allowlist.
+	return principal.WithMemory(principal.With(types.WithRequestContext(context.Background(), "websocket", "principal:m_ana", "sess-m"), p), true)
+}
+
+// Review M1: with the member's memory off, Notes, Brain and MemorySearch
+// are refused before they run, like any tool outside the allowlist.
+func TestExecuteTool_MemberMemoryOff(t *testing.T) {
+	r, counts := allToolsRegistry(t)
+	ctx := principal.WithMemory(memberCtx(t), false)
+	for _, name := range []string{"Notes", "MemorySearch", "memory_search"} {
+		res, _ := r.ExecuteTool(ctx, name, map[string]interface{}{})
+		if res == nil || res.Success || res.ErrorDetails == nil || res.ErrorDetails.Type != "tool_disabled" {
+			t.Errorf("%s with memory off: %+v", name, res)
+		}
+	}
+	if n := atomic.LoadInt64(counts["Notes"]) + atomic.LoadInt64(counts["MemorySearch"]); n != 0 {
+		t.Fatalf("memory tools ran %d times with memory off", n)
+	}
+	if res, _ := r.ExecuteTool(ctx, "WebSearch", map[string]interface{}{}); !res.Success {
+		t.Fatalf("WebSearch refused: %+v", res)
+	}
 }
 
 // allToolsRegistry registers every built-in tool the registry knows (with

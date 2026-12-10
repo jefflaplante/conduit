@@ -77,3 +77,25 @@ func TestEffective(t *testing.T) {
 		}
 	}
 }
+
+// Review M1: a member's memory tools need memory on for the turn; without
+// the switch on the context they are refused.
+func TestToolAllowedIn_Memory(t *testing.T) {
+	ana, _ := Member("m_ana")
+	off := context.Background()
+	on := WithMemory(off, true)
+	for _, n := range []string{"Notes", "Brain", "MemorySearch", "memory_search"} {
+		if ToolAllowedIn(off, ana, n) || ToolAllowedIn(WithMemory(off, false), ana, n) {
+			t.Errorf("%s allowed with memory off", n)
+		}
+		if !ToolAllowedIn(on, ana, n) {
+			t.Errorf("%s refused with memory on", n)
+		}
+	}
+	if !ToolAllowedIn(off, ana, "WebSearch") {
+		t.Error("non-memory tool refused")
+	}
+	if !ToolAllowedIn(off, Owner, "Brain") || ToolAllowedIn(on, Owner, "Notes") {
+		t.Error("owner memory tools changed")
+	}
+}

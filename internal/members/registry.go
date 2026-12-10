@@ -54,6 +54,14 @@ type Limits struct {
 	// refused when recorded spend plus this reserve exceeds a cap.
 	TurnReserveUSD float64 `json:"turn_reserve_usd,omitempty"`
 
+	// Memory turns on the member's own memory (phase 2): notes, profile,
+	// Brain and search over their own conversations. `conduit member add`
+	// sets it unless --no-memory; an entry written before phase 2 has no
+	// field and so no memory until `conduit member set <name> --memory on`.
+	// Turning it off hides the tools and the prompt sections and opens no
+	// store; it deletes nothing.
+	Memory bool `json:"memory,omitempty"`
+
 	// Member memory (phase 2): caps on the member's own stores under
 	// <data_dir>/members/<id>/. A write past a cap is refused with an
 	// error that says which; nothing is evicted silently.
@@ -348,6 +356,17 @@ func (f *File) Add(id, displayName, kind string, now time.Time, expires *time.Ti
 	m := Member{ID: id, DisplayName: name, Kind: kind, CreatedAt: now.UTC(), ExpiresAt: expires}
 	f.Members = append(f.Members, m)
 	return m, nil
+}
+
+// SetMemory turns member id's memory on or off (Limits.Memory).
+func (f *File) SetMemory(id string, on bool) error {
+	for i := range f.Members {
+		if f.Members[i].ID == id {
+			f.Members[i].Limits.Memory = on
+			return nil
+		}
+	}
+	return fmt.Errorf("%w: %s", ErrNotFound, id)
 }
 
 // SetDisabled disables (at now) or re-enables the member with id.

@@ -1,6 +1,8 @@
 package gateway
 
 import (
+	"context"
+
 	"conduit/internal/auth"
 	"conduit/internal/members"
 	"conduit/internal/middleware"
@@ -73,13 +75,37 @@ func (g *Gateway) describePrincipal(client *Client, info *protocol.GatewayInfo) 
 		return
 	}
 	pi := &protocol.PrincipalInfo{ID: p.ID, Kind: string(p.Kind)}
+	memory := false
 	if m, err := g.members.Lookup(p.ID); err == nil {
 		pi.DisplayName = m.DisplayName
+		memory = m.Limits.Memory
 	}
 	info.Principal = pi
 	// Phase 1 members have none of these; the client hides them.
 	info.Features = &protocol.GatewayFeatures{}
 	// Counts describe what this connection can use, not the owner's setup.
-	info.ToolCount = len(principal.MemberTools())
+	info.ToolCount = g.memberToolCount(p, memory)
 	info.SkillCount = 0
+}
+
+// memberToolCount is how many tools member p can use: the member
+// allowlist, narrowed to the enabled tools and to memory on or off.
+func (g *Gateway) memberToolCount(p principal.Principal, memory bool) int {
+	ctx := principal.WithMemory(context.Background(), memory)
+	if g.tools == nil {
+		n := 0
+		for _, name := range principal.MemberTools() {
+			if principal.ToolAllowedIn(ctx, p, name) {
+				n++
+			}
+		}
+		return n
+	}
+	n := 0
+	for name := range g.tools.GetAvailableToolsAll() {
+		if principal.ToolAllowedIn(ctx, p, name) {
+			n++
+		}
+	}
+	return n
 }

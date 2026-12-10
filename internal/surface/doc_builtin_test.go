@@ -56,3 +56,44 @@ func TestBuiltinVocabularyHidesClientNodes(t *testing.T) {
 }
 
 var ratingWord = regexp.MustCompile(`\brating\b`)
+
+// Review H1: with BuiltinOnly the validator's errors never name a
+// client-declared type and a client type is refused.
+func TestValidateBuiltinOnlyHidesClientNodes(t *testing.T) {
+	resetClientNodes(t)
+	if _, rejected, _ := DeclareClientNodes("owner-mac", []ClientNode{{Type: "secretownerwidget", Summary: "s",
+		Props: []ClientProp{{Name: "label", Kind: "string"}}}}); len(rejected) != 0 {
+		t.Fatalf("rejected %v", rejected)
+	}
+	lim := DefaultLimits()
+	if _, err := Validate(Node{"type": "zzz"}, lim); err == nil || !strings.Contains(err.Error(), "secretownerwidget") {
+		t.Fatalf("owner validation lost the client type: %v", err)
+	}
+	lim.BuiltinOnly = true
+	for _, n := range []Node{{"type": "zzz"}, {"value": "x"}, {"type": ""},
+		{"type": "stack", "children": []interface{}{map[string]interface{}{"type": "nope"}}}} {
+		_, err := Validate(n, lim)
+		if err == nil || strings.Contains(err.Error(), "secretownerwidget") {
+			t.Fatalf("builtin-only validation of %v: %v", n, err)
+		}
+	}
+	if _, err := Validate(Node{"type": "secretownerwidget", "label": "x"}, lim); err == nil {
+		t.Fatal("a client type passed builtin-only validation")
+	}
+	// Store.Apply honours Op.BuiltinOnly on set, put and patch.
+	st := NewStore(DefaultLimits(), 0)
+	for _, op := range []*Op{
+		{Op: OpCanvasSet, BuiltinOnly: true, Canvas: &Canvas{Root: Node{"type": "zzz"}}},
+		{Op: OpWidgetPut, BuiltinOnly: true, Widget: &Widget{ID: "w", Root: Node{"value": "x"}}},
+	} {
+		if _, err := st.Apply("s", op); err == nil || strings.Contains(err.Error(), "secretownerwidget") {
+			t.Fatalf("apply %s: %v", op.Op, err)
+		}
+	}
+	if _, err := st.Apply("s", &Op{Op: OpCanvasSet, BuiltinOnly: true, Canvas: &Canvas{Root: Node{"type": "text", "id": "a", "value": "x"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Apply("s", &Op{Op: OpCanvasPatch, BuiltinOnly: true, NodeID: "a", Node: Node{"type": "zzz"}}); err == nil || strings.Contains(err.Error(), "secretownerwidget") {
+		t.Fatalf("patch: %v", err)
+	}
+}

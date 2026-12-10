@@ -168,9 +168,13 @@ func (t *NotesTool) SelfTest(ctx context.Context, opts *types.SelfTestOptions) *
 		dep.Status = "available"
 		res.Message = "Notes are available in household members' conversations"
 	} else {
+		// Degraded, not failed: the tool is member-only and harmless
+		// without stores (every call is refused); nothing is broken for
+		// the owner.
 		dep.Status = "not_configured"
-		res.Status = types.SelfTestStatusFailed
-		res.Message = "member stores are not wired"
+		res.Status = types.SelfTestStatusDegraded
+		res.Message = "no member stores are wired: Notes refuses every call"
+		res.UnavailableCapabilities = notesActions
 		res.Capabilities = nil
 	}
 	res.Dependencies = []types.DependencyStatus{dep}

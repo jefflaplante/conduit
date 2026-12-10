@@ -343,7 +343,9 @@ func TestGatewayInfoPrincipal(t *testing.T) {
 		info.Principal.DisplayName != "Test m_ana" || info.Features == nil || info.Features.HomeScreen {
 		t.Fatalf("member gateway_info = %+v", info)
 	}
-	if info.SkillCount != 0 || info.ToolCount != len(principal.MemberTools()) {
+	// Phase 2: memory is off for this member (enableTestMembers), so the
+	// three memory tools are not counted.
+	if info.SkillCount != 0 || info.ToolCount != len(principal.MemberTools())-3 {
 		t.Fatalf("member counts = %d tools, %d skills", info.ToolCount, info.SkillCount)
 	}
 	info = &protocol.GatewayInfo{}

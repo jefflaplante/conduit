@@ -88,12 +88,13 @@ Members are kept in <data_dir>/members/members.json. Before adding the
 first member, review SOUL.md: it is shown to members.`,
 	}
 	cmd.AddCommand(memberAddCmd(), memberListCmd(), memberSetDisabledCmd(true), memberSetDisabledCmd(false),
-		memberRemoveCmd(), memberInviteCmd(), memberAuditCmd())
+		memberSetCmd(), memberRemoveCmd(), memberInviteCmd(), memberAuditCmd())
 	return cmd
 }
 
 func memberAddCmd() *cobra.Command {
 	var name, kind, expiresIn string
+	var noMemory bool
 	cmd := &cobra.Command{
 		Use:     "add <name>",
 		Short:   "Register a member (id m_<name>)",
@@ -124,11 +125,14 @@ func memberAddCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if err := f.SetMemory(id, !noMemory); err != nil {
+				return err
+			}
 			if err := members.Save(path, f); err != nil {
 				return err
 			}
 			out := cmd.OutOrStdout()
-			fmt.Fprintf(out, "Added member %s (%s).\n", m.ID, m.DisplayName)
+			fmt.Fprintf(out, "Added member %s (%s), memory %s.\n", m.ID, m.DisplayName, onOff(!noMemory))
 			fmt.Fprintf(out, "Next: `conduit member invite %s` for an app token, or\n", strings.TrimPrefix(m.ID, "m_"))
 			fmt.Fprintf(out, "      `conduit pairing telegram approve <code> --principal %s` for Telegram.\n", m.ID)
 			return nil
@@ -137,6 +141,61 @@ func memberAddCmd() *cobra.Command {
 	cmd.Flags().StringVar(&name, "name", "", "Display name shown to the assistant (default: the name)")
 	cmd.Flags().StringVar(&kind, "kind", members.KindMember, "member or guest (a guest needs --expires-in)")
 	cmd.Flags().StringVar(&expiresIn, "expires-in", "", "Expire the member after this long (e.g. 72h)")
+	cmd.Flags().BoolVar(&noMemory, "no-memory", false, "Add without their own notes, profile and memory (turn on later with `member set --memory on`)")
+	return cmd
+}
+
+func onOff(b bool) string {
+	if b {
+		return "on"
+	}
+	return "off"
+}
+
+// memberSetCmd is `conduit member set <name> --memory on|off`.
+func memberSetCmd() *cobra.Command {
+	var memory string
+	cmd := &cobra.Command{
+		Use:     "set <name>",
+		Short:   "Change a member's settings (--memory on|off)",
+		Example: `  conduit member set ana --memory off`,
+		Args:    cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			id, err := members.IDFromSlug(args[0])
+			if err != nil {
+				return err
+			}
+			var on bool
+			switch strings.ToLower(strings.TrimSpace(memory)) {
+			case "on":
+				on = true
+			case "off":
+			default:
+				return fmt.Errorf("--memory must be on or off (got %q)", memory)
+			}
+			f, path, err := memberRegistry()
+			if err != nil {
+				return err
+			}
+			if err := f.SetMemory(id, on); err != nil {
+				return err
+			}
+			if err := members.Save(path, f); err != nil {
+				return err
+			}
+			out := cmd.OutOrStdout()
+			if on {
+				fmt.Fprintf(out, "Memory on for %s: from their next turn they have their own notes, profile and memory.\n", id)
+				return nil
+			}
+			fmt.Fprintf(out, "Memory off for %s: from their next call the assistant no longer reads or writes their notes, profile or memory.\n", id)
+			fmt.Fprintf(out, "Nothing was deleted: the files stay in %s; `conduit member remove %s --purge` deletes them.\n",
+				filepath.Join(filepath.Dir(path), id), strings.TrimPrefix(id, "m_"))
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&memory, "memory", "", "on or off")
+	_ = cmd.MarkFlagRequired("memory")
 	return cmd
 }
 
@@ -155,7 +214,7 @@ func memberListCmd() *cobra.Command {
 				return nil
 			}
 			w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-			fmt.Fprintln(w, "ID\tNAME\tKIND\tSTATUS\tCREATED")
+			fmt.Fprintln(w, "ID\tNAME\tKIND\tSTATUS\tMEMORY\tCREATED")
 			now := time.Now()
 			for _, m := range f.Members {
 				status := "enabled"
@@ -165,7 +224,7 @@ func memberListCmd() *cobra.Command {
 				case !m.Active(now):
 					status = "expired"
 				}
-				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", m.ID, m.DisplayName, m.Kind, status, m.CreatedAt.Format("2006-01-02"))
+				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", m.ID, m.DisplayName, m.Kind, status, onOff(m.Limits.Memory), m.CreatedAt.Format("2006-01-02"))
 			}
 			return w.Flush()
 		},
@@ -238,12 +297,20 @@ Without --purge their conversations stay in the gateway database, still
 marked as theirs and hidden from the owner's tools, and their notes,
 profile and memory stay in <data_dir>/members/<id>/.
 
-With --purge (after you type the member id to confirm) everything of
-theirs is deleted: their sessions and messages from the gateway database
-in one transaction (with the session surfaces and dead-lettered messages),
-their messages from the search index, and <data_dir>/members/<id>/ (notes,
+With --purge (after you type the member id to confirm) their data is
+deleted: their sessions and messages from the gateway database in one
+transaction (with the session surfaces and dead-lettered messages), their
+messages from the search index, and <data_dir>/members/<id>/ (notes,
 profile, memory database, usage ledger). Running remove --purge again on a
-removed member finishes a purge that was interrupted.`,
+removed member finishes a purge that was interrupted. A running gateway
+stops using the member's memory at once (the registry says they are gone)
+and never recreates the directory.
+
+What --purge does not delete: backups made before (conduit backup
+archives), images shown on their canvases (the media store is shared and
+content-addressed, with no per-member ownership record yet), and the
+metadata lines of the member audit log (logs/principals.jsonl) and the
+tool policy log, which hold no message content.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id, err := members.IDFromSlug(args[0])
@@ -285,8 +352,8 @@ removed member finishes a purge that was interrupted.`,
 			if err := purgeMemberConversations(cmd.Context(), out, id); err != nil {
 				return fmt.Errorf("%w; run `conduit member remove %s --purge` again to finish", err, strings.TrimPrefix(id, "m_"))
 			}
-			if err := os.RemoveAll(dir); err != nil {
-				return fmt.Errorf("purge %s: %w", dir, err)
+			if err := removeMemberDir(dir); err != nil {
+				return err
 			}
 			fmt.Fprintf(out, "Deleted %s.\n", dir)
 			return nil

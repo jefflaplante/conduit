@@ -77,6 +77,19 @@ type Option func(*Brain)
 
 func WithMaxLTMEntries(n int) Option { return func(b *Brain) { b.maxLTMEntries = n } }
 
+// WithRedactedLogs keeps keys out of the Brain's log lines (only their
+// length is logged): a household member's Brain, whose keys are the
+// member's private data while the logs are the owner's.
+func WithRedactedLogs() Option { return func(b *Brain) { b.redactLogs = true } }
+
+// logKey renders key for a log line.
+func (b *Brain) logKey(key string) string {
+	if b.redactLogs {
+		return fmt.Sprintf("<redacted, %d bytes>", len(key))
+	}
+	return fmt.Sprintf("%q", key)
+}
+
 func WithAutoFlushInterval(d time.Duration) Option { return func(b *Brain) { b.autoFlushInterval = d } }
 
 func WithConsolidateThreshold(t float64) Option { return func(b *Brain) { b.consolidateThreshold = t } }
@@ -186,6 +199,7 @@ type Brain struct {
 	heatPromotionThreshold int
 	maxWMEntriesPerUser    int           // conduit-31jg.29: per-user WM cap (<=0 = unbounded)
 	ltmEvictionGrace       time.Duration // conduit-31jg.28: capacity-eviction immunity window
+	redactLogs             bool          // WithRedactedLogs: no keys in log lines
 
 	// Spreading activation
 	spreadingEnabled       bool

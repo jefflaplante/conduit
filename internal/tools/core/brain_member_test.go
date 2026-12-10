@@ -76,3 +76,14 @@ func TestNotesTool_OwnerRefused(t *testing.T) {
 		t.Fatal("a member with no notes store succeeded")
 	}
 }
+
+// Review L6: without member stores the Notes self-test is degraded (the
+// tool refuses every call), with them ok.
+func TestNotesTool_SelfTest(t *testing.T) {
+	if r := NewNotesTool(&types.ToolServices{}).SelfTest(context.Background(), nil); r.Status != types.SelfTestStatusDegraded {
+		t.Fatalf("no stores: %+v", r)
+	}
+	if r := NewNotesTool(&types.ToolServices{Members: &oneMemberStores{}}).SelfTest(context.Background(), nil); r.Status != types.SelfTestStatusOK {
+		t.Fatalf("with stores: %+v", r)
+	}
+}

@@ -82,6 +82,9 @@ type Op struct {
 	WidgetID string    `json:"widget_id,omitempty"` // widget.patch, widget.remove
 	NodeID   string    `json:"node_id,omitempty"`   // *.patch
 	Node     Node      `json:"node,omitempty"`      // *.patch replacement
+	// BuiltinOnly validates the op's scene against the built-in node types
+	// only (Limits.BuiltinOnly): a household member's writes. Never sent.
+	BuiltinOnly bool `json:"-"`
 }
 
 type sessionState struct {
@@ -224,13 +227,15 @@ func (s *Store) Apply(sessionKey string, op *Op) (*Stats, error) {
 	defer s.mu.Unlock()
 	st := s.state(sessionKey)
 	stats := &Stats{}
+	lim := s.lim
+	lim.BuiltinOnly = op.BuiltinOnly
 
 	switch op.Op {
 	case OpCanvasSet:
 		if op.Canvas == nil || op.Canvas.Root == nil {
 			return nil, verr("canvas.root", "is required")
 		}
-		vs, err := Validate(op.Canvas.Root, s.lim)
+		vs, err := Validate(op.Canvas.Root, lim)
 		if err != nil {
 			return nil, err
 		}
@@ -241,7 +246,7 @@ func (s *Store) Apply(sessionKey string, op *Op) (*Stats, error) {
 		if st.canvas == nil || st.canvas.Root == nil {
 			return nil, fmt.Errorf("surface: the canvas is empty; use set before patch")
 		}
-		root, vs, err := s.patched(st.canvas.Root, op.NodeID, op.Node)
+		root, vs, err := s.patched(st.canvas.Root, op.NodeID, op.Node, lim)
 		if err != nil {
 			return nil, err
 		}
@@ -268,7 +273,7 @@ func (s *Store) Apply(sessionKey string, op *Op) (*Stats, error) {
 		if _, exists := st.widgets[w.ID]; !exists && len(st.widgets) >= s.lim.MaxWidgets {
 			return nil, fmt.Errorf("surface: %d widgets are already pinned (limit); remove one first", len(st.widgets))
 		}
-		vs, err := Validate(w.Root, s.lim)
+		vs, err := Validate(w.Root, lim)
 		if err != nil {
 			return nil, err
 		}
@@ -284,7 +289,7 @@ func (s *Store) Apply(sessionKey string, op *Op) (*Stats, error) {
 		if !ok {
 			return nil, fmt.Errorf("surface: no widget %q (pinned: %v)", op.WidgetID, s.widgetIDs(st))
 		}
-		root, vs, err := s.patched(w.Root, op.NodeID, op.Node)
+		root, vs, err := s.patched(w.Root, op.NodeID, op.Node, lim)
 		if err != nil {
 			return nil, err
 		}
@@ -315,7 +320,7 @@ func (s *Store) Apply(sessionKey string, op *Op) (*Stats, error) {
 
 // patched returns a copy of root with the node carrying nodeID replaced by
 // replacement, validated as a whole so limits and id uniqueness still hold.
-func (s *Store) patched(root Node, nodeID string, replacement Node) (Node, *Stats, error) {
+func (s *Store) patched(root Node, nodeID string, replacement Node, lim Limits) (Node, *Stats, error) {
 	if !ValidID(nodeID) {
 		return nil, nil, verr("node_id", "is required and must be a valid id")
 	}
@@ -331,7 +336,7 @@ func (s *Store) patched(root Node, nodeID string, replacement Node) (Node, *Stat
 	if !found {
 		return nil, nil, fmt.Errorf("surface: no node with id %q; ids present: %v", nodeID, collectIDs(root))
 	}
-	stats, err := Validate(next, s.lim)
+	stats, err := Validate(next, lim)
 	if err != nil {
 		return nil, nil, err
 	}

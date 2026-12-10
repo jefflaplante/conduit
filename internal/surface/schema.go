@@ -27,6 +27,10 @@ type Limits struct {
 	MaxNumbers     int // entries per numeric series
 	MaxWidgets     int // pinned widgets per session
 	MaxEncodedSize int // bytes of JSON per op
+	// BuiltinOnly validates against the built-in node types alone: a
+	// client-declared type is unknown and no error names one. Set per op
+	// for a household member's writes (Op.BuiltinOnly), never configured.
+	BuiltinOnly bool
 }
 
 // DefaultLimits returns the limits used when config leaves them unset.
@@ -498,13 +502,17 @@ func (v *validator) node(n Node, path string, depth int) error {
 		return verr(path, "scene has more than %d nodes", v.lim.MaxNodes)
 	}
 
+	known := NodeTypes
+	if v.lim.BuiltinOnly {
+		known = BuiltinNodeTypes
+	}
 	typ, ok := n["type"].(string)
 	if !ok || typ == "" {
-		return verr(path, `missing string "type" (one of: %s)`, strings.Join(NodeTypes(), ", "))
+		return verr(path, `missing string "type" (one of: %s)`, strings.Join(known(), ", "))
 	}
 	spec, ok := specFor(typ)
-	if !ok {
-		return verr(path+".type", "unknown node type %q (one of: %s)", typ, strings.Join(NodeTypes(), ", "))
+	if !ok || (v.lim.BuiltinOnly && IsClientNode(typ)) {
+		return verr(path+".type", "unknown node type %q (one of: %s)", typ, strings.Join(known(), ", "))
 	}
 
 	for key, val := range n {

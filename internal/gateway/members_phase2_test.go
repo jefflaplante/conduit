@@ -36,10 +36,29 @@ func newPhase2Stores(t *testing.T) (*Gateway, *memberStores, string) {
 	t.Helper()
 	gw, _ := newTestGatewayWithSessions(t)
 	root := enableTestMembers(t, gw, "m_ana", "m_bo")
+	setTestMemberMemory(t, root, "m_ana", true)
+	setTestMemberMemory(t, root, "m_bo", true)
 	cfg := &config.Config{Brain: config.BrainConfig{Enabled: true, RecencyWeight: 0.3}}
 	gw.memberStores = newMemberStores(cfg, gw.members, gw.sessions, gw.auditMember, newTestLogger())
 	t.Cleanup(gw.memberStores.Close)
 	return gw, gw.memberStores, root
+}
+
+// setTestMemberMemory turns member id's memory on or off in the registry.
+func setTestMemberMemory(t *testing.T, root, id string, on bool) {
+	t.Helper()
+	f, err := members.Load(members.Path(root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.SetMemory(id, on); err != nil {
+		t.Fatal(err)
+	}
+	if err := members.Save(members.Path(root), f); err != nil {
+		t.Fatal(err)
+	}
+	future := time.Now().Add(time.Duration(len(f.Members)+1) * time.Second)
+	_ = os.Chtimes(members.Path(root), future, future)
 }
 
 // filesUnder lists every regular file under dir (relative paths).
@@ -200,17 +219,14 @@ func TestMemberStores_LifecycleAndBounds(t *testing.T) {
 	}
 
 	setMemberDisabled(t, root, "m_ana")
-	if _, err := stores.For(ana).Brain.Get(ctx, "a"); !errors.Is(err, members.ErrDisabled) {
+	if _, err := stores.For(ana).Brain.Get(ctx, "a"); err == nil || err.Error() != memberRefusalText(members.ErrDisabled) {
 		t.Fatalf("disabled member's memory = %v", err)
 	}
-	if _, err := stores.For(ana).Notes.List(ctx); !errors.Is(err, members.ErrDisabled) {
-		t.Fatalf("disabled member's notes = %v", err)
+	if _, err := stores.For(ana).Notes.List(ctx); err == nil {
+		t.Fatal("disabled member's notes readable")
 	}
 	stores.sweep()
-	stores.mu.Lock()
-	_, open := stores.open["m_ana"]
-	stores.mu.Unlock()
-	if open {
+	if st := stores.state("m_ana"); func() bool { st.openMu.Lock(); defer st.openMu.Unlock(); return st.b != nil }() {
 		t.Fatal("a disabled member's Brain stayed open")
 	}
 
@@ -226,7 +242,7 @@ func TestMemberStores_LifecycleAndBounds(t *testing.T) {
 // Member limits are enforced with clear errors before anything is written.
 func TestMemberStores_Limits(t *testing.T) {
 	_, stores, root := newPhase2Stores(t)
-	setTestMemberLimits(t, root, "m_bo", members.Limits{MaxBrainEntries: 1, MaxStoreBytes: 256 << 20})
+	setTestMemberLimits(t, root, "m_bo", members.Limits{Memory: true, MaxBrainEntries: 1, MaxStoreBytes: 256 << 20})
 	bo := mustMember(t, "m_bo")
 	ctx := context.Background()
 	b := stores.For(bo).Brain
@@ -245,7 +261,7 @@ func TestMemberStores_Limits(t *testing.T) {
 	if _, err := b.Consolidate(ctx, true); err == nil {
 		t.Fatal("consolidate offered to a member")
 	}
-	setTestMemberLimits(t, root, "m_bo", members.Limits{MaxStoreBytes: 10})
+	setTestMemberLimits(t, root, "m_bo", members.Limits{Memory: true, MaxStoreBytes: 10})
 	if _, err := stores.For(bo).Notes.Write(ctx, "n", "more than ten bytes"); !errors.Is(err, members.ErrStoreFull) {
 		t.Fatalf("store size cap on notes: %v", err)
 	}

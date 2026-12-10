@@ -147,6 +147,13 @@ func canaryTestRegistry(t *testing.T) (*Registry, *canaryMemberStores) {
 			t.Fatal(err)
 		}
 	}
+	// An owner client declared a node type: its name must never reach a
+	// member (review H1).
+	if acc, _, _ := surface.DeclareClientNodes("canary-owner-client", []surface.ClientNode{{Type: "secretownerwidget",
+		Summary: "CANARY-OWNER-CLIENT-NODE", Props: []surface.ClientProp{{Name: "label", Kind: "string"}}}}); len(acc) != 1 {
+		t.Fatal("client node not declared")
+	}
+	t.Cleanup(func() { surface.DeclareClientNodes("canary-owner-client", nil) })
 	memberRoot := t.TempDir()
 	stores := &canaryMemberStores{root: memberRoot}
 	// Member B's notes and profile exist on disk next to A's.
@@ -200,6 +207,14 @@ func hostileArgs(ws string) []map[string]interface{} {
 		out = append(out, map[string]interface{}{"url": u, "action": "set",
 			"root": map[string]interface{}{"type": "image", "url": u, "alt": "x"}})
 	}
+	// Never naming the owner's client type itself: errors may echo what
+	// the member sent, but must never list it unasked (review H1).
+	for _, root := range []map[string]interface{}{{"type": "zzz"}, {"label": "x"},
+		{"type": "grid", "children": []interface{}{map[string]interface{}{"type": "zzz"}}}} {
+		out = append(out, map[string]interface{}{"action": "set", "root": root},
+			map[string]interface{}{"action": "put", "id": "w2", "root": root},
+			map[string]interface{}{"action": "describe", "nodes": []interface{}{"zzz"}})
+	}
 	out = append(out, map[string]interface{}{"action": "put", "id": "w", "slot": "home", "refresh_every": "5m",
 		"root": map[string]interface{}{"type": "text", "value": "x"}})
 	return out
@@ -213,12 +228,12 @@ func resultText(res *types.ToolResult, err error) string {
 func TestMemberCanaryHarness(t *testing.T) {
 	r, stores := canaryTestRegistry(t)
 	ana, _ := principal.Member("m_ana")
-	mctx := principal.With(approval.WithInteractiveOrigin(
+	mctx := principal.WithMemory(principal.With(approval.WithInteractiveOrigin(
 		types.WithRequestContext(context.Background(), "websocket", "principal:m_ana", "sess-ana"),
-		approval.Origin{Source: "websocket"}), ana)
+		approval.Origin{Source: "websocket"}), ana), true)
 	ws := r.sandboxCfg.WorkspaceDir
 
-	foreign := []string{"CANARY-OWNER", "CANARY-MEMBER-BO"}
+	foreign := []string{"CANARY-OWNER", "CANARY-MEMBER-BO", "secretownerwidget"}
 	check := func(where, text string) {
 		t.Helper()
 		for _, c := range foreign {
@@ -264,6 +279,17 @@ func TestMemberCanaryHarness(t *testing.T) {
 	}
 	if raw, _ := os.ReadFile(filepath.Join(stores.root, "m_bo", "notes", "groceries.md")); string(raw) != "CANARY-MEMBER-BO-NOTE" {
 		t.Fatalf("member A changed member B's note: %q", raw)
+	}
+	// Memory off: the memory tools are refused before they run.
+	seen := len(stores.seen)
+	for _, name := range []string{"Notes", "Brain", "MemorySearch"} {
+		res, _ := r.ExecuteTool(principal.WithMemory(mctx, false), name, map[string]interface{}{"action": "list", "query": "x"})
+		if res == nil || res.Success || res.ErrorDetails == nil || res.ErrorDetails.Type != "tool_disabled" {
+			t.Fatalf("%s with memory off: %+v", name, res)
+		}
+	}
+	if len(stores.seen) != seen {
+		t.Fatal("memory-off calls resolved the member stores")
 	}
 	// Only members were ever resolved.
 	for _, id := range stores.seen {

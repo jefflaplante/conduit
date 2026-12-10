@@ -16,6 +16,8 @@ import (
 	"sort"
 	"strings"
 	"unicode/utf8"
+
+	"conduit/internal/sandbox"
 )
 
 const (
@@ -301,6 +303,10 @@ func globFiles(ctx context.Context, baseDir, pattern string, limit int, allowed 
 			}
 			if d.IsDir() {
 				if d.Name() == ".git" && p != root {
+					return fs.SkipDir
+				}
+				// Members' own files are never listed (multi-user phase 2).
+				if sandbox.IsDenied(p) {
 					return fs.SkipDir
 				}
 				return nil

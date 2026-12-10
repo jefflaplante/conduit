@@ -10,6 +10,7 @@ import (
 
 	"conduit/internal/ai"
 	"conduit/internal/config"
+	"conduit/internal/principal"
 	"conduit/internal/sessions"
 	"conduit/internal/skills"
 	"conduit/internal/workspace"
@@ -165,6 +166,10 @@ func (a *ConduitAgentWithIntegration) BuildSystemPrompt(ctx context.Context, ses
 	// other's cache entry (multi-user phase 1).
 	if m := memberFor(ctx, session); m.IsMember() {
 		cacheKey += ":p=" + m.ID
+		// Phase 2: memory on or off changes the member's prompt.
+		if principal.MemoryEnabled(ctx) {
+			cacheKey += ":mem"
+		}
 	}
 
 	a.mu.RLock()

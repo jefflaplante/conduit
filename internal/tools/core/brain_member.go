@@ -69,7 +69,7 @@ func (t *BrainTool) MemberDescription() string {
 	return `Long-term memory of the person you are talking with: facts as key and value, kept between conversations. Only they can reach it.
 
 Actions:
-- store: save a fact (key, value). tier=longterm keeps it; tier=working (default) is for this conversation and fades. Optional 'ttl' (e.g. "7d") lets it expire; optional 'context' says why it was learned.
+- store: save a fact (key, value). tier=longterm keeps it; tier=working (default) is held in memory only and can be dropped at any time (as can the scratchpad). Optional 'ttl' (e.g. "7d") lets it expire; optional 'context' says why it was learned.
 - store_bulk: save several facts at once (entries: [{key, value, tier?}])
 - get: one fact by key
 - recall: facts matching a query, best first

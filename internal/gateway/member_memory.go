@@ -18,9 +18,13 @@ var (
 	_ agent.MemberMemory          = (*memberStores)(nil)
 )
 
-// memberNotes is types.NotesService over one member's notes and profile:
-// the registry is checked on every call (a disabled member's notes are
-// refused at once), writes are audited with their size only.
+// memberNotes is types.NotesService over one member's notes and profile.
+// Every call checks the registry (a disabled member's notes, or notes with
+// memory turned off, are refused at once). Writes take the member's write
+// lock, shared with Brain writes, and check the registry again under it
+// immediately before touching a file, so a write racing a purge never
+// recreates a removed member's directory. Writes are audited with their
+// size only; errors that could carry a host path become a generic one.
 type memberNotes struct {
 	s *memberStores
 	p principal.Principal
@@ -37,6 +41,23 @@ func (n *memberNotes) notes() (*members.Notes, error) {
 	return n.s.reg.Notes(m), nil
 }
 
+// write runs fn on the member's notes under the member's write lock, with
+// the registry checked again under it.
+func (n *memberNotes) write(op string, fn func(*members.Notes) (int, error)) (int, error) {
+	if _, err := n.s.active(n.p); err != nil {
+		return 0, n.s.safeErr(n.p, op, err)
+	}
+	st := n.s.state(n.p.ID)
+	st.writeMu.Lock()
+	defer st.writeMu.Unlock()
+	notes, err := n.notes()
+	if err != nil {
+		return 0, n.s.safeErr(n.p, op, err)
+	}
+	size, err := fn(notes)
+	return size, n.s.safeErr(n.p, op, err)
+}
+
 func (n *memberNotes) record(ctx context.Context, action string, bytes int) {
 	n.s.audit(members.Event{Event: members.EventMemoryWrite, Principal: n.p.ID, Tool: "Notes", Action: action,
 		Bytes: bytes, SessionKey: types.RequestSessionKey(ctx), OK: members.Bool(true)})
@@ -45,25 +66,23 @@ func (n *memberNotes) record(ctx context.Context, action string, bytes int) {
 func (n *memberNotes) List(context.Context) ([]members.NoteInfo, error) {
 	notes, err := n.notes()
 	if err != nil {
-		return nil, err
+		return nil, n.s.safeErr(n.p, "notes.list", err)
 	}
-	return notes.List()
+	list, err := notes.List()
+	return list, n.s.safeErr(n.p, "notes.list", err)
 }
 
 func (n *memberNotes) Read(_ context.Context, name string) (string, error) {
 	notes, err := n.notes()
 	if err != nil {
-		return "", err
+		return "", n.s.safeErr(n.p, "notes.read", err)
 	}
-	return notes.Read(name)
+	text, err := notes.Read(name)
+	return text, n.s.safeErr(n.p, "notes.read", err)
 }
 
 func (n *memberNotes) Write(ctx context.Context, name, content string) (int, error) {
-	notes, err := n.notes()
-	if err != nil {
-		return 0, err
-	}
-	size, err := notes.Write(name, content)
+	size, err := n.write("notes.write", func(notes *members.Notes) (int, error) { return notes.Write(name, content) })
 	if err == nil {
 		n.record(ctx, "notes.write", size)
 	}
@@ -71,11 +90,7 @@ func (n *memberNotes) Write(ctx context.Context, name, content string) (int, err
 }
 
 func (n *memberNotes) Append(ctx context.Context, name, content string) (int, error) {
-	notes, err := n.notes()
-	if err != nil {
-		return 0, err
-	}
-	size, err := notes.Append(name, content)
+	size, err := n.write("notes.append", func(notes *members.Notes) (int, error) { return notes.Append(name, content) })
 	if err == nil {
 		n.record(ctx, "notes.append", len(content))
 	}
@@ -83,39 +98,33 @@ func (n *memberNotes) Append(ctx context.Context, name, content string) (int, er
 }
 
 func (n *memberNotes) Delete(ctx context.Context, name string) error {
-	notes, err := n.notes()
-	if err != nil {
-		return err
+	_, err := n.write("notes.delete", func(notes *members.Notes) (int, error) { return 0, notes.Delete(name) })
+	if err == nil {
+		n.record(ctx, "notes.delete", 0)
 	}
-	if err := notes.Delete(name); err != nil {
-		return err
-	}
-	n.record(ctx, "notes.delete", 0)
-	return nil
+	return err
 }
 
 func (n *memberNotes) Search(_ context.Context, query string, limit int) ([]members.NoteHit, error) {
 	notes, err := n.notes()
 	if err != nil {
-		return nil, err
+		return nil, n.s.safeErr(n.p, "notes.search", err)
 	}
-	return notes.Search(query, limit)
+	hits, err := notes.Search(query, limit)
+	return hits, n.s.safeErr(n.p, "notes.search", err)
 }
 
 func (n *memberNotes) Profile(context.Context) (string, error) {
 	notes, err := n.notes()
 	if err != nil {
-		return "", err
+		return "", n.s.safeErr(n.p, "notes.profile", err)
 	}
-	return notes.Profile()
+	text, err := notes.Profile()
+	return text, n.s.safeErr(n.p, "notes.profile", err)
 }
 
 func (n *memberNotes) SetProfile(ctx context.Context, content string) (int, error) {
-	notes, err := n.notes()
-	if err != nil {
-		return 0, err
-	}
-	size, err := notes.SetProfile(content)
+	size, err := n.write("notes.set_profile", func(notes *members.Notes) (int, error) { return notes.SetProfile(content) })
 	if err == nil {
 		n.record(ctx, "notes.profile", size)
 	}
@@ -131,14 +140,14 @@ type memberMessages struct {
 
 func (m *memberMessages) SearchOwnMessages(ctx context.Context, query string, limit int) ([]types.MemberMessage, error) {
 	if _, err := m.s.active(m.p); err != nil {
-		return nil, err
+		return nil, m.s.safeErr(m.p, "messages.search", err)
 	}
 	if m.s.sessions == nil {
 		return nil, nil
 	}
 	found, err := m.s.sessions.SearchPrincipalMessages(ctx, m.p.ID, query, limit)
 	if err != nil {
-		return nil, err
+		return nil, m.s.safeErr(m.p, "messages.search", err)
 	}
 	out := make([]types.MemberMessage, 0, len(found))
 	for _, f := range found {
@@ -149,8 +158,11 @@ func (m *memberMessages) SearchOwnMessages(ctx context.Context, query string, li
 }
 
 // MemberProfile implements agent.MemberMemory: the member's own profile,
-// or "" when the member may not act or has none.
+// or "" when the member may not act, has memory off or has no profile.
 func (s *memberStores) MemberProfile(_ context.Context, p principal.Principal) string {
+	if _, err := s.check(p); err != nil {
+		return ""
+	}
 	n := &memberNotes{s: s, p: p}
 	notes, err := n.notes()
 	if err != nil {
@@ -171,7 +183,7 @@ func (s *memberStores) MemberHighlights(ctx context.Context, p principal.Princip
 	if s == nil || s.brainCfg == nil || !p.IsMember() || limit <= 0 {
 		return nil
 	}
-	if !s.brainExists(p.ID) {
+	if _, err := s.check(p); err != nil || !s.brainExists(p.ID) {
 		return nil
 	}
 	entries, err := (&memberBrain{s: s, p: p}).List(ctx, "", "")

@@ -205,3 +205,56 @@ func TestLimitsMemoryDefaults(t *testing.T) {
 		t.Fatalf("defaults = %+v", l)
 	}
 }
+
+// Review M1: memory is opt-in per member; an entry without the field
+// (written before phase 2) has it off; SetMemory flips it.
+func TestMemorySwitch(t *testing.T) {
+	f, err := parse([]byte(`{"version":1,"members":[{"id":"m_ana","display_name":"Ana","kind":"member","created_at":"2026-01-01T00:00:00Z"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m, _ := f.Get("m_ana"); m.Limits.Memory {
+		t.Fatal("an entry without the field has memory on")
+	}
+	if err := f.SetMemory("m_ana", true); err != nil {
+		t.Fatal(err)
+	}
+	if m, _ := f.Get("m_ana"); !m.Limits.Memory {
+		t.Fatal("SetMemory did not turn memory on")
+	}
+	if err := f.SetMemory("m_bo", true); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("SetMemory on a missing member: %v", err)
+	}
+	root := t.TempDir()
+	if err := Save(Path(root), f); err != nil {
+		t.Fatal(err)
+	}
+	s := NewStore(root)
+	if m, err := s.Check("m_ana"); err != nil || !m.Limits.Memory {
+		t.Fatalf("Check = %+v %v", m, err)
+	}
+}
+
+// Review L2: parallel writes of new notes never pass MaxNotes or
+// MaxStoreBytes between check and write.
+func TestNotesParallelCaps(t *testing.T) {
+	n := NewNotes(filepath.Join(t.TempDir(), "m_ana"), Limits{MaxNotes: 3})
+	var mu sync.Mutex
+	ok := 0
+	var wg sync.WaitGroup
+	for i := 0; i < 20; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			if _, err := n.Write(strings.Repeat("a", 1+i)+"x", "body"); err == nil {
+				mu.Lock()
+				ok++
+				mu.Unlock()
+			}
+		}(i)
+	}
+	wg.Wait()
+	if l, _ := n.List(); ok != 3 || len(l) != 3 {
+		t.Fatalf("%d writes succeeded, %d notes; cap 3", ok, len(l))
+	}
+}

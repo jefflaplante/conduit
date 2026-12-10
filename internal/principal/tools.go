@@ -123,3 +123,40 @@ func Effective(ctx context.Context, recorded string) Principal {
 	}
 	return p
 }
+
+// memoryTools are the member tools that reach the member's own memory
+// stores (phase 2). A member has them only when their registry entry
+// turns memory on (members.Limits.Memory); the turn carries that switch
+// on its context (WithMemory), set at admission from the registry.
+var memoryTools = map[string]bool{"notes": true, "brain": true, "memorysearch": true}
+
+// IsMemoryTool reports whether name is a member memory tool.
+func IsMemoryTool(name string) bool { return memoryTools[normalizeTool(name)] }
+
+type memoryKey struct{}
+
+// WithMemory records whether the turn's member has memory turned on.
+func WithMemory(ctx context.Context, on bool) context.Context {
+	return context.WithValue(ctx, memoryKey{}, on)
+}
+
+// MemoryEnabled reports whether ctx's member has memory turned on. A
+// context without the switch (a side call, a path that lost it) has none:
+// fail closed.
+func MemoryEnabled(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	on, _ := ctx.Value(memoryKey{}).(bool)
+	return on
+}
+
+// ToolAllowedIn is ToolAllowed for work in ctx: a member's memory tools
+// also need memory turned on for the turn (MemoryEnabled). The owner and
+// the system are unaffected.
+func ToolAllowedIn(ctx context.Context, p Principal, name string) bool {
+	if !p.ToolAllowed(name) {
+		return false
+	}
+	return !p.IsMember() || !IsMemoryTool(name) || MemoryEnabled(ctx)
+}

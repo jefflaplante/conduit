@@ -56,7 +56,9 @@ func (r *Registry) memberRefusal(ctx context.Context, name string) (*types.ToolR
 	r.mu.RLock()
 	gate := r.memberGate
 	r.mu.RUnlock()
-	if !p.ToolAllowed(name) {
+	// Memory tools also need the member's memory switched on
+	// (principal.WithMemory, set at turn admission from the registry).
+	if !principal.ToolAllowedIn(ctx, p, name) {
 		if gate != nil {
 			gate.RecordMemberTool(ctx, p, name, false, "not_allowed")
 		}

@@ -150,6 +150,12 @@ func apply(ctx context.Context, hub *surface.Hub, what string, op *surface.Op) *
 	if sessionKey == "" {
 		return failure("no_session", "this call is not bound to a session, so there is no surface to draw on")
 	}
+	// A household member's scene is validated against the built-in node
+	// types only: types the owner's clients declared are unknown to it and
+	// never named in an error (multi-user phase 2).
+	if p, _ := principal.From(ctx); p.IsMember() {
+		op.BuiltinOnly = true
+	}
 	res, err := hub.Apply(sessionKey, op)
 	if err != nil {
 		return failure("invalid_scene", err.Error(),

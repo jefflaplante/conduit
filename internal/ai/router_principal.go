@@ -31,7 +31,7 @@ func memberCatalog(ctx context.Context, session *sessions.Session, tools []Tool)
 	}
 	out := make([]Tool, 0, len(tools))
 	for _, t := range tools {
-		if !p.ToolAllowed(t.Name) {
+		if !principal.ToolAllowedIn(ctx, p, t.Name) {
 			continue
 		}
 		if t.MemberDescription != "" {

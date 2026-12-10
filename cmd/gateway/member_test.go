@@ -56,4 +56,37 @@ func TestMemberCLI_AddListCheck(t *testing.T) {
 	if _, err := run("enable", "bo"); err == nil {
 		t.Fatal("enable of an unknown member succeeded")
 	}
+
+	// Review M1: memory is on by default, --no-memory adds without it,
+	// and `set --memory` flips it without deleting anything.
+	memoryOf := func(id string) bool {
+		f, err := members.Load(members.Path(root))
+		if err != nil {
+			t.Fatal(err)
+		}
+		m, _ := f.Get(id)
+		return m.Limits.Memory
+	}
+	if !memoryOf("m_ana") {
+		t.Fatal("member add did not turn memory on")
+	}
+	if _, err := run("add", "bo", "--no-memory"); err != nil {
+		t.Fatal(err)
+	}
+	if memoryOf("m_bo") {
+		t.Fatal("--no-memory member has memory")
+	}
+	out, err := run("set", "ana", "--memory", "off")
+	if err != nil || !strings.Contains(out, "Nothing was deleted") || memoryOf("m_ana") {
+		t.Fatalf("set --memory off: %q %v", out, err)
+	}
+	if _, err := run("set", "bo", "--memory", "on"); err != nil || !memoryOf("m_bo") {
+		t.Fatalf("set --memory on: %v", err)
+	}
+	if _, err := run("set", "bo", "--memory", "maybe"); err == nil {
+		t.Fatal("set --memory accepted a bad value")
+	}
+	if out, _ := run("list"); !strings.Contains(out, "MEMORY") {
+		t.Fatalf("list = %q", out)
+	}
 }

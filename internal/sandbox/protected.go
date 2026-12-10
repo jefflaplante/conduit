@@ -63,6 +63,9 @@ func ResetProtected() {
 // hard link). A path that cannot be canonicalized is refused when its
 // lexical form names a protected file.
 func CheckWrite(path string) error {
+	if err := CheckDenied(path); err != nil {
+		return err
+	}
 	for _, p := range ProtectedPaths() {
 		if IsProtectedFile(path, p) {
 			return fmt.Errorf("%w: %s can only be changed through the Gateway tool's update_config, which needs the owner's approval", ErrProtected, path)

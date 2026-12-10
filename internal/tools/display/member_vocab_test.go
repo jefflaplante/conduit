@@ -1,6 +1,8 @@
 package display
 
 import (
+	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -49,6 +51,31 @@ func TestMemberCanvasHidesOwnerClientNodes(t *testing.T) {
 				t.Fatalf("%s describe leaked to a member: %+v", tl.Name(), res)
 			}
 		}
+	}
+	// Review H1 probe: an unknown or missing type never lists the
+	// owner's client types in the error.
+	for _, tl := range []types.Tool{canvas, widget} {
+		for _, root := range []map[string]interface{}{{"type": "zzz"}, {"label": "x"},
+			{"type": "stack", "children": []interface{}{map[string]interface{}{"type": "zzz"}}}} {
+			args := map[string]interface{}{"action": "set", "root": root}
+			if tl == widget {
+				args = map[string]interface{}{"action": "put", "id": "w", "root": root}
+			}
+			res, _ := tl.Execute(mctx, args)
+			raw, _ := json.Marshal(res)
+			if res == nil || res.Success || strings.Contains(string(raw), "canaryowner") {
+				t.Fatalf("%s %v: %s", tl.Name(), root, raw)
+			}
+		}
+	}
+	// A patch of an existing member canvas, too.
+	if res, _ := canvas.Execute(mctx, map[string]interface{}{"action": "set",
+		"root": map[string]interface{}{"type": "text", "id": "t", "value": "x"}}); !res.Success {
+		t.Fatalf("member set: %+v", res)
+	}
+	if res, _ := canvas.Execute(mctx, map[string]interface{}{"action": "patch", "node_id": "t",
+		"node": map[string]interface{}{"type": "zzz"}}); res.Success || strings.Contains(res.Error+res.Content+fmt.Sprint(res.ErrorDetails), "canaryowner") {
+		t.Fatalf("member patch: %+v", res)
 	}
 	res, _ := canvas.Execute(mctx, map[string]interface{}{"action": "set",
 		"root": map[string]interface{}{"type": "stack", "children": []interface{}{map[string]interface{}{"type": "canaryowner", "label": "x"}}}})
