@@ -60,6 +60,16 @@ can see and back up directly, use `Volume=%h/conduit/data:/data:Z` with
 1000; files stay yours on the host). Without `keep-id`, use `:U` to chown the
 directory to the container's subordinate uid.
 
+## Backup
+
+`podman exec conduit conduit backup create -o /data/conduit-backup.tar.gz`
+archives the databases (consistent snapshots, safe while it runs), the config,
+`/workspace` and `/data` including the token-signing key, OAuth tokens and
+private keys; copy it out with `podman cp conduit:/data/conduit-backup.tar.gz .`
+and delete it from the volume. It contains credentials (mode 0600). A plain
+copy of a bind-mounted `/data` taken while the gateway runs can catch a
+database mid-write. See DEPLOYMENT.md, "Backup and Restore".
+
 ## Maintenance
 
 `conduit-maintenance.service` runs `podman exec conduit conduit maintenance

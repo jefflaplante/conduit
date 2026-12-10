@@ -15,7 +15,9 @@ import (
 var backupCmd = &cobra.Command{
 	Use:   "backup",
 	Short: "Backup and restore gateway data",
-	Long:  `Create, restore, and inspect portable snapshots of the gateway database, config, workspace, and optional SSH keys and skills.`,
+	Long: `Create, restore, and inspect portable snapshots of a gateway: databases, config,
+workspace, the data directory (token-signing key, OAuth tokens, TLS, media, ...)
+and optional skills. Archives contain credentials unless created with --no-secrets.`,
 }
 
 // backup create flags
@@ -23,19 +25,34 @@ var (
 	backupOutput     string
 	backupSSHKeys    bool
 	backupSkills     bool
+	backupNoSecrets  bool
+	backupLogs       bool
 	backupJSONOutput bool
 )
 
 var backupCreateCmd = &cobra.Command{
 	Use:   "create",
 	Short: "Create a backup archive",
-	Long:  `Create a .tar.gz archive containing the gateway database, config, and workspace files.`,
+	Long: `Create a .tar.gz archive (mode 0600) with everything needed to restore a working
+install: consistent snapshots of gateway.db and brain.db (safe while the gateway
+runs), the config file and its approved snapshot, the workspace, and the data
+directory except transient files (pidfile, logs), derived indexes (search.db,
+vector index), SQLite sidecars and earlier backups. Credentials the config keeps
+outside the data directory (OAuth store, mcp.token_file, tailnet.state_dir,
+secrets_file, ssh key paths) are included too.
+
+The archive CONTAINS CREDENTIALS: the token-signing key (without it every client
+token stops working), OAuth tokens, TLS/SSH/tailnet private keys and .env. Store
+it like a password, or use --no-secrets (then client tokens, OAuth and the TLS
+pin do not survive a restore).`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		opts := backup.BackupOptions{
 			ConfigPath:     cfgFile,
 			OutputPath:     backupOutput,
 			IncludeSSHKeys: backupSSHKeys,
 			IncludeSkills:  backupSkills,
+			NoSecrets:      backupNoSecrets,
+			IncludeLogs:    backupLogs,
 			Verbose:        verbose,
 		}
 
@@ -55,7 +72,17 @@ var backupCreateCmd = &cobra.Command{
 		fmt.Printf("Files: %d\n", result.FileCount)
 		fmt.Printf("Size: %s\n", formatSize(result.TotalSize))
 		fmt.Printf("Components: %s\n", result.Components)
+		if result.DataDir != "" {
+			fmt.Printf("Data directory: %s\n", result.DataDir)
+		}
 		fmt.Printf("Duration: %v\n", result.Duration.Round(time.Millisecond))
+		if len(result.Excluded) > 0 {
+			fmt.Printf("Left out: %d paths (see `conduit backup list %s`)\n", len(result.Excluded), result.ArchivePath)
+		}
+		if result.ContainsSecrets {
+			fmt.Println("NOTE: this archive contains credentials (token-signing key, OAuth tokens and/or private keys).")
+			fmt.Println("      It is mode 0600; keep it private and encrypt it before copying it off this host.")
+		}
 
 		for _, w := range result.Warnings {
 			fmt.Printf("WARNING: %s\n", w)
@@ -74,6 +101,7 @@ var (
 	restoreConfigPath  string
 	restoreDBPath      string
 	restoreWSPath      string
+	restoreDataDir     string
 	restoreJSONOutput  bool
 	restoreGatewayPort int
 )
@@ -93,6 +121,7 @@ var backupRestoreCmd = &cobra.Command{
 			ConfigPath:     restoreConfigPath,
 			DatabasePath:   restoreDBPath,
 			WorkspacePath:  restoreWSPath,
+			DataDirPath:    restoreDataDir,
 			Verbose:        verbose,
 			// conduit-31jg.9: refuse to restore under a running gateway.
 			// conduit-31jg.73: --pidfile (global) / --gateway-port point
@@ -156,18 +185,25 @@ var backupListCmd = &cobra.Command{
 func init() {
 	// Create subcommand flags
 	backupCreateCmd.Flags().StringVarP(&backupOutput, "output", "o", "", "Output file path (default: conduit-backup-YYYYMMDD-HHMMSS.tar.gz)")
-	backupCreateCmd.Flags().BoolVar(&backupSSHKeys, "include-ssh-keys", false, "Include SSH keys in backup")
+	backupCreateCmd.Flags().BoolVar(&backupSSHKeys, "include-ssh-keys", false,
+		"Kept for compatibility: SSH keys are now included by default (conflicts with --no-secrets)")
 	backupCreateCmd.Flags().BoolVar(&backupSkills, "include-skills", false, "Include custom skills directories")
+	backupCreateCmd.Flags().BoolVar(&backupNoSecrets, "no-secrets", false,
+		"Leave credentials out (auth/, auth.json, tls/, tailnet/, ssh keys, .env, tui.json, external credential files)")
+	backupCreateCmd.Flags().BoolVar(&backupLogs, "include-logs", false, "Also archive <data_dir>/logs (policy decisions, LLM call log)")
 	backupCreateCmd.Flags().BoolVar(&backupJSONOutput, "json", false, "Output results in JSON format")
 
 	// Restore subcommand flags
 	backupRestoreCmd.Flags().BoolVar(&restoreDryRun, "dry-run", false, "Preview restore without writing files")
 	backupRestoreCmd.Flags().BoolVar(&restoreForce, "force", false, "Skip confirmation prompt (does not bypass the running-gateway check)")
 	backupRestoreCmd.Flags().BoolVar(&restoreSkipConfig, "skip-config", false, "Don't restore config file")
-	backupRestoreCmd.Flags().BoolVar(&restoreSSHKeys, "restore-ssh-keys", false, "Restore SSH keys (explicit opt-in)")
+	backupRestoreCmd.Flags().BoolVar(&restoreSSHKeys, "restore-ssh-keys", false,
+		"Restore SSH keys the config placed outside the data directory (explicit opt-in; keys inside the data directory are restored with it)")
 	backupRestoreCmd.Flags().StringVar(&restoreConfigPath, "config-path", "", "Override config destination path")
 	backupRestoreCmd.Flags().StringVar(&restoreDBPath, "database-path", "", "Override database destination path")
 	backupRestoreCmd.Flags().StringVar(&restoreWSPath, "workspace-path", "", "Override workspace destination path")
+	backupRestoreCmd.Flags().StringVar(&restoreDataDir, "data-dir", "",
+		"Restore the data directory here instead of its archived location (databases, config and workspace that were inside it move along)")
 	backupRestoreCmd.Flags().BoolVar(&restoreJSONOutput, "json", false, "Output results in JSON format")
 	backupRestoreCmd.Flags().IntVar(&restoreGatewayPort, "gateway-port", 0,
 		"Port of the running-gateway check (default: \"port\" from --config-path, then --config, else 18789); "+

@@ -1,6 +1,10 @@
 package backup
 
-import "time"
+import (
+	"time"
+
+	"conduit/internal/backup/statedir"
+)
 
 // BackupComponents is a bitmask of which components are included in a backup.
 type BackupComponents uint32
@@ -12,6 +16,11 @@ const (
 	ComponentSSHKeys
 	ComponentSkills
 	ComponentBrainDB
+	// ComponentDataDir: the data directory (datadir/ entries).
+	ComponentDataDir
+	// ComponentExternal: credential files the config places outside the
+	// data directory (external/ entries).
+	ComponentExternal
 )
 
 func (c BackupComponents) Has(flag BackupComponents) bool {
@@ -38,6 +47,12 @@ func (c BackupComponents) String() string {
 	if c.Has(ComponentBrainDB) {
 		parts = append(parts, "brain_db")
 	}
+	if c.Has(ComponentDataDir) {
+		parts = append(parts, "data_dir")
+	}
+	if c.Has(ComponentExternal) {
+		parts = append(parts, "external")
+	}
 	if len(parts) == 0 {
 		return "none"
 	}
@@ -56,6 +71,24 @@ type BackupManifest struct {
 	Components     BackupComponents `json:"components"`
 	OriginalPaths  OriginalPaths    `json:"original_paths"`
 	DatabaseInfo   DatabaseInfo     `json:"database_info"`
+
+	// ContainsSecrets says the archive holds credentials (token-signing
+	// key, OAuth tokens, TLS/SSH/tailnet private keys, .env). Version 2.0.
+	ContainsSecrets bool `json:"contains_secrets,omitempty"`
+	// External lists the external/ entries: files or directories the
+	// config places outside the data directory. Version 2.0.
+	External []ExternalPath `json:"external,omitempty"`
+	// Excluded lists what was deliberately left out of the data directory
+	// (and external credentials left out by --no-secrets), with the reason.
+	// Version 2.0.
+	Excluded []statedir.Exclusion `json:"excluded,omitempty"`
+}
+
+// ExternalPath is one external/<Name> entry of an archive.
+type ExternalPath struct {
+	Name string `json:"name"`
+	Path string `json:"path"`
+	Dir  bool   `json:"dir,omitempty"`
 }
 
 // OriginalPaths records where files were located on the source system.
@@ -64,11 +97,16 @@ type OriginalPaths struct {
 	Database string `json:"database"`
 	// BrainDatabase is the brain DB actually backed up (cfg.Brain.Path, or
 	// the path derived from Database). conduit-31jg.9
-	BrainDatabase string   `json:"brain_database,omitempty"`
-	WorkspaceDir  string   `json:"workspace_dir"`
-	SSHHostKey    string   `json:"ssh_host_key,omitempty"`
-	SSHAuthKeys   string   `json:"ssh_authorized_keys,omitempty"`
-	SkillsPaths   []string `json:"skills_paths,omitempty"`
+	BrainDatabase string `json:"brain_database,omitempty"`
+	WorkspaceDir  string `json:"workspace_dir"`
+	// DataDir is the data directory archived under datadir/. Version 2.0.
+	DataDir string `json:"data_dir,omitempty"`
+	// ConfigSnapshot is the approved-config snapshot next to the config
+	// file (config.ApprovedSnapshotPath), archived as config/.<name>.approved.
+	ConfigSnapshot string   `json:"config_snapshot,omitempty"`
+	SSHHostKey     string   `json:"ssh_host_key,omitempty"`
+	SSHAuthKeys    string   `json:"ssh_authorized_keys,omitempty"`
+	SkillsPaths    []string `json:"skills_paths,omitempty"`
 }
 
 // DatabaseInfo records basic database metadata.
@@ -79,11 +117,19 @@ type DatabaseInfo struct {
 
 // BackupOptions configures backup creation.
 type BackupOptions struct {
-	ConfigPath     string
-	OutputPath     string
+	ConfigPath string
+	OutputPath string
+	// IncludeSSHKeys is kept for compatibility: SSH keys are now included
+	// unless NoSecrets is set. Combined with NoSecrets it is an error.
 	IncludeSSHKeys bool
 	IncludeSkills  bool
-	Verbose        bool
+	// NoSecrets leaves credential files out (statedir.IsSecret, external
+	// credentials, SSH keys named by the config). The config file is still
+	// archived as it is, with any secret written into it.
+	NoSecrets bool
+	// IncludeLogs keeps <data_dir>/logs.
+	IncludeLogs bool
+	Verbose     bool
 }
 
 // RestoreOptions configures backup restoration.
@@ -96,7 +142,12 @@ type RestoreOptions struct {
 	ConfigPath     string
 	DatabasePath   string
 	WorkspacePath  string
-	Verbose        bool
+	// DataDirPath restores datadir/ entries into this directory instead of
+	// the archived data directory. Databases, config and workspace that
+	// were inside the archived data directory move with it unless their own
+	// override is set.
+	DataDirPath string
+	Verbose     bool
 
 	// conduit-31jg.9: when set, a non-dry-run restore refuses to run while
 	// the gateway looks live — PidfilePath names a live process, or
@@ -121,6 +172,10 @@ type BackupResult struct {
 	Components  BackupComponents `json:"components"`
 	Duration    time.Duration    `json:"duration"`
 	Warnings    []string         `json:"warnings,omitempty"`
+	// DataDir is the data directory that was archived ("" if none).
+	DataDir         string               `json:"data_dir,omitempty"`
+	ContainsSecrets bool                 `json:"contains_secrets"`
+	Excluded        []statedir.Exclusion `json:"excluded,omitempty"`
 }
 
 // RestoreResult is returned by RestoreBackup.

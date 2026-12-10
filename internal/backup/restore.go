@@ -14,8 +14,6 @@ import (
 	"strings"
 	"syscall"
 	"time"
-
-	"conduit/internal/config"
 )
 
 // RestoreBackup extracts a backup archive to the appropriate locations.
@@ -49,6 +47,9 @@ func RestoreBackup(opts RestoreOptions) (*RestoreResult, error) {
 		fmt.Println("This will overwrite existing files at the target locations.")
 		fmt.Printf("Backup from: %s (gateway %s)\n", manifest.Timestamp.Format("2006-01-02 15:04:05 UTC"), manifest.GatewayVersion)
 		fmt.Printf("Components: %s\n", manifest.Components)
+		if d := (restoreMapper{m: manifest, opts: opts}).dataDirDest(); d != "" {
+			fmt.Printf("Data directory: %s\n", d)
+		}
 		fmt.Print("\nContinue? [y/N] ")
 
 		reader := bufio.NewReader(os.Stdin)
@@ -72,6 +73,7 @@ func RestoreBackup(opts RestoreOptions) (*RestoreResult, error) {
 	defer gr.Close()
 
 	tr := tar.NewReader(gr)
+	mapper := restoreMapper{m: manifest, opts: opts}
 
 	for {
 		hdr, err := tr.Next()
@@ -82,32 +84,49 @@ func RestoreBackup(opts RestoreOptions) (*RestoreResult, error) {
 			return nil, fmt.Errorf("read tar entry: %w", err)
 		}
 
-		dest, root, skip := mapEntryToDestination(hdr.Name, manifest, opts)
-		if skip {
+		tgt := mapper.target(hdr.Name)
+		if tgt.skip {
 			result.FilesSkipped++
 			if opts.Verbose {
 				result.Warnings = append(result.Warnings, fmt.Sprintf("skipped: %s", hdr.Name))
 			}
 			continue
 		}
-		if dest == "" {
+		if tgt.dest == "" {
 			// manifest.json or unrecognized — skip silently.
+			continue
+		}
+		if tgt.isRoot {
+			// The section root itself (datadir/, external/<name>/).
+			if hdr.Typeflag != tar.TypeDir {
+				result.Warnings = append(result.Warnings, fmt.Sprintf("rejected %s: not a directory", hdr.Name))
+				result.FilesSkipped++
+				continue
+			}
+			if err := makeDir(tgt.dest, tgt.dirMode(hdr.Mode)); err != nil {
+				return nil, fmt.Errorf("create %s: %w", tgt.dest, err)
+			}
 			continue
 		}
 
 		// conduit-31jg.9: validate against the entry's containment root (the
-		// workspace/skills/database directory). Previously targetDir was
+		// workspace/skills/database/data directory). Previously targetDir was
 		// always "", so "workspace/../config.json" escaped the workspace.
-		if err := validateTarEntry(hdr, root, dest); err != nil {
+		if err := validateTarEntry(hdr, tgt.root, tgt.dest); err != nil {
 			result.Warnings = append(result.Warnings, fmt.Sprintf("rejected %s: %v", hdr.Name, err))
 			result.FilesSkipped++
 			continue
 		}
 		if hdr.Typeflag == tar.TypeDir {
+			if tgt.private {
+				if err := makeDir(tgt.dest, tgt.dirMode(hdr.Mode)); err != nil {
+					result.Warnings = append(result.Warnings, fmt.Sprintf("failed to restore %s: %v", hdr.Name, err))
+				}
+			}
 			continue
 		}
 
-		if err := extractFile(tr, hdr, dest); err != nil {
+		if err := extractFileMode(tr, hdr, tgt.dest, tgt.fileMode(hdr.Mode), tgt.parentMode()); err != nil {
 			result.Warnings = append(result.Warnings, fmt.Sprintf("failed to restore %s: %v", hdr.Name, err))
 			result.FilesSkipped++
 			continue
@@ -116,89 +135,6 @@ func RestoreBackup(opts RestoreOptions) (*RestoreResult, error) {
 	}
 
 	return result, nil
-}
-
-// mapEntryToDestination determines the on-disk path for a tar entry.
-// Returns (path, root, skip). Empty path with skip=false means ignore
-// silently. root is the directory the destination must stay inside when the
-// path is derived from the (untrusted) entry name; it is "" for entries whose
-// destination is fixed by the manifest/options (config, SSH keys, DBs).
-func mapEntryToDestination(name string, m *BackupManifest, opts RestoreOptions) (string, string, bool) {
-	switch {
-	case name == "manifest.json":
-		return "", "", false
-
-	case name == "database/brain.db":
-		// conduit-31jg.9: restore to the brain DB path that was backed up
-		// (honours brain.path) unless the gateway DB is being relocated.
-		if opts.DatabasePath != "" {
-			return config.DeriveBrainDBPath(opts.DatabasePath), "", false
-		}
-		if m.OriginalPaths.BrainDatabase != "" {
-			return m.OriginalPaths.BrainDatabase, "", false
-		}
-		return config.DeriveBrainDBPath(m.OriginalPaths.Database), "", false
-
-	case strings.HasPrefix(name, "database/"):
-		relName := strings.TrimPrefix(name, "database/")
-		if opts.DatabasePath != "" {
-			return opts.DatabasePath, "", false
-		}
-		root := filepath.Dir(m.OriginalPaths.Database)
-		return filepath.Join(root, relName), root, false
-
-	case strings.HasPrefix(name, "config/"):
-		if opts.SkipConfig {
-			return "", "", true
-		}
-		if opts.ConfigPath != "" {
-			return opts.ConfigPath, "", false
-		}
-		return m.OriginalPaths.Config, "", false
-
-	case strings.HasPrefix(name, "workspace/"):
-		rel := strings.TrimPrefix(name, "workspace/")
-		baseDir := m.OriginalPaths.WorkspaceDir
-		if opts.WorkspacePath != "" {
-			baseDir = opts.WorkspacePath
-		}
-		return filepath.Join(baseDir, rel), baseDir, false
-
-	case strings.HasPrefix(name, "ssh/"):
-		if !opts.RestoreSSHKeys {
-			return "", "", true
-		}
-		base := filepath.Base(name)
-		switch base {
-		case "ssh_host_key":
-			if m.OriginalPaths.SSHHostKey != "" {
-				return m.OriginalPaths.SSHHostKey, "", false
-			}
-		case "authorized_keys":
-			if m.OriginalPaths.SSHAuthKeys != "" {
-				return m.OriginalPaths.SSHAuthKeys, "", false
-			}
-		}
-		return "", "", true
-
-	case strings.HasPrefix(name, "skills/"):
-		// Restore skills to original paths based on directory name.
-		parts := strings.SplitN(strings.TrimPrefix(name, "skills/"), "/", 2)
-		if len(parts) < 2 {
-			return "", "", false
-		}
-		dirName := parts[0]
-		relPath := parts[1]
-		for _, sp := range m.OriginalPaths.SkillsPaths {
-			if filepath.Base(sp) == dirName {
-				return filepath.Join(sp, relPath), sp, false
-			}
-		}
-		return "", "", true
-
-	default:
-		return "", "", false
-	}
 }
 
 // validateTarEntry checks a tar header for path traversal and unsafe entry types.
@@ -286,12 +222,20 @@ var maxExtractFileSize int64 = 1 << 30 // 1 GB
 // removed before the rename — otherwise SQLite would replay the old WAL
 // frames onto the restored file.
 func extractFile(tr *tar.Reader, hdr *tar.Header, dest string) error {
+	return extractFileMode(tr, hdr, dest, 0, 0755)
+}
+
+// extractFileMode is extractFile with the file's mode (0 = the archived
+// mode, else 0644) and the mode of parent directories it creates.
+func extractFileMode(tr *tar.Reader, hdr *tar.Header, dest string, mode, parentMode os.FileMode) error {
 	dir := filepath.Dir(dest)
-	if err := os.MkdirAll(dir, 0755); err != nil {
+	if err := os.MkdirAll(dir, parentMode); err != nil {
 		return fmt.Errorf("create parent dir: %w", err)
 	}
 
-	mode := os.FileMode(hdr.Mode).Perm()
+	if mode == 0 {
+		mode = os.FileMode(hdr.Mode).Perm()
+	}
 	if mode == 0 {
 		mode = 0644
 	}
@@ -348,6 +292,15 @@ func extractFile(tr *tar.Reader, hdr *tar.Header, dest string) error {
 	return nil
 }
 
+// makeDir creates dir (and missing parents, owner-only) and sets its mode,
+// also when it already exists.
+func makeDir(dir string, mode os.FileMode) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	return os.Chmod(dir, mode)
+}
+
 // isSQLiteDBPath reports whether path names a SQLite database file.
 func isSQLiteDBPath(path string) bool {
 	switch strings.ToLower(filepath.Ext(path)) {
@@ -402,7 +355,12 @@ func dryRunRestore(m *BackupManifest, opts RestoreOptions, result *RestoreResult
 
 	fmt.Printf("Dry-run restore of: %s\n", opts.BackupPath)
 	fmt.Printf("Backup from: %s (gateway %s)\n", m.Timestamp.Format("2006-01-02 15:04:05 UTC"), m.GatewayVersion)
-	fmt.Printf("Components: %s\n\n", m.Components)
+	fmt.Printf("Components: %s\n", m.Components)
+	if m.ContainsSecrets {
+		fmt.Println("This archive contains credentials (token-signing key, OAuth tokens, private keys).")
+	}
+	fmt.Println()
+	mapper := restoreMapper{m: m, opts: opts}
 
 	for {
 		hdr, err := tr.Next()
@@ -413,22 +371,41 @@ func dryRunRestore(m *BackupManifest, opts RestoreOptions, result *RestoreResult
 			return nil, fmt.Errorf("read tar entry: %w", err)
 		}
 
-		dest, root, skip := mapEntryToDestination(hdr.Name, m, opts)
-		if skip {
+		tgt := mapper.target(hdr.Name)
+		if tgt.skip {
 			fmt.Printf("  SKIP  %s\n", hdr.Name)
 			result.FilesSkipped++
 			continue
 		}
-		if dest == "" {
+		if tgt.dest == "" {
 			continue
 		}
-		if err := validateTarEntry(hdr, root, dest); err != nil {
+		if tgt.isRoot {
+			if hdr.Typeflag != tar.TypeDir {
+				fmt.Printf("  REJECT %s: not a directory\n", hdr.Name)
+				result.FilesSkipped++
+				continue
+			}
+			fmt.Printf("  MKDIR %s -> %s (%04o)\n", hdr.Name, tgt.dest, tgt.dirMode(hdr.Mode))
+			continue
+		}
+		if err := validateTarEntry(hdr, tgt.root, tgt.dest); err != nil {
 			fmt.Printf("  REJECT %s: %v\n", hdr.Name, err)
 			result.FilesSkipped++
 			continue
 		}
+		if hdr.Typeflag == tar.TypeDir {
+			if tgt.private {
+				fmt.Printf("  MKDIR %s -> %s (%04o)\n", hdr.Name, tgt.dest, tgt.dirMode(hdr.Mode))
+			}
+			continue
+		}
 
-		fmt.Printf("  WRITE %s -> %s\n", hdr.Name, dest)
+		mode := tgt.fileMode(hdr.Mode)
+		if mode == 0 {
+			mode = os.FileMode(hdr.Mode).Perm()
+		}
+		fmt.Printf("  WRITE %s -> %s (%04o)\n", hdr.Name, tgt.dest, mode)
 		result.FilesRestored++
 	}
 
