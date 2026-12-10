@@ -63,6 +63,11 @@ type Widget struct {
 	// The store stamps it; a value sent by a tool is ignored.
 	UpdatedAt string `json:"updated_at,omitempty"`
 	Root      Node   `json:"root"`
+	// Fields are set only on home tiles: the nodes that carry data, named
+	// by a saved view or by a put (views.go). A refresh asks for new
+	// values of these only. Never sent to clients, so frames are the same
+	// with or without them.
+	Fields []Field `json:"-"`
 }
 
 // Op is one mutation of a session's surface. Rev increases by one per
@@ -271,7 +276,7 @@ func (s *Store) Apply(sessionKey string, op *Op) (*Stats, error) {
 		st.widgets[w.ID] = &Widget{
 			ID: w.ID, Title: w.Title, Slot: w.Slot, Order: w.Order, Page: w.Page, Hidden: w.Hidden, Span: w.Span,
 			Dismissed: w.Dismissed,
-			Refresh:   w.Refresh, UpdatedAt: s.stamp(), Root: w.Root,
+			Refresh:   w.Refresh, UpdatedAt: s.stamp(), Root: w.Root, Fields: w.Fields,
 		}
 
 	case OpWidgetPatch:

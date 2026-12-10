@@ -64,7 +64,8 @@ type homeState struct {
 	refresher RefreshScheduler
 	// pages is the page list (home_pages.go); nil until one was saved or
 	// made, which means DefaultHomePage alone.
-	pages       []Page // warnDropped is told the ids of saved tiles the load left out.
+	pages []Page
+	// warnDropped is told the ids of saved tiles the load left out.
 	warnDropped func(ids []string)
 }
 
@@ -342,6 +343,11 @@ func (h *Hub) applyHome(op *Op, dismissed bool) (*Result, error) {
 			cron = c
 			w.Refresh = &r
 		}
+		fields, err := tileFieldsFor(w.Fields, prev, w.Root)
+		if err != nil {
+			return nil, err
+		}
+		w.Fields = fields
 		op.Widget = &w
 	}
 
@@ -406,7 +412,7 @@ func (h *Hub) syncRefreshLocked(op *Op, before map[string]*Widget, after []*Widg
 	if op.Op == OpWidgetPut && op.Widget != nil {
 		cur := now[op.Widget.ID]
 		prev := before[op.Widget.ID]
-		if scheduled(cur) && (!scheduled(prev) || *prev.Refresh != *cur.Refresh || prev.Title != cur.Title) {
+		if scheduled(cur) && (!scheduled(prev) || *prev.Refresh != *cur.Refresh || prev.Title != cur.Title || !sameFields(prev.Fields, cur.Fields)) {
 			if err := h.home.refresher.SetRefresh(cur, cron); err != nil {
 				warnings = append(warnings, fmt.Sprintf("the tile is saved but its refresh job could not be scheduled: %v", err))
 			}
