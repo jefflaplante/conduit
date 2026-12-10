@@ -70,15 +70,29 @@ const (
 	memberHighlightsBudget  = 2000
 )
 
-// buildMemberMemorySection says how the member's memory works.
-func buildMemberMemorySection() string {
-	return `## Member Memory
-This person's memory is their own and private: nobody else's conversations, notes or memory can be reached from here, and theirs are not shown to anyone else.
-- Notes keeps named notes and their profile; the profile is shown below when there is one.
-- Brain keeps facts as key and value (tier=longterm to keep them).
-- MemorySearch searches their notes, memory and earlier conversations with you.
-Save something only when they ask you to remember it or clearly want it kept, and tell them what you saved. If they ask you to forget something, delete it.
-`
+// buildMemberMemorySection says how the member's memory works, naming
+// only the memory tools the member's catalog carries.
+func (pb *PromptBuilder) buildMemberMemorySection(member principal.Principal) string {
+	has := map[string]bool{}
+	for _, t := range pb.tools {
+		if member.ToolAllowed(t.Name) {
+			has[t.Name] = true
+		}
+	}
+	var b strings.Builder
+	b.WriteString("## Member Memory\n")
+	b.WriteString("This person's memory is their own and private: nobody else's conversations, notes or memory can be reached from here, and theirs are not shown to anyone else.\n")
+	if has["Notes"] {
+		b.WriteString("- Notes keeps named notes and their profile; the profile is shown below when there is one.\n")
+	}
+	if has["Brain"] {
+		b.WriteString("- Brain keeps facts as key and value (tier=longterm to keep them).\n")
+	}
+	if has["MemorySearch"] {
+		b.WriteString("- MemorySearch searches their notes, memory and earlier conversations with you.\n")
+	}
+	b.WriteString("Save something only when they ask you to remember it or clearly want it kept, and tell them what you saved. If they ask you to forget something, delete it.\n")
+	return b.String()
 }
 
 // buildMemberProfileSection is the member's profile, marked as their own

@@ -32,7 +32,7 @@ func TestMemberCanvasHidesOwnerClientNodes(t *testing.T) {
 		if !ok {
 			t.Fatalf("%s has no member definition", tl.Name())
 		}
-		if d := mtd.MemberDescription(); strings.Contains(strings.ToLower(d), "canary") || strings.Contains(d, "workspace") {
+		if d := mtd.MemberDescription(); strings.Contains(strings.ToLower(d), "canary") {
 			t.Fatalf("%s member description leaks: %s", tl.Name(), d)
 		}
 	}

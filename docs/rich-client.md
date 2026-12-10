@@ -1744,8 +1744,15 @@ token from `conduit member invite <name>` (`role: member`, client name and
   device of one member shares its sessions; it opens only its own sessions,
   and nobody else (the owner included) opens a member's session;
 - gets the member tool set only (WebSearch, WebFetch with private addresses
-  blocked, StatusUpdate, Canvas, Widget for its own conversation) and a
-  prompt without any of the owner's context;
+  blocked, StatusUpdate, Canvas, Widget for its own conversation, and,
+  from phase 2, Notes, Brain and MemorySearch over the member's own notes,
+  profile, memory and conversations in `<data_dir>/members/<id>/`) and a
+  prompt without any of the owner's context (it carries the member's own
+  profile and remembered facts);
+- is never described, and cannot draw, node types that the owner's clients
+  declared in `client_hello.nodes`: a member's Canvas and Widget list only
+  the built-in types, `describe` reports a client type as unknown, and a
+  member's scene using one is refused;
 - never receives the home screen, home devices, client node or tool
   declarations, saved views or MQTT action bindings, and cannot upload
   media or use voice; `GET /api/media/<id>` answers it only for images on
