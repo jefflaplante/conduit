@@ -258,10 +258,12 @@ func TestRunner_LeaseLostStopsRun(t *testing.T) {
 // H2: transient renewal errors (busy, locked, timeouts) are retried and do
 // not stop the run when a later renewal succeeds.
 func TestRunner_TransientRenewalErrorsRetried(t *testing.T) {
-	a := blockingTask("a_task", 300*time.Millisecond)
+	// The task outlives several renewals by a wide margin, and the lease's
+	// expiry (10 s) is far from anything the retries could reach.
+	a := blockingTask("a_task", 1500*time.Millisecond)
 	r, _, l, _ := newRunner(t, a)
 	r.Now = nil
-	r.leaseTTL, r.renewEvery = 2*time.Second, 20*time.Millisecond
+	r.leaseTTL, r.renewEvery = 10*time.Second, 20*time.Millisecond
 	busy := errors.New("database is locked (5) (SQLITE_BUSY)")
 	l.renewErrs = []error{busy, busy, context.DeadlineExceeded, busy}
 	var logs []string
@@ -289,15 +291,21 @@ func TestRunner_RenewalFailingUntilExpiryStops(t *testing.T) {
 	a := blockingTask("a_task", 0)
 	r, _, l, _ := newRunner(t, a)
 	r.Now = nil
-	r.leaseTTL, r.renewEvery = 400*time.Millisecond, 20*time.Millisecond
+	// TTL 2 s, margin TTL/10 = 200 ms: renewal must give up between about
+	// 1.8 s and the expiry at 2 s; the bounds below leave 5x slack around
+	// that window on the early side and stop at the expiry itself.
+	r.leaseTTL, r.renewEvery = 2*time.Second, 20*time.Millisecond
 	l.renewErr = errors.New("database is locked")
 	start := time.Now()
 	rep, err := r.Run(context.Background(), Request{Trigger: TriggerScheduler})
 	if err != nil || len(rep.Runs) != 1 || rep.Runs[0].Run.Outcome != OutcomeFailed {
 		t.Fatalf("run = %+v, %v", rep, err)
 	}
-	// Stopped before expiry (TTL less the margin of TTL/10), not after.
-	if took := time.Since(start); took > 400*time.Millisecond {
+	took := time.Since(start)
+	if took < time.Second {
+		t.Fatalf("renewal gave up after %v, long before the margin", took)
+	}
+	if took >= 2*time.Second+500*time.Millisecond {
 		t.Fatalf("renewal gave up after %v, past the lease's expiry", took)
 	}
 }
@@ -373,7 +381,7 @@ func TestScheduler_YieldsToWaitingCLI(t *testing.T) {
 	r, _, l, c := newRunner(t, a, b)
 	s := &Scheduler{Runner: r, Window: Window{Inside: func(time.Time) bool { return true }}}
 	a.fn = func(context.Context) Result {
-		_ = l.MarkWaiting(context.Background(), "cli:x:1:ab", c.Now().Add(time.Minute))
+		_ = l.MarkWaiting(context.Background(), "cli:x:1:ab", c.Now(), c.Now().Add(time.Minute))
 		return Result{OK: true}
 	}
 	rep, err := s.RunOnce(context.Background())
@@ -514,5 +522,69 @@ func TestRunner_SpecTimeoutWinsOverRunnerDefault(t *testing.T) {
 	}
 	if runs := h.all(); len(runs) != 1 || !strings.HasPrefix(runs[0].Summary, "timeout after 5ms") {
 		t.Fatalf("history = %+v", runs)
+	}
+}
+
+// M6/item 4: policy "report" makes every task a dry run, destructive or
+// not, whether due (scheduler) or named (CLI); "off" is never due.
+func TestRunner_ReportPolicyDryRunsEveryTask(t *testing.T) {
+	a := newTestTask("a_task", time.Hour)
+	r, h, _, _ := newRunner(t, a)
+	r.Overrides = map[string]Override{"a_task": {Policy: PolicyReport}}
+	s := &Scheduler{Runner: r, Window: Window{Inside: func(time.Time) bool { return true }}}
+	if rep, err := s.RunOnce(context.Background()); err != nil || rep == nil || !a.dry[0] {
+		t.Fatalf("scheduled report task: dry=%v, %+v, %v", a.dry, rep, err)
+	}
+	// Recorded as a dry run, and that counts: not due again at once.
+	if runs := h.all(); len(runs) != 1 || !runs[0].DryRun {
+		t.Fatalf("history = %+v", runs)
+	}
+	if rep, _ := s.RunOnce(context.Background()); rep != nil {
+		t.Fatalf("report task re-ran at once: %+v", rep)
+	}
+	if _, err := r.Run(context.Background(), Request{Trigger: TriggerCLI, Tasks: []string{"a_task"}}); err != nil || !a.dry[1] {
+		t.Fatalf("named report task: dry=%v, %v", a.dry, err)
+	}
+	r.Overrides = map[string]Override{"a_task": {Policy: PolicyOff}}
+	rep, err := r.Run(context.Background(), Request{Trigger: TriggerCLI})
+	if err != nil || len(rep.Runs) != 0 || a.count() != 2 {
+		t.Fatalf("off task ran as due: %+v, %v", rep, err)
+	}
+	r.Overrides = map[string]Override{"a_task": {Policy: PolicyOn}}
+	if _, err := r.Run(context.Background(), Request{Trigger: TriggerCLI, Tasks: []string{"a_task"}}); err != nil || a.dry[2] {
+		t.Fatalf("named on task: dry=%v, %v", a.dry, err)
+	}
+}
+
+// Item 6: the waiter row reaches at most TTL + 5 min ahead and is
+// refreshed while the CLI polls.
+func TestAcquireWait_WaiterCappedAndRefreshed(t *testing.T) {
+	l := &memLease{}
+	c := &clock{t: time.Unix(1000, 0)}
+	t0 := c.Now()
+	_ = l.Acquire(context.Background(), "gateway:h:1:aa", t0, 10*time.Hour)
+	done := make(chan error, 1)
+	go func() {
+		done <- AcquireWait(context.Background(), l, "cli:h:2:bb", time.Minute, 10*time.Hour, time.Millisecond, c.Now)
+	}()
+	waitFor := func(want time.Time) {
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			l.mu.Lock()
+			w := l.waiter
+			l.mu.Unlock()
+			if w != nil && w.Expires.Equal(want) {
+				return
+			}
+			time.Sleep(time.Millisecond)
+		}
+		t.Fatalf("waiter never reached %v", want)
+	}
+	waitFor(t0.Add(time.Minute + 5*time.Minute)) // capped, not t0+10h
+	c.Add(2 * time.Minute)
+	waitFor(t0.Add(2*time.Minute + 6*time.Minute)) // refreshed
+	_ = l.Release(context.Background(), "gateway:h:1:aa")
+	if err := <-done; err != nil {
+		t.Fatal(err)
 	}
 }

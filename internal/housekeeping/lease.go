@@ -71,8 +71,9 @@ const WaiterSuffix = ".waiter"
 
 // Waiters is implemented by leases that can record a waiting holder.
 type Waiters interface {
-	// MarkWaiting records holder as waiting until the given time.
-	MarkWaiting(ctx context.Context, holder string, until time.Time) error
+	// MarkWaiting records holder as waiting, as of now, until the given
+	// time.
+	MarkWaiting(ctx context.Context, holder string, now, until time.Time) error
 	// ClearWaiting removes holder's waiting record.
 	ClearWaiting(ctx context.Context, holder string) error
 	// Waiting returns the live waiter, or nil.
@@ -156,11 +157,11 @@ func (l *SQLLease) Current(ctx context.Context, now time.Time) (*LeaseInfo, erro
 }
 
 // MarkWaiting writes the waiter row (one waiter at a time: the newest).
-func (l *SQLLease) MarkWaiting(ctx context.Context, holder string, until time.Time) error {
+func (l *SQLLease) MarkWaiting(ctx context.Context, holder string, now, until time.Time) error {
 	_, err := l.db.ExecContext(ctx, `INSERT INTO housekeeping_lease (name, holder, acquired_ns, expires_ns)
 		VALUES (?, ?, ?, ?)
 		ON CONFLICT(name) DO UPDATE SET holder = excluded.holder, acquired_ns = excluded.acquired_ns, expires_ns = excluded.expires_ns`,
-		l.name+WaiterSuffix, holder, time.Now().UnixNano(), until.UnixNano())
+		l.name+WaiterSuffix, holder, now.UnixNano(), until.UnixNano())
 	return err
 }
 
@@ -175,15 +176,22 @@ func (l *SQLLease) Waiting(ctx context.Context, now time.Time) (*LeaseInfo, erro
 	return (&SQLLease{db: l.db, name: l.name + WaiterSuffix}).Current(ctx, now)
 }
 
+// waiterTTL is how far ahead a waiter row reaches: the lease's TTL plus
+// five minutes, refreshed on every poll. A killed CLI run therefore makes
+// the scheduler yield for at most this long, not for its whole wait.
+func waiterTTL(ttl time.Duration) time.Duration { return ttl + 5*time.Minute }
+
 // AcquireWait retries Acquire every poll until it succeeds, wait elapses or
 // ctx ends. wait <= 0 tries once. While it waits, a lease that implements
-// Waiters records holder as waiting, so an in-process scheduler holding the
-// lease stops between tasks and releases it.
+// Waiters records holder as waiting (refreshed every poll, reaching at most
+// waiterTTL ahead), so an in-process scheduler holding the lease stops
+// between tasks and releases it.
 func AcquireWait(ctx context.Context, l Lease, holder string, ttl, wait, poll time.Duration, now func() time.Time) error {
 	deadline := now().Add(wait)
+	w, canWait := l.(Waiters)
 	marked := false
 	defer func() {
-		if w, ok := l.(Waiters); ok && marked {
+		if marked {
 			cctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 			_ = w.ClearWaiting(cctx, holder)
@@ -194,17 +202,22 @@ func AcquireWait(ctx context.Context, l Lease, holder string, ttl, wait, poll ti
 		if err == nil || !errors.Is(err, ErrLeaseHeld) || wait <= 0 || !now().Before(deadline) {
 			return err
 		}
-		if w, ok := l.(Waiters); ok && !marked {
-			if w.MarkWaiting(ctx, holder, deadline) == nil {
+		if canWait {
+			t := now()
+			until := t.Add(waiterTTL(ttl))
+			if until.After(deadline) {
+				until = deadline
+			}
+			if w.MarkWaiting(ctx, holder, t, until) == nil {
 				marked = true
 			}
 		}
-		t := time.NewTimer(poll)
+		timer := time.NewTimer(poll)
 		select {
 		case <-ctx.Done():
-			t.Stop()
+			timer.Stop()
 			return ctx.Err()
-		case <-t.C:
+		case <-timer.C:
 		}
 	}
 }

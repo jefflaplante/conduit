@@ -3,6 +3,7 @@ package maintenance
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -32,6 +33,9 @@ type HousekeepingEnv struct {
 	DB *sql.DB
 	// BackupDir is maintenance.backup_dir ("" = next to the database).
 	BackupDir string
+	// Logf, when set, is told about degraded setups (the lease falling
+	// back to the shared pool).
+	Logf func(format string, args ...any)
 	// NoPhaseA leaves the housekeeping tasks out of the registry
 	// (maintenance.housekeeping.cli_tasks false): the CLI then runs only
 	// the existing tasks and opens no other database.
@@ -249,21 +253,34 @@ func NewHousekeepingRunner(ctx context.Context, e HousekeepingEnv, holder string
 		}
 		r.History = housekeeping.NewSQLHistory(e.DB)
 		leaseDB := e.DB
-		if e.DBPath != "" {
-			if ldb, err := sql.Open("sqlite", housekeeping.LeaseDSN(e.DBPath)); err == nil {
-				ldb.SetMaxOpenConns(1)
-				if ldb.PingContext(ctx) == nil {
-					leaseDB, closeFn = ldb, func() { ldb.Close() }
-				} else {
-					ldb.Close()
-				}
-			}
+		ldb, err := openLeaseDB(ctx, e.DBPath)
+		if err == nil {
+			leaseDB, closeFn = ldb, func() { ldb.Close() }
+		} else if e.Logf != nil {
+			e.Logf("housekeeping: lease connection to %s not opened (%v); the lease uses the shared pool, so a renewal can queue behind this process's own long writes", e.DBPath, err)
 		}
 		r.Lease = housekeeping.NewSQLLease(leaseDB, housekeeping.LeaseName)
 	case housekeeping.HasSchema(ctx, e.DB):
 		r.History = housekeeping.NewSQLHistory(e.DB)
 	}
 	return r, closeFn, nil
+}
+
+// openLeaseDB opens the lease's own connection (housekeeping.LeaseDSN).
+func openLeaseDB(ctx context.Context, path string) (*sql.DB, error) {
+	if path == "" {
+		return nil, errors.New("no database path")
+	}
+	db, err := sql.Open("sqlite", housekeeping.LeaseDSN(path))
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	if err := db.PingContext(ctx); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return db, nil
 }
 
 // SchedulerWindow returns the in-process scheduler's window: the configured

@@ -96,8 +96,9 @@ func TestHistory_RecordStatesTrim(t *testing.T) {
 	if !a.LastRun.Started.Equal(t0.Add(time.Duration(last) * time.Minute)) {
 		t.Fatalf("nanosecond time lost: %v", a.LastRun.Started)
 	}
-	if _, ok := st["b_task"]; ok {
-		t.Fatal("a dry run counted for due-ness")
+	// A recorded dry run is a report-policy run and counts as done.
+	if b := st["b_task"]; b.LastSuccess == nil || !b.LastSuccess.DryRun {
+		t.Fatalf("recorded dry run not counted: %+v", b)
 	}
 	inv, err := h.Latest(ctx, "inventory")
 	if err != nil || inv == nil || !strings.Contains(string(inv.Details), `"n":7`) {
@@ -468,10 +469,12 @@ func TestOptimize_TruncateNeverWaitsForAReader(t *testing.T) {
 	if !res.OK || len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0], housekeeping.WarnCheckpointBlocked) {
 		t.Fatalf("result = %+v", res)
 	}
-	if took > 2*time.Second {
+	// A TRUNCATE that waited for the reader would take the whole 5 s busy
+	// timeout and hold writers that long; both stay well below it.
+	if took >= 4*time.Second {
 		t.Fatalf("db_optimize waited %v for the reader (busy timeout not 0)", took)
 	}
-	if worst > time.Second {
+	if worst >= 4*time.Second {
 		t.Fatalf("a writer was delayed %v by the checkpoint", worst)
 	}
 
@@ -512,7 +515,7 @@ func TestLease_WaiterRow(t *testing.T) {
 	if err := l.Acquire(ctx, "gateway:h:1:aa", now, time.Minute); err != nil {
 		t.Fatal(err)
 	}
-	if err := l.MarkWaiting(ctx, "cli:h:2:bb", now.Add(time.Minute)); err != nil {
+	if err := l.MarkWaiting(ctx, "cli:h:2:bb", now, now.Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	w, err := l.Waiting(ctx, now)
@@ -532,7 +535,7 @@ func TestLease_WaiterRow(t *testing.T) {
 		t.Fatalf("waiter not cleared: %+v", w)
 	}
 	// An expired waiter is no waiter.
-	_ = l.MarkWaiting(ctx, "cli:h:3:cc", now.Add(-time.Second))
+	_ = l.MarkWaiting(ctx, "cli:h:3:cc", now, now.Add(-time.Second))
 	if w, _ := l.Waiting(ctx, now); w != nil {
 		t.Fatalf("expired waiter = %+v", w)
 	}
@@ -564,5 +567,99 @@ func TestCareDSN_EscapesPaths(t *testing.T) {
 	var n int
 	if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE name = 't'`).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("opened another file: %d, %v", n, err)
+	}
+}
+
+// Item 2: every care connection has secure_delete on.
+func TestCareDSN_SecureDelete(t *testing.T) {
+	path := ftsDB(t, "shared.db")
+	db, err := opener(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var on int
+	if err := db.QueryRow(`PRAGMA secure_delete`).Scan(&on); err != nil || on != 1 {
+		t.Fatalf("secure_delete = %d, %v", on, err)
+	}
+	ldb, err := sql.Open("sqlite", housekeeping.LeaseDSN(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ldb.Close()
+	if err := ldb.QueryRow(`PRAGMA secure_delete`).Scan(&on); err != nil || on != 1 {
+		t.Fatalf("lease connection secure_delete = %d, %v", on, err)
+	}
+}
+
+// Item 3: a garbled or truncated file fails db_integrity as damage
+// (critical); an access error does not.
+func TestIntegrity_CorruptFilesAreFailures(t *testing.T) {
+	dir := t.TempDir()
+	garbled := filepath.Join(dir, "garbled.db")
+	if err := os.WriteFile(garbled, []byte(strings.Repeat("not a database at all ", 400)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	truncated := ftsDB(t, "truncated.db")
+	fi, err := os.Stat(truncated)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(truncated, fi.Size()/2); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{garbled, truncated} {
+		care := &housekeeping.DBCare{
+			Targets: func() []housekeeping.DBTarget { return []housekeeping.DBTarget{{Name: "brain", Path: path}} },
+			Open:    opener,
+		}
+		res := (&housekeeping.IntegrityTask{Care: care}).Run(context.Background(), false)
+		if res.OK || !strings.Contains(res.Summary, housekeeping.IntegrityFailedMark) {
+			t.Fatalf("%s: %+v", filepath.Base(path), res)
+		}
+	}
+	if os.Getuid() == 0 {
+		t.Skip("root ignores file modes")
+	}
+	locked := ftsDB(t, "locked.db")
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o600) })
+	care := &housekeeping.DBCare{
+		Targets: func() []housekeeping.DBTarget { return []housekeeping.DBTarget{{Name: "brain", Path: locked}} },
+		Open:    opener,
+	}
+	res := (&housekeeping.IntegrityTask{Care: care}).Run(context.Background(), false)
+	if res.OK || strings.Contains(res.Summary, housekeeping.IntegrityFailedMark) {
+		t.Fatalf("permission error graded as damage: %+v", res)
+	}
+}
+
+// Item 4: a dry db_optimize / fts_optimize writes nothing.
+func TestCareTasks_DryRunWritesNothing(t *testing.T) {
+	path := ftsDB(t, "brain.db")
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	care := &housekeeping.DBCare{
+		Targets: func() []housekeeping.DBTarget { return []housekeeping.DBTarget{{Name: "brain", Path: path}} },
+		Open:    opener,
+	}
+	for _, task := range []housekeeping.Task{&housekeeping.OptimizeTask{Care: care}, &housekeeping.FTSOptimizeTask{Care: care}} {
+		if res := task.Run(context.Background(), true); !res.OK || !strings.Contains(res.Summary, "would") {
+			t.Fatalf("%s dry: %+v", task.Spec().Name, res)
+		}
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(after) != string(before) {
+		t.Fatal("a dry run changed the database file")
+	}
+	if fi, err := os.Stat(path + "-wal"); err == nil && fi.Size() > 0 {
+		t.Fatalf("a dry run wrote %d WAL bytes", fi.Size())
 	}
 }

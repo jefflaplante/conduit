@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -25,7 +26,7 @@ const (
 // DBTarget is one SQLite database housekeeping looks after.
 type DBTarget struct {
 	// Name is unique in a target list: "gateway", "brain",
-	// "member_brain:m_alex", ...
+	// "member_brain:m_alpha", ...
 	Name string `json:"name"`
 	Kind string `json:"kind"`
 	Path string `json:"path"`
@@ -109,38 +110,63 @@ type targetFunc func(context.Context, DBTarget, *sql.DB) (detail, warning string
 // eachTarget runs fn on every target and folds the outcomes into a Result.
 // A missing file is skipped, not a failure; a failure on one target does
 // not stop the others.
+//
+// Members' databases never appear by id in the Result (it is recorded in
+// housekeeping_runs and shown in the report): they fold into one
+// MemberBrainsName outcome with counts, and their warnings and errors are
+// named member_brains#<n> (the target's position among members), with the
+// member's path and id scrubbed from the text.
 func (c *DBCare) eachTarget(ctx context.Context, verb string, fn targetFunc) Result {
 	var (
 		outs     []DBOutcome
 		failed   []string
 		warnings []string
 		done     int
+		members  memberFold
 	)
 	for _, t := range c.Targets() {
-		if err := ctx.Err(); err != nil {
-			failed = append(failed, t.Name+": "+err.Error())
-			outs = append(outs, DBOutcome{Target: t.Name, Detail: err.Error()})
-			continue
+		name, scrub := t.Name, func(s string) string { return s }
+		member := t.Kind == KindMemberBrain
+		if member {
+			members.n++
+			name = fmt.Sprintf("%s#%d", MemberBrainsName, members.n)
+			scrub = memberScrubber(t)
 		}
 		var detail, warning string
-		err := withDB(t, c.Open, func(db *sql.DB) error {
-			var err error
-			detail, warning, err = fn(ctx, t, db)
-			return err
-		})
+		err := ctx.Err()
+		if err == nil {
+			err = withDB(t, c.Open, func(db *sql.DB) error {
+				var err error
+				detail, warning, err = fn(ctx, t, db)
+				return err
+			})
+		}
+		out := DBOutcome{Target: name}
 		switch {
 		case errors.Is(err, ErrMissing):
-			outs = append(outs, DBOutcome{Target: t.Name, OK: true, Skipped: true, Detail: "not present"})
+			out.OK, out.Skipped, out.Detail = true, true, "not present"
+			members.skipped += boolInt(member)
 		case err != nil:
-			failed = append(failed, t.Name+": "+err.Error())
-			outs = append(outs, DBOutcome{Target: t.Name, Detail: err.Error()})
+			msg := scrub(err.Error())
+			failed = append(failed, name+": "+msg)
+			out.Detail = msg
+			members.failed += boolInt(member)
 		default:
 			done++
 			if warning != "" {
-				warnings = append(warnings, t.Name+": "+warning)
+				warning = scrub(warning)
+				warnings = append(warnings, name+": "+warning)
+				members.warned += boolInt(member)
 			}
-			outs = append(outs, DBOutcome{Target: t.Name, OK: true, Detail: detail, Warning: warning, WALAfter: fileSize(t.Path + "-wal")})
+			out.OK, out.Detail, out.Warning, out.WALAfter = true, scrub(detail), warning, fileSize(t.Path+"-wal")
+			members.ok++
 		}
+		if !member {
+			outs = append(outs, out)
+		}
+	}
+	if members.n > 0 {
+		outs = append(outs, members.outcome())
 	}
 	res := Result{OK: len(failed) == 0, Details: outs, Warnings: warnings}
 	res.Summary = fmt.Sprintf("%s %d database(s)", verb, done)
@@ -151,6 +177,29 @@ func (c *DBCare) eachTarget(ctx context.Context, verb string, fn targetFunc) Res
 		res.Summary += fmt.Sprintf("; %d failed: %s", len(failed), strings.Join(failed, "; "))
 	}
 	return res
+}
+
+// memberFold counts members' outcomes.
+type memberFold struct{ n, ok, skipped, failed, warned int }
+
+func (m memberFold) outcome() DBOutcome {
+	return DBOutcome{
+		Target: MemberBrainsName, OK: m.failed == 0, Skipped: m.skipped == m.n,
+		Detail: fmt.Sprintf("%d member database(s): %d ok, %d not present, %d failed, %d with warnings", m.n, m.ok, m.skipped, m.failed, m.warned),
+	}
+}
+
+// memberScrubber removes a member's path, directory and id from text that
+// may quote them (SQLite and os errors name the file).
+func memberScrubber(t DBTarget) func(string) string {
+	var olds []string
+	for _, s := range []string{t.Path, filepath.Dir(t.Path), t.Member, t.Name} {
+		if s != "" && s != "." {
+			olds = append(olds, s, "<member database>")
+		}
+	}
+	r := strings.NewReplacer(olds...)
+	return r.Replace
 }
 
 func fileSize(path string) int64 {
@@ -295,6 +344,11 @@ func (t *IntegrityTask) Run(ctx context.Context, _ bool) Result {
 		switch {
 		case err != nil && dbCtx.Err() != nil && ctx.Err() == nil:
 			return pragma + ": incomplete", fmt.Sprintf("integrity check incomplete (timed out after %v)", timeout), nil
+		case err != nil && IsCorrupt(err):
+			// SQLite refused the file as damaged before the check could
+			// report rows: that is a failed check, not an access problem.
+			corrupt = true
+			return "", "", fmt.Errorf("%s: %s: %w", IntegrityFailedMark, pragma, err)
 		case err != nil:
 			return "", "", err
 		case len(msgs) == 1 && msgs[0] == "ok":
@@ -307,6 +361,19 @@ func (t *IntegrityTask) Run(ctx context.Context, _ bool) Result {
 		res.Summary = IntegrityFailedMark + "; " + res.Summary
 	}
 	return res
+}
+
+// IsCorrupt reports whether err is SQLite saying the file is damaged
+// (SQLITE_CORRUPT, "database disk image is malformed") or not a database
+// at all (SQLITE_NOTADB). Open, permission and timeout errors are not.
+func IsCorrupt(err error) bool {
+	s := strings.ToLower(err.Error())
+	for _, m := range []string{"malformed", "not a database", "sqlite_corrupt", "sqlite_notadb"} {
+		if strings.Contains(s, m) {
+			return true
+		}
+	}
+	return false
 }
 
 func integrityRows(ctx context.Context, db *sql.DB, pragma string) ([]string, error) {
@@ -433,17 +500,19 @@ func mergeFTS(ctx context.Context, db *sql.DB, table string, step, maxSteps int)
 
 // CareDSN is the DSN callers should open a target with: the file must
 // exist (mode=rw never creates one), a busy timeout so a checkpoint or merge
-// waits for the gateway's writers instead of failing, and nothing else:
-// unlike the gateway's own DSN it never changes the journal mode.
+// waits for the gateway's writers instead of failing, and secure_delete on,
+// so pages a merge frees are zeroed (shared.db keeps deleted household text
+// out of free pages this way; the gateway's own connections to it set the
+// same). Unlike the gateway's own DSN it never changes the journal mode.
 func CareDSN(path string) string {
-	return "file:" + EscapeURIPath(path) + "?mode=rw&_pragma=busy_timeout(5000)"
+	return "file:" + EscapeURIPath(path) + "?mode=rw&_pragma=busy_timeout(5000)&_pragma=secure_delete(1)"
 }
 
 // LeaseDSN opens gateway.db for the lease alone: a short busy timeout, so a
 // renewal fails fast (and is retried) instead of queuing behind this
 // process's own long write (a VACUUM).
 func LeaseDSN(path string) string {
-	return "file:" + EscapeURIPath(path) + "?mode=rw&_pragma=busy_timeout(1000)"
+	return "file:" + EscapeURIPath(path) + "?mode=rw&_pragma=busy_timeout(1000)&_pragma=secure_delete(1)"
 }
 
 // EscapeURIPath escapes the characters that end or change an SQLite URI

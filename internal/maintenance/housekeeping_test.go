@@ -3,6 +3,7 @@ package maintenance
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -218,5 +219,60 @@ func TestSchedulerWindow(t *testing.T) {
 	cfg.AgentHeartbeat.QuietEnabled = true
 	if w, _ := SchedulerWindow(cfg); w.String() != "quiet hours" {
 		t.Fatalf("quiet-hours window = %s", w)
+	}
+}
+
+// Item 1: no member id reaches housekeeping_runs, the report or its JSON,
+// whichever task ran and whether a member's database worked or not.
+func TestHousekeeping_MemberIDsNeverRecorded(t *testing.T) {
+	f := newHKFixture(t)
+	ctx := context.Background()
+	// m_beta's database is damaged: its errors must not name it either.
+	if err := os.WriteFile(filepath.Join(f.root, "members", "m_beta", "brain.db"), []byte(strings.Repeat("garbage ", 600)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r, closeR, err := NewHousekeepingRunner(ctx, f.env(), "cli:test:1", true, LegacyStubs()...)
+	defer closeR()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range housekeeping.PhaseATaskNames {
+		if _, err := r.Run(ctx, housekeeping.Request{Trigger: housekeeping.TriggerCLI, Tasks: []string{name}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, err := f.db.Query(`SELECT task, summary, COALESCE(details, '') FROM housekeeping_runs`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	seen := 0
+	for rows.Next() {
+		var task, summary, details string
+		if err := rows.Scan(&task, &summary, &details); err != nil {
+			t.Fatal(err)
+		}
+		seen++
+		for _, id := range []string{"m_alpha", "m_beta"} {
+			if strings.Contains(summary, id) || strings.Contains(details, id) {
+				t.Errorf("%s row names %s: %s %s", task, id, summary, details)
+			}
+		}
+	}
+	if seen != 4 {
+		t.Fatalf("recorded %d runs, want 4", seen)
+	}
+	rep := BuildHousekeepingReport(ctx, f.env(), ReportInput{Runner: r})
+	b, err := json.Marshal(rep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"m_alpha", "m_beta"} {
+		if strings.Contains(string(b), id) {
+			t.Fatalf("report names %s: %s", id, b)
+		}
+	}
+	if !strings.Contains(string(b), housekeeping.MemberBrainsName) {
+		t.Fatalf("report lacks the folded member entry: %s", b)
 	}
 }

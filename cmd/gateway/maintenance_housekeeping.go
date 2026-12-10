@@ -35,7 +35,7 @@ inventory, the last run and outcome of every task, what the deleting tasks
 would remove now (dry-run plans), disk space and warnings.
 
 Read-only: it measures and plans, and changes nothing (not even the run
-history). Members' stores are reported by size and row count only.
+history). Members' databases appear as one folded member_brains entry, never by id.
 --summary prints only the tile-sized summary.`,
 	Example: `  conduit maintenance report
   conduit maintenance report --json
@@ -179,6 +179,7 @@ func runHousekeeping(env *maintenanceEnv, names []string) (*maintenanceOutcome, 
 	ctx, cancel := context.WithTimeout(context.Background(), cliRunTimeout+wait+time.Minute)
 	defer cancel()
 	hk := env.housekeeping(db)
+	hk.Logf = func(format string, args ...any) { fmt.Fprintf(os.Stderr, "Warning: "+format+"\n", args...) }
 	if env.cfg != nil && !env.cfg.Maintenance.Housekeeping.CLITasksOn() {
 		hk.NoPhaseA = true
 	}

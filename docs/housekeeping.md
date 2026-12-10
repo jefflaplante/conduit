@@ -29,7 +29,9 @@ The databases are gateway.db, search.db, brain.db, the vector database,
 every member's `members/<id>/brain.db` and the household
 `members/shared/shared.db`. A database whose file does not exist is
 skipped; housekeeping never creates one and never changes a journal mode
-(it opens them with `mode=rw` and a busy timeout only, paths URI-escaped).
+(it opens them with `mode=rw`, a busy timeout and `secure_delete` on, paths
+URI-escaped). `secure_delete` matters for shared.db: pages an FTS5 merge
+frees are zeroed, so deleted household text does not linger in free pages.
 
 **Checkpoints.** `db_optimize` runs a PASSIVE checkpoint, which never waits
 for readers and never blocks a writer. Only when that checkpoint reports
@@ -40,8 +42,11 @@ reader. If a reader blocks it, the task warns "WAL large, checkpoint
 blocked by a reader" and leaves the WAL as PASSIVE did.
 
 **Integrity.** A database whose check finds damage fails `db_integrity`
-(critical in the report). A check that does not finish in 5 minutes is a
-warning ("incomplete (timed out)"), not a failure.
+(critical in the report), and so does one SQLite refuses as damaged before
+the check can run ("database disk image is malformed", "file is not a
+database"). A check that does not finish in 5 minutes is a warning
+("incomplete (timed out)"); an open or permission error is a plain failure
+(warning), not damage.
 
 **VACUUM** is not a scheduled task: it rewrites the whole file, needs free
 disk equal to its size and holds the write lock for the duration. Free
@@ -88,11 +93,22 @@ lease taken by another holder, or running out of time, stops the run. A
 lost lease interrupts a housekeeping task but never one of the four
 existing tasks mid-way (a VACUUM or a session cleanup batch finishes); the
 run stops before its next task. Holder ids are
-`cli|gateway:<host>:<pid>:<random>`.
+`cli|gateway:<host>:<pid>:<random>`. If the lease's own connection cannot be
+opened, the lease falls back to the shared pool and a warning says so.
+
+A long VACUUM (`database_maintenance` on a large gateway.db) holds the write
+lock; the lease's renewals fail meanwhile and are retried. If they cannot
+succeed before the lease expires, the CLI loses the lease: the VACUUM still
+finishes, and the night's remaining housekeeping tasks are skipped with a
+"Not run (lease lost): …" line. They run on a later night or tick. (The
+four existing tasks all run before any housekeeping task, so none of them
+is skipped this way.)
 
 When the nightly CLI run finds the lease held by the gateway's scheduler:
 
-1. it records itself as waiting (`housekeeping.waiter` row);
+1. it records itself as waiting (`housekeeping.waiter` row, reaching at most
+   15 minutes ahead and refreshed on every poll, so a killed CLI run makes
+   the scheduler yield for 15 minutes at most);
 2. the scheduler sees the waiter before its next task, stops, and releases
    the lease (at most one housekeeping task later: `task_timeout`,
    default 10 minutes);
@@ -131,15 +147,31 @@ refused when its policy is not `on` (the message names
 `CONDUIT_TOOL_SHELL` is set (the agent's Bash tool). From the tool shell a
 due run never lets a destructive task delete.
 
+The `CONDUIT_TOOL_SHELL` refusal is best-effort: a command run some other
+way (a shell that drops the variable, a cron job the agent created) does not
+carry it. The real gate for a destructive task is its policy: it deletes
+only when `maintenance.scheduler.tasks.<name>.policy` is `on` in the config
+the owner approved (`conduit config accept`; update_config flags the whole
+`maintenance` section as data retention).
+
+**Policy `report`** makes any task, destructive or not, run as a dry run
+(due or named): `db_optimize` and `fts_optimize` then write nothing and say
+what they would do. A recorded report run counts as done for the
+schedule. **Policy `off`** keeps a task out of due runs; naming it in
+`run-task` still runs it.
+
 ## Run history
 
 `housekeeping_runs` in gateway.db (gateway DB migration 24; the CLI creates
 the tables itself on a database opened without migrating): task, trigger
 (`cli` or `scheduler`), holder, start and finish, outcome, summary, counts,
 warnings and details (counts, names and ids, never content). The newest
-100 rows per task are kept. Recorded inventories fold members' databases
-into one `member_brains` entry, so no member id stays in the history after
-the member is purged.
+100 rows per task are kept. No member id is recorded: every task folds
+members' databases into one `member_brains` entry (counts and an aggregate
+outcome), and names a member's own warning or error `member_brains#<n>`
+(its position among members) with the member's path and id removed from
+the text. The report and `/api/housekeeping` show the same folded entry.
+Log lines on stderr may name the member.
 
 ## Report
 
@@ -148,7 +180,7 @@ the member is purged.
 served from a 5-minute cache, `?refresh=1` forces a new one at most once a
 minute) return:
 
-- `inventory`: per database the file and WAL size, page size and count,
+- `inventory`: per database (members' folded into `member_brains`) the file and WAL size, page size and count,
   free pages and reclaimable bytes, and row counts of ordinary tables (FTS5
   virtual and shadow tables left out); per file family (logs, media,
   surface, members' files without their databases, uploads, daily memory,
@@ -164,8 +196,9 @@ minute) return:
 - `warnings` and `summary` (`state` ok/warn/crit, `headline`,
   `total_bytes`, `reclaimable_bytes`, `last_run`, `warnings`).
 
-The report reads only; members' stores appear by member id with sizes and
-row counts, never content.
+The report reads only; members' databases appear as one folded
+`member_brains` entry (summed sizes and page counts), never by id and never
+with content.
 
 Warnings (defaults; `maintenance.warnings`): WAL ≥ 64 MiB warn, ≥ 512 MiB
 crit; free pages ≥ 25 % of a database over 16 MiB; newest maintenance backup

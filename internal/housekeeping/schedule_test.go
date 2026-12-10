@@ -116,7 +116,8 @@ func TestFoldStates(t *testing.T) {
 	}
 	st := FoldStates(runs)
 	a := st["a"]
-	if a.LastRun == nil || a.LastRun.ID != 5 || a.LastSuccess == nil || a.LastSuccess.ID != 2 || a.FailStreak != 2 {
+	// The recorded dry run (ID 4) is a report-policy run: it counts.
+	if a.LastRun == nil || a.LastRun.ID != 5 || a.LastSuccess == nil || a.LastSuccess.ID != 4 || a.FailStreak != 1 {
 		t.Fatalf("a = last %v success %v streak %d", a.LastRun, a.LastSuccess, a.FailStreak)
 	}
 	if b := st["b"]; b.FailStreak != 0 || b.LastSuccess == nil || b.LastSuccess.ID != 7 {

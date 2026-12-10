@@ -58,7 +58,7 @@ type memLease struct {
 	released  int
 }
 
-func (l *memLease) MarkWaiting(_ context.Context, holder string, until time.Time) error {
+func (l *memLease) MarkWaiting(_ context.Context, holder string, _, until time.Time) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.waiter = &LeaseInfo{Holder: holder, Expires: until}

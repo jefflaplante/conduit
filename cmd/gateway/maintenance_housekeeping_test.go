@@ -190,3 +190,21 @@ func TestMaintenanceReport_ReadOnly(t *testing.T) {
 		t.Fatalf("report changed the database: %d sessions", got)
 	}
 }
+
+// Item 4: a housekeeping task with policy "report" runs as a dry run from
+// the CLI (`run` and `run-task`), and "off" does not run in `run`.
+func TestMaintenanceRun_TaskPolicyReportAndOff(t *testing.T) {
+	f := newMaintenanceFixture(t, config.MaintenanceConfig{Scheduler: config.MaintenanceSchedulerConfig{
+		Tasks: map[string]config.MaintenanceTaskConfig{"db_optimize": {Policy: "report"}, "fts_optimize": {Policy: "off"}},
+	}})
+	useMaintenanceFlags(t, f.cfgPath, "")
+	resetHousekeepingFlags(t)
+	out := captureMaintenanceStdout(t, func() error { return runMaintenanceTasks(nil, nil) })
+	if !strings.Contains(out, "would optimize") || strings.Contains(out, "== fts_optimize") {
+		t.Fatalf("policy report/off not applied:\n%s", out)
+	}
+	out = captureMaintenanceStdout(t, func() error { return runSpecificMaintenanceTask(nil, []string{"db_optimize"}) })
+	if !strings.Contains(out, "would optimize") {
+		t.Fatalf("run-task of a report task ran for real:\n%s", out)
+	}
+}

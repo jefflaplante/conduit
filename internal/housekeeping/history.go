@@ -214,7 +214,7 @@ func scanRun(sc interface{ Scan(...any) error }) (Run, error) {
 // folds them into TaskState: last run, last success, failure streak.
 func (h *SQLHistory) States(ctx context.Context) (map[string]TaskState, error) {
 	rows, err := h.db.QueryContext(ctx, `SELECT `+runColumns+` FROM housekeeping_runs
-		WHERE outcome != 'skipped' AND dry_run = 0 ORDER BY task, id DESC`)
+		WHERE outcome != 'skipped' ORDER BY task, id DESC`)
 	if err != nil {
 		return nil, err
 	}
@@ -235,14 +235,15 @@ func (h *SQLHistory) States(ctx context.Context) (map[string]TaskState, error) {
 }
 
 // FoldStates builds TaskStates from runs ordered newest first per task
-// (any task order). Skipped runs and dry runs are ignored: neither did the
-// work.
+// (any task order). Skipped runs are ignored. A recorded dry run counts: it
+// is a report-policy run, which is all the task is meant to do (a
+// `--dry-run` request records nothing).
 func FoldStates(runs []Run) map[string]TaskState {
 	out := map[string]TaskState{}
 	streakDone := map[string]bool{}
 	for i := range runs {
 		r := runs[i]
-		if r.Outcome == OutcomeSkipped || r.DryRun {
+		if r.Outcome == OutcomeSkipped {
 			continue
 		}
 		st := out[r.Task]

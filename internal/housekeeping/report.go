@@ -141,10 +141,13 @@ func Build(in BuildInput) *Report {
 	if rep.Inventory == nil {
 		rep.Inventory = &Inventory{Taken: in.Now.UTC()}
 	}
+	// Members' databases appear as one folded entry: the report (and
+	// /api/housekeeping) never names a member.
+	rep.Inventory = rep.Inventory.ForHistory()
 	if in.Previous != nil {
 		t := in.Previous.Taken
 		rep.PreviousAt = &t
-		rep.Growth = growth(in.Previous, rep.Inventory.ForHistory())
+		rep.Growth = growth(in.Previous, rep.Inventory)
 	}
 	var lastRun *time.Time
 	if in.Runner != nil {

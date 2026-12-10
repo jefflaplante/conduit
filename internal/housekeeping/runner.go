@@ -191,11 +191,13 @@ func (r *Runner) plan(ctx context.Context, req Request) (tasks []planned, notDue
 }
 
 // dueDry decides whether a due task runs as a dry run: always under a dry
-// run; a destructive (non-legacy) task whose policy is not on, or that runs
-// from the agent's tool shell.
+// run; any task whose policy is report (a report-only task changes
+// nothing); a destructive (non-legacy) task whose policy is not on, or that
+// runs from the agent's tool shell. Legacy tasks keep their old behaviour
+// (their policy cannot be overridden).
 func dueDry(s Spec, req Request) bool {
 	switch {
-	case req.DryRun:
+	case req.DryRun, s.Policy == PolicyReport:
 		return true
 	case !s.Destructive || s.Legacy:
 		return false
@@ -204,15 +206,19 @@ func dueDry(s Spec, req Request) bool {
 }
 
 // namedDry decides how a task named in the request runs. Legacy tasks run
-// as they always did. A destructive task deletes only with Apply, only when
-// its policy is on and never from the agent's tool shell; without Apply it
-// is a dry run.
+// as they always did. A task whose policy is report runs as a dry run. A
+// destructive task deletes only with Apply, only when its policy is on and
+// never from the agent's tool shell; without Apply it is a dry run. A
+// non-destructive task whose policy is off still runs when named: naming it
+// is the request.
 func namedDry(s Spec, req Request) (bool, error) {
 	switch {
 	case req.DryRun:
 		return true, nil
-	case !s.Destructive || s.Legacy:
+	case s.Legacy:
 		return false, nil
+	case !s.Destructive:
+		return s.Policy == PolicyReport, nil
 	case !req.Apply:
 		return true, nil
 	case s.Policy != PolicyOn:

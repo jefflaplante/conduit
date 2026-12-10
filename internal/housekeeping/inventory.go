@@ -284,15 +284,16 @@ func (t *InventoryTask) Spec() Spec {
 
 func (t *InventoryTask) Run(ctx context.Context, _ bool) Result {
 	inv := t.Collector.Collect(ctx)
+	// The run history keeps the inventory with members' databases folded
+	// into one entry: no member id outlives the member in gateway.db.
+	folded := inv.ForHistory()
 	var errs []string
-	for _, d := range inv.Databases {
+	for _, d := range folded.Databases {
 		if d.Error != "" {
 			errs = append(errs, d.Name+": "+d.Error)
 		}
 	}
-	// The run history keeps the inventory with members' databases folded
-	// into one entry: no member id outlives the member in gateway.db.
-	res := Result{OK: len(errs) == 0, Details: inv.ForHistory()}
+	res := Result{OK: len(errs) == 0, Details: folded}
 	res.Summary = "measured " + itoa(len(inv.Databases)) + " database(s) and " + itoa(len(inv.Files)) +
 		" file families, " + HumanBytes(inv.TotalBytes()) + " in all, " + HumanBytes(inv.Reclaimable()) + " reclaimable"
 	if len(errs) > 0 {
@@ -326,7 +327,8 @@ const MemberBrainsName = "member_brains"
 
 // ForHistory returns a copy of inv with every member's database folded into
 // one MemberBrainsName entry (sizes and page counts summed, no ids, no
-// paths, no table list), for the run history.
+// paths, no table list), for the run history and the report. Folding an
+// already folded inventory changes nothing.
 func (inv *Inventory) ForHistory() *Inventory {
 	out := &Inventory{Taken: inv.Taken, Files: append([]FileFamily(nil), inv.Files...)}
 	var agg *DBStats

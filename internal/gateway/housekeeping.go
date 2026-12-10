@@ -61,7 +61,10 @@ func (g *Gateway) initHousekeeping(ctx context.Context, cfg *config.Config) {
 	if db == nil || cfg == nil {
 		return
 	}
-	env := maintenance.HousekeepingEnv{Cfg: cfg, DBPath: cfg.Database.Path, DB: db, BackupDir: cfg.Maintenance.BackupDir}
+	env := maintenance.HousekeepingEnv{Cfg: cfg, DBPath: cfg.Database.Path, DB: db, BackupDir: cfg.Maintenance.BackupDir,
+		Logf: func(format string, args ...any) {
+			g.logger.Warn(fmt.Sprintf(format, args...), "component", "housekeeping")
+		}}
 	sc := cfg.Maintenance.Scheduler
 	// The existing CLI tasks are registered as stubs: the report shows
 	// their last runs (from the history); the scheduler never runs them.
@@ -198,7 +201,7 @@ func (s *housekeepingService) lastOrEmpty() *housekeeping.Report {
 }
 
 // handleHousekeeping serves GET /api/housekeeping (owner tokens: it names
-// paths and members' store sizes). ?summary=1 returns the summary block
+// paths; members' databases appear folded, never by id). ?summary=1 returns the summary block
 // only; ?refresh=1 skips the five-minute cache, at most once a minute.
 func (g *Gateway) handleHousekeeping(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {

@@ -275,3 +275,62 @@ func TestInventory_ForHistoryFoldsMembers(t *testing.T) {
 		t.Fatalf("growth = %+v", rep.Growth)
 	}
 }
+
+// Item 1: members' databases never appear by id in a DB task's result: one
+// folded outcome, errors and warnings named member_brains#n with the path
+// and id scrubbed.
+func TestDBCare_MemberTargetsFolded(t *testing.T) {
+	dir := t.TempDir()
+	present := filepath.Join(dir, "members", "m_beta", "brain.db")
+	if err := os.MkdirAll(filepath.Dir(present), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(present, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	care := &DBCare{
+		Targets: func() []DBTarget {
+			return []DBTarget{
+				{Name: "gateway", Kind: KindGateway, Path: filepath.Join(dir, "missing-gateway.db")},
+				{Name: "member_brain:m_alpha", Kind: KindMemberBrain, Member: "m_alpha", Path: filepath.Join(dir, "members", "m_alpha", "brain.db")},
+				{Name: "member_brain:m_beta", Kind: KindMemberBrain, Member: "m_beta", Path: present},
+			}
+		},
+		Open: func(path string) (*sql.DB, error) { return nil, errors.New("open " + path + ": refused for m_beta") },
+	}
+	for _, task := range []Task{&OptimizeTask{Care: care}, &FTSOptimizeTask{Care: care}, &IntegrityTask{Care: care}} {
+		res := task.Run(context.Background(), false)
+		b, _ := json.Marshal(struct {
+			R Result
+			S string
+		}{res, res.Summary})
+		for _, id := range []string{"m_alpha", "m_beta", dir} {
+			if strings.Contains(string(b), id) {
+				t.Fatalf("%s result names %q: %s", task.Spec().Name, id, b)
+			}
+		}
+		outs := res.Details.([]DBOutcome)
+		if len(outs) != 2 || outs[1].Target != MemberBrainsName || !strings.Contains(outs[1].Detail, "2 member database(s): 0 ok, 1 not present, 1 failed") {
+			t.Fatalf("%s outcomes = %+v", task.Spec().Name, outs)
+		}
+		if !strings.Contains(res.Summary, "member_brains#2: open <member database>") {
+			t.Fatalf("%s summary = %s", task.Spec().Name, res.Summary)
+		}
+	}
+}
+
+func TestIsCorrupt(t *testing.T) {
+	for msg, want := range map[string]bool{
+		"database disk image is malformed (11)": true,
+		"file is not a database (26)":           true,
+		"SQLITE_CORRUPT":                        true,
+		"unable to open database file (14)":     false,
+		"database is locked (5) (SQLITE_BUSY)":  false,
+		"context deadline exceeded":             false,
+		"open /x/brain.db: permission denied":   false,
+	} {
+		if got := IsCorrupt(errors.New(msg)); got != want {
+			t.Errorf("IsCorrupt(%q) = %v", msg, got)
+		}
+	}
+}
