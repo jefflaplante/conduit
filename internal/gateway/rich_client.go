@@ -69,6 +69,7 @@ func (g *Gateway) initSurface(cfg *config.Config) *surface.Hub {
 	hub.SetImageImporter(mediaImporter{g: g})
 	hub.SetClientDispatcher(clientDispatcher{g: g})
 	g.initSurfaceHome(hub)
+	g.initSurfaceViews(hub)
 	g.surface = hub
 	return hub
 }
@@ -199,7 +200,7 @@ func (g *Gateway) sendSurfaceSnapshot(client *Client, sessionKey string) {
 // handleClientHello records a rich client's capabilities and, when it
 // names a session it may see, attaches it and sends the current surface.
 func (g *Gateway) handleClientHello(client *Client, msg *protocol.ClientHello) {
-	capable, home, pages, info := false, false, false, false
+	capable, home, pages, views, info := false, false, false, false, false
 	for _, c := range msg.Capabilities {
 		switch c {
 		case protocol.CapabilitySessionInfoV1:
@@ -210,6 +211,8 @@ func (g *Gateway) handleClientHello(client *Client, msg *protocol.ClientHello) {
 			home = true
 		case protocol.CapabilitySurfaceHomePagesV1:
 			pages = true
+		case protocol.CapabilitySurfaceViewsV1:
+			views = true
 		}
 	}
 	client.setSurfaceCapable(capable && g.surface != nil)
@@ -218,6 +221,8 @@ func (g *Gateway) handleClientHello(client *Client, msg *protocol.ClientHello) {
 	client.setHomeCapable(home && client.Owner && client.SurfaceCapable())
 	// Pages only add to the home screen: they mean nothing without it.
 	client.setHomePagesCapable(pages)
+	// Saved views are the owner's, like the home screen.
+	client.setViewsCapable(views && client.Owner && client.SurfaceCapable())
 	// Home device state (rich_client_entities.go): owner surface clients
 	// that declared it, when home devices are on.
 	g.helloEntities(client, hasCapability(msg.Capabilities, protocol.CapabilityEntities))
@@ -247,6 +252,7 @@ func (g *Gateway) handleClientHello(client *Client, msg *protocol.ClientHello) {
 	// The home screen does not depend on the session, so it is sent even
 	// when the session below is refused.
 	g.sendHomeSnapshot(client)
+	g.sendViews(client)
 	key, ok := g.surfaceSessionFor(client, msg.SessionKey)
 	if !ok {
 		g.sendSessionInfo(client, "")

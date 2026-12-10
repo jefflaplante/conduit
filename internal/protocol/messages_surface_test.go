@@ -74,6 +74,24 @@ func TestParseRichClientMessages(t *testing.T) {
 		t.Fatalf("place = %#v", place)
 	}
 
+	show, err := ParseMessage([]byte(`{"type":"surface_view_show","name":"energy","session_key":"s"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, ok := show.(*SurfaceViewShow); !ok || v.Name != "energy" || v.SessionKey != "s" {
+		t.Fatalf("view show = %#v", show)
+	}
+
+	views, err := json.Marshal(&SurfaceViews{BaseMessage: BaseMessage{Type: TypeSurfaceViews, ID: "sv_1"},
+		Views: []surface.ViewSummary{{Name: "energy", Kind: "canvas"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(views), `"type":"surface_views"`) ||
+		!strings.Contains(string(views), `"views":[{"name":"energy","kind":"canvas","description":""}]`) {
+		t.Fatalf("surface_views = %s", views)
+	}
+
 	sync, err := ParseMessage([]byte(`{"type":"surface_sync","session_key":"s"}`))
 	if err != nil {
 		t.Fatal(err)

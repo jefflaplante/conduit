@@ -32,6 +32,8 @@ type Hub struct {
 
 	home homeState // the session-independent home screen (home.go)
 
+	views viewsState // saved views (views_hub.go)
+
 	calls clientCalls // calls to client-declared tools (client_call.go)
 }
 
