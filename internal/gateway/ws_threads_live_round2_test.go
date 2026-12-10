@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"conduit/internal/ai"
 	"conduit/internal/approval"
 	"conduit/internal/principal"
 	"conduit/internal/protocol"
@@ -65,7 +66,11 @@ func TestLiveApproval_ShownMayAnswer(t *testing.T) {
 		}
 	}
 	// Not shown: refused, nothing runs.
-	other := liveClient(t, gw, "o", "u-y", "aegis-ipad", false)
+	// A plain owner connection with another identity (a threads.v1
+	// connection writing in Main acts on Main's chat, see "Main").
+	other := newTestWSClient("o")
+	other.UserID = "u-y"
+	registerClient(gw, other)
 	other.Watch(sess.Key)
 	gw.handleWebSocketChat(context.Background(), other, &protocol.ChatMessage{SessionKey: sess.Key, Text: "yes " + tk.Code})
 	// The automation token's "yes" is not an approval reply for it.
@@ -160,7 +165,11 @@ func TestLiveApproval_BoundPromptLeavesCatchUp(t *testing.T) {
 // deadline, and a TUI turn whose client disconnects, leave their approval
 // answerable; a TUI /stop revokes.
 func TestLiveStop_OnlyDeliberateStopsRevoke(t *testing.T) {
-	gw, store, _, reg := newApprovalTurnGateway(t, true)
+	gw, store, p, reg := newApprovalTurnGateway(t, true)
+	// Every call asks for the tool: each turn here ends inside it.
+	p.toolCalls = func(int) []ai.ToolCall {
+		return []ai.ToolCall{{ID: "c", Name: "Probe", Args: map[string]interface{}{}}}
+	}
 	sess, _ := store.GetOrCreateSession("u-a", "tui_u-a")
 	notify := func(context.Context, approval.Notice) error { return nil }
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
@@ -211,7 +220,8 @@ func TestLiveJoin_PromptCap(t *testing.T) {
 	a.Watch(sess.Key)
 	s, _, ctx := startSinkTurn(gw, a, sess.Key, "r1")
 	for i := 0; i < 20; i++ {
-		s.lt.deliver(&protocol.CommandResponse{SessionKey: sess.Key, Command: "approval",
+		s.lt.deliver(&protocol.CommandResponse{BaseMessage: protocol.BaseMessage{Type: protocol.TypeCommandResponse},
+			SessionKey: sess.Key, Command: "approval",
 			Response: "APPROVAL NEEDED " + strings.Repeat("x", 8<<10), ApprovalCode: "C" + string(rune('A'+i)) + "2345"})
 	}
 	b := liveClient(t, gw, "b", "u-b", "aegis-iphone", true)

@@ -244,8 +244,14 @@ func (g *Gateway) approvalReplyInbound(client *Client, session *sessions.Session
 		if t.Code != code || t.Principal != p.ID || t.Source != wsApprovalSource {
 			continue
 		}
-		if client.LiveCapable() || g.approvalAudience().has(code, client) {
+		switch {
+		case client.LiveCapable() || g.approvalAudience().has(code, client):
 			in.ChannelID, in.UserID = t.ChannelID, t.UserID
+		case wsIdentity(client) != t.UserID:
+			// Not shown it: a threads.v1 connection writing in Main
+			// acts on Main's chat, which must not make it the ticket's
+			// user. It answers as itself (no match).
+			in.UserID = wsIdentity(client)
 		}
 		break
 	}
