@@ -45,6 +45,12 @@ func (r *Registry) SetMemberToolGate(g MemberToolGate) {
 func (r *Registry) memberRefusal(ctx context.Context, name string) (*types.ToolResult, principal.Principal, MemberToolGate) {
 	p, _ := principal.From(ctx)
 	if !p.IsMember() {
+		// Member-only tools (Notes) do not exist for the owner or the
+		// system: their notes are the workspace's memory files.
+		if principal.MemberOnly(name) {
+			return types.NewErrorResult("tool_disabled",
+				fmt.Sprintf("tool '%s' is only available in a household member's conversation", name)), p, nil
+		}
 		return nil, p, nil
 	}
 	r.mu.RLock()

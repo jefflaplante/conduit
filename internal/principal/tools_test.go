@@ -9,7 +9,7 @@ import (
 // TestMemberToolsGolden pins the member allowlist. Changing it is a
 // security decision: update the multi-user design and this list together.
 func TestMemberToolsGolden(t *testing.T) {
-	want := []string{"Canvas", "StatusUpdate", "WebFetch", "WebSearch", "Widget"}
+	want := []string{"Brain", "Canvas", "MemorySearch", "Notes", "StatusUpdate", "WebFetch", "WebSearch", "Widget"}
 	if got := MemberTools(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("MemberTools = %v, want %v", got, want)
 	}
@@ -24,16 +24,30 @@ func TestToolAllowed(t *testing.T) {
 	}
 	// Default deny: anything not listed, including a tool that does not
 	// exist yet.
-	for _, name := range []string{"Bash", "Read", "Code", "Chain", "SessionsSpawn", "MemorySearch",
-		"Brain", "Device", "Gateway", "Message", "Tts", "skill_email", "MQTT", "Home", "SomeFutureTool", ""} {
+	for _, name := range []string{"Bash", "Read", "Code", "Chain", "SessionsSpawn", "Find", "Facts",
+		"Device", "Gateway", "Message", "Tts", "skill_email", "MQTT", "Home", "SomeFutureTool", ""} {
 		if ana.ToolAllowed(name) {
 			t.Errorf("member allowed %q", name)
 		}
 	}
 	for _, p := range []Principal{Owner, System} {
-		if !p.ToolAllowed("Bash") || !p.ToolAllowed("SomeFutureTool") {
+		if !p.ToolAllowed("Bash") || !p.ToolAllowed("SomeFutureTool") || !p.ToolAllowed("Brain") {
 			t.Errorf("%s lost a tool", p)
 		}
+		// Member-only tools are hidden from everyone else.
+		for _, n := range []string{"Notes", "notes", " NOTES "} {
+			if p.ToolAllowed(n) {
+				t.Errorf("%s allowed member-only %q", p, n)
+			}
+		}
+	}
+	for _, n := range []string{"Notes", "notes"} {
+		if !ana.ToolAllowed(n) || !MemberOnly(n) {
+			t.Errorf("member-only %q", n)
+		}
+	}
+	if MemberOnly("Brain") || MemberOnly("MemorySearch") {
+		t.Error("Brain and MemorySearch are shared tool names, not member-only")
 	}
 	if (Principal{}).ToolAllowed("WebSearch") || (Principal{ID: "x", Kind: KindMember}).ToolAllowed("WebSearch") {
 		t.Error("invalid principal allowed a tool")

@@ -40,6 +40,25 @@ func (t *CanvasTool) Description() string {
 		surface.SchemaIndex()
 }
 
+// MemberDescription implements types.MemberToolDefinition: the Canvas for
+// a household member (multi-user phase 2). It lists only the built-in node
+// types, never those the owner's clients declared, and names no workspace
+// files (a member's image nodes take a url only).
+func (t *CanvasTool) MemberDescription() string {
+	return "Draw on the canvas of this conversation: the large visual work area of a rich client. " +
+		"Use it for anything better seen than read (a plan, a comparison, a timeline). " +
+		"You describe a scene as typed nodes; the client renders them in its own visual style, so never send colors, HTML or code. " +
+		"`set` replaces the whole canvas, `patch` swaps one node by id, `clear` empties it, `get` returns what is shown, `templates` lists optional ready-made layouts the client offers, `describe` returns the properties of the node types you name and the guides (it draws nothing). " +
+		"To show a picture from the web put an `image` node with `url` on the canvas. " +
+		"The canvas is a view, not a record: keep conclusions in your text reply too. " +
+		"When a canvas is attached to the conversation you are answering, your instructions contain a Display section saying so; without it, answer in text.\n\n" +
+		surface.SchemaIndexBuiltin()
+}
+
+// MemberParameters implements types.MemberToolDefinition (nil: the same
+// parameters as the owner's).
+func (t *CanvasTool) MemberParameters() map[string]interface{} { return nil }
+
 func (t *CanvasTool) Parameters() map[string]interface{} {
 	props := map[string]interface{}{
 		"action": map[string]interface{}{
@@ -120,7 +139,7 @@ func (t *CanvasTool) Execute(ctx context.Context, args map[string]interface{}) (
 		return templatesResult(ctx, t.hub), nil
 
 	case "describe":
-		return describeResult(args), nil
+		return describeResult(ctx, args), nil
 
 	case "save", "show", "views", "forget":
 		return t.canvasViewAction(ctx, action, args), nil

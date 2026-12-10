@@ -41,6 +41,9 @@ func nodeArg(args map[string]interface{}, key string) (surface.Node, error) {
 // resolveImages imports the pictures a scene names (surface/image.go). It
 // returns a failure result when one cannot be shown, nil otherwise.
 func resolveImages(ctx context.Context, hub *surface.Hub, node surface.Node) *types.ToolResult {
+	if res := memberClientNodeRefusal(ctx, node); res != nil {
+		return res
+	}
 	if _, err := hub.ResolveImages(ctx, node); err != nil {
 		return failure("invalid_image", err.Error(),
 			"`path` must be a PNG, JPEG, GIF, WebP, TIFF or SVG file inside the workspace; write the file before showing it",
@@ -101,12 +104,16 @@ func stringsArg(args map[string]interface{}, key string) []string {
 // describeResult answers the describe action: the properties and notes of
 // the node types asked for, and a guide. It reads no session and changes
 // nothing, so it works with no client attached.
-func describeResult(args map[string]interface{}) *types.ToolResult {
+func describeResult(ctx context.Context, args map[string]interface{}) *types.ToolResult {
 	nodes := stringsArg(args, "nodes")
 	guide := stringArg(args, "guide")
+	describe := surface.Describe
+	if p, _ := principal.From(ctx); p.IsMember() {
+		describe = surface.DescribeBuiltin // never the owner's clients' node types
+	}
 	return &types.ToolResult{
 		Success: true,
-		Content: surface.Describe(nodes, guide),
+		Content: describe(nodes, guide),
 		Data:    map[string]interface{}{"nodes": nodes, "guide": guide},
 	}
 }
@@ -286,4 +293,17 @@ func selfTest(hub *surface.Hub, name string, caps []string) *types.SelfTestResul
 	}
 	res.TestDuration = time.Since(start)
 	return res
+}
+
+// memberClientNodeRefusal refuses a member's scene that uses a node type
+// one of the owner's clients declared (multi-user phase 2): those types
+// are the owner's clients' vocabulary and are never described to members.
+func memberClientNodeRefusal(ctx context.Context, node surface.Node) *types.ToolResult {
+	if p, _ := principal.From(ctx); !p.IsMember() {
+		return nil
+	}
+	if typ, ok := surface.FirstClientNode(node); ok {
+		return failure("invalid_scene", fmt.Sprintf("unknown node type %q", typ), describeHint)
+	}
+	return nil
 }

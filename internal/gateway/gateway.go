@@ -72,6 +72,9 @@ type Gateway struct {
 	// struct-literal test gateways, which then refuse every member.
 	members     *members.Store
 	memberAudit *members.Auditor
+	// memberStores are members' own notes, profiles and Brains (phase 2,
+	// member_stores.go); nil in struct-literal test gateways.
+	memberStores *memberStores
 
 	config           *config.Config
 	logger           *slog.Logger
@@ -452,6 +455,11 @@ func New(cfg *config.Config) (*Gateway, error) {
 	// Initialize optional SPAR reflection store (requires Brain for its database).
 	gw.cognition.initReflection(cfg, executionEngine, logger)
 
+	// Multi-user: the members registry and members' own stores exist
+	// before the tool services, which bind member tools to them. Neither
+	// reads nor creates anything until a member acts.
+	gw.members, gw.memberAudit = initMembers(cfg, logger)
+	gw.memberStores = newMemberStores(cfg, gw.members, sessionStore, gw.auditMember, logger)
 	toolsRegistry.SetServices(gw.buildToolServices(cfg, sessionStore, aiRouter, debugBuffer, skillsManager))
 	// conduit-25lt.2: shadow mode for tools. Taps on surface actions with
 	// a fixed MQTT publish use the same engine (its table is enforced for
@@ -459,8 +467,6 @@ func New(cfg *config.Config) (*Gateway, error) {
 	// service as the tool (an adapter over gw.mqttService: one broker
 	// connection).
 	gw.actionMQTT.audit = initToolPolicy(cfg, toolsRegistry, logger)
-	// Multi-user phase 1: member tool quotas and audit at ExecuteTool.
-	gw.members, gw.memberAudit = initMembers(cfg, logger)
 	// Owner searches and listings filter members' sessions only once the
 	// install has (or had) members; before that their SQL is unchanged.
 	if gw.sessions != nil {
@@ -486,6 +492,8 @@ func New(cfg *config.Config) (*Gateway, error) {
 
 	// Update agent with the now-registered tools
 	agentSystem.SetTools(aiTools)
+	// Phase 2: a member's prompt carries their own profile and memory.
+	agentSystem.SetMemberMemory(gw.memberStores)
 
 	// Wire brain service into agent for Situation Awareness prompt section
 	if gw.cognition.BrainEnabled() {

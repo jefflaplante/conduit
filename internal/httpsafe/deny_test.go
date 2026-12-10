@@ -65,3 +65,11 @@ func TestHostPrefixesUsesInterfaces(t *testing.T) {
 		t.Fatalf("HostPrefixes = %v", got)
 	}
 }
+
+// A digits-and-dots entry that is not an IP address is a typo, not a host.
+func TestParseDenyList_MistypedIPIsBad(t *testing.T) {
+	_, hosts, bad := ParseDenyList([]string{"203.0.113.300", "1.2.3", "router.example"})
+	if len(bad) != 2 || len(hosts) != 1 {
+		t.Fatalf("hosts %v bad %v", hosts, bad)
+	}
+}

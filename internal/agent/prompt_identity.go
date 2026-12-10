@@ -3,6 +3,8 @@ package agent
 import (
 	"fmt"
 	"strings"
+
+	"conduit/internal/principal"
 )
 
 // defaultOperatingPrinciples are used when no custom principles are configured.
@@ -66,6 +68,11 @@ func (pb *PromptBuilder) buildToolingSection() string {
 	for _, tool := range pb.tools {
 		if strings.HasPrefix(tool.Name, "skill_") {
 			skillTools++
+			continue
+		}
+		// Member-only tools (Notes) are not the owner's (multi-user
+		// phase 2); the catalog leaves them out too.
+		if principal.MemberOnly(tool.Name) {
 			continue
 		}
 		toolNames = append(toolNames, tool.Name)

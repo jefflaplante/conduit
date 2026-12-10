@@ -129,6 +129,8 @@ func (m gatewayMemberGate) RecordMemberTool(ctx context.Context, p principal.Pri
 type gatewayTurnMembers struct{ g *Gateway }
 
 func (m gatewayTurnMembers) AdmitMemberTurn(p principal.Principal, model string) (members.Member, func(), error) {
+	// Close the memory of members who were disabled or removed since.
+	m.g.memberStores.sweep()
 	mem, err := m.g.memberFor(p)
 	if err != nil {
 		return members.Member{}, nil, err

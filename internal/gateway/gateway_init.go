@@ -134,7 +134,16 @@ func (g *Gateway) buildToolServices(
 		home = g
 	}
 
+	// Multi-user phase 2: members' own stores, reached only through
+	// ToolServices.For. Assigned only when set, so a nil *memberStores
+	// never becomes a non-nil interface.
+	var memberStoresSvc types.MemberStores
+	if g.memberStores != nil {
+		memberStoresSvc = g.memberStores
+	}
+
 	return &tools.ToolServices{
+		Members:       memberStoresSvc,
 		Home:          home,
 		Approvals:     approvals,
 		SessionStore:  sessionStore,

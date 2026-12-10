@@ -80,7 +80,9 @@ func MemberRootCmd() *cobra.Command {
 		Long: `Manage household members: people who may talk to the assistant without
 any of the owner's access. A member sees none of the owner's messages,
 memory, files, accounts or devices, and gets a small fixed tool set
-(web search and fetch, status updates, their own canvas and widgets).
+(web search and fetch, status updates, their own canvas and widgets, and
+their own private notes, profile and memory, kept in
+<data_dir>/members/<id>/ and searchable only by them).
 
 Members are kept in <data_dir>/members/members.json. Before adding the
 first member, review SOUL.md: it is shown to members.`,
@@ -229,13 +231,19 @@ func memberRemoveCmd() *cobra.Command {
 		Use:   "remove <name>",
 		Short: "Remove a member: revoke their access and delete their registry entry",
 		Long: `Remove a member: revoke their tokens, unpair their chats and delete the
-registry entry. With --purge, also delete <data_dir>/members/<id>/ (their
-usage ledger) after you type the member id to confirm.
+registry entry. The registry keeps a tombstone: the id is never given to
+another member.
 
-Their conversations stay in the gateway database, still marked as theirs
-and still hidden from the owner's tools. The registry keeps a tombstone:
-the id is never given to another member, so no later member can reach
-those conversations.`,
+Without --purge their conversations stay in the gateway database, still
+marked as theirs and hidden from the owner's tools, and their notes,
+profile and memory stay in <data_dir>/members/<id>/.
+
+With --purge (after you type the member id to confirm) everything of
+theirs is deleted: their sessions and messages from the gateway database
+in one transaction (with the session surfaces and dead-lettered messages),
+their messages from the search index, and <data_dir>/members/<id>/ (notes,
+profile, memory database, usage ledger). Running remove --purge again on a
+removed member finishes a purge that was interrupted.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id, err := members.IDFromSlug(args[0])
@@ -246,38 +254,45 @@ those conversations.`,
 			if err != nil {
 				return err
 			}
-			if _, ok := f.Get(id); !ok {
+			_, listed := f.Get(id)
+			if !listed && !(purge && f.WasRemoved(id)) {
 				return fmt.Errorf("no member %s", id)
 			}
 			out := cmd.OutOrStdout()
+			dir := filepath.Join(filepath.Dir(path), id)
 			if purge && !yes {
-				fmt.Fprintf(out, "This deletes %s permanently. Type %s to confirm: ", filepath.Join(filepath.Dir(path), id), id)
+				fmt.Fprintf(out, "This deletes %s and all of %s's conversations permanently. Type %s to confirm: ", dir, id, id)
 				line, _ := bufio.NewReader(cmd.InOrStdin()).ReadString('\n')
 				if strings.TrimSpace(line) != id {
 					return errors.New("not confirmed; nothing was changed")
 				}
 			}
-			if err := revokeMemberAccess(out, id); err != nil {
-				return fmt.Errorf("%w; the registry entry was kept", err)
-			}
-			if err := f.Remove(id, time.Now()); err != nil {
-				return err
-			}
-			if err := members.Save(path, f); err != nil {
-				return err
-			}
-			fmt.Fprintf(out, "Member %s removed.\n", id)
-			if purge {
-				dir := filepath.Join(filepath.Dir(path), id)
-				if err := os.RemoveAll(dir); err != nil {
-					return fmt.Errorf("purge %s: %w", dir, err)
+			if listed {
+				if err := revokeMemberAccess(out, id); err != nil {
+					return fmt.Errorf("%w; the registry entry was kept", err)
 				}
-				fmt.Fprintf(out, "Deleted %s.\n", dir)
+				if err := f.Remove(id, time.Now()); err != nil {
+					return err
+				}
+				if err := members.Save(path, f); err != nil {
+					return err
+				}
+				fmt.Fprintf(out, "Member %s removed.\n", id)
 			}
+			if !purge {
+				return nil
+			}
+			if err := purgeMemberConversations(cmd.Context(), out, id); err != nil {
+				return fmt.Errorf("%w; run `conduit member remove %s --purge` again to finish", err, strings.TrimPrefix(id, "m_"))
+			}
+			if err := os.RemoveAll(dir); err != nil {
+				return fmt.Errorf("purge %s: %w", dir, err)
+			}
+			fmt.Fprintf(out, "Deleted %s.\n", dir)
 			return nil
 		},
 	}
-	cmd.Flags().BoolVar(&purge, "purge", false, "Also delete the member's directory")
+	cmd.Flags().BoolVar(&purge, "purge", false, "Also delete the member's conversations, notes, profile and memory")
 	cmd.Flags().BoolVar(&yes, "yes", false, "Do not ask for confirmation")
 	return cmd
 }

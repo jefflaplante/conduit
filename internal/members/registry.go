@@ -53,6 +53,15 @@ type Limits struct {
 	// TurnReserveUSD is set aside for each turn at admission: a turn is
 	// refused when recorded spend plus this reserve exceeds a cap.
 	TurnReserveUSD float64 `json:"turn_reserve_usd,omitempty"`
+
+	// Member memory (phase 2): caps on the member's own stores under
+	// <data_dir>/members/<id>/. A write past a cap is refused with an
+	// error that says which; nothing is evicted silently.
+	MaxNotes        int   `json:"max_notes,omitempty"`
+	MaxNoteBytes    int   `json:"max_note_bytes,omitempty"`
+	MaxProfileBytes int   `json:"max_profile_bytes,omitempty"`
+	MaxBrainEntries int   `json:"max_brain_entries,omitempty"`
+	MaxStoreBytes   int64 `json:"max_store_bytes,omitempty"`
 }
 
 // Default limits, applied to every zero field (design 5.7 proposal).
@@ -63,6 +72,12 @@ const (
 	DefaultMaxToolRounds   = 12
 	DefaultWebSearchPerDay = 100
 	DefaultTurnReserveUSD  = 0.10
+
+	DefaultMaxNotes        = 200
+	DefaultMaxNoteBytes    = 16 << 10
+	DefaultMaxProfileBytes = 4 << 10
+	DefaultMaxBrainEntries = 1000
+	DefaultMaxStoreBytes   = 32 << 20
 )
 
 // Effective returns l with defaults filled in.
@@ -84,6 +99,21 @@ func (l Limits) Effective() Limits {
 	}
 	if l.TurnReserveUSD <= 0 {
 		l.TurnReserveUSD = DefaultTurnReserveUSD
+	}
+	if l.MaxNotes <= 0 {
+		l.MaxNotes = DefaultMaxNotes
+	}
+	if l.MaxNoteBytes <= 0 {
+		l.MaxNoteBytes = DefaultMaxNoteBytes
+	}
+	if l.MaxProfileBytes <= 0 {
+		l.MaxProfileBytes = DefaultMaxProfileBytes
+	}
+	if l.MaxBrainEntries <= 0 {
+		l.MaxBrainEntries = DefaultMaxBrainEntries
+	}
+	if l.MaxStoreBytes <= 0 {
+		l.MaxStoreBytes = DefaultMaxStoreBytes
 	}
 	return l
 }

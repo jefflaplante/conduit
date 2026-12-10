@@ -47,6 +47,23 @@ func (t *WidgetTool) Description() string {
 		"`save`/`show`/`save_page`/`show_page`: saved views; `patch` with `data` updates a home tile's fields (guide `views`)."
 }
 
+// MemberDescription implements types.MemberToolDefinition: the Widget
+// tool for a household member (multi-user phase 2), who pins widgets to
+// their own conversation only; the home screen is the owner's.
+func (t *WidgetTool) MemberDescription() string {
+	return "Pin small, persistent widgets to this conversation in a rich client's dock. " +
+		"Use a widget for something worth keeping in view across turns: a timer, a short checklist, a number being watched. " +
+		"Widgets stay until removed, so keep them few and current. " +
+		"`put` creates or replaces a widget by id, `patch` swaps one node inside it, `remove` unpins it, `clear` unpins all, `list` shows what is pinned. " +
+		"Widget scenes use the same node types as the Canvas tool; keep them compact. " +
+		"`describe` returns the properties of the node types in `nodes` and the guide in `guide` (" + strings.Join(surface.GuideNames(), ", ") + "). " +
+		"There is no home screen here: slot `home`, pages, saved views and refresh schedules are not available."
+}
+
+// MemberParameters implements types.MemberToolDefinition (nil: the same
+// parameters as the owner's).
+func (t *WidgetTool) MemberParameters() map[string]interface{} { return nil }
+
 // HomeTileIDs are the built-in home-screen tiles a rich client starts with.
 // A home-slot widget with one of these ids takes that tile over.
 var HomeTileIDs = surface.HomeBuiltInTiles
@@ -238,7 +255,7 @@ func (t *WidgetTool) Execute(ctx context.Context, args map[string]interface{}) (
 		return apply(ctx, t.hub, "All widgets of this conversation removed (home tiles are untouched)", &surface.Op{Op: surface.OpWidgetClear}), nil
 
 	case "describe":
-		return describeResult(args), nil
+		return describeResult(ctx, args), nil
 
 	case "place", "pages", "page_set", "page_remove":
 		return t.pageAction(ctx, action, args), nil

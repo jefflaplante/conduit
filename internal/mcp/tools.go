@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 
+	"conduit/internal/principal"
 	"conduit/internal/tools/types"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -30,7 +31,9 @@ func FilterToolsForMCP(registry types.ToolRegistry) map[string]types.Tool {
 	all := registry.GetAvailableTools()
 	filtered := make(map[string]types.Tool, len(all))
 	for name, tool := range all {
-		if !mcpExcludedTools[name] {
+		// Member-only tools (Notes) never run for MCP, the system
+		// principal (multi-user phase 2).
+		if !mcpExcludedTools[name] && !principal.MemberOnly(name) {
 			filtered[name] = tool
 		}
 	}

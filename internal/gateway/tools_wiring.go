@@ -101,6 +101,12 @@ func convertToolsToAIFormat(registry *tools.Registry) []ai.Tool {
 			Description: description,
 			Parameters:  params,
 		}
+		// Multi-user phase 2: a tool's member variant (no owner examples,
+		// action docs or schema hints) for members' catalogs.
+		if mtd, ok := tool.(types.MemberToolDefinition); ok {
+			aiTool.MemberDescription = mtd.MemberDescription()
+			aiTool.MemberParameters = mtd.MemberParameters()
+		}
 		aiTools = append(aiTools, aiTool)
 	}
 

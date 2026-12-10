@@ -382,6 +382,55 @@ var layoutProps = map[string]propSpec{
 
 // NodeTypes returns the accepted node type names, built in and
 // client-declared, sorted.
+// BuiltinNodeTypes is NodeTypes without the client-declared types.
+func BuiltinNodeTypes() []string {
+	out := make([]string, 0, len(specs))
+	for name := range specs {
+		out = append(out, name)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// IsClientNode reports whether typ is a node type a client declared
+// (never a built-in type).
+func IsClientNode(typ string) bool {
+	if _, builtin := specs[typ]; builtin {
+		return false
+	}
+	_, ok := clientNodeFor(typ)
+	return ok
+}
+
+// FirstClientNode returns the type of the first node in the scene under n
+// whose type a client declared, if any. A household member's scenes may
+// not use them: those types are the owner's clients' vocabulary.
+func FirstClientNode(n interface{}) (string, bool) {
+	switch v := n.(type) {
+	case map[string]interface{}:
+		if typ, ok := v["type"].(string); ok && IsClientNode(typ) {
+			return typ, true
+		}
+		keys := make([]string, 0, len(v))
+		for k := range v {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			if typ, ok := FirstClientNode(v[k]); ok {
+				return typ, true
+			}
+		}
+	case []interface{}:
+		for _, c := range v {
+			if typ, ok := FirstClientNode(c); ok {
+				return typ, true
+			}
+		}
+	}
+	return "", false
+}
+
 func NodeTypes() []string {
 	out := make([]string, 0, len(specs))
 	for name := range specs {

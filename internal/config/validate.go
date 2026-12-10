@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"conduit/internal/httpsafe"
 )
 
 // multiError accumulates multiple validation errors and renders them as a
@@ -262,6 +264,7 @@ func (c *Config) ValidateSemantic() error {
 	validateWorkspacePaths(&me, c.Workspace)
 	validateRateLimiting(&me, c.RateLimiting)
 	validateToolsList(&me, c.Tools)
+	validateWebMemberDeny(&me, c.Tools.Web) // multi-user: phase 1 review
 	validateRestartResume(&me, c.RestartResume)
 	validateCallLog(&me, c.AI.CallLog)
 	validateMaintenance(&me, c.Maintenance)               // conduit-2cxu
@@ -288,4 +291,14 @@ func validateRestartResume(me *multiError, v string) {
 		return
 	}
 	me.add("restart_resume must be %q, %q or %q (got %q)", RestartResumeNotice, RestartResumeAuto, RestartResumeOff, v)
+}
+
+// validateWebMemberDeny refuses tools.web.member_deny entries that are
+// neither a network (CIDR or IP literal) nor a host name. WebFetch used to
+// drop them silently at use, so a typo left a member able to reach the
+// address the owner meant to close.
+func validateWebMemberDeny(me *multiError, web WebToolsConfig) {
+	if _, _, bad := httpsafe.ParseDenyList(web.MemberDeny); len(bad) > 0 {
+		me.add("tools.web.member_deny: %q is not a CIDR, IP address or host name", bad)
+	}
 }

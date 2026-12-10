@@ -1,0 +1,94 @@
+package types
+
+import (
+	"context"
+
+	"conduit/internal/members"
+	"conduit/internal/principal"
+)
+
+// Member memory (multi-user design 5.2 and 7, phase 2). A household
+// member's notes, profile, Brain and conversations are their own stores,
+// files under <data_dir>/members/<id>/ plus the sessions recorded for
+// their principal. Tools reach them only through ToolServices.For, which
+// builds a services value holding nothing but those stores: a member's
+// turn cannot be handed the owner's Brain, search index, session store,
+// workspace or configuration, because the value it gets has none of them.
+
+// NotesService is one member's notes and profile (members.Notes behind the
+// gateway's audit and limits).
+type NotesService interface {
+	List(ctx context.Context) ([]members.NoteInfo, error)
+	Read(ctx context.Context, name string) (string, error)
+	Write(ctx context.Context, name, content string) (int, error)
+	Append(ctx context.Context, name, content string) (int, error)
+	Delete(ctx context.Context, name string) error
+	Search(ctx context.Context, query string, limit int) ([]members.NoteHit, error)
+	Profile(ctx context.Context) (string, error)
+	SetProfile(ctx context.Context, content string) (int, error)
+}
+
+// MemberMessage is one hit from a member's own conversations.
+type MemberMessage struct {
+	SessionKey string  `json:"session_key"`
+	Role       string  `json:"role"`
+	Content    string  `json:"content"`
+	Timestamp  string  `json:"timestamp"`
+	Score      float64 `json:"score"`
+}
+
+// MemberMessageSearcher searches the messages of the sessions recorded for
+// one member, filtered in SQL before ranking and LIMIT.
+type MemberMessageSearcher interface {
+	SearchOwnMessages(ctx context.Context, query string, limit int) ([]MemberMessage, error)
+}
+
+// MemberView is what MemberStores returns for one member. A nil field is a
+// store the member does not have (Brain off in the config).
+type MemberView struct {
+	Brain    BrainService
+	Notes    NotesService
+	Messages MemberMessageSearcher
+}
+
+// MemberStores resolves member stores. The gateway implements it; it
+// refuses (nil fields) a member who is not registered and active.
+type MemberStores interface {
+	For(p principal.Principal) MemberView
+}
+
+// For returns the services a tool may use for p. The owner and the system
+// get s unchanged (what they had before members existed). A member gets a
+// new value holding only the member's own stores, the HTTP client and the
+// session surface; every other service is nil, so a tool that reaches for
+// one fails closed. With no Members resolver a member gets nothing.
+func (s *ToolServices) For(p principal.Principal) *ToolServices {
+	if s == nil {
+		return &ToolServices{}
+	}
+	if !p.IsMember() {
+		return s
+	}
+	out := &ToolServices{WebClient: s.WebClient, Surface: s.Surface}
+	if s.Members == nil {
+		return out
+	}
+	v := s.Members.For(p)
+	out.Brain, out.Notes, out.MemberMessages = v.Brain, v.Notes, v.Messages
+	return out
+}
+
+// ForContext is For with the principal of ctx (none = system).
+func (s *ToolServices) ForContext(ctx context.Context) *ToolServices {
+	p, _ := principal.From(ctx)
+	return s.For(p)
+}
+
+// MemberToolDefinition is implemented by tools whose member variant has
+// its own description or parameters (a member's Brain has no REM cycle;
+// a member's Canvas lists no owner-declared node types). The member
+// catalog uses these instead of Description and Parameters.
+type MemberToolDefinition interface {
+	MemberDescription() string
+	MemberParameters() map[string]interface{}
+}

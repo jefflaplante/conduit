@@ -60,46 +60,8 @@ func (c *CognitionService) initBrain(cfg *config.Config, logger *slog.Logger) {
 	if brainDBPath == "" {
 		brainDBPath = config.DeriveBrainDBPath(cfg.Database.Path)
 	}
-	var brainOpts []brain.Option
-	brainOpts = append(brainOpts, brain.WithRecallEventsPath(cfg.RecallEventsPath())) // conduit-31jg.40
-	if cfg.Brain.MaxLTMEntries > 0 {
-		brainOpts = append(brainOpts, brain.WithMaxLTMEntries(cfg.Brain.MaxLTMEntries))
-	}
-	if cfg.Brain.AutoFlushSeconds > 0 {
-		brainOpts = append(brainOpts, brain.WithAutoFlushInterval(time.Duration(cfg.Brain.AutoFlushSeconds)*time.Second))
-	}
-	if cfg.Brain.ConsolidateThreshold > 0 {
-		brainOpts = append(brainOpts, brain.WithConsolidateThreshold(cfg.Brain.ConsolidateThreshold))
-	}
-	if cfg.Brain.EvictThreshold > 0 {
-		brainOpts = append(brainOpts, brain.WithEvictThreshold(cfg.Brain.EvictThreshold))
-	}
-	brainOpts = append(brainOpts, brain.WithAutoPromote(cfg.Brain.AutoPromote))
-	if cfg.Brain.WMGracePeriodSeconds > 0 {
-		brainOpts = append(brainOpts, brain.WithWMGracePeriod(time.Duration(cfg.Brain.WMGracePeriodSeconds)*time.Second))
-	}
-	if cfg.Brain.AccessWeight > 0 {
-		brainOpts = append(brainOpts, brain.WithAccessWeight(cfg.Brain.AccessWeight))
-	}
-	if cfg.Brain.RecencyWeight > 0 {
-		brainOpts = append(brainOpts, brain.WithRecencyWeight(cfg.Brain.RecencyWeight))
-	}
-	if cfg.Brain.TierWeight > 0 {
-		brainOpts = append(brainOpts, brain.WithTierWeight(cfg.Brain.TierWeight))
-	}
-	if cfg.Brain.RecencyDecayRate > 0 {
-		brainOpts = append(brainOpts, brain.WithRecencyDecayRate(cfg.Brain.RecencyDecayRate))
-	}
-	if cfg.Brain.AccessCountCap > 0 {
-		brainOpts = append(brainOpts, brain.WithAccessCountCap(cfg.Brain.AccessCountCap))
-	}
-	if cfg.Brain.WarmthInjectFloor > 0 {
-		brainOpts = append(brainOpts, brain.WithWarmthInjectFloor(cfg.Brain.WarmthInjectFloor))
-	}
-	if cfg.Brain.WarmthInjectLimit != 0 {
-		brainOpts = append(brainOpts, brain.WithWarmthInjectLimit(cfg.Brain.WarmthInjectLimit))
-	}
-	brainOpts = append(brainOpts, brainCapacityOptions(cfg.Brain)...) // conduit-31jg.53
+	// conduit-31jg.40: the owner's Brain logs recalls for brain_spread.
+	brainOpts := append([]brain.Option{brain.WithRecallEventsPath(cfg.RecallEventsPath())}, brainConfigOptions(cfg.Brain)...)
 	brainSvc, brainErr := brain.New(brainDBPath, brainOpts...)
 	if brainErr != nil {
 		logger.Warn("failed to initialize brain, continuing without", "error", brainErr)
@@ -223,4 +185,52 @@ func (c *CognitionService) Stop() error {
 		return c.Brain.Close()
 	}
 	return nil
+}
+
+// brainConfigOptions are the brain.New options the brain config sets,
+// shared by the owner's Brain and members' Brains (multi-user phase 2), so
+// every opener passes the configured recency weight that brain migration 9
+// depends on. The recall-events log is the owner's only: it lives in the
+// owner's workspace.
+func brainConfigOptions(bc config.BrainConfig) []brain.Option {
+	var opts []brain.Option
+	if bc.MaxLTMEntries > 0 {
+		opts = append(opts, brain.WithMaxLTMEntries(bc.MaxLTMEntries))
+	}
+	if bc.AutoFlushSeconds > 0 {
+		opts = append(opts, brain.WithAutoFlushInterval(time.Duration(bc.AutoFlushSeconds)*time.Second))
+	}
+	if bc.ConsolidateThreshold > 0 {
+		opts = append(opts, brain.WithConsolidateThreshold(bc.ConsolidateThreshold))
+	}
+	if bc.EvictThreshold > 0 {
+		opts = append(opts, brain.WithEvictThreshold(bc.EvictThreshold))
+	}
+	opts = append(opts, brain.WithAutoPromote(bc.AutoPromote))
+	if bc.WMGracePeriodSeconds > 0 {
+		opts = append(opts, brain.WithWMGracePeriod(time.Duration(bc.WMGracePeriodSeconds)*time.Second))
+	}
+	if bc.AccessWeight > 0 {
+		opts = append(opts, brain.WithAccessWeight(bc.AccessWeight))
+	}
+	if bc.RecencyWeight > 0 {
+		opts = append(opts, brain.WithRecencyWeight(bc.RecencyWeight))
+	}
+	if bc.TierWeight > 0 {
+		opts = append(opts, brain.WithTierWeight(bc.TierWeight))
+	}
+	if bc.RecencyDecayRate > 0 {
+		opts = append(opts, brain.WithRecencyDecayRate(bc.RecencyDecayRate))
+	}
+	if bc.AccessCountCap > 0 {
+		opts = append(opts, brain.WithAccessCountCap(bc.AccessCountCap))
+	}
+	if bc.WarmthInjectFloor > 0 {
+		opts = append(opts, brain.WithWarmthInjectFloor(bc.WarmthInjectFloor))
+	}
+	if bc.WarmthInjectLimit != 0 {
+		opts = append(opts, brain.WithWarmthInjectLimit(bc.WarmthInjectLimit))
+	}
+	opts = append(opts, brainCapacityOptions(bc)...) // conduit-31jg.53
+	return opts
 }
