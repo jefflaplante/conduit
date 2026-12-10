@@ -39,10 +39,13 @@ func memberCatalog(ctx context.Context, session *sessions.Session, tools []Tool)
 		if t.MemberDescription != "" {
 			t.Description = t.MemberDescription
 		}
+		if t.MemberHomeDescription != "" && principal.HomeEnabled(ctx, p) {
+			t.Description = t.MemberHomeDescription
+		}
 		if t.MemberParameters != nil {
 			t.Parameters = t.MemberParameters
 		}
-		t.MemberDescription, t.MemberParameters = "", nil
+		t.MemberDescription, t.MemberParameters, t.MemberHomeDescription = "", nil, ""
 		out = append(out, t)
 	}
 	return out

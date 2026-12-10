@@ -79,6 +79,9 @@ type Gateway struct {
 	// (phase 3, household*.go); nil in struct-literal test gateways,
 	// which then share nothing.
 	household *household
+	// memberHome sends members' home screens (phase 4,
+	// rich_client_member_home.go).
+	memberHome memberHomeSender
 
 	config           *config.Config
 	logger           *slog.Logger

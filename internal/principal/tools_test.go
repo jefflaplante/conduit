@@ -9,7 +9,7 @@ import (
 // TestMemberToolsGolden pins the member allowlist. Changing it is a
 // security decision: update the multi-user design and this list together.
 func TestMemberToolsGolden(t *testing.T) {
-	want := []string{"Brain", "Canvas", "MemorySearch", "Notes", "Relay", "Shared", "StatusUpdate", "WebFetch", "WebSearch", "Widget"}
+	want := []string{"Brain", "Canvas", "Home", "MemorySearch", "Notes", "Relay", "Shared", "StatusUpdate", "WebFetch", "WebSearch", "Widget"}
 	if got := MemberTools(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("MemberTools = %v, want %v", got, want)
 	}
@@ -25,10 +25,14 @@ func TestToolAllowed(t *testing.T) {
 	// Default deny: anything not listed, including a tool that does not
 	// exist yet.
 	for _, name := range []string{"Bash", "Read", "Code", "Chain", "SessionsSpawn", "Find", "Facts",
-		"Device", "Gateway", "Message", "Tts", "skill_email", "MQTT", "Home", "SomeFutureTool", ""} {
+		"Device", "Gateway", "Message", "Tts", "skill_email", "MQTT", "SomeFutureTool", ""} {
 		if ana.ToolAllowed(name) {
 			t.Errorf("member allowed %q", name)
 		}
+	}
+	// Home is on the list but needs the member's home switch (phase 4).
+	if ToolAllowedIn(With(context.Background(), ana), ana, "Home") {
+		t.Error("member allowed Home without the home switch")
 	}
 	for _, p := range []Principal{Owner, System} {
 		if !p.ToolAllowed("Bash") || !p.ToolAllowed("SomeFutureTool") || !p.ToolAllowed("Brain") {

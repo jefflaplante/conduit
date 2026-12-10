@@ -108,10 +108,14 @@ func (r *TurnRunner) admitPrincipal(ctx context.Context, session *sessions.Sessi
 	ctx = principal.WithDisplayName(ctx, mem.DisplayName)
 	// Phase 2: the member's memory tools and prompt sections exist only
 	// when their registry entry turns memory on.
-	ctx = principal.WithMemory(ctx, mem.Limits.Memory)
+	// A guest never has memory (MemoryOn), whatever the entry says.
+	ctx = principal.WithMemory(ctx, mem.MemoryOn())
 	// Phase 3: the household tools and published notes exist only when
 	// the member's sharing switch is on.
 	ctx = principal.WithSharing(ctx, mem.Limits.Sharing)
+	// Phase 4: the member's home screen, granted devices and Home tool
+	// exist only when the member's home switch is on.
+	ctx = principal.WithHome(ctx, mem.HomeOn())
 	ctx = tools.WithMaxToolRounds(ctx, mem.Limits.Effective().MaxToolRounds)
 	ctx = tools.WithRoundGuard(ctx, func() string {
 		if r.members.MemberOverBudget(mem, calls.Usage().CostUSD) {

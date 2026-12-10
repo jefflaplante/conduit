@@ -32,6 +32,8 @@ type Hub struct {
 
 	home homeState // the session-independent home screen (home.go)
 
+	members memberHomes // household members' own home screens (home_members.go)
+
 	views viewsState // saved views (views_hub.go)
 
 	calls clientCalls // calls to client-declared tools (client_call.go)
@@ -41,6 +43,7 @@ type Hub struct {
 func NewHub(store *Store) *Hub {
 	h := &Hub{store: store}
 	h.home.store = NewStore(store.lim, 1)
+	h.members.store = NewStore(store.lim, maxMemberHomesCached)
 	return h
 }
 

@@ -33,6 +33,7 @@ func (g *Gateway) initSurfaceHome(hub *surface.Hub) {
 		g.logger.Warn("saved home tiles were left out: their scene no longer validates, or they have no scene and are not a built-in tile",
 			"tiles", ids)
 	})
+	g.initMemberHome(hub)
 }
 
 // HomeCapable reports whether the client is shown the home screen.
@@ -127,8 +128,12 @@ func (g *Gateway) handleSurfaceDismiss(client *Client, msg *protocol.SurfaceDism
 	if g.surface == nil {
 		return
 	}
-	// The home screen is the owner's; HomeCapable is only ever true for an
-	// owner connection (handleClientHello).
+	if client.MemberHomeCapable() && (msg.Scope == "" || msg.Scope == surface.HomeScope) && surface.ValidID(msg.WidgetID) {
+		g.handleMemberDismiss(client, msg)
+		return
+	}
+	// The owner's home screen; HomeCapable is only ever true for an owner
+	// connection (handleClientHello).
 	if !client.HomeCapable() {
 		g.sendErrorToClient(client, "", "forbidden", "This connection cannot change the home screen")
 		return
@@ -161,6 +166,11 @@ func (g *Gateway) handleSurfaceDismiss(client *Client, msg *protocol.SurfaceDism
 // that is no longer there is answered with a home snapshot.
 func (g *Gateway) handleSurfaceCheck(client *Client, msg *protocol.SurfaceCheck) {
 	if g.surface == nil {
+		return
+	}
+	if client.MemberHomeCapable() && (msg.Scope == "" || msg.Scope == surface.HomeScope) &&
+		surface.ValidID(msg.WidgetID) && surface.ValidID(msg.ItemID) {
+		g.handleMemberCheck(client, msg)
 		return
 	}
 	if !client.HomeCapable() {
@@ -226,8 +236,9 @@ func (g *Gateway) handleSurfacePlace(client *Client, msg *protocol.SurfacePlace)
 	}
 }
 
-// homeStore keeps the home tiles in surface_home_widgets (migration 15;
-// page 19, fields 20).
+// homeStore keeps the owner's home tiles in surface_home_widgets
+// (migration 15; page 19, fields 20, principal and shared 21: only rows
+// whose principal is 'owner').
 // The table is small (the widget limit bounds it), so a save rewrites it
 // in one transaction.
 type homeStore struct {
@@ -239,8 +250,8 @@ func (s homeStore) LoadHome() ([]*surface.Widget, error) {
 	if db == nil {
 		return nil, errors.New("the gateway database is not open")
 	}
-	rows, err := db.Query(`SELECT id, title, ord, hidden, refresh_every, refresh_instructions, updated_at, root, span, dismissed, page, fields
-		FROM surface_home_widgets ORDER BY id`)
+	rows, err := db.Query(`SELECT id, title, ord, hidden, refresh_every, refresh_instructions, updated_at, root, span, dismissed, page, fields, shared
+		FROM surface_home_widgets WHERE principal = 'owner' ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}
@@ -251,12 +262,13 @@ func (s homeStore) LoadHome() ([]*surface.Widget, error) {
 			w            surface.Widget
 			hidden       int
 			dismissed    int
+			shared       int
 			every, instr string
 			root         string
 			page         sql.NullString
 			fields       sql.NullString
 		)
-		if err := rows.Scan(&w.ID, &w.Title, &w.Order, &hidden, &every, &instr, &w.UpdatedAt, &root, &w.Span, &dismissed, &page, &fields); err != nil {
+		if err := rows.Scan(&w.ID, &w.Title, &w.Order, &hidden, &every, &instr, &w.UpdatedAt, &root, &w.Span, &dismissed, &page, &fields, &shared); err != nil {
 			return nil, err
 		}
 		w.Page = page.String
@@ -270,6 +282,7 @@ func (s homeStore) LoadHome() ([]*surface.Widget, error) {
 		w.Slot = surface.HomeScope
 		w.Hidden = hidden != 0
 		w.Dismissed = dismissed != 0
+		w.Shared = shared != 0
 		if every != "" {
 			w.Refresh = &surface.Refresh{Every: every, Instructions: instr}
 		}
@@ -294,10 +307,11 @@ func (s homeStore) SaveHome(widgets []*surface.Widget) error {
 	return tx.Commit()
 }
 
-// saveHomeTiles rewrites surface_home_widgets inside tx. A tile on the
+// saveHomeTiles rewrites the owner's rows of surface_home_widgets inside
+// tx; members' rows (principal m_*) are never touched here. A tile on the
 // first page with no page recorded keeps a NULL page.
 func saveHomeTiles(tx *sql.Tx, widgets []*surface.Widget) error {
-	if _, err := tx.Exec(`DELETE FROM surface_home_widgets`); err != nil {
+	if _, err := tx.Exec(`DELETE FROM surface_home_widgets WHERE principal = 'owner'`); err != nil {
 		return err
 	}
 	for _, w := range widgets {
@@ -313,6 +327,10 @@ func saveHomeTiles(tx *sql.Tx, widgets []*surface.Widget) error {
 		if w.Dismissed {
 			dismissed = 1
 		}
+		shared := 0
+		if w.Shared {
+			shared = 1
+		}
 		var every, instr string
 		if w.Refresh != nil {
 			every, instr = w.Refresh.Every, w.Refresh.Instructions
@@ -326,9 +344,9 @@ func saveHomeTiles(tx *sql.Tx, widgets []*surface.Widget) error {
 			return fmt.Errorf("tile %s: %w", w.ID, err)
 		}
 		if _, err := tx.Exec(`INSERT INTO surface_home_widgets
-			(id, title, ord, hidden, refresh_every, refresh_instructions, updated_at, root, span, dismissed, page, fields)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			w.ID, w.Title, w.Order, hidden, every, instr, w.UpdatedAt, string(root), w.Span, dismissed, page, fields); err != nil {
+			(id, title, ord, hidden, refresh_every, refresh_instructions, updated_at, root, span, dismissed, page, fields, principal, shared)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'owner', ?)`,
+			w.ID, w.Title, w.Order, hidden, every, instr, w.UpdatedAt, string(root), w.Span, dismissed, page, fields, shared); err != nil {
 			return fmt.Errorf("tile %s: %w", w.ID, err)
 		}
 	}

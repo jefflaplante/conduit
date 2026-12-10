@@ -64,6 +64,12 @@ type attachedDisplays struct {
 	homeTool bool
 	nodes    []string // "type: summary" of node types those clients declared
 	tools    []string // "name: summary" of tools those clients declared
+	// member: the note is for a member's turn (memberDisplays), whose
+	// home screen is their own and whose devices are only those granted.
+	member bool
+	// memberHome: a member's client with home on is attached
+	// (MemberHomeCapable).
+	memberHome bool
 }
 
 func (g *Gateway) displaysFor(sessionKey string) attachedDisplays {
@@ -80,6 +86,9 @@ func (g *Gateway) displaysFor(sessionKey string) attachedDisplays {
 		out.count++
 		if c.HomeCapable() {
 			out.home = true
+		}
+		if c.MemberHomeCapable() {
+			out.memberHome = true
 		}
 		if c.EntitiesCapable() && g.homeEntities != nil {
 			out.entities = true
@@ -127,9 +136,14 @@ func (g *Gateway) memberDisplayPromptFor(session *sessions.Session) string {
 	return renderDisplayPrompt(memberDisplays(g.displaysFor(session.Key)))
 }
 
-// memberDisplays keeps only what a member may see of d.
+// memberDisplays keeps only what a member may see of d: the canvas, and
+// with the member's home on (phase 4) their own home screen and, with
+// grants, the devices granted to them. Never the owner's home, pages,
+// client tools or node types. With home off it is exactly the phase 3
+// note.
 func memberDisplays(d attachedDisplays) attachedDisplays {
-	return attachedDisplays{names: d.names, count: d.count}
+	return attachedDisplays{names: d.names, count: d.count, member: true,
+		home: d.memberHome, entities: d.memberHome && d.entities, homeTool: d.memberHome && d.entities && d.homeTool}
 }
 
 func renderDisplayPrompt(d attachedDisplays) string {
@@ -144,7 +158,10 @@ func renderDisplayPrompt(d attachedDisplays) string {
 	b.WriteString(who)
 	b.WriteString(" is showing this conversation right now, so the user can see what you draw:\n")
 	b.WriteString("- Canvas: available. The Canvas tool draws on it and the result is seen immediately.\n")
-	if d.home {
+	if d.home && d.member {
+		b.WriteString("- Home screen: available. The Widget tool with slot \"home\" arranges this user's own tiles; tiles whose id starts with \"" +
+			surface.SharedTilePrefix + "\" are shared by the owner and read-only.\n")
+	} else if d.home {
 		b.WriteString("- Home screen: available. The Widget tool with slot \"home\" arranges its tiles.\n")
 		// Only with more than one page, so an unpaged home changes nothing.
 		// Page names are cleaned text (surface.CleanPageName).
@@ -154,7 +171,15 @@ func renderDisplayPrompt(d attachedDisplays) string {
 	} else {
 		b.WriteString("- Home screen: not available to this client. The Widget tool still pins widgets to this conversation.\n")
 	}
-	if d.entities {
+	if d.entities && d.member {
+		// No names here either: a member's devices are listed by the Home
+		// tool, as untrusted data.
+		b.WriteString("- Home devices: available, only those the owner shared with this user. Draw live controls with `entity` nodes (Canvas/Widget describe, guide home)")
+		if d.homeTool {
+			b.WriteString("; the Home tool lists them and operates them with this user's approval")
+		}
+		b.WriteString(".\n")
+	} else if d.entities {
 		// One fixed line: entity names come from the broker and stay out
 		// of the prompt.
 		b.WriteString("- Home devices: available. Draw live controls with `entity` nodes (Canvas/Widget describe, guide home)")

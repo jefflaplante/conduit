@@ -1,6 +1,10 @@
 package gateway
 
-import "sort"
+import (
+	"sort"
+
+	"conduit/internal/principal"
+)
 
 // Which entities a client is shown. The scenes a client is shown are the
 // visible home tiles (for a home client) and the visible canvas and
@@ -41,6 +45,12 @@ func (g *Gateway) commandableEntities(client *Client) commandSet {
 	if !client.EntitiesCapable() || g.surface == nil {
 		return set
 	}
+	if p := client.TurnPrincipal(); !client.Owner {
+		for _, id := range g.memberShown(client, p).entities {
+			set.ids[id] = struct{}{}
+		}
+		return set
+	}
 	if client.HomeCapable() {
 		ids, _ := g.surface.HomeShownEntities()
 		for _, id := range ids {
@@ -74,6 +84,28 @@ func (g *Gateway) stateEntities(client *Client) stateShown {
 	if !client.EntitiesCapable() || g.surface == nil {
 		return out
 	}
+	if !client.Owner {
+		m := g.memberShown(client, client.TurnPrincipal())
+		group := func(nodes, sources []string) []string {
+			set := map[string]struct{}{}
+			for _, list := range [][]string{nodes, sources} {
+				for _, id := range list {
+					set[id] = struct{}{}
+				}
+			}
+			ids := make([]string, 0, len(set))
+			for id := range set {
+				ids = append(ids, id)
+			}
+			sort.Strings(ids)
+			return ids
+		}
+		out.ordered = group(m.entities, m.sources)
+		for _, id := range m.sparks {
+			out.sparks[id] = struct{}{}
+		}
+		return out
+	}
 	seen := map[string]struct{}{}
 	group := func(nodes, sources, sparks []string) {
 		var ids []string
@@ -101,5 +133,55 @@ func (g *Gateway) stateEntities(client *Client) stateShown {
 		refs := g.surface.Store().SourceRefs(key)
 		group(ids, refs.IDs, refs.SparkState)
 	}
+	return out
+}
+
+// memberEntities is what a member's client is shown of home devices: the
+// entity nodes and `source` references of the member's home screen (own
+// tiles and the owner's shared ones) and of the connection's active
+// session, each kept only when the member is granted it now
+// (memberEntityAllowed: grants, current tier and area, member active with
+// home on). A member with nothing granted is shown nothing.
+type memberEntities struct {
+	entities, sources, sparks []string
+}
+
+func (g *Gateway) memberShown(client *Client, p principal.Principal) memberEntities {
+	var out memberEntities
+	allowed := g.memberEntityAllowed(p)
+	if allowed == nil || g.surface == nil {
+		return out
+	}
+	ents, srcs, sparks := map[string]struct{}{}, map[string]struct{}{}, map[string]struct{}{}
+	add := func(into map[string]struct{}, ids []string) {
+		for _, id := range ids {
+			if allowed(id) {
+				into[id] = struct{}{}
+			}
+		}
+	}
+	if client.MemberHomeCapable() {
+		ids, refs := g.surface.MemberHomeRefs(p.ID, allowed)
+		add(ents, ids)
+		add(srcs, refs.IDs)
+		add(sparks, refs.SparkState)
+	}
+	if key := client.SessionKey(); key != "" {
+		ids, _ := g.surface.Store().ShownEntities(key)
+		refs := g.surface.Store().SourceRefs(key)
+		add(ents, ids)
+		add(srcs, refs.IDs)
+		add(sparks, refs.SparkState)
+	}
+	out.entities, out.sources, out.sparks = sortedKeys(ents), sortedKeys(srcs), sortedKeys(sparks)
+	return out
+}
+
+func sortedKeys(set map[string]struct{}) []string {
+	out := make([]string, 0, len(set))
+	for id := range set {
+		out = append(out, id)
+	}
+	sort.Strings(out)
 	return out
 }

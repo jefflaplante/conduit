@@ -108,6 +108,9 @@ func convertToolsToAIFormat(registry *tools.Registry) []ai.Tool {
 			aiTool.MemberDescription = mtd.MemberDescription()
 			aiTool.MemberParameters = mtd.MemberParameters()
 		}
+		if mhd, ok := tool.(types.MemberHomeToolDefinition); ok {
+			aiTool.MemberHomeDescription = mhd.MemberHomeDescription()
+		}
 		aiTools = append(aiTools, aiTool)
 	}
 

@@ -36,7 +36,7 @@ func TestServicesFor(t *testing.T) {
 	for i := 0; i < rv.NumField(); i++ {
 		name := rv.Type().Field(i).Name
 		switch name {
-		case "WebClient", "Surface", "Brain", "Notes", "MemberMessages", "Shared", "Relay":
+		case "WebClient", "Surface", "Brain", "Notes", "MemberMessages", "Shared", "Relay", "Home":
 			continue
 		}
 		if !rv.Field(i).IsZero() {
@@ -52,5 +52,31 @@ func TestServicesFor(t *testing.T) {
 	var nilSvc *ToolServices
 	if nilSvc.For(ana) == nil {
 		t.Fatal("nil services")
+	}
+}
+
+// stubHome is a HomeService (the embedded nil interface is never called)
+// that gives members their own view.
+type stubHome struct {
+	HomeService
+	member string
+}
+
+func (h stubHome) HomeFor(p principal.Principal) HomeService { return stubHome{member: p.ID} }
+
+// Phase 4: a member's Home is the provider's member view, never the
+// owner's service; a service without the provider gives members none.
+func TestServicesForHome(t *testing.T) {
+	ana, _ := principal.Member("m_ana")
+	owner := &ToolServices{Home: stubHome{}}
+	if got, ok := owner.For(ana).Home.(stubHome); !ok || got.member != "m_ana" {
+		t.Fatalf("member home = %#v", owner.For(ana).Home)
+	}
+	if owner.For(principal.Owner).Home != owner.Home {
+		t.Fatal("owner home changed")
+	}
+	type plain struct{ HomeService }
+	if (&ToolServices{Home: plain{}}).For(ana).Home != nil {
+		t.Fatal("a service without a member view reached a member")
 	}
 }

@@ -96,6 +96,12 @@ func ValidID(id string) bool {
 	return true
 }
 
+// IDOf is the id data is (or would be) stored under: its content hash.
+func IDOf(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])[:idLen]
+}
+
 // Put stores data and returns its item. The type comes from the bytes, not
 // from what the sender claimed. Storing the same bytes again returns the
 // existing item (and marks it an upload if this call is one).
@@ -110,8 +116,7 @@ func (s *Store) Put(data []byte, name string, upload bool) (*Item, error) {
 	if !ok {
 		return nil, ErrUnsupported
 	}
-	sum := sha256.Sum256(data)
-	id := hex.EncodeToString(sum[:])[:idLen]
+	id := IDOf(data)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -192,6 +197,22 @@ func (s *Store) Prune(maxAge time.Duration, keep func(id string) bool) (int, err
 		removed++
 	}
 	return removed, nil
+}
+
+// Delete removes one stored file and its description. A missing file is
+// not an error, so an interrupted purge can be run again.
+func (s *Store) Delete(id string) error {
+	if !ValidID(id) {
+		return ErrNotFound
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, name := range []string{id, id + ".json"} {
+		if err := os.Remove(filepath.Join(s.dir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *Store) readMeta(id string) (*Item, error) {

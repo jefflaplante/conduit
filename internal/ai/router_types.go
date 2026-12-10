@@ -124,6 +124,9 @@ type Tool struct {
 	// member can do with it. Never serialized.
 	MemberDescription string                 `json:"-"`
 	MemberParameters  map[string]interface{} `json:"-"`
+	// MemberHomeDescription, when set, replaces the description in the
+	// catalog of a member whose home is on (principal.HomeEnabled).
+	MemberHomeDescription string `json:"-"`
 }
 
 // ToolCall represents a tool function call from the AI

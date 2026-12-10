@@ -72,6 +72,11 @@ func (s *ToolServices) For(p principal.Principal) *ToolServices {
 		return s
 	}
 	out := &ToolServices{WebClient: s.WebClient, Surface: s.Surface}
+	// Phase 4: the member's own view of home devices (grants only), or
+	// none.
+	if hp, ok := s.Home.(MemberHomeProvider); ok {
+		out.Home = hp.HomeFor(p)
+	}
 	if s.Household != nil {
 		out.Shared, out.Relay = s.Household.For(p)
 	}
@@ -96,4 +101,12 @@ func (s *ToolServices) ForContext(ctx context.Context) *ToolServices {
 type MemberToolDefinition interface {
 	MemberDescription() string
 	MemberParameters() map[string]interface{}
+}
+
+// MemberHomeToolDefinition is implemented by tools whose member variant
+// describes more when the member's home is on (phase 4: the Widget tool's
+// home tiles). Without the home switch the member catalog keeps
+// MemberDescription, so it stays exactly as before.
+type MemberHomeToolDefinition interface {
+	MemberHomeDescription() string
 }

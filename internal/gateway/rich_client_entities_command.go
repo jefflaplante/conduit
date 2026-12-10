@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"conduit/internal/entities"
+	"conduit/internal/members"
 	"conduit/internal/policy"
 	"conduit/internal/protocol"
 	"conduit/internal/tools/types"
@@ -17,13 +18,18 @@ import (
 //  1. home devices off: unavailable (nothing is configured to act on);
 //  2. more than 20 frames at once, then 5 a second, on this connection:
 //     rate_limited;
-//  3. not an owner connection, or no "entities" capability: denied;
+//  3. not an owner connection or a member's with home on and grants, or
+//     no "entities" capability: denied (a member's tap also drops any
+//     alarm code and is charged to the member's hourly command limit just
+//     before it would run, entities.Request.Admit);
 //  4. a malformed frame (request id, entity id, action, value shape and
 //     size): invalid;
 //  5. the gateway is draining: unavailable;
-//  6. off the read loop, with the shown set computed now: an entity the
-//     client is not shown goes straight to the commander, which answers
-//     not_shown before it looks at anything else;
+//  6. off the read loop, with the shown set computed now (for a member,
+//     only what they are shown AND granted): an entity the client is not
+//     shown goes straight to the commander, which answers not_shown
+//     before it looks at anything else (an ungranted entity therefore
+//     gets the same answer as one that does not exist);
 //  7. the tool policy table for home.<domain>.<action>: deny refuses
 //     (denied), ask refuses too (denied: a device control has no turn to
 //     ask in; the user asks the assistant instead);
@@ -94,8 +100,9 @@ func (g *Gateway) handleEntityCommand(client *Client, msg *protocol.EntityComman
 		g.replyEntity(tap, entities.Result{Code: entities.CodeRateLimited, Error: "Too many requests; try again shortly."})
 		return
 	}
-	if !client.Owner || !client.EntitiesCapable() {
-		h.quiet("entity_command refused", client, "not an owner connection with the entities capability")
+	member := client.TurnPrincipal().IsMember()
+	if !client.EntitiesCapable() || !(client.Owner || member && g.memberEntitiesOn(client.TurnPrincipal())) {
+		h.quiet("entity_command refused", client, "not an owner or granted member connection with the entities capability")
 		g.replyEntity(tap, entities.Result{Code: entities.CodeDenied, Error: "Not allowed."})
 		return
 	}
@@ -114,6 +121,20 @@ func (g *Gateway) handleEntityCommand(client *Client, msg *protocol.EntityComman
 		Command:      entities.Command{Entity: tap.entity, Action: tap.action, Value: value},
 		ConfirmToken: msg.ConfirmToken,
 		Code:         msg.Code,
+	}
+	if member {
+		// A member never sends an alarm code (alarms are never granted,
+		// and the code must not even reach the commander's lockout), and
+		// every command they run counts against their own hourly limit.
+		req.Code = entities.NewSecret("")
+		p := client.TurnPrincipal()
+		req.Admit = func() error {
+			m, err := g.memberFor(p)
+			if err != nil {
+				return err
+			}
+			return g.members.AdmitEntityCommand(m)
+		}
 	}
 	// The publish waits for the broker: off the read loop, bounded per
 	// connection like other control frames. It finishes even if the
@@ -237,6 +258,10 @@ func (g *Gateway) auditEntityEvent(ev entities.AuditEvent) {
 // the engine's clip. detail (the underlying error, which may hold broker
 // text) goes to the log line only.
 func (g *Gateway) auditEntity(client *Client, entity, action, tier, result, detail string) {
+	if p := client.TurnPrincipal(); p.IsMember() {
+		g.auditMember(members.Event{Event: members.EventEntity, Principal: p.ID, Channel: "tap",
+			SessionKey: client.SessionKey(), Item: entity, Action: action, Tier: tier, Reason: result})
+	}
 	attrs := []any{
 		"component", "home", "entity", entity, "action", action, "tier", tier, "result", result,
 		"client", client.ClientName(), "client_id", client.ID, "principal", client.TurnPrincipal().ID,

@@ -149,6 +149,9 @@ type homeListEntry struct {
 	// Fields are the tile's data nodes (saved views); a refresh patches
 	// them with data.
 	Fields []surface.Field `json:"fields,omitempty"`
+	// SharedWithMembers marks a tile the owner shares with the
+	// household's members (phase 4, Widget share).
+	SharedWithMembers bool `json:"shared_with_members,omitempty"`
 }
 
 // homePageEntry is one page as the list and pages actions show it.
@@ -184,7 +187,7 @@ func (t *WidgetTool) homeList() ([]homeListEntry, []homePageEntry, error) {
 	home := make([]homeListEntry, 0, len(snap.Widgets))
 	for _, w := range snap.Widgets {
 		i := index[w.Page]
-		home = append(home, homeListEntry{Widget: w, PageNumber: i + 1, PageName: pages[i].Name, PlacementOnly: w.PlacementOnly(), Fields: w.Fields})
+		home = append(home, homeListEntry{Widget: w, PageNumber: i + 1, PageName: pages[i].Name, PlacementOnly: w.PlacementOnly(), Fields: w.Fields, SharedWithMembers: w.Shared})
 	}
 	for _, w := range sorted {
 		i := index[w.Page]

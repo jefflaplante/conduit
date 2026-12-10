@@ -2,7 +2,6 @@ package gateway
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -90,6 +89,9 @@ func (g *Gateway) pruneMedia() {
 		for _, id := range g.surface.HomeMediaIDs() {
 			keep[id] = true
 		}
+		for _, id := range g.memberHomeMediaIDs() {
+			keep[id] = true
+		}
 	}
 	n, err := g.media.Prune(mediaPruneAge, func(id string) bool { return keep[id] })
 	if err != nil {
@@ -99,6 +101,7 @@ func (g *Gateway) pruneMedia() {
 	if n > 0 {
 		g.logger.Info("media store pruned", "removed", n, "kept_for_home_tiles", len(keep))
 	}
+	g.pruneMediaOwners()
 }
 
 // pruneMediaDaily prunes until ctx ends.
@@ -170,7 +173,7 @@ func (m mediaImporter) ImportPath(ctx context.Context, path string) (*surface.Im
 	if err != nil {
 		return nil, fmt.Errorf("cannot read %q", path)
 	}
-	item, err := g.media.Put(data, filepath.Base(real), false)
+	item, err := g.putMedia(ctx, data, filepath.Base(real), false)
 	if err != nil {
 		return nil, mediaPutError(path, err)
 	}
@@ -218,7 +221,7 @@ func (m mediaImporter) ImportURL(ctx context.Context, rawURL string) (*surface.I
 	if err != nil {
 		return nil, fmt.Errorf("could not read the image: %v", err)
 	}
-	item, err := g.media.Put(data, "", false)
+	item, err := g.putMedia(ctx, data, "", false)
 	if err != nil {
 		return nil, mediaPutError(rawURL, err)
 	}
@@ -246,9 +249,10 @@ func (g *Gateway) handleMedia(w http.ResponseWriter, r *http.Request) {
 	id := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/media"), "/")
 	switch {
 	case r.Method == http.MethodGet && id != "":
-		// A member's token reads only images on its own conversations'
-		// surfaces (multi-user phase 1); one answer for "missing" and
-		// "not yours".
+		// A member's token reads only the images recorded for it and,
+		// with home on, those on tiles the owner shares (phase 4,
+		// rich_client_media_owner.go); one answer for "missing" and "not
+		// yours".
 		if info := middleware.GetAuthInfo(r.Context()); info != nil {
 			if p := auth.TokenPrincipal(info.Metadata); p.IsMember() && !g.memberMayReadMedia(p, id) {
 				writeJSONError(w, http.StatusNotFound, "no such image")
@@ -265,28 +269,6 @@ func (g *Gateway) handleMedia(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 	}
-}
-
-// memberMayReadMedia reports whether image id is shown on a surface of
-// one of member p's sessions. Members create images only by URL import in
-// their own turns and may not reuse a stored id, so this is exactly the set
-// of images they imported.
-func (g *Gateway) memberMayReadMedia(p principal.Principal, id string) bool {
-	if g.surface == nil || g.sessions == nil || !media.ValidID(id) {
-		return false
-	}
-	keys, err := g.sessions.PrincipalSessionKeys(p.ID)
-	if err != nil {
-		return false
-	}
-	needle := `"media":"` + id + `"`
-	for _, k := range keys {
-		raw, err := json.Marshal(g.surface.Store().Snapshot(k))
-		if err == nil && strings.Contains(string(raw), needle) {
-			return true
-		}
-	}
-	return false
 }
 
 func (g *Gateway) serveMedia(w http.ResponseWriter, r *http.Request, id string) {
@@ -328,7 +310,7 @@ func (g *Gateway) acceptUpload(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "could not read the upload")
 		return
 	}
-	item, err := g.media.Put(data, r.Header.Get("X-Filename"), true)
+	item, err := g.putMedia(r.Context(), data, r.Header.Get("X-Filename"), true)
 	switch {
 	case errors.Is(err, media.ErrUnsupported):
 		writeJSONError(w, http.StatusUnsupportedMediaType, "not a PNG, JPEG, GIF, WebP, TIFF or SVG image")

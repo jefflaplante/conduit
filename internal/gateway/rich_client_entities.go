@@ -383,7 +383,8 @@ func (p entityPublisher) Publish(ctx context.Context, topic string, payload []by
 
 // EntitiesCapable reports whether the client is sent entity state and may
 // command: an owner surface client that declared "entities" while home
-// devices are on.
+// devices are on, or a member's with home on and grants (what a member is
+// shown is then narrowed to the grants on every path).
 func (c *Client) EntitiesCapable() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -411,7 +412,10 @@ func hasCapability(list []string, want string) bool {
 // Call after the surface and home capabilities are recorded.
 func (g *Gateway) helloEntities(client *Client, declared bool) {
 	h := g.homeEntities
-	capable := declared && h != nil && client.Owner && client.SurfaceCapable()
+	// A member's client only with home on and at least one grant (phase
+	// 4): a member with no grants gets no device effect at all.
+	capable := declared && h != nil && client.SurfaceCapable() &&
+		(client.Owner || g.memberEntitiesOn(client.TurnPrincipal()))
 	client.setEntitiesCapable(capable)
 	if h == nil {
 		return

@@ -25,7 +25,7 @@ func NewWidgetTool(services *types.ToolServices) types.Tool {
 	return &WidgetTool{hub: services.Surface}
 }
 
-var widgetActions = []string{"put", "patch", "remove", "clear", "list", "describe", "place", "pages", "page_set", "page_remove", "save", "show", "save_page", "show_page"}
+var widgetActions = []string{"put", "patch", "remove", "clear", "list", "describe", "place", "pages", "page_set", "page_remove", "save", "show", "save_page", "show_page", "share"}
 
 func (t *WidgetTool) Name() string { return "Widget" }
 
@@ -44,7 +44,22 @@ func (t *WidgetTool) Description() string {
 		"To keep a home tile current, pass `refresh_every` (5m, 10m, 15m, 20m, 30m, 1h, 2h, 3h, 4h, 6h, 8h, 12h, 1d, or a five-field cron expression) with `refresh_instructions` saying what to fetch and how to show it; the gateway then re-runs you on that schedule to update the tile. " +
 		"Each refresh is a full turn, so choose the slowest interval that keeps the tile useful. `refresh_every` \"off\" stops it; a put without it leaves the schedule as it is. " +
 		"The home screen has 1 to 9 pages: `pages` lists them, `page_set` adds, renames or moves one, `page_remove` removes one; `put` with `page` puts a tile on a page (without `page` or `order` it keeps them) and `place` moves a tile (built-in ones too) without restating it. A page is named by id, number or name. " +
-		"`save`/`show`/`save_page`/`show_page`: saved views; `patch` with `data` updates a home tile's fields (guide `views`)."
+		"`save`/`show`/`save_page`/`show_page`: saved views; `patch` with `data` updates a home tile's fields (guide `views`). " +
+		"`share` with `id` and `shared` true or false shows a home tile to the household's members, read-only (only when the user asks, in a live conversation)."
+}
+
+// MemberHomeDescription implements types.MemberHomeToolDefinition: the
+// Widget tool for a household member whose home is on (phase 4).
+func (t *WidgetTool) MemberHomeDescription() string {
+	return "Pin small, persistent widgets to this conversation in a rich client's dock, or to your own home screen. " +
+		"Use a widget for something worth keeping in view across turns: a timer, a short checklist, a number being watched. " +
+		"Widgets stay until removed, so keep them few and current. " +
+		"`put` creates or replaces a widget by id, `patch` swaps one node inside it, `remove` unpins it, `clear` unpins all, `list` shows what is pinned. " +
+		"Widget scenes use the same node types as the Canvas tool; keep them compact. " +
+		"`describe` returns the properties of the node types in `nodes` and the guide in `guide` (" + strings.Join(surface.GuideNames(), ", ") + "). " +
+		"A widget with slot `home` is a tile on the user's own home screen, saved and shown on all of their devices; set `order` to arrange tiles and `span` (1 to 4) for wide content. " +
+		"Tiles whose id starts with `" + surface.SharedTilePrefix + "` are shared by the owner and read-only. " +
+		"Pages, saved views and refresh schedules are not available."
 }
 
 // MemberDescription implements types.MemberToolDefinition: the Widget
@@ -135,6 +150,10 @@ func (t *WidgetTool) Parameters() map[string]interface{} {
 		"node": map[string]interface{}{
 			"type":        "object",
 			"description": "Replacement node (patch only).",
+		},
+		"shared": map[string]interface{}{
+			"type":        "boolean",
+			"description": "share: true shows home tile `id` to the household's members (read-only; home devices only as granted to each), false stops it.",
 		},
 	}
 	describeParams(props)
@@ -263,6 +282,9 @@ func (t *WidgetTool) Execute(ctx context.Context, args map[string]interface{}) (
 	case "save", "show", "save_page", "show_page":
 		return t.widgetViewAction(ctx, action, args), nil
 
+	case "share":
+		return t.share(ctx, id, args), nil
+
 	case "list":
 		sessionKey := types.RequestSessionKey(ctx)
 		if sessionKey == "" {
@@ -274,9 +296,16 @@ func (t *WidgetTool) Execute(ctx context.Context, args map[string]interface{}) (
 			widgets = []*surface.Widget{}
 		}
 		listing := map[string]interface{}{"rev": snap.Rev, "widgets": widgets}
-		// The home screen is the owner's: a member's turn lists only its
-		// own conversation's widgets (multi-user design 5.3).
-		if p, _ := principal.From(ctx); !p.IsMember() {
+		// The owner's home screen is the owner's: a member's turn lists its
+		// own conversation's widgets and, with home on, its own home
+		// screen (phase 4), never the owner's.
+		p, _ := principal.From(ctx)
+		if p.IsMember() && principal.HomeEnabled(ctx, p) {
+			if home, err := t.hub.MemberHomeView(p.ID, nil); err == nil || home != nil {
+				listing["home"] = home.Widgets
+			}
+		}
+		if !p.IsMember() {
 			home, pages, err := t.homeList()
 			if err != nil {
 				return failure("internal", err.Error()), nil
@@ -313,9 +342,14 @@ func (t *WidgetTool) onHome(ctx context.Context, slot, id string) bool {
 			return false
 		}
 	}
-	// A member's turn never probes the owner's home screen for an id.
+	// A member's turn never probes the owner's home screen for an id,
+	// only their own home (phase 4).
 	if p, _ := principal.From(ctx); p.IsMember() {
-		return false
+		if !principal.HomeEnabled(ctx, p) {
+			return false
+		}
+		_, ok := t.hub.MemberHomeWidget(p.ID, id)
+		return ok
 	}
 	_, ok := t.hub.HomeWidget(id)
 	return ok

@@ -68,6 +68,16 @@ type Widget struct {
 	// values of these only. Never sent to clients, so frames are the same
 	// with or without them.
 	Fields []Field `json:"-"`
+	// Shared is set only on the owner's home tiles: the owner shared the
+	// tile with the household members who have a home (home_shared.go).
+	// Set by Hub.ShareHome only; a value sent by a tool is ignored, and it
+	// is never sent to the owner's clients, so their frames are the same
+	// with or without it.
+	Shared bool `json:"-"`
+	// SharedCopy is set only on the copy of a shared owner tile that a
+	// member's client is sent: the tile is the owner's, read-only, and its
+	// entity nodes are filtered to the member's grants.
+	SharedCopy bool `json:"shared,omitempty"`
 }
 
 // Op is one mutation of a session's surface. Rev increases by one per
@@ -280,8 +290,8 @@ func (s *Store) Apply(sessionKey string, op *Op) (*Stats, error) {
 		stats = vs
 		st.widgets[w.ID] = &Widget{
 			ID: w.ID, Title: w.Title, Slot: w.Slot, Order: w.Order, Page: w.Page, Hidden: w.Hidden, Span: w.Span,
-			Dismissed: w.Dismissed,
-			Refresh:   w.Refresh, UpdatedAt: s.stamp(), Root: w.Root, Fields: w.Fields,
+			Dismissed: w.Dismissed, Shared: w.Shared,
+			Refresh: w.Refresh, UpdatedAt: s.stamp(), Root: w.Root, Fields: w.Fields,
 		}
 
 	case OpWidgetPatch:

@@ -1,0 +1,160 @@
+package database
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"time"
+)
+
+// Media ownership and member home rows (migration 21, multi-user phase 4).
+//
+// media_owner records which principals may fetch a stored image. A stored
+// image with no row is the owner's (it was stored before the household had
+// members, or by the owner then), so the gateway writes rows only once the
+// install has members, and a member who stores bytes that already existed
+// without a row also records the owner, so purging the member can never
+// delete the owner's picture.
+
+// MediaOwnerOwner is the principal recorded for the owner's (and the
+// system's) images.
+const MediaOwnerOwner = "owner"
+
+// RecordMediaOwner records that principal may fetch media id. existed says
+// the file was already stored before this import: if it then has no owner
+// row, it is the owner's, and that is recorded first.
+func RecordMediaOwner(ctx context.Context, db *sql.DB, id, principal string, existed bool) error {
+	if db == nil {
+		return errors.New("the gateway database is not open")
+	}
+	if id == "" || principal == "" {
+		return errors.New("media owner: empty id or principal")
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	now := FormatStoredTime(time.Now())
+	if existed && principal != MediaOwnerOwner {
+		var n int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM media_owner WHERE id = ?`, id).Scan(&n); err != nil {
+			return err
+		}
+		if n == 0 {
+			if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO media_owner (id, principal, created_at) VALUES (?, ?, ?)`, id, MediaOwnerOwner, now); err != nil {
+				return err
+			}
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO media_owner (id, principal, created_at) VALUES (?, ?, ?)`, id, principal, now); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// MediaOwnedBy reports whether principal is recorded for media id.
+func MediaOwnedBy(ctx context.Context, db *sql.DB, id, principal string) (bool, error) {
+	if db == nil {
+		return false, errors.New("the gateway database is not open")
+	}
+	var n int
+	err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM media_owner WHERE id = ? AND principal = ?`, id, principal).Scan(&n)
+	return n > 0, err
+}
+
+// MediaOwnerIDs lists every media id with an owner row.
+func MediaOwnerIDs(ctx context.Context, db *sql.DB) ([]string, error) {
+	return queryStrings(ctx, db, `SELECT DISTINCT id FROM media_owner ORDER BY id`)
+}
+
+// DeleteMediaOwnerRows forgets every owner row of the given ids (their
+// files were pruned).
+func DeleteMediaOwnerRows(ctx context.Context, db *sql.DB, ids []string) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, id := range ids {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM media_owner WHERE id = ?`, id); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// MediaOnlyOwnedBy lists the media ids whose only owner row is
+// principal's and that no saved home tile of another principal and no
+// saved session surface shows. Call it after the principal's sessions
+// (and so their surfaces) are deleted: what is left is safe to delete.
+func MediaOnlyOwnedBy(ctx context.Context, db *sql.DB, principal string) ([]string, error) {
+	ids, err := queryStrings(ctx, db, `SELECT id FROM media_owner WHERE principal = ?
+		AND id NOT IN (SELECT id FROM media_owner WHERE principal != ?) ORDER BY id`, principal, principal)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, id := range ids {
+		needle := `%"media":"` + id + `"%`
+		var n int
+		if err := db.QueryRowContext(ctx, `SELECT
+			(SELECT COUNT(*) FROM surface_home_widgets WHERE principal != ? AND root LIKE ?) +
+			(SELECT COUNT(*) FROM surface_sessions WHERE snapshot LIKE ?)`, principal, needle, needle).Scan(&n); err != nil {
+			return nil, err
+		}
+		if n == 0 {
+			out = append(out, id)
+		}
+	}
+	return out, nil
+}
+
+// PurgePrincipalHome deletes member principal's home tiles and media owner
+// rows in one transaction and reports how many of each. The owner's rows
+// are never purged this way.
+func PurgePrincipalHome(ctx context.Context, db *sql.DB, principal string) (tiles, media int64, err error) {
+	if principal == "" || principal == MediaOwnerOwner || principal == "system" {
+		return 0, 0, fmt.Errorf("refusing to purge the home of %q", principal)
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	r, err := tx.ExecContext(ctx, `DELETE FROM surface_home_widgets WHERE principal = ?`, principal)
+	if err != nil {
+		return 0, 0, err
+	}
+	tiles, _ = r.RowsAffected()
+	r, err = tx.ExecContext(ctx, `DELETE FROM media_owner WHERE principal = ?`, principal)
+	if err != nil {
+		return 0, 0, err
+	}
+	media, _ = r.RowsAffected()
+	return tiles, media, tx.Commit()
+}
+
+func queryStrings(ctx context.Context, db *sql.DB, q string, args ...interface{}) ([]string, error) {
+	if db == nil {
+		return nil, errors.New("the gateway database is not open")
+	}
+	rows, err := db.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var s string
+		if err := rows.Scan(&s); err != nil {
+			return nil, err
+		}
+		out = append(out, s)
+	}
+	return out, rows.Err()
+}

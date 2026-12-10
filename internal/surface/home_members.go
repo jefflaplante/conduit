@@ -1,0 +1,255 @@
+package surface
+
+import (
+	"fmt"
+	"strings"
+	"sync"
+
+	"conduit/internal/principal"
+)
+
+// Household members' own home screens (multi-user design 7, phase 4).
+// Each member with home on has a home screen of their own, separate from
+// the owner's: one Store keyed by the member's principal id, saved by the
+// gateway in surface_home_widgets with that principal (MemberHomePersister
+// is a plain Persister: the store loads a member's tiles on first use and
+// writes them after every op, so an evicted member's home is read again,
+// never lost).
+//
+// A member's home is deliberately simpler than the owner's: tiles only,
+// with no pages, saved views, fields or refresh schedules (a schedule
+// would start turns nobody watches, charged to someone). Scenes are
+// validated against the built-in node types only. The owner's shared
+// tiles are added to what a member is shown (MemberHomeView), read-only;
+// a member's own tile ids may not start with SharedTilePrefix.
+//
+// Delivery is always a whole snapshot (MemberHomeDeliverer): a member's
+// home mixes the member's tiles with views of the owner's, which change
+// independently, and it is small.
+
+// maxMemberHomesCached bounds the member homes kept in memory; others are
+// read again from the persister when next used.
+const maxMemberHomesCached = 64
+
+// MemberHomeDeliverer sends member principalID's home screen to their
+// clients and returns how many were sent it. It is called with no hub lock
+// held and may call back into the hub.
+type MemberHomeDeliverer func(principalID string) int
+
+type memberHomes struct {
+	mu      sync.Mutex // serializes ops, so deliveries follow the store's order
+	store   *Store
+	deliver MemberHomeDeliverer
+}
+
+// SetMemberHomePersister installs the storage behind members' homes.
+func (h *Hub) SetMemberHomePersister(p Persister) { h.members.store.SetPersister(p) }
+
+// SetMemberHomeDeliverer installs the delivery of members' homes.
+func (h *Hub) SetMemberHomeDeliverer(d MemberHomeDeliverer) {
+	h.members.mu.Lock()
+	h.members.deliver = d
+	h.members.mu.Unlock()
+}
+
+// memberKey checks that pid is a member principal: a member home can never
+// be the owner's or the system's.
+func memberKey(pid string) (string, error) {
+	if _, err := principal.Member(pid); err != nil {
+		return "", fmt.Errorf("surface: %q has no member home", pid)
+	}
+	return pid, nil
+}
+
+// ApplyMemberHome validates, applies, saves and delivers one op on member
+// pid's own home screen: widget put, patch, remove or clear.
+func (h *Hub) ApplyMemberHome(pid string, op *Op) (*Result, error) {
+	key, err := memberKey(pid)
+	if err != nil {
+		return nil, err
+	}
+	if op == nil {
+		return nil, fmt.Errorf("surface: nil op")
+	}
+	switch op.Op {
+	case OpWidgetPut, OpWidgetPatch, OpWidgetRemove, OpWidgetClear:
+	default:
+		return nil, fmt.Errorf("surface: %q does not apply to the home screen", op.Op)
+	}
+	if op.Op != OpWidgetPut && strings.HasPrefix(op.WidgetID, SharedTilePrefix) {
+		return nil, verr("widget_id", "%q is a tile the owner shares with you: it is read-only", op.WidgetID)
+	}
+	op.BuiltinOnly = true
+
+	h.members.mu.Lock()
+	if op.Op == OpWidgetPut {
+		if err := h.memberPutLocked(key, op); err != nil {
+			h.members.mu.Unlock()
+			return nil, err
+		}
+	}
+	stats, err := h.members.store.Apply(key, op)
+	deliver := h.members.deliver
+	h.members.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	res := &Result{Rev: op.Rev}
+	if stats != nil {
+		res.Nodes, res.Actions = stats.Nodes, stats.Actions
+	}
+	if deliver != nil {
+		res.Delivered = deliver(key)
+	}
+	return res, nil
+}
+
+// memberPutLocked checks and completes a put on a member's home.
+func (h *Hub) memberPutLocked(key string, op *Op) error {
+	if op.Widget == nil {
+		return verr("widget", "is required")
+	}
+	w := *op.Widget
+	switch {
+	case strings.HasPrefix(w.ID, SharedTilePrefix):
+		return verr("widget.id", "must not start with %q (reserved for tiles the owner shares)", SharedTilePrefix)
+	case w.Refresh != nil:
+		return verr("widget.refresh", "refresh schedules are not available on your home screen")
+	case w.Page != "":
+		return verr("widget.page", "your home screen has one page")
+	case len(w.Fields) > 0:
+		return verr("widget.fields", "fields are not available on your home screen")
+	case w.Span < 0 || w.Span > MaxHomeSpan:
+		return verr("widget.span", "is %d: a home tile is 1 to %d columns wide", w.Span, MaxHomeSpan)
+	}
+	prev, _ := h.members.store.widget(key, w.ID)
+	if prev != nil {
+		if w.Order == 0 {
+			w.Order = prev.Order
+		}
+		if w.Span == 0 {
+			w.Span = prev.Span
+		}
+	}
+	w.Slot, w.UpdatedAt = HomeScope, ""
+	w.Dismissed, w.Shared, w.SharedCopy = false, false, false
+	op.Widget = &w
+	return nil
+}
+
+// MemberHomeWidget returns one of member pid's own tiles.
+func (h *Hub) MemberHomeWidget(pid, id string) (*Widget, bool) {
+	key, err := memberKey(pid)
+	if err != nil {
+		return nil, false
+	}
+	return h.members.store.widget(key, id)
+}
+
+// MemberHomeHasAction reports whether actionID is on one of member pid's
+// own tiles. Actions on shared tiles do not count: they are read-only.
+func (h *Hub) MemberHomeHasAction(pid, actionID string) bool {
+	key, err := memberKey(pid)
+	if err != nil {
+		return false
+	}
+	return h.members.store.HasAction(key, actionID)
+}
+
+// DismissMemberHome removes one of member pid's own tiles on their behalf
+// (a member's tiles have no schedule to keep). A shared tile cannot be
+// dismissed at the gateway: the client hides it locally.
+func (h *Hub) DismissMemberHome(pid, id string) (*Result, error) {
+	if _, ok := h.MemberHomeWidget(pid, id); !ok {
+		return nil, fmt.Errorf("surface: no home tile %q", id)
+	}
+	return h.ApplyMemberHome(pid, &Op{Op: OpWidgetRemove, WidgetID: id})
+}
+
+// CheckMemberHome ticks or unticks a checklist item on one of member
+// pid's own tiles.
+func (h *Hub) CheckMemberHome(pid, widgetID, itemID string, done bool) (*Result, bool, error) {
+	w, ok := h.MemberHomeWidget(pid, widgetID)
+	if !ok {
+		return nil, false, fmt.Errorf("surface: no home tile %q", widgetID)
+	}
+	root, err := deepCloneNode(w.Root)
+	if err != nil {
+		return nil, false, err
+	}
+	found, changed := setChecked(root, itemID, done, 0)
+	if !found {
+		return nil, false, fmt.Errorf("surface: tile %q has no checklist item %q", widgetID, itemID)
+	}
+	if !changed {
+		return &Result{}, false, nil
+	}
+	next := *w
+	next.Root = root
+	res, err := h.ApplyMemberHome(pid, &Op{Op: OpWidgetPut, Widget: &next})
+	return res, err == nil, err
+}
+
+// MemberHomeView is member pid's home screen as one snapshot op: their own
+// tiles, then the owner's shared tiles as the member may see them
+// (memberCopy: entity nodes filtered by allowed, which may be nil to
+// refuse every entity). Rev is left 0 for the caller to set. A member home
+// is never paged.
+func (h *Hub) MemberHomeView(pid string, allowed func(entity string) bool) (*Op, error) {
+	key, err := memberKey(pid)
+	if err != nil {
+		return nil, err
+	}
+	own := h.members.store.Snapshot(key).Widgets
+	h.home.mu.Lock()
+	loadErr := h.loadLocked()
+	var shared []*Widget
+	if loadErr == nil {
+		for _, w := range h.sharedTilesLocked() {
+			shared = append(shared, memberCopy(w, allowed))
+		}
+	}
+	h.home.mu.Unlock()
+	op := &Op{Op: OpSnapshot}
+	for _, w := range own {
+		c := *w
+		c.Page, c.Refresh, c.Fields = "", nil, nil
+		op.Widgets = append(op.Widgets, &c)
+	}
+	op.Widgets = append(op.Widgets, shared...)
+	return op, loadErr
+}
+
+// MemberHomeRefs returns what member pid's home screen names, as allowed
+// lets them see it: the entity ids on entity nodes (commandable) and the
+// `source` references (state only) of visible tiles, own and shared. The
+// ids of own tiles are returned as the member's scenes name them; the
+// caller still filters them by grants.
+func (h *Hub) MemberHomeRefs(pid string, allowed func(entity string) bool) (entityIDs []string, refs SourceRefs) {
+	view, err := h.MemberHomeView(pid, allowed)
+	if err != nil && view == nil {
+		return nil, SourceRefs{}
+	}
+	ents, srcs, sparks := map[string]struct{}{}, map[string]struct{}{}, map[string]struct{}{}
+	for _, w := range view.Widgets {
+		if w.Hidden || w.Dismissed {
+			continue
+		}
+		collectEntities(w.Root, ents)
+		collectSources(w.Root, srcs, sparks)
+	}
+	return sortedIDs(ents), SourceRefs{IDs: sortedIDs(srcs), SparkState: sortedIDs(sparks)}
+}
+
+// MemberHomeMediaIDs returns the media ids on member pid's own tiles.
+func (h *Hub) MemberHomeMediaIDs(pid string) []string {
+	key, err := memberKey(pid)
+	if err != nil {
+		return nil
+	}
+	var ids []string
+	for _, w := range h.members.store.Snapshot(key).Widgets {
+		ids = append(ids, MediaIDs(w.Root)...)
+	}
+	return ids
+}

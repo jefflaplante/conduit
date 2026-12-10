@@ -6,6 +6,7 @@ import (
 
 	"conduit/internal/approval"
 	"conduit/internal/entities"
+	"conduit/internal/members"
 	"conduit/internal/policy"
 	"conduit/internal/principal"
 	"conduit/internal/tools/types"
@@ -100,6 +101,12 @@ func (g *Gateway) HomePrepare(cmd entities.Command) (types.HomePrepared, error) 
 // auditEntityEvent, which recognises the agent by its Origin. run (a scene
 // or script) is refused unless the caller is approved and interactive.
 func (g *Gateway) HomeExecute(ctx context.Context, p entities.Prepared, caller types.HomeCaller) entities.Result {
+	return g.homeExecute(ctx, p, caller, nil)
+}
+
+// homeExecute is HomeExecute with the command's Admit hook (a member's
+// own command limit; nil for the owner).
+func (g *Gateway) homeExecute(ctx context.Context, p entities.Prepared, caller types.HomeCaller, admit func() error) entities.Result {
 	h := g.homeEntities
 	if h == nil {
 		return entities.Result{Code: errHomeOff.Code, Error: errHomeOff.Msg}
@@ -118,7 +125,7 @@ func (g *Gateway) HomeExecute(ctx context.Context, p entities.Prepared, caller t
 	ctx, cancel := context.WithTimeout(ctx, h.commandTimeout(p.Command.Entity, p.Command.Value))
 	defer cancel()
 	return h.cmd.Do(ctx, entities.Request{
-		Origin: entities.OriginAgent, Command: p.Command, Identity: p.Identity, Caller: caller,
+		Origin: entities.OriginAgent, Command: p.Command, Identity: p.Identity, Caller: caller, Admit: admit,
 	})
 }
 
@@ -159,6 +166,10 @@ func callerPrincipal(c types.HomeCaller) principal.Principal {
 // first and unquoted and the entity id last and quoted; detail goes to the
 // log line only.
 func (g *Gateway) auditAgentEntity(entity, action, tier, result, detail string, c types.HomeCaller) {
+	if p := callerPrincipal(c); p.IsMember() {
+		g.auditMember(members.Event{Event: members.EventEntity, Principal: p.ID, Channel: "agent",
+			SessionKey: c.SessionKey, Item: entity, Action: action, Tier: tier, Reason: result})
+	}
 	attrs := []any{
 		"component", "home", "entity", entity, "action", action, "tier", tier, "result", result,
 		"origin", entities.OriginAgent.String(), "source", c.Source, "session_key", c.SessionKey, "approved", c.Approved,

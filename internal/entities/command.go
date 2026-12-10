@@ -67,6 +67,13 @@ type Request struct {
 	// agent request without it is refused); optional for taps, which bind
 	// their confirmation tokens to the identity instead.
 	Identity string
+	// Admit, when set, is asked once right before the per-entity and
+	// global command limits are charged, that is only for a command that
+	// is about to execute (never for a confirmation that is asked or a
+	// refusal). An error refuses the command as rate_limited. The gateway
+	// sets it for household members, whose own hourly command limit comes
+	// on top of the entity and global limits.
+	Admit func() error
 	// Caller says who asked, for the audit (the agent's turn: session,
 	// origin). Opaque to the commander: it is copied into the audit event
 	// and otherwise unused. Set by the gateway, never by the model.
@@ -262,6 +269,12 @@ func (c *Commander) Do(ctx context.Context, r Request) Result {
 		// reserved attempt; err holds Execute's result on every path that
 		// reaches it, and nil on the rate-limit refusal below.
 		defer func() { c.codes.end(e.ID, reserved, err != nil && errors.Is(err, ErrWrongCode), c.now()) }()
+	}
+	if r.Admit != nil {
+		if aerr := r.Admit(); aerr != nil {
+			ev.Result = "principal_rate_limited"
+			return fail(CodeRateLimited, errf(CodeRateLimited, "%s: %v", e.ID, aerr))
+		}
 	}
 	if !c.limits.allow(e.ID, c.reg.Policy().Rate(), now) {
 		return fail(CodeRateLimited, errf(CodeRateLimited, "%s: command rate limit", e.ID))

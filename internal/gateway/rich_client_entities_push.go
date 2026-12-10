@@ -62,6 +62,9 @@ const (
 	staleSnapshotEvery = time.Second
 	// maxEntitySnapshotBytes caps one entity_state frame.
 	maxEntitySnapshotBytes = 512 << 10
+	// memberRecheckEvery is how often a member's shown set is recomputed
+	// when nothing else asks for it (multi-user phase 4).
+	memberRecheckEvery = time.Second
 )
 
 type entityPusher struct {
@@ -106,6 +109,13 @@ type entityClient struct {
 	remainder []string            // shown ids of the snapshot not sent yet, in order
 	sparks    map[string]struct{} // state-bound spark ids when last checked
 	split     bool                // the oversized-snapshot warning was logged
+	// A member's connection (phase 4): what it is shown also depends on
+	// the members registry (grants, switches) and on the registry's tiers
+	// and areas, which change without a scene op. memberGen is the
+	// registry generation last served, memberAt when the shown set was
+	// last recomputed.
+	memberGen uint64
+	memberAt  time.Time
 }
 
 func newEntityPusher(g *Gateway, reg *entities.Registry) *entityPusher {
@@ -179,7 +189,11 @@ func (p *entityPusher) add(c *Client) {
 		ec.forced = true
 		return
 	}
-	p.clients[c.ID] = &entityClient{client: c, forced: true}
+	ec := &entityClient{client: c, forced: true}
+	if c.TurnPrincipal().IsMember() {
+		ec.memberGen = p.g.members.Generation()
+	}
+	p.clients[c.ID] = ec
 }
 
 func (p *entityPusher) remove(id string) {
@@ -253,9 +267,26 @@ func (p *entityPusher) serve(w entityWork, pending map[string]entities.Entity) {
 	if a := c.SessionKey(); a != ec.active {
 		ec.active, w.forced = a, true
 	}
+	now := p.now()
+	if c.TurnPrincipal().IsMember() {
+		// A grant taken back, the member disabled or expired, or an
+		// entity moved out of a granted tier or area must stop the
+		// member's state within a tick or a second; a registry change
+		// also changes how the owner's shared tiles are filtered, so the
+		// member's home screen is sent again.
+		if gen := p.g.members.Generation(); gen != ec.memberGen {
+			ec.memberGen = gen
+			w.check = true
+			p.g.sendMemberHome(c)
+		} else if now.Sub(ec.memberAt) >= memberRecheckEvery {
+			w.check = true
+		}
+		if w.check {
+			ec.memberAt = now
+		}
+	}
 	forced := w.forced || ec.owed
 	check := w.check || ec.recheck
-	now := p.now()
 	catchUp := ec.stale && now.Sub(ec.lastStale) >= staleSnapshotEvery
 
 	// Headroom: leave the client's buffer to its other frames.
