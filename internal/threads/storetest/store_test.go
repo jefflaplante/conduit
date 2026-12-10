@@ -339,9 +339,18 @@ func TestPagingByteBudgetAndVacuum(t *testing.T) {
 	addRaw(t, db, key, "a1", "user", "first", "2026-01-01 09:00:00.000000000", "")
 	addRaw(t, db, key, "a2", "assistant", big, "2026-01-01 09:00:01.000000000", "")
 	addRaw(t, db, key, "a3", "user", "third", "2026-01-01 09:00:02.000000000", "")
+	// max_bytes below 8 KiB counts as 8 KiB; every message is then cut so
+	// that even a lone one fits.
 	p, err := st.Page(ctx, key, threads.PageRequest{Limit: 10, MaxBytes: 1024})
-	if err != nil || ids(p.Messages) != "a3" || !p.More {
+	if err != nil || ids(p.Messages) != "a1,a2,a3" || p.More || !p.Messages[1].Truncated {
 		t.Fatalf("budget page = %s more=%v err=%v", ids(p.Messages), p.More, err)
+	}
+	total := 0
+	for _, m := range p.Messages {
+		total += threads.EncodedSize(m)
+	}
+	if total > 2*threads.FrameReserve-threads.FrameReserve {
+		t.Fatalf("page of %d encoded bytes over the 8 KiB budget", total)
 	}
 	p, _ = st.Page(ctx, key, threads.PageRequest{Before: "a3", Limit: 10})
 	msgs := p.Messages

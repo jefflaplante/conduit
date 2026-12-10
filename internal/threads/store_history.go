@@ -32,7 +32,10 @@ import (
 // cleared): the client must reset.
 var ErrAnchorGone = errors.New("anchor message is gone")
 
-const pageCols = `m.id, m.role, m.content, m.timestamp, COALESCE(m.metadata, ''), m.rowid`
+// pageCols reads the timestamp as stored text: the driver would turn a
+// DATETIME column into a time.Time and back into another layout, which
+// then compares wrongly with the stored text in the keyset condition.
+const pageCols = `m.id, m.role, m.content, CAST(m.timestamp AS TEXT), COALESCE(m.metadata, ''), m.rowid`
 
 func scanMessages(rows *sql.Rows) ([]Message, error) {
 	defer rows.Close()
@@ -124,7 +127,7 @@ func (s *Store) Page(ctx context.Context, sessionKey string, req PageRequest) (P
 	var ts sql.NullString
 	var rowid int64
 	if anchor != "" {
-		err := s.db.QueryRowContext(ctx, `SELECT timestamp, rowid FROM messages WHERE id = ? AND session_key = ?`,
+		err := s.db.QueryRowContext(ctx, `SELECT CAST(timestamp AS TEXT), rowid FROM messages WHERE id = ? AND session_key = ?`,
 			anchor, sessionKey).Scan(&ts, &rowid)
 		if errors.Is(err, sql.ErrNoRows) {
 			return Page{}, ErrAnchorGone
