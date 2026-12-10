@@ -2469,7 +2469,7 @@ local id `main` tells you which.
 
 #### Live mirror, steering, interrupt (Phase 3, `threads.live.v1`)
 
-STATUS: draft (the gateway branch `feat/threads-live` is being built against it)
+STATUS: stable as of a63af6d (conduit `feat/threads-live`, PR #73)
 
 Everything here is behind `threads.live.v1`, except three optional id
 fields that every connection gets (Message ids, below). A connection that
