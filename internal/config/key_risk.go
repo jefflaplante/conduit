@@ -34,7 +34,7 @@ var riskSections = map[string]string{
 	"agent_heartbeat": "unattended runs and where alerts go",
 	"heartbeat":       "unattended runs",
 	"maintenance":     "data retention",
-	"threads":         "how long archived conversations are kept",
+	"threads":         "how long archived conversations are kept and what summarising them may cost",
 	"home":            "device control",
 }
 
@@ -68,6 +68,9 @@ func KeyRisk(path []string) string {
 			return "home device control: the Home Assistant connection and device selection (where the token and every command go, which devices can be switched; the owner edits it in the config file)"
 		}
 		return "home device safety policy (what may be switched without asking; the owner edits it in the config file)"
+	}
+	if IsThreadDeletionKey(path) {
+		return "whether and when archived conversations may be deleted for good (the owner edits it in the config file)"
 	}
 	if r, ok := riskSections[strings.ToLower(path[0])]; ok {
 		return r

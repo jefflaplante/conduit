@@ -116,13 +116,15 @@ func (s *Store) CreateMain(ctx context.Context, principalID, sessionKey, home st
 			if err != nil {
 				return false, err
 			}
-			var archived any
+			var archived, by any
 			if open >= MaxOpen {
-				archived, pos = stamp, 0
+				// Archived by the gateway, not the user: never deleted
+				// by retention unless the user opts it in.
+				archived, by, pos = stamp, ArchivedBySystem, 0
 			}
 			if _, err := tx.ExecContext(ctx, `INSERT INTO threads (id, principal, session_key, title, title_auto, position,
-				archived_at, created_at, updated_at) VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?)`,
-				HomeThreadID(h.SessionKey), principalID, h.SessionKey, h.Title, pos, archived, stamp, stamp); err != nil {
+				archived_at, archived_by, created_at, updated_at) VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?)`,
+				HomeThreadID(h.SessionKey), principalID, h.SessionKey, h.Title, pos, archived, by, stamp, stamp); err != nil {
 				return false, err
 			}
 		}

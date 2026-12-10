@@ -407,9 +407,18 @@ func GetMigrations() []Migration {
 			Name:    "create_threads",
 			Func:    addThreads,
 		},
-		// 23 is reserved for the thread-memos branch, which may land after
-		// this one: RunMigrations applies versions above gaplessThrough by
-		// what schema_migrations records, not by the highest version.
+		{
+			// Thread memos (owner decision 8): thread_memos keeps the memo
+			// of an archived thread, written and committed before
+			// retention deletes the thread, and kept after it;
+			// thread_memo_spend, thread_due, thread_outbox,
+			// thread_retention_meta and threads.archived_by. Additive and
+			// replay-safe; applied by its own schema_migrations row, also
+			// on a database already at 24.
+			Version: 23,
+			Name:    "create_thread_memos",
+			Func:    addThreadMemos,
+		},
 		{
 			// Housekeeping run history and lease (docs/housekeeping.md):
 			// housekeeping_runs and housekeeping_lease. Additive and

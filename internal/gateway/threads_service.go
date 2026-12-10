@@ -48,7 +48,13 @@ type threadsService struct {
 	policy threads.RetentionPolicy
 
 	idxMu sync.RWMutex
-	index map[string]threads.Ref // session key -> thread
+	// pruneMu keeps retention runs from overlapping.
+	pruneMu sync.Mutex
+	// clock is the retention's trusted clock (one per process).
+	clock *threads.TrustedClock
+	// retention is the retention goroutine, waited for at shutdown.
+	retention sync.WaitGroup
+	index     map[string]threads.Ref // session key -> thread
 }
 
 // threadSvc returns the thread service, or nil when the gateway has no
@@ -59,6 +65,7 @@ func (g *Gateway) threadSvc() *threadsService {
 			return
 		}
 		svc := &threadsService{store: threads.NewStore(g.sessions.DB())}
+		svc.clock = threads.NewTrustedClock(svc.store)
 		if g.config != nil {
 			svc.policy = threads.RetentionPolicy{
 				DefaultDays:   g.config.Threads.EffectiveArchiveRetentionDays(),
@@ -121,8 +128,11 @@ func (svc *threadsService) retentionDays(principalID string, chosen *int) int {
 }
 
 // startThreads runs at gateway start: restores the stop-on-disconnect
-// policies saved on thread rows, drops rows whose session is gone, and
-// checks retention now and daily.
+// policies saved on thread rows and drops rows whose session is gone. The
+// first retention run is threadRetentionDelay later, on its own goroutine
+// (never on the start or request path), then one every
+// threadRetentionInterval; ctx (the gateway's lifetime) stops it, and a
+// draining gateway stops a run between threads and between model calls.
 func (g *Gateway) startThreads(ctx context.Context) {
 	svc := g.threadSvc()
 	if svc == nil {
@@ -131,9 +141,24 @@ func (g *Gateway) startThreads(ctx context.Context) {
 	if svc.active.Load() {
 		g.restoreThreadPolicies(ctx)
 		g.reconcileThreadOrphans(ctx)
-		g.threadRetentionRun(ctx)
 	}
+	svc.retention.Add(1)
 	go func() {
+		defer svc.retention.Done()
+		delay := time.NewTimer(threadRetentionDelay)
+		defer delay.Stop()
+		select {
+		case <-ctx.Done():
+			return
+		case <-delay.C:
+		}
+		run := func() {
+			if g.threadsActive() != nil && !g.draining() {
+				g.reconcileThreadOrphans(ctx)
+				g.threadRetentionRun(ctx)
+			}
+		}
+		run()
 		ticker := time.NewTicker(threadRetentionInterval)
 		defer ticker.Stop()
 		for {
@@ -141,10 +166,7 @@ func (g *Gateway) startThreads(ctx context.Context) {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				if g.threadsActive() != nil {
-					g.reconcileThreadOrphans(ctx)
-					g.threadRetentionRun(ctx)
-				}
+				run()
 			}
 		}
 	}()
@@ -198,45 +220,6 @@ func (g *Gateway) removeOrphanThread(ctx context.Context, t threads.Thread) {
 	}
 	g.logger.Info("threads: removed a thread whose session is gone", "thread", t.ID, "principal", t.Principal)
 	g.deliverThreadOpLocked(t.Principal, &protocol.ThreadOp{Op: protocol.ThreadOpRemove, Rev: rev, ID: t.ID, Reason: "deleted"})
-}
-
-// threadPrunable says whether a due thread may be deleted now and why not.
-// Deletion needs a memo of the thread first (owner decision 8), which this
-// gateway does not write yet: every due thread waits for its summary.
-// The turn and approval checks stay first so a memo can never be taken of
-// a thread that is still changing.
-func (g *Gateway) threadPrunable(t threads.Thread) (bool, string) {
-	if g.ws != nil && g.turns().Busy(t.SessionKey) {
-		return false, "running"
-	}
-	if g.approvals != nil && len(g.approvals.Pending(t.SessionKey)) > 0 {
-		return false, "approval_pending"
-	}
-	return false, threads.StateWaiting
-}
-
-// threadRetentionRun checks archived threads against their retention. It
-// deletes nothing while memos do not exist; it logs how many threads are
-// due (ids only, at debug).
-func (g *Gateway) threadRetentionRun(ctx context.Context) {
-	svc := g.threadsSvc
-	plan, err := svc.store.RetentionPlan(ctx, time.Now(), svc.retentionDays)
-	if err != nil {
-		g.logger.Warn("threads: retention check failed", "error", err)
-		return
-	}
-	counts := map[string]int{}
-	for _, c := range plan {
-		_, why := g.threadPrunable(c.Thread)
-		counts[why]++
-		g.logger.Debug("threads: archived thread past retention kept", "thread", c.Thread.ID,
-			"principal", c.Thread.Principal, "reason", why)
-	}
-	if len(plan) > 0 {
-		g.logger.Info("threads: archived threads past retention are kept until their summary exists",
-			"due", len(plan), "waiting_for_summary", counts[threads.StateWaiting],
-			"running", counts["running"], "approval_pending", counts["approval_pending"])
-	}
 }
 
 // threadBusyChanged is the turn runner's start/end hook: it sends
@@ -370,5 +353,26 @@ func (g *Gateway) persistThreadPolicy(sessionKey string, on bool, graceSeconds i
 	}
 	if changed {
 		g.deliverThreadPutLocked(t, rev)
+	}
+}
+
+// waitThreadRetention waits (bounded by ctx) for the retention goroutine
+// to stop: shutdown cancels its context first, which ends a run between
+// threads and between model calls, so the database is never closed under
+// a run.
+func (g *Gateway) waitThreadRetention(ctx context.Context) {
+	svc := g.threadsSvc
+	if svc == nil {
+		return
+	}
+	done := make(chan struct{})
+	go func() {
+		svc.retention.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-ctx.Done():
+		g.logger.Warn("threads: retention run still going at shutdown")
 	}
 }

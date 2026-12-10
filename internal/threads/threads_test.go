@@ -135,8 +135,8 @@ func TestRetentionPolicy(t *testing.T) {
 func TestExpiry(t *testing.T) {
 	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
 	day := 24 * time.Hour
-	at89 := Thread{ID: "t-a", ArchivedAt: now.Add(-89 * day)}
-	at91 := Thread{ID: "t-b", ArchivedAt: now.Add(-91 * day)}
+	at89 := Thread{ID: "t-a", ArchivedAt: now.Add(-89 * day), ArchivedBy: ArchivedByUser}
+	at91 := Thread{ID: "t-b", ArchivedAt: now.Add(-91 * day), ArchivedBy: ArchivedByUser}
 	if Due(at89, 90, now) {
 		t.Error("archived 89 days ago is due at 90")
 	}

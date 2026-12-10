@@ -94,6 +94,16 @@ func (g *Gateway) mediaKeepSet(ctx context.Context) (map[string]bool, error) {
 			keep[id] = true
 		}
 	}
+	// Images a memo of a deleted (or due) thread still refers to (#68).
+	if svc := g.threadSvc(); svc != nil {
+		memoIDs, err := svc.store.MemoMediaIDs(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("memo media unavailable: %w", err)
+		}
+		for _, id := range memoIDs {
+			keep[id] = true
+		}
+	}
 	return keep, nil
 }
 

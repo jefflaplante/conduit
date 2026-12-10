@@ -129,3 +129,9 @@ func defangMarkers(s string) string {
 	b.WriteString(s[last:])
 	return b.String()
 }
+
+// EnvelopeUntrusted wraps s in the untrusted-content envelope naming
+// source, with marker-like text inside it defanged. The gateway stores
+// thread memos in a Brain this way, so every path that returns them
+// (Brain get/recall/list, MemorySearch, Chain, Code) carries the envelope.
+func EnvelopeUntrusted(source, s string) string { return envelopeUntrusted(source, s) }

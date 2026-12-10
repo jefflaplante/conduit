@@ -138,6 +138,7 @@ type PurgeResult struct {
 	Surfaces int // surface_sessions rows
 	DLQ      int // ingest_dlq rows
 	Threads  int // threads rows (the member's synced thread list)
+	Memos    int // thread_memos rows
 }
 
 // PurgePrincipalSessions deletes every session recorded for member
@@ -228,10 +229,63 @@ func PurgePrincipalSessions(ctx context.Context, db *sql.DB, principalID string)
 				return fmt.Errorf("delete thread settings: %w", err)
 			}
 		}
+		// Their memos of deleted threads, memo spend and due records go
+		// too (migration 23). Brain copies live in the member's own
+		// brain.db, removed with members/<id>/, so their queued Brain work
+		// goes; queued search purges and audit lines stay (the gateway
+		// finishes them; a purge of rows already gone does nothing).
+		for _, table := range []string{"thread_outbox", "thread_memos", "thread_memo_spend", "thread_due"} {
+			ok, err := tableExists(ctx, tx, table)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				continue
+			}
+			if table == "thread_outbox" {
+				// Sessions already deleted whose search rows are still
+				// pending: the caller purges them with the rest.
+				pending, err := pendingPurgeKeys(ctx, tx, p.ID)
+				if err != nil {
+					return err
+				}
+				res.SessionKeys = append(res.SessionKeys, pending...)
+				if _, err := tx.ExecContext(ctx, `DELETE FROM thread_outbox WHERE principal = ? AND kind IN ('brain_write', 'brain_delete')`, p.ID); err != nil {
+					return fmt.Errorf("delete queued brain work: %w", err)
+				}
+				continue
+			}
+			r, err := tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE principal = ?`, p.ID)
+			if err != nil {
+				return fmt.Errorf("delete %s: %w", table, err)
+			}
+			if table == "thread_memos" {
+				res.Memos = rowsAffected(r)
+			}
+		}
 		return tx.Commit()
 	})
 	if err != nil {
 		return PurgeResult{}, fmt.Errorf("purge %s sessions: %w", p.ID, err)
 	}
 	return res, nil
+}
+
+// pendingPurgeKeys returns the session keys of principalID's deleted
+// sessions whose search rows are still queued for purging (thread_outbox).
+func pendingPurgeKeys(ctx context.Context, tx *sql.Tx, principalID string) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT ref FROM thread_outbox WHERE principal = ? AND kind = 'purge'`, principalID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var k string
+		if err := rows.Scan(&k); err != nil {
+			return nil, err
+		}
+		out = append(out, k)
+	}
+	return out, rows.Err()
 }
