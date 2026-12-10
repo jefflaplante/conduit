@@ -79,7 +79,7 @@ func (g *Gateway) wsTurnOrigin(client *Client, session *sessions.Session, userID
 		return nil, wsAutomationSource
 	}
 	return &approval.Origin{
-		Source: "websocket", ChannelID: session.ChannelID, UserID: userID,
+		Source: wsApprovalSource, ChannelID: session.ChannelID, UserID: userID,
 		SessionKey: session.Key, Notify: g.wsApprovalNotifier(client, session.Key),
 	}, ""
 }

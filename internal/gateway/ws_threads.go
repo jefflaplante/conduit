@@ -202,7 +202,7 @@ func (g *Gateway) threadInfo(t threads.Thread, days int) protocol.ThreadInfo {
 		exp, state := threads.Expiry(t, days, time.Now())
 		info.ExpiresAt, info.RetentionState = rfc3339(exp), state
 	} else if g.ws != nil {
-		info.Busy = g.turns().Busy(t.SessionKey)
+		info.Busy = g.sessionBusy(t.SessionKey)
 	}
 	return info
 }

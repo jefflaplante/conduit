@@ -270,6 +270,9 @@ func TestLiveJoin_AfterStreamEnd(t *testing.T) {
 	r.active.mu.Unlock()
 	cb("done", true)
 	s.streamEnd("Acme done", &TurnResult{})
+	if gw.sessionBusy(sess.Key) {
+		t.Fatal("thread.busy and session_info would say busy after stream_end")
+	}
 	openSession(gw, b, "switch", sess.Key)
 	for _, f := range drainAll(t, b) {
 		switch f["type"] {

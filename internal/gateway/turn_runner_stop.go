@@ -12,12 +12,18 @@ import (
 // affected.
 func (r *TurnRunner) Stop(sessionKey string) (stoppedRunning bool, droppedQueued int) {
 	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.stopLocked(sessionKey)
+	stoppedRunning, droppedQueued, finish := r.stopLocked(sessionKey)
+	r.mu.Unlock()
+	finish()
+	return stoppedRunning, droppedQueued
 }
 
-// stopLocked is Stop for a caller holding r.mu.
-func (r *TurnRunner) stopLocked(sessionKey string) (stoppedRunning bool, droppedQueued int) {
+// stopLocked is Stop for a caller holding r.mu. The running turn is
+// recorded as deliberately stopped and its pending approvals are closed
+// (stopApprovals) before it is cancelled; finish sends their notices and
+// must be called once r.mu is released.
+func (r *TurnRunner) stopLocked(sessionKey string) (stoppedRunning bool, droppedQueued int, finish func()) {
+	finish = func() {}
 	// Nothing more is folded into the turn being stopped: a message sent
 	// with or right after the stop (an interrupt) runs as its own turn.
 	// Offers still pending belong to queued turns, which are dropped
@@ -36,10 +42,33 @@ func (r *TurnRunner) stopLocked(sessionKey string) (stoppedRunning bool, dropped
 	cancel, ok := r.active.get()[sessionKey]
 	r.active.mu.RUnlock()
 	if ok && cancel != nil {
+		if id := r.running[sessionKey]; id != "" {
+			r.stopCause[id] = true
+			if r.stopApprovals != nil {
+				finish = r.stopApprovals(id)
+			}
+		}
 		cancel()
 		stoppedRunning = true
 	}
-	return stoppedRunning, droppedQueued
+	return stoppedRunning, droppedQueued, finish
+}
+
+// StopForDrain records the session's running turn as stopped by the
+// shutdown drain and closes its approvals, before the drain cancels it
+// through the running-turn registry. Callers must not hold the registry's
+// lock (r.mu is taken before it).
+func (r *TurnRunner) StopForDrain(sessionKey string) {
+	r.mu.Lock()
+	finish := func() {}
+	if id := r.running[sessionKey]; id != "" {
+		r.stopCause[id] = true
+		if r.stopApprovals != nil {
+			finish = r.stopApprovals(id)
+		}
+	}
+	r.mu.Unlock()
+	finish()
 }
 
 // stopResponse renders StopTree's outcome for the /stop commands,
@@ -84,8 +113,10 @@ func (r *TurnRunner) StopTreeAs(sessionKey, stopper string) StopResult {
 	if id := r.running[sessionKey]; id != "" && stopper != "" {
 		r.stoppers[id] = stopper
 	}
-	res.StoppedRunning, res.DroppedQueued = r.stopLocked(sessionKey)
+	var finish func()
+	res.StoppedRunning, res.DroppedQueued, finish = r.stopLocked(sessionKey)
 	r.mu.Unlock()
+	finish() // before the caller answers "stopping"
 	keys, cancels := r.subagents.markTree(sessionKey, false, "/stop", true)
 	r.cancelTree(keys, cancels)
 	res.SubAgents = len(keys)

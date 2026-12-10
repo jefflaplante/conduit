@@ -94,6 +94,17 @@ func (g *Gateway) liveTurnEnding(key string) bool {
 	return lt != nil && lt.isEnded()
 }
 
+// sessionBusy is whether a session has a turn running or queued, as
+// clients are told it (session_info, thread.busy, the thread snapshot): a
+// turn whose stream_end went out is over, though the runner still holds
+// the session for a moment.
+func (g *Gateway) sessionBusy(key string) bool {
+	if g.liveTurnEnding(key) {
+		return g.turns().HasQueued(key)
+	}
+	return g.turns().Busy(key)
+}
+
 // liveOut is one queued send.
 type liveOut struct {
 	c   *Client
@@ -120,10 +131,16 @@ type wsLiveTurn struct {
 	bytes     int         // encoded size of frames
 	thinking  *liveFrame  // latest "thinking" tick, kept out of frames
 	truncated bool
-	seen      map[*Client]bool      // mirrors sent the turn so far
-	checked   map[*Client]time.Time // members' mirrors: last registry check
-	refused   map[*Client]bool      // members' mirrors refused by that check
-	ended     bool                  // stream_end delivered (or the sink finished)
+	seen      map[*Client]bool // mirrors sent the turn so far
+	resolving map[string]*protocol.ApprovalResolved
+	ended     bool // stream_end delivered (or the sink finished)
+
+	// A member's turn: the registry's answer for the member (preCheck),
+	// and the mirror connections to close once it refused them.
+	memberAt      time.Time
+	memberRefused bool
+	toClose       []*Client
+	closed        map[*Client]bool
 
 	outq     []liveOut
 	queuedN  int
@@ -155,6 +172,11 @@ func (lt *wsLiveTurn) enqueueLocked(c *Client, msg interface{}) {
 // first caller to find no one sending sends the whole queue with lt.mu
 // released, in order; the others wait for it.
 func (lt *wsLiveTurn) unlockAndFlush() {
+	closing := lt.toClose
+	lt.toClose = nil
+	if len(closing) > 0 {
+		defer lt.closeRefused(closing)
+	}
 	mine := lt.queuedN
 	for lt.flushing && lt.sentN < mine {
 		lt.sent.Wait()
@@ -191,8 +213,6 @@ func (lt *wsLiveTurn) liveRecipientsLocked() []*Client {
 	for c := range lt.seen {
 		if c.Gone() {
 			delete(lt.seen, c)
-			delete(lt.checked, c)
-			delete(lt.refused, c)
 		}
 	}
 	if g.ws == nil {
@@ -207,39 +227,51 @@ func (lt *wsLiveTurn) liveRecipientsLocked() []*Client {
 		out = append(out, c)
 	}
 	g.ws.ClientMu.RUnlock()
-	if !lt.principal.IsMember() {
-		return out
-	}
-	kept := out[:0]
-	for _, c := range out {
-		if lt.memberRefusedLocked(c) {
-			continue
+	if lt.principal.IsMember() && lt.memberRefused {
+		for _, c := range out {
+			if !lt.closed[c] {
+				if lt.closed == nil {
+					lt.closed = map[*Client]bool{}
+				}
+				lt.closed[c] = true
+				lt.toClose = append(lt.toClose, c)
+			}
 		}
-		kept = append(kept, c)
+		return nil
 	}
-	return kept
+	return out
 }
 
-// memberRefusedLocked re-checks a member's mirror connection against the
-// registry at most every liveMemberRecheck; a refused member's connection
-// is closed (wsMemberGone) and gets nothing more of the turn.
-func (lt *wsLiveTurn) memberRefusedLocked(c *Client) bool {
-	if lt.refused[c] {
-		return true
+// preCheck asks the members registry, at most every liveMemberRecheck,
+// whether a member's turn may still reach the member's other connections.
+// It runs before lt.mu is taken (the registry may read its file); the
+// answer is used under the lock, and the mirrors it refuses are closed
+// after the lock is released (closeRefused).
+func (lt *wsLiveTurn) preCheck() {
+	if !lt.principal.IsMember() {
+		return
 	}
-	now := time.Now()
-	if at, ok := lt.checked[c]; ok && now.Sub(at) < liveMemberRecheck {
-		return false
+	lt.mu.Lock()
+	due := time.Since(lt.memberAt) >= liveMemberRecheck
+	if due {
+		lt.memberAt = time.Now()
 	}
-	if lt.checked == nil {
-		lt.checked, lt.refused = map[*Client]time.Time{}, map[*Client]bool{}
+	lt.mu.Unlock()
+	if !due {
+		return
 	}
-	lt.checked[c] = now
-	if lt.g.wsMemberGone(c) {
-		lt.refused[c] = true
-		return true
+	refused := lt.g.memberRefusal(lt.principal) != nil
+	lt.mu.Lock()
+	lt.memberRefused = lt.memberRefused || refused
+	lt.mu.Unlock()
+}
+
+// closeRefused closes (with the audit line) the member's mirror
+// connections the registry refused. Called without lt.mu.
+func (lt *wsLiveTurn) closeRefused(cs []*Client) {
+	for _, c := range cs {
+		lt.g.wsMemberGone(c)
 	}
-	return false
 }
 
 // deliver numbers msg, sends it to the starter (stamped only when the
@@ -247,6 +279,7 @@ func (lt *wsLiveTurn) memberRefusedLocked(c *Client) bool {
 // that join now), and buffers it for later joiners. A stream_end ends the
 // turn's delivery. It returns false, sending nothing, once the turn ended.
 func (lt *wsLiveTurn) deliver(msg interface{}) bool {
+	lt.preCheck()
 	lt.mu.Lock()
 	if lt.ended {
 		lt.mu.Unlock()
@@ -271,12 +304,16 @@ func (lt *wsLiveTurn) deliver(msg interface{}) bool {
 		lt.enqueueLocked(c, lt.st(msg, seq, true, false))
 		lt.g.approvalAudience().add(code, c)
 	}
-	if _, isEnd := msg.(*protocol.StreamEnd); isEnd {
+	_, isEnd := msg.(*protocol.StreamEnd)
+	if isEnd {
 		lt.endLocked()
 	} else if !isStart {
 		lt.bufferLocked(msg, seq)
 	}
 	lt.unlockAndFlush()
+	if isEnd {
+		lt.g.threadBusyChanged(lt.key) // thread.busy agrees with session_info
+	}
 	return true
 }
 
@@ -339,6 +376,7 @@ func (lt *wsLiveTurn) cancelled() {
 		Cancelled:   true,
 		By:          by,
 	}
+	lt.preCheck()
 	lt.mu.Lock()
 	if lt.ended {
 		lt.mu.Unlock()
@@ -357,12 +395,14 @@ func (lt *wsLiveTurn) cancelled() {
 	}
 	lt.endLocked()
 	lt.unlockAndFlush()
+	lt.g.threadBusyChanged(lt.key)
 }
 
 // deliverError sends the turn's error: unchanged to a starting connection
 // that is not live (and to no heir, as before), numbered with the turn's
 // request id to the live ones.
 func (lt *wsLiveTurn) deliverError(e *protocol.ErrorResponse) {
+	lt.preCheck()
 	lt.mu.Lock()
 	if lt.ended {
 		lt.mu.Unlock()
@@ -388,9 +428,10 @@ func (lt *wsLiveTurn) deliverError(e *protocol.ErrorResponse) {
 
 // join catches a connection up on the turn now (it opened the session).
 func (lt *wsLiveTurn) join(c *Client) {
+	lt.preCheck()
 	lt.mu.Lock()
 	if lt.ended || lt.start == nil || c == lt.starter || lt.seen[c] || c.Gone() || !c.LiveCapable() ||
-		c.TurnPrincipal() != lt.principal || !c.Watches(lt.key) || (lt.principal.IsMember() && lt.memberRefusedLocked(c)) {
+		c.TurnPrincipal() != lt.principal || !c.Watches(lt.key) || (lt.principal.IsMember() && lt.memberRefused) {
 		lt.mu.Unlock()
 		return
 	}
@@ -410,7 +451,7 @@ func (lt *wsLiveTurn) end() {
 func (lt *wsLiveTurn) endLocked() {
 	lt.ended = true
 	lt.frames, lt.thinking, lt.start, lt.bytes = nil, nil, nil, 0
-	lt.seen, lt.checked, lt.refused = nil, nil, nil
+	lt.seen, lt.resolving = nil, nil
 }
 
 // st stamps a frame for one recipient; a mirror's stream_start also

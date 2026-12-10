@@ -30,6 +30,7 @@ func (g *Gateway) initApprovals() {
 	g.approvals = approval.NewManager(approval.Config{
 		Logger:     g.logger,
 		OnResolved: g.recordApprovalOutcome,
+		OnBound:    g.liveApprovalBound, // thread sync Phase 3: the prompt is no longer open
 	})
 	if g.skillsManager != nil {
 		g.skillsManager.SetApprover(g.approvals)
@@ -56,6 +57,8 @@ func (g *Gateway) recordApprovalOutcome(r approval.Resolution) {
 		note = fmt.Sprintf("[System note: %s APPROVED request %s (%s); it has been carried out.]", who, r.Ticket.Code, r.Action.Title)
 	case r.Decision == approval.DecisionApproved:
 		note = fmt.Sprintf("[System note: %s approved request %s (%s), but it FAILED: %v]", who, r.Ticket.Code, r.Action.Title, r.Err)
+	case r.Decision == approval.DecisionDenied && r.Reason == approval.ReasonTooManyBadReplies:
+		note = fmt.Sprintf("[System note: request %s (%s) was CANCELLED after too many unmatched approval codes in this conversation; nobody denied it, and nothing was done.]", r.Ticket.Code, r.Action.Title)
 	case r.Decision == approval.DecisionDenied && r.Reason == approval.ReasonTurnStopped:
 		note = fmt.Sprintf("[System note: request %s (%s) was CANCELLED because the request that asked for it was stopped; nothing was done.]", r.Ticket.Code, r.Action.Title)
 	case r.Decision == approval.DecisionDenied:

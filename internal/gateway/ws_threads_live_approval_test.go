@@ -29,6 +29,9 @@ type approvalToolRegistry struct {
 	asked chan string // the ticket code ("" when the request was refused)
 	ran   atomic.Int32
 	slow  chan struct{} // when set, the approved action waits for it
+	// stubborn: a blocked tool waits for gate only, not for the turn's
+	// end, so a stopped turn is still unwinding while the test acts.
+	stubborn bool
 }
 
 func (r *approvalToolRegistry) ExecuteTool(ctx context.Context, name string, _ map[string]interface{}) (*tools.ToolResult, error) {
@@ -47,7 +50,9 @@ func (r *approvalToolRegistry) ExecuteTool(ctx context.Context, name string, _ m
 		return &tools.ToolResult{Success: false, Content: err.Error()}, nil
 	}
 	r.asked <- tk.Code
-	if r.block {
+	if r.block && r.stubborn {
+		<-r.gate
+	} else if r.block {
 		select {
 		case <-r.gate:
 		case <-ctx.Done():
@@ -115,6 +120,17 @@ func (r *wsRecorder) results(code string) []map[string]interface{} {
 	for _, m := range r.find("command_response", "approval") {
 		if !strings.HasPrefix(m["response"].(string), "APPROVAL NEEDED") && strings.Contains(m["response"].(string), code) {
 			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// final is the last approval_resolved for code that is not "resolving".
+func (r *wsRecorder) final(code string) map[string]interface{} {
+	var out map[string]interface{}
+	for _, m := range r.resolved(code) {
+		if m["resolving"] == nil {
+			out = m
 		}
 	}
 	return out
@@ -196,8 +212,11 @@ func TestLiveApproval_NormalEndThenApprove(t *testing.T) {
 		if n := r.results(code)[0]; n["approval_code"] != code || !strings.Contains(n["response"].(string), "Approved ("+code+") and done") {
 			t.Fatalf("%s result = %v", name, n)
 		}
-		waitForCond(t, name+" resolved", func() bool { return len(r.resolved(code)) == 1 })
-		if f := r.resolved(code)[0]; f["decision"] != "approved" || f["by"] != "aegis-iphone" {
+		waitForCond(t, name+" resolved", func() bool { return r.final(code) != nil })
+		if f := r.resolved(code)[0]; f["resolving"] != true || f["by"] != "aegis-iphone" {
+			t.Fatalf("%s first approval_resolved (at the bind) = %v", name, f)
+		}
+		if f := r.final(code); f["decision"] != "approved" || f["by"] != "aegis-iphone" {
 			t.Fatalf("%s approval_resolved = %v", name, f)
 		}
 	}
@@ -233,7 +252,8 @@ func TestLiveApproval_AnswersWhileResolving(t *testing.T) {
 	for i := 0; i < 3; i++ {
 		gw.handleWebSocketChat(context.Background(), b, &protocol.ChatMessage{SessionKey: sess.Key, RequestID: "y2", Text: "no " + tk.Code})
 	}
-	waitForCond(t, "B answered three times", func() bool { return len(rb.resolved(tk.Code)) == 3 })
+	// One frame when the "yes" bound, then one per later answer.
+	waitForCond(t, "B answered three times", func() bool { return len(rb.resolved(tk.Code)) == 4 })
 	for _, f := range rb.resolved(tk.Code) {
 		if f["resolving"] != true || f["decision"] != "approved" || f["by"] != "aegis-mac" {
 			t.Fatalf("answer while resolving = %v", f)
@@ -249,8 +269,8 @@ func TestLiveApproval_AnswersWhileResolving(t *testing.T) {
 	}
 	close(slow)
 	gw.approvals.Wait()
-	waitForCond(t, "final frame on A", func() bool { return len(ra.resolved(tk.Code)) == 1 })
-	if f := ra.resolved(tk.Code)[0]; f["resolving"] != nil || f["by"] != "aegis-mac" || f["decision"] != "approved" {
+	waitForCond(t, "final frame on A", func() bool { return ra.final(tk.Code) != nil })
+	if f := ra.final(tk.Code); f["resolving"] != nil || f["by"] != "aegis-mac" || f["decision"] != "approved" {
 		t.Fatalf("final = %v", f)
 	}
 	if runs.Load() != 1 {
@@ -308,7 +328,7 @@ func TestLiveApproval_SimultaneousAnswers(t *testing.T) {
 			}
 		}
 	}
-	final := ra.resolved(tk.Code)[len(ra.resolved(tk.Code))-1]
+	final := ra.final(tk.Code)
 	switch final["decision"] {
 	case "approved":
 		if runs.Load() != 1 || final["by"] != "aegis-mac" {
@@ -342,8 +362,8 @@ func TestLiveApproval_AnsweredFromNonLiveClient(t *testing.T) {
 		func(context.Context, approval.Ticket) (string, error) { return "", nil })
 	gw.handleWebSocketChat(context.Background(), old, &protocol.ChatMessage{SessionKey: sess.Key, Text: "yes " + tk.Code})
 	gw.approvals.Wait()
-	waitForCond(t, "A told", func() bool { return len(ra.resolved(tk.Code)) == 1 })
-	if f := ra.resolved(tk.Code)[0]; f["decision"] != "approved" || f["by"] != "aegis-old" {
+	waitForCond(t, "A told", func() bool { return ra.final(tk.Code) != nil })
+	if f := ra.final(tk.Code); f["decision"] != "approved" || f["by"] != "aegis-old" {
 		t.Fatalf("approval_resolved = %v", f)
 	}
 	for _, f := range drainAll(t, old) {

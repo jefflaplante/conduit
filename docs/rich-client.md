@@ -2529,6 +2529,41 @@ Client-visible changes, in the order of the subsections below:
    `seq` and the turn's `request_id`, and on mirrors `mirror` and `by`
    (it has a `catchup` field that is never set: errors are not buffered).
 
+##### §10 changes after 183079b (2026-12-10, second review)
+
+1. A "yes" closes the prompt at once: when the reply binds, every live
+   connection of the principal that has the session open gets
+   `approval_resolved` with `decision: "approved"`, `resolving: true` and
+   `by`; the prompt leaves the catch-up, and a connection that joins while
+   the action runs gets that frame at the end of its catch-up. The final
+   frame follows when the action ended, as before.
+2. Who may answer: whoever is shown a prompt may answer it, and nobody
+   else: a live connection of the ticket's principal, or a connection that
+   was shown this prompt (a non-live heir of a starter that left), and
+   only an owner-role connection for an owner ticket or the member's own
+   connection for a member's, never an automation token. This applies only
+   to tickets raised by a WebSocket turn; a ticket asked on Telegram or the
+   TUI is answered there.
+3. A stop closes its turn's pending approvals at the moment of the stop,
+   before the stopper is answered; an answer sent after that executes
+   nothing. The `approval_resolved` for them may arrive before or after
+   the turn's cancelled `stream_end`.
+4. Only deliberate stops revoke approvals: `/stop` (any channel),
+   an interrupt, the stop-on-disconnect policy, archiving the thread, and
+   the shutdown drain's force-cancel. A turn that runs past a deadline,
+   and a turn whose client goes away (a TUI disconnect, a WebSocket
+   connection closing without that policy), leave their approvals
+   answerable until they expire, as before this section.
+5. The catch-up keeps at most 16 open approval prompts, each with its text
+   cut to 4 KiB and then `truncated: true` on the `command_response` (new
+   field); past that the oldest go and `stream_start` says `truncated`.
+6. `thread.busy` and `session_info` agree: both say not busy once the
+   turn's `stream_end` went out (unless another turn is queued), and a
+   `thread.busy` op is sent at that moment.
+7. Approvals revoked for too many wrong codes send their result notice
+   ("Cancelled (K7Q2MX): … too many unmatched approval codes …") to the
+   prompt's audience.
+
 Everything here is behind `threads.live.v1`, except three optional id
 fields that every connection gets (Message ids, below) and the approval
 changes that are not frames of their own (who receives a prompt when the
@@ -2653,10 +2688,14 @@ live frames, with no gap and no duplicate:
    original `seq`. Consecutive deltas are merged into one `stream_delta`
    whose `seq` is the last merged one's. A buffered `tool_event` has
    `args` and `result` cut to 2 KiB each and then `truncated:true` (the
-   stored history has the whole result). Approval prompts already
-   resolved are not in the buffer.
+   stored history has the whole result). Only open approval prompts are
+   in the buffer (at most 16, each with its text cut to 4 KiB and then
+   `truncated:true`); a prompt leaves it as soon as an answer binds it or
+   it ends.
 3. The latest `thinking` tool event, when nothing came after it (ticks are
-   not buffered).
+   not buffered), and an `approval_resolved` `resolving:true` for each
+   approval of the principal in this session that was answered "yes" and
+   whose action still runs.
 4. Then the turn's next frames, live.
 
 The buffer is bounded by one budget: at most 256 KiB of encoded frames per
@@ -2665,8 +2704,8 @@ prompts go first, then the oldest reply text, and the catch-up's
 `stream_start` says `truncated:true` (the text so far is incomplete;
 `stream_end.content` is whole). The turn's catch-up ends when its
 `stream_end` is sent: a connection that opens the session after that gets
-no catch-up, and `session_info` from then on says `busy` only when another
-turn is queued. A connection that is caught up once is not caught up again
+no catch-up, and `session_info` and `thread.busy` (sent at that moment)
+from then on say busy only when another turn is queued. A connection that is caught up once is not caught up again
 for the same turn.
 
 ##### Cross-device steering
@@ -2742,7 +2781,7 @@ Connections that are not live get nothing for a cancelled turn, as today.
 A live connection whose queued message was dropped by the stop gets
 `command_response` `command:"dropped"` with its `request_id` (no
 `stream_start` ever came for it). The stopped turn's pending approvals
-are revoked (Approvals, below).
+are revoked when the stop is deliberate (Approvals, below).
 
 ##### Approvals
 
@@ -2758,13 +2797,22 @@ are revoked (Approvals, below).
   whatever its client name (on `main` before this change the prompt went
   only to the starting connection, so it was lost once that connection
   had gone). Connections that are not live get today's text.
+- Whoever is shown a prompt may answer it, and nobody else: any live
+  connection of the ticket's principal (it is shown the principal's
+  prompts in the sessions it has open), or a connection that was shown
+  this prompt (a non-live heir); always an owner-role connection for the
+  owner's ticket or the member's own connection for a member's, never an
+  automation token. This binding covers tickets raised by a WebSocket
+  turn; a ticket asked on Telegram or the TUI is answered there.
 - Any of them answers with the usual chat reply (`yes <code>` / `no
   <code>`) in that session. The ticket is single use: exactly one answer
   binds it (the approval manager decides under its lock), and only that
   one acts.
-- Then every live connection of the principal that has the session open
-  gets, once the outcome is final (for an approval, once the action
-  finished):
+- When a "yes" binds the ticket, every live connection of the principal
+  that has the session open gets `approval_resolved` with
+  `decision: "approved"`, `resolving: true` and `by` at once: the prompt is
+  no longer open. Then, once the outcome is final (for an approval, once
+  the action finished), they all get:
 
 ```json
 {"type":"approval_resolved","session_key":"tui_acme_1","approval_code":"K7Q2MX","decision":"approved","by":"aegis-iphone"}
@@ -2776,9 +2824,11 @@ are revoked (Approvals, below).
   from a connection without a client name). `reason` (string, omitted
   otherwise): `turn_stopped` (its turn was stopped, below) or
   `too_many_bad_replies` (the session's wrong-code limit revoked it).
-  While the turn runs, this frame is sent in the turn's order (after the
-  prompt) and the prompt leaves the catch-up buffer, so a late joiner sees
-  either an open prompt that is still open, or nothing of it.
+  While the turn runs, these frames are sent in the turn's order (after
+  the prompt) and the prompt leaves the catch-up buffer as soon as an
+  answer binds it, so a late joiner sees an open prompt only while it is
+  open, then the `resolving` frame while an approved action runs, then
+  nothing of it.
 - The result notice ("Approved (K7Q2MX) and done: …", "Denied (K7Q2MX): …",
   "Approval K7Q2MX expired …", "Cancelled (K7Q2MX): …") goes to every
   connection that was shown the prompt and is still open (starter,
@@ -2794,16 +2844,24 @@ are revoked (Approvals, below).
   ends); another connection gets a `command_response` `approval` text
   saying how it stands. This covers the loser of two answers sent at the
   same moment.
-- Approvals belong to their turn. When a turn is stopped (`/stop` or an
-  interrupt on any device or channel, the disconnect stop policy, the
-  shutdown drain), its pending approvals are revoked as denied with
+- Approvals belong to their turn. When a turn is stopped deliberately
+  (`/stop` on any device or channel, an interrupt, the stop-on-disconnect
+  policy, archiving its thread, the shutdown drain's force-cancel), its
+  pending approvals are closed at the moment of the stop, before the
+  stopper is answered, and revoked as denied with
   `reason: "turn_stopped"`, on every channel (Telegram and the TUI get the
   "Cancelled (K7Q2MX): …" notice in their chat); live devices get
   `approval_resolved` `decision: "denied"`, `reason: "turn_stopped"`; a
   later answer gets that same resolution and executes nothing, and the
-  stopped turn cannot ask for another. An approval whose turn ended
-  normally stays answerable until it expires, as today (approvals do not
-  block the turn).
+  stopped turn cannot ask for another. The `approval_resolved` may arrive
+  before or after the turn's cancelled `stream_end`. An approval whose
+  turn ended normally, ran past a deadline, or lost its client (a TUI
+  disconnect, a connection closing without the stop policy) stays
+  answerable until it expires, as before (approvals do not block the
+  turn).
+- Approvals revoked for too many wrong codes in the session
+  (`reason: "too_many_bad_replies"`) send their "Cancelled (K7Q2MX): …"
+  notice to the connections shown the prompt.
 - Members never see or answer the owner's approvals, nor the owner a
   member's; automation tokens never approve (unchanged).
 

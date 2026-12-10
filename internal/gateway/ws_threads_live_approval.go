@@ -82,6 +82,14 @@ func (a *approvalAudience) get(code string) []*Client {
 	return out
 }
 
+// has reports whether c was shown code's prompt.
+func (a *approvalAudience) has(code string, c *Client) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	pa := a.byCode[code]
+	return pa != nil && pa.clients[c]
+}
+
 func (a *approvalAudience) drop(code string) {
 	a.mu.Lock()
 	delete(a.byCode, code)
@@ -209,12 +217,19 @@ func (g *Gateway) liveWatchers(p principal.Principal, key string, except *Client
 }
 
 // approvalReplyInbound prepares a WebSocket approval reply: it names the
-// answering client (By, from its hello) and, for a live connection, binds
-// the reply to the chat and user of a pending ticket of the same principal
-// in this session, so any device of the principal can answer it.
+// answering client (By, from its hello) and binds the reply to the chat
+// and user of the pending ticket it answers when this connection may
+// answer it. The rule is that whoever is shown a prompt may answer it, and
+// nobody else: a live connection of the ticket's principal (it is shown
+// the principal's prompts in the sessions it has open), or any connection
+// that was shown this prompt (a non-live heir of a starter that left);
+// in both cases an owner-role connection for the owner's ticket or the
+// member's own connection for a member's (approvalHeir), never an
+// automation token. Only tickets raised by a WebSocket turn are bound this
+// way: a ticket asked on Telegram or the TUI is answered there.
 func (g *Gateway) approvalReplyInbound(client *Client, session *sessions.Session, in approval.Inbound) approval.Inbound {
 	in.By = client.ClientName()
-	if !client.LiveCapable() || g.approvals == nil {
+	if g.approvals == nil {
 		return in
 	}
 	_, code, ok := approval.ParseReply(in.Text)
@@ -222,39 +237,65 @@ func (g *Gateway) approvalReplyInbound(client *Client, session *sessions.Session
 		return in
 	}
 	p := client.TurnPrincipal()
+	if !approvalHeir(client, p) {
+		return in
+	}
 	for _, t := range g.approvals.Pending(session.Key) {
-		if t.Code == code && t.Principal == p.ID {
-			in.ChannelID, in.UserID = t.ChannelID, t.UserID
-			break
+		if t.Code != code || t.Principal != p.ID || t.Source != wsApprovalSource {
+			continue
 		}
+		if client.LiveCapable() || g.approvalAudience().has(code, client) {
+			in.ChannelID, in.UserID = t.ChannelID, t.UserID
+		}
+		break
 	}
 	return in
 }
 
+// wsApprovalSource is the Origin.Source of a WebSocket turn (wsTurnOrigin).
+const wsApprovalSource = "websocket"
+
 // liveApprovalResolved tells the principal's live connections that have
-// the session open how an approval ended (OnResolved): through the
-// session's live turn while it runs, so the prompt leaves its catch-up
-// buffer and the frame keeps the turn's order, else directly.
+// the session open how an approval ended (OnResolved).
 func (g *Gateway) liveApprovalResolved(r approval.Resolution) {
 	t := r.Ticket
 	if t.Code == "" {
 		return
 	}
 	defer g.approvalAudience().drop(t.Code)
-	if t.SessionKey == "" {
-		return
-	}
 	decision := resolvedDecision(r.Decision)
 	by := r.By
 	if decision == protocol.ApprovalExpired || r.Reason != "" {
 		by = ""
 	}
+	g.sendApprovalState(t, approvalResolvedFrame(t.SessionKey, t.Code, decision, by, r.Reason, false))
+}
+
+// liveApprovalBound tells them a "yes" bound the ticket (OnBound): the
+// prompt is no longer open, and the approved action is being carried out
+// (resolving); the final frame follows from OnResolved.
+func (g *Gateway) liveApprovalBound(r approval.Resolution) {
+	if r.Ticket.Code == "" {
+		return
+	}
+	g.sendApprovalState(r.Ticket, approvalResolvedFrame(r.Ticket.SessionKey, r.Ticket.Code, protocol.ApprovalApproved, r.By, "", true))
+}
+
+// sendApprovalState sends an approval_resolved frame to the principal's
+// live connections that have the session open: through the session's
+// live turn while it runs, so the prompt leaves its catch-up buffer (a
+// resolving state is kept there for joiners until the final frame) and
+// the frame keeps the turn's order; otherwise directly.
+func (g *Gateway) sendApprovalState(t approval.Ticket, frame *protocol.ApprovalResolved) {
+	if t.SessionKey == "" {
+		return
+	}
 	p, err := principal.Parse(t.Principal)
 	if err != nil {
 		return
 	}
-	frame := approvalResolvedFrame(t.SessionKey, t.Code, decision, by, r.Reason, false)
 	if lt := g.liveTurns().get(t.SessionKey); lt != nil && lt.principal == p {
+		lt.preCheck()
 		lt.mu.Lock()
 		if !lt.ended {
 			lt.approvalResolvedLocked(t.Code, frame)

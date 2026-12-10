@@ -91,6 +91,7 @@ func (g *Gateway) liveSteerStored(sessionKey string, req TurnRequest, msgID stri
 // it to the turn's live connections other than the sender (by connection
 // id), then buffers it. False once the turn ended.
 func (lt *wsLiveTurn) deliverSteer(frame *protocol.ThreadLiveMessage, senderID string) bool {
+	lt.preCheck()
 	lt.mu.Lock()
 	if lt.ended {
 		lt.mu.Unlock()

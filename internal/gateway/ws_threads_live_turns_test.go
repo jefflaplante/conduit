@@ -197,10 +197,11 @@ func TestLive_ApprovalAnsweredOnSecondDevice(t *testing.T) {
 				br = append(br, f)
 			}
 		}
-		return len(ar) == 1 && len(br) == 1
+		// One "resolving" frame when the reply bound, then the final one.
+		return len(ar) == 2 && len(br) == 2
 	})
-	if ar[0]["decision"] != "approved" || ar[0]["by"] != "aegis-iphone" || ar[0]["approval_code"] != tk.Code {
-		t.Fatalf("approval_resolved = %v", ar[0])
+	if ar[0]["resolving"] != true || ar[1]["decision"] != "approved" || ar[1]["by"] != "aegis-iphone" || ar[1]["approval_code"] != tk.Code || ar[1]["resolving"] != nil {
+		t.Fatalf("approval_resolved = %v", ar)
 	}
 	// A second answer from another device: told again, not a wrong code.
 	gw.handleWebSocketChat(context.Background(), a, &protocol.ChatMessage{SessionKey: sess.Key, RequestID: "y2", Text: "yes " + tk.Code})

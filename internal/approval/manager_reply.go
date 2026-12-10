@@ -148,6 +148,9 @@ func (m *Manager) HandleReply(ctx context.Context, in Inbound) bool {
 		m.resolved(Resolution{Ticket: p.ticket, Action: p.action, Decision: DecisionDenied, By: p.by})
 	default:
 		m.audit("approval.approved", &p.ticket, p.action)
+		if m.cfg.OnBound != nil {
+			m.cfg.OnBound(Resolution{Ticket: p.ticket, Action: p.action, Decision: DecisionApproved, By: p.by})
+		}
 		go m.run(p)
 	}
 	return true
@@ -183,6 +186,8 @@ func (m *Manager) rejectLocked(ctx context.Context, in Inbound, code string) {
 	m.notify(ctx, in.Notify, Notice{Text: msg, Kind: NoticeRejected})
 	for _, q := range revoked {
 		m.audit("approval.denied", &q.ticket, q.action, "reason", ReasonTooManyBadReplies)
+		m.notify(m.base, q.origin.Notify, resultNotice(q, DecisionDenied, ReasonTooManyBadReplies,
+			fmt.Sprintf("Cancelled (%s): %s. Too many unmatched approval codes in this conversation, so nothing was done.", q.ticket.Code, q.action.Title)))
 		m.resolved(Resolution{Ticket: q.ticket, Action: q.action, Decision: DecisionDenied, Reason: ReasonTooManyBadReplies})
 	}
 }
@@ -245,6 +250,9 @@ func (m *Manager) expire(code, id string) {
 	m.resolved(Resolution{Ticket: p.ticket, Action: p.action, Decision: DecisionExpired})
 }
 
+// maxStopped bounds the remembered stopped turns; past it the oldest go.
+const maxStopped = 1024
+
 // RevokeTurn denies every pending approval the turn turnID asked for
 // (reason, normally ReasonTurnStopped), on whatever channel it was asked,
 // and refuses any approval the turn asks for afterwards. A stopped turn's
@@ -252,8 +260,20 @@ func (m *Manager) expire(code, id string) {
 // to. Approvals already answered (an action being carried out) are not
 // touched. It returns how many were revoked.
 func (m *Manager) RevokeTurn(turnID, reason string) int {
+	n, finish := m.StopTurn(turnID, reason)
+	finish()
+	return n
+}
+
+// StopTurn is RevokeTurn in two steps, for a caller that must close the
+// tickets under its own lock (the turn runner, as it cancels the turn):
+// the tickets are closed and the turn marked stopped before StopTurn
+// returns (no reply binds them afterwards); finish sends the notices and
+// OnResolved calls and must be called once, without the caller's lock.
+// m.mu is taken alone and nothing is called under it.
+func (m *Manager) StopTurn(turnID, reason string) (int, func()) {
 	if m == nil || turnID == "" {
-		return 0
+		return 0, func() {}
 	}
 	now := m.now()
 	m.mu.Lock()
@@ -261,6 +281,15 @@ func (m *Manager) RevokeTurn(turnID, reason string) int {
 		if now.Sub(at) > MaxTTL {
 			delete(m.stopped, id)
 		}
+	}
+	for len(m.stopped) >= maxStopped {
+		oldest, first := "", time.Time{}
+		for id, at := range m.stopped {
+			if oldest == "" || at.Before(first) {
+				oldest, first = id, at
+			}
+		}
+		delete(m.stopped, oldest)
 	}
 	m.stopped[turnID] = now
 	var revoked []*pending
@@ -275,13 +304,14 @@ func (m *Manager) RevokeTurn(turnID, reason string) int {
 	}
 	m.mu.Unlock()
 
-	for _, p := range revoked {
-		m.audit("approval.denied", &p.ticket, p.action, "reason", reason)
-		m.notify(m.base, p.origin.Notify, resultNotice(p, DecisionDenied, reason,
-			fmt.Sprintf("Cancelled (%s): %s. The request that asked for it was stopped, so nothing was done.", p.ticket.Code, p.action.Title)))
-		m.resolved(Resolution{Ticket: p.ticket, Action: p.action, Decision: DecisionDenied, Reason: reason})
+	return len(revoked), func() {
+		for _, p := range revoked {
+			m.audit("approval.denied", &p.ticket, p.action, "reason", reason)
+			m.notify(m.base, p.origin.Notify, resultNotice(p, DecisionDenied, reason,
+				fmt.Sprintf("Cancelled (%s): %s. The request that asked for it was stopped, so nothing was done.", p.ticket.Code, p.action.Title)))
+			m.resolved(Resolution{Ticket: p.ticket, Action: p.action, Decision: DecisionDenied, Reason: reason})
+		}
 	}
-	return len(revoked)
 }
 
 // resultNotice is how a ticket ended, for its origin.

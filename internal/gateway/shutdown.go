@@ -340,6 +340,18 @@ func (sm *ShutdownManager) drainActiveRequests() []TurnSnapshot {
 				sched.InterruptRunning()
 			}
 			if gw != nil && gw.ws != nil {
+				// The turns are stopped deliberately: their pending
+				// approvals end with them (thread sync Phase 3). Recorded
+				// first, outside the registry's lock (lock order).
+				gw.ws.ActiveRequestsMu.RLock()
+				keys := make([]string, 0, len(gw.ws.ActiveRequests))
+				for sessionKey := range gw.ws.ActiveRequests {
+					keys = append(keys, sessionKey)
+				}
+				gw.ws.ActiveRequestsMu.RUnlock()
+				for _, sessionKey := range keys {
+					gw.turns().StopForDrain(sessionKey)
+				}
 				gw.ws.ActiveRequestsMu.RLock()
 				for sessionKey, cancelFn := range gw.ws.ActiveRequests {
 					sm.logger.Warn("force-cancelling request", "session", sessionKey)

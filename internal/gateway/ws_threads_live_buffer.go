@@ -19,6 +19,8 @@ const (
 	liveMaxBytes     = 256 << 10 // encoded size of a turn's buffered frames
 	liveToolFieldMax = 2 << 10   // a buffered tool event's args, and its result
 	liveFrameExtra   = 96        // seq, mirror, by and catchup fields per frame
+	livePromptsMax   = 16        // open approval prompts kept for catch-up
+	livePromptMax    = 4 << 10   // a buffered prompt's text
 )
 
 // liveFrame is one buffered frame of a turn with its sequence number and
@@ -52,6 +54,10 @@ func (lt *wsLiveTurn) catchUpLocked(c *Client) {
 	}
 	if t := lt.thinking; t != nil && t.seq > last {
 		lt.enqueueLocked(c, lt.st(t.msg, t.seq, true, true))
+	}
+	// Approvals answered "yes" whose action still runs: no longer open.
+	for _, f := range lt.resolving {
+		lt.enqueueLocked(c, f)
 	}
 }
 
@@ -88,7 +94,11 @@ func (lt *wsLiveTurn) bufferLocked(msg interface{}, seq int) {
 		lt.appendLocked(seq, &cp)
 	case *protocol.CommandResponse:
 		cp := *m
+		if r, cut := cutRunes(cp.Response, livePromptMax); cut {
+			cp.Response, cp.Truncated = r, true
+		}
 		lt.appendLocked(seq, &cp)
+		lt.capPromptsLocked()
 	case *protocol.ThreadLiveMessage:
 		cp := *m
 		lt.appendLocked(seq, &cp)
@@ -105,6 +115,28 @@ func (lt *wsLiveTurn) appendLocked(seq int, msg interface{}) {
 	}
 	lt.frames = append(lt.frames, liveFrame{seq: seq, msg: msg, size: size})
 	lt.bytes += size
+}
+
+// capPromptsLocked keeps at most livePromptsMax open prompts in the
+// buffer, dropping the oldest (the catch-up then says truncated). Callers
+// hold lt.mu.
+func (lt *wsLiveTurn) capPromptsLocked() {
+	n := 0
+	for _, f := range lt.frames {
+		if promptCode(f.msg) != "" {
+			n++
+		}
+	}
+	for i := 0; n > livePromptsMax && i < len(lt.frames); {
+		if promptCode(lt.frames[i].msg) == "" {
+			i++
+			continue
+		}
+		lt.bytes -= lt.frames[i].size
+		lt.frames = append(lt.frames[:i:i], lt.frames[i+1:]...)
+		lt.truncated = true
+		n--
+	}
 }
 
 // trimLocked drops buffered frames until the budget holds: the oldest
@@ -160,6 +192,14 @@ func (lt *wsLiveTurn) approvalResolvedLocked(code string, frame *protocol.Approv
 		kept = append(kept, f)
 	}
 	lt.frames = kept
+	if frame.Resolving {
+		if lt.resolving == nil {
+			lt.resolving = map[string]*protocol.ApprovalResolved{}
+		}
+		lt.resolving[code] = frame
+	} else {
+		delete(lt.resolving, code)
+	}
 	if s := lt.starter; s != nil && !s.Gone() && s.LiveCapable() {
 		lt.enqueueLocked(s, frame)
 	}

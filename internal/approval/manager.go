@@ -121,7 +121,10 @@ type Ticket struct {
 	// the request context), recorded for the audit.
 	Principal string
 	// TurnID is the requesting turn (Origin.TurnID; "" for none).
-	TurnID    string
+	TurnID string
+	// Source is the requesting turn's entry point (Origin.Source:
+	// "websocket", "telegram", "tui", …).
+	Source    string
 	CreatedAt time.Time
 	ExpiresAt time.Time
 }
@@ -194,6 +197,11 @@ type Config struct {
 	// action ran, for approvals). Used by the gateway to note the outcome
 	// in session history so the model learns what happened.
 	OnResolved func(Resolution)
+	// OnBound, if set, is called once when a human's "yes" binds a ticket,
+	// before its action runs (Resolution.Decision approved, By set): the
+	// ticket is no longer open, though its outcome is not known yet.
+	// OnResolved follows once the action finished.
+	OnBound func(Resolution)
 }
 
 type pending struct {
@@ -295,6 +303,7 @@ func (m *Manager) Request(ctx context.Context, action Action, exec ExecuteFunc) 
 		UserID:      origin.UserID,
 		Principal:   ctxPrincipal(ctx),
 		TurnID:      origin.TurnID,
+		Source:      origin.Source,
 		CreatedAt:   now,
 		ExpiresAt:   now.Add(ttl),
 	}

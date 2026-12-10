@@ -100,6 +100,10 @@ type TurnRunner struct {
 	// interrupt, disconnect stop, shutdown): its pending approvals are
 	// revoked (turn_runner_turnid.go). Called after the turn's Finish.
 	turnStopped func(sessionKey, turnID string)
+	// stopApprovals, when set, closes a turn's pending approvals at the
+	// moment it is stopped, under r.mu (it must take no runner lock); the
+	// returned func sends their notices once r.mu is released.
+	stopApprovals func(turnID string) func()
 
 	mu     sync.Mutex
 	queued map[string][]*queuedTurn
@@ -118,6 +122,9 @@ type TurnRunner struct {
 	// stopped a turn, by turn id (turn_runner_turnid.go). Guarded by mu.
 	running  map[string]string
 	stoppers map[string]string
+	// stopCause marks turns stopped deliberately (/stop, interrupt, the
+	// disconnect stop policy, the drain): only they lose their approvals.
+	stopCause map[string]bool
 
 	// subagents tracks parent→child sub-agent sessions for SessionsCancel
 	// and the /stop cascade (conduit-38cz, conduit-31jg.84). Own lock.
@@ -342,6 +349,7 @@ func NewTurnRunner(store *sessions.Store, router *ai.Router, compactor turnCompa
 		steer:     make(map[string]*steerBox),
 		running:   make(map[string]string),
 		stoppers:  make(map[string]string),
+		stopCause: make(map[string]bool),
 		subagents: newSubAgentRegistry(),
 	}
 }
@@ -563,16 +571,19 @@ func (r *TurnRunner) Run(ctx context.Context, req TurnRequest, sink TurnSink) *T
 				delete(r.running, key)
 			}
 			delete(r.stoppers, ts.id)
+			stopped := r.stopCause[ts.id]
+			delete(r.stopCause, ts.id)
 			r.active.mu.Lock()
 			delete(r.active.get(), key)
 			n := len(r.active.get())
 			r.active.mu.Unlock()
 			r.mu.Unlock()
 			r.updateActiveMetric(n)
-			// A stopped turn's approvals end before the next turn can start.
-			// Stopped: cancelled (/stop, interrupt, disconnect policy, the
-			// drain), even when its last call finished regardless.
-			if r.turnStopped != nil && ((rec.res != nil && rec.res.Cancelled) || reqCtx.Err() != nil) {
+			// Backstop: a deliberately stopped turn's approvals end before
+			// the next turn can start (the stop already closed the ones
+			// pending then; this catches one asked for while it unwound).
+			// A deadline or a client going away is not a stop.
+			if r.turnStopped != nil && stopped {
 				r.turnStopped(key, ts.id)
 			}
 			release()

@@ -298,6 +298,8 @@ type CommandResponse struct {
 	MessageID string `json:"message_id,omitempty"`
 	// ApprovalCode ("approval" on live connections): the code to answer.
 	ApprovalCode string `json:"approval_code,omitempty"`
+	// Truncated (a prompt in a catch-up): its text was cut to 4 KiB.
+	Truncated bool `json:"truncated,omitempty"`
 	// threads.live.v1 (messages_threads_live.go); omitted when empty.
 	Seq     int    `json:"seq,omitempty"`
 	Mirror  bool   `json:"mirror,omitempty"`
