@@ -189,7 +189,7 @@ func TestSessionSurfaceSurvivesRestart(t *testing.T) {
 		t.Fatalf("restored canvas = %+v", snap)
 	}
 	// The image a saved canvas shows is not pruned from the media store.
-	if ids := disk.mediaIDs(); len(ids) != 1 || ids[0] != "0123456789abcdef0123456789abcdef" {
+	if ids, err := disk.mediaIDs(); err != nil || len(ids) != 1 || ids[0] != "0123456789abcdef0123456789abcdef" {
 		t.Fatalf("media ids of saved surfaces = %v", ids)
 	}
 

@@ -170,6 +170,14 @@ func TestPruneKeepsRecentAndReferenced(t *testing.T) {
 	_ = os.WriteFile(stray, []byte("x"), 0o600)
 	_ = os.Chtimes(stray, past, past)
 
+	// A dry run names the same item and removes nothing.
+	ids, err := s.PruneIDs(7*24*time.Hour, func(id string) bool { return id == kept.ID }, true)
+	if err != nil || len(ids) != 1 || ids[0] != old.ID {
+		t.Fatalf("dry run = %v, %v", ids, err)
+	}
+	if _, err := s.Stat(old.ID); err != nil {
+		t.Fatal("a dry run deleted")
+	}
 	n, err := s.Prune(7*24*time.Hour, func(id string) bool { return id == kept.ID })
 	if err != nil || n != 1 {
 		t.Fatalf("pruned %d, %v", n, err)

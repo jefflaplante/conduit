@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -106,26 +107,27 @@ func (s surfaceStore) prune() (int64, error) {
 	return res.RowsAffected()
 }
 
-// mediaIDs returns the ids of the images every saved surface shows.
-func (s surfaceStore) mediaIDs() []string {
+// mediaIDs returns the ids of the images every saved surface shows. Any
+// read or decode error is returned: the media sweep then deletes nothing.
+func (s surfaceStore) mediaIDs() ([]string, error) {
 	db := s.db()
 	if db == nil {
-		return nil
+		return nil, nil
 	}
 	rows, err := db.Query(`SELECT snapshot FROM surface_sessions`)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	defer rows.Close()
 	var ids []string
 	for rows.Next() {
 		var raw string
-		if rows.Scan(&raw) != nil {
-			continue
+		if err := rows.Scan(&raw); err != nil {
+			return nil, err
 		}
 		var op surface.Op
-		if json.Unmarshal([]byte(raw), &op) != nil {
-			continue
+		if err := json.Unmarshal([]byte(raw), &op); err != nil {
+			return nil, fmt.Errorf("saved surface: %w", err)
 		}
 		if op.Canvas != nil {
 			ids = append(ids, surface.MediaIDs(op.Canvas.Root)...)
@@ -136,5 +138,5 @@ func (s surfaceStore) mediaIDs() []string {
 			}
 		}
 	}
-	return ids
+	return ids, rows.Err()
 }

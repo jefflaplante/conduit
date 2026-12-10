@@ -217,13 +217,23 @@ func MediaIDs(node Node) []string {
 
 // HomeMediaIDs returns the media ids used by the saved home tiles.
 func (h *Hub) HomeMediaIDs() []string {
+	ids, _ := h.HomeMediaIDsErr()
+	return ids
+}
+
+// HomeMediaIDsErr is HomeMediaIDs with the error of reading the home
+// (a media sweep must not take a failed read for "no images").
+func (h *Hub) HomeMediaIDsErr() ([]string, error) {
 	snap, err := h.HomeSnapshot()
-	if err != nil || snap == nil {
-		return nil
+	if err != nil {
+		return nil, err
+	}
+	if snap == nil {
+		return nil, nil
 	}
 	var ids []string
 	for _, w := range snap.Widgets {
 		ids = append(ids, MediaIDs(w.Root)...)
 	}
-	return ids
+	return ids, nil
 }

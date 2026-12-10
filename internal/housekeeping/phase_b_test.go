@@ -119,6 +119,52 @@ func TestRunner_DeletionAudit(t *testing.T) {
 	}
 }
 
+// Manual tasks never run in a due run; Only limits a due run.
+func TestRunner_ManualAndOnly(t *testing.T) {
+	m, a, b := newTestTask("rem_cycle", time.Hour), newTestTask("a_task", time.Hour), newTestTask("b_task", time.Hour)
+	m.spec.Manual = true
+	r, _, _, _ := newRunner(t, m, a, b)
+	ctx := context.Background()
+	rep, err := r.Run(ctx, Request{Trigger: TriggerScheduler, Only: []string{"b_task", "rem_cycle"}})
+	if err != nil || len(rep.Runs) != 1 || b.count() != 1 || a.count() != 0 || m.count() != 0 {
+		t.Fatalf("only: %+v, %v", rep, err)
+	}
+	if _, err := r.Run(ctx, Request{Trigger: TriggerScheduler}); err != nil || m.count() != 0 || a.count() != 1 {
+		t.Fatalf("due run ran a manual task (%d) or skipped a due one (%d): %v", m.count(), a.count(), err)
+	}
+	if _, err := r.Run(ctx, Request{Trigger: TriggerScheduler, Tasks: []string{"rem_cycle"}}); err != nil || m.count() != 1 {
+		t.Fatalf("named manual task: %v", err)
+	}
+}
+
+// A named request with a lease wait waits for this process's running
+// run instead of failing ErrBusy; without a wait it still fails at once.
+func TestRunner_NamedRequestWaitsForBusyRunner(t *testing.T) {
+	slow, rem := newTestTask("slow_task", time.Hour), newTestTask("rem_cycle", time.Hour)
+	rem.spec.Manual = true
+	slow.block = make(chan struct{})
+	r, _, _, _ := newRunner(t, slow, rem)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = r.Run(context.Background(), Request{Trigger: TriggerScheduler, Only: []string{"slow_task"}})
+	}()
+	for slow.count() == 0 {
+		time.Sleep(time.Millisecond)
+	}
+	if _, err := r.Run(context.Background(), Request{Trigger: TriggerScheduler, Tasks: []string{"rem_cycle"}}); !errors.Is(err, ErrBusy) {
+		t.Fatalf("no wait: %v", err)
+	}
+	if _, err := r.Run(context.Background(), Request{Trigger: TriggerScheduler, Tasks: []string{"rem_cycle"}, LeaseWait: 30 * time.Millisecond}); !errors.Is(err, ErrBusy) {
+		t.Fatalf("short wait: %v", err)
+	}
+	go func() { time.Sleep(50 * time.Millisecond); close(slow.block) }()
+	if _, err := r.Run(context.Background(), Request{Trigger: TriggerScheduler, Tasks: []string{"rem_cycle"}, LeaseWait: 5 * time.Second}); err != nil || rem.count() != 1 {
+		t.Fatalf("waited run: %v (ran %d)", err, rem.count())
+	}
+	<-done
+}
+
 // An own-budget task runs after the shared run budget is spent; the
 // tasks that share the budget are not run.
 func TestRunner_OwnBudget(t *testing.T) {

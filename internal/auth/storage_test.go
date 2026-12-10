@@ -472,65 +472,6 @@ func TestUpdateTokenMetadata(t *testing.T) {
 	}
 }
 
-func TestCleanupExpiredTokens(t *testing.T) {
-	db := setupTestDB(t)
-	defer db.Close()
-
-	storage := NewTokenStorage(db, "test-secret-key-for-hmac-hashing")
-
-	// Create tokens with different expiration times
-	_, err := storage.CreateToken(CreateTokenRequest{
-		ClientName: "never-expires",
-		ExpiresAt:  nil, // Never expires
-	})
-	if err != nil {
-		t.Fatalf("Failed to create never-expiring token: %v", err)
-	}
-
-	_, err = storage.CreateToken(CreateTokenRequest{
-		ClientName: "future-expiry",
-		ExpiresAt:  timePtr(time.Now().Add(24 * time.Hour)),
-	})
-	if err != nil {
-		t.Fatalf("Failed to create future-expiring token: %v", err)
-	}
-
-	_, err = storage.CreateToken(CreateTokenRequest{
-		ClientName: "already-expired",
-		ExpiresAt:  timePtr(time.Now().Add(-1 * time.Hour)),
-	})
-	if err != nil {
-		t.Fatalf("Failed to create expired token: %v", err)
-	}
-
-	// Cleanup expired tokens
-	deletedCount, err := storage.CleanupExpiredTokens()
-	if err != nil {
-		t.Fatalf("Failed to cleanup expired tokens: %v", err)
-	}
-
-	if deletedCount != 1 {
-		t.Errorf("Expected 1 deleted token, got %d", deletedCount)
-	}
-
-	// Verify only expired token was deleted
-	tokens, err := storage.ListTokens("", true)
-	if err != nil {
-		t.Fatalf("Failed to list tokens after cleanup: %v", err)
-	}
-
-	if len(tokens) != 2 {
-		t.Errorf("Expected 2 remaining tokens, got %d", len(tokens))
-	}
-
-	for _, token := range tokens {
-		if token.ClientName == "already-expired" {
-			t.Error("Expired token should have been deleted")
-		}
-	}
-}
-
-// TestDatabaseConstraints tests that unique constraints work correctly
 func TestDatabaseConstraints(t *testing.T) {
 	db := setupTestDB(t)
 	defer db.Close()

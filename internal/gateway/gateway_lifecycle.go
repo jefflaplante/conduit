@@ -431,8 +431,12 @@ func (g *Gateway) Start(ctx context.Context) error {
 	// Home tiles own their refresh jobs: restore any the scheduler's file
 	// lost (after Start, so existing jobs are loaded first).
 	if g.surface != nil {
-		g.pruneMedia()
-		go g.pruneMediaDaily(g.lifecycleCtx())
+		// Surfaces and images are swept through the housekeeping runner
+		// (recorded, audited); the old timer only when it is unavailable.
+		if !g.startHousekeepingSweeps() {
+			g.pruneMedia()
+			go g.pruneMediaDaily(g.lifecycleCtx())
+		}
 		// Members' connections are checked every second: a member
 		// disabled, removed or expired loses the connection (and with it
 		// every tile and device) within a second, and a member whose

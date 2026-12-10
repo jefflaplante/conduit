@@ -116,6 +116,8 @@ type MaintenanceWarnings struct {
 	// and the other existing tasks) has not succeeded for this many days
 	// (default 3; -1 turns the warning off).
 	CLIStaleDays int `json:"cli_stale_days,omitempty"`
+	// MediaGB warns when the image store is larger (default 5; -1 off).
+	MediaGB float64 `json:"media_gb,omitempty"`
 }
 
 // Thresholds returns the warning thresholds with defaults filled in.
@@ -141,6 +143,12 @@ func (w MaintenanceWarnings) Thresholds() housekeeping.Thresholds {
 	}
 	if w.StaleRunDays > 0 {
 		th.StaleRunDays = w.StaleRunDays
+	}
+	switch {
+	case w.MediaGB > 0:
+		th.MediaWarnBytes = int64(w.MediaGB * (1 << 30))
+	case w.MediaGB < 0:
+		th.MediaWarnBytes = 0
 	}
 	switch {
 	case w.CLIStaleDays > 0:
@@ -251,6 +259,9 @@ func validateMaintenance(me *multiError, m MaintenanceConfig) {
 	}
 	if w.CLIStaleDays < -1 {
 		me.add("maintenance.warnings.cli_stale_days must be >= 0, or -1 for off (got %d)", w.CLIStaleDays)
+	}
+	if (w.MediaGB < 0 && w.MediaGB != -1) || w.MediaGB > 1<<20 {
+		me.add("maintenance.warnings.media_gb must be between 0 and %d, or -1 for off (got %v)", 1<<20, w.MediaGB)
 	}
 	for _, p := range []float64{w.FreePct, w.DiskFreePct, w.DiskFreeCritPct} {
 		if p < 0 || p > 100 {

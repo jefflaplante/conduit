@@ -46,6 +46,11 @@ type housekeepingService struct {
 	cancel context.CancelFunc
 	wait   func() // waits for the scheduler loop; nil when off
 	close  func() // closes the lease connection
+	// ctx is the service's context (cancelled by stopHousekeeping); the
+	// sweeps run on it and sweepWait waits for their goroutine.
+	ctx       context.Context
+	sweepWait func()
+	keep      sweepKeep
 
 	mu       sync.Mutex // guards the fields below, never held while measuring
 	cached   *housekeeping.Report
@@ -68,7 +73,8 @@ func (g *Gateway) initHousekeeping(ctx context.Context, cfg *config.Config) {
 	sc := cfg.Maintenance.Scheduler
 	// The existing CLI tasks are registered as stubs: the report shows
 	// their last runs (from the history); the scheduler never runs them.
-	runner, closeRunner, err := maintenance.NewHousekeepingRunner(ctx, env, housekeeping.HolderID("gateway"), sc.Enabled, maintenance.LegacyStubs()...)
+	runner, closeRunner, err := maintenance.NewHousekeepingRunner(ctx, env, housekeeping.HolderID("gateway"), true,
+		append(maintenance.LegacyStubs(), g.gatewayTasks()...)...)
 	if err != nil {
 		closeRunner()
 		g.logger.Warn("housekeeping disabled", "component", "housekeeping", "error", err)
@@ -78,7 +84,7 @@ func (g *Gateway) initHousekeeping(ctx context.Context, cfg *config.Config) {
 		g.logger.Info(fmt.Sprintf(format, args...), "component", "housekeeping")
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	svc := &housekeepingService{env: env, runner: runner, cancel: cancel, close: closeRunner}
+	svc := &housekeepingService{env: env, runner: runner, cancel: cancel, close: closeRunner, ctx: ctx}
 	if sc.Enabled {
 		window, err := maintenance.SchedulerWindow(cfg)
 		if err != nil {
@@ -107,14 +113,18 @@ func (g *Gateway) stopHousekeeping() {
 		return
 	}
 	svc.cancel()
-	if svc.wait != nil {
+	deadline := time.After(housekeepingStopWait)
+	for _, wait := range []func(){svc.wait, svc.sweepWait} {
+		if wait == nil {
+			continue
+		}
 		done := make(chan struct{})
-		go func() { svc.wait(); close(done) }()
+		go func() { wait(); close(done) }()
 		select {
 		case <-done:
-		case <-time.After(housekeepingStopWait):
-			g.logger.Warn("housekeeping scheduler did not stop in time; its lease expires on its own", "component", "housekeeping")
-			return // the run still uses the lease connection
+		case <-deadline:
+			g.logger.Warn("housekeeping did not stop in time; its lease expires on its own", "component", "housekeeping")
+			return // a run still uses the lease connection
 		}
 	}
 	svc.close()
@@ -135,10 +145,15 @@ func (g *Gateway) housekeepingBusy() string {
 }
 
 // afterRun logs a scheduled run and drops the cached report.
-func (s *housekeepingService) afterRun(g *Gateway, rep *housekeeping.RunReport, err error) {
+// invalidate drops the cached report after a run changed the history.
+func (s *housekeepingService) invalidate() {
 	s.mu.Lock()
 	s.cached, s.cachedAt = nil, time.Time{}
 	s.mu.Unlock()
+}
+
+func (s *housekeepingService) afterRun(g *Gateway, rep *housekeeping.RunReport, err error) {
+	s.invalidate()
 	if err != nil {
 		g.logger.Warn("housekeeping run failed", "component", "housekeeping", "error", err)
 		return

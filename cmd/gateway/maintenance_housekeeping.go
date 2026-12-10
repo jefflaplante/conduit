@@ -181,6 +181,8 @@ func runHousekeeping(env *maintenanceEnv, names []string) (*maintenanceOutcome, 
 	for i, l := range legacy {
 		pre[i] = l
 	}
+	// The gateway's own tasks, listed (they run only in the gateway).
+	pre = append(pre, maintenance.GatewayTaskStubs()...)
 	wait := leaseWait(env)
 	// Own-budget tasks (backup_create) run past the shared budget.
 	ctx, cancel := context.WithTimeout(context.Background(), cliRunTimeout+maintenance.BackupCreateTimeout+wait+time.Minute)
@@ -294,6 +296,8 @@ func showMaintenanceReport(cmd *cobra.Command, args []string) error {
 	for i, l := range legacy {
 		pre[i] = l
 	}
+	// The gateway's own tasks, listed (they run only in the gateway).
+	pre = append(pre, maintenance.GatewayTaskStubs()...)
 	if env.cfg != nil && !env.cfg.Maintenance.Housekeeping.CLITasksOn() {
 		hk.NoPhaseA = true
 	}

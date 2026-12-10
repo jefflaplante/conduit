@@ -81,6 +81,9 @@ type Request struct {
 	// Host is the process asking (HostGateway or HostCLI): due runs skip
 	// tasks bound to the other one, and naming one is refused.
 	Host string
+	// Only, for a due run, limits it to these tasks (the gateway's daily
+	// sweeps run this way whether or not the scheduler is on).
+	Only []string
 	Gate Gate
 	// LeaseWait is how long to wait for a held lease (0 = fail at once).
 	LeaseWait time.Duration
@@ -196,6 +199,9 @@ func (r *Runner) plan(ctx context.Context, req Request) (tasks []planned, notDue
 		if s.Host != "" && req.Host != "" && s.Host != req.Host {
 			continue
 		}
+		if s.Manual || (len(req.Only) > 0 && !contains(req.Only, s.Name)) {
+			continue
+		}
 		if !Due(s, states[s.Name], now) {
 			if s.Policy != PolicyOff {
 				notDue = append(notDue, s.Name)
@@ -262,7 +268,11 @@ func hostName(h string) string {
 // (task failures are in the report, not the error).
 func (r *Runner) Run(ctx context.Context, req Request) (*RunReport, error) {
 	if !r.mu.TryLock() {
-		return nil, ErrBusy
+		// A named request that may wait for the lease (the REM job) also
+		// waits for this process's current run, within the same bound.
+		if len(req.Tasks) == 0 || req.LeaseWait <= 0 || !r.waitLock(ctx, req.LeaseWait) {
+			return nil, ErrBusy
+		}
 	}
 	defer r.mu.Unlock()
 
@@ -516,4 +526,33 @@ func safeRun(ctx context.Context, t Task, dry bool) (res Result) {
 		}
 	}()
 	return t.Run(ctx, dry)
+}
+
+func contains(list []string, s string) bool {
+	for _, v := range list {
+		if v == s {
+			return true
+		}
+	}
+	return false
+}
+
+// waitLock tries to take r.mu until wait passes or ctx ends.
+func (r *Runner) waitLock(ctx context.Context, wait time.Duration) bool {
+	deadline := time.NewTimer(wait)
+	defer deadline.Stop()
+	tick := time.NewTicker(50 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		if r.mu.TryLock() {
+			return true
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-deadline.C:
+			return false
+		case <-tick.C:
+		}
+	}
 }

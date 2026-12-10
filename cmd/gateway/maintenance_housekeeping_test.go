@@ -63,8 +63,10 @@ func TestMaintenanceRun_HousekeepingFailureIsAWarning(t *testing.T) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}
 	}
-	if n := countRuns(t, f.dbPath); n != 8 {
-		t.Fatalf("recorded %d runs, want 8 (4 existing + 4 housekeeping)", n)
+	// 4 existing + 4 Phase A + brain_expired_purge, tokens_prune and
+	// pairings_prune as report runs (backups are off without a dir).
+	if n := countRuns(t, f.dbPath); n != 11 {
+		t.Fatalf("recorded %d runs, want 11", n)
 	}
 }
 
@@ -167,7 +169,7 @@ func TestMaintenanceReport_ReadOnly(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &rep); err != nil {
 		t.Fatalf("report --json: %v\n%s", err, out)
 	}
-	if len(rep.Tasks) != 10 || rep.Summary.State == "" || rep.Plans["session_cleanup"] == nil {
+	if len(rep.Tasks) != 17 || rep.Summary.State == "" || rep.Plans["session_cleanup"] == nil {
 		t.Fatalf("report = %+v", rep)
 	}
 	maintenanceSummary = true
