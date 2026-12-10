@@ -66,3 +66,31 @@ func TestMigration23_ThreadMemos(t *testing.T) {
 		t.Fatalf("archived_by column: %d %v", n, err)
 	}
 }
+
+// A database already at 24 (housekeeping landed first) without a row for
+// 23 gets 23 applied: versions above gaplessThrough run by their own row.
+func TestMigration23_AppliedAfter24(t *testing.T) {
+	db := openDBAtVersion(t, 22)
+	for _, m := range GetMigrations() {
+		if m.Version == 24 {
+			if err := runMigration(db, m); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	var n int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE name = 'thread_memos'`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("thread_memos before 23: %d %v", n, err)
+	}
+	if err := RunMigrations(db); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow(`SELECT COUNT(*) FROM schema_migrations WHERE version = 23`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("23 recorded: %d %v", n, err)
+	}
+	for _, table := range []string{"thread_memos", "thread_outbox", "thread_due", "thread_retention_meta", "housekeeping_runs"} {
+		if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE name = ?`, table).Scan(&n); err != nil || n != 1 {
+			t.Fatalf("%s after migrating: %d %v", table, n, err)
+		}
+	}
+}

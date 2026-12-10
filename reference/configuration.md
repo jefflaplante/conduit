@@ -1194,6 +1194,12 @@ Optional settings for the `conduit maintenance` CLI (conduit-2cxu). The gateway 
 | `prunable_prefixes` | `cron`, `heartbeat`, `subagent`, `test` | Session-key prefixes that may be deleted. Default-deny: nothing else is ever deleted. A trailing `_` is implied (`cron` matches `cron_…`, not `cronjob_…`); values are literal, no wildcards. A prefix that could match `telegram_` or `tui_` keys is a config error |
 | `batch_size` | `500` | Sessions deleted per transaction (keeps each write lock short while the gateway runs) |
 | `backup_dir` | next to the database | Where the pre-delete / pre-VACUUM `VACUUM INTO` backup (mode 0600) is written |
+| `scheduler.enabled` | `false` | Run the non-destructive housekeeping tasks (`inventory`, `db_optimize`, `fts_optimize`, `db_integrity`) in the gateway when due. See [docs/housekeeping.md](../docs/housekeeping.md) |
+| `scheduler.window` | quiet hours, else `02:00-05:00` | `HH:MM-HH:MM` in the config's timezone; the scheduler runs only inside it, never while a turn is processing |
+| `scheduler.task_timeout` / `scheduler.run_budget` | `10m` / `30m` | Bounds of one task and one scheduled run |
+| `scheduler.tasks.<name>.every` / `.enabled` / `.policy` | per task | Interval override (at least `1h`), `false` to turn a housekeeping task off, policy `on`/`report`/`off` (the only switch that lets a destructive task delete); applies to `maintenance run` too |
+| `warnings.*` | see docs | Report thresholds: `wal_mb` 64, `wal_crit_mb` 512, `free_pct` 25, `backup_age_days` 7, `disk_free_pct` 15, `disk_free_crit_pct` 5, `stale_run_days` 3, `cli_stale_days` 3 (-1 off: no successful `maintenance run`) |
+| `housekeeping.cli_tasks` | `true` | `false`: `maintenance run` runs only the four existing tasks |
 | `keep_backups` | `3` | After each successful backup, only the newest this many `<db>.backup.<UTC timestamp>` files in the backup directory are kept; older ones are deleted. Only files with exactly that name (as maintenance writes them) are ever deleted: hand-made copies such as `gateway.db.bak-…` or `gateway.db.pre-…` are never touched. `0` keeps all backups. `maintenance status` lists the backups and which the next rotation would remove |
 
 ### Tool Policy

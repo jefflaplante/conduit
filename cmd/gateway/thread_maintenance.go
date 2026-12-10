@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"time"
 
 	"conduit/internal/maintenance"
@@ -47,6 +48,32 @@ type threadRetentionTask struct {
 	running        func() bool
 	agent          func() string // why this looks like the agent's shell ("" if not)
 	audit          func(ev map[string]any) error
+}
+
+// newThreadRetentionTask builds the task for `conduit maintenance`; the
+// search index it opens on first use is closed by the closers.
+func newThreadRetentionTask(env *maintenanceEnv, db *sql.DB, closers *[]func()) *threadRetentionTask {
+	var threadSearch *sql.DB
+	return &threadRetentionTask{
+		db: db, policy: threadPolicy(env.cfg), wall: time.Now, dryRun: maintenanceDryRun, running: gatewayRunning,
+		agent: agentShellReason, offline: maintenanceOffline, mode: threadDeletionMode(env.cfg),
+		searchExpected: func() bool { return searchExpected(env) },
+		searchDB: func() *sql.DB {
+			if threadSearch == nil {
+				if threadSearch = openSearchIndex(env); threadSearch != nil {
+					*closers = append(*closers, func() { threadSearch.Close() })
+				}
+			}
+			return threadSearch
+		},
+		audit: func(ev map[string]any) error {
+			err := auditThread(env.cfg, ev)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "Warning: thread event not audited: %v\n", err)
+			}
+			return err
+		},
+	}
 }
 
 func (t *threadRetentionTask) Name() string { return "thread_retention" }
