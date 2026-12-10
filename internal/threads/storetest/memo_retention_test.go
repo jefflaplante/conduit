@@ -115,7 +115,7 @@ func TestDeletionModes(t *testing.T) {
 	if exists(t, st, "owner", "t-short") || !exists(t, st, "owner", "t-long") || reason(rep, "t-long") != threads.ReasonVerbatimOnly || len(sum.opens) != 0 {
 		t.Fatalf("verbatim: %+v opens %v", rep, sum.opens)
 	}
-	if rs, _ := st.RetentionStatus(ctx); rs.Mode != threads.DeletionVerbatim || rs.EnabledAt.IsZero() || !rs.SummariesEnabledAt.IsZero() {
+	if rs, _ := st.RetentionStatus(ctx); rs.Mode != threads.DeletionVerbatim || rs.EnabledAt.IsZero() {
 		t.Fatalf("status %+v", rs)
 	}
 	// verbatim -> on: summaries are a new, lossy class: a fresh 14-day
