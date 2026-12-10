@@ -36,7 +36,7 @@ func registerClient(gw *Gateway, c *Client) {
 }
 
 // frames drains every queued frame of type typ (all types when typ is "").
-func frames(t *testing.T, c *Client, typ string) []map[string]interface{} {
+func thFrames(t *testing.T, c *Client, typ string) []map[string]interface{} {
 	t.Helper()
 	var out []map[string]interface{}
 	for _, m := range drainAll(t, c) {
@@ -66,7 +66,7 @@ func snapshotIDs(t *testing.T, snap map[string]interface{}) []string {
 func TestThreads_SnapshotOnHelloWithMain(t *testing.T) {
 	gw, _ := newTestGatewayWithSessions(t)
 	c := threadClient(t, gw, "mac", "aegis-mac")
-	ops := frames(t, c, string(protocol.TypeThreadOp))
+	ops := thFrames(t, c, string(protocol.TypeThreadOp))
 	if len(ops) != 1 || ops[0]["op"] != protocol.ThreadOpSnapshot {
 		t.Fatalf("hello frames = %v", ops)
 	}
@@ -83,7 +83,7 @@ func TestThreads_SnapshotOnHelloWithMain(t *testing.T) {
 	}
 	// A second sync is a snapshot of the same rev: Main is never duplicated.
 	gw.handleThreadSync(c, &protocol.ThreadSync{})
-	again := frames(t, c, string(protocol.TypeThreadOp))
+	again := thFrames(t, c, string(protocol.TypeThreadOp))
 	if len(again) != 1 || again[0]["rev"] != ops[0]["rev"] || len(snapshotIDs(t, again[0])) != 1 {
 		t.Fatalf("second snapshot = %v", again)
 	}
@@ -98,14 +98,14 @@ func TestThreads_TwoTokensSamePrincipalSync(t *testing.T) {
 	drainAll(t, phone)
 
 	update(gw, mac, "r1", "create", &protocol.ThreadSpec{ID: "t-beta", Title: "Thread 2", TitleAuto: boolp(true)})
-	macFrames := frames(t, mac, "")
+	macFrames := thFrames(t, mac, "")
 	if len(macFrames) != 2 || macFrames[0]["op"] != protocol.ThreadOpPut || macFrames[1]["type"] != string(protocol.TypeThreadAck) {
 		t.Fatalf("sender frames = %v", macFrames)
 	}
 	if macFrames[1]["request_id"] != "r1" || macFrames[1]["changed"] != true {
 		t.Fatalf("ack = %v", macFrames[1])
 	}
-	put := frames(t, phone, string(protocol.TypeThreadOp))
+	put := thFrames(t, phone, string(protocol.TypeThreadOp))
 	if len(put) != 1 || put[0]["op"] != protocol.ThreadOpPut {
 		t.Fatalf("other device = %v", put)
 	}
@@ -120,11 +120,11 @@ func TestThreads_TwoTokensSamePrincipalSync(t *testing.T) {
 
 	// Resent create: ack, no op, no second session.
 	update(gw, phone, "r2", "create", &protocol.ThreadSpec{ID: "t-beta", Title: "Thread 2"})
-	again := frames(t, phone, "")
+	again := thFrames(t, phone, "")
 	if len(again) != 1 || again[0]["type"] != string(protocol.TypeThreadAck) || again[0]["changed"] != false {
 		t.Fatalf("resent create = %v", again)
 	}
-	if n := len(frames(t, mac, "")); n != 0 {
+	if n := len(thFrames(t, mac, "")); n != 0 {
 		t.Fatalf("resent create reached the other device: %d frames", n)
 	}
 
@@ -146,7 +146,7 @@ func TestThreads_ArchiveIsReadOnlyAndRemoved(t *testing.T) {
 	drainAll(t, a)
 	drainAll(t, b)
 	update(gw, a, "r", "archive", &protocol.ThreadSpec{ID: "t-x"})
-	ops := frames(t, b, string(protocol.TypeThreadOp))
+	ops := thFrames(t, b, string(protocol.TypeThreadOp))
 	if len(ops) != 1 || ops[0]["op"] != protocol.ThreadOpRemove || ops[0]["reason"] != "archived" || ops[0]["id"] != "t-x" {
 		t.Fatalf("archive on the other device = %v", ops)
 	}
@@ -156,23 +156,23 @@ func TestThreads_ArchiveIsReadOnlyAndRemoved(t *testing.T) {
 	}
 	// Chat into it from a threads.v1 connection is refused.
 	gw.handleWebSocketChat(context.Background(), b, &protocol.ChatMessage{SessionKey: st.SessionKey, Text: "hello"})
-	errs := frames(t, b, string(protocol.TypeErrorResponse))
+	errs := thFrames(t, b, string(protocol.TypeErrorResponse))
 	if len(errs) != 1 || errs[0]["code"] != "archived" {
 		t.Fatalf("chat into archived = %v", errs)
 	}
 	// Main cannot be archived.
 	update(gw, a, "m", "archive", &protocol.ThreadSpec{ID: threads.MainID})
-	if errs := frames(t, a, string(protocol.TypeErrorResponse)); len(errs) != 1 || errs[0]["code"] != "invalid_request" || errs[0]["request_id"] != "m" {
+	if errs := thFrames(t, a, string(protocol.TypeErrorResponse)); len(errs) != 1 || errs[0]["code"] != "invalid_request" || errs[0]["request_id"] != "m" {
 		t.Fatalf("archive main = %v", errs)
 	}
 	// Keep an archived thread: the rev moves, the list is unchanged.
 	update(gw, a, "k", "keep", &protocol.ThreadSpec{ID: "t-x"})
-	if acks := frames(t, a, string(protocol.TypeThreadAck)); len(acks) != 1 || acks[0]["changed"] != true {
+	if acks := thFrames(t, a, string(protocol.TypeThreadAck)); len(acks) != 1 || acks[0]["changed"] != true {
 		t.Fatalf("keep ack = %v", acks)
 	}
 	// Unarchive puts it back on every device.
 	update(gw, a, "u", "unarchive", &protocol.ThreadSpec{ID: "t-x"})
-	ops = frames(t, b, string(protocol.TypeThreadOp))
+	ops = thFrames(t, b, string(protocol.TypeThreadOp))
 	if len(ops) == 0 || ops[len(ops)-1]["op"] != protocol.ThreadOpPut {
 		t.Fatalf("unarchive = %v", ops)
 	}
@@ -197,23 +197,23 @@ func TestThreads_MemberScoping(t *testing.T) {
 	drainAll(t, ana)
 
 	update(gw, owner, "o1", "create", &protocol.ThreadSpec{ID: "t-secret", Title: "CANARY-OWNER-TITLE"})
-	if got := frames(t, ana, ""); len(got) != 0 {
+	if got := thFrames(t, ana, ""); len(got) != 0 {
 		t.Fatalf("member got owner frames: %v", got)
 	}
 	gw.handleThreadHistory(ana, &protocol.ThreadHistoryRequest{RequestID: "h", ThreadID: "t-secret"})
-	errs := frames(t, ana, string(protocol.TypeErrorResponse))
+	errs := thFrames(t, ana, string(protocol.TypeErrorResponse))
 	if len(errs) != 1 || errs[0]["code"] != "not_found" {
 		t.Fatalf("member read of owner thread = %v", errs)
 	}
 	update(gw, ana, "a1", "rename", &protocol.ThreadSpec{ID: "t-secret", Title: "mine"})
-	if errs := frames(t, ana, string(protocol.TypeErrorResponse)); len(errs) != 1 || errs[0]["code"] != "not_found" {
+	if errs := thFrames(t, ana, string(protocol.TypeErrorResponse)); len(errs) != 1 || errs[0]["code"] != "not_found" {
 		t.Fatalf("member rename of owner thread = %v", errs)
 	}
 	// Adopting the owner's session is refused like any foreign session.
 	st, _ := gw.threadSvc().store.Get(context.Background(), principal.OwnerID, "t-secret")
 	gw.handleThreadUpdate(ana, &protocol.ThreadUpdate{RequestID: "ad", Action: "adopt",
 		Threads: []protocol.ThreadSpec{{ID: "t-steal", SessionKey: st.SessionKey}, {ID: "t-ghost", SessionKey: "tui_nobody_1_x"}}})
-	ack := frames(t, ana, string(protocol.TypeThreadAck))
+	ack := thFrames(t, ana, string(protocol.TypeThreadAck))
 	raw, _ := json.Marshal(ack)
 	if len(ack) != 1 || len(ack[0]["refused"].([]interface{})) != 2 {
 		t.Fatalf("adopt ack = %s", raw)
@@ -225,7 +225,7 @@ func TestThreads_MemberScoping(t *testing.T) {
 	}
 	// The member's own thread reaches only the member.
 	update(gw, ana, "a2", "create", &protocol.ThreadSpec{ID: "t-ana", Title: "Ana"})
-	if got := frames(t, owner, ""); len(got) != 0 {
+	if got := thFrames(t, owner, ""); len(got) != 0 {
 		t.Fatalf("owner got member frames: %v", got)
 	}
 	// Disable the member: delivery stops at once.
@@ -284,12 +284,12 @@ func TestThreads_ResetBumpsEpochAndBusy(t *testing.T) {
 	if err := store.ClearSessionMessages(st.SessionKey); err != nil {
 		t.Fatal(err)
 	}
-	ops := frames(t, a, string(protocol.TypeThreadOp))
+	ops := thFrames(t, a, string(protocol.TypeThreadOp))
 	if len(ops) != 1 || ops[0]["op"] != protocol.ThreadOpPut || ops[0]["thread"].(map[string]interface{})["epoch"] != float64(1) {
 		t.Fatalf("after /reset = %v", ops)
 	}
 	gw.threadBusyChanged(st.SessionKey)
-	busy := frames(t, a, string(protocol.TypeThreadOp))
+	busy := thFrames(t, a, string(protocol.TypeThreadOp))
 	if len(busy) != 1 || busy[0]["op"] != protocol.ThreadOpBusy || busy[0]["busy"] != false {
 		t.Fatalf("busy = %v", busy)
 	}
@@ -331,13 +331,13 @@ func TestThreads_SettingsAndMemberBound(t *testing.T) {
 	drainAll(t, a)
 	drainAll(t, b)
 	gw.handleThreadSettings(a, &protocol.ThreadSettingsRequest{RequestID: "g"})
-	got := frames(t, a, string(protocol.TypeThreadSettings))
+	got := thFrames(t, a, string(protocol.TypeThreadSettings))
 	if len(got) != 1 || got[0]["retention_days"] != float64(90) || got[0]["chosen"] != false || got[0]["pruning"] != threads.StateWaiting {
 		t.Fatalf("get = %v", got)
 	}
 	days := 7
 	gw.handleThreadSettings(a, &protocol.ThreadSettingsRequest{RequestID: "s", RetentionDays: &days})
-	if got := frames(t, b, string(protocol.TypeThreadSettings)); len(got) != 1 || got[0]["retention_days"] != float64(7) {
+	if got := thFrames(t, b, string(protocol.TypeThreadSettings)); len(got) != 1 || got[0]["retention_days"] != float64(7) {
 		t.Fatalf("other device = %v", got)
 	}
 	ana := newMemberWSClient("ana", "m_ana")
@@ -346,11 +346,11 @@ func TestThreads_SettingsAndMemberBound(t *testing.T) {
 	drainAll(t, ana)
 	forever := 0
 	gw.handleThreadSettings(ana, &protocol.ThreadSettingsRequest{RequestID: "m", RetentionDays: &forever})
-	if errs := frames(t, ana, string(protocol.TypeErrorResponse)); len(errs) != 1 || errs[0]["code"] != "not_allowed" {
+	if errs := thFrames(t, ana, string(protocol.TypeErrorResponse)); len(errs) != 1 || errs[0]["code"] != "not_allowed" {
 		t.Fatalf("member above bound = %v", errs)
 	}
 	gw.handleThreadSettings(ana, &protocol.ThreadSettingsRequest{RequestID: "g2"})
-	if got := frames(t, ana, string(protocol.TypeThreadSettings)); len(got) != 1 || got[0]["retention_days"] != float64(30) || got[0]["max_days"] != float64(30) {
+	if got := thFrames(t, ana, string(protocol.TypeThreadSettings)); len(got) != 1 || got[0]["retention_days"] != float64(30) || got[0]["max_days"] != float64(30) {
 		t.Fatalf("member settings = %v", got)
 	}
 }
@@ -373,7 +373,7 @@ func TestThreads_RetentionRunDeletesNothing(t *testing.T) {
 		t.Fatalf("retention deleted a thread: %v gone=%v", err, st.SessionGone)
 	}
 	gw.handleThreadArchived(a, &protocol.ThreadArchivedRequest{RequestID: "x"})
-	got := frames(t, a, string(protocol.TypeThreadArchived))
+	got := thFrames(t, a, string(protocol.TypeThreadArchived))
 	entry := got[0]["threads"].([]interface{})[0].(map[string]interface{})
 	if entry["retention_state"] != threads.StateWaiting || entry["expires_at"] == "" {
 		t.Fatalf("archived entry = %v", entry)
@@ -398,7 +398,7 @@ func TestThreads_PolicyPersistsAndReorder(t *testing.T) {
 	}
 	drainAll(t, a)
 	gw.handleThreadUpdate(a, &protocol.ThreadUpdate{RequestID: "o", Action: "reorder", Order: []string{"t-2", "t-1"}})
-	ops := frames(t, a, string(protocol.TypeThreadOp))
+	ops := thFrames(t, a, string(protocol.TypeThreadOp))
 	if len(ops) != 1 || ops[0]["op"] != protocol.ThreadOpOrder {
 		t.Fatalf("reorder = %v", ops)
 	}

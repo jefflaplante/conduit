@@ -13,10 +13,10 @@ import (
 
 // Phase 2: paged history and catch-up over thread_history.
 
-func historyOf(t *testing.T, gw *Gateway, c *Client, req *protocol.ThreadHistoryRequest) map[string]interface{} {
+func thHistory(t *testing.T, gw *Gateway, c *Client, req *protocol.ThreadHistoryRequest) map[string]interface{} {
 	t.Helper()
 	gw.handleThreadHistory(c, req)
-	got := frames(t, c, "")
+	got := thFrames(t, c, "")
 	if len(got) != 1 {
 		t.Fatalf("history answer = %v", got)
 	}
@@ -53,7 +53,7 @@ func TestThreadHistory_PagesResetAndArchived(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	h := historyOf(t, gw, c, &protocol.ThreadHistoryRequest{RequestID: "h1", ThreadID: "t-h", Limit: 2})
+	h := thHistory(t, gw, c, &protocol.ThreadHistoryRequest{RequestID: "h1", ThreadID: "t-h", Limit: 2})
 	if strings.Join(msgIDs(h), ",") != strings.Join(ids[3:], ",") || h["has_more"] != true || h["reset"] != false {
 		t.Fatalf("newest page = %v", h)
 	}
@@ -61,11 +61,11 @@ func TestThreadHistory_PagesResetAndArchived(t *testing.T) {
 		t.Fatalf("envelope = %v", h)
 	}
 	epoch := int64(0)
-	h = historyOf(t, gw, c, &protocol.ThreadHistoryRequest{RequestID: "h2", ThreadID: "t-h", Before: ids[3], Epoch: &epoch, Limit: 10})
+	h = thHistory(t, gw, c, &protocol.ThreadHistoryRequest{RequestID: "h2", ThreadID: "t-h", Before: ids[3], Epoch: &epoch, Limit: 10})
 	if strings.Join(msgIDs(h), ",") != strings.Join(ids[:3], ",") || h["has_more"] != false {
 		t.Fatalf("older page = %v", msgIDs(h))
 	}
-	h = historyOf(t, gw, c, &protocol.ThreadHistoryRequest{RequestID: "h3", ThreadID: "t-h", After: ids[1], Epoch: &epoch})
+	h = thHistory(t, gw, c, &protocol.ThreadHistoryRequest{RequestID: "h3", ThreadID: "t-h", After: ids[1], Epoch: &epoch})
 	if strings.Join(msgIDs(h), ",") != strings.Join(ids[2:], ",") {
 		t.Fatalf("catch-up = %v", msgIDs(h))
 	}
@@ -76,18 +76,18 @@ func TestThreadHistory_PagesResetAndArchived(t *testing.T) {
 	}
 	drainAll(t, c)
 	m, _ := store.AddMessage(th.SessionKey, "user", "fresh", nil)
-	h = historyOf(t, gw, c, &protocol.ThreadHistoryRequest{RequestID: "h4", ThreadID: "t-h", After: ids[4], Epoch: &epoch})
+	h = thHistory(t, gw, c, &protocol.ThreadHistoryRequest{RequestID: "h4", ThreadID: "t-h", After: ids[4], Epoch: &epoch})
 	if h["reset"] != true || h["epoch"] != float64(1) || strings.Join(msgIDs(h), ",") != m.ID {
 		t.Fatalf("after reset = %v", h)
 	}
 	// A cursor whose message is gone resets too, even without an epoch.
-	h = historyOf(t, gw, c, &protocol.ThreadHistoryRequest{RequestID: "h5", ThreadID: "t-h", Before: ids[0]})
+	h = thHistory(t, gw, c, &protocol.ThreadHistoryRequest{RequestID: "h5", ThreadID: "t-h", Before: ids[0]})
 	if h["reset"] != true {
 		t.Fatalf("gone anchor = %v", h)
 	}
 	if errs := func() []map[string]interface{} {
 		gw.handleThreadHistory(c, &protocol.ThreadHistoryRequest{RequestID: "h6", ThreadID: "t-h", Before: "a", After: "b"})
-		return frames(t, c, string(protocol.TypeErrorResponse))
+		return thFrames(t, c, string(protocol.TypeErrorResponse))
 	}(); len(errs) != 1 || errs[0]["code"] != "invalid_request" {
 		t.Fatalf("both cursors = %v", errs)
 	}
@@ -95,12 +95,12 @@ func TestThreadHistory_PagesResetAndArchived(t *testing.T) {
 	// Archived threads stay readable (hydration and read-only open).
 	update(gw, c, "ar", "archive", &protocol.ThreadSpec{ID: "t-h"})
 	drainAll(t, c)
-	h = historyOf(t, gw, c, &protocol.ThreadHistoryRequest{RequestID: "h7", ThreadID: "t-h"})
+	h = thHistory(t, gw, c, &protocol.ThreadHistoryRequest{RequestID: "h7", ThreadID: "t-h"})
 	if h["archived"] != true || len(msgIDs(h)) != 1 {
 		t.Fatalf("archived history = %v", h)
 	}
 	gw.handleThreadMessageGet(c, &protocol.ThreadMessageGet{RequestID: "g", ThreadID: "t-h", MessageID: m.ID})
-	got := frames(t, c, string(protocol.TypeThreadMessageGet))
+	got := thFrames(t, c, string(protocol.TypeThreadMessageGet))
 	if len(got) != 1 || got[0]["message"].(map[string]interface{})["content"] != "fresh" {
 		t.Fatalf("message get = %v", got)
 	}
@@ -129,12 +129,12 @@ func TestThreadHistory_MediaVisibility(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	h := historyOf(t, gw, owner, &protocol.ThreadHistoryRequest{RequestID: "o", ThreadID: "t-pic"})
+	h := thHistory(t, gw, owner, &protocol.ThreadHistoryRequest{RequestID: "o", ThreadID: "t-pic"})
 	first := h["messages"].([]interface{})[0].(map[string]interface{})
 	if pics, _ := first["media"].([]interface{}); len(pics) != 1 {
 		t.Fatalf("owner media = %v", first)
 	}
-	h = historyOf(t, gw, ana, &protocol.ThreadHistoryRequest{RequestID: "a", ThreadID: "t-pic"})
+	h = thHistory(t, gw, ana, &protocol.ThreadHistoryRequest{RequestID: "a", ThreadID: "t-pic"})
 	first = h["messages"].([]interface{})[0].(map[string]interface{})
 	if _, has := first["media"]; has {
 		t.Fatalf("member got a media id not recorded for them: %v", first)
@@ -158,7 +158,7 @@ func TestThreadArchived_SearchScopedToPrincipal(t *testing.T) {
 		drainAll(t, c)
 	}
 	gw.handleThreadArchived(ana, &protocol.ThreadArchivedRequest{RequestID: "q", Query: "canary"})
-	got := frames(t, ana, string(protocol.TypeThreadArchived))
+	got := thFrames(t, ana, string(protocol.TypeThreadArchived))
 	list := got[0]["threads"].([]interface{})
 	if len(list) != 1 {
 		t.Fatalf("member search = %v", got)
