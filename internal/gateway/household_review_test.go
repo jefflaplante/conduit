@@ -29,7 +29,7 @@ func realApprovals(t *testing.T, fx *hhFixture) (*approval.Manager, *[]approval.
 	return m, &notices, done
 }
 
-func liveCtx(p principal.Principal, notices *[]approval.Notice) context.Context {
+func hhLiveCtx(p principal.Principal, notices *[]approval.Notice) context.Context {
 	ctx := types.WithRequestContext(context.Background(), "websocket", "user-"+p.ID, "sess-"+p.ID)
 	ctx = approval.WithInteractiveOrigin(ctx, approval.Origin{Source: "websocket", SessionKey: "sess-" + p.ID,
 		UserID: "user-" + p.ID, ChannelID: "websocket", Notify: func(_ context.Context, n approval.Notice) error {
@@ -39,7 +39,7 @@ func liveCtx(p principal.Principal, notices *[]approval.Notice) context.Context 
 	return principal.WithSharing(principal.With(ctx, p), true)
 }
 
-func codeOf(t *testing.T, out string) string {
+func hhCode(t *testing.T, out string) string {
 	t.Helper()
 	i := strings.Index(out, "code ")
 	if i < 0 || len(out) < i+11 {
@@ -48,7 +48,7 @@ func codeOf(t *testing.T, out string) string {
 	return out[i+5 : i+11]
 }
 
-func reply(m *approval.Manager, p principal.Principal, text string) bool {
+func hhReply(m *approval.Manager, p principal.Principal, text string) bool {
 	return m.HandleReply(context.Background(), approval.Inbound{ChannelID: "websocket", UserID: "user-" + p.ID,
 		SessionKey: "sess-" + p.ID, Text: text, Principal: p})
 }
@@ -65,7 +65,7 @@ func TestPublishedNotesNeedOwnerConfirmation(t *testing.T) {
 	}
 	// Not a live turn: cron, a wake, a restart resume.
 	cron := principal.WithSharing(principal.With(approval.WithNonInteractive(context.Background(), "cron"), principal.Owner), true)
-	wake := types.WithWakeSource(liveCtx(principal.Owner, notices), types.WakeSourceSubAgentAnnounced)
+	wake := types.WithWakeSource(hhLiveCtx(principal.Owner, notices), types.WakeSourceSubAgentAnnounced)
 	resume := principal.WithSharing(principal.With(approval.WithInteractiveOrigin(context.Background(),
 		approval.Origin{Source: types.WakeSourceRestartResume, SessionKey: "s", UserID: "u",
 			Notify: func(context.Context, approval.Notice) error { return nil }}), principal.Owner), true)
@@ -78,9 +78,9 @@ func TestPublishedNotesNeedOwnerConfirmation(t *testing.T) {
 		t.Fatal("a non-live turn asked or wrote")
 	}
 	// Live, unconfirmed: nothing written; the prompt shows the full text.
-	octx := liveCtx(principal.Owner, notices)
+	octx := hhLiveCtx(principal.Owner, notices)
 	first := strings.Repeat("Trash day is Monday. ", 40) + "END-OF-TEXT"
-	codeA := codeOf(t, set(octx, first))
+	codeA := hhCode(t, set(octx, first))
 	if published() != "" {
 		t.Fatal("written before confirmation")
 	}
@@ -89,8 +89,8 @@ func TestPublishedNotesNeedOwnerConfirmation(t *testing.T) {
 	}
 	// A second request for different text; confirming the first writes
 	// exactly the first, never the second.
-	codeB := codeOf(t, set(octx, "CANARY other text"))
-	if !reply(m, principal.Owner, "YES "+codeA) {
+	codeB := hhCode(t, set(octx, "CANARY other text"))
+	if !hhReply(m, principal.Owner, "YES "+codeA) {
 		t.Fatal("reply not consumed")
 	}
 	<-done
@@ -99,7 +99,7 @@ func TestPublishedNotesNeedOwnerConfirmation(t *testing.T) {
 	}
 	// A member cannot confirm the owner's request.
 	ana := mustMember(t, "m_ana")
-	if reply(m, ana, "YES "+codeB) && published() != strings.TrimSpace(first) {
+	if hhReply(m, ana, "YES "+codeB) && published() != strings.TrimSpace(first) {
 		t.Fatal("a member's reply confirmed the owner's request")
 	}
 	// The next prompt says it replaces the current text.
@@ -108,7 +108,7 @@ func TestPublishedNotesNeedOwnerConfirmation(t *testing.T) {
 		t.Fatalf("replace prompt: %s", n)
 	}
 	// Members never publish.
-	if out := set(liveCtx(ana, notices), "x"); !strings.Contains(out, errPublishedOnly.Error()) {
+	if out := set(hhLiveCtx(ana, notices), "x"); !strings.Contains(out, errPublishedOnly.Error()) {
 		t.Fatalf("member publish: %s", out)
 	}
 }
