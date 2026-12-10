@@ -51,7 +51,8 @@ func (s *Store) SetClock(now func() time.Time) { s.now = now }
 // messages); it is used with "FROM threads t LEFT JOIN sessions s".
 const threadCols = `t.id, t.principal, t.session_key, t.home_session_key, t.main, t.title, t.title_auto,
 	t.position, COALESCE(t.archived_at, ''), t.keep, t.stop_on_disconnect, t.grace_seconds, t.epoch,
-	t.created_at, t.updated_at, s.key IS NULL, COALESCE(s.message_count, 0), COALESCE(s.updated_at, '')`
+	t.created_at, t.updated_at, s.key IS NULL, COALESCE(s.message_count, 0), COALESCE(s.updated_at, ''),
+	COALESCE(t.archived_by, '')`
 
 const threadFrom = ` FROM threads t LEFT JOIN sessions s ON s.key = t.session_key `
 
@@ -63,7 +64,7 @@ func scanThread(r scanner) (Thread, error) {
 	var main, auto, keep, stop, gone int
 	if err := r.Scan(&t.ID, &t.Principal, &t.SessionKey, &t.HomeSessionKey, &main, &t.Title, &auto,
 		&t.Position, &archived, &keep, &stop, &t.GraceSeconds, &t.Epoch, &created, &updated, &gone,
-		&t.MessageCount, &last); err != nil {
+		&t.MessageCount, &last, &t.ArchivedBy); err != nil {
 		return t, err
 	}
 	t.Main, t.TitleAuto, t.Keep, t.StopOnDisconnect, t.SessionGone = main != 0, auto != 0, keep != 0, stop != 0, gone != 0

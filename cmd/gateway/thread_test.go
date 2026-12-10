@@ -31,7 +31,7 @@ func cliThread(t *testing.T, ss *sessions.Store, st *threads.Store, p, id, title
 		t.Fatal(err)
 	}
 	if archive {
-		if _, _, _, err := st.Archive(context.Background(), p, id); err != nil {
+		if _, _, _, err := st.Archive(context.Background(), p, id, threads.ArchivedByUser); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -89,6 +89,9 @@ const (
 	StateForever   = "forever"             // retention is forever
 	StateScheduled = "scheduled"           // will be due at expires_at
 	StateWaiting   = "waiting_for_summary" // due: deleted once its memo is written
+	// StateAutoArchived: archived by the gateway (upgrade overflow), kept
+	// until the user unarchives and archives it again or unkeeps it.
+	StateAutoArchived = "archived_automatically"
 )
 
 // PruningMemoFirst is thread_settings.pruning: a due thread is deleted
@@ -103,6 +106,9 @@ func Expiry(t Thread, days int, now time.Time) (time.Time, string) {
 	}
 	if t.Keep {
 		return time.Time{}, StateKept
+	}
+	if !t.UserArchived() {
+		return time.Time{}, StateAutoArchived
 	}
 	if days == Forever {
 		return time.Time{}, StateForever

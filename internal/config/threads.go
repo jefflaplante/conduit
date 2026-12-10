@@ -15,6 +15,15 @@ type ThreadsConfig struct {
 	// 0 allows forever.
 	MemberMaxRetentionDays int `json:"member_max_retention_days,omitempty"`
 
+	// Deletion says whether retention may delete archived threads at all:
+	// "off" (the default: nothing is deleted; verbatim memos may still be
+	// prepared, no model calls are made), "verbatim" (only threads whose
+	// whole transcript is their memo may be deleted) or "on" (summarised
+	// threads too). After a change from off, nothing is deleted for 14
+	// days. Risky: changed only by the owner in the config (update_config
+	// approval), never from a client.
+	Deletion string `json:"deletion,omitempty"`
+
 	// MemoMaxCallsPerRun bounds the summariser's model calls in one
 	// retention run (the start run, the daily run); a summary that needs
 	// more continues at the next run from where it stopped. Unset or 0
@@ -46,6 +55,22 @@ func (t ThreadsConfig) EffectiveMemoMaxCallsPerRun() int {
 		return DefaultMemoMaxCallsPerRun
 	}
 	return t.MemoMaxCallsPerRun
+}
+
+// Deletion modes.
+const (
+	DeletionOff      = "off"
+	DeletionVerbatim = "verbatim"
+	DeletionOn       = "on"
+)
+
+// EffectiveDeletion returns the deletion mode ("off" when unset).
+func (t ThreadsConfig) EffectiveDeletion() string {
+	switch t.Deletion {
+	case DeletionVerbatim, DeletionOn:
+		return t.Deletion
+	}
+	return DeletionOff
 }
 
 // EffectiveMemoDailyUSD returns memo_daily_usd or its default.
@@ -85,6 +110,11 @@ func validRetentionChoice(d int) bool {
 func validateThreads(me *multiError, t ThreadsConfig) {
 	if t.ArchiveRetentionDays != nil && !validRetentionChoice(*t.ArchiveRetentionDays) {
 		me.add("threads.archive_retention_days must be one of 7, 30, 90, 180, 365 or 0 (forever) (got %d)", *t.ArchiveRetentionDays)
+	}
+	switch t.Deletion {
+	case "", DeletionOff, DeletionVerbatim, DeletionOn:
+	default:
+		me.add("threads.deletion must be off, verbatim or on (got %q)", t.Deletion)
 	}
 	if t.MemoMaxCallsPerRun < 0 || t.MemoMaxCallsPerRun > 10000 {
 		me.add("threads.memo_max_calls_per_run must be 0 (default 200) to 10000 (got %d)", t.MemoMaxCallsPerRun)

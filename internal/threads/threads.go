@@ -80,12 +80,16 @@ type Thread struct {
 	SessionKey string
 	// HomeSessionKey is, for Main only, the chat's home session: where
 	// Main returns on /home. Empty for other threads.
-	HomeSessionKey   string
-	Main             bool
-	Title            string
-	TitleAuto        bool
-	Position         int
-	ArchivedAt       time.Time // zero: open
+	HomeSessionKey string
+	Main           bool
+	Title          string
+	TitleAuto      bool
+	Position       int
+	ArchivedAt     time.Time // zero: open
+	// ArchivedBy is who archived it: ArchivedByUser, or anything else
+	// (ArchivedBySystem, unknown) when the gateway did. Only a user's
+	// archive is ever subject to retention.
+	ArchivedBy       string
 	Keep             bool
 	StopOnDisconnect bool
 	GraceSeconds     int
@@ -98,6 +102,16 @@ type Thread struct {
 	MessageCount   int
 	SessionGone    bool // the session no longer exists
 }
+
+// Who archived a thread.
+const (
+	ArchivedByUser   = "user"
+	ArchivedBySystem = "system"
+)
+
+// UserArchived reports whether a user archived the thread (only such a
+// thread is ever deleted by retention).
+func (t Thread) UserArchived() bool { return t.Archived() && t.ArchivedBy == ArchivedByUser }
 
 // Archived reports whether the thread is archived.
 func (t Thread) Archived() bool { return !t.ArchivedAt.IsZero() }

@@ -76,12 +76,13 @@ func addThreads(tx *sql.Tx) error {
 // another thread; (principal, session_key) is unique. state is waiting (no
 // usable memo: reason, attempts, next_attempt_at), in_progress (partial
 // notes in progress), ready or deleted (the thread is gone, the memo
-// stays). The coverage tuple (epoch, message_count, activity, archived_at)
-// says which state of the thread the memo or its progress is of.
+// stays). The coverage tuple
+// (epoch, cov_messages, last_rowid, cov_chars, archived_at) says which
+// state of the thread the memo or its progress is of.
 // thread_due records when each archived thread was first seen past its
-// retention (two-phase deletion), thread_retention_meta the last run (clock
-// checks), thread_memo_spend the owner's memo spend per UTC day. Times use
-// StoredTimeLayout.
+// retention (two-phase deletion), thread_retention_meta the trusted
+// clock and the deletion mode, thread_memo_spend the owner's memo spend
+// per UTC day; threads gains archived_by. Times use StoredTimeLayout.
 func addThreadMemos(tx *sql.Tx) error {
 	for _, q := range []string{
 		`CREATE TABLE IF NOT EXISTS thread_memos (
@@ -95,7 +96,9 @@ func addThreadMemos(tx *sql.Tx) error {
 			deleted_at        TEXT,
 			message_count     INTEGER NOT NULL DEFAULT 0,
 			epoch             INTEGER NOT NULL DEFAULT 0,
-			activity          TEXT,
+			cov_messages      INTEGER NOT NULL DEFAULT 0,
+			last_rowid        INTEGER NOT NULL DEFAULT 0,
+			cov_chars         INTEGER NOT NULL DEFAULT 0,
 			kind              TEXT NOT NULL DEFAULT '',
 			coverage          TEXT NOT NULL DEFAULT 'none',
 			chunks_read       INTEGER NOT NULL DEFAULT 0,
@@ -103,6 +106,8 @@ func addThreadMemos(tx *sql.Tx) error {
 			total_chars       INTEGER NOT NULL DEFAULT 0,
 			progress          TEXT NOT NULL DEFAULT '',
 			summary           TEXT NOT NULL DEFAULT '',
+			notes             TEXT NOT NULL DEFAULT '',
+			media_ids         TEXT NOT NULL DEFAULT '',
 			model             TEXT NOT NULL DEFAULT '',
 			cost_usd          REAL NOT NULL DEFAULT 0,
 			state             TEXT NOT NULL,
@@ -140,5 +145,19 @@ func addThreadMemos(tx *sql.Tx) error {
 			return err
 		}
 	}
-	return nil
+	// threads.archived_by: who archived a thread, "user" or "system" (the
+	// upgrade's overflow homes, anything the gateway archives itself).
+	// Only a user's archive is ever subject to retention. Rows archived
+	// before this migration are "system": nothing proves a user did it.
+	var n int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('threads') WHERE name = 'archived_by'`).Scan(&n); err != nil {
+		return err
+	}
+	if n == 0 {
+		if _, err := tx.Exec(`ALTER TABLE threads ADD COLUMN archived_by TEXT`); err != nil {
+			return err
+		}
+	}
+	_, err := tx.Exec(`UPDATE threads SET archived_by = 'system' WHERE archived_at IS NOT NULL AND archived_by IS NULL`)
+	return err
 }

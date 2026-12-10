@@ -7,32 +7,19 @@ import (
 	"time"
 )
 
-// Two-phase deletion and clock safety (review M3). A thread is deleted
-// only once it has been seen due on runs at least DueGrace apart: the
-// first run that finds it due records when (thread_due, with the archive
-// time and the retention it was due under), and only a run DueGrace later
-// may write its memo and delete it. The record is forgotten when the
-// thread stops being due, is unarchived or kept, or the principal's
+// Two-phase deletion (review M3). A thread is deleted only once it has
+// been seen due on runs at least DueGrace apart (trusted time,
+// retention_clock.go): the first run that finds it due records when
+// (thread_due, with the archive time and the retention it was due under),
+// and only a run DueGrace later may delete it. The record is forgotten
+// when the thread stops being due, is unarchived or kept, the principal's
 // setting changes (also a config default changed across a restart: the
-// recorded retention no longer matches). So lowering retention never
-// deletes anything sooner than DueGrace later.
-//
-// A run is skipped when the wall clock is before the newest time the
-// routine stored (minus ClockSkew), or more than MaxClockJump after the
-// last run: such a run records itself and waits for the next one.
+// recorded retention no longer matches), the clock shows an anomaly, or
+// deletion is enabled. So lowering retention never deletes anything
+// sooner than DueGrace later.
 
-// Two-phase and clock bounds.
-const (
-	DueGrace     = 24 * time.Hour
-	MaxClockJump = 48 * time.Hour
-	ClockSkew    = 5 * time.Minute
-)
-
-// Clock check results.
-const (
-	ClockBehind = "clock_behind"
-	ClockJump   = "clock_jump"
-)
+// DueGrace is the two-phase grace.
+const DueGrace = 24 * time.Hour
 
 type execer interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
@@ -62,10 +49,11 @@ func dueSeenIn(ctx context.Context, q querier, t Thread, days int) (time.Time, b
 	if err != nil {
 		return time.Time{}, false, err
 	}
-	if archived != formatTime(t.ArchivedAt) || d != days {
-		return time.Time{}, false, nil
+	at := parseTime(seen)
+	if archived != formatTime(t.ArchivedAt) || d != days || at.IsZero() {
+		return time.Time{}, false, nil // another archive or setting, or unreadable: not seen
 	}
-	return parseTime(seen), true, nil
+	return at, true, nil
 }
 
 // DueSeen returns when t was first seen due under days, if it was.
@@ -123,66 +111,31 @@ func (s *Store) SweepDue(ctx context.Context, due map[string]bool) error {
 func DueKey(principalID, sessionKey string) string { return principalID + "\x00" + sessionKey }
 
 // DeleteAfter is the earliest time archived thread t can be deleted under
-// days at now: DueGrace after it was (or will be) first seen due. Zero
-// when it never is (Main, open, kept, forever).
-func (s *Store) DeleteAfter(ctx context.Context, t Thread, days int, now time.Time) time.Time {
+// days at trusted time now and deletion mode: DueGrace after it was (or
+// will be) first seen due, and not before the enable grace ends (with
+// deletion off: as if it were enabled now). Zero when it never is (Main,
+// open, kept, archived automatically, forever).
+func (s *Store) DeleteAfter(ctx context.Context, t Thread, days int, now time.Time, mode string) time.Time {
 	exp, st := Expiry(t, days, now)
 	if st != StateScheduled && st != StateWaiting {
 		return time.Time{}
 	}
+	at := exp
+	if now.After(at) {
+		at = now
+	}
+	at = at.Add(DueGrace)
 	if seen, ok, err := s.DueSeen(ctx, t, days); err == nil && ok {
-		return seen.Add(DueGrace)
+		at = seen.Add(DueGrace)
 	}
-	if now.After(exp) {
-		exp = now
-	}
-	return exp.Add(DueGrace)
-}
-
-const lastRunName = "last_run_at"
-
-// LastRun is when the routine last ran (zero if never).
-func (s *Store) LastRun(ctx context.Context) (time.Time, error) {
-	var v string
-	err := s.db.QueryRowContext(ctx, `SELECT value FROM thread_retention_meta WHERE name = ?`, lastRunName).Scan(&v)
-	if errors.Is(err, sql.ErrNoRows) {
-		return time.Time{}, nil
-	}
-	return parseTime(v), err
-}
-
-// SetLastRun records a run at now.
-func (s *Store) SetLastRun(ctx context.Context, now time.Time) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO thread_retention_meta (name, value) VALUES (?, ?)
-		ON CONFLICT(name) DO UPDATE SET value = excluded.value`, lastRunName, formatTime(now))
-	return err
-}
-
-// ClockCheck returns why a run at now must be skipped ("" when it may
-// run): ClockBehind when now is before the newest time the routine or the
-// thread rows stored, ClockJump when now is more than MaxClockJump after
-// the last run.
-func (s *Store) ClockCheck(ctx context.Context, now time.Time) (string, error) {
-	last, err := s.LastRun(ctx)
-	if err != nil {
-		return "", err
-	}
-	newest := last
-	for _, q := range []string{`SELECT COALESCE(MAX(due_seen_at), '') FROM thread_due`,
-		`SELECT COALESCE(MAX(updated_at), '') FROM thread_memos`} {
-		var v string
-		if err := s.db.QueryRowContext(ctx, q).Scan(&v); err != nil {
-			return "", err
-		}
-		if t := parseTime(v); t.After(newest) {
-			newest = t
+	enabled := now
+	if mode != DeletionOff {
+		if e, err := metaTime(ctx, s.db, metaEnabledAt); err == nil && !e.IsZero() {
+			enabled = e
 		}
 	}
-	switch {
-	case now.Before(newest.Add(-ClockSkew)):
-		return ClockBehind, nil
-	case !last.IsZero() && now.Sub(last) > MaxClockJump:
-		return ClockJump, nil
+	if e := enabled.Add(EnableGrace); e.After(at) {
+		at = e
 	}
-	return "", nil
+	return at
 }

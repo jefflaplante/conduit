@@ -166,9 +166,10 @@ func (s *Store) Rename(ctx context.Context, principalID, id, title string, auto 
 	})
 }
 
-// Archive closes a thread: it leaves the open list and starts its
-// retention clock. Main cannot be archived.
-func (s *Store) Archive(ctx context.Context, principalID, id string) (Thread, int64, bool, error) {
+// Archive closes a thread: it leaves the open list and, archived by the
+// user (by = ArchivedByUser), starts its retention clock; archived by the
+// gateway (ArchivedBySystem), it is kept. Main cannot be archived.
+func (s *Store) Archive(ctx context.Context, principalID, id, by string) (Thread, int64, bool, error) {
 	return s.update(ctx, principalID, id, func(tx *sql.Tx, cur Thread, now time.Time) (bool, error) {
 		if cur.Main {
 			return false, ErrMain
@@ -176,8 +177,11 @@ func (s *Store) Archive(ctx context.Context, principalID, id string) (Thread, in
 		if cur.Archived() {
 			return false, nil
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE threads SET archived_at = ?, updated_at = ? WHERE principal = ? AND id = ?`,
-			formatTime(now), formatTime(now), principalID, id); err != nil {
+		if by != ArchivedByUser {
+			by = ArchivedBySystem
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE threads SET archived_at = ?, archived_by = ?, updated_at = ? WHERE principal = ? AND id = ?`,
+			formatTime(now), by, formatTime(now), principalID, id); err != nil {
 			return false, err
 		}
 		return true, renumber(ctx, tx, principalID)
@@ -231,7 +235,7 @@ func (s *Store) Unarchive(ctx context.Context, principalID, id string) (Thread, 
 		if err != nil {
 			return false, err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE threads SET archived_at = NULL, position = ?, updated_at = ? WHERE principal = ? AND id = ?`,
+		if _, err := tx.ExecContext(ctx, `UPDATE threads SET archived_at = NULL, archived_by = NULL, position = ?, updated_at = ? WHERE principal = ? AND id = ?`,
 			pos, formatTime(now), principalID, id); err != nil {
 			return false, err
 		}
@@ -248,6 +252,15 @@ func (s *Store) SetKeep(ctx context.Context, principalID, id string, keep bool) 
 	return s.update(ctx, principalID, id, func(tx *sql.Tx, cur Thread, now time.Time) (bool, error) {
 		if cur.Main {
 			return false, ErrMain
+		}
+		if !keep && cur.Archived() && !cur.UserArchived() {
+			// unkeep of a thread the gateway archived opts it in to
+			// retention, as if the user had archived it.
+			if err := clearDue(ctx, tx, principalID, cur.SessionKey); err != nil {
+				return false, err
+			}
+			return exec(ctx, tx, `UPDATE threads SET keep = 0, archived_by = ?, updated_at = ? WHERE principal = ? AND id = ?`,
+				ArchivedByUser, formatTime(now), principalID, id)
 		}
 		if cur.Keep == keep {
 			return false, nil

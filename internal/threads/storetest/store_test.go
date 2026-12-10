@@ -97,7 +97,7 @@ func TestPrincipalScoping(t *testing.T) {
 		if _, _, _, err := st.Rename(ctx, c.p, c.id, "x", false); !errors.Is(err, threads.ErrNotFound) {
 			t.Errorf("%s renames %s: %v", c.p, c.id, err)
 		}
-		if _, _, _, err := st.Archive(ctx, c.p, c.id); !errors.Is(err, threads.ErrNotFound) {
+		if _, _, _, err := st.Archive(ctx, c.p, c.id, threads.ArchivedByUser); !errors.Is(err, threads.ErrNotFound) {
 			t.Errorf("%s archives %s: %v", c.p, c.id, err)
 		}
 	}
@@ -117,7 +117,7 @@ func TestPrincipalScoping(t *testing.T) {
 		t.Fatalf("adopt with a taken id: %+v %v", res, err)
 	}
 	// Search is scoped to the principal's archived threads.
-	if _, _, _, err := st.Archive(ctx, "m_ana", "t-b"); err != nil {
+	if _, _, _, err := st.Archive(ctx, "m_ana", "t-b", threads.ArchivedByUser); err != nil {
 		t.Fatal(err)
 	}
 	if hits, err := st.Search(ctx, "owner", "Ana", 10); err != nil || len(hits) != 0 {
@@ -167,7 +167,7 @@ func TestMainArchiveKeepReorder(t *testing.T) {
 	if _, _, changed, _ := st.EnsureMain(ctx, "owner", home, home); changed {
 		t.Fatal("main duplicated or rewritten")
 	}
-	if _, _, _, err := st.Archive(ctx, "owner", threads.MainID); !errors.Is(err, threads.ErrMain) {
+	if _, _, _, err := st.Archive(ctx, "owner", threads.MainID, threads.ArchivedByUser); !errors.Is(err, threads.ErrMain) {
 		t.Fatalf("archive main: %v", err)
 	}
 	a, b := session(t, ss, "u1"), session(t, ss, "u1")
@@ -184,7 +184,7 @@ func TestMainArchiveKeepReorder(t *testing.T) {
 	if _, _, changed, _ := st.Reorder(ctx, "owner", []string{"t-b", "t-a"}); changed {
 		t.Fatal("same order reported as a change")
 	}
-	if _, _, changed, err := st.Archive(ctx, "owner", "t-a"); err != nil || !changed {
+	if _, _, changed, err := st.Archive(ctx, "owner", "t-a", threads.ArchivedByUser); err != nil || !changed {
 		t.Fatal(err)
 	}
 	if list, _, _ := st.Open(ctx, "owner"); len(list) != 2 {
@@ -207,7 +207,7 @@ func TestUnarchivePastCap(t *testing.T) {
 	ctx := context.Background()
 	ss, st := newStores(t)
 	st.Create(ctx, "owner", "t-old", "old", false, session(t, ss, "u1"))
-	st.Archive(ctx, "owner", "t-old")
+	st.Archive(ctx, "owner", "t-old", threads.ArchivedByUser)
 	for i := 0; i < threads.MaxOpen; i++ {
 		if _, _, _, err := st.Create(ctx, "owner", fmt.Sprintf("t-%d", i), "x", true, session(t, ss, "u1")); err != nil {
 			t.Fatal(err)
@@ -233,7 +233,7 @@ func TestRetentionPlan(t *testing.T) {
 	day := 24 * time.Hour
 	for _, id := range []string{"t-89", "t-91", "t-kept"} {
 		st.Create(ctx, "owner", id, id, false, session(t, ss, "u1"))
-		st.Archive(ctx, "owner", id)
+		st.Archive(ctx, "owner", id, threads.ArchivedByUser)
 	}
 	st.Create(ctx, "owner", "t-open", "open", false, session(t, ss, "u1"))
 	setArchivedAt(t, ss.DB(), "owner", "t-89", now.Add(-89*day))
@@ -415,7 +415,7 @@ func TestEpochHookAndDelete(t *testing.T) {
 	if _, err := db(ss).Exec(`INSERT INTO surface_sessions (session_key, snapshot, updated_at) VALUES (?, '{}', '')`, key); err != nil {
 		t.Fatal(err)
 	}
-	st.Archive(ctx, "owner", "t-a")
+	st.Archive(ctx, "owner", "t-a", threads.ArchivedByUser)
 	tables, _ := sessions.DetectDependentTables(ctx, ss.DB())
 	gone, _, err := st.Delete(ctx, "owner", "t-a", func(ctx context.Context, tx *sql.Tx, k string) error {
 		return sessions.DeleteSessionWithSurfaceTx(ctx, tx, k, tables)
@@ -480,7 +480,7 @@ func TestArchivedPagingAndSearchSnippet(t *testing.T) {
 		id := fmt.Sprintf("t-%d", i)
 		key := session(t, ss, "u1")
 		st.Create(ctx, "owner", id, "Thread "+id, false, key)
-		st.Archive(ctx, "owner", id)
+		st.Archive(ctx, "owner", id, threads.ArchivedByUser)
 		setArchivedAt(t, ss.DB(), "owner", id, base.Add(time.Duration(i)*time.Minute))
 		if i == 2 {
 			ss.AddMessage(key, "user", strings.Repeat("filler ", 60)+"Job A ran twice "+strings.Repeat("tail ", 60), nil)
@@ -574,7 +574,7 @@ func TestCreateOrAdoptArchived(t *testing.T) {
 	ss, st := newStores(t)
 	key := session(t, ss, "u1")
 	st.Create(ctx, "owner", "t-a", "A", false, key)
-	st.Archive(ctx, "owner", "t-a")
+	st.Archive(ctx, "owner", "t-a", threads.ArchivedByUser)
 	if _, _, _, err := st.Create(ctx, "owner", "t-a", "A", false, session(t, ss, "u1")); !errors.Is(err, threads.ErrArchived) {
 		t.Fatalf("create of an archived id: %v", err)
 	}
@@ -655,7 +655,7 @@ func TestSearchDistinctThreads(t *testing.T) {
 		for j := 0; j < n; j++ {
 			ss.AddMessage(key, "user", "needle here", nil)
 		}
-		st.Archive(ctx, "owner", id)
+		st.Archive(ctx, "owner", id, threads.ArchivedByUser)
 	}
 	hits, err := st.Search(ctx, "owner", "needle", 3)
 	if err != nil || len(hits) != 3 {
@@ -676,7 +676,7 @@ func TestPositionsContiguous(t *testing.T) {
 	for _, id := range []string{"t-a", "t-b", "t-c"} {
 		st.Create(ctx, "owner", id, id, false, session(t, ss, "u1"))
 	}
-	st.Archive(ctx, "owner", "t-a")
+	st.Archive(ctx, "owner", "t-a", threads.ArchivedByUser)
 	list, _, _ := st.Open(ctx, "owner")
 	for i, th := range list {
 		if th.Position != i+1 {

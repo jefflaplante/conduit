@@ -136,7 +136,7 @@ func dueThread(t *testing.T, ss *sessions.Store, st *threads.Store, who, id stri
 			t.Fatal(err)
 		}
 	}
-	if _, _, _, err := st.Archive(ctx, who, id); err != nil {
+	if _, _, _, err := st.Archive(ctx, who, id, threads.ArchivedByUser); err != nil {
 		t.Fatal(err)
 	}
 	setArchivedAt(t, ss.DB(), who, id, time.Now().Add(-ago))
@@ -376,7 +376,7 @@ func TestPrunerChangedMidway(t *testing.T) {
 	flip := &fakeSummarizer{hook: func(n int) {
 		if n == 1 {
 			st.Unarchive(ctx, "owner", "t-b")
-			st.Archive(ctx, "owner", "t-b")
+			st.Archive(ctx, "owner", "t-b", threads.ArchivedByUser)
 			setArchivedAt(t, ss.DB(), "owner", "t-b", time.Now().Add(-91*day+time.Second))
 		}
 	}}

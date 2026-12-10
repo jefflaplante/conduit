@@ -3,24 +3,29 @@ package threads
 import (
 	"context"
 	"errors"
-	"fmt"
+	"sort"
 	"time"
 )
 
-// Retention pruning (owner decisions 1 and 8, review of PR #68). An
+// Retention pruning (owner decisions 1 and 8, reviews of PR #68). An
 // archived thread past its retention is deleted only when, in order:
-//   - the run's clock is sane (ClockCheck);
+//   - deletion is enabled (threads.deletion verbatim or on) and has been
+//     for EnableGrace;
+//   - the trusted clock shows no anomaly (retention_clock.go);
+//   - a user archived it (never one the gateway archived itself);
 //   - it was first seen due at least DueGrace ago (two-phase, thread_due);
 //   - Blocker finds nothing (Main, open, kept, not due, gone, draining,
 //     running turn, pending approval);
-//   - a ready memo with full coverage covers exactly its current state
-//     (written now if needed: verbatim, or summarised from every message);
+//   - a ready memo with full coverage covers exactly its current message
+//     rows (written now if needed: verbatim, or with deletion on,
+//     summarised from every message) and its kind is allowed by the mode;
 //   - Blocker again, inside the caller's lock;
-//   - and DeleteWithMemo's transaction re-checks the rows, the current
-//     retention and the grace.
+//   - and DeleteWithMemo's transaction re-checks all of the row-level
+//     conditions.
 //
-// One bounded routine serves the gateway's start and daily runs and
-// `conduit maintenance run-task thread_retention`.
+// Due-ness and every grace are measured on the trusted time. One bounded
+// routine serves the gateway's runs and `conduit maintenance run-task
+// thread_retention`.
 
 // Facts are what only the running gateway knows about a thread's session.
 type Facts struct {
@@ -31,14 +36,15 @@ type Facts struct {
 
 // Blocker reasons (also shown to clients and in `conduit thread list`).
 const (
-	BlockMain     = "main"
-	BlockOpen     = "open"
-	BlockKept     = "kept"
-	BlockNotDue   = "not_due"
-	BlockGone     = "session_gone"
-	BlockDraining = "draining"
-	BlockRunning  = "running"
-	BlockApproval = "approval_pending"
+	BlockMain         = "main"
+	BlockOpen         = "open"
+	BlockKept         = "kept"
+	BlockAutoArchived = "archived_automatically"
+	BlockNotDue       = "not_due"
+	BlockGone         = "session_gone"
+	BlockDraining     = "draining"
+	BlockRunning      = "running"
+	BlockApproval     = "approval_pending"
 )
 
 // Blocker returns why t may not be deleted now under the principal's
@@ -51,6 +57,8 @@ func Blocker(t Thread, days int, now time.Time, f Facts) string {
 		return BlockOpen
 	case t.Keep:
 		return BlockKept
+	case !t.UserArchived():
+		return BlockAutoArchived
 	case !Due(t, days, now):
 		return BlockNotDue
 	case t.SessionGone:
@@ -65,8 +73,7 @@ func Blocker(t Thread, days int, now time.Time, f Facts) string {
 	return ""
 }
 
-// Gate answers Facts for a session (the gateway; the CLI, run only while
-// the gateway is stopped, answers none).
+// Gate answers Facts for a session (the gateway; the CLI answers none).
 type Gate interface {
 	Facts(sessionKey string) Facts
 }
@@ -87,13 +94,17 @@ type Summarizer interface {
 }
 
 // BrainWriter stores a memo in the principal's own Brain, when it has one
-// (it returns ErrNoBrain otherwise).
+// (ErrNoBrain otherwise), and removes it.
 type BrainWriter interface {
 	WriteMemo(ctx context.Context, principalID, key string, m Memo) error
+	DeleteMemo(ctx context.Context, principalID, key string)
 }
 
 // ErrNoBrain: the principal has no Brain to write to.
 var ErrNoBrain = errors.New("no brain for this principal")
+
+// MemoBrainKey is the Brain key of memo id's copy.
+func MemoBrainKey(id string) string { return "thread_memo:" + id }
 
 // ReasonError carries the reason a memo could not be written.
 type ReasonError struct {
@@ -104,19 +115,23 @@ type ReasonError struct {
 func (e *ReasonError) Error() string { return e.Reason + ": " + e.Err.Error() }
 func (e *ReasonError) Unwrap() error { return e.Err }
 
-// Reasons a memo is not (yet) written, besides the Block* ones.
+// Reasons a thread is not (yet) deleted, besides the Block* ones.
 const (
-	ReasonModelError  = "model_error"
-	ReasonCanceled    = "canceled"
-	ReasonBudget      = "budget"
-	ReasonRunLimit    = "run_limit"
-	ReasonGrace       = "grace"
-	ReasonNoSummary   = "summary_pending" // the CLI writes no summaries
-	ReasonChanged     = "changed"
-	ReasonNeedsMemo   = "needs_memo"
-	ReasonTooLarge    = "too_large"
-	ReasonStoreError  = "store_error"
-	ReasonUnsupported = "unsupported_provider"
+	ReasonModelError   = "model_error"
+	ReasonCanceled     = "canceled"
+	ReasonBudget       = "budget"
+	ReasonRunLimit     = "run_limit"
+	ReasonGrace        = "grace"
+	ReasonNoSummary    = "summary_pending" // the CLI writes no summaries
+	ReasonChanged      = "changed"
+	ReasonNeedsMemo    = "needs_memo"
+	ReasonTooLarge     = "too_large"
+	ReasonStoreError   = "store_error"
+	ReasonUnsupported  = "unsupported_provider"
+	ReasonDeletionOff  = "deletion_off"  // threads.deletion is off
+	ReasonVerbatimOnly = "verbatim_only" // threads.deletion is verbatim and this thread needs a summary
+	ReasonEnableGrace  = "enable_grace"  // deletion was enabled less than EnableGrace ago
+	ReasonClock        = "clock_anomaly" // the trusted clock shows an anomaly: deletion suspended
 )
 
 // Reason names why err stopped a memo (for clients and the CLI).
@@ -131,10 +146,18 @@ func Reason(err error) string {
 	return ReasonModelError
 }
 
-// backsOff reports whether a failure of reason waits (1 h doubling)
-// before the next attempt. Budget, configuration, run limits and stops
-// are tried again at the next run.
-func backsOff(reason string) bool { return reason == ReasonModelError }
+// nextAttempt is when a memo that failed for reason is tried again (zero:
+// the next run). Model errors and too-large transcripts back off 1 h
+// doubling to 7 days; a budget stop waits 20 hours (about one daily run).
+func nextAttempt(reason string, attempts int, now time.Time) time.Time {
+	switch reason {
+	case ReasonModelError, ReasonTooLarge:
+		return now.Add(Backoff(attempts))
+	case ReasonBudget:
+		return now.Add(20 * time.Hour)
+	}
+	return time.Time{}
+}
 
 // Outcome actions.
 const (
@@ -155,7 +178,9 @@ type Outcome struct {
 
 // Report sums up one run. It holds ids only, never titles or memo text.
 type Report struct {
-	Skipped      string    `json:"skipped,omitempty"` // ClockBehind or ClockJump
+	Clock        string    `json:"clock_anomaly,omitempty"`
+	Trusted      time.Time `json:"trusted_time"`
+	Mode         string    `json:"deletion"`
 	Due          int       `json:"due"`
 	Deleted      int       `json:"deleted"`
 	MemosWritten int       `json:"memos_written"`
@@ -167,18 +192,21 @@ type Report struct {
 // Pruner is the bounded retention routine.
 type Pruner struct {
 	Store      *Store
+	Clock      *TrustedClock
+	Mode       string      // DeletionOff, DeletionVerbatim, DeletionOn
 	Gate       Gate        // nil: no facts (the gateway is stopped)
 	Summarizer Summarizer  // nil: no summaries (the CLI)
 	Brain      BrainWriter // nil: memos are not copied to a Brain
 	Days       func(principalID string, chosen *int) int
-	MaxCalls   int // model calls per run
+	// MaxCalls bounds the model calls of a run; one thread gets at most a
+	// quarter of them and each principal with due threads an equal share.
+	MaxCalls int
 	// DeleteSession deletes the session in the delete transaction.
 	DeleteSession SessionDeleter
 	// Locked runs fn while thread list changes are serialized with their
 	// delivery (the gateway's lock); nil runs fn directly.
 	Locked func(fn func())
-	// Deleted runs after a deletion committed, inside Locked (in-memory
-	// state, telling the principal's devices).
+	// Deleted runs after a deletion committed, inside Locked.
 	Deleted func(t Thread, rev int64)
 	// Purge removes a deleted session's search.db rows; retried at every
 	// run until it succeeds.
@@ -188,7 +216,19 @@ type Pruner struct {
 	// Logf reports problems without titles or memo text.
 	Logf   func(format string, args ...any)
 	DryRun bool
-	Now    func() time.Time
+
+	run runState
+}
+
+// runState is one run's bookkeeping.
+type runState struct {
+	now         time.Time
+	canDelete   string // "" when deletion may happen this run, else the reason
+	enabled     time.Time
+	perThread   int
+	perPrinc    int
+	princCalls  map[string]int
+	threadCalls int
 }
 
 func (p *Pruner) logf(format string, args ...any) {
@@ -210,27 +250,41 @@ func (p *Pruner) facts(key string) Facts {
 	return p.Gate.Facts(key)
 }
 
-// Run goes through every due thread once. It stops early, cleanly, when
-// ctx ends or the gateway starts draining.
+// Run goes through every due thread once, smallest first. It stops early,
+// cleanly, when ctx ends or the gateway starts draining.
 func (p *Pruner) Run(ctx context.Context) (Report, error) {
-	now := time.Now()
-	if p.Now != nil {
-		now = p.Now()
-	}
 	var rep Report
-	if !p.DryRun {
-		why, err := p.Store.ClockCheck(ctx, now)
-		if err != nil {
-			return rep, err
+	rd, err := p.Clock.Read(ctx)
+	if err != nil {
+		return rep, err
+	}
+	now := rd.Trusted
+	rep.Clock, rep.Trusted, rep.Mode = rd.Anomaly, now, p.Mode
+	if rd.Anomaly != "" {
+		p.logf("threads: retention clock anomaly %s: deletion suspended", rd.Anomaly)
+	}
+	var enabled time.Time
+	if p.DryRun || p.Clock.ReadOnly && rd.Anomaly != "" {
+		enabled, err = metaTime(ctx, p.Store.db, metaEnabledAt)
+		if p.Mode == DeletionOff {
+			enabled = time.Time{}
 		}
-		if why != "" {
-			rep.Skipped = why
-			p.logf("threads: retention run skipped: %s", why)
-			if why == ClockJump {
-				return rep, p.Store.SetLastRun(ctx, now)
-			}
-			return rep, nil
-		}
+	} else {
+		enabled, err = p.Store.ApplyDeletionMode(ctx, p.Mode, now)
+	}
+	if err != nil {
+		return rep, err
+	}
+	p.run = runState{now: now, enabled: enabled, princCalls: map[string]int{}}
+	switch {
+	case p.Mode != DeletionVerbatim && p.Mode != DeletionOn:
+		p.run.canDelete = ReasonDeletionOff
+	case rd.Anomaly != "":
+		p.run.canDelete = ReasonClock
+	case enabled.IsZero() || now.Before(enabled.Add(EnableGrace)):
+		p.run.canDelete = ReasonEnableGrace
+	}
+	if !p.DryRun && rd.Anomaly == "" {
 		rep.Purged = p.retryPurges(ctx)
 	}
 	plan, err := p.Store.RetentionPlan(ctx, now, p.Days)
@@ -238,24 +292,43 @@ func (p *Pruner) Run(ctx context.Context) (Report, error) {
 		return rep, err
 	}
 	rep.Due = len(plan)
+	covs := make(map[string]Coverage, len(plan))
+	princ := map[string]bool{}
+	for _, c := range plan {
+		cov, err := p.Store.CoverageOf(ctx, c.Thread)
+		if err != nil {
+			return rep, err
+		}
+		covs[c.Thread.SessionKey] = cov
+		princ[c.Thread.Principal] = true
+	}
+	// Smallest first: a huge thread never holds up the others.
+	sort.SliceStable(plan, func(i, j int) bool {
+		return covs[plan[i].Thread.SessionKey].Chars < covs[plan[j].Thread.SessionKey].Chars
+	})
+	p.run.perThread = max(1, p.MaxCalls/4)
+	p.run.perPrinc = max(1, p.MaxCalls/max(1, len(princ)))
+
 	seen := make([]time.Time, len(plan))
 	due := map[string]bool{}
 	for i, c := range plan {
 		due[DueKey(c.Thread.Principal, c.Thread.SessionKey)] = true
-		if p.DryRun {
-			s, ok, err := p.Store.DueSeen(ctx, c.Thread, c.Days)
-			if err != nil {
-				return rep, err
-			}
-			if !ok {
-				s = now
-			}
-			seen[i] = s
-		} else if seen[i], err = p.Store.ObserveDue(ctx, c.Thread, c.Days, now); err != nil {
+		s, ok, err := p.Store.DueSeen(ctx, c.Thread, c.Days)
+		if err != nil {
 			return rep, err
 		}
+		switch {
+		case ok:
+			seen[i] = s
+		case p.DryRun || rd.Anomaly != "" || p.Clock.ReadOnly:
+			seen[i] = now // not recorded: the grace starts at a later run
+		default:
+			if seen[i], err = p.Store.ObserveDue(ctx, c.Thread, c.Days, now); err != nil {
+				return rep, err
+			}
+		}
 	}
-	if !p.DryRun {
+	if !p.DryRun && rd.Anomaly == "" && !p.Clock.ReadOnly {
 		if err := p.Store.SweepDue(ctx, due); err != nil {
 			return rep, err
 		}
@@ -264,14 +337,11 @@ func (p *Pruner) Run(ctx context.Context) (Report, error) {
 		if ctx.Err() != nil {
 			break
 		}
-		out := p.one(ctx, c, seen[i], now, &rep)
+		out := p.one(ctx, c, covs[c.Thread.SessionKey], seen[i], &rep)
 		rep.Items = append(rep.Items, out)
 		if out.Reason == BlockDraining {
 			break
 		}
-	}
-	if !p.DryRun {
-		return rep, p.Store.SetLastRun(context.WithoutCancel(ctx), now)
 	}
 	return rep, nil
 }
@@ -309,13 +379,24 @@ func (p *Pruner) purge(ctx context.Context, m Memo) bool {
 	return true
 }
 
-func (p *Pruner) one(ctx context.Context, c Candidate, seen, now time.Time, rep *Report) Outcome {
-	t := c.Thread
-	out := Outcome{Principal: t.Principal, ThreadID: t.ID, Action: ActWaiting, DeleteAfter: seen.Add(DueGrace)}
-	if now.Before(seen.Add(DueGrace)) {
-		out.Reason = ReasonGrace
-		return out
+// deleteAfter is the earliest deletion time shown for a thread first seen
+// due at seen.
+func (p *Pruner) deleteAfter(seen time.Time) time.Time {
+	at := seen.Add(DueGrace)
+	enabled := p.run.enabled
+	if enabled.IsZero() {
+		enabled = p.run.now
 	}
+	if e := enabled.Add(EnableGrace); e.After(at) {
+		at = e
+	}
+	return at
+}
+
+func (p *Pruner) one(ctx context.Context, c Candidate, cov Coverage, seen time.Time, rep *Report) Outcome {
+	t := c.Thread
+	now := p.run.now
+	out := Outcome{Principal: t.Principal, ThreadID: t.ID, Action: ActWaiting, DeleteAfter: p.deleteAfter(seen)}
 	if b := Blocker(t, c.Days, now, p.facts(t.SessionKey)); b != "" {
 		out.Reason = b
 		return out
@@ -325,9 +406,14 @@ func (p *Pruner) one(ctx context.Context, c Candidate, seen, now time.Time, rep 
 		out.Reason = ReasonStoreError
 		return out
 	}
-	if err != nil || !memo.Covers(t) {
+	if err != nil || !memo.Covers(t, cov) {
 		var reason, action string
-		memo, action, reason = p.writeMemo(ctx, t, memo, err == nil, now, rep)
+		// Model calls only when this thread could then be deleted.
+		mayCall := p.run.canDelete
+		if mayCall == "" && now.Before(seen.Add(DueGrace)) {
+			mayCall = ReasonGrace
+		}
+		memo, action, reason = p.writeMemo(ctx, t, cov, memo, err == nil, mayCall, rep)
 		if reason != "" || action != "" {
 			if action != "" {
 				out.Action = action
@@ -336,17 +422,28 @@ func (p *Pruner) one(ctx context.Context, c Candidate, seen, now time.Time, rep 
 			return out
 		}
 	}
-	if p.DryRun {
+	switch {
+	case p.run.canDelete != "":
+		out.Reason = p.run.canDelete
+		return out
+	case p.Mode == DeletionVerbatim && memo.Kind != MemoKindVerbatim:
+		out.Reason = ReasonVerbatimOnly
+		return out
+	case now.Before(seen.Add(DueGrace)):
+		out.Reason = ReasonGrace
+		return out
+	case p.DryRun:
 		out.Action = ActWouldDelete
 		return out
 	}
-	return p.deleteThread(ctx, c, memo, now, out, rep)
+	return p.deleteThread(ctx, c, memo, out, rep)
 }
 
 // deleteThread deletes t on memo, then purges, copies the memo to the
 // Brain and audits.
-func (p *Pruner) deleteThread(ctx context.Context, c Candidate, memo Memo, now time.Time, out Outcome, rep *Report) Outcome {
+func (p *Pruner) deleteThread(ctx context.Context, c Candidate, memo Memo, out Outcome, rep *Report) Outcome {
 	t := c.Thread
+	now := p.run.now
 	var err error
 	blocked := ""
 	run := func() {
@@ -356,7 +453,7 @@ func (p *Pruner) deleteThread(ctx context.Context, c Candidate, memo Memo, now t
 			return
 		}
 		var rev int64
-		rev, err = p.Store.DeleteWithMemo(ctx, t, memo.ID, DeleteCheck{Days: p.Days, Now: now, Grace: DueGrace}, p.DeleteSession)
+		rev, err = p.Store.DeleteWithMemo(ctx, t, memo.ID, DeleteCheck{Days: p.Days, Now: now, Grace: DueGrace, Mode: p.Mode}, p.DeleteSession)
 		if err == nil && p.Deleted != nil {
 			p.Deleted(t, rev)
 		}
@@ -384,112 +481,29 @@ func (p *Pruner) deleteThread(ctx context.Context, c Candidate, memo Memo, now t
 	p.audit(map[string]any{"event": "thread_deleted", "by": "retention", "principal": t.Principal, "thread": t.ID,
 		"session_key": t.SessionKey, "memo": memo.ID, "messages": t.MessageCount, "kind": memo.Kind, "coverage": memo.Coverage})
 	p.purge(ctx, memo)
-	// The Brain copy only now: a thread that is still alive never has one.
-	if p.Brain != nil {
-		key := "thread_memo:" + memo.ID
-		switch err := p.Brain.WriteMemo(ctx, t.Principal, key, memo); {
-		case err == nil:
-			if err := p.Store.SetMemoBrainKey(ctx, t.Principal, memo.ID, key); err != nil {
-				p.logf("threads: memo brain key of %s/%s not recorded: %v", t.Principal, t.ID, err)
-			}
-		case !errors.Is(err, ErrNoBrain):
-			p.logf("threads: memo of %s/%s not copied to the Brain: %v", t.Principal, t.ID, err)
-		}
-	}
+	p.copyToBrain(ctx, memo)
 	return out
 }
 
-// writeMemo writes and commits the memo of t: verbatim when the whole
-// transcript fits, otherwise summarised from all of it. It returns the
-// memo, or the action and reason when there is none (yet).
-func (p *Pruner) writeMemo(ctx context.Context, t Thread, prev Memo, hasPrev bool, now time.Time, rep *Report) (Memo, string, string) {
-	var tr Transcript
-	if _, err := p.Store.Transcript(ctx, t.SessionKey, tr.Add); err != nil {
-		return Memo{}, "", ReasonStoreError
+// copyToBrain writes the memo's Brain copy (only after its thread was
+// deleted) and records its key; a memo deleted meanwhile takes the copy
+// with it.
+func (p *Pruner) copyToBrain(ctx context.Context, memo Memo) {
+	if p.Brain == nil {
+		return
 	}
-	wctx := context.WithoutCancel(ctx)
-	if text, ok := tr.Verbatim(); ok {
-		if p.DryRun {
-			return Memo{}, ActWouldDelete, MemoKindVerbatim
-		}
-		memo, err := p.Store.SaveMemo(wctx, t, MemoResult{Summary: text, Kind: MemoKindVerbatim, CharsRead: tr.Chars, TotalChars: tr.Chars})
-		if err != nil {
-			p.logf("threads: memo of %s/%s not saved: %v", t.Principal, t.ID, err)
-			return Memo{}, "", ReasonStoreError
-		}
-		p.written(memo, 0, rep)
-		return memo, "", ""
+	key := MemoBrainKey(memo.ID)
+	switch err := p.Brain.WriteMemo(ctx, memo.Principal, key, memo); {
+	case errors.Is(err, ErrNoBrain):
+		return
+	case err != nil:
+		p.logf("threads: memo of %s/%s not copied to the Brain: %v", memo.Principal, memo.ThreadID, err)
+		return
 	}
-	switch {
-	case tr.Chars > MaxThreadChars:
-		if !p.DryRun {
-			p.fail(wctx, t, nil, ReasonTooLarge, 0, now)
-		}
-		return Memo{}, "", ReasonTooLarge
-	case p.DryRun:
-		return Memo{}, ActWouldSummary, ReasonNeedsMemo
-	case p.Summarizer == nil:
-		return Memo{}, "", ReasonNoSummary
-	case hasPrev && (prev.State == MemoWaiting || prev.State == MemoInProgress) && now.Before(prev.NextAttempt):
-		return Memo{}, "", prev.Reason
+	if err := p.Store.SetMemoBrainKey(ctx, memo.Principal, memo.ID, key); err != nil {
+		p.logf("threads: memo brain key of %s/%s not recorded: %v", memo.Principal, memo.ThreadID, err)
 	}
-	chunks := tr.Chunks()
-	prog := prev.Progress
-	if !hasPrev || !prog.Matches(t) || prog.Chunks != len(chunks) || prog.TotalChars != tr.Chars {
-		prog = NewProgress(t, chunks, tr.Chars) // a changed thread starts again
-	}
-	if rep.ModelCalls >= p.MaxCalls {
-		return Memo{}, "", ReasonRunLimit
-	}
-	sess, err := p.Summarizer.Open(ctx, t.Principal)
-	if err != nil {
-		r := Reason(err)
-		p.fail(wctx, t, prog, r, 0, now)
-		return Memo{}, "", r
-	}
-	saved := 0.0
-	call := func(ctx context.Context, prompt string) (Answer, error) {
-		if rep.ModelCalls >= p.MaxCalls {
-			return Answer{}, &ReasonError{Reason: ReasonRunLimit, Err: errors.New("model calls of this run used up")}
-		}
-		rep.ModelCalls++
-		return sess.Call(ctx, prompt)
-	}
-	save := func(pr *Progress) error {
-		c := sess.Cost()
-		err := p.Store.SaveProgress(wctx, t, pr, sess.Model(), c-saved)
-		saved = c
-		return err
-	}
-	summary, done, err := Advance(ctx, prog, chunks, call, save)
-	cost := sess.Close() - saved
-	if err == nil && done && (prog.ChunksRead != prog.Chunks || prog.CharsRead != prog.TotalChars) {
-		err = fmt.Errorf("%w: read %d of %d chunks", ErrBadOutput, prog.ChunksRead, prog.Chunks)
-	}
-	if err != nil || !done {
-		r := Reason(err)
-		p.fail(wctx, t, prog, r, cost, now)
-		return Memo{}, "", r
-	}
-	memo, err := p.Store.SaveMemo(wctx, t, MemoResult{Summary: summary, Kind: MemoKindSummary, Model: sess.Model(), CostUSD: cost,
-		ChunksRead: prog.ChunksRead, CharsRead: prog.CharsRead, TotalChars: prog.TotalChars})
-	if err != nil {
-		p.logf("threads: memo of %s/%s not saved: %v", t.Principal, t.ID, err)
-		return Memo{}, "", ReasonStoreError
-	}
-	p.written(memo, prog.Calls, rep)
-	return memo, "", ""
-}
-
-func (p *Pruner) written(m Memo, calls int, rep *Report) {
-	rep.MemosWritten++
-	p.audit(map[string]any{"event": "memo_written", "principal": m.Principal, "thread": m.ThreadID, "memo": m.ID,
-		"kind": m.Kind, "coverage": m.Coverage, "chunks_read": m.ChunksRead, "chars_read": m.CharsRead,
-		"total_chars": m.TotalChars, "model_calls": calls, "messages": m.MessageCount})
-}
-
-func (p *Pruner) fail(ctx context.Context, t Thread, prog *Progress, reason string, cost float64, now time.Time) {
-	if _, err := p.Store.RecordMemoFailure(ctx, t, prog, reason, cost, backsOff(reason), now); err != nil {
-		p.logf("threads: memo failure of %s/%s not recorded: %v", t.Principal, t.ID, err)
+	if _, err := p.Store.Memo(ctx, memo.Principal, memo.ID); errors.Is(err, ErrNotFound) {
+		p.Brain.DeleteMemo(ctx, memo.Principal, key) // deleted between the copy and the key
 	}
 }

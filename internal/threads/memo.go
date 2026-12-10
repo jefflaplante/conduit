@@ -39,11 +39,12 @@ type Memo struct {
 	ThreadCreatedAt time.Time
 	ArchivedAt      time.Time // the archive the memo covers
 	DeletedAt       time.Time
-	MessageCount    int
-	Epoch           int64
-	Activity        time.Time // the session's last activity the memo covers
-	Kind            string    // MemoKindVerbatim or MemoKindSummary
-	Coverage        string    // CoverageNone, CoveragePartial, CoverageFull
+	MessageCount    int      // for display
+	Cov             Coverage // the state of the thread the memo covers
+	Notes           string   // the first-level notes of a summary (evidence; not sent to clients)
+	MediaIDs        []string // media the thread's messages referenced (kept while the memo exists)
+	Kind            string   // MemoKindVerbatim or MemoKindSummary
+	Coverage        string   // CoverageNone, CoveragePartial, CoverageFull
 	ChunksRead      int
 	CharsRead       int
 	TotalChars      int
@@ -82,35 +83,38 @@ func MemoID(principalID, sessionKey string) string {
 	return "memo-" + hex.EncodeToString(sum[:])[:20]
 }
 
-// Covers reports whether m is a complete memo of t as it is now: ready,
-// full coverage, same session, epoch, message count, last activity and
-// archive. A thread that changed, or was unarchived and archived again,
+// Covers reports whether m is a complete memo of t as it is now (cov, read
+// from its message rows): ready, full coverage, same session and the same
+// Coverage. A thread that changed, or was unarchived and archived again,
 // needs a new memo.
-func (m Memo) Covers(t Thread) bool {
+func (m Memo) Covers(t Thread, cov Coverage) bool {
 	return m.State == MemoReady && m.Coverage == CoverageFull && m.SessionKey == t.SessionKey &&
-		m.Epoch == t.Epoch && m.MessageCount == t.MessageCount && sameTime(m.Activity, t.LastActivityAt) &&
-		sameTime(m.ArchivedAt, t.ArchivedAt)
+		sameTime(cov.ArchivedAt, t.ArchivedAt) && m.Cov.Equal(cov)
 }
 
 // sameTime compares two times as stored.
 func sameTime(a, b time.Time) bool { return formatTime(a) == formatTime(b) }
 
 const memoCols = `id, principal, thread_id, session_key, title, COALESCE(thread_created_at, ''), COALESCE(archived_at, ''),
-	COALESCE(deleted_at, ''), message_count, epoch, COALESCE(activity, ''), kind, coverage, chunks_read, chars_read,
-	total_chars, progress, summary, model, cost_usd, state, reason, attempts, COALESCE(next_attempt_at, ''), brain_key,
-	purge_pending, created_at, updated_at`
+	COALESCE(deleted_at, ''), message_count, epoch, cov_messages, last_rowid, cov_chars, kind, coverage, chunks_read,
+	chars_read, total_chars, progress, summary, notes, media_ids, model, cost_usd, state, reason, attempts,
+	COALESCE(next_attempt_at, ''), brain_key, purge_pending, created_at, updated_at`
 
 func scanMemo(r scanner) (Memo, error) {
 	var m Memo
-	var created, archived, deleted, activity, next, mc, mu, progress string
+	var created, archived, deleted, next, mc, mu, progress, media string
 	var purge int
 	err := r.Scan(&m.ID, &m.Principal, &m.ThreadID, &m.SessionKey, &m.Title, &created, &archived, &deleted,
-		&m.MessageCount, &m.Epoch, &activity, &m.Kind, &m.Coverage, &m.ChunksRead, &m.CharsRead, &m.TotalChars,
-		&progress, &m.Summary, &m.Model, &m.CostUSD, &m.State, &m.Reason, &m.Attempts, &next, &m.BrainKey, &purge,
-		&mc, &mu)
+		&m.MessageCount, &m.Cov.Epoch, &m.Cov.Messages, &m.Cov.LastRowID, &m.Cov.Chars, &m.Kind, &m.Coverage,
+		&m.ChunksRead, &m.CharsRead, &m.TotalChars, &progress, &m.Summary, &m.Notes, &media, &m.Model, &m.CostUSD,
+		&m.State, &m.Reason, &m.Attempts, &next, &m.BrainKey, &purge, &mc, &mu)
 	m.ThreadCreatedAt, m.ArchivedAt, m.DeletedAt = parseTime(created), parseTime(archived), parseTime(deleted)
-	m.Activity, m.NextAttempt, m.CreatedAt, m.UpdatedAt = parseTime(activity), parseTime(next), parseTime(mc), parseTime(mu)
+	m.Cov.ArchivedAt = m.ArchivedAt
+	m.NextAttempt, m.CreatedAt, m.UpdatedAt = parseTime(next), parseTime(mc), parseTime(mu)
 	m.Progress, m.PurgePending = decodeProgress(progress), purge != 0
+	if media != "" {
+		m.MediaIDs = MediaIDs(media, nil)
+	}
 	return m, err
 }
 
@@ -152,7 +156,7 @@ func (s *Store) MemoStates(ctx context.Context, principalID string, sessionKeys 
 		if err != nil {
 			return nil, err
 		}
-		m.Summary, m.Progress = "", nil
+		m.Summary, m.Progress, m.Notes = "", nil, ""
 		out[k] = m
 	}
 	return out, nil
@@ -264,10 +268,10 @@ func (s *Store) AddMemoSpend(ctx context.Context, principalID, day string, usd f
 	return err
 }
 
-// Transcript feeds the thread's user and assistant messages, oldest first
-// in display order, to add (which bounds what it keeps). Compaction
-// summaries come with summary true.
-func (s *Store) Transcript(ctx context.Context, sessionKey string, add func(role, content string, summary bool)) (int, error) {
+// Transcript streams the thread's user and assistant messages to add,
+// oldest first in display order (text as clients see it, timestamp, kind,
+// media ids), holding one row at a time.
+func (s *Store) Transcript(ctx context.Context, sessionKey string, add func(m Message) error) (int, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT `+pageCols+` FROM messages m INDEXED BY idx_messages_session_ts
 		WHERE m.session_key = ? AND m.role IN ('user', 'assistant') ORDER BY m.timestamp, m.rowid`, sessionKey)
 	if err != nil {
@@ -282,8 +286,13 @@ func (s *Store) Transcript(ctx context.Context, sessionKey string, add func(role
 		if err := rows.Scan(&m.ID, &m.Role, &m.Content, &ts, &md, &m.rowid); err != nil {
 			return n, err
 		}
+		m.Content = ClientText(m.Content)
+		m.ts = ts.String
+		m.Timestamp = parseTime(m.ts)
 		applyMetadata(&m, md)
-		add(m.Role, ClientText(m.Content), m.Kind == KindSummary)
+		if err := add(m); err != nil {
+			return n, err
+		}
 		n++
 	}
 	return n, rows.Err()

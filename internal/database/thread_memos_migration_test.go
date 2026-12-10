@@ -40,4 +40,7 @@ func TestMigration23_ThreadMemos(t *testing.T) {
 	if err := db.QueryRow(`SELECT COUNT(*) FROM thread_memos`).Scan(&n); err != nil || n != 2 {
 		t.Fatalf("rows after replay: %d %v", n, err)
 	}
+	if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('threads') WHERE name = 'archived_by'`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("archived_by column: %d %v", n, err)
+	}
 }

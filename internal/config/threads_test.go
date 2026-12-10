@@ -1,6 +1,9 @@
 package config
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestThreadsConfig(t *testing.T) {
 	if d := (ThreadsConfig{}).EffectiveArchiveRetentionDays(); d != 90 {
@@ -38,5 +41,24 @@ func TestThreadsMemoConfig(t *testing.T) {
 	validateThreads(&me, ThreadsConfig{MemoMaxCallsPerRun: -1, MemoDailyUSD: &neg})
 	if len(me.errs) != 2 {
 		t.Fatalf("errors = %v", me.errs)
+	}
+}
+
+func TestThreadsDeletionMode(t *testing.T) {
+	var c ThreadsConfig
+	if c.EffectiveDeletion() != DeletionOff {
+		t.Fatal("deletion must default to off")
+	}
+	c.Deletion = "on"
+	if c.EffectiveDeletion() != DeletionOn {
+		t.Fatal("on")
+	}
+	var me multiError
+	validateThreads(&me, ThreadsConfig{Deletion: "yes"})
+	if len(me.errs) != 1 {
+		t.Fatalf("errors = %v", me.errs)
+	}
+	if r := KeyRisk([]string{"threads", "deletion"}); !strings.Contains(r, "deleted") {
+		t.Fatalf("risk = %q", r)
 	}
 }

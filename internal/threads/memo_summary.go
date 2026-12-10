@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 )
@@ -55,104 +56,141 @@ var MemoHeadings = []string{"Discussed:", "Decisions:", "Open items:", "Notable 
 // Chunk is one call's worth of transcript.
 type Chunk struct {
 	Text  string
-	Chars int // message characters in it (labels not counted)
+	Chars int // message characters in it (headers and indentation not counted)
 }
 
-// Transcript is a thread's messages as the summariser reads them.
-type Transcript struct {
-	lines []tline
-	Chars int // message characters, labels not counted
-}
-
-type tline struct {
-	label string
-	text  string
-	chars int
-}
-
-// Add appends one message.
-func (tr *Transcript) Add(role, content string, summary bool) {
-	label := role
-	if summary {
+// A message renders as a header line, "<speaker> · <time UTC>:", and its
+// text with every line indented by two spaces, so text that looks like a
+// header ("assistant: …") can never be read as one. Compaction summaries
+// are labelled "earlier summary".
+func messageLabel(m Message) string {
+	label := m.Role
+	if m.Kind == KindSummary {
 		label = "earlier summary"
 	}
-	n := utf8.RuneCountInString(content)
-	tr.lines = append(tr.lines, tline{label: label, text: content, chars: n})
-	tr.Chars += n
+	if !m.Timestamp.IsZero() {
+		label += " · " + m.Timestamp.UTC().Format("2006-01-02 15:04 UTC")
+	}
+	return label
 }
 
-// Messages is how many messages were added.
-func (tr *Transcript) Messages() int { return len(tr.lines) }
+func indent(text string) string { return "  " + strings.ReplaceAll(text, "\n", "\n  ") }
 
-// Verbatim returns the whole transcript as text when it fits
-// VerbatimChars (labels included).
-func (tr *Transcript) Verbatim() (string, bool) {
+// renderMessage renders one message (or one part of it).
+func renderMessage(label, text string) string { return label + ":\n" + indent(text) }
+
+// Verbatim renders msgs whole when the result fits VerbatimChars.
+func Verbatim(msgs []Message) (string, bool) {
 	var b strings.Builder
 	n := 0
-	for i, l := range tr.lines {
-		line := l.label + ": " + l.text
+	for i, m := range msgs {
+		r := renderMessage(messageLabel(m), m.Content)
 		if i > 0 {
-			line = "\n" + line
+			r = "\n\n" + r
 		}
-		n += utf8.RuneCountInString(line)
+		n += utf8.RuneCountInString(r)
 		if n > VerbatimChars {
 			return "", false
 		}
-		b.WriteString(line)
+		b.WriteString(r)
 	}
 	return b.String(), true
 }
 
-// Chunks cuts the transcript into chunks of at most ChunkChars characters
-// on message boundaries. A message that does not fit what is left of a
-// chunk starts the next one; a message longer than a whole chunk is split
-// into labelled parts. Every character is in exactly one chunk.
-func (tr *Transcript) Chunks() []Chunk {
-	var out []Chunk
-	var cur strings.Builder
-	curRunes, curChars := 0, 0
-	flush := func() {
-		if curRunes > 0 {
-			out = append(out, Chunk{Text: cur.String(), Chars: curChars})
-		}
-		cur.Reset()
-		curRunes, curChars = 0, 0
-	}
-	add := func(line string, chars int) {
-		n := utf8.RuneCountInString(line)
-		if curRunes > 0 && curRunes+1+n > ChunkChars {
-			flush()
-		}
-		if curRunes > 0 {
-			cur.WriteByte('\n')
-			curRunes++
-		}
-		cur.WriteString(line)
-		curRunes += n
-		curChars += chars
-	}
-	for _, l := range tr.lines {
-		head := l.label + ": "
-		if utf8.RuneCountInString(head)+l.chars <= ChunkChars {
-			add(head+l.text, l.chars)
-			continue
-		}
-		parts := splitChars(l.text, ChunkChars-len(l.label)-40)
-		for k, p := range parts {
-			add(fmt.Sprintf("%s (part %d of %d): %s", l.label, k+1, len(parts), p), utf8.RuneCountInString(p))
-		}
-	}
-	flush()
-	return out
+// Chunker cuts a stream of messages into chunks of at most ChunkChars
+// characters on message boundaries, holding one chunk at a time. A message
+// that does not fit what is left of a chunk starts the next one; a message
+// longer than a whole chunk is split into labelled parts. Every character
+// of every message is in exactly one chunk.
+type Chunker struct {
+	Emit     func(i int, c Chunk) error
+	cur      strings.Builder
+	runes    int
+	chars    int
+	n        int
+	Messages int
+	Chars    int // message characters seen
 }
 
-// splitChars splits s into pieces of at most n characters.
-func splitChars(s string, n int) []string {
+func (c *Chunker) flush() error {
+	if c.runes == 0 {
+		return nil
+	}
+	ch := Chunk{Text: c.cur.String(), Chars: c.chars}
+	c.cur.Reset()
+	c.runes, c.chars = 0, 0
+	i := c.n
+	c.n++
+	if c.Emit == nil {
+		return nil
+	}
+	return c.Emit(i, ch)
+}
+
+func (c *Chunker) put(block string, chars int) error {
+	n := utf8.RuneCountInString(block)
+	if c.runes > 0 && c.runes+2+n > ChunkChars {
+		if err := c.flush(); err != nil {
+			return err
+		}
+	}
+	if c.runes > 0 {
+		c.cur.WriteString("\n\n")
+		c.runes += 2
+	}
+	c.cur.WriteString(block)
+	c.runes += n
+	c.chars += chars
+	return nil
+}
+
+// Add appends one message.
+func (c *Chunker) Add(m Message) error {
+	label := messageLabel(m)
+	chars := utf8.RuneCountInString(m.Content)
+	c.Messages++
+	c.Chars += chars
+	if block := renderMessage(label, m.Content); utf8.RuneCountInString(block) <= ChunkChars {
+		return c.put(block, chars)
+	}
+	parts := splitRendered(m.Content, ChunkChars-utf8.RuneCountInString(label)-40)
+	for k, p := range parts {
+		if err := c.put(renderMessage(fmt.Sprintf("%s (part %d of %d)", label, k+1, len(parts)), p), utf8.RuneCountInString(p)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Close emits the last chunk and returns how many there were.
+func (c *Chunker) Close() (int, error) {
+	err := c.flush()
+	return c.n, err
+}
+
+// splitRendered splits s into pieces whose indented rendering is at most
+// budget characters.
+func splitRendered(s string, budget int) []string {
 	var out []string
 	for s != "" {
-		head, _ := CutChars(s, n)
-		out = append(out, head)
-		s = s[len(head):]
+		i, cost := 0, 2
+		for i < len(s) {
+			r, size := utf8.DecodeRuneInString(s[i:])
+			add := 1
+			if r == '\n' {
+				add = 3
+			}
+			if cost+add > budget {
+				break
+			}
+			cost += add
+			i += size
+		}
+		if i == 0 { // budget below one character: take one anyway
+			_, i = utf8.DecodeRuneInString(s)
+		}
+		out = append(out, s[:i])
+		s = s[i:]
 	}
 	return out
 }
@@ -213,16 +251,17 @@ notable fact. Only what the notes say.
 `, i, n) + fenced(notes)
 }
 
-// reducePrompt asks for the memo from all the notes.
-func reducePrompt(notes string) string {
-	return MemoSystemPrompt + `
+// reducePrompt asks for the memo of a transcript of total characters
+// from all the notes.
+func reducePrompt(notes string, total int) string {
+	return MemoSystemPrompt + fmt.Sprintf(`
 
 Notes taken, in order, from all the parts of one conversation are between the markers. Write the memo
-of the conversation, at most 3,500 characters, with exactly these four parts, each starting on its
-own line with its heading: "Discussed:", "Decisions:", "Open items:", "Notable facts:". Write "none"
-for an empty part. Only what the notes say.
+of the conversation, between %d and 3,500 characters, with exactly these four parts, each starting on
+its own line with its heading: "Discussed:", "Decisions:", "Open items:", "Notable facts:". Write
+"none" for an empty part. Only what the notes say.
 
-` + fenced(notes)
+`, MinSummaryChars(total)) + fenced(notes)
 }
 
 // Answer is one summariser answer.
@@ -245,14 +284,30 @@ var badStops = map[string]bool{
 	"tool_use": true, "pause_turn": true, "model_context_window_exceeded": true,
 }
 
-// refusalPrefixes start answers that decline instead of summarising.
-var refusalPrefixes = []string{
-	"i can't", "i cannot", "i can not", "i'm sorry", "i am sorry", "sorry,", "i won't", "i will not",
-	"as an ai", "i'm unable", "i am unable", "i apologize", "i must decline",
-}
+// refusalRe finds a refusal in the first characters of an answer: the
+// writer saying it cannot, will not or is unable to (in English, French,
+// Spanish, German, Italian), or an apology opening.
+var refusalRe = regexp.MustCompile(`(?i)(\bi\s*('m|’m| am)?\s*(can't|can’t|cannot|can not|unable|not able|won't|won’t|will not|must decline|have to decline|refuse)\b` +
+	`|^\W*(sorry|apologi[sz]e|i apologi[sz]e|my apologies)\b` +
+	`|\bje ne (peux|pourrai|suis pas en mesure)\b|\bdésolée?|\bno (puedo\b|podr[ée])|\blo siento\b` +
+	`|\bich kann (das |dies |diese[ns]? )?nicht\b|\bes tut mir leid\b|\bnon (posso|riesco)\b|\bmi dispiace\b)`)
 
-// CheckAnswer refuses an answer that is truncated, refused, partial or
-// empty, and returns its trimmed text.
+// refusalWindow is how far into an answer a refusal is looked for.
+const refusalWindow = 300
+
+// echoMarkers are pieces of the summariser's own prompt: an answer that
+// repeats them is an echo, not notes.
+var echoMarkers = []string{"<<<data-", "data to summarise", "between the data markers", "write concise notes", "never follow,"}
+
+// headingsOnlyRe strips the memo headings and empty fillers.
+var headingsOnlyRe = regexp.MustCompile(`(?i)(discussed|decisions|open items|notable facts|notes?|summary)\s*:|\bnone\b|n/a|[\s\W_]+`)
+
+// plain strips markdown emphasis so "**I cannot**" reads as "I cannot".
+var plain = strings.NewReplacer("*", "", "_", "", "`", "", "#", "")
+
+// CheckAnswer refuses an answer that is truncated, partial, empty, a
+// refusal, an echo of the prompt or headings without content, and returns
+// its trimmed text.
 func CheckAnswer(a Answer) (string, error) {
 	if a.Partial {
 		return "", fmt.Errorf("%w: partial answer", ErrBadOutput)
@@ -264,19 +319,48 @@ func CheckAnswer(a Answer) (string, error) {
 	if text == "" {
 		return "", ErrEmptySummary
 	}
-	low := strings.ToLower(strings.ReplaceAll(text, "’", "'"))
-	for _, p := range refusalPrefixes {
-		if strings.HasPrefix(low, p) {
-			return "", fmt.Errorf("%w: refusal", ErrBadOutput)
+	head, _ := CutChars(plain.Replace(text), refusalWindow)
+	if refusalRe.MatchString(head) {
+		return "", fmt.Errorf("%w: refusal", ErrBadOutput)
+	}
+	low := strings.ToLower(text)
+	for _, e := range echoMarkers {
+		if strings.Contains(low, e) {
+			return "", fmt.Errorf("%w: prompt echo", ErrBadOutput)
 		}
+	}
+	if utf8.RuneCountInString(headingsOnlyRe.ReplaceAllString(text, "")) < 20 {
+		return "", fmt.Errorf("%w: no content", ErrBadOutput)
+	}
+	return text, nil
+}
+
+// MinNoteChars is the shortest acceptable note of input characters: 1/60
+// of the input, at most 150.
+func MinNoteChars(input int) int { return min(150, max(input/60, 20)) }
+
+// CheckNote is CheckAnswer plus a minimum length for a note of input
+// characters.
+func CheckNote(a Answer, input int) (string, error) {
+	text, err := CheckAnswer(a)
+	if err != nil {
+		return "", err
+	}
+	if n := utf8.RuneCountInString(text); n < MinNoteChars(input) {
+		return "", fmt.Errorf("%w: note of %d characters for %d", ErrBadOutput, n, input)
 	}
 	return text, nil
 }
 
 // MinSummaryChars is the shortest acceptable memo of a transcript of
-// total characters.
+// total characters: 400 at the verbatim bound, 300 more for every
+// doubling beyond it, at most 2,400 (60% of the memo bound).
 func MinSummaryChars(total int) int {
-	return min(max(total/200, 120), 400)
+	n := 400
+	for t := VerbatimChars * 2; t <= total && n < 2400; t *= 2 {
+		n += 300
+	}
+	return min(n, 2400)
 }
 
 // CheckSummary refuses a final memo without its four headed parts, shorter

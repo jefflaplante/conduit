@@ -225,7 +225,7 @@ type Candidate struct {
 // retention at now (days(principal, chosen) gives the effective value).
 // It deletes nothing.
 func (s *Store) RetentionPlan(ctx context.Context, now time.Time, days func(principalID string, chosen *int) int) ([]Candidate, error) {
-	list, err := queryThreads(ctx, s.db, `WHERE t.archived_at IS NOT NULL AND t.keep = 0 AND t.main = 0
+	list, err := queryThreads(ctx, s.db, `WHERE t.archived_at IS NOT NULL AND t.archived_by = 'user' AND t.keep = 0 AND t.main = 0
 		ORDER BY t.archived_at, t.principal, t.id`)
 	if err != nil {
 		return nil, err
