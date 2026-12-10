@@ -47,13 +47,13 @@ func TestThreadMemoCLI(t *testing.T) {
 	cliThread(t, ss, st, "owner", "t-own", "Owner plan", true)
 	cliThread(t, ss, st, "m_ana", "t-ana", "CANARY-MEMBER-TITLE", true)
 	own, _ := st.Get(ctx, "owner", "t-own")
-	m, err := st.SaveMemo(ctx, own, threads.MemoResult{Summary: "Discussed: Acme.", Kind: threads.MemoKindSummary, Model: "model-a",
+	m, err := st.SaveMemo(ctx, own, threads.Coverage{}, threads.MemoResult{Summary: "Discussed: Acme.", Kind: threads.MemoKindSummary, Model: "model-a",
 		ChunksRead: 3, CharsRead: 40000, TotalChars: 40000})
 	if err != nil {
 		t.Fatal(err)
 	}
 	ana, _ := st.Get(ctx, "m_ana", "t-ana")
-	st.SaveMemo(ctx, ana, threads.MemoResult{Summary: "x", Kind: threads.MemoKindVerbatim})
+	st.SaveMemo(ctx, ana, threads.Coverage{}, threads.MemoResult{Summary: "x", Kind: threads.MemoKindVerbatim})
 	var out bytes.Buffer
 	if err := memoList(ctx, &out, st, "owner", "", "", 10, false); err != nil {
 		t.Fatal(err)
@@ -72,10 +72,11 @@ func TestThreadMemoCLI(t *testing.T) {
 	}
 }
 
-// The maintenance task plans only (with a reason and the earliest time
-// per thread) in the agent's shell, with --dry-run and while the gateway
-// runs; a real run deletes a thread whose memo covers it once it is past
-// the grace.
+// The maintenance task only plans (with a reason and the earliest time
+// per thread) in the agent's shell, without --offline, with --dry-run and
+// while the gateway runs; with --offline and the gateway stopped it
+// deletes a thread whose memo covers it once the grace the gateway
+// recorded has passed (the CLI never advances the trusted clock).
 func TestThreadRetentionTask(t *testing.T) {
 	ctx := context.Background()
 	ss, st := threadCLIDB(t)
@@ -86,26 +87,40 @@ func TestThreadRetentionTask(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now()
-	task := &threadRetentionTask{db: ss.DB(), policy: threads.RetentionPolicy{DefaultDays: 90}, now: func() time.Time { return now },
-		agent: func() string { return "CONDUIT_TOOL_SHELL is set" }}
+	// What the gateway recorded: trusted time, deletion enabled long ago,
+	// the thread first seen due a day ago.
+	st.ApplyDeletionMode(ctx, threads.DeletionOff, now.Add(-30*24*time.Hour))
+	st.ApplyDeletionMode(ctx, threads.DeletionOn, now.Add(-15*24*time.Hour))
+	if err := st.AcceptClock(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	th, _ := st.Get(ctx, "owner", "t-old")
+	if _, err := st.ObserveDue(ctx, th, 90, now.Add(-25*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	task := &threadRetentionTask{db: ss.DB(), policy: threads.RetentionPolicy{DefaultDays: 90}, wall: func() time.Time { return now },
+		mode: threads.DeletionOn, offline: true, agent: func() string { return "CONDUIT_TOOL_SHELL is set" }}
 	res := task.Execute(ctx)
 	rep := res.Details.(*ThreadRetentionReport)
 	if !res.Success || !rep.DryRun || !strings.Contains(rep.Note, "owner's step") || len(rep.Items) != 1 {
 		t.Fatalf("agent shell: %+v", rep)
 	}
 	task.agent = nil
+	task.offline = false
+	if rep := task.Execute(ctx).Details.(*ThreadRetentionReport); !rep.DryRun || !strings.Contains(rep.Note, "--offline") {
+		t.Fatalf("without --offline: %+v", rep)
+	}
+	task.offline = true
 	task.running = func() bool { return true }
 	if rep := task.Execute(ctx).Details.(*ThreadRetentionReport); !rep.DryRun {
 		t.Fatalf("gateway running: %+v", rep)
 	}
+	if _, err := st.Get(ctx, "owner", "t-old"); err != nil {
+		t.Fatal("deleted by a planning run")
+	}
 	task.running = func() bool { return false }
 	var events []string
 	task.audit = func(ev map[string]any) { events = append(events, ev["event"].(string)) }
-	task.Execute(ctx) // first seen due
-	if _, err := st.Get(ctx, "owner", "t-old"); err != nil {
-		t.Fatal("deleted on the first run")
-	}
-	now = now.Add(24*time.Hour + time.Minute)
 	res = task.Execute(ctx)
 	if rep := res.Details.(*ThreadRetentionReport); rep.Deleted != 1 {
 		t.Fatalf("real run: %+v (%s)", rep, res.Message)

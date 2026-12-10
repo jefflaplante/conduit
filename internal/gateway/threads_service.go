@@ -54,7 +54,7 @@ type threadsService struct {
 	clock *threads.TrustedClock
 	// retention is the retention goroutine, waited for at shutdown.
 	retention sync.WaitGroup
-	index   map[string]threads.Ref // session key -> thread
+	index     map[string]threads.Ref // session key -> thread
 }
 
 // threadSvc returns the thread service, or nil when the gateway has no

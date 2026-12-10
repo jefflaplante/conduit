@@ -55,6 +55,21 @@ func memoThread(t *testing.T, gw *Gateway, store *sessions.Store, c *Client, id 
 	return th.SessionKey
 }
 
+// enableThreadDeletion sets threads.deletion to on, enabled long enough
+// ago for the 14-day enable grace to have passed.
+func enableThreadDeletion(t *testing.T, gw *Gateway) {
+	t.Helper()
+	gw.config.Threads.Deletion = "on"
+	st := gw.threadSvc().store
+	now := time.Now()
+	if _, err := st.ApplyDeletionMode(context.Background(), threads.DeletionOff, now.Add(-30*24*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.ApplyDeletionMode(context.Background(), threads.DeletionOn, now.Add(-15*24*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func threadExists(gw *Gateway, who, id string) bool {
 	_, err := gw.threadSvc().store.Get(context.Background(), who, id)
 	return err == nil
@@ -73,6 +88,7 @@ func TestThreadMemos_RetentionAndFrames(t *testing.T) {
 	gw, store := newTestGatewayWithSessions(t)
 	gw.config.DataDir = t.TempDir()
 	enableTestMembers(t, gw, "m_ana")
+	enableThreadDeletion(t, gw)
 	a := threadClient(t, gw, "a", "aegis-mac")
 	plain := newTestWSClient("plain")
 	registerClient(gw, plain)
@@ -125,7 +141,7 @@ func TestThreadMemos_RetentionAndFrames(t *testing.T) {
 		mm := m.(map[string]interface{})
 		if mm["state"] == threads.MemoDeleted {
 			deletedID = mm["id"].(string)
-			if mm["summary"] != nil || !strings.HasPrefix(mm["snippet"].(string), "user: Acme note 0") || mm["deleted_at"] == "" ||
+			if mm["summary"] != nil || !strings.Contains(mm["snippet"].(string), "  Acme note 0") || mm["deleted_at"] == "" ||
 				mm["kind"] != threads.MemoKindVerbatim || mm["coverage"] != threads.CoverageFull || mm["chars_read"] != mm["total_chars"] {
 				t.Fatalf("listed memo = %v", mm)
 			}
@@ -137,7 +153,7 @@ func TestThreadMemos_RetentionAndFrames(t *testing.T) {
 	}
 	gw.handleThreadMemoGet(a, &protocol.ThreadMemoGet{RequestID: "g", MemoID: deletedID})
 	one := thFrames(t, a, string(protocol.TypeThreadMemoGet))
-	if len(one) != 1 || !strings.Contains(one[0]["memo"].(map[string]interface{})["summary"].(string), "assistant: Acme note 1") {
+	if len(one) != 1 || !strings.Contains(one[0]["memo"].(map[string]interface{})["summary"].(string), "\n  Acme note 1") {
 		t.Fatalf("memo get = %v", one)
 	}
 
@@ -169,7 +185,8 @@ func TestThreadMemos_RetentionAndFrames(t *testing.T) {
 		t.Fatalf("bad id: %v", errs)
 	}
 	gw.handleThreadSettings(a, &protocol.ThreadSettingsRequest{RequestID: "s"})
-	if s := thFrames(t, a, string(protocol.TypeThreadSettings)); s[0]["pruning"] != threads.PruningMemoFirst {
+	if s := thFrames(t, a, string(protocol.TypeThreadSettings)); s[0]["pruning"] != threads.PruningMemoFirst ||
+		s[0]["deletion"] != "on" || s[0]["deletion_enabled_at"] == "" {
 		t.Fatalf("settings = %v", s)
 	}
 
@@ -196,7 +213,7 @@ func memoRouter(t *testing.T, gw *Gateway, router *ai.Router) *ai.MockProvider {
 	t.Helper()
 	mock := ai.NewMockProvider("testprov")
 	var resps []ai.MockResponse
-	memo := "Discussed: Acme planning.\nDecisions: none.\nOpen items: none.\nNotable facts: " + strings.Repeat("Acme ", 60)
+	memo := "Discussed: Acme planning.\nDecisions: none.\nOpen items: none.\nNotable facts: " + strings.Repeat("Acme ", 100)
 	for i := 0; i < 40; i++ {
 		resps = append(resps, ai.MockResponse{Content: memo, Usage: ai.Usage{PromptTokens: tenCents}})
 	}
@@ -214,6 +231,7 @@ func TestThreadMemos_OwnerCapAndMemberLedger(t *testing.T) {
 	mock := memoRouter(t, gw, router)
 	root := enableTestMembers(t, gw, "m_ana")
 	gw.logger = newTestLogger()
+	enableThreadDeletion(t, gw)
 	gw.config.DataDir = t.TempDir()
 	capUSD := 0.25
 	gw.config.Threads.MemoDailyUSD = &capUSD
@@ -246,7 +264,7 @@ func TestThreadMemos_OwnerCapAndMemberLedger(t *testing.T) {
 		t.Fatalf("owner cap not applied: %+v", rep)
 	}
 	m2, _ := gw.threadSvc().store.MemoFor(context.Background(), principal.OwnerID, mustThread(t, gw, principal.OwnerID, "t-2").SessionKey)
-	if m2.State != threads.MemoWaiting || m2.Reason != threads.ReasonBudget || !m2.NextAttempt.IsZero() {
+	if m2.State != threads.MemoWaiting || m2.Reason != threads.ReasonBudget || !m2.NextAttempt.After(time.Now()) {
 		t.Fatalf("t-2 memo = %+v", m2)
 	}
 	spent, _ := gw.threadSvc().store.MemoSpend(context.Background(), principal.OwnerID, memoDay(time.Now()))
@@ -292,6 +310,7 @@ func TestThreadMemos_UnsupportedProvider(t *testing.T) {
 	mock := ai.NewMockProvider("mock")
 	router.RegisterProvider("mock", mock)
 	gw.ai = router
+	enableThreadDeletion(t, gw)
 	a := threadClient(t, gw, "a", "aegis-mac")
 	memoThread(t, gw, store, a, "t-1", 2, 10000, 0, true)
 	gw.threadRetentionRun(context.Background())
@@ -310,5 +329,33 @@ func TestThreadMemos_BrainTextEnveloped(t *testing.T) {
 	if len(got) > memberBrainMaxValue || !strings.HasPrefix(got, "[UNTRUSTED EXTERNAL CONTENT from thread memo") ||
 		strings.Count(got, "[END UNTRUSTED EXTERNAL CONTENT]") != 1 || !strings.Contains(got, "written by a model") {
 		t.Fatalf("brain text (%d bytes) = %q", len(got), got[:200])
+	}
+}
+
+// With the default config (threads.deletion off) nothing is deleted and
+// no model call is made; archived entries say so and show when deletion
+// could happen if it were enabled now.
+func TestThreadMemos_DeletionOffByDefault(t *testing.T) {
+	gw, store := newTestGatewayWithSessions(t)
+	a := threadClient(t, gw, "a", "aegis-mac")
+	memoThread(t, gw, store, a, "t-short", 2, 40, 1, true)
+	drainAll(t, a)
+	rep := gw.threadRetentionRun(context.Background())
+	if rep.Deleted != 0 || rep.ModelCalls != 0 || !threadExists(gw, principal.OwnerID, "t-short") || rep.Mode != threads.DeletionOff {
+		t.Fatalf("run = %+v", rep)
+	}
+	gw.handleThreadArchived(a, &protocol.ThreadArchivedRequest{RequestID: "x"})
+	got := thFrames(t, a, string(protocol.TypeThreadArchived))
+	e := got[0]["threads"].([]interface{})[0].(map[string]interface{})
+	if e["deletion"] != threads.DeletionOff || e["delete_after"] == "" || e["memo_state"] != threads.MemoReady {
+		t.Fatalf("archived entry = %v", e)
+	}
+	da, _ := time.Parse(time.RFC3339, e["delete_after"].(string))
+	if da.Before(time.Now().Add(13 * 24 * time.Hour)) {
+		t.Fatalf("delete_after %v is not after the 14-day enable grace", da)
+	}
+	gw.handleThreadSettings(a, &protocol.ThreadSettingsRequest{RequestID: "s"})
+	if s := thFrames(t, a, string(protocol.TypeThreadSettings)); s[0]["deletion"] != threads.DeletionOff {
+		t.Fatalf("settings = %v", s)
 	}
 }

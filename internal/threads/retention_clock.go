@@ -14,8 +14,11 @@ import (
 //   - within a process, by the monotonic time elapsed since its last run
 //     there (a wall clock that jumps or is set wrong moves nothing);
 //   - across a restart, by the wall-clock gap since the last trusted
-//     reading, at most RestartCredit, and at most once per DueGrace of
-//     trusted time (a crash loop earns nothing more);
+//     reading, at most RestartCredit; a gap over MaxClockJump (a long
+//     downtime, or a wall clock set ahead) earns that credit at most once
+//     per DueGrace of wall time, so a crash loop cannot run the trusted
+//     time ahead. A wall clock stepped ahead by less than MaxClockJump
+//     can therefore move deletions earlier by at most RestartCredit;
 //   - by the owner's `conduit thread retention accept-clock`, to the wall
 //     clock.
 //
@@ -144,9 +147,12 @@ func (c *TrustedClock) Read(ctx context.Context) (ClockReading, error) {
 		if err != nil {
 			return r, err
 		}
-		if gap := wall.Sub(lastWall); gap > 0 && (credited.IsZero() || stored.Sub(credited) >= DueGrace) {
+		gap := wall.Sub(lastWall)
+		if gap > 0 && (gap <= MaxClockJump || credited.IsZero() || wall.Sub(credited) >= DueGrace) {
 			cand = stored.Add(min(gap, RestartCredit))
-			credit = cand
+			if gap > MaxClockJump {
+				credit = wall
+			}
 		}
 	}
 	if cand.Before(stored) {

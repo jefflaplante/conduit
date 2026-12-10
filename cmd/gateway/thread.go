@@ -138,6 +138,17 @@ func threadList(ctx context.Context, out io.Writer, db *sql.DB, policy threads.R
 	}
 	days := map[string]int{}
 	rows := make([]threadRow, 0, len(list))
+	// The deletion mode the gateway last applied, and its trusted time.
+	trusted, _, mode, _, err := store.ClockStatus(ctx)
+	if err != nil {
+		return err
+	}
+	if mode == "" {
+		mode = threads.DeletionOff
+	}
+	if !trusted.IsZero() {
+		now = trusted
+	}
 	for _, t := range list {
 		d, ok := days[t.Principal]
 		if !ok {
@@ -162,7 +173,7 @@ func threadList(ctx context.Context, out io.Writer, db *sql.DB, policy threads.R
 					r.MemoReason = m.Reason
 				}
 			}
-			if da := store.DeleteAfter(ctx, t, d, now); !da.IsZero() {
+			if da := store.DeleteAfter(ctx, t, d, now, mode); !da.IsZero() {
 				r.DeleteAfter = da.UTC().Format(time.RFC3339)
 			}
 		} else if t.Keep {
@@ -223,8 +234,11 @@ func dash(s string) string {
 }
 
 func threadStateText(s string) string {
-	if s == threads.StateWaiting {
+	switch s {
+	case threads.StateWaiting:
 		return "due (deleted after its memo)"
+	case threads.StateAutoArchived:
+		return "kept (archived automatically)"
 	}
 	return s
 }
