@@ -66,7 +66,7 @@ directory to the container's subordinate uid.
 archives the databases (consistent snapshots, safe while it runs), the config,
 `/workspace` and `/data` including the token-signing key, OAuth tokens and
 private keys; copy it out with `podman cp conduit:/data/conduit-backup.tar.gz .`
-and delete it from the volume. It contains credentials (mode 0600). A plain
+(run `umask 077` first so the copy is owner-only) and delete it from the volume. It contains credentials (mode 0600). A plain
 copy of a bind-mounted `/data` taken while the gateway runs can catch a
 database mid-write. See DEPLOYMENT.md, "Backup and Restore".
 

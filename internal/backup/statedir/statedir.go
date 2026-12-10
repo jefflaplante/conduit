@@ -25,6 +25,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 )
@@ -53,7 +54,7 @@ var Rules = []string{
 	"*-wal, *-shm, *-journal beside a database: " + ReasonSidecar,
 	"gateway.db, brain.db, config file, workspace, skills: " + ReasonElsewhere,
 	"search.db and vector index: " + ReasonDerived,
-	"*.tar.gz, *.tgz and the archive being written: " + ReasonArchive,
+	"*.tar.gz, *.tgz, .conduit-backup-*.partial and the archive being written: " + ReasonArchive,
 	"<db>.backup.<timestamp>: " + ReasonDBBackup,
 	"symlinks, sockets, devices: " + ReasonIrregular,
 }
@@ -61,25 +62,40 @@ var Rules = []string{
 // secretDirs and secretFiles are the credential locations under the data
 // directory: the token-signing key and MCP token (auth/), the TLS private key
 // and ACME account (tls/), the tailnet node key (tailnet/), SSH server keys
-// (ssh/ and the default ssh_host_key), the OAuth store (auth.json), the
-// environment file (.env) and the TUI client's token (tui.json).
+// and the default authorized_keys (ssh/, ssh_host_key, authorized_keys: the
+// latter is not secret but grants access, so it is handled like one), the
+// OAuth store (auth.json), the environment file (.env) and the TUI client's
+// token (tui.json). Names compare case-insensitively, so a case-insensitive
+// file system cannot sneak a variant past the check.
 var (
 	secretDirs  = map[string]bool{"auth": true, "tls": true, "tailnet": true, "ssh": true}
 	secretFiles = map[string]bool{
 		"auth.json": true, ".env": true, "tui.json": true,
-		"ssh_host_key": true, "ssh_host_key.pub": true,
+		"ssh_host_key": true, "ssh_host_key.pub": true, "authorized_keys": true,
 	}
 )
 
 // IsSecret reports whether rel (slash-separated, relative to the data
 // directory) holds credentials.
 func IsSecret(rel string) bool {
-	rel = strings.TrimPrefix(filepath.ToSlash(filepath.Clean(rel)), "./")
+	rel = strings.ToLower(strings.TrimPrefix(filepath.ToSlash(filepath.Clean(rel)), "./"))
 	top, _, nested := strings.Cut(rel, "/")
 	if nested || secretDirs[top] {
 		return secretDirs[top]
 	}
 	return secretFiles[rel]
+}
+
+// GrantsAccess reports whether restoring rel would grant someone access
+// (an SSH authorized_keys file, at any depth).
+func GrantsAccess(rel string) bool {
+	return strings.EqualFold(path.Base(filepath.ToSlash(rel)), "authorized_keys")
+}
+
+// IsPartialArchive reports whether name is a backup archive being written
+// (CreateBackup's temporary file).
+func IsPartialArchive(name string) bool {
+	return strings.HasPrefix(name, ".conduit-backup-") && strings.HasSuffix(name, ".partial")
 }
 
 // Options configures Scan. Paths may be relative or contain symlinks; they
@@ -97,8 +113,12 @@ type Options struct {
 	Archives []string
 	// IncludeLogs keeps logs/.
 	IncludeLogs bool
-	// IncludeSecrets keeps credential files (IsSecret).
+	// IncludeSecrets keeps credential files (IsSecret and SecretPaths).
 	IncludeSecrets bool
+	// SecretPaths are further credential files or directories (named by the
+	// config: secrets_file, key files, ...). Anything at or under them is a
+	// secret wherever it lies in the data directory.
+	SecretPaths []string
 }
 
 // Entry is one file or directory to archive.
@@ -111,6 +131,9 @@ type Entry struct {
 	// SQLite marks a database file: snapshot it, never copy it raw.
 	SQLite bool
 	Secret bool
+	// Info is what the scan saw (Lstat): the archiver checks that the file
+	// it opens is still this one.
+	Info fs.FileInfo
 }
 
 // Exclusion is a path under the data directory that is not archived.
@@ -162,6 +185,18 @@ func Scan(opts Options) (*Plan, error) {
 	elsewhere := resolveSet(opts.Elsewhere)
 	derived := resolveSet(opts.Derived)
 	archives := resolveSet(opts.Archives)
+	secretPaths := resolveSet(opts.SecretPaths)
+	isSecret := func(path, rel string) bool {
+		if IsSecret(rel) {
+			return true
+		}
+		for p := range secretPaths {
+			if Within(p, path) {
+				return true
+			}
+		}
+		return false
+	}
 	databases := map[string]bool{}
 	for p := range elsewhere {
 		databases[p] = true
@@ -206,7 +241,7 @@ func Scan(opts Options) (*Plan, error) {
 				reason = ReasonDerived
 			case atTop && name == "logs" && !opts.IncludeLogs:
 				reason = ReasonLogs
-			case !opts.IncludeSecrets && IsSecret(rel):
+			case !opts.IncludeSecrets && isSecret(path, rel):
 				reason = ReasonSecret
 			}
 			if reason != "" {
@@ -217,7 +252,7 @@ func Scan(opts Options) (*Plan, error) {
 			if err != nil {
 				return err
 			}
-			plan.Entries = append(plan.Entries, Entry{Rel: rel, Path: path, Mode: info.Mode().Perm(), Dir: true, Secret: IsSecret(rel)})
+			plan.Entries = append(plan.Entries, Entry{Rel: rel, Path: path, Mode: info.Mode().Perm(), Dir: true, Secret: isSecret(path, rel), Info: info})
 			return nil
 		case !d.Type().IsRegular():
 			exclude(rel, false, ReasonIrregular)
@@ -230,7 +265,7 @@ func Scan(opts Options) (*Plan, error) {
 			reason = ReasonElsewhere
 		case derived[path]:
 			reason = ReasonDerived
-		case archives[path] || strings.HasSuffix(name, ".tar.gz") || strings.HasSuffix(name, ".tgz"):
+		case archives[path] || IsPartialArchive(name) || strings.HasSuffix(name, ".tar.gz") || strings.HasSuffix(name, ".tgz"):
 			reason = ReasonArchive
 		case atTop && (name == "conduit.pid" || strings.HasSuffix(name, ".pid") || strings.HasSuffix(name, ".pid.port")):
 			reason = ReasonPidfile
@@ -238,14 +273,14 @@ func Scan(opts Options) (*Plan, error) {
 			reason = ReasonBreadcrumb
 		case isSidecar(path, databases):
 			reason = ReasonSidecar
-		case !opts.IncludeSecrets && IsSecret(rel):
+		case !opts.IncludeSecrets && isSecret(path, rel):
 			reason = ReasonSecret
 		}
 		sqlite := false
 		if reason == "" {
-			if sqlite, err = IsSQLite(path); err != nil {
-				return err
-			}
+			// An unreadable file is still planned: the archiver skips it
+			// with a warning instead of failing the whole backup.
+			sqlite, _ = IsSQLite(path)
 			if sqlite && strings.Contains(name, ".backup.") {
 				reason = ReasonDBBackup
 			}
@@ -258,7 +293,7 @@ func Scan(opts Options) (*Plan, error) {
 		if err != nil {
 			return err
 		}
-		plan.Entries = append(plan.Entries, Entry{Rel: rel, Path: path, Mode: info.Mode().Perm(), SQLite: sqlite, Secret: IsSecret(rel)})
+		plan.Entries = append(plan.Entries, Entry{Rel: rel, Path: path, Mode: info.Mode().Perm(), SQLite: sqlite, Secret: isSecret(path, rel), Info: info})
 		return nil
 	})
 	if err != nil {
@@ -370,30 +405,22 @@ func Relocate(p, oldRoot, newRoot string) string {
 	return filepath.Join(newRoot, rel)
 }
 
-// FileMode is the mode a restored data-directory file gets: the archived
-// permission bits, owner read/write always set, and nothing for group or
-// others when the file holds credentials.
-func FileMode(rel string, archived fs.FileMode) fs.FileMode {
-	m := archived.Perm() | 0o600
-	if IsSecret(rel) {
-		m &^= 0o077
+// FileMode is the mode a restored file gets: the archived permission bits
+// with owner read/write set and group/other write cleared; exactly 0600
+// when the file holds credentials.
+func FileMode(secret bool, archived fs.FileMode) fs.FileMode {
+	if secret {
+		return 0o600
 	}
-	return m
+	return (archived.Perm() | 0o600) &^ 0o022
 }
 
-// DirMode is the mode a restored data-directory directory gets: the
-// archived permission bits with owner rwx always set, and owner-only for
+// DirMode is the mode a restored directory gets: the archived permission
+// bits with owner rwx set and group/other write cleared; exactly 0700 for
 // credential directories.
-func DirMode(rel string, archived fs.FileMode) fs.FileMode {
-	m := archived.Perm() | 0o700
-	if IsSecret(rel) {
-		m &^= 0o077
+func DirMode(secret bool, archived fs.FileMode) fs.FileMode {
+	if secret {
+		return 0o700
 	}
-	return m
-}
-
-// ValidExternalName reports whether name can label an external path in an
-// archive: one plain path element.
-func ValidExternalName(name string) bool {
-	return name != "" && name != "." && name != ".." && !strings.ContainsAny(name, `/\`) && filepath.Base(name) == name
+	return (archived.Perm() | 0o700) &^ 0o022
 }

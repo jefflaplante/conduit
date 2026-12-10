@@ -161,12 +161,12 @@ func TestScan_NoSecrets(t *testing.T) {
 		}
 	}
 	ex := excluded(plan)
-	for _, p := range []string{"auth/", "tls/", "tailnet/", "auth.json", ".env", "ssh_host_key"} {
+	for _, p := range []string{"auth/", "tls/", "tailnet/", "auth.json", ".env", "ssh_host_key", "authorized_keys"} {
 		if ex[p] != ReasonSecret {
 			t.Errorf("%s: reason %q, want secret", p, ex[p])
 		}
 	}
-	for _, keep := range []string{"config/approved-config-abc.sha256", "media/aa11.png", "authorized_keys", "members/m_rex.json"} {
+	for _, keep := range []string{"config/approved-config-abc.sha256", "media/aa11.png", "members/m_rex.json"} {
 		if _, ok := got[keep]; !ok {
 			t.Errorf("%s dropped by no-secrets", keep)
 		}
@@ -250,7 +250,10 @@ func TestIsSecret(t *testing.T) {
 		"ssh_host_key":      true,
 		"media/auth.json":   false,
 		"config/x.sha256":   false,
-		"authorized_keys":   false,
+		"authorized_keys":   true,
+		"AUTH/Token_Secret": true,
+		"Auth.JSON":         true,
+		".ENV":              true,
 		"members/x.json":    false,
 	} {
 		if got := IsSecret(rel); got != want {
@@ -260,20 +263,92 @@ func TestIsSecret(t *testing.T) {
 }
 
 func TestModes(t *testing.T) {
-	if m := FileMode("auth/token_secret", 0o644); m != 0o600 {
-		t.Errorf("secret file mode %o", m)
+	for _, c := range []struct {
+		secret bool
+		in     fs.FileMode
+		file   fs.FileMode
+		dir    fs.FileMode
+	}{
+		{true, 0o644, 0o600, 0o700},
+		{true, 0o777, 0o600, 0o700},
+		{false, 0o644, 0o644, 0o744},
+		{false, 0o755, 0o755, 0o755},
+		{false, 0o666, 0o644, 0o744},
+		{false, 0o777, 0o755, 0o755},
+		{false, 0o000, 0o600, 0o700},
+		{false, 0o640, 0o640, 0o740},
+		{false, 0o750, 0o750, 0o750},
+	} {
+		if got := FileMode(c.secret, c.in); got != c.file {
+			t.Errorf("FileMode(%v, %o) = %o, want %o", c.secret, c.in, got, c.file)
+		}
+		if got := DirMode(c.secret, c.in); got != c.dir {
+			t.Errorf("DirMode(%v, %o) = %o, want %o", c.secret, c.in, got, c.dir)
+		}
 	}
-	if m := FileMode("media/a.png", 0o644); m != 0o644 {
-		t.Errorf("plain file mode %o", m)
+}
+
+func TestGrantsAccessAndPartial(t *testing.T) {
+	if !GrantsAccess("authorized_keys") || !GrantsAccess("ssh/AUTHORIZED_KEYS") || GrantsAccess("authorized_keys.bak") {
+		t.Error("GrantsAccess wrong")
 	}
-	if m := FileMode("media/a.png", 0o000); m != 0o600 {
-		t.Errorf("unreadable file mode %o", m)
+	if !IsPartialArchive(".conduit-backup-123.partial") || IsPartialArchive("conduit-backup-123.partial") {
+		t.Error("IsPartialArchive wrong")
 	}
-	if m := DirMode("tls", 0o755); m != 0o700 {
-		t.Errorf("secret dir mode %o", m)
+}
+
+// Credential files named by the config are secrets wherever they lie.
+func TestScan_ConfigNamedSecrets(t *testing.T) {
+	root := t.TempDir()
+	write(t, filepath.Join(root, "keys", "id_tool"), "PRIVATE", 0o600)
+	write(t, filepath.Join(root, "kube", "config"), "KUBE", 0o600)
+	write(t, filepath.Join(root, "conduit.env"), "X=1", 0o600)
+	write(t, filepath.Join(root, "media", "a.png"), "png", 0o644)
+	write(t, filepath.Join(root, "sub", ".conduit-backup-42.partial"), "x", 0o600)
+	secrets := []string{filepath.Join(root, "keys", "id_tool"), filepath.Join(root, "kube"), filepath.Join(root, "conduit.env")}
+
+	plan, err := Scan(Options{Root: root, SecretPaths: secrets})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if m := DirMode("media", 0o500); m != 0o700 {
-		t.Errorf("dir mode %o", m)
+	got := rels(plan)
+	for _, rel := range []string{"keys/id_tool", "kube", "kube/config", "conduit.env"} {
+		if _, ok := got[rel]; ok {
+			t.Errorf("config-named secret %s planned under no-secrets", rel)
+		}
+	}
+	ex := excluded(plan)
+	if ex["keys/id_tool"] != ReasonSecret || ex["kube/"] != ReasonSecret || ex["conduit.env"] != ReasonSecret {
+		t.Errorf("exclusions: %v", ex)
+	}
+	if ex["sub/.conduit-backup-42.partial"] != ReasonArchive {
+		t.Errorf("partial archive not excluded: %v", ex)
+	}
+
+	plan, err = Scan(Options{Root: root, SecretPaths: secrets, IncludeSecrets: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got = rels(plan)
+	if !got["keys/id_tool"].Secret || !got["kube/config"].Secret || got["media/a.png"].Secret {
+		t.Errorf("secret flags: %+v", got)
+	}
+}
+
+// An unreadable file is planned (the archiver skips it with a warning)
+// instead of failing the scan.
+func TestScan_UnreadableFileDoesNotFail(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads everything")
+	}
+	root := t.TempDir()
+	write(t, filepath.Join(root, "locked"), "x", 0o000)
+	plan, err := Scan(Options{Root: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := rels(plan)["locked"]; !ok {
+		t.Error("unreadable file not planned")
 	}
 }
 
@@ -289,14 +364,6 @@ func TestRelocateAndWithin(t *testing.T) {
 	}
 	if Within("/a/b", "/a/bc") || !Within("/a/b", "/a/b/c") || !Within("/a/b", "/a/b") || Within("/a/b", "/a") {
 		t.Error("Within wrong")
-	}
-}
-
-func TestValidExternalName(t *testing.T) {
-	for name, want := range map[string]bool{"oauth": true, "mcp_token": true, "": false, ".": false, "..": false, "a/b": false, `a\b`: false} {
-		if ValidExternalName(name) != want {
-			t.Errorf("ValidExternalName(%q) != %v", name, want)
-		}
 	}
 }
 

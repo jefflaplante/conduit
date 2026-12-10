@@ -177,7 +177,7 @@ func TestBackupRoundTrip_DataDir(t *testing.T) {
 	if got := perm(t, archive); got != 0o600 {
 		t.Errorf("archive mode %o, want 0600", got)
 	}
-	if !res.ContainsSecrets || !res.Components.Has(ComponentDataDir) {
+	if !res.ContainsSecrets || res.SecretPaths < 6 || !res.Components.Has(ComponentDataDir) {
 		t.Errorf("result: secrets=%v components=%s", res.ContainsSecrets, res.Components)
 	}
 	leftovers, _ := filepath.Glob(filepath.Join(filepath.Dir(archive), ".conduit-backup-*.partial"))
@@ -203,12 +203,13 @@ func TestBackupRoundTrip_DataDir(t *testing.T) {
 	newDD := filepath.Join(dst, "data")
 	newCfg := filepath.Join(dst, "etc", "config.json")
 	rr, err := RestoreBackup(RestoreOptions{
-		BackupPath:    archive,
-		Force:         true,
-		ConfigPath:    newCfg,
-		DatabasePath:  filepath.Join(dst, "gateway.db"),
-		WorkspacePath: filepath.Join(dst, "workspace"),
-		DataDirPath:   newDD,
+		BackupPath:     archive,
+		Force:          true,
+		ConfigPath:     newCfg,
+		DatabasePath:   filepath.Join(dst, "gateway.db"),
+		WorkspacePath:  filepath.Join(dst, "workspace"),
+		DataDirPath:    newDD,
+		RestoreSSHKeys: true, // authorized_keys
 	})
 	if err != nil {
 		t.Fatalf("RestoreBackup: %v", err)
@@ -228,7 +229,7 @@ func TestBackupRoundTrip_DataDir(t *testing.T) {
 		}
 		// Same mode, except that a credential location is owner-only
 		// whatever the archive says (tls/cert.pem 0644 -> 0600).
-		want := statedir.FileMode(rel, mode)
+		want := statedir.FileMode(statedir.IsSecret(rel), mode)
 		if p := perm(t, filepath.Join(newDD, rel)); p != want {
 			t.Errorf("%s mode %o, want %o", rel, p, want)
 		}
@@ -416,7 +417,16 @@ func TestBackup_ExternalCredentials(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := RestoreBackup(RestoreOptions{BackupPath: archive, Force: true, SkipConfig: true}); err != nil {
+	// Without --restore-external nothing is written to those paths.
+	if _, err := RestoreBackup(RestoreOptions{BackupPath: archive, Force: true, SkipConfig: true, PlanOutput: io.Discard}); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{oauth, tokenFile, stateDir} {
+		if _, err := os.Lstat(p); err == nil {
+			t.Errorf("%s restored without --restore-external", p)
+		}
+	}
+	if _, err := RestoreBackup(RestoreOptions{BackupPath: archive, Force: true, SkipConfig: true, RestoreExternal: true, PlanOutput: io.Discard}); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := os.ReadFile(oauth); string(got) != "{\"providers\":{}}" {

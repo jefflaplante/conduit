@@ -41,9 +41,15 @@ func ListBackup(opts ListOptions) (*ListResult, error) {
 		}
 
 		if hdr.Name == "manifest.json" {
-			data, err := io.ReadAll(tr)
+			if manifestFound {
+				return nil, fmt.Errorf("archive has more than one manifest.json")
+			}
+			data, err := io.ReadAll(io.LimitReader(tr, maxManifestSize+1))
 			if err != nil {
 				return nil, fmt.Errorf("read manifest: %w", err)
+			}
+			if len(data) > maxManifestSize {
+				return nil, fmt.Errorf("manifest.json is larger than %d bytes", maxManifestSize)
 			}
 			m, err := UnmarshalManifest(data)
 			if err != nil {
@@ -90,12 +96,18 @@ func PrintListResult(result *ListResult, opts ListOptions) error {
 		fmt.Printf("External: %s -> %s\n", e.Name, e.Path)
 	}
 	if m.ContainsSecrets {
-		fmt.Println("Contains credentials: yes (token-signing key, OAuth tokens and/or private keys; keep the archive private)")
+		fmt.Printf("Contains credentials: yes, %d entries (token-signing key, OAuth tokens and/or private keys; keep the archive private)\n", len(m.SecretEntries))
 	} else if m.Version != ManifestVersionV1 {
 		fmt.Println("Contains credentials: no (created with --no-secrets, or none present)")
 	}
 	if m.Version == ManifestVersionV1 {
 		fmt.Println("Format 1.0: databases, config, workspace and optional SSH keys/skills only; the data directory (token secret, OAuth, TLS, media) is not in this archive.")
+	}
+	if len(m.External) > 0 {
+		fmt.Println("External credentials are restored only with `backup restore --restore-external`.")
+	}
+	for _, w := range m.Warnings {
+		fmt.Printf("Warning: %s\n", w)
 	}
 	if len(m.Excluded) > 0 {
 		fmt.Println("\nLeft out:")

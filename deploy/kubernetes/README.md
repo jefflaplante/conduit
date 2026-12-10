@@ -153,6 +153,7 @@ the pidfile and the derived search/vector indexes (DEPLOYMENT.md, "Backup and
 Restore"). The archive contains credentials and is created 0600:
 
 ```bash
+umask 077   # the local copy is created owner-only
 kubectl -n conduit exec conduit-0 -- conduit backup create -o /data/backup.tar.gz
 kubectl -n conduit cp conduit-0:/data/backup.tar.gz ./conduit-backup.tar.gz
 kubectl -n conduit exec conduit-0 -- rm /data/backup.tar.gz

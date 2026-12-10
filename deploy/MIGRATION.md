@@ -78,16 +78,20 @@ sudo $INSTALL_DIR/bin/conduit backup restore --force \
     --workspace-path $STAGE/workspace \
     --config-path $STAGE/config.json \
     $STAGE/before-move.tar.gz
-grep -v '^#' $SECRETS_ENV > $STAGE/conduit.env && chmod 600 $STAGE/conduit.env
+(umask 077; grep -v '^#' $SECRETS_ENV > $STAGE/conduit.env)
 ```
 
-Run `backup restore --dry-run` first to see every destination. If the old
+Run `backup restore --dry-run` first to see the plan (every destination, and
+what is skipped and why). Add `--restore-ssh-keys` if the SSH/TUI server's
+`authorized_keys` should come along. If the old
 config set `brain.path`, set it to `/data/gateway.brain.db` in step 4 (or
 remove it). Credentials
 that the config kept outside the data directory (OAuth store when only the
 config set `data_dir`, `mcp.token_file`, `tailnet.state_dir`,
-`secrets_file`) are restored to their original paths; copy them into
-`$STAGE/data` and point the config there in step 4. The archive leaves out
+`secrets_file`) are not restored by this command (they would go to their
+original absolute paths, and only with `--restore-external`); copy them into
+`$STAGE/data` by hand (`umask 077; sudo cp ...`) and point the config there in
+step 4. The archive leaves out
 the pidfile, logs and the search and vector indexes (rebuilt by the gateway);
 the old `approved-config-*` files in `data/config/` are keyed by the old
 config path and are not used in the container.

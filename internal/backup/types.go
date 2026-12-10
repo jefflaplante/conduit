@@ -1,6 +1,7 @@
 package backup
 
 import (
+	"io"
 	"time"
 
 	"conduit/internal/backup/statedir"
@@ -82,6 +83,14 @@ type BackupManifest struct {
 	// (and external credentials left out by --no-secrets), with the reason.
 	// Version 2.0.
 	Excluded []statedir.Exclusion `json:"excluded,omitempty"`
+	// SecretEntries are the archive entries that hold credentials; restore
+	// writes them 0600 (directories 0700). Version 2.0.
+	SecretEntries []string `json:"secret_entries,omitempty"`
+	// AccessEntries are entries that grant access when restored (SSH
+	// authorized_keys); restore skips them without --restore-ssh-keys.
+	AccessEntries []string `json:"access_entries,omitempty"`
+	// Warnings are files that could not be archived. Version 2.0.
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 // ExternalPath is one external/<Name> entry of an archive.
@@ -147,7 +156,17 @@ type RestoreOptions struct {
 	// were inside the archived data directory move with it unless their own
 	// override is set.
 	DataDirPath string
-	Verbose     bool
+	// RestoreExternal restores external/ entries: credential files written
+	// to absolute paths taken from the archive's manifest. Off by default,
+	// also under Force.
+	RestoreExternal bool
+	// MaxEntries and MaxTotalBytes bound the archive (entries read, bytes
+	// written); 0 means DefaultMaxEntries / DefaultMaxTotalBytes.
+	MaxEntries    int
+	MaxTotalBytes int64
+	// PlanOutput receives the printed plan and prompt (nil = stdout).
+	PlanOutput io.Writer
+	Verbose    bool
 
 	// conduit-31jg.9: when set, a non-dry-run restore refuses to run while
 	// the gateway looks live — PidfilePath names a live process, or
@@ -173,9 +192,11 @@ type BackupResult struct {
 	Duration    time.Duration    `json:"duration"`
 	Warnings    []string         `json:"warnings,omitempty"`
 	// DataDir is the data directory that was archived ("" if none).
-	DataDir         string               `json:"data_dir,omitempty"`
-	ContainsSecrets bool                 `json:"contains_secrets"`
-	Excluded        []statedir.Exclusion `json:"excluded,omitempty"`
+	DataDir         string `json:"data_dir,omitempty"`
+	ContainsSecrets bool   `json:"contains_secrets"`
+	// SecretPaths is how many archive entries hold credentials.
+	SecretPaths int                  `json:"secret_paths"`
+	Excluded    []statedir.Exclusion `json:"excluded,omitempty"`
 }
 
 // RestoreResult is returned by RestoreBackup.

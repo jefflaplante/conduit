@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"time"
 
-	"conduit/internal/backup/statedir"
 	"conduit/internal/version"
 )
 
@@ -40,10 +39,13 @@ func ValidateManifest(m *BackupManifest) error {
 	if m.Version != ManifestVersion && m.Version != ManifestVersionV1 {
 		return fmt.Errorf("unsupported manifest version %q (expected %q or %q)", m.Version, ManifestVersion, ManifestVersionV1)
 	}
+	seen := map[string]bool{}
 	for _, e := range m.External {
-		if !statedir.ValidExternalName(e.Name) || !filepath.IsAbs(e.Path) {
+		dir, known := externalKinds[e.Name]
+		if !known || dir != e.Dir || seen[e.Name] || !filepath.IsAbs(e.Path) {
 			return fmt.Errorf("manifest has an invalid external entry %q -> %q", e.Name, e.Path)
 		}
+		seen[e.Name] = true
 	}
 	if m.Timestamp.IsZero() {
 		return fmt.Errorf("manifest missing timestamp")

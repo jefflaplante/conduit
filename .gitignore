@@ -116,8 +116,9 @@ leak-denylist
 leak-denylist.extra
 
 # Backups, keys and credential files that commonly land in a checkout.
-# `conduit backup create` writes its archive (DB, config, SSH keys,
-# workspace) to the current directory.
+# `conduit backup create` writes its archive (databases, config, workspace,
+# data directory with the token secret, OAuth tokens and private keys) to the
+# current directory by default.
 conduit-backup-*.tar.gz
 *.bak
 .env.*

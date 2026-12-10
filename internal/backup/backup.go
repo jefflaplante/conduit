@@ -10,9 +10,11 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"conduit/internal/backup/statedir"
@@ -30,7 +32,9 @@ import (
 // on request, skills. With NoSecrets, credential files are left out.
 //
 // The archive is written to a 0600 temporary file next to the output and
-// renamed into place only when complete.
+// renamed into place only when complete. manifest.json is the last entry,
+// so it can record every exclusion and warning found while writing; readers
+// find it wherever it is.
 func CreateBackup(ctx context.Context, opts BackupOptions) (*BackupResult, error) {
 	start := time.Now()
 
@@ -79,6 +83,8 @@ func CreateBackup(ctx context.Context, opts BackupOptions) (*BackupResult, error
 		return nil, fmt.Errorf("resolve output path: %w", err)
 	}
 
+	cleanStaleSnapshotDirs(os.TempDir(), start)
+
 	// The archive holds credentials: write it 0600 (CreateTemp's mode) under
 	// a temporary name and rename it into place when complete, so neither an
 	// existing file's looser mode nor a failed run leaves a readable or
@@ -96,14 +102,15 @@ func CreateBackup(ctx context.Context, opts BackupOptions) (*BackupResult, error
 		}
 	}()
 
-	// Snapshot database to temp file.
-	tmpDir, err := os.MkdirTemp("", "conduit-backup-*")
+	// Snapshots go to a private temp dir (MkdirTemp: 0700).
+	tmpDir, err := os.MkdirTemp("", snapshotDirPrefix+"*")
 	if err != nil {
 		return nil, fmt.Errorf("create temp dir: %w", err)
 	}
 	defer os.RemoveAll(tmpDir)
 
 	components := ComponentDatabase | ComponentConfig | ComponentWorkspace
+	result := &BackupResult{ArchivePath: outPath}
 
 	dbSnapshotPath := filepath.Join(tmpDir, "gateway.db")
 	dbInfo, err := snapshotDatabase(ctx, dbPath, dbSnapshotPath)
@@ -122,12 +129,11 @@ func CreateBackup(ctx context.Context, opts BackupOptions) (*BackupResult, error
 		brainDBPath = resolve(brainDBPath)
 	}
 	var brainSnapshotPath string
-	var warnings []string
 	if _, err := os.Stat(brainDBPath); err == nil {
 		brainSnapshotPath = filepath.Join(tmpDir, "brain.db")
 		if _, snErr := snapshotDatabase(ctx, brainDBPath, brainSnapshotPath); snErr != nil {
 			log.Printf("WARNING: failed to snapshot brain database: %v", snErr)
-			warnings = append(warnings, fmt.Sprintf("brain database %s not archived: %v", brainDBPath, snErr))
+			result.Warnings = append(result.Warnings, fmt.Sprintf("brain database %s not archived: %v", brainDBPath, snErr))
 			brainSnapshotPath = ""
 		} else {
 			components |= ComponentBrainDB
@@ -155,7 +161,8 @@ func CreateBackup(ctx context.Context, opts BackupOptions) (*BackupResult, error
 		}
 	}
 
-	result := &BackupResult{ArchivePath: outPath, Warnings: warnings}
+	// Credential files the config names: secrets wherever they lie.
+	credentials := credentialPaths(cfg, resolve)
 
 	// The data directory, as the gateway resolves it.
 	dd, err := datadir.New(cfg.DataDir)
@@ -173,6 +180,7 @@ func CreateBackup(ctx context.Context, opts BackupOptions) (*BackupResult, error
 		Archives:       []string{outPath, partial},
 		IncludeLogs:    opts.IncludeLogs,
 		IncludeSecrets: !opts.NoSecrets,
+		SecretPaths:    credentials,
 	})
 	switch {
 	case errors.Is(err, statedir.ErrNoDataDir):
@@ -210,105 +218,98 @@ func CreateBackup(ctx context.Context, opts BackupOptions) (*BackupResult, error
 			}
 		}
 	}
-
-	result.ContainsSecrets = len(external) > 0 || len(sshKeys) > 0 || (plan != nil && plan.ContainsSecrets())
 	result.Components = components
 
-	manifest := NewManifest(components, paths, dbInfo)
-	manifest.ContainsSecrets = result.ContainsSecrets
-	manifest.External = external
-	manifest.Excluded = result.Excluded
-
 	gw := gzip.NewWriter(outFile)
-	tw := tar.NewWriter(gw)
-
-	// 1. Manifest
-	manifestData, err := MarshalManifest(manifest)
-	if err != nil {
-		return nil, fmt.Errorf("marshal manifest: %w", err)
+	aw := &archiveWriter{
+		tw:          tar.NewWriter(gw),
+		result:      result,
+		credentials: credentials,
+		noSecrets:   opts.NoSecrets,
+		authKeys:    statedir.Resolve(resolve(cfg.SSH.AuthorizedKeysPath)),
 	}
-	if err := writeTarBytes(tw, "manifest.json", manifestData); err != nil {
-		return nil, fmt.Errorf("write manifest: %w", err)
-	}
-	result.FileCount++
 
-	// 2. Database snapshot.
-	if err := writeTarFile(tw, "database/gateway.db", dbSnapshotPath); err != nil {
+	// 1. Database snapshots.
+	if err := aw.file("database/gateway.db", dbSnapshotPath, 0, nil, false); err != nil {
 		return nil, fmt.Errorf("write database: %w", err)
 	}
-	result.FileCount++
-
 	if brainSnapshotPath != "" {
-		if err := writeTarFile(tw, "database/brain.db", brainSnapshotPath); err != nil {
+		if err := aw.file("database/brain.db", brainSnapshotPath, 0, nil, false); err != nil {
 			return nil, fmt.Errorf("archive brain database: %w", err)
 		}
-		result.FileCount++
 	}
 
-	// 3. Config file and its approved snapshot (without the snapshot a
+	// 2. Config file and its approved snapshot (without the snapshot a
 	// restored hash record refuses the config, config/approved.go).
-	configFilename := filepath.Base(opts.ConfigPath)
-	if err := writeTarFile(tw, "config/"+configFilename, absConfigPath); err != nil {
+	if err := aw.file("config/"+filepath.Base(opts.ConfigPath), absConfigPath, 0, nil, false); err != nil {
 		return nil, fmt.Errorf("write config: %w", err)
 	}
-	result.FileCount++
 	if paths.ConfigSnapshot != "" {
-		if err := writeTarFile(tw, "config/"+filepath.Base(paths.ConfigSnapshot), paths.ConfigSnapshot); err != nil {
+		if err := aw.file("config/"+filepath.Base(paths.ConfigSnapshot), paths.ConfigSnapshot, 0, nil, false); err != nil {
 			return nil, fmt.Errorf("write approved config snapshot: %w", err)
 		}
-		result.FileCount++
 	}
 
-	// 4. Workspace directory.
+	// 3. Workspace directory.
 	if stat, err := os.Stat(wsDir); err == nil && stat.IsDir() {
-		n, err := writeTarDir(tw, "workspace", wsDir)
-		if err != nil {
+		if err := aw.tree("workspace", wsDir, false, false); err != nil {
 			return nil, fmt.Errorf("write workspace: %w", err)
 		}
-		result.FileCount += n
 	} else {
 		result.Warnings = append(result.Warnings, fmt.Sprintf("workspace dir not found: %s", wsDir))
 	}
 
-	// 5. SSH keys named by the config outside the data directory.
+	// 4. SSH keys named by the config outside the data directory.
 	for _, k := range sshKeys {
-		if err := writeTarFile(tw, "ssh/"+k.entry, k.path); err != nil {
+		if err := aw.file("ssh/"+k.entry, k.path, 0, nil, true); err != nil {
 			return nil, fmt.Errorf("write SSH key %s: %w", k.path, err)
 		}
-		result.FileCount++
 	}
 
-	// 6. Skills (optional).
+	// 5. Skills (optional).
 	for i, absPath := range skillsDirs {
 		if stat, err := os.Stat(absPath); err == nil && stat.IsDir() {
 			dirName := filepath.Base(cfg.Skills.SearchPaths[i])
-			n, err := writeTarDir(tw, "skills/"+dirName, absPath)
-			if err != nil {
+			if err := aw.tree("skills/"+dirName, absPath, false, false); err != nil {
 				return nil, fmt.Errorf("write skills dir %s: %w", absPath, err)
 			}
-			result.FileCount += n
 		} else {
 			result.Warnings = append(result.Warnings, fmt.Sprintf("skills dir not found: %s", absPath))
 		}
 	}
 
-	// 7. Data directory.
+	// 6. Data directory.
 	if plan != nil {
-		n, err := writeDataDir(ctx, tw, plan, tmpDir)
-		if err != nil {
+		if err := aw.dataDir(ctx, plan, tmpDir); err != nil {
 			return nil, err
 		}
-		result.FileCount += n
 	}
 
-	// 8. Credentials the config keeps outside the data directory.
-	n, err := writeExternal(tw, external)
-	if err != nil {
+	// 7. Credentials the config keeps outside the data directory.
+	if err := aw.external(external); err != nil {
 		return nil, err
 	}
-	result.FileCount += n
 
-	if err := tw.Close(); err != nil {
+	// 8. Manifest, last: it records what the steps above left out.
+	result.ContainsSecrets = len(aw.secretEntries) > 0
+	result.SecretPaths = len(aw.secretEntries)
+	manifest := NewManifest(components, paths, dbInfo)
+	manifest.ContainsSecrets = result.ContainsSecrets
+	manifest.SecretEntries = aw.secretEntries
+	manifest.AccessEntries = aw.accessEntries
+	manifest.External = external
+	manifest.Excluded = result.Excluded
+	manifest.Warnings = result.Warnings
+	manifestData, err := MarshalManifest(manifest)
+	if err != nil {
+		return nil, fmt.Errorf("marshal manifest: %w", err)
+	}
+	if err := writeTarBytes(aw.tw, "manifest.json", manifestData); err != nil {
+		return nil, fmt.Errorf("write manifest: %w", err)
+	}
+	result.FileCount++
+
+	if err := aw.tw.Close(); err != nil {
 		return nil, fmt.Errorf("finish archive: %w", err)
 	}
 	if err := gw.Close(); err != nil {
@@ -353,7 +354,7 @@ func snapshotDatabase(ctx context.Context, srcPath, dstPath string) (DatabaseInf
 
 	// Real read-only URI open (file: form so mode=ro is honoured) with a busy
 	// timeout so a concurrently-writing gateway does not fail the backup.
-	dsn := "file:" + srcPath + "?mode=ro&_pragma=busy_timeout%3D5000"
+	dsn := "file:" + sqliteURIPath(srcPath) + "?mode=ro&_pragma=busy_timeout%3D5000"
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return info, fmt.Errorf("open database: %w", err)
@@ -391,27 +392,46 @@ func writeTarBytes(tw *tar.Writer, name string, data []byte) error {
 	return err
 }
 
+// sqliteURIPath escapes path for a SQLite "file:" URI, where "?", "#" and
+// "%" would otherwise start the query, the fragment or an escape.
+func sqliteURIPath(path string) string {
+	return (&url.URL{Path: filepath.ToSlash(path)}).EscapedPath()
+}
+
+// skipError is a failure before an entry's header was written: the archive
+// is still well-formed and the file can be skipped with a warning.
+type skipError struct{ err error }
+
+func (e *skipError) Error() string { return e.err.Error() }
+func (e *skipError) Unwrap() error { return e.err }
+
 // writeTarFile adds a file from disk to the tar archive with its own mode.
 func writeTarFile(tw *tar.Writer, archivePath, diskPath string) error {
-	return writeTarFileMode(tw, archivePath, diskPath, 0)
+	return writeTarFileMode(tw, archivePath, diskPath, 0, nil)
 }
 
 // writeTarFileMode adds a file from disk; mode 0 keeps the file's own
-// permission bits. The size is taken from the open file and exactly that
-// many bytes are copied, so a file appended to meanwhile still yields a
-// well-formed entry.
-func writeTarFileMode(tw *tar.Writer, archivePath, diskPath string, mode os.FileMode) error {
-	f, err := os.Open(diskPath)
+// permission bits. The file is opened without following a final symlink
+// and, when want is set, must still be the file a scan saw (same device and
+// inode), so a file swapped for a link after the scan is not archived. The
+// size is taken from the open file and exactly that many bytes are copied,
+// so a file appended to meanwhile still yields a well-formed entry. Errors
+// before the header is written are *skipError.
+func writeTarFileMode(tw *tar.Writer, archivePath, diskPath string, mode os.FileMode, want fs.FileInfo) error {
+	f, err := os.OpenFile(diskPath, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
 	if err != nil {
-		return err
+		return &skipError{err}
 	}
 	defer f.Close()
 	fi, err := f.Stat()
 	if err != nil {
-		return err
+		return &skipError{err}
 	}
 	if !fi.Mode().IsRegular() {
-		return fmt.Errorf("%s is not a regular file", diskPath)
+		return &skipError{fmt.Errorf("%s is not a regular file", diskPath)}
+	}
+	if want != nil && !os.SameFile(want, fi) {
+		return &skipError{fmt.Errorf("%s changed since it was scanned", diskPath)}
 	}
 	if mode == 0 {
 		mode = fi.Mode().Perm()
@@ -440,40 +460,6 @@ func writeTarDirHeader(tw *tar.Writer, archivePath string, mode os.FileMode, mod
 		Mode:     int64(mode.Perm()),
 		ModTime:  modTime,
 	})
-}
-
-// writeTarDir recursively adds a directory's regular files to the tar
-// archive. Returns the number of files written.
-func writeTarDir(tw *tar.Writer, prefix, root string) (int, error) {
-	count := 0
-	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() {
-			return nil
-		}
-		if !d.Type().IsRegular() {
-			// A symlink to a regular file is archived as that file (as
-			// before); anything else is not a file to back up.
-			if fi, err := os.Stat(path); err != nil || !fi.Mode().IsRegular() {
-				return nil
-			}
-		}
-
-		rel, err := filepath.Rel(root, path)
-		if err != nil {
-			return err
-		}
-		archivePath := prefix + "/" + filepath.ToSlash(rel)
-
-		if err := writeTarFile(tw, archivePath, path); err != nil {
-			return fmt.Errorf("write %s: %w", archivePath, err)
-		}
-		count++
-		return nil
-	})
-	return count, err
 }
 
 // fileExists reports whether path names an existing regular file.

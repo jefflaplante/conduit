@@ -80,12 +80,15 @@ pin do not survive a restore).`,
 			fmt.Printf("Left out: %d paths (see `conduit backup list %s`)\n", len(result.Excluded), result.ArchivePath)
 		}
 		if result.ContainsSecrets {
-			fmt.Println("NOTE: this archive contains credentials (token-signing key, OAuth tokens and/or private keys).")
+			fmt.Printf("NOTE: this archive contains credentials (%d entries: token-signing key, OAuth tokens and/or private keys).\n", result.SecretPaths)
 			fmt.Println("      It is mode 0600; keep it private and encrypt it before copying it off this host.")
 		}
 
 		for _, w := range result.Warnings {
 			fmt.Printf("WARNING: %s\n", w)
+		}
+		if n := len(result.Warnings); n > 0 {
+			fmt.Printf("Backup completed with %d warning(s): the files named above are not in the archive.\n", n)
 		}
 
 		return nil
@@ -102,6 +105,9 @@ var (
 	restoreDBPath      string
 	restoreWSPath      string
 	restoreDataDir     string
+	restoreExternal    bool
+	restoreMaxEntries  int
+	restoreMaxTotal    int64
 	restoreJSONOutput  bool
 	restoreGatewayPort int
 )
@@ -109,20 +115,29 @@ var (
 var backupRestoreCmd = &cobra.Command{
 	Use:   "restore <backup-file>",
 	Short: "Restore from a backup archive",
-	Long:  `Restore gateway data from a previously created backup archive.`,
-	Args:  cobra.ExactArgs(1),
+	Long: `Restore gateway data from a previously created backup archive.
+
+The restore plan (every destination, every file and directory, modes, stale
+SQLite files deleted) is printed before anything is written, also with --force;
+--dry-run prints it and stops. External credentials and SSH authorized_keys
+are restored only with --restore-external and --restore-ssh-keys.`,
+	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		opts := backup.RestoreOptions{
-			BackupPath:     args[0],
-			DryRun:         restoreDryRun,
-			Force:          restoreForce,
-			SkipConfig:     restoreSkipConfig,
-			RestoreSSHKeys: restoreSSHKeys,
-			ConfigPath:     restoreConfigPath,
-			DatabasePath:   restoreDBPath,
-			WorkspacePath:  restoreWSPath,
-			DataDirPath:    restoreDataDir,
-			Verbose:        verbose,
+			BackupPath:      args[0],
+			DryRun:          restoreDryRun,
+			Force:           restoreForce,
+			SkipConfig:      restoreSkipConfig,
+			RestoreSSHKeys:  restoreSSHKeys,
+			ConfigPath:      restoreConfigPath,
+			DatabasePath:    restoreDBPath,
+			WorkspacePath:   restoreWSPath,
+			DataDirPath:     restoreDataDir,
+			RestoreExternal: restoreExternal,
+			MaxEntries:      restoreMaxEntries,
+			MaxTotalBytes:   restoreMaxTotal,
+			PlanOutput:      os.Stdout,
+			Verbose:         verbose,
 			// conduit-31jg.9: refuse to restore under a running gateway.
 			// conduit-31jg.73: --pidfile (global) / --gateway-port point
 			// the check at a non-default gateway.
@@ -131,6 +146,9 @@ var backupRestoreCmd = &cobra.Command{
 			GatewayAddr: restoreGatewayAddr(restoreGatewayPort, restoreConfigPath, cfgFile),
 		}
 
+		if restoreJSONOutput {
+			opts.PlanOutput = os.Stderr // keep stdout for the JSON result
+		}
 		result, err := backup.RestoreBackup(opts)
 		if err != nil {
 			return fmt.Errorf("restore failed: %w", err)
@@ -189,7 +207,8 @@ func init() {
 		"Kept for compatibility: SSH keys are now included by default (conflicts with --no-secrets)")
 	backupCreateCmd.Flags().BoolVar(&backupSkills, "include-skills", false, "Include custom skills directories")
 	backupCreateCmd.Flags().BoolVar(&backupNoSecrets, "no-secrets", false,
-		"Leave credentials out (auth/, auth.json, tls/, tailnet/, ssh keys, .env, tui.json, external credential files)")
+		"Leave credential files out (auth/, auth.json, tls/, tailnet/, ssh keys, authorized_keys, .env, tui.json, and every "+
+			"credential file the config names); gateway.db and brain.db (token hashes, pairings, conversations) and the config file stay in the archive")
 	backupCreateCmd.Flags().BoolVar(&backupLogs, "include-logs", false, "Also archive <data_dir>/logs (policy decisions, LLM call log)")
 	backupCreateCmd.Flags().BoolVar(&backupJSONOutput, "json", false, "Output results in JSON format")
 
@@ -198,7 +217,11 @@ func init() {
 	backupRestoreCmd.Flags().BoolVar(&restoreForce, "force", false, "Skip confirmation prompt (does not bypass the running-gateway check)")
 	backupRestoreCmd.Flags().BoolVar(&restoreSkipConfig, "skip-config", false, "Don't restore config file")
 	backupRestoreCmd.Flags().BoolVar(&restoreSSHKeys, "restore-ssh-keys", false,
-		"Restore SSH keys the config placed outside the data directory (explicit opt-in; keys inside the data directory are restored with it)")
+		"Restore SSH keys the config placed outside the data directory and any authorized_keys file (restoring it grants SSH access)")
+	backupRestoreCmd.Flags().BoolVar(&restoreExternal, "restore-external", false,
+		"Restore credentials the config kept outside the data directory (OAuth store, mcp.token_file, tailnet.state_dir, secrets_file) to the absolute paths recorded in the archive")
+	backupRestoreCmd.Flags().IntVar(&restoreMaxEntries, "max-entries", 0, "Refuse archives with more entries than this (default 1000000)")
+	backupRestoreCmd.Flags().Int64Var(&restoreMaxTotal, "max-total-size", 0, "Refuse archives that would write more bytes than this (default 256 GiB)")
 	backupRestoreCmd.Flags().StringVar(&restoreConfigPath, "config-path", "", "Override config destination path")
 	backupRestoreCmd.Flags().StringVar(&restoreDBPath, "database-path", "", "Override database destination path")
 	backupRestoreCmd.Flags().StringVar(&restoreWSPath, "workspace-path", "", "Override workspace destination path")

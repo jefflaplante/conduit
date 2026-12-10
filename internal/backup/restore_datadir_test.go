@@ -106,7 +106,7 @@ func TestRestore_DataDirTraversalRefused(t *testing.T) {
 		{name: "external/oauth/nested", data: "PWNED"},
 		{name: "datadir/ok.txt", data: "fine"},
 	})
-	res, err := RestoreBackup(RestoreOptions{BackupPath: archive, Force: true, SkipConfig: true})
+	res, err := RestoreBackup(RestoreOptions{BackupPath: archive, Force: true, SkipConfig: true, RestoreExternal: true, PlanOutput: io.Discard})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,14 +156,20 @@ func TestRestore_RejectsBadExternalManifest(t *testing.T) {
 	for _, ext := range []ExternalPath{
 		{Name: "../x", Path: filepath.Join(root, "x")},
 		{Name: "a/b", Path: filepath.Join(root, "x")},
-		{Name: "rel", Path: "relative/path"},
+		{Name: "cron", Path: filepath.Join(root, "etc", "cron.d", "x")},
+		{Name: "oauth", Path: "relative/path"},
+		{Name: "tailnet", Path: filepath.Join(root, "t")},          // must be a directory
+		{Name: "oauth", Path: filepath.Join(root, "o"), Dir: true}, // must be a file
 	} {
 		m := v2Manifest(root)
 		m.External = []ExternalPath{ext}
 		archive := filepath.Join(root, "bad.tar.gz")
 		writeEntries(t, archive, m, []tarEntry{{name: "external/" + ext.Name, data: "x"}})
-		if _, err := RestoreBackup(RestoreOptions{BackupPath: archive, Force: true, SkipConfig: true}); err == nil {
+		if _, err := RestoreBackup(RestoreOptions{BackupPath: archive, Force: true, SkipConfig: true, RestoreExternal: true, PlanOutput: io.Discard}); err == nil {
 			t.Errorf("manifest with external %+v accepted", ext)
+		}
+		if _, err := os.Lstat(filepath.Join(root, "x")); err == nil {
+			t.Fatal("refused manifest still wrote")
 		}
 	}
 }
@@ -230,7 +236,7 @@ func TestRestore_DryRunListsDataDir(t *testing.T) {
 	newDD := filepath.Join(root, "elsewhere")
 
 	out := captureStdout(t, func() {
-		res, err := RestoreBackup(RestoreOptions{BackupPath: archive, DryRun: true, DataDirPath: newDD})
+		res, err := RestoreBackup(RestoreOptions{BackupPath: archive, DryRun: true, DataDirPath: newDD, RestoreExternal: true})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -245,6 +251,7 @@ func TestRestore_DryRunListsDataDir(t *testing.T) {
 		"WRITE datadir/auth/token_secret -> " + filepath.Join(newDD, "auth", "token_secret") + " (0600)",
 		"WRITE datadir/media/a.png -> " + filepath.Join(newDD, "media", "a.png") + " (0644)",
 		"WRITE external/oauth -> " + filepath.Join(root, "ext", "auth.json") + " (0600)",
+		filepath.Join(root, "ext", "auth.json") + "  [outside --data-dir/--workspace-path]",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("dry run output lacks %q:\n%s", want, out)
