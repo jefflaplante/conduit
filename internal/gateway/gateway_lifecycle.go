@@ -240,6 +240,10 @@ func (g *Gateway) stopAll(shutdownCtx context.Context, server *http.Server) {
 		g.ws.Stop(shutdownCtx)
 	}
 
+	// The retention goroutine (its context is already cancelled): waited
+	// for, bounded, before anything it uses goes away.
+	g.waitThreadRetention(shutdownCtx)
+
 	// conduit-31jg.43: drop pending approvals (never run) and let in-flight
 	// approved actions finish while channels can still report the result.
 	if g.approvals != nil {
@@ -413,9 +417,11 @@ func (g *Gateway) Start(ctx context.Context) error {
 		}
 	}
 
-	// Thread sync: restore stop-on-disconnect policies, reconcile rows
-	// whose session is gone, and plan retention at start and daily
-	// (threads_service.go). Nothing runs before a thread row exists.
+	// Thread sync: restore stop-on-disconnect policies and reconcile rows
+	// whose session is gone; retention runs on its own goroutine
+	// threadRetentionDelay after start, then daily (threads_service.go),
+	// never on the start or request path. Nothing runs before a thread
+	// row exists.
 	g.startThreads(g.lifecycleCtx())
 
 	// Housekeeping: the report endpoint, and the in-process scheduler of

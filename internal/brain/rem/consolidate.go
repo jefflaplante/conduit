@@ -112,6 +112,7 @@ func (r *REMCycle) mergeDuplicates(ctx context.Context, result *ConsolidationRes
 	rows, err := r.db.Query(`
 		SELECT key, value, ` + r.peakSalienceSQL() + `, access_count
 		FROM brain_ltm
+		WHERE COALESCE(source, '') != 'system:thread_memo' -- memo copies are untrusted: never merged
 		ORDER BY key
 	`)
 	if err != nil {

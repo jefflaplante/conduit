@@ -298,7 +298,7 @@ type GatewayInfo struct {
 	// only. A false or missing feature is not available.
 	Features *GatewayFeatures `json:"features,omitempty"`
 	// Supports names the optional protocols the gateway honours for this
-	// connection's principal (today only "threads.v1"), so a client knows
+	// connection's principal ("threads.v1" and "threads.memos.v1"), so a client knows
 	// before its hello whether to wait for them. Omitted when empty.
 	Supports []string `json:"supports,omitempty"`
 }

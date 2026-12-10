@@ -131,17 +131,22 @@ func openMaintenanceTasks(env *maintenanceEnv) (*sql.DB, []*legacyTask, func(), 
 // cleanup task opened.
 func buildLegacyTasks(env *maintenanceEnv, db *sql.DB) ([]*legacyTask, func()) {
 	logger := maintenanceLogger()
-	closeAll := func() {}
+	var closers []func()
+	closeAll := func() {
+		for i := len(closers) - 1; i >= 0; i-- {
+			closers[i]()
+		}
+	}
 	sessionTask := maintenance.NewSessionCleanupTask(db, env.dbPath, env.mcfg.Sessions, logger)
 	if !env.mcfg.Sessions.DryRun {
 		if sdb := openSearchIndex(env); sdb != nil {
 			sessionTask.SetSearchDB(sdb)
-			closeAll = func() { sdb.Close() }
+			closers = append(closers, func() { sdb.Close() })
 		}
 	}
 	return []*legacyTask{
 		{t: sessionTask},
-		{t: &threadRetentionTask{db: db, policy: threadPolicy(env.cfg), now: time.Now}},
+		{t: newThreadRetentionTask(env, db, &closers)},
 		{t: maintenance.NewFTSRebuildTask(db, env.mcfg.Database, logger)},
 		{t: maintenance.NewDatabaseMaintenanceTask(db, env.dbPath, env.mcfg.Database, logger)},
 	}, closeAll

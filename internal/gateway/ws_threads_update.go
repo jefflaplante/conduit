@@ -81,7 +81,7 @@ func (g *Gateway) handleThreadUpdate(client *Client, msg *protocol.ThreadUpdate)
 			return
 		}
 		svc.mu.Lock()
-		t, rev, changed, err = svc.store.Archive(ctx, p.ID, spec.ID)
+		t, rev, changed, err = svc.store.Archive(ctx, p.ID, spec.ID, threads.ArchivedByUser)
 		if err == nil && changed && g.ws != nil {
 			// Closing a thread stops its work, as closing it did before
 			// threads were synced.
