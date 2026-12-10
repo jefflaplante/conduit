@@ -59,6 +59,9 @@ func (s *Store) clock() time.Time {
 	return s.now()
 }
 
+// DataRoot returns the data directory the store was opened on.
+func (s *Store) DataRoot() string { return s.root }
+
 // Root returns the members directory.
 func (s *Store) Root() string { return Dir(s.root) }
 

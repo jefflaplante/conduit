@@ -127,6 +127,11 @@ type Tool struct {
 	// MemberHomeDescription, when set, replaces the description in the
 	// catalog of a member whose home is on (principal.HomeEnabled).
 	MemberHomeDescription string `json:"-"`
+	// HouseholdDescription and HouseholdParameters, when set, replace
+	// Description and Parameters in the owner's catalog once the
+	// household has members (the owner's sharing switch).
+	HouseholdDescription string                 `json:"-"`
+	HouseholdParameters  map[string]interface{} `json:"-"`
 }
 
 // ToolCall represents a tool function call from the AI

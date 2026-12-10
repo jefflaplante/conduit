@@ -102,7 +102,7 @@ func (h *Hub) ShareHome(id string, on bool) (*ShareInfo, error) {
 	if on && !ValidID(SharedTilePrefix+id) {
 		return nil, fmt.Errorf("surface: home tile id %q is too long to share (at most %d characters)", id, 64-len(SharedTilePrefix))
 	}
-	info := &ShareInfo{Refreshes: w.Refresh != nil, Entities: tileEntityRefs(w.Root), Changed: w.Shared != on}
+	info := &ShareInfo{Refreshes: w.Refresh != nil, Entities: TileEntityRefs(w.Root), Changed: w.Shared != on}
 	if !info.Changed {
 		return info, nil
 	}
@@ -121,9 +121,9 @@ func (h *Hub) ShareHome(id string, on bool) (*ShareInfo, error) {
 	return info, nil
 }
 
-// tileEntityRefs returns the entity ids a scene names on entity nodes and
+// TileEntityRefs returns the entity ids a scene names on entity nodes and
 // in `source` bindings, sorted.
-func tileEntityRefs(root Node) []string {
+func TileEntityRefs(root Node) []string {
 	ids := map[string]struct{}{}
 	collectEntities(root, ids)
 	collectSources(root, ids, map[string]struct{}{})

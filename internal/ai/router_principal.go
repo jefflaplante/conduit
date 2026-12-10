@@ -24,12 +24,14 @@ func memberCatalog(ctx context.Context, session *sessions.Session, tools []Tool)
 	}
 	p := principal.Effective(ctx, recorded)
 	if !p.IsMember() {
+		out := tools
 		for i, t := range tools {
 			if hiddenFromOwner(ctx, p, t.Name) {
-				return withoutHidden(ctx, p, tools, i)
+				out = withoutHidden(ctx, p, tools, i)
+				break
 			}
 		}
-		return tools
+		return householdVariants(ctx, p, out, len(out) == len(tools))
 	}
 	out := make([]Tool, 0, len(tools))
 	for _, t := range tools {
@@ -68,6 +70,34 @@ func withoutHidden(ctx context.Context, p principal.Principal, tools []Tool, fir
 		if !hiddenFromOwner(ctx, p, t.Name) {
 			out = append(out, t)
 		}
+	}
+	return out
+}
+
+// householdVariants gives the owner's catalog the household variant of a
+// tool (HouseholdDescription, HouseholdParameters) once the household has
+// members; otherwise the catalog is returned as it is. shared says tools
+// is the caller's slice, which is then copied before any change.
+func householdVariants(ctx context.Context, p principal.Principal, tools []Tool, shared bool) []Tool {
+	if !p.IsOwner() || !principal.SharingEnabled(ctx, p) {
+		return tools
+	}
+	out := tools
+	for i, t := range tools {
+		if t.HouseholdDescription == "" && t.HouseholdParameters == nil {
+			continue
+		}
+		if shared {
+			out = append([]Tool(nil), tools...)
+			shared = false
+		}
+		if t.HouseholdDescription != "" {
+			out[i].Description = t.HouseholdDescription
+		}
+		if t.HouseholdParameters != nil {
+			out[i].Parameters = t.HouseholdParameters
+		}
+		out[i].HouseholdDescription, out[i].HouseholdParameters = "", nil
 	}
 	return out
 }

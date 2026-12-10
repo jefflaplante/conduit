@@ -102,6 +102,7 @@ func wireMemberHome(ph *pagesHarness) {
 	ph.hub.SetMemberHomePersister(memberHomeStore{db: func() *sql.DB { return ph.db }})
 	ph.hub.SetMemberHomeDeliverer(ph.gw.deliverMemberHome)
 	ph.hub.SetSharedNotifier(ph.gw.noteSharedHomeChanged)
+	ph.hub.SetMemberHomeGate(ph.gw.memberHomeGate)
 }
 
 // The owner's home rows and members' rows share surface_home_widgets: the
@@ -110,7 +111,8 @@ func wireMemberHome(ph *pagesHarness) {
 func TestHomeStores_PrincipalRowsAreSeparate(t *testing.T) {
 	ph := newPagesHarness(t)
 	wireMemberHome(ph)
-	enableTestMembers(t, ph.gw, "m_ana", "m_bo")
+	root := enableTestMembers(t, ph.gw, "m_ana", "m_bo")
+	setMemberHome(t, root, "m_ana", true, nil)
 	if _, err := ph.hub.ApplyMemberHome("m_ana", &surface.Op{Op: surface.OpWidgetPut, Widget: &surface.Widget{ID: "weather", Title: "Ana weather",
 		Root: surface.Node{"type": "text", "value": "CANARY-ANA-TILE"}}}); err != nil {
 		t.Fatal(err)
@@ -348,10 +350,14 @@ func TestMemberHome_FramesCannotChangeOwnerHome(t *testing.T) {
 	if _, ok := hub.MemberHomeWidget("m_ana", "own"); ok {
 		t.Fatal("member could not close their own tile")
 	}
-	// Home switched off: the member's frames are refused from then on.
-	setMemberHome(t, root, "m_ana", false, nil)
+	// Home switched off: the member's frames, and any write, are refused
+	// from then on (review Low 3: the registry is checked on every write).
 	if _, err := hub.ApplyMemberHome("m_ana", &surface.Op{Op: surface.OpWidgetPut, Widget: &surface.Widget{ID: "own2", Root: checklist}}); err != nil {
 		t.Fatal(err)
+	}
+	setMemberHome(t, root, "m_ana", false, nil)
+	if _, err := hub.ApplyMemberHome("m_ana", &surface.Op{Op: surface.OpWidgetPut, Widget: &surface.Widget{ID: "own3", Root: checklist}}); err == nil {
+		t.Fatal("a write to a member home with home off was accepted")
 	}
 	_ = frames(m)
 	gw.handleSurfaceDismiss(m, &protocol.SurfaceDismiss{WidgetID: "own2"})

@@ -55,3 +55,29 @@ func TestAreaFromEntityThenDevice(t *testing.T) {
 		}
 	}
 }
+
+// Phase 4: the entity carries the stable area id (the entity's, else its
+// device's); renaming the area in HA changes the display name only, and an
+// id the area registry does not list is dropped.
+func TestAreaIDIsStableAcrossRename(t *testing.T) {
+	s, reg, _ := newSource(t, nil)
+	entries := []RegistryEntry{
+		{EntityID: "light.guest", UniqueID: "u-1", DeviceID: "d1", AreaID: "guest_room"},
+		{EntityID: "light.hall", UniqueID: "u-2", DeviceID: "d2"},
+		{EntityID: "light.ghost", UniqueID: "u-3", AreaID: "nowhere"},
+	}
+	devices := []Device{{ID: "d1", Name: "Lamp"}, {ID: "d2", Name: "Hall lamp", AreaID: "hall"}}
+	areas := []Area{{ID: "guest_room", Name: "Guest room"}, {ID: "hall", Name: "Hall"}}
+	must(t, setRegs(s, entries, devices, areas))
+	must(t, s.SetStates([]StateEvent{st("light.guest", "on", nil), st("light.hall", "off", nil), st("light.ghost", "off", nil)}))
+	for id, want := range map[string]string{"light.guest": "guest_room", "light.hall": "hall", "light.ghost": ""} {
+		if got := get(t, reg, id).AreaID; got != want {
+			t.Errorf("%s area id %q, want %q", id, got, want)
+		}
+	}
+	areas[0].Name = "Kids room"
+	must(t, setRegs(s, entries, devices, areas))
+	if e := get(t, reg, "light.guest"); e.AreaID != "guest_room" || e.Area != "Kids room" {
+		t.Fatalf("after rename: %q %q", e.AreaID, e.Area)
+	}
+}

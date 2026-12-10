@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"sort"
 	"strings"
-	"unicode"
 
 	"conduit/internal/entities"
 )
@@ -15,8 +14,10 @@ import (
 // (Member.HomeGrants). Grants are default deny: a member with home on but
 // no grants has a home screen of their own and sees no device at all.
 //
-// A grant names entity ids and areas. Locks, alarm panels, scenes and
-// scripts are never grantable (entities.NeverGrantable): an entry naming
+// A grant names entity ids and areas. An area is its stable id (Home
+// Assistant's area_id), never a display name, and covers only lights and
+// fans (AreaDomains); every other device is granted by id. Locks, alarm
+// panels, scenes and scripts are never grantable (entities.NeverGrantable): an entry naming
 // one is refused when it is written (Grant) and when the registry is
 // loaded, and Allows refuses such an entity whatever an area grant says.
 // MaxTier caps the tier of what is granted: direct (the default) or
@@ -50,39 +51,52 @@ func (g *HomeGrants) maxTier() entities.Tier {
 	return entities.Tier(g.MaxTier)
 }
 
-// Allows reports whether the entity id, in area (the registry's area,
-// "" when none) and at tier (the registry's tier now), is granted: never
+// AreaDomains are the only domains an area grant covers: lights and fans.
+// A switch can power anything, a cover is a door or a gate, a sensor
+// reports presence; those are granted by entity id only, whatever
+// max_tier says.
+var AreaDomains = map[string]bool{entities.DomainLight: true, entities.DomainFan: true}
+
+// Allows reports whether the entity id, in the area with the stable id
+// areaID ("" when the source has none) and at tier (the registry's tier
+// now), is granted. See Match.
+func (g *HomeGrants) Allows(id, areaID string, tier entities.Tier) bool {
+	ok, _ := g.Match(id, areaID, tier)
+	return ok
+}
+
+// Match is Allows that also says whether the grant came from an area: never
 // for a never-grantable domain or the locked tier, a confirm-tier entity
-// only when MaxTier is confirm, and otherwise when the id is listed or
-// its area is (case-insensitive). A nil g allows nothing.
-func (g *HomeGrants) Allows(id, area string, tier entities.Tier) bool {
+// only when MaxTier is confirm, and otherwise when the id is listed or, for
+// a light or a fan only, its area id is (compared exactly: area grants
+// store ids, never display names). A nil g matches nothing.
+func (g *HomeGrants) Match(id, areaID string, tier entities.Tier) (ok, byArea bool) {
 	if g.Empty() || !entities.ValidID(id) || entities.NeverGrantable(entities.DomainOf(id)) {
-		return false
+		return false, false
 	}
 	switch tier {
 	case entities.TierDirect:
 	case entities.TierConfirm:
 		if g.maxTier() != entities.TierConfirm {
-			return false
+			return false, false
 		}
 	default:
-		return false
+		return false, false
 	}
 	for _, e := range g.Entities {
 		if e == id {
-			return true
+			return true, false
 		}
 	}
-	area = strings.TrimSpace(area)
-	if area == "" {
-		return false
+	if areaID == "" || !AreaDomains[entities.DomainOf(id)] {
+		return false, false
 	}
 	for _, a := range g.Areas {
-		if strings.EqualFold(a, area) {
-			return true
+		if a == areaID {
+			return true, true
 		}
 	}
-	return false
+	return false, false
 }
 
 // validate checks g as stored in the registry.
@@ -128,16 +142,8 @@ func grantableEntity(id string) error {
 }
 
 func validArea(a string) error {
-	if strings.TrimSpace(a) == "" || a != strings.TrimSpace(a) {
-		return fmt.Errorf("area %q must be non-empty without surrounding spaces", a)
-	}
-	if len([]rune(a)) > maxAreaName {
-		return fmt.Errorf("area %q is longer than %d characters", a, maxAreaName)
-	}
-	for _, r := range a {
-		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
-			return fmt.Errorf("area %q contains control or invisible characters", a)
-		}
+	if !entities.ValidAreaID(a) {
+		return fmt.Errorf("area %q is not an area id (1-64 of A-Z, a-z, 0-9, '_', '-'; an area without a stable id cannot be granted)", a)
 	}
 	return nil
 }
@@ -214,7 +220,7 @@ func (f *File) Ungrant(id string, ids, areas []string, all bool) error {
 	}
 	g := *m.HomeGrants
 	g.Entities = without(g.Entities, ids, false)
-	g.Areas = without(g.Areas, areas, true)
+	g.Areas = without(g.Areas, areas, false)
 	if g.Empty() && g.MaxTier == "" {
 		m.HomeGrants = nil
 		return nil

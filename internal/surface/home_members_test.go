@@ -2,6 +2,7 @@ package surface
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -103,6 +104,15 @@ func TestMemberHomeIsSeparate(t *testing.T) {
 	}
 	if _, err := hub.DismissMemberHome("m_ana", "todo"); err != nil {
 		t.Fatal(err)
+	}
+	// The gate is asked before every write: a member whose home is off
+	// (or who was disabled) changes nothing.
+	hub.SetMemberHomeGate(func(pid string) error { return errors.New("home off") })
+	if _, err := hub.ApplyMemberHome("m_ana", homePut("late", nil)); err == nil {
+		t.Fatal("gate ignored")
+	}
+	if _, ok := hub.MemberHomeWidget("m_ana", "late"); ok {
+		t.Fatal("refused write stored")
 	}
 	if _, ok := hub.MemberHomeWidget("m_ana", "todo"); ok {
 		t.Fatal("dismissed tile kept")
@@ -268,7 +278,7 @@ func TestSharedTileMediaIDs(t *testing.T) {
 	}
 }
 
-func TestViewForMemberDropsClientNodesAndKeepsSlots(t *testing.T) {
+func TestViewForMemberDropsClientNodesAndSlots(t *testing.T) {
 	root := Node{"type": "stack", "children": []interface{}{
 		map[string]interface{}{"type": "acme_owner_widget", "secret": "CANARY"},
 		map[string]interface{}{"type": "entity", "entity": "light.x", "slot": "main"},
@@ -281,8 +291,8 @@ func TestViewForMemberDropsClientNodesAndKeepsSlots(t *testing.T) {
 	if strings.Contains(s, "CANARY") || strings.Contains(s, "acme_owner_widget") || strings.Contains(s, "light.") {
 		t.Fatalf("leak: %s", s)
 	}
-	if !strings.Contains(s, `"slot":"main"`) {
-		t.Fatalf("slot dropped: %s", s)
+	if strings.Contains(s, `"slot"`) || strings.Contains(s, "main") {
+		t.Fatalf("a replaced node kept its slot: %s", s)
 	}
 	if strings.Contains(string(mustJSON(t, root)), UnavailableText) {
 		t.Fatal("input changed")

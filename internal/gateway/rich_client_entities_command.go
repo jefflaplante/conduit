@@ -97,12 +97,14 @@ func (g *Gateway) handleEntityCommand(client *Client, msg *protocol.EntityComman
 	}
 	if !h.allowCommand(client) {
 		h.quiet("entity_command rate-limited", client, "rate_limited")
+		g.auditMemberTapRefusal(client, tap, "rate_limited")
 		g.replyEntity(tap, entities.Result{Code: entities.CodeRateLimited, Error: "Too many requests; try again shortly."})
 		return
 	}
 	member := client.TurnPrincipal().IsMember()
 	if !client.EntitiesCapable() || !(client.Owner || member && g.memberEntitiesOn(client.TurnPrincipal())) {
 		h.quiet("entity_command refused", client, "not an owner or granted member connection with the entities capability")
+		g.auditMemberTapRefusal(client, tap, "denied")
 		g.replyEntity(tap, entities.Result{Code: entities.CodeDenied, Error: "Not allowed."})
 		return
 	}
@@ -127,14 +129,8 @@ func (g *Gateway) handleEntityCommand(client *Client, msg *protocol.EntityComman
 		// and the code must not even reach the commander's lockout), and
 		// every command they run counts against their own hourly limit.
 		req.Code = entities.NewSecret("")
-		p := client.TurnPrincipal()
-		req.Admit = func() error {
-			m, err := g.memberFor(p)
-			if err != nil {
-				return err
-			}
-			return g.members.AdmitEntityCommand(m)
-		}
+		req.Admit = g.memberAdmit(client.TurnPrincipal(), tap.entity)
+		req.MemberLimits = true
 	}
 	// The publish waits for the broker: off the read loop, bounded per
 	// connection like other control frames. It finishes even if the
@@ -290,4 +286,17 @@ func (g *Gateway) auditEntity(client *Client, entity, action, tier, result, deta
 		result, shownAction, tier, entity, client.ClientName())
 	eng.Observe(tapContext(client, client.SessionKey()), entityCommandTool, purpose,
 		[]policy.Action{{Class: entityClass(entity, action), Target: entity}})
+}
+
+// auditMemberTapRefusal writes a member's tap that was refused before the
+// commander to the member audit log (the log's per-member refusal budget
+// bounds a member tapping in a loop). The owner's quiet refusals stay
+// unaudited as before.
+func (g *Gateway) auditMemberTapRefusal(client *Client, tap entityTap, reason string) {
+	p := client.TurnPrincipal()
+	if !p.IsMember() {
+		return
+	}
+	g.auditMember(members.Event{Event: members.EventEntity, Principal: p.ID, Channel: "tap",
+		SessionKey: client.SessionKey(), Item: tap.entity, Action: tap.action, Reason: reason})
 }

@@ -40,6 +40,17 @@ type memberHomes struct {
 	mu      sync.Mutex // serializes ops, so deliveries follow the store's order
 	store   *Store
 	deliver MemberHomeDeliverer
+	// gate, when set, is asked before every write: the member may still
+	// have a home (the gateway checks its registry).
+	gate func(pid string) error
+}
+
+// SetMemberHomeGate installs the check every write to a member's home
+// passes first (the member may act and has home on).
+func (h *Hub) SetMemberHomeGate(fn func(pid string) error) {
+	h.members.mu.Lock()
+	h.members.gate = fn
+	h.members.mu.Unlock()
 }
 
 // SetMemberHomePersister installs the storage behind members' homes.
@@ -82,6 +93,12 @@ func (h *Hub) ApplyMemberHome(pid string, op *Op) (*Result, error) {
 	op.BuiltinOnly = true
 
 	h.members.mu.Lock()
+	if h.members.gate != nil {
+		if err := h.members.gate(key); err != nil {
+			h.members.mu.Unlock()
+			return nil, err
+		}
+	}
 	if op.Op == OpWidgetPut {
 		if err := h.memberPutLocked(key, op); err != nil {
 			h.members.mu.Unlock()

@@ -126,6 +126,7 @@ func (g *Gateway) homeExecute(ctx context.Context, p entities.Prepared, caller t
 	defer cancel()
 	return h.cmd.Do(ctx, entities.Request{
 		Origin: entities.OriginAgent, Command: p.Command, Identity: p.Identity, Caller: caller, Admit: admit,
+		MemberLimits: admit != nil,
 	})
 }
 

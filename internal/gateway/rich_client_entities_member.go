@@ -117,13 +117,7 @@ func (m memberHomeService) HomeExecute(ctx context.Context, p entities.Prepared,
 		m.g.auditAgentEntity(p.Command.Entity, p.Command.Action, string(p.Tier), "not_granted", "not granted at execution", caller)
 		return entities.Result{Code: entities.CodeUnavailable, Error: p.Command.Entity + " is not known"}
 	}
-	return m.g.homeExecute(ctx, p, caller, func() error {
-		mem, err := m.g.memberFor(m.p)
-		if err != nil {
-			return err
-		}
-		return m.g.members.AdmitEntityCommand(mem)
-	})
+	return m.g.homeExecute(ctx, p, caller, m.g.memberAdmit(m.p, p.Command.Entity))
 }
 
 func (m memberHomeService) HomeAudit(entity, action string, tier entities.Tier, result, detail string, caller types.HomeCaller) {

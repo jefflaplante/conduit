@@ -53,7 +53,14 @@ type Ledger struct {
 	// EntityCmds holds the times (unix seconds) of the member's device
 	// commands of the last hour (phase 4), taps and the agent's.
 	EntityCmds []int64 `json:"entity_cmds,omitempty"`
+	// AreaSeen are the entities an area grant of the member has covered
+	// (phase 4), so a device that newly falls under one (moved into the
+	// area, or a new device) is reported once. Bounded by maxAreaSeen.
+	AreaSeen []string `json:"area_seen,omitempty"`
 }
+
+// maxAreaSeen bounds Ledger.AreaSeen; the oldest are forgotten first.
+const maxAreaSeen = 2048
 
 // roll resets the periods that ended before now and drops turn times
 // older than an hour.
@@ -366,4 +373,26 @@ func (s *Store) AdmitEntityCommand(m Member) error {
 	}
 	l.EntityCmds = append(l.EntityCmds, s.now().Unix())
 	return s.writeLedgerLocked(m.ID, l)
+}
+
+// NoteAreaCovered records that an area grant of member id covers entity
+// and reports whether that is new (never recorded before). The record is
+// persisted, so a restart reports nothing again.
+func (s *Store) NoteAreaCovered(id, entity string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	l, err := s.ledgerLocked(id, s.now())
+	if err != nil {
+		return false, err
+	}
+	for _, e := range l.AreaSeen {
+		if e == entity {
+			return false, nil
+		}
+	}
+	l.AreaSeen = append(l.AreaSeen, entity)
+	if len(l.AreaSeen) > maxAreaSeen {
+		l.AreaSeen = append([]string(nil), l.AreaSeen[len(l.AreaSeen)-maxAreaSeen:]...)
+	}
+	return true, s.writeLedgerLocked(id, l)
 }

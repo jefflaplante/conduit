@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"conduit/internal/database"
+	"conduit/internal/entities"
 	"conduit/internal/media"
 	"conduit/internal/members"
 )
@@ -27,12 +28,17 @@ func memberGrantCmd() *cobra.Command {
 		Use:   "grant <name>",
 		Short: "Grant a member home devices (--entity ID, --area NAME, --max-tier direct|confirm)",
 		Long: `Grant a member home devices: entity ids (--entity, repeatable) and areas
-(--area, repeatable; every entity the registry places in that area, now
-and later). Locks, alarm panels, scenes and scripts can never be granted.
---max-tier caps what the member may control: direct (lights, switches,
-fans, media; the default) or confirm (covers, thermostats, valves, each
-command confirmed by the member). The member needs --home on (member
-set) to see anything.`,
+(--area, repeatable). An area grant covers only the lights and fans in
+that area, now and later; every other device (switches, covers,
+thermostats, valves, media players, sensors and anything else) must be
+granted by entity id, whatever --max-tier says. An area is stored by its
+stable id (Home Assistant's area_id): give the id or the area's exact
+current name; an area without a stable id cannot be granted. Locks, alarm
+panels, scenes and scripts can never be granted. --max-tier caps what the
+member may control: direct (the default) or confirm (each command
+confirmed by the member). The member needs --home on (member set) to see
+anything. Names are resolved and ids checked against the device index
+the running gateway writes (<data_dir>/members/home-index.json).`,
 		Example: "  conduit member grant ana --entity light.guest_room --area \"Guest room\"\n  conduit member grant ana --max-tier confirm",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -47,8 +53,26 @@ set) to see anything.`,
 			if err != nil {
 				return err
 			}
-			if len(ents) > 0 || len(areas) > 0 {
-				if err := f.Grant(id, ents, areas); err != nil {
+			out := cmd.OutOrStdout()
+			root, err := memberDataRoot()
+			if err != nil {
+				return err
+			}
+			idx, idxErr := members.ReadHomeIndex(root)
+			areaIDs, err := resolveAreas(out, idx, idxErr, areas)
+			if err != nil {
+				return err
+			}
+			for _, e := range ents {
+				switch {
+				case idxErr != nil:
+					fmt.Fprintf(out, "warning: cannot check %s: %v\n", e, idxErr)
+				case !idx.HasEntity(e):
+					fmt.Fprintf(out, "warning: %s matches no current device; it is granted anyway and applies if one appears\n", e)
+				}
+			}
+			if len(ents) > 0 || len(areaIDs) > 0 {
+				if err := f.Grant(id, ents, areaIDs); err != nil {
 					return err
 				}
 			}
@@ -60,11 +84,11 @@ set) to see anything.`,
 			if err := members.Save(path, f); err != nil {
 				return err
 			}
-			return printGrants(cmd.OutOrStdout(), f, id)
+			return printGrants(out, f, id)
 		},
 	}
 	cmd.Flags().StringArrayVar(&ents, "entity", nil, "Entity id to grant (repeatable)")
-	cmd.Flags().StringArrayVar(&areas, "area", nil, "Area to grant (repeatable)")
+	cmd.Flags().StringArrayVar(&areas, "area", nil, "Area id or exact current name to grant; covers its lights and fans only (repeatable)")
 	cmd.Flags().StringVar(&maxTier, "max-tier", "", "direct or confirm")
 	return cmd
 }
@@ -140,11 +164,54 @@ func printGrants(out io.Writer, f *members.File, id string) error {
 	}
 	fmt.Fprintf(out, "  max tier: %s\n", tier)
 	fmt.Fprintf(out, "  entities: %s\n", listOrNone(g.Entities))
-	fmt.Fprintf(out, "  areas:    %s\n", listOrNone(g.Areas))
+	fmt.Fprintf(out, "  areas:    %s (lights and fans only)\n", listOrNone(g.Areas))
+	root, err := memberDataRoot()
+	if err != nil {
+		return err
+	}
+	idx, err := members.ReadHomeIndex(root)
+	if err != nil {
+		fmt.Fprintf(out, "  devices covered now: unknown (%v)\n", err)
+	} else {
+		covered, unmatched := idx.Resolve(g)
+		fmt.Fprintf(out, "  devices covered now (device index of %s):\n", idx.WrittenAt.Format("2006-01-02 15:04:05Z"))
+		if len(covered) == 0 {
+			fmt.Fprintln(out, "    none")
+		}
+		for _, c := range covered {
+			fmt.Fprintf(out, "    %s\t%s\t%s\t%s\n", c.ID, c.Domain, c.Tier, c.Why)
+		}
+		for _, u := range unmatched {
+			fmt.Fprintf(out, "  warning: the grant of %s matches no current device (or one whose tier is not allowed)\n", u)
+		}
+	}
 	if !m.HomeOn() {
 		fmt.Fprintf(out, "  (home is off: nothing is shown until `conduit member set %s --home on`)\n", strings.TrimPrefix(id, "m_"))
 	}
 	return nil
+}
+
+// resolveAreas turns the --area arguments into stable area ids through the
+// device index. Without an index only an argument that is itself a valid
+// id is accepted, with a warning that it was not checked.
+func resolveAreas(out io.Writer, idx *members.HomeIndex, idxErr error, areas []string) ([]string, error) {
+	var ids []string
+	for _, a := range areas {
+		if idxErr != nil {
+			if !entities.ValidAreaID(a) {
+				return nil, fmt.Errorf("cannot resolve area %q to its id: %v", a, idxErr)
+			}
+			fmt.Fprintf(out, "warning: area %s was not checked (%v)\n", a, idxErr)
+			ids = append(ids, a)
+			continue
+		}
+		id, err := idx.ResolveArea(a)
+		if err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, nil
 }
 
 func listOrNone(l []string) string {
@@ -221,6 +288,11 @@ func purgeMemberHome(ctx context.Context, out io.Writer, id string) error {
 			return err
 		}
 		for _, mid := range ids {
+			// Uploads are the owner's (members cannot upload): never
+			// deleted by a member purge, whatever the records say.
+			if item, err := store.Stat(mid); err == nil && item.Upload {
+				continue
+			}
 			if err := store.Delete(mid); err != nil {
 				return fmt.Errorf("delete image %s: %w", mid, err)
 			}

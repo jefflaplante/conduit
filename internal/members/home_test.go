@@ -11,7 +11,7 @@ import (
 )
 
 func TestGrantsAllows(t *testing.T) {
-	g := &HomeGrants{Entities: []string{"light.guest_room", "cover.guest_blind"}, Areas: []string{"Guest Room"}}
+	g := &HomeGrants{Entities: []string{"light.guest_room", "cover.guest_blind"}, Areas: []string{"guest_room"}}
 	cases := []struct {
 		id, area string
 		tier     entities.Tier
@@ -19,32 +19,62 @@ func TestGrantsAllows(t *testing.T) {
 	}{
 		{"light.guest_room", "", entities.TierDirect, true},
 		{"light.kitchen", "", entities.TierDirect, false},
-		{"light.kitchen", "guest room", entities.TierDirect, true}, // area, any case
-		{"light.kitchen", " ", entities.TierDirect, false},
+		{"light.kitchen", "guest_room", entities.TierDirect, true}, // area id, exactly
+		{"fan.ceiling", "guest_room", entities.TierDirect, true},
+		// an area covers lights and fans only
+		{"switch.heater", "guest_room", entities.TierDirect, false},
+		{"cover.window", "guest_room", entities.TierDirect, false},
+		{"binary_sensor.motion", "guest_room", entities.TierDirect, false},
+		{"sensor.temp", "guest_room", entities.TierDirect, false},
+		{"media_player.tv", "guest_room", entities.TierDirect, false},
+		// ids are compared exactly: no case or Unicode folding
+		{"light.kitchen", "Guest_Room", entities.TierDirect, false},
+		{"light.kitchen", "GUEST_ROOM", entities.TierDirect, false},
+		{"light.kitchen", "guest_room\u212a", entities.TierDirect, false},
 		// confirm needs max_tier confirm
 		{"cover.guest_blind", "", entities.TierConfirm, false},
 		// locked never, whatever is listed
 		{"light.guest_room", "", entities.TierLocked, false},
 		{"light.guest_room", "", entities.Tier(""), false},
-		// never-grantable domains, even through an area
-		{"lock.guest_door", "Guest Room", entities.TierDirect, false},
-		{"alarm_control_panel.house", "Guest Room", entities.TierDirect, false},
-		{"scene.guest_evening", "Guest Room", entities.TierDirect, false},
-		{"script.guest_lights", "Guest Room", entities.TierConfirm, false},
-		{"not an id", "Guest Room", entities.TierDirect, false},
+		// never-grantable domains
+		{"lock.guest_door", "guest_room", entities.TierDirect, false},
+		{"alarm_control_panel.house", "guest_room", entities.TierDirect, false},
+		{"scene.guest_evening", "guest_room", entities.TierDirect, false},
+		{"script.guest_lights", "guest_room", entities.TierConfirm, false},
+		{"not an id", "guest_room", entities.TierDirect, false},
 	}
 	for _, c := range cases {
 		if got := g.Allows(c.id, c.area, c.tier); got != c.want {
 			t.Errorf("Allows(%q, %q, %q) = %v", c.id, c.area, c.tier, got)
 		}
 	}
+	if ok, byArea := g.Match("light.kitchen", "guest_room", entities.TierDirect); !ok || !byArea {
+		t.Error("area match not reported")
+	}
+	if ok, byArea := g.Match("light.guest_room", "guest_room", entities.TierDirect); !ok || byArea {
+		t.Error("id match reported as area")
+	}
 	g.MaxTier = "confirm"
-	if !g.Allows("cover.guest_blind", "", entities.TierConfirm) {
-		t.Error("max_tier confirm refused a confirm-tier grant")
+	if !g.Allows("cover.guest_blind", "", entities.TierConfirm) || g.Allows("cover.x", "guest_room", entities.TierConfirm) {
+		t.Error("max_tier confirm: id grant refused or area covered a cover")
 	}
 	var none *HomeGrants
 	if none.Allows("light.guest_room", "", entities.TierDirect) || (&HomeGrants{}).Allows("light.x", "", entities.TierDirect) {
 		t.Error("no grants allowed something")
+	}
+}
+
+func TestNoteAreaCovered(t *testing.T) {
+	root := t.TempDir()
+	s := NewStore(root)
+	if n, err := s.NoteAreaCovered("m_ana", "light.a"); err != nil || !n {
+		t.Fatalf("first = %v %v", n, err)
+	}
+	if n, _ := s.NoteAreaCovered("m_ana", "light.a"); n {
+		t.Fatal("second time reported new")
+	}
+	if n, _ := NewStore(root).NoteAreaCovered("m_ana", "light.a"); n {
+		t.Fatal("restart reported it again")
 	}
 }
 
@@ -64,7 +94,10 @@ func TestGrantRefusesNeverGrantable(t *testing.T) {
 	if err := f.SetMaxTier("m_ana", "locked"); err == nil {
 		t.Error("max_tier locked accepted")
 	}
-	if err := f.Grant("m_ana", []string{"light.b", "light.a", "light.a"}, []string{"Guest"}); err != nil {
+	if err := f.Grant("m_ana", nil, []string{"Guest room"}); err == nil {
+		t.Fatal("an area display name was stored")
+	}
+	if err := f.Grant("m_ana", []string{"light.b", "light.a", "light.a"}, []string{"guest"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.SetMaxTier("m_ana", "confirm"); err != nil {
@@ -111,7 +144,7 @@ func TestRegistryWithLockGrantRefused(t *testing.T) {
 	if _, err := s.Check("m_ana"); !errors.Is(err, ErrUnreadable) {
 		t.Fatalf("Check = %v", err)
 	}
-	for _, bad := range []string{`{"max_tier":"locked"}`, `{"areas":[" x"]}`, `{"entities":["scene.a"]}`} {
+	for _, bad := range []string{`{"max_tier":"locked"}`, `{"areas":[" x"]}`, `{"areas":["Guest room"]}`, `{"entities":["scene.a"]}`} {
 		raw := `{"members":[{"id":"m_ana","display_name":"Ana","kind":"member","created_at":"2026-01-01T00:00:00Z","home_grants":` + bad + `}]}`
 		if _, err := parse([]byte(raw)); err == nil {
 			t.Errorf("parse accepted %s", bad)

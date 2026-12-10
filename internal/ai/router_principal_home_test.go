@@ -42,3 +42,34 @@ func TestMemberCatalog_Home(t *testing.T) {
 		t.Fatal("the shared catalog was modified")
 	}
 }
+
+// Review Low(5): the owner's catalog takes a tool's household variant
+// only once the household has members (the owner's sharing switch);
+// without, the tool is exactly as registered, and the shared slice is
+// never changed.
+func TestOwnerCatalog_HouseholdVariant(t *testing.T) {
+	all := []Tool{{Name: "Widget", Description: "base", Parameters: map[string]interface{}{"base": true},
+		HouseholdDescription: "base + share", HouseholdParameters: map[string]interface{}{"share": true}}, {Name: "Bash"}}
+	owner := principal.With(context.Background(), principal.Owner)
+	off := memberCatalog(owner, nil, all)
+	if off[0].Description != "base" || off[0].Parameters["base"] != true {
+		t.Fatalf("no members: %+v", off[0])
+	}
+	on := memberCatalog(principal.WithSharing(owner, true), nil, all)
+	if on[0].Description != "base + share" || on[0].Parameters["share"] != true || on[0].HouseholdDescription != "" {
+		t.Fatalf("with members: %+v", on[0])
+	}
+	if all[0].Description != "base" {
+		t.Fatal("shared catalog modified")
+	}
+	// The system never gets it; a member never gets it.
+	if sys := memberCatalog(principal.WithSharing(context.Background(), true), nil, all); sys[0].Description != "base" {
+		t.Fatal("system got the household variant")
+	}
+	ana, _ := principal.Member("m_ana")
+	for _, tl := range memberCatalog(principal.WithSharing(principal.With(context.Background(), ana), true), nil, all) {
+		if tl.Description == "base + share" {
+			t.Fatal("member got the owner's household variant")
+		}
+	}
+}

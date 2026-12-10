@@ -86,6 +86,16 @@ type entityPusher struct {
 	pending map[string]entities.Entity
 	resync  bool
 	clients map[string]*entityClient
+	// grantView is each entity's tier and area id as last dispatched;
+	// a change to either can change what a member is granted, so it
+	// makes every member client recheck on the next tick (memberCheck),
+	// not only at its once-a-second recheck.
+	grantView   map[string]string
+	memberCheck bool
+	// indexDirty: the registry changed since the device index was last
+	// written (rich_client_entities_index.go); indexAt is when it was.
+	indexDirty bool
+	indexAt    time.Time
 
 	stopCh   chan struct{}
 	done     chan struct{}
@@ -168,6 +178,8 @@ func (p *entityPusher) onChange(ch entities.Change) {
 	p.hist.Record(ch.Entities)
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.indexDirty = true
+	p.noteGrantViewLocked(ch)
 	if len(p.clients) == 0 || p.resync {
 		return // nobody to tell, or everyone gets a snapshot anyway
 	}
@@ -181,6 +193,28 @@ func (p *entityPusher) onChange(ch entities.Change) {
 			return
 		}
 		p.pending[e.ID] = e
+	}
+}
+
+// noteGrantViewLocked records the tier and area id of each changed entity
+// and asks for a member recheck when one of them moved (a resync counts
+// as a move). Callers hold p.mu.
+func (p *entityPusher) noteGrantViewLocked(ch entities.Change) {
+	if p.grantView == nil {
+		p.grantView = map[string]string{}
+	}
+	if ch.Resync {
+		p.memberCheck = true
+	}
+	for _, e := range ch.Entities {
+		v := string(e.Tier) + "|" + e.AreaID
+		old, known := p.grantView[e.ID]
+		if known && old != v {
+			p.memberCheck = true
+		}
+		if known || len(p.grantView) < 2*entities.DefaultMaxEntities {
+			p.grantView[e.ID] = v
+		}
 	}
 }
 
@@ -246,9 +280,12 @@ func (p *entityPusher) tick() {
 	p.mu.Lock()
 	pending, resync := p.pending, p.resync
 	p.pending, p.resync = map[string]entities.Entity{}, false
+	memberCheck := p.memberCheck
+	p.memberCheck = false
 	work := make([]entityWork, 0, len(p.clients))
 	for _, ec := range p.clients {
-		work = append(work, entityWork{ec: ec, forced: ec.forced || resync, check: ec.check})
+		check := ec.check || memberCheck && ec.client.TurnPrincipal().IsMember()
+		work = append(work, entityWork{ec: ec, forced: ec.forced || resync, check: check})
 		ec.forced, ec.check = false, false
 	}
 	p.mu.Unlock()
@@ -257,6 +294,7 @@ func (p *entityPusher) tick() {
 	for _, w := range work {
 		p.serve(w, pending)
 	}
+	p.writeIndexIfDue()
 }
 
 func (p *entityPusher) serve(w entityWork, pending map[string]entities.Entity) {

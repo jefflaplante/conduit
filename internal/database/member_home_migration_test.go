@@ -73,6 +73,14 @@ func TestMigration21_MemberHomeAndMediaOwner(t *testing.T) {
 	if len(only) != 1 || only[0] != anaOnly {
 		t.Fatalf("only owned by ana = %v", only)
 	}
+	// A file nobody recorded (stored before members, or an owner record
+	// that failed) is never a purge candidate; neither is one with an
+	// owner row, nor one another member also stored.
+	for _, id := range only {
+		if id == ownerPic || id == shared1 || id == bytesBefore || id == "unrecorded" {
+			t.Fatalf("%s listed for deletion", id)
+		}
+	}
 	// Still shown on someone else's saved surface: not deleted.
 	must2 := func(q string, args ...interface{}) {
 		t.Helper()

@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -8,7 +9,9 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
+	"conduit/internal/entities"
 	"conduit/internal/members"
 	"conduit/internal/principal"
 	"conduit/internal/protocol"
@@ -33,10 +36,23 @@ import (
 // and queued under mu, so a client never receives an older home after a
 // newer one.
 type memberHomeSender struct {
-	mu  sync.Mutex
-	rev atomic.Uint64
+	mu sync.Mutex
+	// revs is each member's home rev, so a member's client never sees a
+	// gap caused by another member's sends. Guarded by mu.
+	revs map[string]uint64
 	// pending coalesces the sends a burst of shared-tile changes asks for.
 	pending atomic.Bool
+	// areaSeen caches noteAreaGrant's "already recorded" answers.
+	areaSeen sync.Map
+}
+
+// nextRev returns member pid's next home rev. Callers hold mu.
+func (s *memberHomeSender) nextRev(pid string) uint64 {
+	if s.revs == nil {
+		s.revs = map[string]uint64{}
+	}
+	s.revs[pid]++
+	return s.revs[pid]
 }
 
 // MemberHomeCapable reports whether the client is a member's surface
@@ -62,7 +78,25 @@ func (g *Gateway) initMemberHome(hub *surface.Hub) {
 		return g.sessions.DB()
 	}})
 	hub.SetMemberHomeDeliverer(g.deliverMemberHome)
+	// Every write to a member's home checks the registry first (the
+	// member may act, home on), whoever asks: the Widget tool or a frame.
+	hub.SetMemberHomeGate(g.memberHomeGate)
 	hub.SetSharedNotifier(g.noteSharedHomeChanged)
+}
+
+// errMemberHomeOff refuses a write to a member home the member may not
+// have now; the same words as a member without a home.
+var errMemberHomeOff = errors.New("the home screen can only be changed from the owner's own conversation or a scheduled job")
+
+// memberHomeGate is the hub's check before every write to member pid's
+// home: the member may act now (not disabled, removed or expired) and has
+// home on.
+func (g *Gateway) memberHomeGate(pid string) error {
+	p, err := principal.Member(pid)
+	if err != nil || !g.memberHomeOn(p) {
+		return errMemberHomeOff
+	}
+	return nil
 }
 
 // memberHomeMember returns member p's entry when p may act now and has
@@ -115,12 +149,60 @@ func (g *Gateway) memberEntityAllowed(p principal.Principal) func(string) bool {
 	}
 	return func(id string) bool {
 		e, ok := h.reg.Get(id)
-		return ok && grants.Allows(id, e.Area, e.Tier)
+		if !ok {
+			return false
+		}
+		allowed, byArea := grants.Match(id, e.AreaID, e.Tier)
+		if allowed && byArea {
+			g.noteAreaGrant(p, id, e.AreaID)
+		}
+		return allowed
+	}
+}
+
+// noteAreaGrant reports, once per member and device, that an area grant
+// covers a device it did not cover before (a device moved into the area,
+// or a new one): an owner-visible audit line and a warning. The record is
+// kept in the member's ledger (members.Store.NoteAreaCovered); this
+// in-memory set only spares the ledger the hot path.
+func (g *Gateway) noteAreaGrant(p principal.Principal, entity, areaID string) {
+	key := p.ID + "\x00" + entity
+	if _, seen := g.memberHome.areaSeen.Load(key); seen {
+		return
+	}
+	isNew, err := g.members.NoteAreaCovered(p.ID, entity)
+	if err != nil {
+		return // asked again next time
+	}
+	g.memberHome.areaSeen.Store(key, struct{}{})
+	if !isNew {
+		return
+	}
+	g.logger.Warn("members: an area grant now covers a device; check it is one this member should control",
+		"component", "home", "principal", p.ID, "entity", entity, "area_id", areaID)
+	g.auditMember(members.Event{Event: members.EventAreaGrant, Principal: p.ID, Item: entity, Action: areaID})
+}
+
+// memberAdmit is the Request.Admit of a member's command: checked right
+// before it would run, the member may still act, the entity is still
+// granted (its tier or area may have changed since the shown set was
+// computed: answered not_shown, as if never granted), and the member's
+// hourly command limit has room.
+func (g *Gateway) memberAdmit(p principal.Principal, entity string) func() error {
+	return func() error {
+		m, err := g.memberFor(p)
+		if err != nil {
+			return err
+		}
+		if allowed := g.memberEntityAllowed(p); allowed == nil || !allowed(entity) {
+			return &entities.Error{Code: entities.CodeNotShown, Msg: entity + " is not granted to " + p.ID}
+		}
+		return g.members.AdmitEntityCommand(m)
 	}
 }
 
 // memberHomeOp is member p's home snapshot as clients are sent it: empty
-// when the member may not have one now.
+// when the member may not have one now. Callers hold memberHome.mu.
 func (g *Gateway) memberHomeOp(p principal.Principal) *surface.Op {
 	op := &surface.Op{Op: surface.OpSnapshot}
 	if g.surface != nil && g.memberHomeOn(p) {
@@ -132,7 +214,7 @@ func (g *Gateway) memberHomeOp(p principal.Principal) *surface.Op {
 			op = view
 		}
 	}
-	op.Rev = g.memberHome.rev.Add(1)
+	op.Rev = g.memberHome.nextRev(p.ID)
 	return op
 }
 
@@ -343,4 +425,62 @@ func (s memberHomeStore) DeleteSurface(pid string) error {
 	}
 	_, err := db.Exec(`DELETE FROM surface_home_widgets WHERE principal = ?`, pid)
 	return err
+}
+
+// memberWatchEvery is how often watchMembers checks members' connections.
+const memberWatchEvery = time.Second
+
+// watchMembers checks every member connection each second until ctx ends
+// (checkMemberConnections). It does nothing while no member is connected.
+func (g *Gateway) watchMembers(ctx context.Context) {
+	t := time.NewTicker(memberWatchEvery)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			g.runSafe("member_watch", nil, g.checkMemberConnections)
+		}
+	}
+}
+
+// checkMemberConnections closes the connection of every member who may no
+// longer act (disabled, removed, expired: the token re-check would take
+// up to 30 s), and sends a member whose home was switched off one empty
+// home snapshot. Expiry changes nothing on disk, so this is the check
+// that notices it.
+func (g *Gateway) checkMemberConnections() {
+	if g.ws == nil {
+		return
+	}
+	g.ws.ClientMu.RLock()
+	var mem []*Client
+	for _, c := range g.ws.Clients {
+		if c.TurnPrincipal().IsMember() && !c.Gone() {
+			mem = append(mem, c)
+		}
+	}
+	g.ws.ClientMu.RUnlock()
+	for _, c := range mem {
+		if g.memberRefusal(c.TurnPrincipal()) != nil {
+			// The home goes out empty first (queued before the close, so a
+			// client that reads it clears its screen), then the
+			// connection is closed.
+			g.sendMemberHome(c)
+			g.wsMemberGone(c)
+			continue
+		}
+		if !c.MemberHomeCapable() {
+			continue
+		}
+		off := !g.memberHomeOn(c.TurnPrincipal())
+		c.mu.Lock()
+		send := off && !c.memberHomeEmptied
+		c.memberHomeEmptied = off
+		c.mu.Unlock()
+		if send {
+			g.sendMemberHome(c)
+		}
+	}
 }

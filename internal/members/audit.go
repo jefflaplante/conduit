@@ -61,6 +61,10 @@ const (
 	// "tap" or "agent", Reason the outcome ("ok", "needs_confirm",
 	// "needs_approval", a refusal code). Never a command value.
 	EventEntity = "entity"
+	// EventAreaGrant is an area grant newly covering a device (phase 4):
+	// Item the entity id, Action the area id. For the owner's review: a
+	// device moved into a granted area is now the member's to control.
+	EventAreaGrant = "area_grant_covers"
 )
 
 // isRefusal reports whether e is a line a member can produce at will: a

@@ -16,24 +16,20 @@ func ViewForMember(root Node, allowed func(entity string) bool) Node {
 	}
 	clone, err := deepCloneNode(root)
 	if err != nil {
-		return unavailableNode(nil)
+		return unavailableNode()
 	}
 	if out, ok := filterForMember(clone, allowed, 0).(map[string]interface{}); ok {
 		return out
 	}
-	return unavailableNode(nil)
+	return unavailableNode()
 }
 
 // UnavailableText is what a member sees in place of a device they were
 // not granted.
 const UnavailableText = "Unavailable"
 
-func unavailableNode(from map[string]interface{}) Node {
-	n := Node{"type": "text", "value": UnavailableText, "style": "caption"}
-	if slot, ok := from["slot"].(string); ok && ValidID(slot) {
-		n["slot"] = slot
-	}
-	return n
+func unavailableNode() Node {
+	return Node{"type": "text", "value": UnavailableText, "style": "caption"}
 }
 
 // filterForMember walks every nested object and array (not only
@@ -48,13 +44,13 @@ func filterForMember(v interface{}, allowed func(string) bool, depth int) interf
 		if _, builtin := specs[typ]; typ != "" && !builtin {
 			// A node type one of the owner's clients declared: members'
 			// clients draw the built-in vocabulary only.
-			return unavailableNode(t)
+			return unavailableNode()
 		}
 		switch typ {
 		case "entity":
 			id, _ := t["entity"].(string)
 			if allowed == nil || !allowed(id) {
-				return unavailableNode(t)
+				return unavailableNode()
 			}
 		case "action":
 			delete(t, "mqtt")
@@ -62,7 +58,7 @@ func filterForMember(v interface{}, allowed func(string) bool, depth int) interf
 		if _, isSource := t["source"]; isSource && typ != "" {
 			id, _, ok := sourceOf(t)
 			if !ok || allowed == nil || !allowed(id) {
-				return unavailableNode(t)
+				return unavailableNode()
 			}
 		}
 		for k, child := range t {

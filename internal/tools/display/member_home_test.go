@@ -2,58 +2,191 @@ package display
 
 import (
 	"context"
+	"encoding/json"
+	"flag"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"conduit/internal/approval"
 	"conduit/internal/principal"
+	"conduit/internal/surface"
+	"conduit/internal/tools/types"
 )
 
-// Phase 4: sharing a home tile is the owner's, in a live turn only; the
-// result warns about refreshes and devices; the owner's listing marks the
-// tile; a member's home writes go to their own home only with home on.
-func TestWidgetShare(t *testing.T) {
-	_, widget, hub := newTools(t)
-	live := approval.WithInteractiveOrigin(sessionCtx(), approval.Origin{Source: "test"})
-	owner := principal.With(live, principal.Owner)
+// captureApprover records the approval asked for and lets a test approve
+// it as the owner would.
+type captureApprover struct {
+	action approval.Action
+	exec   approval.ExecuteFunc
+	calls  int
+}
+
+func (c *captureApprover) Request(_ context.Context, a approval.Action, e approval.ExecuteFunc) (*approval.Ticket, error) {
+	c.calls++
+	c.action, c.exec = a, e
+	return &approval.Ticket{ID: "apr_share", Code: "ABC234", Fingerprint: a.Fingerprint, ExpiresAt: time.Now().Add(time.Minute)}, nil
+}
+
+func (c *captureApprover) approve(t *testing.T) string {
+	t.Helper()
+	if c.exec == nil {
+		t.Fatal("no approval was requested")
+	}
+	out, err := c.exec(context.Background(), approval.Ticket{Fingerprint: c.action.Fingerprint})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func shareTools(t *testing.T) (types.Tool, *surface.Hub, *captureApprover) {
+	t.Helper()
+	hub := surface.NewHub(surface.NewStore(surface.DefaultLimits(), 0))
+	ap := &captureApprover{}
+	return NewWidgetTool(&types.ToolServices{Surface: hub, Approvals: ap}), hub, ap
+}
+
+// ownerLive is the owner's live turn in a household with members (the
+// owner's sharing switch on).
+func ownerLive() context.Context {
+	live := approval.WithInteractiveOrigin(sessionCtx(), approval.Origin{Source: "websocket"})
+	return principal.WithSharing(principal.With(live, principal.Owner), true)
+}
+
+func putTile(t *testing.T, widget types.Tool, id string) {
+	t.Helper()
 	put := map[string]interface{}{
-		"action": "put", "id": "house", "slot": "home", "refresh_every": "1h", "refresh_instructions": "update",
+		"action": "put", "id": id, "title": "Tile " + id, "slot": "home", "refresh_every": "1h", "refresh_instructions": "update",
 		"root": map[string]interface{}{"type": "stack", "children": []interface{}{
 			map[string]interface{}{"type": "entity", "entity": "light.hall"},
 		}},
 	}
-	if res, _ := widget.Execute(owner, put); !res.Success {
+	if res, _ := widget.Execute(ownerLive(), put); !res.Success {
 		t.Fatalf("put: %+v", res)
 	}
+}
+
+// Phase 4 review M2: sharing a tile goes through the owner's approval,
+// only from a live owner turn; the prompt names the tile, its devices, its
+// schedule and who sees it; nothing is shared until approved; the
+// approval is bound to that tile as it was.
+func TestWidgetShareNeedsApproval(t *testing.T) {
+	widget, hub, ap := shareTools(t)
+	putTile(t, widget, "house")
+	putTile(t, widget, "garden")
 	share := map[string]interface{}{"action": "share", "id": "house", "shared": true}
 	member, _ := principal.Member("m_rex")
+	wake := types.WithWakeSource(ownerLive(), "subagent_result")
+	resume := principal.WithSharing(principal.With(approval.WithInteractiveOrigin(sessionCtx(),
+		approval.Origin{Source: types.WakeSourceRestartResume}), principal.Owner), true)
 	for name, ctx := range map[string]context.Context{
-		"cron as owner":      principal.With(approval.WithNonInteractive(sessionCtx(), "cron"), principal.Owner),
-		"heartbeat as owner": principal.With(approval.WithNonInteractive(sessionCtx(), "heartbeat"), principal.Owner),
-		"live member":        principal.WithHome(principal.With(live, member), true),
-		"live system":        principal.With(live, principal.System),
+		"cron (tile refresh) as owner": principal.WithSharing(principal.With(approval.WithNonInteractive(sessionCtx(), "cron"), principal.Owner), true),
+		"heartbeat as owner":           principal.WithSharing(principal.With(approval.WithNonInteractive(sessionCtx(), "heartbeat"), principal.Owner), true),
+		"wake":                         wake,
+		"restart resume":               resume,
+		"live member":                  principal.WithHome(principal.With(approval.WithInteractiveOrigin(sessionCtx(), approval.Origin{Source: "test"}), member), true),
+		"owner without members":        principal.With(approval.WithInteractiveOrigin(sessionCtx(), approval.Origin{Source: "test"}), principal.Owner),
 	} {
 		if res, _ := widget.Execute(ctx, share); res.Success {
-			t.Errorf("%s shared a tile", name)
+			t.Errorf("%s: share accepted: %+v", name, res)
 		}
 	}
+	if ap.calls != 0 || len(hub.SharedHomeTiles()) != 0 {
+		t.Fatalf("a refused share asked for approval (%d) or took effect", ap.calls)
+	}
+
+	res, _ := widget.Execute(ownerLive(), share)
 	if len(hub.SharedHomeTiles()) != 0 {
-		t.Fatal("a refused share took effect")
+		t.Fatal("shared before approval")
 	}
-	res, _ := widget.Execute(owner, share)
-	if !res.Success || !strings.Contains(res.Content, "refresh schedule") || !strings.Contains(res.Content, "light.hall") {
-		t.Fatalf("share: %+v", res)
+	if ap.calls != 1 || ap.action.Kind != "home.share" {
+		t.Fatalf("approval = %d %+v", ap.calls, ap.action)
 	}
-	res, _ = widget.Execute(owner, map[string]interface{}{"action": "list"})
+	prompt := ap.action.Title
+	for _, f := range ap.action.Fields {
+		prompt += " | " + f.Name + ": " + f.Value
+	}
+	for _, want := range []string{"house", "Tile house", "light.hall", "every 1h", "visible to members", "every household member whose home is on"} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("prompt lacks %q: %s", want, prompt)
+		}
+	}
+	if !strings.Contains(res.Content, "refresh schedule") || !strings.Contains(res.Content, "light.hall") {
+		t.Fatalf("result warnings: %+v", res)
+	}
+	// Approving it shares that tile and no other.
+	ap.approve(t)
+	if ids := hub.SharedHomeTiles(); strings.Join(ids, ",") != "house" {
+		t.Fatalf("shared = %v", ids)
+	}
+
+	// A tile changed after the request is not shared on approval.
+	if res, _ := widget.Execute(ownerLive(), map[string]interface{}{"action": "share", "id": "garden", "shared": true}); res.Success && len(hub.SharedHomeTiles()) != 1 {
+		t.Fatalf("garden shared early: %+v", res)
+	}
+	putTile(t, widget, "garden") // unchanged scene, same state: still shareable
+	if _, err := hub.ApplyHome(&surface.Op{Op: surface.OpWidgetPut, Widget: &surface.Widget{ID: "garden", Title: "Changed",
+		Root: surface.Node{"type": "divider"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if out := ap.approve(t); strings.Contains(out, "now shared") {
+		t.Fatalf("a changed tile was shared: %s", out)
+	}
+	if strings.Join(hub.SharedHomeTiles(), ",") != "house" {
+		t.Fatalf("shared = %v", hub.SharedHomeTiles())
+	}
+
+	// Unsharing needs a live owner turn but no approval.
+	calls := ap.calls
+	if res, _ := widget.Execute(principal.WithSharing(principal.With(approval.WithNonInteractive(sessionCtx(), "cron"), principal.Owner), true),
+		map[string]interface{}{"action": "share", "id": "house", "shared": false}); res.Success {
+		t.Fatal("cron unshared")
+	}
+	if res, _ := widget.Execute(ownerLive(), map[string]interface{}{"action": "share", "id": "house", "shared": false}); !res.Success || ap.calls != calls {
+		t.Fatalf("unshare: %+v (approvals %d)", res, ap.calls)
+	}
+	if len(hub.SharedHomeTiles()) != 0 {
+		t.Fatal("still shared")
+	}
+	// The owner's listing marks a shared tile.
+	ap.exec = nil
+	widget.Execute(ownerLive(), share)
+	ap.approve(t)
+	res, _ = widget.Execute(ownerLive(), map[string]interface{}{"action": "list"})
 	if !strings.Contains(res.Content, `"shared_with_members":true`) {
 		t.Fatalf("owner list does not mark the shared tile: %s", res.Content)
 	}
-	if res, _ := widget.Execute(owner, map[string]interface{}{"action": "share", "id": "house"}); res.Success {
-		t.Fatal("share without shared accepted")
+}
+
+// Phase 4 review Low(5): without members the owner's Widget description
+// and parameters are those of phase 3; the household variant adds share.
+func TestWidgetHouseholdVariant(t *testing.T) {
+	widget, _, _ := shareTools(t)
+	w := widget.(*WidgetTool)
+	if strings.Contains(w.Description(), "share") {
+		t.Fatal("base description mentions share")
 	}
-	if res, _ := widget.Execute(owner, map[string]interface{}{"action": "share", "id": "nope", "shared": true}); res.Success {
-		t.Fatal("shared a missing tile")
+	raw, _ := json.Marshal(w.Parameters())
+	if strings.Contains(string(raw), `"share"`) || strings.Contains(string(raw), `"shared"`) {
+		t.Fatalf("base parameters carry share: %s", raw)
 	}
+	if !strings.HasPrefix(w.HouseholdDescription(), w.Description()) || !strings.Contains(w.HouseholdDescription(), "`share`") {
+		t.Fatal("household description")
+	}
+	hraw, _ := json.Marshal(w.HouseholdParameters())
+	if !strings.Contains(string(hraw), `"share"`) || !strings.Contains(string(hraw), `"shared"`) {
+		t.Fatalf("household parameters: %s", hraw)
+	}
+	// The base parameters are not changed by building the variant.
+	raw2, _ := json.Marshal(w.Parameters())
+	if string(raw) != string(raw2) {
+		t.Fatal("household variant changed the base parameters")
+	}
+	checkGolden(t, "widget_owner_golden.json", string(goldenJSON(t, w.Description(), w.Parameters())))
+	checkGolden(t, "widget_household_golden.json", string(goldenJSON(t, w.HouseholdDescription(), w.HouseholdParameters())))
 }
 
 func TestMemberWidgetHome(t *testing.T) {
@@ -96,5 +229,36 @@ func TestMemberWidgetHome(t *testing.T) {
 	}
 	if desc := widget.(interface{ MemberHomeDescription() string }).MemberHomeDescription(); !strings.Contains(desc, "own home screen") || strings.Contains(desc, "owner's devices") {
 		t.Fatalf("member home description = %q", desc)
+	}
+}
+
+var updateWidgetGolden = flag.Bool("update-widget-golden", false, "rewrite testdata/widget_*_golden.json")
+
+func goldenJSON(t *testing.T, desc string, params map[string]interface{}) []byte {
+	t.Helper()
+	raw, err := json.MarshalIndent(map[string]interface{}{"description": desc, "parameters": params}, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return append(raw, '\n')
+}
+
+// checkGolden compares got with testdata/name (rewritten with
+// -update-widget-golden).
+func checkGolden(t *testing.T, name, got string) {
+	t.Helper()
+	path := filepath.Join("testdata", name)
+	if *updateWidgetGolden {
+		if err := os.WriteFile(path, []byte(got), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	want, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(want) != got {
+		t.Fatalf("%s differs:\n%s\nwant\n%s", name, got, want)
 	}
 }

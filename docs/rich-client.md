@@ -1824,8 +1824,22 @@ same machine can use `http://localhost:18789` with no TLS at all.
 Phase 4 of the multi-user design. Everything here is off for a member
 until the owner turns it on (`conduit member set <name> --home on`), and a
 member sees and controls no device until the owner grants it (`conduit
-member grant <name> --entity light.guest_room --area "Guest room"
-[--max-tier direct|confirm]`). With home off a member's catalog, prompt and
+member grant <name> --entity switch.guest_heater --area guest_room
+[--max-tier direct|confirm]`). An area grant covers only the **lights and
+fans** in that area; every other device (switches, covers, thermostats,
+valves, media players, sensors, anything else) must be granted by entity
+id, whatever `max_tier` says. Areas are stored and matched by their stable
+id (Home Assistant's `area_id`), never by display name: `--area` takes the
+id or the area's exact current name and stores the id, so renaming the
+area changes nothing, and a look-alike or differently cased name never
+matches. Devices with no stable area id (zigbee2mqtt, topic mappings) are
+granted by entity id. When a device newly falls under an area grant (moved
+into the area, or new), the gateway logs a warning and writes an
+`area_grant_covers` line to the member audit, once. `conduit member grants
+<name>` prints what the grants cover now (id, domain, tier, and whether by
+entity or area) and flags grants that match nothing, from the device index
+the running gateway writes to `<data_dir>/members/home-index.json` (ids,
+domains, tiers and area ids and names only). With home off a member's catalog, prompt and
 frames are exactly those of phase 3. The owner's frames are unchanged in
 every case.
 
@@ -1887,12 +1901,14 @@ while connected, the client gets one empty snapshot and nothing after.
 **Devices.** With `entities`, a member's client is pushed `entity_state`
 for exactly the devices that are both on its scenes (its home screen with
 the shared tiles, and its active session) and granted to it now: granted
-by id or area, of tier `direct`, or `confirm` when the grant's `max_tier`
-is `confirm`. Locks, alarm panels, scenes and scripts are never grantable
-and never shown, whatever an area grant says; a device the owner moves to
-a higher tier or out of a granted area stops being shown within a second.
-When the owner takes a grant back, disables the member or the member
-expires, the next frame is a snapshot without it.
+by id (or, for a light or fan, by area id), of tier `direct`, or `confirm`
+when the grant's `max_tier` is `confirm`. Locks, alarm panels, scenes and
+scripts are never grantable and never shown; a device moved to a higher
+tier or out of a granted area stops being shown at the next tick (250 ms),
+and the grant is checked once more right before a command executes. When
+the owner takes a grant back the next frame is a snapshot without it; a
+member who is disabled, removed or expires is sent an empty home and
+disconnected within a second (whether or not home devices run).
 
 `entity_command` from a member works as for the owner on what it is
 shown, with these differences: an ungranted device (or one that does not
@@ -1902,7 +1918,11 @@ a `code` is never used (it is dropped before the commander), so an alarm's
 lockout cannot be tripped or reset by a member; every command that would
 run counts against the member's hourly limit (`entity_commands_per_hour`,
 default 60, kept across restarts) on top of the per-device and global
-limits, over which it is answered `rate_limited`. Every decision is in the
+limits, over which it is answered `rate_limited`. Members' commands use
+their own set of per-device and global buckets (same rates as the
+owner's), so a member can never make the owner's taps or agent
+rate-limited; a device can therefore take up to twice its configured rate
+when the owner and members both use it. Every decision is in the
 member audit log (`logs/principals.jsonl`, event `entity`, with the entity
 id, action, tier and outcome; never a value or code).
 
@@ -1913,14 +1933,30 @@ every `act` needs the member's own approval in their chat (no approval
 exemption). The member's Display note says the home screen and, with
 grants, the granted devices are there, without names.
 
-**Sharing a tile (owner).** The owner shares a home tile in a live
-conversation (`Widget` action `share`, `id`, `shared` true or false). Only
-the owner can, and only in a live turn; refreshes keep running as the
-owner and keep the flag. The tool result warns when the tile has a refresh
-schedule (each refresh writes to what members see) and lists the devices
-it names (each member sees only those granted to them). The owner's own
-frames never carry the flag; the owner's `Widget list` marks shared tiles
-`shared_with_members`.
+**Sharing a tile (owner).** Once the household has members, the owner's
+`Widget` tool gains the action `share` (`id`, `shared` true or false); an
+install without members has exactly the Widget tool of before. Sharing
+needs a person: a live owner turn (not a wake, a turn resumed after a
+restart, cron, heartbeat or a tile refresh), then the owner's approval
+(kind `home.share`) in their chat. The prompt shows the tile id and title,
+the devices the tile names, whether a refresh schedule keeps writing to it
+(its output becomes visible to members) and who will see it; the approval
+is bound to the tile as it was (a tile changed meanwhile is not shared).
+Unsharing needs a live owner turn but no approval. Refreshes keep running
+as the owner and keep the flag. The owner's own frames never carry the
+flag; the owner's `Widget list` marks shared tiles `shared_with_members`.
+In a member's view a replaced device keeps nothing of the original node
+(no id, slot, label or value).
+
+**Rolling back past migration 21.** A gateway built before phase 4 can
+open the database (the new columns and table are additive) but rewrites
+the home table with its own query on the first home change: that deletes
+every member's home tiles and drops the owner's shared flags (the owner's
+tiles survive). `media_owner` is left unused, so members could no longer
+fetch their own images. Before running an older binary against a
+database a phase 4 gateway has used, take a backup (`conduit backup
+create`) and expect to re-share tiles and members to rebuild their
+homes.
 
 **Guests** (`conduit member add <name> --kind guest --expires-in 48h`) are
 members with an expiry and never any memory. Grants work as for any

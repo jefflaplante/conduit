@@ -110,3 +110,13 @@ type MemberToolDefinition interface {
 type MemberHomeToolDefinition interface {
 	MemberHomeDescription() string
 }
+
+// HouseholdToolDefinition is implemented by tools whose owner variant
+// does more once the household has members (phase 4: the Widget tool's
+// share action). The owner's catalog uses it only with the owner's
+// sharing switch on (principal.SharingEnabled); without members the
+// tool's own Description and Parameters are used, unchanged.
+type HouseholdToolDefinition interface {
+	HouseholdDescription() string
+	HouseholdParameters() map[string]interface{}
+}
