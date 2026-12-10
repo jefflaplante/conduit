@@ -7,9 +7,37 @@ import (
 	"os"
 	"time"
 
+	"conduit/internal/database"
 	"conduit/internal/searchdb"
 	"conduit/internal/sessions"
+	"conduit/internal/shared"
 )
+
+// purgeMemberShared removes member id from the household space
+// (members/shared/shared.db, phase 3) when it exists: their items, their
+// place in audiences, their mutes and relayed messages, in one
+// transaction. A running gateway already refuses the removed member.
+func purgeMemberShared(ctx context.Context, out io.Writer, membersDir, id string) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	dir := shared.Dir(membersDir)
+	if !shared.Exists(dir) {
+		return nil
+	}
+	s, err := shared.Open(dir, database.BuildDSN)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	r, err := s.PurgePrincipal(ctx, id)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "Household space: deleted %d item(s), %d audience entr(ies), %d mute(s), %d relayed message(s).\n",
+		r.Items, r.Audiences, r.Mutes, r.Messages)
+	return nil
+}
 
 // purgeMemberConversations deletes member id's sessions and messages
 // (multi-user phase 2, `member remove --purge`). The search.db mirror is

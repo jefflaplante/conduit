@@ -66,6 +66,12 @@ func (pb *PromptBuilder) buildMemberSectionList(ctx context.Context, session *se
 		{name: "Silent Replies", priority: 4, build: func() string { return buildSilentRepliesSection(false) }},
 		{name: "Time Context", priority: 4, dynamic: true, build: func() string { return buildTimeContextSection(params) }},
 	}
+	// Phase 3: with sharing on, the owner's published household notes
+	// (members/shared/published.md), re-read every turn.
+	if principal.ToolAllowedIn(ctx, member, "Shared") {
+		raw = append(raw, promptSection{name: "Household Notes", priority: 2, dynamic: true,
+			build: func() string { return pb.buildHouseholdNotesSection(ctx) }})
+	}
 	if hasMemory {
 		// The profile and remembered facts change during a conversation
 		// (the member edits them), so they are dynamic: re-read every turn,

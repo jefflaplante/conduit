@@ -47,6 +47,15 @@ const (
 	// ("notes.write", "brain.store"), Bytes the size written. Never the
 	// note name, key or content.
 	EventMemoryWrite = "memory_write"
+	// EventSharedWrite is a change to the household space (phase 3):
+	// Principal is the author, Action what was done ("shared.create",
+	// "shared.delete"), Item the item id, Bytes the size written. Never
+	// the title or text.
+	EventSharedWrite = "shared_write"
+	// EventRelay is one Relay outcome (phase 3): Principal the sender, To
+	// the recipient, Bytes the message length, Action "relay.requested",
+	// "relay.delivered" or "relay.refused" with Reason. Never the text.
+	EventRelay = "relay"
 )
 
 func isRefusal(event string) bool {
@@ -64,6 +73,8 @@ type Event struct {
 	Model      string    `json:"model,omitempty"`
 	Tool       string    `json:"tool,omitempty"`
 	Action     string    `json:"action,omitempty"`
+	Item       string    `json:"item,omitempty"`
+	To         string    `json:"to,omitempty"`
 	Bytes      int       `json:"bytes,omitempty"`
 	OK         *bool     `json:"ok,omitempty"`
 	Reason     string    `json:"reason,omitempty"`

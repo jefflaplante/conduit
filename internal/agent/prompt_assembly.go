@@ -136,7 +136,7 @@ func (pb *PromptBuilder) buildSectionListWithParams(ctx context.Context, session
 		{name: "Situation Awareness", priority: 2, dynamic: true, build: func() string {
 			return pb.buildSituationAwareness(ctx, params)
 		}},
-		{name: "Tooling", priority: 2, build: func() string { return pb.buildToolingSection() }},
+		{name: "Tooling", priority: 2, build: func() string { return pb.buildToolingSectionFor(ctx) }},
 		{name: "Heartbeats", priority: 2, build: func() string { return buildHeartbeatsSection(params) }},
 		{name: "Messaging", priority: 2, build: func() string { return buildMessagingSection(params) }},
 		{name: "Email", priority: 2, build: func() string { return pb.buildEmailSection() }},

@@ -1,6 +1,7 @@
 package telegram
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -235,5 +236,34 @@ func TestPairingConversionAndRevoke(t *testing.T) {
 	}
 	if paired, _ := pm.IsUserPaired(user); paired {
 		t.Fatal("revoked user still paired")
+	}
+}
+
+// Phase 3: Relay finds a principal's chats; a user whose approved
+// pairings disagree is nobody's.
+func TestPrincipalUserIDs(t *testing.T) {
+	_, db := setupTestPairingManager(t)
+	exp := time.Now().Add(time.Hour).UTC().Format("2006-01-02 15:04:05")
+	for _, r := range []struct{ code, user, status, md string }{
+		{"c1", "111", "approved", ``},
+		{"c2", "222", "approved", `{"principal":"m_rex"}`},
+		{"c3", "333", "approved", `{"principal":"m_rex"}`},
+		{"c4", "333", "approved", `{}`},
+		{"c5", "444", "superseded", `{"principal":"m_rex"}`},
+		{"c6", "555", "approved", `{"principal":"owner"}`},
+	} {
+		if _, err := db.Exec(`INSERT INTO telegram_pairings (code, user_id, created_at, expires_at, is_active, status, metadata)
+			VALUES (?, ?, ?, ?, 0, ?, ?)`, r.code, r.user, exp, exp, r.status, r.md); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for id, want := range map[string]string{"owner": "111,555", "m_rex": "222", "m_ana": ""} {
+		got, err := PrincipalUserIDs(db, id)
+		if err != nil || strings.Join(got, ",") != want {
+			t.Errorf("%s: %v %v, want %s", id, got, err, want)
+		}
+	}
+	if _, err := PrincipalUserIDs(db, "system"); err == nil {
+		t.Error("system has chats")
 	}
 }

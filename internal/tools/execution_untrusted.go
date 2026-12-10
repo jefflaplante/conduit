@@ -3,8 +3,10 @@ package tools
 import (
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"conduit/internal/chain"
+	"conduit/internal/textfold"
 	"conduit/internal/tools/types"
 )
 
@@ -18,7 +20,13 @@ import (
 //	[END UNTRUSTED EXTERNAL CONTENT]
 //
 // Any marker-like text inside the content is defanged ("[" -> "(") so a page
-// cannot close the envelope early or open a fake one.
+// cannot close the envelope early or open a fake one. The check runs on the
+// look-alike fold of the content (textfold: no-break and ideographic spaces
+// as spaces, zero-width and bidi format characters dropped, fullwidth
+// letters and bracket look-alikes as ASCII), so "[END<NBSP>UNTRUSTED",
+// "[UN<ZWSP>TRUSTED" or fullwidth brackets and letters are defanged too;
+// only the opening bracket of a match changes, and content with nothing
+// marker-like is returned byte for byte.
 
 // untrustedOutputTools lists the tools whose results carry third-party text.
 var untrustedOutputTools = map[string]bool{
@@ -27,6 +35,11 @@ var untrustedOutputTools = map[string]bool{
 	"Image":            true, // text a vision model reads out of an image (may be a URL)
 	"google_workspace": true, // e-mail bodies, calendar invites from other people
 	"Home":             true, // device names, areas and sensor text from the MQTT broker
+	// Other people's words (multi-user phase 3): household notes and
+	// lists, and relayed messages, written by the owner or a member,
+	// possibly pasted from the web. Every result, for every reader.
+	"Shared": true,
+	"Relay":  true,
 }
 
 const untrustedClose = "[END UNTRUSTED EXTERNAL CONTENT]"
@@ -78,7 +91,7 @@ func chainUntrustedSources(res *types.ToolResult) []string {
 // (a tool name, or "Code via WebFetch, WebSearch" for a Code script that
 // read third-party content).
 func envelopeUntrusted(tool, s string) string {
-	s = untrustedMarkerRe.ReplaceAllString(s, "($1")
+	s = defangMarkers(s)
 	var b strings.Builder
 	b.Grow(len(s) + 128)
 	b.WriteString(untrustedOpen(tool))
@@ -86,5 +99,33 @@ func envelopeUntrusted(tool, s string) string {
 	b.WriteString(s)
 	b.WriteByte('\n')
 	b.WriteString(untrustedClose)
+	return b.String()
+}
+
+// defangMarkers replaces the opening bracket of every marker-like
+// sequence in s, found on the look-alike fold of s, with "(". The bracket
+// replaced is the original rune the fold's '[' came from (an ASCII '[', a
+// fullwidth one, a look-alike), so the visible sequence can no longer be
+// read as a marker. s without such a sequence is returned unchanged.
+func defangMarkers(s string) string {
+	folded, origin := textfold.Fold(s)
+	locs := untrustedMarkerRe.FindAllStringIndex(folded, -1)
+	if len(locs) == 0 {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	last := 0
+	for _, loc := range locs {
+		at := origin[loc[0]]
+		if at < last {
+			continue
+		}
+		_, size := utf8.DecodeRuneInString(s[at:])
+		b.WriteString(s[last:at])
+		b.WriteByte('(')
+		last = at + size
+	}
+	b.WriteString(s[last:])
 	return b.String()
 }

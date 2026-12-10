@@ -23,8 +23,9 @@ func memberCtx(t *testing.T) context.Context {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Memory on: the member's memory tools are part of their allowlist.
-	return principal.WithMemory(principal.With(types.WithRequestContext(context.Background(), "websocket", "principal:m_ana", "sess-m"), p), true)
+	// Memory and sharing on: the member's memory and household tools are
+	// part of their allowlist.
+	return principal.WithSharing(principal.WithMemory(principal.With(types.WithRequestContext(context.Background(), "websocket", "principal:m_ana", "sess-m"), p), true), true)
 }
 
 // Review M1: with the member's memory off, Notes, Brain and MemorySearch
@@ -43,6 +44,43 @@ func TestExecuteTool_MemberMemoryOff(t *testing.T) {
 	}
 	if res, _ := r.ExecuteTool(ctx, "WebSearch", map[string]interface{}{}); !res.Success {
 		t.Fatalf("WebSearch refused: %+v", res)
+	}
+}
+
+// Phase 3: Shared and Relay run only with the turn's sharing switch: a
+// member's with sharing on, the owner's once the household has members,
+// never the system's. Refusals happen before the tool runs.
+func TestExecuteTool_SharingSwitch(t *testing.T) {
+	r, counts := allToolsRegistry(t)
+	owner := principal.With(context.Background(), principal.Owner)
+	refused := []context.Context{
+		principal.WithSharing(memberCtx(t), false),
+		owner,
+		context.Background(),
+		principal.WithSharing(context.Background(), true),
+		principal.WithSharing(principal.With(context.Background(), principal.System), true),
+	}
+	for i, ctx := range refused {
+		for _, name := range []string{"Shared", "Relay", "relay"} {
+			res, _ := r.ExecuteTool(ctx, name, map[string]interface{}{})
+			if res == nil || res.Success || res.ErrorDetails == nil || res.ErrorDetails.Type != "tool_disabled" {
+				t.Errorf("case %d: %s not refused: %+v", i, name, res)
+			}
+		}
+	}
+	if n := atomic.LoadInt64(counts["Shared"]) + atomic.LoadInt64(counts["Relay"]); n != 0 {
+		t.Fatalf("household tools ran %d times without the switch", n)
+	}
+	for _, ctx := range []context.Context{memberCtx(t), principal.WithSharing(owner, true)} {
+		for _, name := range []string{"Shared", "Relay"} {
+			if res, _ := r.ExecuteTool(ctx, name, map[string]interface{}{}); res == nil || !res.Success {
+				t.Errorf("%s refused with sharing on: %+v", name, res)
+			}
+		}
+	}
+	// The owner's other tools do not depend on the switch.
+	if res, _ := r.ExecuteTool(owner, "Bash", map[string]interface{}{}); !res.Success {
+		t.Fatal("owner lost Bash without a household")
 	}
 }
 

@@ -59,9 +59,11 @@ type MemberStores interface {
 
 // For returns the services a tool may use for p. The owner and the system
 // get s unchanged (what they had before members existed). A member gets a
-// new value holding only the member's own stores, the HTTP client and the
-// session surface; every other service is nil, so a tool that reaches for
-// one fails closed. With no Members resolver a member gets nothing.
+// new value holding only the member's own stores, the household space and
+// Relay bound to the member (phase 3), the HTTP client and the session
+// surface; every other
+// service is nil, so a tool that reaches for one fails closed. With no
+// Members resolver a member gets no stores.
 func (s *ToolServices) For(p principal.Principal) *ToolServices {
 	if s == nil {
 		return &ToolServices{}
@@ -70,6 +72,9 @@ func (s *ToolServices) For(p principal.Principal) *ToolServices {
 		return s
 	}
 	out := &ToolServices{WebClient: s.WebClient, Surface: s.Surface}
+	if s.Household != nil {
+		out.Shared, out.Relay = s.Household.For(p)
+	}
 	if s.Members == nil {
 		return out
 	}

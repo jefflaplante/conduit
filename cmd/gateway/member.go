@@ -82,19 +82,21 @@ any of the owner's access. A member sees none of the owner's messages,
 memory, files, accounts or devices, and gets a small fixed tool set
 (web search and fetch, status updates, their own canvas and widgets, and
 their own private notes, profile and memory, kept in
-<data_dir>/members/<id>/ and searchable only by them).
+<data_dir>/members/<id>/ and searchable only by them, and, with sharing
+on, the household space (shared notes and lists) and confirmed messages
+to the owner and other members).
 
 Members are kept in <data_dir>/members/members.json. Before adding the
 first member, review SOUL.md: it is shown to members.`,
 	}
 	cmd.AddCommand(memberAddCmd(), memberListCmd(), memberSetDisabledCmd(true), memberSetDisabledCmd(false),
-		memberSetCmd(), memberRemoveCmd(), memberInviteCmd(), memberAuditCmd())
+		memberSetCmd(), memberRemoveCmd(), memberInviteCmd(), memberAuditCmd(), memberHouseholdCmd())
 	return cmd
 }
 
 func memberAddCmd() *cobra.Command {
 	var name, kind, expiresIn string
-	var noMemory bool
+	var noMemory, noSharing bool
 	cmd := &cobra.Command{
 		Use:     "add <name>",
 		Short:   "Register a member (id m_<name>)",
@@ -128,11 +130,14 @@ func memberAddCmd() *cobra.Command {
 			if err := f.SetMemory(id, !noMemory); err != nil {
 				return err
 			}
+			if err := f.SetSharing(id, !noSharing); err != nil {
+				return err
+			}
 			if err := members.Save(path, f); err != nil {
 				return err
 			}
 			out := cmd.OutOrStdout()
-			fmt.Fprintf(out, "Added member %s (%s), memory %s.\n", m.ID, m.DisplayName, onOff(!noMemory))
+			fmt.Fprintf(out, "Added member %s (%s), memory %s, sharing %s.\n", m.ID, m.DisplayName, onOff(!noMemory), onOff(!noSharing))
 			fmt.Fprintf(out, "Next: `conduit member invite %s` for an app token, or\n", strings.TrimPrefix(m.ID, "m_"))
 			fmt.Fprintf(out, "      `conduit pairing telegram approve <code> --principal %s` for Telegram.\n", m.ID)
 			return nil
@@ -142,6 +147,7 @@ func memberAddCmd() *cobra.Command {
 	cmd.Flags().StringVar(&kind, "kind", members.KindMember, "member or guest (a guest needs --expires-in)")
 	cmd.Flags().StringVar(&expiresIn, "expires-in", "", "Expire the member after this long (e.g. 72h)")
 	cmd.Flags().BoolVar(&noMemory, "no-memory", false, "Add without their own notes, profile and memory (turn on later with `member set --memory on`)")
+	cmd.Flags().BoolVar(&noSharing, "no-sharing", false, "Add without the household space and messages (turn on later with `member set --sharing on`)")
 	return cmd
 }
 
@@ -152,51 +158,82 @@ func onOff(b bool) string {
 	return "off"
 }
 
-// memberSetCmd is `conduit member set <name> --memory on|off`.
+// memberSetCmd is `conduit member set <name> [--memory on|off] [--sharing on|off]`.
 func memberSetCmd() *cobra.Command {
-	var memory string
+	var memory, sharing string
 	cmd := &cobra.Command{
 		Use:     "set <name>",
-		Short:   "Change a member's settings (--memory on|off)",
-		Example: `  conduit member set ana --memory off`,
+		Short:   "Change a member's settings (--memory on|off, --sharing on|off)",
+		Example: "  conduit member set ana --memory off\n  conduit member set ana --sharing on",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id, err := members.IDFromSlug(args[0])
 			if err != nil {
 				return err
 			}
-			var on bool
-			switch strings.ToLower(strings.TrimSpace(memory)) {
-			case "on":
-				on = true
-			case "off":
-			default:
-				return fmt.Errorf("--memory must be on or off (got %q)", memory)
+			if memory == "" && sharing == "" {
+				return errors.New("give --memory on|off and/or --sharing on|off")
+			}
+			memOn, err := parseOnOff("--memory", memory)
+			if err != nil {
+				return err
+			}
+			shareOn, err := parseOnOff("--sharing", sharing)
+			if err != nil {
+				return err
 			}
 			f, path, err := memberRegistry()
 			if err != nil {
 				return err
 			}
-			if err := f.SetMemory(id, on); err != nil {
-				return err
+			if memory != "" {
+				if err := f.SetMemory(id, memOn); err != nil {
+					return err
+				}
+			}
+			if sharing != "" {
+				if err := f.SetSharing(id, shareOn); err != nil {
+					return err
+				}
 			}
 			if err := members.Save(path, f); err != nil {
 				return err
 			}
 			out := cmd.OutOrStdout()
-			if on {
-				fmt.Fprintf(out, "Memory on for %s: from their next turn they have their own notes, profile and memory.\n", id)
-				return nil
+			if memory != "" {
+				if memOn {
+					fmt.Fprintf(out, "Memory on for %s: from their next turn they have their own notes, profile and memory.\n", id)
+				} else {
+					fmt.Fprintf(out, "Memory off for %s: from their next call the assistant no longer reads or writes their notes, profile or memory.\n", id)
+					fmt.Fprintf(out, "Nothing was deleted: the files stay in %s; `conduit member remove %s --purge` deletes them.\n",
+						filepath.Join(filepath.Dir(path), id), strings.TrimPrefix(id, "m_"))
+				}
 			}
-			fmt.Fprintf(out, "Memory off for %s: from their next call the assistant no longer reads or writes their notes, profile or memory.\n", id)
-			fmt.Fprintf(out, "Nothing was deleted: the files stay in %s; `conduit member remove %s --purge` deletes them.\n",
-				filepath.Join(filepath.Dir(path), id), strings.TrimPrefix(id, "m_"))
+			if sharing != "" {
+				if shareOn {
+					fmt.Fprintf(out, "Sharing on for %s: from their next turn they have the household space and messages.\n", id)
+				} else {
+					fmt.Fprintf(out, "Sharing off for %s: from their next call they no longer see the household space, published notes or messages, and nobody can share with or message them.\n", id)
+					fmt.Fprintf(out, "Nothing was deleted: their shared items stay; `conduit member remove %s --purge` deletes them.\n", strings.TrimPrefix(id, "m_"))
+				}
+			}
 			return nil
 		},
 	}
 	cmd.Flags().StringVar(&memory, "memory", "", "on or off")
-	_ = cmd.MarkFlagRequired("memory")
+	cmd.Flags().StringVar(&sharing, "sharing", "", "on or off")
 	return cmd
+}
+
+// parseOnOff reads an on/off flag value ("" = not given).
+func parseOnOff(flag, v string) (bool, error) {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "on":
+		return true, nil
+	case "off", "":
+		return false, nil
+	}
+	return false, fmt.Errorf("%s must be on or off (got %q)", flag, v)
 }
 
 func memberListCmd() *cobra.Command {
@@ -214,7 +251,7 @@ func memberListCmd() *cobra.Command {
 				return nil
 			}
 			w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-			fmt.Fprintln(w, "ID\tNAME\tKIND\tSTATUS\tMEMORY\tCREATED")
+			fmt.Fprintln(w, "ID\tNAME\tKIND\tSTATUS\tMEMORY\tSHARING\tCREATED")
 			now := time.Now()
 			for _, m := range f.Members {
 				status := "enabled"
@@ -224,7 +261,8 @@ func memberListCmd() *cobra.Command {
 				case !m.Active(now):
 					status = "expired"
 				}
-				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", m.ID, m.DisplayName, m.Kind, status, onOff(m.Limits.Memory), m.CreatedAt.Format("2006-01-02"))
+				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", m.ID, m.DisplayName, m.Kind, status, onOff(m.Limits.Memory),
+					onOff(m.Limits.Sharing), m.CreatedAt.Format("2006-01-02"))
 			}
 			return w.Flush()
 		},
@@ -300,8 +338,11 @@ profile and memory stay in <data_dir>/members/<id>/.
 With --purge (after you type the member id to confirm) their data is
 deleted: their sessions and messages from the gateway database in one
 transaction (with the session surfaces and dead-lettered messages), their
-messages from the search index, and <data_dir>/members/<id>/ (notes,
-profile, memory database, usage ledger). Running remove --purge again on a
+messages from the search index, their part of the household space
+(every item they wrote, a list of theirs with all its entries, their
+place in every audience, their mutes and every relayed message to or
+from them; items others shared with them stay, without them), and
+<data_dir>/members/<id>/ (notes, profile, memory database, usage ledger). Running remove --purge again on a
 removed member finishes a purge that was interrupted. A running gateway
 stops using the member's memory at once (the registry says they are gone)
 and never recreates the directory.
@@ -348,6 +389,9 @@ tool policy log, which hold no message content.`,
 			}
 			if !purge {
 				return nil
+			}
+			if err := purgeMemberShared(cmd.Context(), out, filepath.Dir(path), id); err != nil {
+				return fmt.Errorf("%w; run `conduit member remove %s --purge` again to finish", err, strings.TrimPrefix(id, "m_"))
 			}
 			if err := purgeMemberConversations(cmd.Context(), out, id); err != nil {
 				return fmt.Errorf("%w; run `conduit member remove %s --purge` again to finish", err, strings.TrimPrefix(id, "m_"))

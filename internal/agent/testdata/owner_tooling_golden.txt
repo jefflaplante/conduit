@@ -1,0 +1,7 @@
+## Tooling
+Tool availability (filtered by policy):
+Tool names are case-sensitive. Call tools exactly as listed.
+Tools: Bash, Read, Brain, WebSearch, Message
+- skill_*: 1 skill-derived tools — see Skills section for names/actions/descriptions
+TOOLS.md does not control tool availability; it is user guidance for how to use external tools.
+To delegate work, call SessionsSpawn — this is the ONLY way to spawn a sub-agent. Never claim you spawned one without the tool call. Its result arrives automatically as a new turn when it finishes (announce=false only skips posting it to the user) — do not poll SessionStatus or wait; end your turn.

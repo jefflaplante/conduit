@@ -70,6 +70,7 @@ type Client struct {
 	// (homeEntities.allowCommand); made on first use, guarded by mu.
 	entityCmds  *ratelimit.TokenBuckets
 	sessionInfo bool     // declared session.info.v1 in client_hello (rich_client_session.go)
+	sharedSpace bool     // declared shared.v1 and its principal may share (ws_shared.go)
 	clientName  string   // what the client called itself in client_hello, sanitized (rich_client_display.go)
 	clientTools []string // tools it declared in client_hello and the gateway accepted (rich_client_calls.go)
 	done        chan struct{}
@@ -531,6 +532,14 @@ func (g *Gateway) handleClientRead(ctx context.Context, client *Client) {
 			g.runControl("surface_view_show", client, func() { g.handleSurfaceViewShow(client, msg) })
 		case *protocol.EntityCommand:
 			g.handleEntityCommand(client, msg)
+		case *protocol.SharedList:
+			g.runControl("shared_list", client, func() { g.handleSharedList(client, msg) })
+		case *protocol.SharedGet:
+			g.runControl("shared_get", client, func() { g.handleSharedGet(client, msg) })
+		case *protocol.SharedDelete:
+			g.runControl("shared_delete", client, func() { g.handleSharedDelete(client, msg) })
+		case *protocol.RelayMute:
+			g.runControl("relay_mute", client, func() { g.handleRelayMute(client, msg) })
 		case *protocol.HealthCheck:
 			g.sendToClient(client, &protocol.HealthCheck{
 				BaseMessage: protocol.BaseMessage{

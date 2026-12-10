@@ -31,9 +31,10 @@ func FilterToolsForMCP(registry types.ToolRegistry) map[string]types.Tool {
 	all := registry.GetAvailableTools()
 	filtered := make(map[string]types.Tool, len(all))
 	for name, tool := range all {
-		// Member-only tools (Notes) never run for MCP, the system
-		// principal (multi-user phase 2).
-		if !mcpExcludedTools[name] && !principal.MemberOnly(name) {
+		// Member-only tools (Notes) and the household tools (Shared,
+		// Relay) never run for MCP, the system principal (multi-user
+		// phases 2 and 3).
+		if !mcpExcludedTools[name] && !principal.MemberOnly(name) && !principal.IsSharingTool(name) {
 			filtered[name] = tool
 		}
 	}

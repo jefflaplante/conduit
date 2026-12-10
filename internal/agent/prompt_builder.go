@@ -72,6 +72,9 @@ type PromptBuilder struct {
 	// memberMemory reads a member's own profile and Brain for the member
 	// prompt (prompt_member_memory.go); never used for the owner.
 	memberMemory MemberMemory
+	// householdNotes reads the owner's published household notes for
+	// members with sharing on (phase 3, prompt_member_household.go).
+	householdNotes HouseholdNotes
 }
 
 // NewPromptBuilder creates a new prompt builder with full integration.

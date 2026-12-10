@@ -50,8 +50,13 @@ func newMemberTestBuilder(t *testing.T, wsDir string) *PromptBuilder {
 		{Name: "Bash"}, {Name: "Read"}, {Name: "MemorySearch"}, {Name: "Brain"}, {Name: "Gateway"},
 		{Name: "Message"}, {Name: "SessionsSpawn"}, {Name: "MQTT"}, {Name: "Tts"}, {Name: "skill_email"},
 		{Name: "WebSearch"}, {Name: "WebFetch"}, {Name: "StatusUpdate"}, {Name: "Canvas"}, {Name: "Widget"},
-		{Name: "Notes"},
+		{Name: "Notes"}, {Name: "Shared"}, {Name: "Relay"},
 	}
+	return newMemberTestBuilderWith(t, wsDir, tools)
+}
+
+func newMemberTestBuilderWith(t *testing.T, wsDir string, tools []ai.Tool) *PromptBuilder {
+	t.Helper()
 	pb := NewPromptBuilder("conduit", "helpful assistant",
 		config.AgentEmail{Address: "agent@example.com", DisplayName: "CANARY-OWNER-EMAIL"},
 		IdentityConfig{APIKeyIdentity: "You are Conduit."},
@@ -73,10 +78,18 @@ var ownerSectionHeadings = []string{
 // golden format.
 func renderMemberCases(t *testing.T, wsDir string, mm MemberMemory, cases []memberPromptCase) string {
 	t.Helper()
+	return renderMemberCasesWith(t, wsDir, mm, nil, cases)
+}
+
+// renderMemberCasesWith is renderMemberCases with published household
+// notes (phase 3; nil = none wired).
+func renderMemberCasesWith(t *testing.T, wsDir string, mm MemberMemory, hn HouseholdNotes, cases []memberPromptCase) string {
+	t.Helper()
 	var b strings.Builder
 	for _, tc := range cases {
 		pb := newMemberTestBuilder(t, wsDir)
 		pb.SetMemberMemory(mm)
+		pb.SetHouseholdNotes(hn)
 		blocks, err := pb.Build(tc.ctx, tc.session, false)
 		if err != nil {
 			t.Fatal(err)

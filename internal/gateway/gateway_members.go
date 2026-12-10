@@ -168,6 +168,8 @@ func (m gatewayTurnMembers) MemberTurnCost(p principal.Principal, usd float64) {
 
 func (m gatewayTurnMembers) Audit(e members.Event) { m.g.auditMember(e) }
 
+func (m gatewayTurnMembers) OwnerSharing() bool { return m.g.household.sharingOn(principal.Owner) }
+
 // memberRefusalText is what a refused member is told. Registry problems
 // are not described (the member cannot fix them); limits are.
 func memberRefusalText(err error) string {

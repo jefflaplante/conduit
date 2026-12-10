@@ -36,6 +36,15 @@ import (
 //     only the member's notes, the member's Brain and the messages of the
 //     member's own sessions (SQL-scoped to the principal before ranking);
 //     never the workspace index, vectors or anyone else's sessions.
+//   - Shared (phase 3): the household space in
+//     <data_dir>/members/shared/shared.db. Every read is filtered in SQL to
+//     items whose audience includes the caller; writes are recorded with
+//     the author; results reach the model inside the untrusted-content
+//     envelope. Only with the member's sharing switch on (WithSharing).
+//   - Relay (phase 3): a message to another person of the household, sent
+//     only after the member confirms the exact text in their own channel
+//     through the approval primitive, delivered as a gateway notice (never
+//     a turn). Only with the member's sharing switch on.
 var memberTools = map[string]bool{
 	"WebSearch":    true,
 	"WebFetch":     true,
@@ -45,6 +54,8 @@ var memberTools = map[string]bool{
 	"Notes":        true,
 	"Brain":        true,
 	"MemorySearch": true,
+	"Shared":       true,
+	"Relay":        true,
 }
 
 // memberOnlyTools exist only for members: the owner's notes live in the
@@ -94,12 +105,17 @@ var memberToolsNormalized = func() map[string]bool {
 
 // ToolAllowed reports whether p may see and call the tool name. The owner
 // and the system keep every tool the configuration enables (unchanged by
-// the member work) except the member-only ones; a member gets only the
-// allowlist above. An invalid principal gets nothing.
+// the member work) except the member-only ones, and the system never has
+// the household tools (they act for a person: a cron job or an MCP client
+// has nobody to write as or to confirm a message); a member gets only the
+// allowlist above. An invalid principal gets nothing. ToolAllowedIn adds
+// the per-turn switches (memory, sharing).
 func (p Principal) ToolAllowed(name string) bool {
 	switch {
-	case p.IsOwner(), p == System:
+	case p.IsOwner():
 		return !MemberOnly(name)
+	case p == System:
+		return !MemberOnly(name) && !IsSharingTool(name)
 	case p.IsMember():
 		return memberToolsNormalized[normalizeTool(name)]
 	}
@@ -135,28 +151,35 @@ func IsMemoryTool(name string) bool { return memoryTools[normalizeTool(name)] }
 
 type memoryKey struct{}
 
-// WithMemory records whether the turn's member has memory turned on.
+// WithMemory records whether the member on ctx (set it first, With) has
+// memory turned on. Like the sharing switch, it is bound to that
+// principal (review L7).
 func WithMemory(ctx context.Context, on bool) context.Context {
-	return context.WithValue(ctx, memoryKey{}, on)
+	p, _ := From(ctx)
+	return context.WithValue(ctx, memoryKey{}, sharingSwitch{id: p.ID, on: on})
 }
 
-// MemoryEnabled reports whether ctx's member has memory turned on. A
-// context without the switch (a side call, a path that lost it) has none:
-// fail closed.
-func MemoryEnabled(ctx context.Context) bool {
+// MemoryEnabled reports whether member p has memory turned on in ctx: the
+// switch is on and was set for p. A context without the switch (a side
+// call, a path that lost it) has none: fail closed.
+func MemoryEnabled(ctx context.Context, p Principal) bool {
 	if ctx == nil {
 		return false
 	}
-	on, _ := ctx.Value(memoryKey{}).(bool)
-	return on
+	sw, _ := ctx.Value(memoryKey{}).(sharingSwitch)
+	return sw.on && sw.id == p.ID && p.IsMember()
 }
 
 // ToolAllowedIn is ToolAllowed for work in ctx: a member's memory tools
-// also need memory turned on for the turn (MemoryEnabled). The owner and
-// the system are unaffected.
+// also need memory turned on for the turn (MemoryEnabled), and the
+// household tools need sharing turned on for the turn (SharingEnabled), for
+// the owner as for a member. The owner's other tools are unaffected.
 func ToolAllowedIn(ctx context.Context, p Principal, name string) bool {
 	if !p.ToolAllowed(name) {
 		return false
 	}
-	return !p.IsMember() || !IsMemoryTool(name) || MemoryEnabled(ctx)
+	if IsSharingTool(name) && !SharingEnabled(ctx, p) {
+		return false
+	}
+	return !p.IsMember() || !IsMemoryTool(name) || MemoryEnabled(ctx, p)
 }

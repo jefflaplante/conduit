@@ -36,7 +36,7 @@ func TestServicesFor(t *testing.T) {
 	for i := 0; i < rv.NumField(); i++ {
 		name := rv.Type().Field(i).Name
 		switch name {
-		case "WebClient", "Surface", "Brain", "Notes", "MemberMessages":
+		case "WebClient", "Surface", "Brain", "Notes", "MemberMessages", "Shared", "Relay":
 			continue
 		}
 		if !rv.Field(i).IsZero() {

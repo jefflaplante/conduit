@@ -142,7 +142,14 @@ func (g *Gateway) buildToolServices(
 		memberStoresSvc = g.memberStores
 	}
 
+	// Phase 3: the household space and Relay, bound per principal.
+	var householdSvc types.Household
+	if g.household != nil {
+		householdSvc = g.household
+	}
+
 	return &tools.ToolServices{
+		Household:     householdSvc,
 		Members:       memberStoresSvc,
 		Home:          home,
 		Approvals:     approvals,

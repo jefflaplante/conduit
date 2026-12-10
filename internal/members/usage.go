@@ -17,6 +17,7 @@ var (
 	ErrModel         = errors.New("that model is not available to this member")
 	ErrToolQuota     = errors.New("today's limit for this tool is used up")
 	ErrBusy          = errors.New("another conversation of this member is still running; try again when it has finished")
+	ErrRelayRate     = errors.New("too many messages in the last hour; try again later")
 )
 
 // Ledger refusals: the spend ledger cannot be trusted, so the member's
@@ -45,6 +46,9 @@ type Ledger struct {
 	// ToolDay and ToolUses count quota'd tool calls on ToolDay.
 	ToolDay  string         `json:"tool_day,omitempty"`
 	ToolUses map[string]int `json:"tool_uses,omitempty"`
+	// Relays holds the times (unix seconds) of the member's Relay
+	// requests of the last hour (phase 3), refused ones included.
+	Relays []int64 `json:"relays,omitempty"`
 }
 
 // roll resets the periods that ended before now and drops turn times
@@ -68,6 +72,13 @@ func (l *Ledger) roll(now time.Time) {
 		}
 	}
 	l.Turns = kept
+	keptRelays := l.Relays[:0]
+	for _, t := range l.Relays {
+		if t > cutoff {
+			keptRelays = append(keptRelays, t)
+		}
+	}
+	l.Relays = keptRelays
 }
 
 // usageState is the in-memory side of the ledgers (guarded by Store.mu).
@@ -307,5 +318,22 @@ func (s *Store) AdmitTool(m Member, tool string) error {
 		l.ToolUses = map[string]int{}
 	}
 	l.ToolUses[tool]++
+	return s.writeLedgerLocked(m.ID, l)
+}
+
+// AdmitRelay counts one Relay request of member m against perHour,
+// persisted in the ledger, and refuses it (counting nothing) once the
+// limit is reached (phase 3).
+func (s *Store) AdmitRelay(m Member, perHour int) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	l, err := s.ledgerLocked(m.ID, s.now())
+	if err != nil {
+		return err
+	}
+	if len(l.Relays) >= perHour {
+		return ErrRelayRate
+	}
+	l.Relays = append(l.Relays, s.now().Unix())
 	return s.writeLedgerLocked(m.ID, l)
 }

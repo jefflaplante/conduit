@@ -1782,6 +1782,11 @@ members (absent otherwise, which means the owner):
                "media_upload": false, "shared_space": false, "relay": false }
 ```
 
+`shared_space` and `relay` are true for a member with sharing on (phase 3,
+"Household space and Relay" below). The owner's `gateway_info` has no
+`features`: the owner's client learns whether the household space is there
+from the `shared_items` frame that answers a `shared.v1` hello.
+
 Members' files under `<data_dir>/members` are refused in code to the
 owner's file tools (Read, Write, Edit, Glob/List, Image, SCP, the Bash
 working directory), whatever `tools.sandbox.allowed_paths` says
@@ -1803,6 +1808,179 @@ Slash commands for members are limited to `/reset`, `/new`, `/stop`,
 Ports: `port` (default 18789) is the plain HTTP and WebSocket listener;
 `tls.port` (default 18790) is HTTPS and secure WebSocket. A client on the
 same machine can use `http://localhost:18789` with no TLS at all.
+
+### Household space and Relay
+
+From phase 3 the household can share on purpose (multi-user design 6.1 to
+6.3). Nothing is shared implicitly: each person's notes, memory and
+conversations stay their own.
+
+- **Shared** (tool) is the household space: notes and lists in
+  `<data_dir>/members/shared/shared.db`. Every item has an author and an
+  audience, `"all"` or a list of people (`owner`, `m_<name>`); the author is
+  always in it. Reads (list, get, search) return only items whose audience
+  includes the caller, filtered in SQL in the statement that matches, ranks
+  and limits. An item the caller cannot see answers exactly like an id
+  that does not exist (`no such shared item`), and ids are 96 random bits.
+  The author or the owner edits and deletes (the owner: items the owner
+  can see); anyone in a list's audience adds and ticks entries; only the
+  author changes the audience. Writes are capped per person (members:
+  `limits.max_shared_items` 200, `max_shared_item_bytes` 8 KiB,
+  `max_shared_bytes` 1 MiB; the owner: 1000, 32 KiB, 16 MiB) and the whole
+  space at 64 MiB, and audited as `shared_write` in `logs/principals.jsonl`
+  (author, session, item id, bytes; never text).
+- **Published household notes**: `members/shared/published.md`, written only
+  by the owner (`conduit member household publish --file FILE`, or the
+  owner's agent with Shared `kind: "published"` after the owner confirms
+  the exact text). Members with sharing on see it, fenced
+  and cut to 4000 characters and 60 lines, in their prompt; it starts
+  absent and is never generated. Nothing else shared ever enters a prompt:
+  Shared and Relay results reach the model only inside the untrusted
+  envelope.
+- **Relay** (tool) passes a message to someone else. `send` shows the sender
+  the exact text in their own channel (an approval prompt, `YES <code>`);
+  only that person can confirm it, never the model. It is then delivered
+  as a notice to the recipient's connections that declared `shared.v1`
+  (`relay_notice` below) and their paired Telegram chats ("Message from Ana
+  via Rex: …"), never as a message in the recipient's conversation and
+  never starting a turn. The recipient's agent can read it later with
+  Relay `inbox` (last 50, 30 days). A recipient with no connected
+  `shared.v1` client and no paired chat is refused with an error: nothing
+  is queued. Messages are at most 1000 characters (control characters
+  removed); each person may ask for 10 an hour, refusals included
+  (`conduit member household --relay-per-hour`); recipients can `mute` a
+  sender (persisted).
+- **Who takes part.** The owner, once the registry lists members; a member
+  only with their sharing switch on (`conduit member add` sets it unless
+  `--no-sharing`; members added before phase 3 have it off until `conduit
+  member set <name> --sharing on`). With it off the member's catalog and
+  prompt are exactly as before, and nobody can share with or message them.
+  The system (cron, heartbeat, MCP, automation tokens) never has either
+  tool. Both tools also need `"Shared"` and `"Relay"` in `enabled_tools`.
+- **Household settings** (`conduit member household`, kept in
+  members.json): `--member-names on|off` (default on; off, a member sees
+  only the owner and themselves and other members' items show "a household
+  member"), `--relay-members on|off` (default on; needs names on),
+  `--relay-owner on|off` (default on; the owner may always message a
+  member), `--owner-name NAME` (default "the owner").
+- **Writes need a person.** Shared changes (create, update, entries,
+  delete, audience), published notes, Relay `send` and `unmute` run only in
+  a live turn: an interactive origin that is not a wake (sub-agent results,
+  scheduled wakes) or a turn resumed after a restart. Cron, heartbeat and
+  wake turns may read (enveloped) but never write. A `shared.v1` client's
+  `shared_delete` and `relay_mute` are a person's own taps and count as
+  present.
+- **Published notes from the agent need the owner's confirmation.** The
+  owner's agent may only propose them (Shared `kind: "published"`): the
+  owner is shown the whole resulting text (or that the notes are removed,
+  and that the new text replaces the current one) and the confirmation is
+  bound to that text. `conduit member household publish --file F|--clear`
+  and `conduit member household show` set and read them without the agent.
+- **Relay details.** Refused requests (muted, unreachable) count toward the
+  hourly rate, and the rate is checked before reachability, so asking
+  cannot poll presence; counters are persisted (a member's in their usage
+  ledger, the owner's in shared.db). A name that matches two people is
+  refused (use the id); the confirmation shows name and id. Text that looks
+  like an approval prompt or reply ("YES AB12CD", "APPROVAL NEEDED") is
+  refused. Telegram shows a relay as a fixed header line, `From <name>, via
+  <agent>:`, then every line of the text quoted with `> `.
+- **Text hygiene.** Titles, bodies, relay text, published notes and display
+  names lose (names: refuse) Unicode format characters: bidi overrides and
+  isolates, zero-width characters, BOM. The untrusted envelope defangs
+  markers after folding look-alikes (no-break and ideographic spaces,
+  format characters, fullwidth letters and brackets).
+- **Taking someone off a list** deletes their entries on it (they could no
+  longer see or delete them); the list's author keeps theirs.
+- **Usage without content:** `conduit member household usage` prints items
+  and bytes per author, never titles or text. A full space tells a member
+  to delete their own items. The owner still cannot read items shared
+  between members.
+- **What the envelope does not cover.** Shared and the relay inbox are the
+  only direct paths from one person's text to another person's agent, and
+  every such tool result is enveloped. The envelope is one hop: when an
+  agent quotes or summarizes that text in its reply, the reply is its own
+  words, stored in its own transcript and later seen by search, compaction
+  summaries and recall like any web content it quoted. Replies written
+  after a turn read household text are marked in the transcript
+  (`untrusted_sources: "household"` in the message metadata) so this can be
+  audited; they are not filtered. The REM cycle and Brain consolidation do
+  not read transcripts (they read daily logs and working memory), so there
+  is nothing to exclude there; the label is not yet used by compaction or
+  search.
+- Search ranks with FTS5 bm25 over the caller's visible items only; ranks
+  are never returned, and other people's items are not in the ranking.
+- `conduit member remove <name> --purge` deletes every item the member
+  wrote (a list of theirs with all its entries), removes them from every
+  audience and deletes their mutes and relayed messages either way. Items
+  others shared with them stay. The database is opened with
+  `secure_delete`, the FTS index uses `secure-delete` (SQLite 3.42+), and a
+  purge ends with an index merge, `VACUUM` and a WAL truncate, so the
+  purged text is not left in the files. `shared.db` is snapshotted by
+  `conduit backup` like the members' Brains (a backup made before the purge
+  still holds it).
+
+#### Frames (`shared.v1`)
+
+A client declares `shared.v1` in `client_hello.capabilities`. It is
+accepted only on a connection whose person may share now (the owner of a
+household with members, a member with sharing on); otherwise it is ignored
+and nothing below is ever sent, so a client that does not declare it sees
+exactly the frames it saw before. Every frame is checked again when sent:
+a member whose sharing is turned off stops receiving at once.
+
+After the hello the gateway sends the current list (empty `request_id`):
+
+```json
+{"type":"shared_items","id":"shi_…","timestamp":"…","request_id":"",
+ "items":[{"id":"sh_3f…","kind":"list","title":"Groceries","author":"m_ana",
+   "updated_by":"owner","audience":["all"],"created_at":"2026-01-01T12:00:00Z",
+   "updated_at":"2026-01-01T12:05:00Z","entry_count":3,
+   "author_name":"Ana","updated_by_name":"the owner","audience_names":["everyone"],
+   "can_change":true}]}
+```
+
+A note carries `body` (cut to 240 characters with `"truncated":true` in a
+list), a list `entry_count`; `pinned` and `checked` appear when true.
+`author` is `"member"` and `author_name` "a household member" when the
+household hides member names from this person.
+
+Client to gateway (each answered by the frame shown):
+
+```json
+{"type":"shared_list","request_id":"r1","kind":"list"}            // -> shared_items (kind optional: note, list)
+{"type":"shared_get","request_id":"r2","item_id":"sh_3f…"}        // -> shared_item
+{"type":"shared_delete","request_id":"r3","item_id":"sh_3f…"}     // -> shared_result
+{"type":"relay_mute","request_id":"r4","sender":"m_bo","muted":true} // -> shared_result
+```
+
+```json
+{"type":"shared_item","request_id":"r2","item":{"id":"sh_3f…","kind":"list","title":"Groceries",
+  "author":"m_ana","audience":["all"],"author_name":"Ana","can_change":true,
+  "entries":[{"id":"sh_9a…","kind":"list_item","list_id":"sh_3f…","title":"milk","checked":true,
+    "author":"owner","author_name":"the owner","can_change":true,"created_at":"…","updated_at":"…"}],
+  "created_at":"…","updated_at":"…"}}
+{"type":"shared_result","request_id":"r3","ok":false,"code":"not_allowed",
+ "message":"only the item's author or the owner can change or delete it"}
+```
+
+`code` is `not_found`, `not_allowed`, `invalid_request` or `unavailable`.
+A delete is the author's, or the owner's for any item the owner can see; it
+is audited like the tool's.
+
+Gateway to client, unsolicited:
+
+```json
+{"type":"shared_changed","item_id":"sh_3f…","change":"updated"}   // created | updated | deleted
+{"type":"relay_notice","from":"m_ana","from_name":"Ana","agent":"Rex",
+ "text":"Dinner at 7?","at":"2026-01-01T18:00:00Z"}
+```
+
+`shared_changed` carries no content: fetch the item again (or drop it on
+`deleted`, or when `shared_get` answers `not_found`: the item was taken off
+this person's audience). It goes to the people who can see the item, or
+could before the change. A list entry's change is announced as `updated`
+of its list. `relay_notice.text` is exactly what the sender confirmed; show
+it as a notice, not as a chat message, and offer `relay_mute` with `from`.
 
 ## TLS
 
