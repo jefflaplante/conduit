@@ -226,7 +226,7 @@ func (g *Gateway) processRestartBreadcrumb() {
 		msg := fmt.Sprintf("Gateway restarted successfully at %s. Reason: %s. Previous sessions have been restored — you may continue where you left off.",
 			breadcrumb.Timestamp.Format(time.RFC3339), breadcrumb.Reason)
 
-		if _, err := g.sessions.AddMessage(s.SessionKey, "assistant", msg, nil); err != nil {
+		if _, err := g.addOutOfTurnMessage(s.SessionKey, "assistant", msg, nil); err != nil {
 			g.logger.Warn("failed to inject restart resume message", "session", s.SessionKey, "error", err)
 			continue
 		}
@@ -322,7 +322,7 @@ func (g *Gateway) notifyInterruptedSession(key string, turns []TurnSnapshot, mod
 	text := strings.Join(lines, "\n")
 
 	// Transcript note: always (WS/TUI clients read it on reconnect).
-	if _, err := g.sessions.AddMessage(key, "assistant", text, map[string]string{"source": restartNoticeSource}); err != nil {
+	if _, err := g.addOutOfTurnMessage(key, "assistant", text, map[string]string{"source": restartNoticeSource}); err != nil {
 		g.logger.Warn("interrupted turn: failed to record restart note", "session", key, "error", err)
 	}
 
@@ -345,7 +345,7 @@ func (g *Gateway) notifyInterruptedSession(key string, turns []TurnSnapshot, mod
 			"wake_source":         types.WakeSourceRestartResume,
 			metaResumeInteractive: fmt.Sprint(cut.Interactive()),
 		}
-		if _, err := g.sessions.AddMessage(key, "user", note, md); err != nil {
+		if _, err := g.addOutOfTurnMessage(key, "user", note, md); err != nil {
 			g.logger.Warn("interrupted turn: failed to queue resume", "session", key, "error", err)
 		} else {
 			g.enqueueSessionWake(key)
