@@ -15,6 +15,7 @@ import (
 	"conduit/internal/approval"
 	"conduit/internal/entities"
 	"conduit/internal/policy"
+	"conduit/internal/principal"
 	"conduit/internal/protocol"
 	"conduit/internal/tools/types"
 )
@@ -221,7 +222,8 @@ func (t *Tool) SelfTest(_ context.Context, _ *types.SelfTestOptions) *types.Self
 // Nothing here comes from the model's arguments.
 func callerFrom(ctx context.Context) types.HomeCaller {
 	o, ok := approval.OriginFrom(ctx)
-	c := types.HomeCaller{SessionKey: types.RequestSessionKey(ctx), Source: o.Source, Interactive: ok && o.Interactive}
+	p, _ := principal.From(ctx)
+	c := types.HomeCaller{SessionKey: types.RequestSessionKey(ctx), Source: o.Source, Interactive: ok && o.Interactive, Principal: p.ID}
 	if c.SessionKey == "" {
 		c.SessionKey = o.SessionKey
 	}

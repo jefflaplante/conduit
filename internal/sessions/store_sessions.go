@@ -244,6 +244,9 @@ func (s *Store) SaveSession(session *Session) error {
 // Uses json_set to perform an atomic read-modify-write in a single SQL statement,
 // preventing concurrent calls from losing each other's updates.
 func (s *Store) SetSessionContext(sessionKey, key, value string) error {
+	if key == ContextPrincipal {
+		return errPrincipalKey
+	}
 	var result sql.Result
 	err := database.RetryOnBusy(5, func() error {
 		var execErr error
@@ -275,6 +278,9 @@ func (s *Store) SetSessionContext(sessionKey, key, value string) error {
 func (s *Store) SetSessionContextBatch(sessionKey string, kvPairs map[string]string) error {
 	if len(kvPairs) == 0 {
 		return nil
+	}
+	if _, ok := kvPairs[ContextPrincipal]; ok {
+		return errPrincipalKey
 	}
 
 	// Build nested json_set: json_set(json_set(context, '$.k1', ?), '$.k2', ?)

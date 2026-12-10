@@ -7,6 +7,7 @@ import (
 	"conduit/internal/approval"
 	"conduit/internal/entities"
 	"conduit/internal/policy"
+	"conduit/internal/principal"
 	"conduit/internal/tools/types"
 )
 
@@ -132,13 +133,24 @@ func (g *Gateway) HomeAudit(entity, action string, tier entities.Tier, result, d
 	g.auditAgentEntity(entity, action, string(tier), result, detail, caller)
 }
 
-// agentAuditContext carries the turn's origin and session into the policy
-// record's own fields.
+// agentAuditContext carries the turn's origin, session and principal into
+// the policy record's own fields.
 func agentAuditContext(c types.HomeCaller) context.Context {
+	ctx := approval.WithNonInteractiveSession(context.Background(), c.Source, c.SessionKey)
 	if c.Interactive {
-		return approval.WithInteractiveOrigin(context.Background(), approval.Origin{Source: c.Source, SessionKey: c.SessionKey})
+		ctx = approval.WithInteractiveOrigin(context.Background(), approval.Origin{Source: c.Source, SessionKey: c.SessionKey})
 	}
-	return approval.WithNonInteractiveSession(context.Background(), c.Source, c.SessionKey)
+	return principal.With(ctx, callerPrincipal(c))
+}
+
+// callerPrincipal parses the HomeCaller's principal; anything unset or
+// invalid is the system.
+func callerPrincipal(c types.HomeCaller) principal.Principal {
+	p, err := principal.Parse(c.Principal)
+	if err != nil {
+		return principal.System
+	}
+	return p
 }
 
 // auditAgentEntity is auditEntity for the agent: the same log line and
@@ -150,6 +162,7 @@ func (g *Gateway) auditAgentEntity(entity, action, tier, result, detail string, 
 	attrs := []any{
 		"component", "home", "entity", entity, "action", action, "tier", tier, "result", result,
 		"origin", entities.OriginAgent.String(), "source", c.Source, "session_key", c.SessionKey, "approved", c.Approved,
+		"principal", callerPrincipal(c).ID,
 	}
 	if detail != "" {
 		attrs = append(attrs, "detail", detail)

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"conduit/internal/principal"
 	"conduit/internal/tools"
 	"conduit/internal/tools/types"
 )
@@ -41,8 +42,12 @@ const steeredNoticeText = "↳ Folded into the current request; its reply answer
 // steerBox collects the messages offered to one running turn. Guarded by
 // TurnRunner.mu.
 type steerBox struct {
-	scope   string
-	pending []*steerEntry
+	scope string
+	// principal is the running turn's ingress principal; a message from
+	// any other principal is never folded into it, even with the same
+	// scope (multi-user phase 0).
+	principal principal.Principal
+	pending   []*steerEntry
 	// closed: a non-steerable turn queued behind the running one; later
 	// messages must not overtake it.
 	closed bool
@@ -94,7 +99,7 @@ func (r *TurnRunner) offerSteerLocked(key string, req TurnRequest) *steerEntry {
 	if box == nil || box.closed {
 		return nil
 	}
-	if !r.canSteer(req) || req.SteerScope != box.scope {
+	if !r.canSteer(req) || req.SteerScope != box.scope || req.Principal != box.principal {
 		box.closed = true
 		return nil
 	}
@@ -127,7 +132,7 @@ func (r *TurnRunner) openSteerLocked(key string, req TurnRequest) {
 	if !r.canSteer(req) {
 		return
 	}
-	r.steer[key] = &steerBox{scope: req.SteerScope}
+	r.steer[key] = &steerBox{scope: req.SteerScope, principal: req.Principal}
 }
 
 // closeSteerLocked drops the running turn's box. Offers still pending stay

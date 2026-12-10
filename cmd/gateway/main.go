@@ -88,7 +88,7 @@ func init() {
 	cobra.OnInitialize(initConfig)
 
 	// Global flags
-	rootCmd.PersistentFlags().StringVar(&cfgFile, "config", "config.json", "config file path")
+	rootCmd.PersistentFlags().StringVar(&cfgFile, "config", defaultConfigPath(), "config file path (default: $"+configEnvVar+" when set)")
 	// conduit-31jg.48: the default is the server's database.path from --config
 	// (NOT derived from the config file name). An explicit --database is
 	// honoured by the server and by the token/pairing CLIs.
@@ -148,6 +148,21 @@ func initConfig() {
 		log.SetFlags(log.LstdFlags | log.Lshortfile)
 		log.Println("Verbose logging enabled")
 	}
+}
+
+// configEnvVar names the config file when --config is not given. The
+// container image sets it to its config path, so `docker exec` / `kubectl
+// exec` CLI commands (token, maintenance, backup, config accept) use the
+// gateway's config instead of creating a default config.json in /data.
+const configEnvVar = "CONDUIT_CONFIG"
+
+// defaultConfigPath is the --config default: $CONDUIT_CONFIG, else
+// config.json in the working directory.
+func defaultConfigPath() string {
+	if p := os.Getenv(configEnvVar); p != "" {
+		return p
+	}
+	return "config.json"
 }
 
 func isContainer() bool {

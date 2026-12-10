@@ -1,0 +1,148 @@
+# Single-replica StatefulSet. Never scale it above 1: gateway.db, brain.db
+# and the search DB are SQLite files on a ReadWriteOnce volume, and two
+# gateways on the same data would also double every scheduled job and
+# Telegram poll. A StatefulSet rolling update deletes the old pod before it
+# starts the new one, so there is no overlap.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: conduit
+spec:
+  replicas: 1
+  serviceName: conduit
+  podManagementPolicy: OrderedReady
+  updateStrategy:
+    type: RollingUpdate
+  # Keep the volumes if the StatefulSet is deleted or scaled to 0.
+  persistentVolumeClaimRetentionPolicy:
+    whenDeleted: Retain
+    whenScaled: Retain
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: conduit
+      app.kubernetes.io/component: gateway
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: conduit
+        app.kubernetes.io/component: gateway
+    spec:
+      serviceAccountName: conduit
+      automountServiceAccountToken: false
+      # A Service named "conduit" would otherwise inject CONDUIT_PORT,
+      # CONDUIT_SERVICE_HOST, ... into the environment.
+      enableServiceLinks: false
+      # SIGTERM starts a drain of in-flight turns; the gateway force-exits
+      # itself at 27 s. Keep this above 27.
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        # Makes the PVCs writable by uid 1000; only walks the tree when the
+        # volume root has the wrong group.
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: conduit
+          image: ghcr.io/jefflaplante/conduit:latest
+          imagePullPolicy: IfNotPresent
+          # The image's entrypoint (tini -> conduit) and command (server
+          # --config /etc/conduit/config.json --verbose) are used as is.
+          ports:
+            - name: http
+              containerPort: 18789
+            # - name: https
+            #   containerPort: 18790
+            # - name: ssh
+            #   containerPort: 2222
+          env:
+            # Set to your zone for quiet hours, cron schedules and log times.
+            - name: TZ
+              value: UTC
+          # ANTHROPIC_API_KEY and any other ${VAR} the config references.
+          # Create it before applying (see kustomization.yaml); the pod
+          # waits until it exists.
+          envFrom:
+            - secretRef:
+                name: conduit-env
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          # First start creates and migrates the databases; allow up to
+          # 5 minutes before liveness takes over.
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 5
+            failureThreshold: 60
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              memory: 1Gi
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: workspace
+              mountPath: /workspace
+            - name: config
+              mountPath: /etc/conduit
+              readOnly: true
+            # The root filesystem is read-only; these are the only other
+            # writable paths. /tmp is in the tool sandbox; $HOME is written
+            # only by the agent's commands (ssh known_hosts, git config)
+            # and is lost on restart.
+            - name: tmp
+              mountPath: /tmp
+            - name: home
+              mountPath: /home/conduit
+      volumes:
+        - name: config
+          configMap:
+            name: conduit-config
+        - name: tmp
+          emptyDir:
+            sizeLimit: 1Gi
+        - name: home
+          emptyDir:
+            sizeLimit: 256Mi
+  volumeClaimTemplates:
+    # Block storage (ReadWriteOnce). Not NFS/SMB/CephFS: SQLite's WAL mode
+    # needs shared memory and POSIX locks that network file systems do not
+    # provide reliably.
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        # storageClassName: local-path
+        resources:
+          requests:
+            storage: 5Gi
+    - metadata:
+        name: workspace
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 5Gi

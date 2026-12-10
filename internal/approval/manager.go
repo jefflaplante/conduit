@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"conduit/internal/principal"
 )
 
 // Defaults for Config zero values.
@@ -111,8 +113,11 @@ type Ticket struct {
 	SessionKey  string
 	ChannelID   string
 	UserID      string
-	CreatedAt   time.Time
-	ExpiresAt   time.Time
+	// Principal is who the requesting turn acted for (principal.From on
+	// the request context), recorded for the audit.
+	Principal string
+	CreatedAt time.Time
+	ExpiresAt time.Time
 }
 
 // Requester is the slice of *Manager a caller needs to gate an action
@@ -230,11 +235,11 @@ func (m *Manager) Request(ctx context.Context, action Action, exec ExecuteFunc) 
 		if !ok {
 			src = "unknown"
 		}
-		m.audit("approval.refused_noninteractive", nil, action, "source", src)
+		m.audit("approval.refused_noninteractive", nil, action, "source", src, "principal", ctxPrincipal(ctx))
 		return nil, &NonInteractiveError{Source: src}
 	}
 	if origin.Notify == nil || origin.SessionKey == "" || origin.UserID == "" {
-		m.audit("approval.refused_cannot_prompt", nil, action, "source", origin.Source)
+		m.audit("approval.refused_cannot_prompt", nil, action, "source", origin.Source, "principal", ctxPrincipal(ctx))
 		return nil, ErrCannotPrompt
 	}
 	if action.Fingerprint == "" || exec == nil {
@@ -250,6 +255,7 @@ func (m *Manager) Request(ctx context.Context, action Action, exec ExecuteFunc) 
 		SessionKey:  origin.SessionKey,
 		ChannelID:   origin.ChannelID,
 		UserID:      origin.UserID,
+		Principal:   ctxPrincipal(ctx),
 		CreatedAt:   now,
 		ExpiresAt:   now.Add(ttl),
 	}
@@ -508,6 +514,7 @@ func (m *Manager) audit(event string, t *Ticket, a Action, extra ...any) {
 			"session_key", t.SessionKey,
 			"channel_id", t.ChannelID,
 			"user_id", t.UserID,
+			"principal", t.Principal,
 			"expires_at", t.ExpiresAt.Format(time.RFC3339))
 	}
 	if len(a.Fingerprint) >= 12 {
@@ -523,6 +530,13 @@ func (m *Manager) audit(event string, t *Ticket, a Action, extra ...any) {
 	}
 	attrs = append(attrs, extra...)
 	m.log.Info("approval audit", attrs...)
+}
+
+// ctxPrincipal is the principal ID the audit records for ctx ("system"
+// when ctx carries none).
+func ctxPrincipal(ctx context.Context) string {
+	p, _ := principal.From(ctx)
+	return p.ID
 }
 
 // promptRequestRunes and promptPurposeRunes bound the two context lines.

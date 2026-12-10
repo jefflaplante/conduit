@@ -74,6 +74,11 @@ func (a *Adapter) handleVoiceMessage(ctx context.Context, b *bot.Bot, update *mo
 		"voice_file_size": strconv.FormatInt(voice.FileSize, 10),
 	}
 
+	principalID, ok := a.pairedPrincipal(userID)
+	if !ok {
+		return
+	}
+
 	incomingMsg := &protocol.IncomingMessage{
 		BaseMessage: protocol.BaseMessage{
 			Type:      protocol.TypeIncomingMessage,
@@ -81,6 +86,7 @@ func (a *Adapter) handleVoiceMessage(ctx context.Context, b *bot.Bot, update *mo
 			Timestamp: time.Now(),
 		},
 		ChannelID:  a.id,
+		Principal:  principalID,
 		SessionKey: fmt.Sprintf("telegram_%d", update.Message.Chat.ID),
 		UserID:     strconv.FormatInt(update.Message.Chat.ID, 10),
 		Text:       transcription,

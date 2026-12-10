@@ -57,14 +57,19 @@ RUN if [ -n "${BUILD_TAGS}" ]; then \
         ./cmd/gateway
 
 # =============================================================================
-# Runtime Stage
+# Runtime base (shared by the core and toolbox images)
 # =============================================================================
 # Pinned to a release line so a rebuild does not pick up a new Alpine by
 # surprise; bump it deliberately.
-FROM docker.io/library/alpine:3.22
+FROM docker.io/library/alpine:3.22 AS runtime
 
-# Install runtime dependencies
-RUN apk add --no-cache ca-certificates tzdata
+# ca-certificates: outbound TLS (AI providers, Telegram, Home Assistant).
+# tzdata: TZ=Area/City works (quiet hours, cron schedules, log times).
+# tini: PID 1. It forwards SIGTERM/SIGINT/SIGHUP to the gateway, which
+# drains, and reaps orphaned grandchildren of the Bash tool and skills
+# (a backgrounded command, an ssh ControlMaster), which the gateway does not
+# wait for and which would otherwise pile up as zombies.
+RUN apk add --no-cache ca-certificates tzdata tini
 
 # Create non-root user for security
 RUN addgroup -g 1000 conduit && \
@@ -72,10 +77,14 @@ RUN addgroup -g 1000 conduit && \
 
 # Writable state lives on two volumes owned by the runtime user (conduit-utxe):
 #   /data       data_dir: gateway.db (+ search/brain DBs), auth/token_secret,
-#               MCP token, ssh keys, .env, conduit.pid
+#               auth.json (OAuth), MCP token, ssh keys, tls/, .env,
+#               config/ (approved-config snapshot and hash), conduit.pid
 #   /workspace  agent workspace and tool sandbox root
 # Named volumes inherit this ownership on first use; bind mounts must be
 # writable by uid 1000 (see DEPLOYMENT.md, "Container").
+# Everything else may be read-only (docker run --read-only, Kubernetes
+# readOnlyRootFilesystem) given a writable /tmp; $HOME is only written by
+# the agent's own commands (ssh known_hosts, git config).
 RUN mkdir -p /data /workspace /etc/conduit && \
     chown conduit:conduit /data /workspace && \
     chmod 0700 /data
@@ -85,19 +94,34 @@ COPY --from=builder /build/conduit /usr/local/bin/conduit
 
 # Container default config: port 18789, DB under /data, workspace /workspace,
 # secrets via ${ENV} expansion. Read-only; override by mounting a file over
-# /etc/conduit/config.json.
+# /etc/conduit/config.json. Meant for a first run: an image upgrade that
+# changes it needs `conduit config accept` (the approved snapshot is on
+# /data), so long-lived deployments mount their own config.
 COPY configs/container/conduit.json /etc/conduit/config.json
 
 # data_dir for the token secret, MCP token, .env and pidfile. Relative paths
 # in a custom config resolve under /data, which is writable.
-ENV CONDUIT_DATA_DIR=/data
+# CONDUIT_CONFIG is the --config default, so CLI commands run with
+# `docker exec` / `kubectl exec` use the same config as the server.
+# TINI_SUBREAPER keeps zombie reaping working when another init (docker
+# run --init) is PID 1 and tini is not.
+ENV CONDUIT_DATA_DIR=/data \
+    CONDUIT_CONFIG=/etc/conduit/config.json \
+    TINI_SUBREAPER=1 \
+    TMPDIR=/tmp
 WORKDIR /data
 
 # Switch to non-root user
 USER conduit:conduit
 
-# Default port (matches configs/container/conduit.json)
+# Ports (all unprivileged):
+#   18789  HTTP + WebSocket API, /health (matches configs/container/conduit.json)
+#   18790  optional HTTPS listener (config "tls"; docs/rich-client.md)
+#   2222   optional SSH/TUI server (config "ssh")
+# The MCP server binds 127.0.0.1 only and is not reachable from outside the
+# container. EXPOSE is documentation; publish only what the config enables.
 EXPOSE 18789
+EXPOSE 18790 2222
 
 # Volume mount points
 VOLUME ["/data", "/workspace"]
@@ -106,6 +130,31 @@ VOLUME ["/data", "/workspace"]
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
     CMD wget --no-verbose --tries=1 --spider http://localhost:18789/health || exit 1
 
-# Default command
-ENTRYPOINT ["/usr/local/bin/conduit"]
+STOPSIGNAL SIGTERM
+ENTRYPOINT ["/sbin/tini", "--", "/usr/local/bin/conduit"]
 CMD ["server", "--config", "/etc/conduit/config.json", "--verbose"]
+
+# =============================================================================
+# Toolbox image (target "toolbox")
+# =============================================================================
+# The core image has only busybox. The agent's Bash tool runs `sh -c`, which
+# busybox covers, but skills run `bash`/`python3` scripts, the Context tool
+# runs `git`, and SRE work wants ssh, curl, jq and friends. Build with
+#   --target toolbox
+# CI publishes it as :toolbox (all optional build tags). Not included:
+# ffmpeg/edge-tts (TTS), node and the claude CLI (claude-code provider),
+# gws/gog (Google Workspace): extend this stage for those.
+FROM runtime AS toolbox
+USER root
+RUN apk add --no-cache \
+        bash coreutils findutils grep sed gawk diffutils file less procps-ng \
+        git openssh-client rsync curl jq \
+        python3 py3-yaml py3-requests \
+        sqlite bind-tools netcat-openbsd \
+        tar gzip xz zstd unzip
+USER conduit:conduit
+
+# =============================================================================
+# Core image (default target: the last stage)
+# =============================================================================
+FROM runtime AS core

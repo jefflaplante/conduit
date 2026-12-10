@@ -23,8 +23,10 @@ type Client struct {
 	Role    string // "client" or "node"
 	UserID  string // user identity for session scoping
 	TokenID string // auth token ID used for this connection (for revocation)
-	// Owner is true for owner-role tokens (conduit-31jg.67/.55). Non-owner
-	// clients are confined to their own sessions and cannot approve.
+	// Owner is true when the token's role makes the connection the owner
+	// principal (auth.RolePrincipal; conduit-31jg.67/.55). Non-owner clients
+	// are confined to their own sessions and cannot approve. TurnPrincipal
+	// derives the connection's principal from it.
 	Owner bool
 	Conn  *websocket.Conn
 	Send  chan []byte
@@ -293,7 +295,7 @@ func (g *Gateway) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 		Role:         authResult.AuthInfo.ClientName, // Store authenticated client name
 		UserID:       authResult.AuthInfo.ClientName, // Default user identity from auth
 		TokenID:      authResult.AuthInfo.TokenID,    // Track token for revocation
-		Owner:        role == auth.RoleOwner,
+		Owner:        auth.RolePrincipal(role).IsOwner(),
 		roleUntagged: !explicitRole,
 		Conn:         conn,
 		Send:         make(chan []byte, 256),

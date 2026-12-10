@@ -9,8 +9,8 @@
 // Phase 1 runs in shadow mode only: decisions are recorded, nothing is
 // blocked. Enforcement is phase 2 (conduit-25lt.3).
 //
-// The package depends only on internal/approval (a stdlib-only leaf) so
-// tools, skills and the gateway can all import it without cycles.
+// The package depends only on internal/approval and internal/principal
+// (stdlib-only leaves) so tools, skills and the gateway can all import it without cycles.
 package policy
 
 import (
@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"conduit/internal/approval"
+	"conduit/internal/principal"
 )
 
 // Decision is what the policy says about one action.
@@ -114,9 +115,12 @@ type Record struct {
 	Rule        string    `json:"rule"`
 	Origin      string    `json:"origin"`
 	Interactive bool      `json:"interactive"`
-	SessionKey  string    `json:"session_key,omitempty"`
-	ChannelID   string    `json:"channel_id,omitempty"`
-	Purpose     string    `json:"purpose,omitempty"`
+	// Principal is who the turn acted for ("system" when the context
+	// carries none).
+	Principal  string `json:"principal"`
+	SessionKey string `json:"session_key,omitempty"`
+	ChannelID  string `json:"channel_id,omitempty"`
+	Purpose    string `json:"purpose,omitempty"`
 }
 
 // Recorder persists decision records.
@@ -191,6 +195,7 @@ func (e *Engine) Observe(ctx context.Context, tool, purpose string, actions []Ac
 		return results
 	}
 	o, _ := approval.OriginFrom(ctx)
+	p, _ := principal.From(ctx)
 	source := o.Source
 	if source == "" {
 		source = "unknown"
@@ -200,7 +205,7 @@ func (e *Engine) Observe(ctx context.Context, tool, purpose string, actions []Ac
 			Time: e.now().UTC(), Mode: e.Mode(), Tool: tool,
 			Class: r.Class, Target: r.Target,
 			Policy: r.Policy, Decision: r.Decision, Rule: r.Rule,
-			Origin: source, Interactive: o.Interactive,
+			Origin: source, Interactive: o.Interactive, Principal: p.ID,
 			SessionKey: o.SessionKey, ChannelID: o.ChannelID,
 			Purpose: clip(purpose, 300),
 		})

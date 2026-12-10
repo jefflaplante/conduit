@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"conduit/internal/approval"
+	"conduit/internal/principal"
 	"conduit/internal/protocol"
 	"conduit/internal/tools/types"
 	"conduit/internal/topics"
@@ -36,7 +37,8 @@ func botSays(t *testing.T, gw *Gateway, c *Client, text string) string {
 // ownerCtx is an interactive owner turn on the Telegram chat (tool calls).
 func ownerCtx() context.Context {
 	ctx := types.WithRequestContext(context.Background(), tgChannel, tgUser, "")
-	return approval.WithInteractiveOrigin(ctx, approval.Origin{Source: "telegram", ChannelID: tgChannel, UserID: tgUser})
+	ctx = approval.WithInteractiveOrigin(ctx, approval.Origin{Source: "telegram", ChannelID: tgChannel, UserID: tgUser})
+	return principal.With(ctx, principal.Owner)
 }
 
 // nonInteractiveCtx is a non-interactive turn (cron, automation WS turn)

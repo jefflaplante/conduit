@@ -1,6 +1,10 @@
 package auth
 
-import "testing"
+import (
+	"testing"
+
+	"conduit/internal/principal"
+)
 
 func TestParseRole(t *testing.T) {
 	for in, want := range map[string]string{"owner": RoleOwner, " Automation ": RoleAutomation} {
@@ -89,5 +93,20 @@ func TestFindTokenByPrefix_TokenID(t *testing.T) {
 	}
 	if _, err := findTokenByPrefix(ts, ""); err == nil {
 		t.Fatal("empty prefix must not match every token")
+	}
+}
+
+func TestRolePrincipal(t *testing.T) {
+	if !RolePrincipal(RoleOwner).IsOwner() {
+		t.Error("owner role is not the owner principal")
+	}
+	untagged, _ := TokenRole(map[string]string{})
+	if !RolePrincipal(untagged).IsOwner() {
+		t.Error("an untagged token is no longer the owner")
+	}
+	for _, r := range []string{RoleAutomation, "", "Owner", "member", "admin"} {
+		if p := RolePrincipal(r); p.IsOwner() || p != principal.System {
+			t.Errorf("role %q -> %+v, want system", r, p)
+		}
 	}
 }

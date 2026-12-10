@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"conduit/internal/approval"
+	"conduit/internal/principal"
 	"conduit/internal/surface"
 	"conduit/internal/tools/types"
 )
@@ -161,11 +162,12 @@ func apply(ctx context.Context, hub *surface.Hub, what string, op *surface.Op) *
 
 // homeWriteAllowed reports whether this turn may change the home screen.
 // The home screen is the owner's, shared across their devices, so it takes
-// a live owner turn or one of the gateway's own scheduled turns. Anything
-// else (an automation token, an unknown origin) is refused.
+// the owner principal in a live turn or in one of the gateway's own
+// scheduled turns. Anything else (a member, an automation token, an unknown
+// origin or principal) is refused.
 func homeWriteAllowed(ctx context.Context) bool {
 	origin, ok := approval.OriginFrom(ctx)
-	if !ok {
+	if !ok || !principal.IsOwner(ctx) {
 		return false
 	}
 	return origin.Interactive || origin.Source == "cron" || origin.Source == "heartbeat"

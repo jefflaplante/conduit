@@ -6,6 +6,7 @@ import (
 
 	"conduit/internal/approval"
 	"conduit/internal/fts"
+	"conduit/internal/principal"
 	"conduit/internal/tools/types"
 
 	"github.com/stretchr/testify/assert"
@@ -54,7 +55,7 @@ func TestFind_SessionScopeFiltersOtherUsers(t *testing.T) {
 func TestFind_SessionScopeOwnerSeesAll(t *testing.T) {
 	gw := &accessGateway{allowed: map[string]bool{}}
 	tool := NewFindTool(&types.ToolServices{Searcher: accessSearcher(), Gateway: gw})
-	ctx := approval.WithInteractiveOrigin(context.Background(), approval.Origin{Source: "telegram", ChannelID: "telegram", UserID: "7"})
+	ctx := principal.With(approval.WithInteractiveOrigin(context.Background(), approval.Origin{Source: "telegram", ChannelID: "telegram", UserID: "7"}), principal.Owner)
 
 	res, err := tool.Execute(ctx, map[string]interface{}{"query": "secret plan", "scope": "session"})
 	require.NoError(t, err)
@@ -73,7 +74,7 @@ func TestFind_SessionScopeFailsClosedWithoutChecker(t *testing.T) {
 	assert.NotContains(t, res.Content, "telegram_")
 }
 
-// ownerFindCtx is a turn started by a live human message.
+// ownerFindCtx is a live turn of the owner principal.
 func ownerFindCtx() context.Context {
-	return approval.WithInteractiveOrigin(context.Background(), approval.Origin{Source: "tui", ChannelID: "tui", UserID: "u1"})
+	return principal.With(approval.WithInteractiveOrigin(context.Background(), approval.Origin{Source: "tui", ChannelID: "tui", UserID: "u1"}), principal.Owner)
 }

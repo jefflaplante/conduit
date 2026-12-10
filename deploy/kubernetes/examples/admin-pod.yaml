@@ -1,0 +1,72 @@
+# A shell with the gateway's volumes and config, for work the running pod
+# cannot do: approving a config when conduit-0 crash-loops on an unapproved
+# one, `conduit backup restore`, `conduit auth login`, copying data in
+# during a migration. Not part of the kustomize base.
+#
+#   kubectl -n conduit scale statefulset/conduit --replicas=0
+#   kubectl -n conduit wait --for=delete pod/conduit-0 --timeout=60s
+#   kubectl -n conduit apply -f deploy/kubernetes/examples/admin-pod.yaml
+#   kubectl -n conduit wait --for=condition=Ready pod/conduit-admin
+#   kubectl -n conduit exec -it conduit-admin -- conduit config accept
+#   kubectl -n conduit delete pod conduit-admin
+#   kubectl -n conduit scale statefulset/conduit --replicas=1
+#
+# Scale the gateway to 0 first: the admin pod and the gateway must never
+# both write the databases, and conduit backup restore refuses while a
+# gateway answers.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: conduit-admin
+  namespace: conduit
+  labels:
+    app.kubernetes.io/name: conduit
+    app.kubernetes.io/component: admin
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  enableServiceLinks: false
+  terminationGracePeriodSeconds: 5
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 1000
+    runAsGroup: 1000
+    fsGroup: 1000
+    fsGroupChangePolicy: OnRootMismatch
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: admin
+      image: ghcr.io/jefflaplante/conduit:latest
+      # tini stays PID 1; sleep keeps the pod up for `kubectl exec`.
+      command: ["/sbin/tini", "--", "sleep", "86400"]
+      envFrom:
+        - secretRef:
+            name: conduit-env
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: ["ALL"]
+      volumeMounts:
+        - name: data
+          mountPath: /data
+        - name: workspace
+          mountPath: /workspace
+        - name: config
+          mountPath: /etc/conduit
+          readOnly: true
+        - name: tmp
+          mountPath: /tmp
+  volumes:
+    - name: data
+      persistentVolumeClaim:
+        claimName: data-conduit-0
+    - name: workspace
+      persistentVolumeClaim:
+        claimName: workspace-conduit-0
+    - name: config
+      configMap:
+        name: conduit-config
+    - name: tmp
+      emptyDir: {}

@@ -45,6 +45,9 @@ type PairingInfo struct {
 	IsActive  bool              `json:"is_active"`
 	Status    string            `json:"status"` // PairingStatusPending, Approved or Superseded
 	Metadata  map[string]string `json:"metadata,omitempty"`
+	// metadataInvalid: the row's metadata could not be read (listing only;
+	// PrincipalLabel then says "invalid" instead of "owner").
+	metadataInvalid bool
 }
 
 // NewPairingStorage creates a new pairing storage instance

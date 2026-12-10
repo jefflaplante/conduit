@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"conduit/internal/approval"
+	"conduit/internal/principal"
 	"conduit/internal/sessions"
 	"conduit/internal/tools/types"
 )
@@ -131,13 +132,16 @@ func (g *Gateway) wakeParentCanceled(sessionKey string, sp subAgentSpawn, info S
 	}
 }
 
-// isOwnerTurn reports whether ctx is a turn started by a live human message
+// isOwnerTurn reports whether ctx is a live turn of the owner: the owner
+// principal (multi-user design, phase 0), started by a live human message
 // (the gateway's human inbound paths set the interactive origin; wakes,
-// cron, heartbeats and sub-agents never do). Unlike Manager.Request
-// it does not require a channel that can prompt.
+// cron, heartbeats and sub-agents never do). Being interactive alone no
+// longer makes a turn the owner's: a member's live turn is not, and a
+// context without a principal is the system. Unlike Manager.Request it
+// does not require a channel that can prompt.
 func isOwnerTurn(ctx context.Context) bool {
 	o, ok := approval.OriginFrom(ctx)
-	return ok && o.Interactive
+	return ok && o.Interactive && principal.IsOwner(ctx)
 }
 
 // subAgentStatusList renders a session's sub-agents for GetSessionStatus.

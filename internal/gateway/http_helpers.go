@@ -174,6 +174,7 @@ func (g *Gateway) handleTestMessage(w http.ResponseWriter, r *http.Request) {
 		UserID:               req.UserID,
 		Text:                 req.Message,
 		NonInteractiveSource: "http_test",
+		Principal:            httpPrincipal(middleware.GetAuthInfo(r.Context())),
 	}, discardTurnSink{})
 	if res.Err != nil {
 		g.logger.Error("test message: error generating AI response", "error", res.Err)

@@ -18,8 +18,7 @@ func gatewayAncestor() bool {
 	}
 	self, _ = filepath.EvalSymlinks(self)
 	selfInfo, _ := os.Stat(self)
-	pid := os.Getppid()
-	for i := 0; i < 64 && pid > 1; i++ {
+	for _, pid := range ancestorPIDs(os.Getppid(), parentPID) {
 		exe, err := os.Readlink("/proc/" + strconv.Itoa(pid) + "/exe")
 		if err == nil {
 			// A rebuilt binary shows as "<path> (deleted)" for the old process.
@@ -30,7 +29,24 @@ func gatewayAncestor() bool {
 				return true
 			}
 		}
-		pid = parentPID(pid)
 	}
 	return false
+}
+
+// ancestorPIDs lists pid and its ancestors up to and including PID 1, at
+// most 64 of them. PID 1 is included because in a container started
+// without an init process the gateway itself is PID 1, and the agent's
+// Bash tool children are its direct children. A parent of 0 (a process
+// entered with `docker exec` / `kubectl exec`, whose parent lives outside
+// the PID namespace) ends the walk.
+func ancestorPIDs(pid int, parent func(int) int) []int {
+	var out []int
+	for i := 0; i < 64 && pid >= 1; i++ {
+		out = append(out, pid)
+		if pid == 1 {
+			break
+		}
+		pid = parent(pid)
+	}
+	return out
 }

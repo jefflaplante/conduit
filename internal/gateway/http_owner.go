@@ -5,6 +5,7 @@ import (
 
 	"conduit/internal/auth"
 	"conduit/internal/middleware"
+	"conduit/internal/principal"
 )
 
 // requireOwnerRole lets only owner-role tokens through (conduit-25lt.1). It
@@ -18,7 +19,7 @@ func (g *Gateway) requireOwnerRole(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		info := middleware.GetAuthInfo(r.Context())
 		if info != nil {
-			if role, _ := auth.TokenRole(info.Metadata); role != auth.RoleOwner {
+			if role, _ := auth.TokenRole(info.Metadata); !auth.RolePrincipal(role).IsOwner() {
 				g.logger.Warn("owner-only endpoint denied", "path", r.URL.Path, "client", info.ClientName, "role", role)
 				writeJSONError(w, http.StatusForbidden, "this endpoint requires an owner-role token")
 				return
@@ -46,4 +47,15 @@ func httpTestUserID(info *middleware.AuthInfo, requested string) (userID string,
 		return "test_user", true
 	}
 	return requested, true
+}
+
+// httpPrincipal is who a turn started over HTTP (/api/test/message) acts
+// for: the token's role principal, or the owner on a path the auth
+// middleware skips (no auth info), matching httpTestUserID.
+func httpPrincipal(info *middleware.AuthInfo) principal.Principal {
+	if info == nil {
+		return principal.Owner
+	}
+	role, _ := auth.TokenRole(info.Metadata)
+	return auth.RolePrincipal(role)
 }

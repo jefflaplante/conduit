@@ -61,6 +61,11 @@ type IncomingMessage struct {
 	Text        string            `json:"text"`
 	Metadata    map[string]string `json:"metadata,omitempty"`
 	Attachments []Attachment      `json:"attachments,omitempty"`
+	// Principal is the principal ID the channel adapter resolved from its
+	// own identity check (a Telegram pairing), never from message content.
+	// It is not part of any wire form. "" means the adapter has no
+	// principal model; the gateway treats that as the owner, as before.
+	Principal string `json:"-"`
 }
 
 // OutgoingMessage represents a message to be sent through a channel

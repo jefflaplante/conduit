@@ -15,6 +15,7 @@ import (
 	"conduit/internal/approval"
 	"conduit/internal/channels"
 	"conduit/internal/monitoring"
+	"conduit/internal/principal"
 	"conduit/internal/protocol"
 	"conduit/internal/sessions"
 	"conduit/internal/tools"
@@ -227,6 +228,8 @@ func (c *DirectClient) streamChatWithID(session *sessions.Session, text, request
 		},
 		SanitizeStored: true,
 		SteerScope:     fmt.Sprintf("tui:%p", c), // conduit-5uw3: replies go to this client
+		// The in-process TUI (local or over an owner SSH key) is the owner.
+		Principal: principal.Owner,
 	}, &directTurnSink{c: c, session: session, requestID: requestID})
 }
 

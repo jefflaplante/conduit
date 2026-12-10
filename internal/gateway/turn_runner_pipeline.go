@@ -10,6 +10,7 @@ import (
 	"conduit/internal/ai"
 	"conduit/internal/approval"
 	"conduit/internal/channels"
+	"conduit/internal/principal"
 	"conduit/internal/protocol"
 	"conduit/internal/sessions"
 	"conduit/internal/tools"
@@ -50,6 +51,8 @@ func (r *TurnRunner) runLocked(ctx, parentCtx context.Context, req TurnRequest, 
 	if fresh, err := r.sessions.GetSession(key); err == nil && fresh != nil {
 		session = fresh
 	}
+	// Multi-user phase 0: who this turn acts for, recorded on the session.
+	ctx = principal.With(ctx, r.turnPrincipal(session, req))
 
 	// conduit-43vk: render the topic prefix before the user message bumps
 	// updated_at, so "last activity" is the topic's previous exchange.

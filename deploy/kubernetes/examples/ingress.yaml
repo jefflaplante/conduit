@@ -1,0 +1,34 @@
+# Example Ingress for remote clients (ingress-nginx). Not part of the base.
+# Terminate TLS here; the WebSocket endpoint needs no special path, but
+# turns stream for minutes, so raise the proxy timeouts above the
+# controller's 60 s default or long replies are cut off.
+# Rich clients that pin the gateway's own certificate (docs/rich-client.md)
+# need the gateway's TLS listener instead: use TLS passthrough or a
+# LoadBalancer Service on port 18790.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: conduit
+  namespace: conduit
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
+    # Image uploads (POST /api/media).
+    nginx.ingress.kubernetes.io/proxy-body-size: "25m"
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - conduit.example.com
+      secretName: conduit-tls
+  rules:
+    - host: conduit.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: conduit
+                port:
+                  name: http
