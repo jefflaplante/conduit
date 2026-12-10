@@ -42,7 +42,7 @@ func framesOfType(frames []map[string]interface{}, typ string) []map[string]inte
 	return out
 }
 
-var householdFrameTypes = []string{"shared_items", "shared_item", "shared_result", "shared_changed", "relay_notice"}
+var householdFrameTypes = []string{"shared_items", "shared_item", "shared_result", "shared_changed", "relay_notice", "relay_mutes"}
 
 func noHouseholdFrames(t *testing.T, who string, frames []map[string]interface{}) {
 	t.Helper()
@@ -59,7 +59,8 @@ func addClient(gw *Gateway, c *Client) {
 	gw.ws.ClientMu.Unlock()
 }
 
-// shared.v1 without members: ignored, nothing sent, nothing created.
+// shared.v1 without members: not accepted, nothing sent but a not_allowed
+// answer to a request, nothing created.
 func TestSharedV1WithoutMembers(t *testing.T) {
 	gw, _ := newTestGatewayWithSessions(t)
 	root := t.TempDir()
@@ -72,7 +73,10 @@ func TestSharedV1WithoutMembers(t *testing.T) {
 	if o.SharedCapable() {
 		t.Fatal("shared.v1 accepted without members")
 	}
-	noHouseholdFrames(t, "owner", drainFrames(t, o))
+	frames := drainFrames(t, o)
+	if len(frames) != 1 || frames[0]["type"] != "shared_result" || frames[0]["code"] != "not_allowed" || frames[0]["request_id"] != "r" {
+		t.Fatalf("request without members: %v", frames)
+	}
 	if _, err := os.Stat(members.Dir(root)); !os.IsNotExist(err) {
 		t.Fatal("members directory created")
 	}
@@ -141,9 +145,11 @@ func TestSharedV1Frames(t *testing.T) {
 	if res := framesOfType(frames, "shared_result"); len(res) != 1 || res[0]["ok"] != false || res[0]["code"] != "not_allowed" {
 		t.Fatalf("member delete of the owner's item: %v", res)
 	}
-	// Bo's frames are ignored.
+	// Bo's requests are refused (he declared shared.v1, sharing is off).
 	gw.handleSharedGet(b, &protocol.SharedGet{RequestID: "g2", ItemID: v.ID})
-	noHouseholdFrames(t, "bo", drainFrames(t, b))
+	if res := drainFrames(t, b); len(res) != 1 || res[0]["type"] != "shared_result" || res[0]["code"] != "not_allowed" {
+		t.Fatalf("bo's request: %v", res)
+	}
 	// The owner deletes it.
 	gw.handleSharedDelete(o, &protocol.SharedDelete{RequestID: "d2", ItemID: v.ID})
 	if res := framesOfType(drainFrames(t, o), "shared_result"); len(res) != 1 || res[0]["ok"] != true {
@@ -175,7 +181,10 @@ func TestSharedV1Frames(t *testing.T) {
 		t.Fatal(err)
 	}
 	gw.handleSharedList(a, &protocol.SharedList{RequestID: "l2"})
-	noHouseholdFrames(t, "ana after sharing off", drainFrames(t, a))
+	frames = drainFrames(t, a)
+	if len(frames) != 1 || frames[0]["type"] != "shared_result" || frames[0]["code"] != "not_allowed" {
+		t.Fatalf("ana after sharing off: %v", frames)
+	}
 }
 
 func mustJSON(t *testing.T, v interface{}) string {

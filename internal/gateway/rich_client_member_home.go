@@ -293,12 +293,24 @@ func (g *Gateway) handleMemberDismiss(client *Client, msg *protocol.SurfaceDismi
 		return
 	}
 	if strings.HasPrefix(msg.WidgetID, surface.SharedTilePrefix) {
-		g.sendErrorToClient(client, "", "read_only", "That tile is shared by the owner and cannot be closed here; hide it on this device instead")
+		g.sendReadOnly(client, msg.WidgetID, "That tile is shared by the owner and cannot be closed here; hide it on this device instead")
 		return
 	}
 	if _, err := g.surface.DismissMemberHome(p.ID, msg.WidgetID); err != nil {
 		g.sendMemberHome(client)
 	}
+}
+
+// sendReadOnly refuses a change to the shared tile widgetID, naming it so
+// a client can tell which tile to hide or reset.
+func (g *Gateway) sendReadOnly(client *Client, widgetID, message string) {
+	now := time.Now()
+	g.sendToClient(client, &protocol.ErrorResponse{
+		BaseMessage: protocol.BaseMessage{Type: protocol.TypeErrorResponse, ID: fmt.Sprintf("err_%d", now.UnixNano()), Timestamp: now},
+		Code:        "read_only",
+		Message:     message,
+		WidgetID:    widgetID,
+	})
 }
 
 // handleMemberCheck ticks a checklist item on one of the member's own
@@ -310,7 +322,7 @@ func (g *Gateway) handleMemberCheck(client *Client, msg *protocol.SurfaceCheck) 
 		return
 	}
 	if strings.HasPrefix(msg.WidgetID, surface.SharedTilePrefix) {
-		g.sendErrorToClient(client, "", "read_only", "That tile is shared by the owner and is read-only")
+		g.sendReadOnly(client, msg.WidgetID, "That tile is shared by the owner and is read-only")
 		return
 	}
 	if _, _, err := g.surface.CheckMemberHome(p.ID, msg.WidgetID, msg.ItemID, msg.Done); err != nil {
@@ -449,7 +461,8 @@ func (g *Gateway) watchMembers(ctx context.Context) {
 // longer act (disabled, removed, expired: the token re-check would take
 // up to 30 s), and sends a member whose home was switched off one empty
 // home snapshot. Expiry changes nothing on disk, so this is the check
-// that notices it.
+// that notices it. Then it keeps clients' gateway_info and household
+// frames current (checkClientWire).
 func (g *Gateway) checkMemberConnections() {
 	if g.ws == nil {
 		return
@@ -483,4 +496,6 @@ func (g *Gateway) checkMemberConnections() {
 			g.sendMemberHome(c)
 		}
 	}
+	// gateway_info, shared frames and mutes after household changes.
+	g.checkClientWire()
 }

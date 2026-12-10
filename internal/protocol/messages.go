@@ -270,9 +270,14 @@ type ErrorResponse struct {
 	// that carry one (surface_view_show). Omitted when empty, so every
 	// other error frame is unchanged.
 	RequestID string `json:"request_id,omitempty"`
+	// WidgetID names the home tile a read_only refusal is about. Omitted
+	// when empty, so every other error frame is unchanged.
+	WidgetID string `json:"widget_id,omitempty"`
 }
 
-// GatewayInfo delivers server metadata to the client on connect
+// GatewayInfo delivers server metadata to the client on connect, and again
+// to a member's connections when what they may use changes (and to an
+// owner's shared.v1 connections when the household appears or goes).
 type GatewayInfo struct {
 	BaseMessage
 	AssistantName string            `json:"assistant_name"`

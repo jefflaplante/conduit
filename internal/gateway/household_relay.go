@@ -384,15 +384,12 @@ func (r *relayView) Mute(ctx context.Context, rawSender string, on bool) error {
 	if !on && !humanPresent(ctx) {
 		return errNotLive
 	}
-	person, err := c.resolve(rawSender, r.h.now())
+	id, err := r.senderFor(ctx, c, rawSender)
 	if err != nil {
 		return err
 	}
-	if person.You {
-		return errNoPerson
-	}
-	from, err := principal.Parse(person.ID)
-	if err != nil {
+	from, err := principal.Parse(id)
+	if err != nil || from == r.p {
 		return errNoPerson
 	}
 	s, err := r.h.openStore(true)
@@ -407,6 +404,8 @@ func (r *relayView) Mute(ctx context.Context, rawSender string, on bool) error {
 		action = "relay.unmute"
 	}
 	r.auditRelay(ctx, action, from.ID, 0, true, "")
+	// Every connection of the caller's is sent the new list.
+	r.h.mutesChanged(r.p)
 	return nil
 }
 
