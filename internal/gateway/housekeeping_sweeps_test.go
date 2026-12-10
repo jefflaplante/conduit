@@ -196,10 +196,18 @@ func TestREMJob(t *testing.T) {
 	if !handled || err != nil {
 		t.Fatalf("busy: handled=%v err=%v", handled, err)
 	}
+	// Recorded as skipped (skipped rows never count as a failure streak).
+	var outcome, summary string
+	if err := g.sessions.DB().QueryRow(`SELECT outcome, summary FROM housekeeping_runs WHERE task = ? ORDER BY id DESC LIMIT 1`,
+		maintenance.TaskREMCycle).Scan(&outcome, &summary); err != nil {
+		t.Fatal(err)
+	}
+	if outcome != string(housekeeping.OutcomeSkipped) || !strings.Contains(summary, "not run (busy)") {
+		t.Fatalf("last row = %s %q", outcome, summary)
+	}
 	st, _ := g.housekeepingSvc.runner.States(context.Background())
-	last := st[maintenance.TaskREMCycle].LastRun
-	if last == nil || last.Outcome != housekeeping.OutcomeSkipped || !strings.Contains(last.Summary, "not run (busy)") {
-		t.Fatalf("last run = %+v", last)
+	if st[maintenance.TaskREMCycle].FailStreak != 0 {
+		t.Fatalf("busy REM counted as a failure: %+v", st[maintenance.TaskREMCycle])
 	}
 }
 
