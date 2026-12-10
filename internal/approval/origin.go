@@ -35,10 +35,47 @@ const (
 	MetaChoices = "approval_choices"
 )
 
+// NoticeKind says what a Notice is, for notifiers that render more than
+// its text (the WebSocket notifier, thread sync Phase 3). Text-only
+// channels show Text whatever the kind.
+type NoticeKind string
+
+const (
+	// NoticePrompt asks the human to approve (Code, Choices set).
+	NoticePrompt NoticeKind = "prompt"
+	// NoticeResult is how a ticket ended: done, failed, denied, expired or
+	// cancelled (Code, Decision and Reason set). It goes to the ticket's
+	// origin, which reached the human when it prompted.
+	NoticeResult NoticeKind = "result"
+	// NoticeRejected answers a reply that matched no pending or recent
+	// ticket (a wrong code). It goes to the replier only.
+	NoticeRejected NoticeKind = "rejected"
+	// NoticeAnswered answers a reply to a ticket that is being carried
+	// out or was recently resolved (Code, Decision, Resolving, By, Reason
+	// set). It goes to the replier only and is never a wrong code.
+	NoticeAnswered NoticeKind = "answered"
+)
+
 // Notice is a message delivered to the human on the originating channel.
 type Notice struct {
 	Text    string
 	Choices []Choice
+	// Kind is what the notice is; "" only from callers outside this
+	// package that predate it.
+	Kind NoticeKind
+	// Code is the ticket's code on every notice about one ticket (prompt,
+	// result, answered), so a rich client can attach it to the card
+	// without parsing Text.
+	Code string
+	// Decision, Resolving, By and Reason describe the ticket's state on a
+	// result or answered notice: Resolving is true while an approved
+	// action is still running; By is the answering client's name ("" when
+	// unknown); Reason is why a ticket was denied without a human "no"
+	// (ReasonTurnStopped, ReasonTooManyBadReplies).
+	Decision  Decision
+	Resolving bool
+	By        string
+	Reason    string
 }
 
 // Notifier delivers a Notice to the human who owns the originating turn.
@@ -65,6 +102,11 @@ type Origin struct {
 	// ("you asked about the weather; the agent wants to email a stranger")
 	// is visible (conduit-25lt.2). Set by the gateway, never by the model.
 	RequestText string
+	// TurnID names the turn that runs with this origin. Its pending
+	// approvals are revoked when the turn is stopped (RevokeTurn), and
+	// no approval is registered for it afterwards. "" ties the ticket to
+	// no turn (it then lives until answered or expired).
+	TurnID string
 }
 
 type ctxKeyOrigin struct{}

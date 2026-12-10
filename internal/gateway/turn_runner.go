@@ -92,6 +92,18 @@ type TurnRunner struct {
 	// sync: an archived thread's session is reopened first, or the turn
 	// fails when it cannot be).
 	threadGate func(sessionKey string) error
+	// steerStored, when set, is told a folded message was stored (thread
+	// sync Phase 3 mirrors it to the principal's other live connections).
+	// Called inside the running turn; it must not block.
+	steerStored func(sessionKey string, req TurnRequest, msgID string)
+	// turnStopped, when set, is told a turn was cancelled (/stop,
+	// interrupt, disconnect stop, shutdown): its pending approvals are
+	// revoked (turn_runner_turnid.go). Called after the turn's Finish.
+	turnStopped func(sessionKey, turnID string)
+	// stopApprovals, when set, closes a turn's pending approvals at the
+	// moment it is stopped, under r.mu (it must take no runner lock); the
+	// returned func sends their notices once r.mu is released.
+	stopApprovals func(turnID string) func()
 
 	mu     sync.Mutex
 	queued map[string][]*queuedTurn
@@ -106,6 +118,13 @@ type TurnRunner struct {
 	// steer holds the steering box of each running steerable turn
 	// (conduit-5uw3). Guarded by mu.
 	steer map[string]*steerBox
+	// running names each session's running turn; stoppers records who
+	// stopped a turn, by turn id (turn_runner_turnid.go). Guarded by mu.
+	running  map[string]string
+	stoppers map[string]string
+	// stopCause marks turns stopped deliberately (/stop, interrupt, the
+	// disconnect stop policy, the drain): only they lose their approvals.
+	stopCause map[string]bool
 
 	// subagents tracks parent→child sub-agent sessions for SessionsCancel
 	// and the /stop cascade (conduit-38cz, conduit-31jg.84). Own lock.
@@ -227,6 +246,11 @@ type TurnRequest struct {
 	// steerable.
 	SteerScope string
 
+	// Live delivery (thread sync Phase 3, WebSocket only): the starting
+	// connection's id and hello client name, and the chat request id. They
+	// label mirrored frames and folded messages; "" elsewhere.
+	ClientID, ClientName, RequestID string
+
 	// Principal is who the turn acts for, resolved at ingress (token role,
 	// Telegram pairing, TUI, scheduler, sub-agent parent), never from model
 	// output or client fields. Zero means the entry point has no ingress of
@@ -270,6 +294,9 @@ type TurnResult struct {
 	// UserMessageID is the transcript row of this turn's user message
 	// ("" when the turn was dropped or the message could not be stored).
 	UserMessageID string
+	// ReplyMessageID is the transcript row of the stored reply ("" when
+	// nothing was stored: silent, empty, error, cancelled).
+	ReplyMessageID string
 }
 
 // Delivered reports whether the result carries a reply for the user.
@@ -320,6 +347,9 @@ func NewTurnRunner(store *sessions.Store, router *ai.Router, compactor turnCompa
 		scheduled: make(map[string]string),
 		inflight:  make(map[*turnState]struct{}),
 		steer:     make(map[string]*steerBox),
+		running:   make(map[string]string),
+		stoppers:  make(map[string]string),
+		stopCause: make(map[string]bool),
 		subagents: newSubAgentRegistry(),
 	}
 }
@@ -478,6 +508,7 @@ func (r *TurnRunner) Run(ctx context.Context, req TurnRequest, sink TurnSink) *T
 			r.scheduled[key] = req.ScheduledJob
 		}
 		r.openSteerLocked(key, req) // conduit-5uw3
+		r.running[key] = ts.id
 		ts.snap.Running = true
 	} else {
 		outcome := TurnStopped
@@ -536,12 +567,25 @@ func (r *TurnRunner) Run(ctx context.Context, req TurnRequest, sink TurnSink) *T
 			r.endTurnLocked(ts, outcome)
 			delete(r.scheduled, key)
 			r.closeSteerLocked(key) // conduit-5uw3
+			if r.running[key] == ts.id {
+				delete(r.running, key)
+			}
+			delete(r.stoppers, ts.id)
+			stopped := r.stopCause[ts.id]
+			delete(r.stopCause, ts.id)
 			r.active.mu.Lock()
 			delete(r.active.get(), key)
 			n := len(r.active.get())
 			r.active.mu.Unlock()
 			r.mu.Unlock()
 			r.updateActiveMetric(n)
+			// Backstop: a deliberately stopped turn's approvals end before
+			// the next turn can start (the stop already closed the ones
+			// pending then; this catches one asked for while it unwound).
+			// A deadline or a client going away is not a stop.
+			if r.turnStopped != nil && stopped {
+				r.turnStopped(key, ts.id)
+			}
 			release()
 			if r.busyChanged != nil {
 				r.busyChanged(key)

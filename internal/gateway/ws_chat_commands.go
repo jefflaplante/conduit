@@ -370,7 +370,9 @@ func (g *Gateway) handleWebSocketCommandFromChat(ctx context.Context, client *Cl
 			return
 		}
 		// conduit-31jg.23: running turn + queued turns (TurnRunner.Stop).
-		resp, _ := stopResponse(g.turns().StopTree(sessionKey)) // conduit-31jg.84: + sub-agents
+		// The stopping connection is named on the stopped turn's live
+		// stream_end (thread sync Phase 3).
+		resp, _ := stopResponse(g.liveStop(client, sessionKey)) // conduit-31jg.84: + sub-agents
 		sendResponse(resp)
 
 	case text == "/compact" || strings.HasPrefix(text, "/compact "):

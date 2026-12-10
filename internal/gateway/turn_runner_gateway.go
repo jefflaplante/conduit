@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"conduit/internal/approval"
 	"conduit/internal/monitoring"
 	"conduit/internal/sessions"
 )
@@ -35,8 +36,11 @@ func (g *Gateway) turns() *TurnRunner {
 		g.turnRunner.memberDisplayPrompt = g.memberDisplayPromptFor
 		g.turnRunner.topicProfile = g.topicProfileSession // conduit-331g
 		g.turnRunner.members = gatewayTurnMembers{g}      // multi-user phase 1
-		g.turnRunner.busyChanged = g.threadBusyChanged    // thread sync: busy in the list
+		g.turnRunner.busyChanged = g.turnBusyChanged      // thread sync: busy in the list; live turn settled
 		g.turnRunner.threadGate = g.threadTurnGate        // thread sync: never write to an archived thread
+		g.turnRunner.steerStored = g.liveSteerStored      // thread sync Phase 3: folded messages to live devices
+		g.turnRunner.turnStopped = g.revokeStoppedTurn    // thread sync Phase 3: a stopped turn's approvals end with it
+		g.turnRunner.stopApprovals = g.closeStoppedTurnApprovals
 		// conduit-31jg.88: tools cap their timeout to the drain budget.
 		g.turnRunner.drainDeadline = func() (time.Time, bool) {
 			if g.shutdownMgr == nil {
@@ -75,4 +79,30 @@ func (h gatewayTurnHooks) StateDistillAddendum() string {
 
 func (h gatewayTurnHooks) AfterStateDistill(ctx context.Context, sessionKey, reply, model string) {
 	h.g.maybeWriteSessionState(ctx, sessionKey, reply, model)
+}
+
+// turnBusyChanged is the runner's busyChanged: the thread list's busy
+// state, and the session's ended live turn is forgotten once the runner
+// released the session (ws_threads_live.go).
+func (g *Gateway) turnBusyChanged(key string) {
+	g.liveTurns().settle(key)
+	g.threadBusyChanged(key)
+}
+
+// revokeStoppedTurn denies the pending approvals a stopped turn asked for,
+// on whatever channel (thread sync Phase 3, decision M5): the human stopped
+// the work they belong to. An approval of a turn that ended normally stays
+// answerable.
+func (g *Gateway) revokeStoppedTurn(_ string, turnID string) {
+	if g.approvals != nil {
+		g.approvals.RevokeTurn(turnID, approval.ReasonTurnStopped)
+	}
+}
+
+// closeStoppedTurnApprovals closes a turn's pending approvals at the
+// moment it is stopped, under the runner's lock (approval.Manager.StopTurn
+// takes only its own lock); the returned func sends the notices.
+func (g *Gateway) closeStoppedTurnApprovals(turnID string) func() {
+	_, finish := g.approvals.StopTurn(turnID, approval.ReasonTurnStopped)
+	return finish
 }

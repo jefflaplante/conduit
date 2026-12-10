@@ -46,6 +46,7 @@ func (u *userMsgStamp) Finish(ctx context.Context, res *TurnResult) {
 func (r *TurnRunner) runLocked(ctx, parentCtx context.Context, req TurnRequest, sink TurnSink, ts *turnState) func() {
 	session := req.Session
 	key := session.Key
+	ctx = withTurnID(ctx, ts.id)
 
 	// Refresh the session: while this turn was queued the previous one may
 	// have updated model/cost/warning context.
@@ -152,6 +153,7 @@ func (r *TurnRunner) runLocked(ctx, parentCtx context.Context, req TurnRequest, 
 	if req.Origin != nil {
 		o := *req.Origin
 		o.SessionKey = key
+		o.TurnID = ts.id // a stopped turn's approvals are revoked
 		if o.RequestText == "" {
 			// conduit-25lt.2: approval prompts show what the human asked.
 			// StoreText is what they typed when Text is an internal prompt.
@@ -290,8 +292,10 @@ func (r *TurnRunner) runLocked(ctx, parentCtx context.Context, req TurnRequest, 
 			if src := untrusted.List(); len(src) > 0 {
 				md = map[string]string{types.MetaUntrustedSources: strings.Join(src, ",")}
 			}
-			if _, aerr := r.sessions.AddMessage(key, "assistant", stored, md); aerr != nil {
+			if m, aerr := r.sessions.AddMessage(key, "assistant", stored, md); aerr != nil {
 				r.logger.Error("turn: error saving AI message", "session_key", key, "error", aerr)
+			} else if m != nil {
+				res.ReplyMessageID = m.ID
 			}
 		}
 	} else if res.Silent {

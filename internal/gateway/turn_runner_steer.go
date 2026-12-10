@@ -195,5 +195,8 @@ func (r *TurnRunner) persistSteered(key, parentMsgID string, req TurnRequest) st
 		r.logger.Error("steering: error saving folded user message", "session_key", key, "error", fmt.Errorf("save user message: %w", err))
 		return ""
 	}
+	if r.steerStored != nil {
+		r.steerStored(key, req, m.ID)
+	}
 	return m.ID
 }

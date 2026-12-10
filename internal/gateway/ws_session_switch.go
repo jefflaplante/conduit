@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"conduit/internal/protocol"
+	"conduit/internal/sessions"
 )
 
 // handleWebSocketSessionSwitch handles session management requests
@@ -61,8 +62,12 @@ func (g *Gateway) handleWebSocketSessionSwitch(client *Client, msg *protocol.Ses
 
 		client.SetSessionKey(session.Key) // conduit-31jg.25
 
-		// Get message history for the session
-		messages, _ := g.sessions.GetMessages(session.Key, 100)
+		// Get message history for the session (none when a threads.v1
+		// client asked for none: it pages history with thread_history).
+		var messages []sessions.Message
+		if !(client.ThreadsCapable() && msg.HistoryOff()) {
+			messages, _ = g.sessions.GetMessages(session.Key, 100)
+		}
 		var history []protocol.MessageInfo
 		for _, m := range messages {
 			history = append(history, protocol.MessageInfo{
@@ -88,6 +93,8 @@ func (g *Gateway) handleWebSocketSessionSwitch(client *Client, msg *protocol.Ses
 		// stands, including whether a turn is still running in it: that
 		// is how a client that reconnects picks its work back up.
 		g.sendSessionInfo(client, session.Key)
+		// A live connection opening a session mid-turn is caught up.
+		g.liveJoin(client, session.Key)
 
 	case "history", "watch":
 		// Read a session's recent messages without moving to it. A rich
@@ -120,7 +127,10 @@ func (g *Gateway) handleWebSocketSessionSwitch(client *Client, msg *protocol.Ses
 			client.Watch(session.Key)
 			answer = "watched"
 		}
-		messages, _ := g.sessions.GetMessages(session.Key, 200)
+		var messages []sessions.Message
+		if !(msg.Action == "watch" && client.ThreadsCapable() && msg.HistoryOff()) {
+			messages, _ = g.sessions.GetMessages(session.Key, 200)
+		}
 		history := make([]protocol.MessageInfo, 0, len(messages))
 		for _, m := range messages {
 			history = append(history, protocol.MessageInfo{Role: m.Role, Content: m.Content, Timestamp: m.Timestamp})
@@ -138,6 +148,7 @@ func (g *Gateway) handleWebSocketSessionSwitch(client *Client, msg *protocol.Ses
 		})
 		if msg.Action == "watch" {
 			g.sendSessionInfo(client, session.Key)
+			g.liveJoin(client, session.Key)
 		}
 
 	case "policy":

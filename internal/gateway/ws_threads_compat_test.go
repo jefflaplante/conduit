@@ -19,7 +19,7 @@ import (
 // threads.v1 gets exactly the frames it got before thread sync existed,
 // whether or not other devices of the same principal use threads.
 
-var volatileFields = regexp.MustCompile(`"(id|timestamp|created_at|last_message)":"[^"]*"`)
+var volatileFields = regexp.MustCompile(`"(id|timestamp|created_at|last_message|message_id|user_message_id)":"[^"]*"`)
 
 // normalizeFrame replaces values that differ between runs (ids, times,
 // session keys) and keeps everything else, field order included.

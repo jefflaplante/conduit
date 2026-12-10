@@ -32,6 +32,9 @@ type turnProvider struct {
 	fail func(n int) error
 	// toolCalls, when set, returns call n's tool calls (conduit-5uw3).
 	toolCalls func(n int) []ai.ToolCall
+	// honorCancel: a call made with a done context fails at once, as a
+	// real provider's request would.
+	honorCancel bool
 }
 
 func newTurnProvider() *turnProvider {
@@ -56,6 +59,10 @@ func (p *turnProvider) Name() string { return "turnprov" }
 
 func (p *turnProvider) GenerateResponse(ctx context.Context, req *ai.GenerateRequest) (*ai.GenerateResponse, error) {
 	p.mu.Lock()
+	if p.honorCancel && ctx.Err() != nil {
+		p.mu.Unlock()
+		return nil, ctx.Err()
+	}
 	p.calls++
 	n := p.calls
 	msgs := append([]ai.ChatMessage(nil), req.Messages...)

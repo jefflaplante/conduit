@@ -77,11 +77,13 @@ type Client struct {
 	// ops reach it (ws_threads.go). Guarded by mu.
 	threadsAllowed bool
 	threads        bool
-	sharedSpace    bool     // declared shared.v1 and its principal may share (ws_shared.go)
-	clientName     string   // what the client called itself in client_hello, sanitized (rich_client_display.go)
-	clientTools    []string // tools it declared in client_hello and the gateway accepted (rich_client_calls.go)
-	done           chan struct{}
-	doneOnce       sync.Once
+	// live: it also negotiated threads.live.v1 (ws_threads_live.go).
+	live        bool
+	sharedSpace bool     // declared shared.v1 and its principal may share (ws_shared.go)
+	clientName  string   // what the client called itself in client_hello, sanitized (rich_client_display.go)
+	clientTools []string // tools it declared in client_hello and the gateway accepted (rich_client_calls.go)
+	done        chan struct{}
+	doneOnce    sync.Once
 	// overflowOnce guards closing a client that stopped reading (ws_chat.go).
 	overflowOnce sync.Once
 	// control bounds the session and command requests one connection may

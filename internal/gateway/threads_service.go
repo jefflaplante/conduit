@@ -249,7 +249,7 @@ func (g *Gateway) threadBusyChanged(sessionKey string) {
 	}
 	svc.busyMu.Lock()
 	defer svc.busyMu.Unlock()
-	busy := g.turns().Busy(sessionKey)
+	busy := g.sessionBusy(sessionKey)
 	count := t.MessageCount
 	op := &protocol.ThreadOp{
 		BaseMessage: threadBase(protocol.TypeThreadOp),

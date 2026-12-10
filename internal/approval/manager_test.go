@@ -228,8 +228,10 @@ func TestRequest_PromptsAndApproveRunsOnce(t *testing.T) {
 	if got := c.get(); len(got) != 1 {
 		t.Fatalf("reuse ran the action again: %v", got)
 	}
-	if !strings.Contains(ch.last().Text, "No pending approval") {
-		t.Fatalf("reuse should be rejected, got %q", ch.last().Text)
+	// The same human answering again is told how it ended, not that the
+	// code is wrong (thread sync Phase 3, M1).
+	if n := ch.last(); n.Kind != NoticeAnswered || n.Decision != DecisionApproved || n.Resolving {
+		t.Fatalf("reuse should be answered as already approved, got %+v", n)
 	}
 	rmu.Lock()
 	defer rmu.Unlock()
@@ -588,5 +590,14 @@ func TestPromptNotice_RequestAndPurpose(t *testing.T) {
 	plain := promptNotice(Ticket{Code: "ABC234", ExpiresAt: time.Now()}, Action{Title: "x"}, time.Minute, "")
 	if strings.Contains(plain.Text, "You asked") || strings.Contains(plain.Text, "purpose") {
 		t.Fatalf("empty context must add no lines:\n%s", plain.Text)
+	}
+}
+
+// An approval prompt carries its code for rich clients (thread sync
+// Phase 3: approval_code); other notices carry none.
+func TestPromptNotice_Code(t *testing.T) {
+	n := promptNotice(Ticket{Code: "ABC234", ExpiresAt: time.Now()}, Action{Title: "Send"}, time.Minute, "")
+	if n.Code != "ABC234" {
+		t.Fatalf("code = %q", n.Code)
 	}
 }

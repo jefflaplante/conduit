@@ -260,6 +260,7 @@ func (g *Gateway) handleClientHello(client *Client, msg *protocol.ClientHello) {
 	// Thread sync (ws_threads.go): the snapshot goes out now, whatever the
 	// surface; nothing is sent to a connection that did not declare it.
 	g.handleThreadsHello(client, hasCapability(msg.Capabilities, protocol.CapabilityThreadsV1))
+	g.handleThreadsLiveHello(client, hasCapability(msg.Capabilities, protocol.CapabilityThreadsLiveV1))
 	if !client.SurfaceCapable() {
 		// Session info does not depend on the surface.
 		g.sendSessionInfo(client, msg.SessionKey)
