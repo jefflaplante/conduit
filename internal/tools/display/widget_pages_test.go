@@ -69,6 +69,9 @@ func TestWidgetHomePages(t *testing.T) {
 	if ok, _ := run(map[string]interface{}{"action": "place", "id": "weather"}); ok {
 		t.Fatal("place with nothing to change was accepted")
 	}
+	if ok, out := run(map[string]interface{}{"action": "place", "id": "weather", "page": "2"}); !ok || !strings.Contains(out, "already there") || strings.Contains(out, "Saved") {
+		t.Fatalf("place where it is: %v %s", ok, out)
+	}
 	if ok, out := run(map[string]interface{}{"action": "place", "id": "nope", "page": "1"}); ok || !strings.Contains(out, "pages are") {
 		t.Fatalf("place unknown tile: %v %s", ok, out)
 	}
@@ -105,8 +108,28 @@ func TestWidgetHomePages(t *testing.T) {
 		t.Fatalf("pages in list = %+v", listed.Pages)
 	}
 
+	// Tiles are listed per page in the order clients draw them: a tile
+	// with no stored order sorts at 1000, after one at order 999.
+	for _, args := range []map[string]interface{}{
+		{"action": "put", "slot": "home", "id": "late", "page": "3", "order": float64(999), "root": map[string]interface{}{"type": "divider"}},
+		{"action": "put", "slot": "home", "id": "power", "root": map[string]interface{}{"type": "divider"}}, // keeps page 3 and order 0
+	} {
+		if ok, out := run(args); !ok {
+			t.Fatal(out)
+		}
+	}
+	if ok, out := run(map[string]interface{}{"action": "pages"}); !ok || !strings.Contains(out, `"name":"Energy","tiles":["late","power"]`) {
+		t.Fatalf("pages order: %v %s", ok, out)
+	}
+	if ok, out := run(map[string]interface{}{"action": "put", "slot": "home", "id": "late", "root": map[string]interface{}{"type": "divider"}}); !ok {
+		t.Fatal(out)
+	}
+	if w, _ := hub.HomeWidget("late"); w.Order != 999 || w.Page != "energy" {
+		t.Fatalf("a put without order moved the tile: %+v", w)
+	}
+
 	// page_remove: tiles go to page 1; the last page stays.
-	if ok, out := run(map[string]interface{}{"action": "page_remove", "page": "3"}); !ok || !strings.Contains(out, "Page Energy removed; 1 tile(s) moved to page 1") {
+	if ok, out := run(map[string]interface{}{"action": "page_remove", "page": "3"}); !ok || !strings.Contains(out, "Page Energy removed; 2 tile(s) moved to page 1") {
 		t.Fatalf("remove: %v %s", ok, out)
 	}
 	if w, _ := hub.HomeWidget("power"); w.Page != "main" {

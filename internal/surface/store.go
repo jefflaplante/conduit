@@ -140,7 +140,8 @@ func (s *Store) stamp() string { return s.now().UTC().Format(time.RFC3339) }
 // them. Each is validated again (the schema may have changed since it was
 // saved); the ids of widgets that no longer validate are returned. Only
 // the home screen uses it, so a widget with no scene is kept as a
-// placement-only entry (home_pages.go) rather than validated.
+// placement-only entry (home_pages.go) when its id is a built-in tile's,
+// and dropped otherwise.
 func (s *Store) restore(sessionKey string, widgets []*Widget) (dropped []string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -152,11 +153,15 @@ func (s *Store) restore(sessionKey string, widgets []*Widget) (dropped []string)
 			}
 			continue
 		}
-		if !w.PlacementOnly() {
-			if _, err := Validate(w.Root, s.lim); err != nil {
+		if w.PlacementOnly() {
+			// Only a client's built-in tile can be drawn without a scene.
+			if !IsHomeBuiltIn(w.ID) {
 				dropped = append(dropped, w.ID)
 				continue
 			}
+		} else if _, err := Validate(w.Root, s.lim); err != nil {
+			dropped = append(dropped, w.ID)
+			continue
 		}
 		copy := *w
 		st.widgets[w.ID] = &copy

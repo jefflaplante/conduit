@@ -78,6 +78,9 @@ func (t *WidgetTool) pageAction(ctx context.Context, action string, args map[str
 		if err != nil {
 			return t.pageFailure("invalid_parameter", err.Error())
 		}
+		if res.Unchanged {
+			return &types.ToolResult{Success: true, Content: "Home tile " + id + " is already there; nothing changed. " + t.whereIs(id)}
+		}
 		return homeOutcome("Home tile "+id+" placed", res, t.whereIs(id))
 
 	case "page_set":
@@ -120,8 +123,11 @@ func (t *WidgetTool) whereIs(id string) string {
 	}
 	for _, e := range home {
 		if e.ID == id {
-			return fmt.Sprintf("It is on page %d, %s, order %d.", e.PageNumber, e.PageName, e.Order)
+			return fmt.Sprintf("It is on page %d, %s, order %d.", e.PageNumber, e.PageName, e.HomeOrder())
 		}
+	}
+	if surface.IsHomeBuiltIn(id) {
+		return fmt.Sprintf("It is on page 1 at the client's default place (order %d).", surface.DefaultHomeOrder(id))
 	}
 	return ""
 }
@@ -157,10 +163,12 @@ func (t *WidgetTool) homeList() ([]homeListEntry, []homePageEntry, error) {
 		pages[i] = homePageEntry{Number: i + 1, ID: p.ID, Name: p.Name, Tiles: []string{}}
 		index[p.ID] = i
 	}
+	// In the order clients draw them: stored order, else the default
+	// (built-in tiles 10 to 50, any other 1000), then id.
 	sorted := append([]*surface.Widget(nil), snap.Widgets...)
 	sort.SliceStable(sorted, func(i, j int) bool {
-		if sorted[i].Order != sorted[j].Order {
-			return sorted[i].Order < sorted[j].Order
+		if a, b := sorted[i].HomeOrder(), sorted[j].HomeOrder(); a != b {
+			return a < b
 		}
 		return sorted[i].ID < sorted[j].ID
 	})

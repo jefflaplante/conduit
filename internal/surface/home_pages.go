@@ -83,7 +83,29 @@ func checkPageName(name string) (string, error) {
 	if n := len([]rune(clean)); n > MaxPageNameLen {
 		return "", verr("name", "is %d characters, limit is %d", n, MaxPageNameLen)
 	}
+	if _, err := strconv.Atoi(clean); err == nil {
+		return "", verr("name", "%q is a number, and a number always means a page position; give the page a name with a letter in it", clean)
+	}
 	return clean, nil
+}
+
+// nameConflict says why a page other than except cannot be called name:
+// another page has that name, or has it as its id (a reference tries ids
+// before names, so the page could never be named by it). Compared
+// case-insensitively.
+func nameConflict(pages []Page, name, except string) error {
+	for _, p := range pages {
+		if p.ID == except {
+			continue
+		}
+		if strings.EqualFold(p.Name, name) {
+			return verr("name", "%q is already a page name; %s", name, DescribePages(pages))
+		}
+		if strings.EqualFold(p.ID, name) {
+			return verr("name", "%q is the id of page %q, so the name would always mean that page; %s", name, p.Name, DescribePages(pages))
+		}
+	}
+	return nil
 }
 
 // pageIDFromName derives a page id from a name: lowercase ASCII letters and

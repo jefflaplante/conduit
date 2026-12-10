@@ -688,7 +688,8 @@ its number or its name, tried in that order.
 {"action": "place", "id": "weather", "page": "Energy"}
 ```
 
-Page changes need the same authority as other home changes (a live owner
+Page names cannot be a number or another page's id. A `put` without
+`page` or `order` keeps the tile's page and order. Page changes need the same authority as other home changes (a live owner
 turn or a scheduled one); `pages` needs none. `list` shows each home tile's
 page number and name.
 

@@ -233,12 +233,57 @@ func TestPagesAddRenameMoveAndLimits(t *testing.T) {
 		t.Fatalf("tenth page: %v", err)
 	}
 	// Every page change was a home.pages op to paged clients and a home
-	// snapshot to the others, at the same consecutive revisions.
+	// snapshot to the others, at the same consecutive revisions; moving a
+	// page to the front first pinned the built-in tiles to the old first
+	// page (placement-only puts, snapshots for the others).
+	pins := 0
 	for i, ch := range rec.changes {
-		if ch.Paged.Op != OpHomePages || len(ch.Paged.Pages) < 2 || ch.Legacy.Op != OpSnapshot ||
-			ch.Legacy.Pages != nil || ch.Paged.Rev != uint64(i+1) || ch.Legacy.Rev != ch.Paged.Rev {
+		if ch.Legacy.Op != OpSnapshot || ch.Legacy.Pages != nil || ch.Paged.Rev != uint64(i+1) || ch.Legacy.Rev != ch.Paged.Rev {
 			t.Fatalf("change %d = %+v / %+v", i, ch.Paged, ch.Legacy)
 		}
+		switch ch.Paged.Op {
+		case OpHomePages:
+			if len(ch.Paged.Pages) < 2 {
+				t.Fatalf("change %d pages = %+v", i, ch.Paged.Pages)
+			}
+		case OpWidgetPut:
+			if !ch.Paged.Widget.PlacementOnly() || ch.Paged.Widget.Page != "main" {
+				t.Fatalf("change %d put %+v", i, ch.Paged.Widget)
+			}
+			pins++
+		default:
+			t.Fatalf("change %d op %s", i, ch.Paged.Op)
+		}
+	}
+	if pins != len(HomeBuiltInTiles) {
+		t.Fatalf("%d built-in tiles pinned, want %d", pins, len(HomeBuiltInTiles))
+	}
+}
+
+// A page name can be neither another page's id nor a number: a reference
+// would always mean that page, or that position.
+func TestPageNameConflicts(t *testing.T) {
+	hub, _, _ := newPagedHub(t)
+	if _, _, err := hub.SetHomePage("", "Main", 0); err == nil || !strings.Contains(err.Error(), "is the id of page") {
+		t.Fatalf("a new page named after page 1's id: %v", err)
+	}
+	if _, _, err := hub.SetHomePage("", "Energy", 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := hub.SetHomePage("2", "main", 0); err == nil || !strings.Contains(err.Error(), "is the id of page") {
+		t.Fatalf("page 2 renamed to page 1's id: %v", err)
+	}
+	for _, name := range []string{"3", " 12 ", "-1"} {
+		if _, _, err := hub.SetHomePage("2", name, 0); err == nil || !strings.Contains(err.Error(), "is a number") {
+			t.Fatalf("renamed to %q: %v", name, err)
+		}
+	}
+	// A page may keep (or take) its own id as its name.
+	if _, _, err := hub.SetHomePage("2", "energy", 0); err != nil {
+		t.Fatalf("own id as name: %v", err)
+	}
+	if got := pageNames(t, hub); got != "main=Home,energy=energy" {
+		t.Fatalf("pages: %q", got)
 	}
 }
 
@@ -289,43 +334,6 @@ func TestRemovePageMovesTiles(t *testing.T) {
 	}
 	if _, _, _, err := hub.RemoveHomePage("1"); err == nil || !strings.Contains(err.Error(), "last page") {
 		t.Fatalf("removing the last page: %v", err)
-	}
-}
-
-// When another page becomes the first, tiles with no page recorded stay
-// where they were; that is storage only, so nothing is sent for them.
-func TestFirstPageChangeKeepsUnplacedTiles(t *testing.T) {
-	hub, p, rec := newPagedHub(t)
-	if _, err := hub.ApplyHome(homePut("a", nil)); err != nil {
-		t.Fatal(err)
-	}
-	if w, _ := hub.HomeWidget("a"); w.Page != "" {
-		t.Fatalf("a new tile recorded page %q", w.Page)
-	}
-	rec.changes = nil
-	if _, _, err := hub.SetHomePage("", "Energy", 1); err != nil {
-		t.Fatal(err)
-	}
-	if got := tilePages(t, hub); got != "a:main:0" {
-		t.Fatalf("tile followed the new first page: %q", got)
-	}
-	if got := rec.ops(true); got != "home.pages@2" {
-		t.Fatalf("ops: %q", got)
-	}
-	if p.saved[0].Page != "main" {
-		t.Fatalf("saved page = %q", p.saved[0].Page)
-	}
-	// Removing the first page sends its unplaced tiles to the new first.
-	if _, _, err := hub.SetHomePage("main", "", 1); err != nil {
-		t.Fatal(err)
-	}
-	if _, moved, _, err := hub.RemoveHomePage("main"); err != nil || moved != 1 {
-		t.Fatalf("remove: %d %v", moved, err)
-	}
-	// Page 1 holds the client's built-in tiles at 10 to 50, so the end of
-	// it is 51.
-	if got := tilePages(t, hub); got != "a:energy:51" {
-		t.Fatalf("after removing the first page: %q", got)
 	}
 }
 
@@ -480,53 +488,23 @@ func TestPlaceHome(t *testing.T) {
 	}
 }
 
-// A client without pages sees one revision sequence with no gaps, whatever
-// mix of ops the home screen goes through.
-// The end of a page counts tiles with no stored order where the client
-// sorts them: built-in tiles at 10 to 50, any other at 1000 (the cap).
-func TestEndOfPageUsesClientDefaults(t *testing.T) {
-	hub, _, _ := newPagedHub(t)
-	if _, _, err := hub.SetHomePage("", "Energy", 0); err != nil {
-		t.Fatal(err)
+// A saved row with no scene is kept only for a built-in tile id; any other
+// is dropped at load, and the gateway is told once.
+func TestLoadDropsSceneLessCustomRows(t *testing.T) {
+	p := &memPagesPersister{}
+	p.saved = []*Widget{{ID: "weather", Page: "main"}, {ID: "ghost"}, {ID: "ok", Root: Node{"type": "divider"}}}
+	hub := NewHub(NewStore(DefaultLimits(), 0))
+	hub.SetHomePersister(p)
+	var told [][]string
+	hub.SetHomeLoadWarner(func(ids []string) { told = append(told, ids) })
+	if got := tilePages(t, hub); got != "ok:main:0,weather:main:0" {
+		t.Fatalf("loaded: %q", got)
 	}
-	put := func(id, page string, order int) {
-		t.Helper()
-		op := homePut(id, nil)
-		op.Widget.Page, op.Widget.Order = page, order
-		if _, err := hub.ApplyHome(op); err != nil {
-			t.Fatal(err)
-		}
-	}
-	put("x", "energy", 0)
-	put("y", "main", 7)
-	if DefaultHomeOrder("markets") != 30 || DefaultHomeOrder("x") != MaxHomeOrder {
-		t.Fatal("default orders differ from the client's")
-	}
-	// Page 1: the built-in tiles with no widget (10..50) beat y's 7.
-	if _, err := hub.PlaceHome(Placement{ID: "weather", Page: "energy", ByUser: true}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := hub.PlaceHome(Placement{ID: "system", Page: "main", Order: intPtr(3)}); err != nil {
-		t.Fatal(err)
-	}
-	// weather (moved off page 1) and system (stored 3) no longer count at
-	// their defaults: the highest left on page 1 is news at 40.
-	if _, err := hub.PlaceHome(Placement{ID: "calendar", Page: "energy", ByUser: true}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := hub.PlaceHome(Placement{ID: "calendar", Page: "main", ByUser: true}); err != nil {
-		t.Fatal(err)
-	}
-	if w, _ := hub.HomeWidget("calendar"); w.Order != 41 {
-		t.Fatalf("calendar back on page 1 at %d, want 41", w.Order)
-	}
-	// Page 2 has x with no stored order (1000): the end is the cap.
-	if w, _ := hub.HomeWidget("weather"); w.Order != MaxHomeOrder {
-		t.Fatalf("weather on page 2 at %d, want %d", w.Order, MaxHomeOrder)
+	_, _ = hub.HomePages()
+	if len(told) != 1 || strings.Join(told[0], ",") != "ghost" {
+		t.Fatalf("warned %v", told)
 	}
 }
-
-func intPtr(n int) *int { return &n }
 
 func TestLegacyClientSeesNoRevisionGap(t *testing.T) {
 	hub, _, rec := newPagedHub(t)
@@ -586,6 +564,42 @@ func TestLegacyFormIsUnchanged(t *testing.T) {
 	}
 	if got, _ := json.Marshal(mustSnap(t, empty, true)); string(got) != `{"op":"snapshot","rev":0,"pages":[{"id":"main","name":"Home"}]}` {
 		t.Fatalf("empty paged snapshot: %s", got)
+	}
+}
+
+// widget.patch, widget.remove and widget.clear reach a client without
+// pages exactly as before. The expected bytes were captured from what
+// origin/main (cac2980) delivers for the same ops, not written by hand.
+func TestLegacyPatchRemoveClearUnchanged(t *testing.T) {
+	hub, _, rec := newPagedHub(t)
+	if _, _, err := hub.SetHomePage("", "Energy", 0); err != nil {
+		t.Fatal(err)
+	}
+	rec.changes = nil
+	steps := []*Op{
+		{Op: OpWidgetPut, Widget: &Widget{ID: "note", Title: "Note", Order: 2, Span: 2, Page: "energy",
+			Root: Node{"type": "stack", "children": []interface{}{map[string]interface{}{"type": "metric", "id": "now", "label": "Now", "value": "12"}}}}},
+		{Op: OpWidgetPatch, WidgetID: "note", NodeID: "now", Node: Node{"type": "metric", "id": "now", "label": "Now", "value": "13"}},
+		{Op: OpWidgetRemove, WidgetID: "note"},
+		{Op: OpWidgetClear},
+	}
+	for _, op := range steps {
+		if _, err := hub.ApplyHome(op); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Revisions start one later than on main: the page add took rev 1.
+	want := []string{
+		`{"op":"widget.patch","rev":3,"widget_id":"note","node_id":"now","node":{"id":"now","label":"Now","type":"metric","value":"13"}}`,
+		`{"op":"widget.remove","rev":4,"widget_id":"note"}`,
+		`{"op":"widget.clear","rev":5}`,
+	}
+	for i, w := range want {
+		for _, form := range []*Op{rec.changes[i+1].Legacy, rec.changes[i+1].Paged} {
+			if got, _ := json.Marshal(form); string(got) != w {
+				t.Fatalf("op %d:\n got %s\nwant %s", i, got, w)
+			}
+		}
 	}
 }
 

@@ -29,6 +29,10 @@ func (g *Gateway) initSurfaceHome(hub *surface.Hub) {
 	}})
 	hub.SetHomeDeliverer(g.deliverHomeOp)
 	hub.SetRefreshScheduler(homeRefresher{g: g})
+	hub.SetHomeLoadWarner(func(ids []string) {
+		g.logger.Warn("saved home tiles were left out: their scene no longer validates, or they have no scene and are not a built-in tile",
+			"tiles", ids)
+	})
 }
 
 // HomeCapable reports whether the client is shown the home screen.

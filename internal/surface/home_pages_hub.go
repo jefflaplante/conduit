@@ -1,9 +1,6 @@
 package surface
 
-import (
-	"fmt"
-	"sort"
-)
+import "fmt"
 
 // The hub's operations on home pages: the live page list, moving tiles
 // between pages, and adding, renaming, reordering and removing pages.
@@ -44,62 +41,6 @@ func effectivePage(w *Widget, pages []Page) string {
 		return w.Page
 	}
 	return pages[0].ID
-}
-
-// DefaultHomeOrder is where a client sorts a home tile that has no stored
-// order (Order 0): the built-in tiles at 10, 20, 30, 40 and 50 in the order
-// of HomeBuiltInTiles, any other tile at MaxHomeOrder.
-func DefaultHomeOrder(id string) int {
-	for i, b := range HomeBuiltInTiles {
-		if b == id {
-			return (i + 1) * 10
-		}
-	}
-	return MaxHomeOrder
-}
-
-// MaxHomeOrder is the highest order a home tile may have.
-const MaxHomeOrder = 1000
-
-// effectiveOrder is the order a client sorts w by.
-func effectiveOrder(w *Widget) int {
-	if w.Order != 0 {
-		return w.Order
-	}
-	return DefaultHomeOrder(w.ID)
-}
-
-// endOfPageLocked is the order that puts a tile after every tile on pageID
-// (the tiles in except are left out), counting a tile with no stored order
-// at the position the client gives it (DefaultHomeOrder). On the first page
-// the client's built-in tiles that have no home widget count too, since
-// that is where the client draws them. The result is capped at
-// MaxHomeOrder, so behind a tile with no stored order (other than a
-// built-in one) a moved tile ties with it at MaxHomeOrder.
-func (h *Hub) endOfPageLocked(pageID string, except map[string]bool, pages []Page) int {
-	highest := 0
-	saved := map[string]bool{}
-	for _, w := range h.home.store.Snapshot(homeKey).Widgets {
-		saved[w.ID] = true
-		if !except[w.ID] && effectivePage(w, pages) == pageID {
-			if o := effectiveOrder(w); o > highest {
-				highest = o
-			}
-		}
-	}
-	if pageID == pages[0].ID {
-		for _, id := range HomeBuiltInTiles {
-			if !saved[id] && !except[id] {
-				if o := DefaultHomeOrder(id); o > highest {
-					highest = o
-				}
-			}
-		}
-	}
-	if highest >= MaxHomeOrder {
-		return MaxHomeOrder
-	}
-	return highest + 1
 }
 
 // Placement says where a home tile goes. Zero fields keep what the tile has.
@@ -161,18 +102,19 @@ func (h *Hub) PlaceHome(p Placement) (*Result, error) {
 	if to != from {
 		next.Page = to
 	}
+	// Tiles that must take explicit orders first, so the moved tile fits
+	// after them without a tie (endSlotsLocked).
+	var renumber []*Widget
 	switch {
-	case p.ByUser:
-		if to != from {
-			next.Order = h.endOfPageLocked(to, map[string]bool{p.ID: true}, pages)
-		}
-	case p.Order != nil:
-		if *p.Order < -1000 || *p.Order > 1000 {
+	case p.Order != nil && !p.ByUser:
+		if *p.Order < -MaxHomeOrder || *p.Order > MaxHomeOrder {
 			return nil, verr("order", "must be between -1000 and 1000")
 		}
 		next.Order = *p.Order
 	case to != from:
-		next.Order = h.endOfPageLocked(to, map[string]bool{p.ID: true}, pages)
+		var orders []int
+		orders, renumber = h.endSlotsLocked(to, map[string]bool{p.ID: true}, pages, 1)
+		next.Order = orders[0]
 	}
 	if !p.ByUser && p.Span != 0 {
 		if p.Span < 1 || p.Span > MaxHomeSpan {
@@ -190,18 +132,44 @@ func (h *Hub) PlaceHome(p Placement) (*Result, error) {
 	}
 
 	before := h.homeWidgetsLocked()
+	res := &Result{}
+	ops, warnings := h.placeAllLocked(renumber)
+	res.Warnings = append(res.Warnings, warnings...)
 	op, err := h.home.store.place(homeKey, next, true)
 	if err != nil {
-		return nil, err
+		if len(ops) == 0 {
+			return nil, err
+		}
+		res.Warnings = append(res.Warnings, fmt.Sprintf("tile %s could not be moved: %v", next.ID, err))
+	} else {
+		ops = append(ops, op)
 	}
-	res := &Result{Rev: op.Rev}
+	res.Rev = h.home.store.Snapshot(homeKey).Rev
 	if h.home.persister != nil {
 		if err := h.home.persister.SaveHome(h.home.store.Snapshot(homeKey).Widgets); err != nil {
 			res.Warnings = append(res.Warnings, "the change is shown but could not be saved, so it will be lost on restart: "+err.Error())
 		}
 	}
-	res.Delivered = h.emitLocked(op, before)
+	for _, op := range ops {
+		res.Delivered = h.emitLocked(op, before)
+	}
 	return res, nil
+}
+
+// placeAllLocked stores each tile's new place as its own op and returns
+// the ops, in order. A tile that cannot be stored becomes a warning.
+func (h *Hub) placeAllLocked(tiles []*Widget) ([]*Op, []string) {
+	var ops []*Op
+	var warnings []string
+	for _, w := range tiles {
+		op, err := h.home.store.place(homeKey, w, true)
+		if err != nil {
+			warnings = append(warnings, fmt.Sprintf("tile %s could not be moved: %v", w.ID, err))
+			continue
+		}
+		ops = append(ops, op)
+	}
+	return ops, warnings
 }
 
 // SetHomePage adds, renames or moves a page. With ref "" it adds a page
@@ -225,8 +193,8 @@ func (h *Hub) SetHomePage(ref, name string, number int) (Page, *Result, error) {
 		if err != nil {
 			return Page{}, nil, err
 		}
-		if nameTaken(old, clean, "") {
-			return Page{}, nil, verr("name", "%q is already a page name; %s", clean, DescribePages(old))
+		if err := nameConflict(old, clean, ""); err != nil {
+			return Page{}, nil, err
 		}
 		if number < 0 || number > len(old)+1 {
 			return Page{}, nil, verr("number", "must be 1 to %d", len(old)+1)
@@ -253,8 +221,8 @@ func (h *Hub) SetHomePage(ref, name string, number int) (Page, *Result, error) {
 		if err != nil {
 			return Page{}, nil, err
 		}
-		if nameTaken(old, clean, old[i].ID) {
-			return Page{}, nil, verr("name", "%q is already a page name; %s", clean, DescribePages(old))
+		if err := nameConflict(old, clean, old[i].ID); err != nil {
+			return Page{}, nil, err
 		}
 		next[i].Name = clean
 	}
@@ -313,61 +281,73 @@ func samePages(a, b []Page) bool {
 
 // commitPagesLocked replaces the page list old with next (removed is the
 // id of a page that is gone, or ""), keeps every tile on its page, saves,
-// and sends the ops: first a widget.put for each tile that moved, then the
-// home.pages op, so a client never holds a tile whose page it does not
-// know.
+// and sends the ops: first a widget.put for each tile whose place changed,
+// then the home.pages op, so a client never holds a tile whose page it
+// does not know.
 //
 // Tiles with no page recorded are on the first page. When the first page
-// changes (a page added or moved to position 1), such tiles are recorded
-// on the page they were on, so they do not follow the new first page;
-// that is storage only and sends nothing, since their page did not change.
-// Tiles of a removed page go to the end of the first remaining page.
+// changes while the old first page stays (a page added or moved to
+// position 1), every tile keeps its page:
+//   - a saved tile with no page recorded gets the old first page recorded;
+//     that is storage only and sends nothing, since its page did not change;
+//   - each of the client's built-in tiles that has no home widget gets a
+//     placement-only entry on the old first page, at the client's default
+//     order, sent before home.pages.
+//
+// Tiles of a removed page, and when the removed page was the first, the
+// built-in tiles that had no home widget, go to the end of the first
+// remaining page in their order (effective order, then id).
 func (h *Hub) commitPagesLocked(old, next []Page, removed string) *Result {
 	oldFirst, newFirst := old[0].ID, next[0].ID
+	firstChanged := oldFirst != newFirst
 	before := h.homeWidgetsLocked()
-	tiles := h.home.store.Snapshot(homeKey).Widgets
-	var movers []*Widget
-	for _, w := range tiles {
+	res := &Result{}
+
+	saved := map[string]bool{}
+	var movers, pinned []*Widget
+	for _, w := range h.home.store.Snapshot(homeKey).Widgets {
+		saved[w.ID] = true
 		switch on := effectivePage(w, old); {
 		case on == removed:
 			movers = append(movers, w)
-		case w.Page == "" && oldFirst != newFirst:
+		case w.Page == "" && firstChanged:
 			w.Page = on
-			// The tile's place is unchanged: no revision, no op.
 			if _, err := h.home.store.place(homeKey, w, false); err != nil {
+				res.Warnings = append(res.Warnings, fmt.Sprintf("tile %s could not be kept on its page: %v", w.ID, err))
+			}
+		}
+	}
+	if firstChanged {
+		for _, id := range HomeBuiltInTiles {
+			if saved[id] {
 				continue
 			}
+			w := &Widget{ID: id, Slot: HomeScope}
+			if removed == oldFirst {
+				movers = append(movers, w)
+				continue
+			}
+			w.Page, w.Order = oldFirst, DefaultHomeOrder(id)
+			pinned = append(pinned, w)
 		}
 	}
 	h.home.pages = next
 
-	res := &Result{}
-	var ops []*Op
+	ops, warnings := h.placeAllLocked(pinned)
+	res.Warnings = append(res.Warnings, warnings...)
 	if len(movers) > 0 {
-		sort.SliceStable(movers, func(i, j int) bool {
-			if movers[i].Order != movers[j].Order {
-				return movers[i].Order < movers[j].Order
-			}
-			return movers[i].ID < movers[j].ID
-		})
+		sortByHomeOrder(movers)
 		moving := map[string]bool{}
 		for _, w := range movers {
 			moving[w.ID] = true
 		}
-		order := h.endOfPageLocked(newFirst, moving, next)
-		for _, w := range movers {
-			w.Page = newFirst
-			w.Order = order
-			if order < MaxHomeOrder {
-				order++
-			}
-			op, err := h.home.store.place(homeKey, w, true)
-			if err != nil {
-				res.Warnings = append(res.Warnings, fmt.Sprintf("tile %s could not be moved: %v", w.ID, err))
-				continue
-			}
-			ops = append(ops, op)
+		orders, renumber := h.endSlotsLocked(newFirst, moving, next, len(movers))
+		for i, w := range movers {
+			w.Page, w.Order = newFirst, orders[i]
 		}
+		more, warnings := h.placeAllLocked(append(renumber, movers...))
+		ops = append(ops, more...)
+		res.Warnings = append(res.Warnings, warnings...)
 	}
 	ops = append(ops, &Op{Op: OpHomePages, Rev: h.home.store.bumpRev(homeKey), Pages: append([]Page(nil), next...)})
 	res.Rev = ops[len(ops)-1].Rev

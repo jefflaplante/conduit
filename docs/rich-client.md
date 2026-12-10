@@ -1241,7 +1241,9 @@ asking:
 
 - `put` with `slot: "home"` and a built-in id fills or redesigns that tile.
 - `put` with `slot: "home"` and any other id adds a tile.
-- `order` sorts tiles, lowest first.
+- `order` sorts tiles, lowest first. A `put` without it keeps the tile's
+  order (so a refresh does not undo the user's move); a tile that never had
+  one sorts where the client puts it by default.
 - `span` makes a tile 1 to 4 columns of the client's home grid wide
   (default 1). A `put` without it keeps the width. A client with fewer
   columns than the span shows the tile at full width.
@@ -1264,7 +1266,9 @@ origin, is refused. Non-owner connections are never sent the home screen.
 The home screen is an ordered list of 1 to 9 **pages**, laid out side by
 side in the client. A page has an `id` (lowercase letters, digits, `_`, `-`,
 up to 32) and a `name` (up to 24 characters, cleaned of control and
-invisible characters; unique, ignoring case). Its **number** is its 1-based
+invisible characters; unique, ignoring case; never another page's id, nor a
+number, since a reference would then always mean that page or that
+position). Its **number** is its 1-based
 position: people and the agent say "page 2", and the client's keyboard
 shortcuts select by number. Ids are stable; numbers change when pages move.
 
@@ -1274,9 +1278,10 @@ shortcuts select by number. Ids are stable; numbers change when pages move.
 - Every home tile is on one page. A tile with no page recorded (every tile
   from before pages, and a client's built-in tiles that were never placed)
   is on the first page. When another page becomes the first (added or moved
-  to position 1), such saved tiles are recorded on the page they were on,
-  so they stay there; built-in tiles that were never placed are not known
-  to the gateway and follow the first page.
+  to position 1), every tile stays where it was: saved tiles get the old
+  first page recorded (nothing is sent, their page did not change), and each
+  built-in tile with no home widget gets a placement-only entry on the old
+  first page at its default order, sent before `home.pages`.
 - `order` sorts tiles within their page. Hidden and dismissed tiles keep
   their page.
 - **End of a page** (where `surface_place`, `place` without `order`, and a
@@ -1284,10 +1289,14 @@ shortcuts select by number. Ids are stable; numbers change when pages move.
   a tile with no stored order where clients sort it: the built-in tiles at
   10, 20, 30, 40, 50 (`weather`, `calendar`, `markets`, `news`, `system`),
   any other tile at 1000. On the first page the built-in tiles with no home
-  widget count too. Orders are capped at 1000, so behind a non-built-in tile
-  with no stored order a moved tile ties with it at 1000.
+  widget count too. When that would pass 1000 (a non-built-in tile with no
+  stored order sorts at 1000), the page's tiles are first renumbered 10, 20,
+  30, ... in their current order (their `widget.put`s go out first) and the
+  moved tiles follow them, so a move never makes two tiles share an order.
 - Removing a page moves its tiles to the end of the first remaining page,
-  in their order. The last page cannot be removed.
+  in the order clients draw them (stored order, else the default below,
+  then id). Removing the first page moves the built-in tiles with no home
+  widget too. The last page cannot be removed.
 
 A page is named, in the tool and in a `put`, by a **reference** tried in
 this order: its id (exact), its number, its name (exact, any case). So `"2"`
@@ -1304,7 +1313,7 @@ The `Widget` tool (same authority as any home change; `pages` needs none):
 | `{action: "page_set", page: "2", name: "Power", number: 1}` | Renames page 2 and moves it to the front (either part alone works) |
 | `{action: "page_remove", page: "Energy"}` | Removes the page; its tiles go to page 1 |
 | `{action: "put", slot: "home", id: "water", page: "Energy", root: ...}` | Puts the tile on that page. Without `page` an existing tile keeps its page and a new tile goes to page 1 |
-| `{action: "place", id: "weather", page: "2", order: 3, span: 2}` | Moves a tile without restating its scene. Without `order`, a tile that changes page goes to the end of it |
+| `{action: "place", id: "weather", page: "2", order: 3, span: 2}` | Moves a tile without restating its scene. Without `order`, a tile that changes page goes to the end of it. A tile already there is reported as such and nothing is sent |
 | `{action: "list"}` | Each home tile carries `page`, `page_number` and `page_name`; `home_pages` lists the pages |
 
 Errors name the pages (`pages are 1 Home (main), 2 Energy (energy)`).
@@ -1360,7 +1369,9 @@ hidden and dismissed tiles still do not count.
 - `surface_place` `{scope: "home", widget_id, page: "<page id>"}` moves a
   tile (see Wire protocol).
 
-**What an older client sees.** A home client without the capability gets
+**What an older client sees.** It shows every tile on one screen, sorted by
+`order` (and its own default for tiles without one), so tiles from
+different pages interleave by their orders. A home client without the capability gets
 the frames it always got, byte for byte: no `pages`, no `page`, no
 placement-only entries, never `home.pages`. Both kinds of client share one
 home `rev` sequence. Where an older client must not see an op (`home.pages`,
@@ -1373,7 +1384,9 @@ one screen.
 Pages are stored in `surface_home_pages` and each tile's page in
 `surface_home_widgets.page` (NULL = the first page), migration 19. A page
 change saves the list and the tiles in one transaction. A saved tile whose
-page no longer exists loads on the first page.
+page no longer exists loads on the first page. A saved row with no scene
+whose id is not a built-in tile's is dropped at load (the gateway logs the
+ids once), so it never reaches a client as a tile nothing can draw.
 
 #### Refresh
 
