@@ -64,7 +64,8 @@ type homeState struct {
 	refresher RefreshScheduler
 	// pages is the page list (home_pages.go); nil until one was saved or
 	// made, which means DefaultHomePage alone.
-	pages       []Page // warnDropped is told the ids of saved tiles the load left out.
+	pages []Page
+	// warnDropped is told the ids of saved tiles the load left out.
 	warnDropped func(ids []string)
 }
 
@@ -138,6 +139,9 @@ func (h *Hub) loadLocked() error {
 		if c.Page != "" && pageIndex(known, c.Page) < 0 {
 			c.Page = ""
 		}
+		// A field whose node is no longer in the scene is dropped, so a
+		// refresh never asks for it.
+		c.Fields, _ = tileFieldsFor(nil, &c, c.Root)
 		restored = append(restored, &c)
 	}
 	if dropped := h.home.store.restore(homeKey, restored); len(dropped) > 0 && h.home.warnDropped != nil {
@@ -280,7 +284,12 @@ func (h *Hub) applyHome(op *Op, dismissed bool) (*Result, error) {
 	if err := h.loadLocked(); err != nil {
 		return nil, err
 	}
+	return h.applyHomeLocked(op, dismissed)
+}
 
+// applyHomeLocked is applyHome with the home lock held and the home
+// screen loaded.
+func (h *Hub) applyHomeLocked(op *Op, dismissed bool) (*Result, error) {
 	// What the op is about to replace, to see whether a schedule changes.
 	before := map[string]*Widget{}
 	for _, w := range h.home.store.Snapshot(homeKey).Widgets {
@@ -342,12 +351,22 @@ func (h *Hub) applyHome(op *Op, dismissed bool) (*Result, error) {
 			cron = c
 			w.Refresh = &r
 		}
+		fields, err := tileFieldsFor(w.Fields, prev, w.Root)
+		if err != nil {
+			return nil, err
+		}
+		w.Fields = fields
 		op.Widget = &w
 	}
 
 	stats, err := h.home.store.Apply(homeKey, op)
 	if err != nil {
 		return nil, err
+	}
+	if op.Op == OpWidgetPatch {
+		// A patch may replace or drop a field's node: keep only the
+		// fields still there (storage only; the op itself carries none).
+		h.refreshFieldsLocked(op.WidgetID)
 	}
 	res := &Result{Rev: op.Rev}
 	if stats != nil {
@@ -403,10 +422,20 @@ func (h *Hub) syncRefreshLocked(op *Op, before map[string]*Widget, after []*Widg
 			}
 		}
 	}
+	if op.Op == OpWidgetPatch {
+		cur, prev := now[op.WidgetID], before[op.WidgetID]
+		if scheduled(cur) && scheduled(prev) && !sameFields(prev.Fields, cur.Fields) {
+			if c, err := RefreshSchedule(cur.Refresh.Every, cur.ID); err != nil {
+				warnings = append(warnings, fmt.Sprintf("the refresh job of %s could not be updated: %v", cur.ID, err))
+			} else if err := h.home.refresher.SetRefresh(cur, c); err != nil {
+				warnings = append(warnings, fmt.Sprintf("the refresh job of %s could not be updated: %v", cur.ID, err))
+			}
+		}
+	}
 	if op.Op == OpWidgetPut && op.Widget != nil {
 		cur := now[op.Widget.ID]
 		prev := before[op.Widget.ID]
-		if scheduled(cur) && (!scheduled(prev) || *prev.Refresh != *cur.Refresh || prev.Title != cur.Title) {
+		if scheduled(cur) && (!scheduled(prev) || *prev.Refresh != *cur.Refresh || prev.Title != cur.Title || !sameFields(prev.Fields, cur.Fields)) {
 			if err := h.home.refresher.SetRefresh(cur, cron); err != nil {
 				warnings = append(warnings, fmt.Sprintf("the tile is saved but its refresh job could not be scheduled: %v", err))
 			}
@@ -473,4 +502,19 @@ func (h *Hub) HomeHasAction(actionID string) bool {
 		return false
 	}
 	return h.home.store.HasAction(homeKey, actionID)
+}
+
+// refreshFieldsLocked drops the fields of home tile id whose node is no
+// longer in its scene. It changes storage only.
+func (h *Hub) refreshFieldsLocked(id string) {
+	w, ok := h.home.store.widget(homeKey, id)
+	if !ok || len(w.Fields) == 0 {
+		return
+	}
+	kept, _ := tileFieldsFor(nil, w, w.Root)
+	if sameFields(kept, w.Fields) {
+		return
+	}
+	w.Fields = kept
+	_, _ = h.home.store.place(homeKey, w, false)
 }

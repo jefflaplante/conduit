@@ -182,6 +182,12 @@ func (h *Hub) SetHomePage(ref, name string, number int) (Page, *Result, error) {
 	if err := h.loadLocked(); err != nil {
 		return Page{}, nil, err
 	}
+	return h.setHomePageLocked(ref, name, number)
+}
+
+// setHomePageLocked is SetHomePage with the home lock held and the home
+// screen loaded.
+func (h *Hub) setHomePageLocked(ref, name string, number int) (Page, *Result, error) {
 	old := h.pagesLocked()
 	next := append([]Page(nil), old...)
 
