@@ -46,27 +46,27 @@ func (g *Gateway) handleThreadsLiveHello(client *Client, declared bool) {
 // connection started (one per session: the turn lock).
 type liveRegistry struct {
 	mu    sync.Mutex
-	turns map[string]*liveTurn
+	turns map[string]*wsLiveTurn
 }
 
 func (g *Gateway) liveTurns() *liveRegistry {
-	g.liveOnce.Do(func() { g.live = &liveRegistry{turns: map[string]*liveTurn{}} })
+	g.liveOnce.Do(func() { g.live = &liveRegistry{turns: map[string]*wsLiveTurn{}} })
 	return g.live
 }
 
-func (r *liveRegistry) get(key string) *liveTurn {
+func (r *liveRegistry) get(key string) *wsLiveTurn {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.turns[key]
 }
 
-func (r *liveRegistry) put(lt *liveTurn) {
+func (r *liveRegistry) put(lt *wsLiveTurn) {
 	r.mu.Lock()
 	r.turns[lt.key] = lt
 	r.mu.Unlock()
 }
 
-func (r *liveRegistry) drop(lt *liveTurn) {
+func (r *liveRegistry) drop(lt *wsLiveTurn) {
 	r.mu.Lock()
 	if r.turns[lt.key] == lt {
 		delete(r.turns, lt.key)
@@ -80,10 +80,10 @@ type liveFrame struct {
 	msg interface{} // *protocol.StreamDelta, *protocol.ToolEvent or *protocol.CommandResponse (a copy)
 }
 
-// liveTurn is one running turn's delivery state. mu serializes numbering,
+// wsLiveTurn is one running turn's delivery state. mu serializes numbering,
 // buffering and sending, so every connection gets the turn's frames in
 // order and a catch-up never overlaps a live frame.
-type liveTurn struct {
+type wsLiveTurn struct {
 	g         *Gateway
 	key       string
 	principal principal.Principal
@@ -106,7 +106,7 @@ type liveTurn struct {
 }
 
 // stopRecord notes who is stopping the turn, for its cancelled stream_end.
-func (lt *liveTurn) stopRecord(by string) {
+func (lt *wsLiveTurn) stopRecord(by string) {
 	lt.mu.Lock()
 	lt.stopBy = by
 	lt.mu.Unlock()
@@ -115,7 +115,7 @@ func (lt *liveTurn) stopRecord(by string) {
 // liveRecipients returns the mirror connections of the turn: live
 // connections of the same principal that have the session open, other
 // than the starter. Callers hold lt.mu.
-func (lt *liveTurn) liveRecipients() []*Client {
+func (lt *wsLiveTurn) liveRecipients() []*Client {
 	g := lt.g
 	if g.ws == nil {
 		return nil
@@ -135,7 +135,7 @@ func (lt *liveTurn) liveRecipients() []*Client {
 // deliver numbers msg, sends it to the starter (stamped with seq only when
 // the starter is live) and to every mirror connection (catching up the
 // ones that join now), and buffers it for later joiners.
-func (lt *liveTurn) deliver(msg interface{}) {
+func (lt *wsLiveTurn) deliver(msg interface{}) {
 	lt.mu.Lock()
 	defer lt.mu.Unlock()
 	if lt.ended {
@@ -165,7 +165,7 @@ func (lt *liveTurn) deliver(msg interface{}) {
 // toStarter sends msg to the connection that started the turn, or, when
 // it has gone, to the connections that may take its frames (heirs that are
 // not live; live ones get mirror frames). Callers hold lt.mu.
-func (lt *liveTurn) toStarter(msg interface{}, seq int) {
+func (lt *wsLiveTurn) toStarter(msg interface{}, seq int) {
 	s := lt.starter
 	if s != nil && !s.Gone() {
 		if s.LiveCapable() {
@@ -196,7 +196,7 @@ func plain(msg interface{}) interface{} {
 // liveOnly sends msg only to the turn's live connections (the starter
 // when live, and mirrors): frames older clients never got (a cancelled
 // turn's stream_end).
-func (lt *liveTurn) liveOnly(msg interface{}) {
+func (lt *wsLiveTurn) liveOnly(msg interface{}) {
 	lt.mu.Lock()
 	defer lt.mu.Unlock()
 	if lt.ended {
@@ -218,7 +218,7 @@ func (lt *liveTurn) liveOnly(msg interface{}) {
 // deliverError sends the turn's error: unchanged to a starting connection
 // that is not live (and to no heir, as before), numbered with the turn's
 // request id to the live ones.
-func (lt *liveTurn) deliverError(e *protocol.ErrorResponse) {
+func (lt *wsLiveTurn) deliverError(e *protocol.ErrorResponse) {
 	lt.mu.Lock()
 	defer lt.mu.Unlock()
 	if lt.ended {
@@ -244,7 +244,7 @@ func (lt *liveTurn) deliverError(e *protocol.ErrorResponse) {
 // cancelled ends a stopped turn for its live connections: stream_end with
 // cancelled and who stopped it. Connections that are not live get nothing,
 // as before.
-func (lt *liveTurn) cancelled(key, requestID string) {
+func (lt *wsLiveTurn) cancelled(key, requestID string) {
 	lt.mu.Lock()
 	by := lt.stopBy
 	lt.mu.Unlock()
@@ -259,7 +259,7 @@ func (lt *liveTurn) cancelled(key, requestID string) {
 }
 
 // join catches a connection up on the turn now (it opened the session).
-func (lt *liveTurn) join(c *Client) {
+func (lt *wsLiveTurn) join(c *Client) {
 	lt.mu.Lock()
 	defer lt.mu.Unlock()
 	if lt.ended || lt.start == nil || c == lt.starter || lt.seen[c] || c.Gone() || !c.LiveCapable() ||
@@ -271,7 +271,7 @@ func (lt *liveTurn) join(c *Client) {
 
 // catchUpLocked sends c the turn so far: its stream_start, then the
 // buffered frames with their own sequence numbers. Callers hold lt.mu.
-func (lt *liveTurn) catchUpLocked(c *Client) {
+func (lt *wsLiveTurn) catchUpLocked(c *Client) {
 	if lt.seen == nil {
 		lt.seen = map[*Client]bool{}
 	}
@@ -290,7 +290,7 @@ func (lt *liveTurn) catchUpLocked(c *Client) {
 
 // bufferLocked keeps a frame for catch-up within the bounds, merging
 // consecutive deltas. Callers hold lt.mu.
-func (lt *liveTurn) bufferLocked(msg interface{}, seq int) {
+func (lt *wsLiveTurn) bufferLocked(msg interface{}, seq int) {
 	switch m := msg.(type) {
 	case *protocol.StreamDelta:
 		lt.text += len(m.Delta)
@@ -319,7 +319,7 @@ func (lt *liveTurn) bufferLocked(msg interface{}, seq int) {
 
 // trimLocked drops the oldest buffered frames past the bounds; the catch-up
 // then says truncated. Callers hold lt.mu.
-func (lt *liveTurn) trimLocked() {
+func (lt *wsLiveTurn) trimLocked() {
 	for len(lt.frames) > 0 && (lt.text > liveMaxText || lt.tools > liveMaxTools) {
 		f := lt.frames[0]
 		switch m := f.msg.(type) {
@@ -345,7 +345,7 @@ func (lt *liveTurn) trimLocked() {
 }
 
 // end stops delivery and frees the buffer.
-func (lt *liveTurn) end() {
+func (lt *wsLiveTurn) end() {
 	lt.mu.Lock()
 	lt.ended = true
 	lt.frames, lt.seen, lt.start = nil, nil, nil
@@ -355,7 +355,7 @@ func (lt *liveTurn) end() {
 
 // st stamps a frame for one recipient; a mirror's stream_start also
 // carries the user message.
-func (lt *liveTurn) st(msg interface{}, seq int, mirror, catchup bool) interface{} {
+func (lt *wsLiveTurn) st(msg interface{}, seq int, mirror, catchup bool) interface{} {
 	out := stamp(msg, seq, mirror, lt.by, catchup)
 	switch m := out.(type) {
 	case *protocol.StreamStart:

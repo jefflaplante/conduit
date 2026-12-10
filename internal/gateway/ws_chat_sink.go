@@ -26,7 +26,7 @@ type wsTurnSink struct {
 	// (ws_threads_live.go).
 	userText string
 	media    []string
-	lt       *liveTurn
+	lt       *wsLiveTurn
 }
 
 // send delivers one of the turn's frames. The turn belongs to the session,
@@ -99,7 +99,7 @@ func (s *wsTurnSink) Begin(ctx context.Context) ai.StreamCallback {
 	now := time.Now()
 	userID := ai.CurrentUserMessageID(ctx)
 	if s.client != nil && s.g != nil {
-		s.lt = &liveTurn{g: s.g, key: s.sessionKey, principal: s.client.TurnPrincipal(), starter: s.client,
+		s.lt = &wsLiveTurn{g: s.g, key: s.sessionKey, principal: s.client.TurnPrincipal(), starter: s.client,
 			requestID: s.requestID, by: s.client.ClientName(),
 			userMsg: liveMessage(userID, "user", s.userText, s.media, now)}
 		s.g.liveTurns().put(s.lt)
