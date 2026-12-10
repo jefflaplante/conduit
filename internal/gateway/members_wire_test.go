@@ -173,7 +173,8 @@ func TestRelayHandlesAndMutes(t *testing.T) {
 
 	// Ana mutes by the handle from her client.
 	gw.handleRelayMute(a, &protocol.RelayMute{RequestID: "m1", Sender: fromA, Muted: true})
-	want := `"mutes":[{"sender":"` + fromA + `","name":"a household member"}]`
+	// mustJSON re-encodes a decoded frame, so keys come out sorted.
+	want := `"mutes":[{"name":"a household member","sender":"` + fromA + `"}]`
 	fa := drainFrames(t, a)
 	if got := frameTypes(fa); len(got) != 2 || got[0] != "relay_mutes" || got[1] != "shared_result" {
 		t.Fatalf("a's frames after mute: %v", got)
@@ -433,6 +434,7 @@ func TestRelayMutesAfterPurge(t *testing.T) {
 	gw, _ := wireGateway(t, map[string]bool{"m_ana": true, "m_bo": true}, "m_ana", "m_bo")
 	a := newMemberWSClient("a", "m_ana")
 	wireConnect(t, gw, a, true)
+	drainFrames(t, a)
 	gw.handleRelayMute(a, &protocol.RelayMute{RequestID: "m", Sender: "m_bo", Muted: true})
 	if fr := framesOfType(drainFrames(t, a), "relay_mutes"); len(fr) != 1 || !strings.Contains(mustJSON(t, fr[0]), `"sender":"m_bo"`) {
 		t.Fatalf("after mute: %v", fr)
