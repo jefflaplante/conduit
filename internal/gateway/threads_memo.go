@@ -5,11 +5,13 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"conduit/internal/ai"
+	"conduit/internal/auth"
 	"conduit/internal/datadir"
 	"conduit/internal/members"
 	"conduit/internal/principal"
@@ -227,13 +229,24 @@ func (g *Gateway) deleteThreadSession(ctx context.Context, tx *sql.Tx, key strin
 	return sessions.DeleteSessionWithSurfaceTx(ctx, tx, key, tables)
 }
 
-// purgeThreadSearch drops a deleted session's search.db rows.
+// purgeThreadSearch drops a deleted session's search.db rows. It fails
+// closed: with search configured or a search.db file present but no open
+// index, the purge is not done (and is retried at the next run).
 func (g *Gateway) purgeThreadSearch(ctx context.Context, key string) error {
-	if g.search == nil || g.search.SearchDB == nil {
-		return nil
+	if g.search != nil && g.search.SearchDB != nil {
+		_, err := searchdb.PurgeSessionMessages(ctx, g.search.SearchDB.DB(), []string{key})
+		return err
 	}
-	_, err := searchdb.PurgeSessionMessages(ctx, g.search.SearchDB.DB(), []string{key})
-	return err
+	if g.config != nil {
+		if g.config.Search.IsEnabled() {
+			return errors.New("search is configured but its index is not open")
+		}
+		path := searchdb.ResolvePath(g.config.Search.Path, auth.ResolveDatabasePath(g.config))
+		if _, err := os.Stat(path); err == nil {
+			return fmt.Errorf("a search index exists at %s but is not open", path)
+		}
+	}
+	return nil
 }
 
 // auditThreadEvent appends ev to <data_dir>/logs/threads.jsonl (the file
@@ -257,6 +270,8 @@ func (g *Gateway) threadPruner(dryRun bool) *threads.Pruner {
 	svc := g.threadsSvc
 	return &threads.Pruner{
 		Store:         svc.store,
+		Clock:         svc.clock,
+		Mode:          g.config.Threads.EffectiveDeletion(),
 		Gate:          threadGate{g},
 		Summarizer:    memoSummarizer{g},
 		Brain:         memoBrain{g},
@@ -313,4 +328,12 @@ func (g *Gateway) threadRetentionRun(ctx context.Context) threads.Report {
 			"model_calls", rep.ModelCalls, "skipped", rep.Skipped)
 	}
 	return rep
+}
+
+// threadDeletionMode is the configured threads.deletion mode.
+func (g *Gateway) threadDeletionMode() string {
+	if g.config == nil {
+		return threads.DeletionOff
+	}
+	return g.config.Threads.EffectiveDeletion()
 }

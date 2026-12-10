@@ -240,6 +240,15 @@ func PurgePrincipalSessions(ctx context.Context, db *sql.DB, principalID string)
 			if !ok {
 				continue
 			}
+			if table == "thread_memos" {
+				// Sessions retention already deleted whose search rows are
+				// still pending: the caller purges them with the rest.
+				pending, err := pendingMemoKeys(ctx, tx, p.ID)
+				if err != nil {
+					return err
+				}
+				res.SessionKeys = append(res.SessionKeys, pending...)
+			}
 			r, err := tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE principal = ?`, p.ID)
 			if err != nil {
 				return fmt.Errorf("delete %s: %w", table, err)
@@ -254,4 +263,23 @@ func PurgePrincipalSessions(ctx context.Context, db *sql.DB, principalID string)
 		return PurgeResult{}, fmt.Errorf("purge %s sessions: %w", p.ID, err)
 	}
 	return res, nil
+}
+
+// pendingMemoKeys returns the session keys of principalID's memos whose
+// deleted session's search rows are still to purge.
+func pendingMemoKeys(ctx context.Context, tx *sql.Tx, principalID string) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT session_key FROM thread_memos WHERE principal = ? AND purge_pending = 1`, principalID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var k string
+		if err := rows.Scan(&k); err != nil {
+			return nil, err
+		}
+		out = append(out, k)
+	}
+	return out, rows.Err()
 }

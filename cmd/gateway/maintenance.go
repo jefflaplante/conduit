@@ -20,6 +20,7 @@ import (
 	"conduit/internal/database"
 	"conduit/internal/maintenance"
 	"conduit/internal/searchdb"
+	"conduit/internal/threads"
 
 	"github.com/spf13/cobra"
 )
@@ -92,6 +93,7 @@ var (
 	maintenanceVerbose       bool
 	maintenanceForce         bool
 	maintenanceDryRun        bool
+	maintenanceOffline       bool
 	maintenanceNoBackup      bool
 	maintenanceRetentionDays int
 )
@@ -114,6 +116,7 @@ func init() {
 		_ = c.Flags().MarkDeprecated("force", "manual runs always execute; the flag has no effect")
 
 		c.Flags().BoolVar(&maintenanceDryRun, "dry-run", false, "Report what would be deleted/optimised; change nothing")
+		c.Flags().BoolVar(&maintenanceOffline, "offline", false, "thread_retention: delete from here (only with the gateway stopped); without it the task only plans")
 		c.Flags().BoolVar(&maintenanceNoBackup, "no-backup", false, "Skip the VACUUM INTO backup before deleting or vacuuming")
 	}
 	for _, c := range []*cobra.Command{maintenanceRunCmd, maintenanceRunTaskCmd, maintenanceStatusCmd} {
@@ -305,8 +308,9 @@ func newMaintenanceScheduler(env *maintenanceEnv) (*maintenance.Scheduler, func(
 	// (thread_maintenance.go).
 	var threadSearch *sql.DB
 	threadTask := &threadRetentionTask{
-		db: db, policy: threadPolicy(env.cfg), now: time.Now, dryRun: maintenanceDryRun, running: gatewayRunning,
-		agent: agentShellReason,
+		db: db, policy: threadPolicy(env.cfg), wall: time.Now, dryRun: maintenanceDryRun, running: gatewayRunning,
+		agent: agentShellReason, offline: maintenanceOffline, mode: threadDeletionMode(env.cfg),
+		searchExpected: func() bool { return searchExpected(env) },
 		searchDB: func() *sql.DB {
 			if threadSearch == nil {
 				if threadSearch = openSearchIndex(env); threadSearch != nil {
@@ -687,4 +691,24 @@ func displayMaintenanceResults(out io.Writer, env *maintenanceEnv, order []strin
 		return fmt.Errorf("%d maintenance task(s) failed", failed)
 	}
 	return nil
+}
+
+// threadDeletionMode is the configured threads.deletion mode.
+func threadDeletionMode(cfg *config.Config) string {
+	if cfg == nil {
+		return threads.DeletionOff
+	}
+	return cfg.Threads.EffectiveDeletion()
+}
+
+// searchExpected reports whether a search index file exists: then a purge
+// with no open index fails (and is retried). With search enabled and no
+// file, the gateway rebuilds the index from gateway.db, where the deleted
+// session no longer is.
+func searchExpected(env *maintenanceEnv) bool {
+	if env.cfg == nil {
+		return false
+	}
+	_, err := os.Stat(searchdb.ResolvePath(env.cfg.Search.Path, env.dbPath))
+	return err == nil
 }

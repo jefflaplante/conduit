@@ -3,7 +3,6 @@ package gateway
 import (
 	"context"
 	"fmt"
-	"strings"
 
 	"conduit/internal/brain"
 	"conduit/internal/principal"
@@ -24,13 +23,10 @@ import (
 //     merging into other entries) and which no prompt section lists (the
 //     Situation section reads fixed prefixes; member highlights skip it);
 //   - it is written only after the thread is deleted, and removed with the
-//     memo.
+//     memo; the Brain deletes memo keys without archiving them.
 
 // MemoBrainSource is the Brain source of memo copies.
 const MemoBrainSource = "system:thread_memo"
-
-// memoBrainKeyPrefix starts every memo's Brain key.
-const memoBrainKeyPrefix = "thread_memo:"
 
 // memoBrainText is the Brain value of m: a labelled copy in the
 // untrusted-content envelope, at most maxBytes long (a member Brain's
@@ -82,28 +78,35 @@ func (b memoBrain) WriteMemo(ctx context.Context, principalID, key string, m thr
 	return mb.Store(principal.With(ctx, p), key, memoBrainText(m, memberBrainMaxValue), types.BrainTierLongTerm, MemoBrainSource)
 }
 
-// isMemoBrainKey reports whether a Brain key is a memo copy.
-func isMemoBrainKey(key string) bool { return strings.HasPrefix(key, memoBrainKeyPrefix) }
+// DeleteMemo removes a memo's Brain copy (threads.BrainWriter).
+func (b memoBrain) DeleteMemo(ctx context.Context, principalID, key string) {
+	b.g.deleteMemoBrainKey(ctx, principalID, key)
+}
 
-// deleteMemoBrain removes a memo's Brain copy from its principal's Brain.
+// deleteMemoBrain removes a memo's Brain copy from its principal's Brain,
+// by its deterministic key (also when the key was never recorded: a memo
+// deleted between the copy and recording the key). The Brain drops memo
+// keys without archiving them (brain.Delete), so no copy of the text is
+// kept.
 func (g *Gateway) deleteMemoBrain(ctx context.Context, m threads.Memo) {
-	if m.BrainKey == "" {
-		return
-	}
-	p, err := principal.Parse(m.Principal)
+	g.deleteMemoBrainKey(ctx, m.Principal, threads.MemoBrainKey(m.ID))
+}
+
+func (g *Gateway) deleteMemoBrainKey(ctx context.Context, principalID, key string) {
+	p, err := principal.Parse(principalID)
 	if err != nil {
 		return
 	}
 	var derr error
 	switch {
 	case p.IsOwner() && g.cognition.Brain != nil:
-		derr = g.cognition.Brain.Delete(brain.WithUserID(ctx, "system"), m.BrainKey)
+		derr = g.cognition.Brain.Delete(brain.WithUserID(ctx, "system"), key)
 	case p.IsMember() && g.memberStores != nil:
 		if mb := g.memberStores.For(p).Brain; mb != nil {
-			derr = mb.Delete(principal.With(ctx, p), m.BrainKey)
+			derr = mb.Delete(principal.With(ctx, p), key)
 		}
 	}
 	if derr != nil {
-		g.logger.Warn("threads: memo's Brain copy not deleted", "principal", m.Principal, "memo", m.ID, "error", derr)
+		g.logger.Warn("threads: memo's Brain copy not deleted", "principal", principalID, "error", derr)
 	}
 }

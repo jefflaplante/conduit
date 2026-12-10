@@ -200,11 +200,17 @@ func (g *Gateway) threadSettingsFrame(ctx context.Context, principalID, requestI
 		DefaultDays:      svc.policy.Effective(p.IsMember(), nil),
 		RetentionChoices: append([]int(nil), threads.RetentionChoices...),
 		Pruning:          threads.PruningMemoFirst,
+		Deletion:         g.threadDeletionMode(),
 		MaxOpen:          threads.MaxOpen,
 		MaxKept:          threads.MaxKept,
 	}
 	if p.IsMember() {
 		out.MaxDays = svc.policy.MemberMaxDays
+	}
+	if out.Deletion != threads.DeletionOff {
+		if _, _, _, enabled, err := svc.store.ClockStatus(ctx); err == nil {
+			out.DeletionEnabledAt = rfc3339(enabled)
+		}
 	}
 	return out
 }

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"io"
 	"time"
@@ -14,41 +15,46 @@ import (
 )
 
 // threadRetentionTask is `conduit maintenance` task thread_retention, the
-// same bounded routine (threads.Pruner) the gateway runs at start and
-// daily. An archived thread past its retention is deleted only once a
-// memo of it is committed (owner decision 8).
+// same bounded routine (threads.Pruner) the gateway runs. The gateway's
+// own run is the deleter: by default this task only plans (one line per
+// due thread with what would happen, why, and the earliest deletion
+// time). It deletes only when all of these hold:
+//   - `--offline` is given explicitly (the nightly maintenance timer never
+//     passes it), so a stale in-memory index in a running gateway the CLI
+//     cannot see (a container) cannot be raced;
+//   - not --dry-run, no gateway pidfile naming a live process, not the
+//     agent's shell (CONDUIT_TOOL_SHELL);
+//   - threads.deletion allows it and the gateway's trusted clock (read
+//     only: the CLI never advances it) shows no anomaly.
 //
-// The CLI writes no memos (it has no model calls under a principal's
-// budget and does not know about running turns or approvals), so:
-//   - --dry-run, or any run while the gateway is running, only plans: each
-//     due thread with what would happen and why (ids only);
-//   - a real run with the gateway stopped deletes the due threads whose
-//     ready memo still covers them and that are past the 24-hour grace,
-//     exactly as the gateway would, and leaves every other one for the
-//     gateway's next run; it then sweeps search.db rows of sessions that
-//     no longer exist. In a container where the CLI cannot see the
-//     gateway's process, the delete transaction's own checks (archived,
-//     not kept, not Main, due under the current setting, grace, memo
-//     coverage) are the only safety: a running turn cannot be seen.
-//   - in the agent's shell (CONDUIT_TOOL_SHELL) it only plans.
+// It then writes verbatim memos only (never a summary: no model calls from
+// the CLI), deletes due threads whose memo covers them past the grace
+// recorded by the gateway, retries pending search purges and sweeps
+// search.db rows of sessions that no longer exist. The delete
+// transaction's own checks are its safety; a running turn cannot be seen.
 type threadRetentionTask struct {
 	db       *sql.DB
 	searchDB func() *sql.DB // opened on first use; may return nil
-	policy   threads.RetentionPolicy
-	now      func() time.Time
-	dryRun   bool
-	running  func() bool
-	agent    func() string // why this looks like the agent's shell ("" if not)
-	audit    func(ev map[string]any)
+	// searchExpected reports whether a search index is configured or
+	// present: then a missing index fails the purge (it is retried).
+	searchExpected func() bool
+	policy         threads.RetentionPolicy
+	mode           string // threads.deletion
+	wall           func() time.Time
+	dryRun         bool
+	offline        bool
+	running        func() bool
+	agent          func() string // why this looks like the agent's shell ("" if not)
+	audit          func(ev map[string]any)
 }
 
 func (t *threadRetentionTask) Name() string { return "thread_retention" }
 func (t *threadRetentionTask) Description() string {
-	return "Delete archived threads past their retention whose memo is written (plan with --dry-run)"
+	return "Plan archived-thread retention (deletes only with --offline and the gateway stopped)"
 }
 func (t *threadRetentionTask) ShouldRun() bool     { return true }
 func (t *threadRetentionTask) NextRun() time.Time  { return time.Time{} }
-func (t *threadRetentionTask) IsDestructive() bool { return true }
+func (t *threadRetentionTask) IsDestructive() bool { return t.offline && !t.dryRun }
 
 // ThreadRetentionReport is the task's Details.
 type ThreadRetentionReport struct {
@@ -69,6 +75,9 @@ func (t *threadRetentionTask) Execute(ctx context.Context) maintenance.TaskResul
 	case t.agent != nil && t.agent() != "":
 		rep.DryRun = true
 		rep.Note = "refused (" + t.agent() + "): deleting threads is the owner's step; this run only plans"
+	case !t.offline:
+		rep.DryRun = true
+		rep.Note = "plan only: the gateway deletes due threads itself; pass --offline (gateway stopped) to delete from here"
 	case t.running != nil && t.running():
 		rep.DryRun = true
 		rep.Note = "the gateway is running and deletes due threads itself; this run only plans"
@@ -79,8 +88,15 @@ func (t *threadRetentionTask) Execute(ctx context.Context) maintenance.TaskResul
 		}
 		return t.searchDB()
 	}
+	store := threads.NewStore(t.db)
+	clock := &threads.TrustedClock{Store: store, Wall: t.wall, ReadOnly: true}
+	if clock.Wall == nil {
+		clock.Wall = time.Now
+	}
 	p := &threads.Pruner{
-		Store:  threads.NewStore(t.db),
+		Store:  store,
+		Clock:  clock,
+		Mode:   t.mode,
 		DryRun: rep.DryRun,
 		Days: func(principalID string, chosen *int) int {
 			return threadDaysFor(t.policy, principalID, chosen)
@@ -93,11 +109,17 @@ func (t *threadRetentionTask) Execute(ctx context.Context) maintenance.TaskResul
 			return sessions.DeleteSessionWithSurfaceTx(ctx, tx, key, tables)
 		},
 		Purge: func(ctx context.Context, key string) error {
-			_, err := searchdb.PurgeSessionMessages(ctx, search(), []string{key})
+			sdb := search()
+			if sdb == nil {
+				if t.searchExpected != nil && t.searchExpected() {
+					return errors.New("the search index is configured but could not be opened")
+				}
+				return nil
+			}
+			_, err := searchdb.PurgeSessionMessages(ctx, sdb, []string{key})
 			return err
 		},
 		Audit: t.audit,
-		Now:   t.now,
 	}
 	r, err := p.Run(ctx)
 	rep.Report = r
@@ -111,11 +133,11 @@ func (t *threadRetentionTask) Execute(ctx context.Context) maintenance.TaskResul
 		}
 	}
 	msg := fmt.Sprintf("%d archived thread(s) past retention, %d deleted.", r.Due, r.Deleted)
-	switch {
-	case r.Skipped != "":
-		msg = "Run skipped: " + r.Skipped + " (see docs/rich-client.md, Threads)."
-	case rep.DryRun:
+	if rep.DryRun {
 		msg = fmt.Sprintf("%d archived thread(s) past retention (plan only, nothing deleted).", r.Due)
+	}
+	if r.Clock != "" {
+		msg += " Clock: " + r.Clock + " (deletion suspended; see `conduit thread retention status`)."
 	}
 	return maintenance.TaskResult{Success: true, Details: rep, Message: msg}
 }

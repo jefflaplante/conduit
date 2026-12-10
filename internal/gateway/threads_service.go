@@ -50,6 +50,10 @@ type threadsService struct {
 	idxMu sync.RWMutex
 	// pruneMu keeps retention runs from overlapping.
 	pruneMu sync.Mutex
+	// clock is the retention's trusted clock (one per process).
+	clock *threads.TrustedClock
+	// retention is the retention goroutine, waited for at shutdown.
+	retention sync.WaitGroup
 	index   map[string]threads.Ref // session key -> thread
 }
 
@@ -61,6 +65,7 @@ func (g *Gateway) threadSvc() *threadsService {
 			return
 		}
 		svc := &threadsService{store: threads.NewStore(g.sessions.DB())}
+		svc.clock = threads.NewTrustedClock(svc.store)
 		if g.config != nil {
 			svc.policy = threads.RetentionPolicy{
 				DefaultDays:   g.config.Threads.EffectiveArchiveRetentionDays(),
@@ -137,7 +142,9 @@ func (g *Gateway) startThreads(ctx context.Context) {
 		g.restoreThreadPolicies(ctx)
 		g.reconcileThreadOrphans(ctx)
 	}
+	svc.retention.Add(1)
 	go func() {
+		defer svc.retention.Done()
 		delay := time.NewTimer(threadRetentionDelay)
 		defer delay.Stop()
 		select {
@@ -346,5 +353,26 @@ func (g *Gateway) persistThreadPolicy(sessionKey string, on bool, graceSeconds i
 	}
 	if changed {
 		g.deliverThreadPutLocked(t, rev)
+	}
+}
+
+// waitThreadRetention waits (bounded by ctx) for the retention goroutine
+// to stop: shutdown cancels its context first, which ends a run between
+// threads and between model calls, so the database is never closed under
+// a run.
+func (g *Gateway) waitThreadRetention(ctx context.Context) {
+	svc := g.threadsSvc
+	if svc == nil {
+		return
+	}
+	done := make(chan struct{})
+	go func() {
+		svc.retention.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-ctx.Done():
+		g.logger.Warn("threads: retention run still going at shutdown")
 	}
 }

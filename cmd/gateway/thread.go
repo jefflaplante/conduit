@@ -36,7 +36,7 @@ surface now, without waiting for retention; 'memo' lists, shows and deletes
 the memos retention writes before it deletes a thread. Titles are shown only by
 'list'; nothing here is logged with a title.`,
 	}
-	cmd.AddCommand(threadListCmd(), threadDeleteCmd(), threadMemoCmd())
+	cmd.AddCommand(threadListCmd(), threadDeleteCmd(), threadMemoCmd(), threadRetentionCmd())
 	return cmd
 }
 

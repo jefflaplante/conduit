@@ -239,8 +239,11 @@ type ThreadArchivedEntry struct {
 	MemoReason   string `json:"memo_reason,omitempty"`
 	MemoCoverage string `json:"memo_coverage,omitempty"`
 	// DeleteAfter is the earliest time retention may delete the thread
-	// (absent when it never will: kept, forever).
+	// (absent when it never will: kept, archived automatically, forever).
 	DeleteAfter string `json:"delete_after,omitempty"`
+	// Deletion is the deletion mode when it is not "on" (off, verbatim):
+	// with off, DeleteAfter is what would happen if it were enabled now.
+	Deletion string `json:"deletion,omitempty"`
 }
 
 // ThreadArchived answers thread_archived. Threads is never null.
@@ -272,8 +275,14 @@ type ThreadSettings struct {
 	MaxDays          int    `json:"max_days,omitempty"`
 	RetentionChoices []int  `json:"retention_choices"`
 	Pruning          string `json:"pruning"`
-	MaxOpen          int    `json:"max_open"`
-	MaxKept          int    `json:"max_kept"`
+	// Deletion is the owner's threads.deletion mode: off (nothing is ever
+	// deleted), verbatim or on. Not settable from a client.
+	Deletion string `json:"deletion"`
+	// DeletionEnabledAt is when deletion was enabled (nothing is deleted
+	// for 14 days after it); absent while it is off.
+	DeletionEnabledAt string `json:"deletion_enabled_at,omitempty"`
+	MaxOpen           int    `json:"max_open"`
+	MaxKept           int    `json:"max_kept"`
 }
 
 // parseThreadFrame decodes the client -> gateway thread frames; ok is false
@@ -319,21 +328,25 @@ type ThreadMemoInfo struct {
 	// Kind is "verbatim" (the conversation's own messages) or "summary"
 	// (written by a model from all of them); clients label a summary as
 	// such. Coverage is none, partial or full; a ready memo is full.
-	Kind            string `json:"kind,omitempty"`
-	Coverage        string `json:"coverage"`
-	ChunksRead      int    `json:"chunks_read"`
-	CharsRead       int    `json:"chars_read"`
-	TotalChars      int    `json:"total_chars"`
-	Summary         string `json:"summary,omitempty"`
-	Snippet         string `json:"snippet,omitempty"`
-	MessageCount    int    `json:"message_count"`
-	Model           string `json:"model,omitempty"`
-	ThreadCreatedAt string `json:"thread_created_at,omitempty"`
-	ArchivedAt      string `json:"archived_at,omitempty"`
-	DeletedAt       string `json:"deleted_at,omitempty"`
-	NextAttemptAt   string `json:"next_attempt_at,omitempty"`
-	CreatedAt       string `json:"created_at"`
-	UpdatedAt       string `json:"updated_at"`
+	Kind       string `json:"kind,omitempty"`
+	Coverage   string `json:"coverage"`
+	ChunksRead int    `json:"chunks_read"`
+	CharsRead  int    `json:"chars_read"`
+	TotalChars int    `json:"total_chars"`
+	Summary    string `json:"summary,omitempty"`
+	Snippet    string `json:"snippet,omitempty"`
+	// MediaIDs (thread_memo_get only) are the images the thread's messages
+	// referenced, kept while the memo exists; only those the reader may
+	// fetch are listed.
+	MediaIDs        []string `json:"media_ids,omitempty"`
+	MessageCount    int      `json:"message_count"`
+	Model           string   `json:"model,omitempty"`
+	ThreadCreatedAt string   `json:"thread_created_at,omitempty"`
+	ArchivedAt      string   `json:"archived_at,omitempty"`
+	DeletedAt       string   `json:"deleted_at,omitempty"`
+	NextAttemptAt   string   `json:"next_attempt_at,omitempty"`
+	CreatedAt       string   `json:"created_at"`
+	UpdatedAt       string   `json:"updated_at"`
 }
 
 // ThreadMemosRequest asks for a page of memos (Cursor) or searches them.

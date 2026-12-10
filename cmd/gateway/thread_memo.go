@@ -167,7 +167,7 @@ func memoList(ctx context.Context, out io.Writer, store *threads.Store, who, que
 
 func threadMemoShowCmd() *cobra.Command {
 	var who string
-	var private bool
+	var private, notes bool
 	c := &cobra.Command{
 		Use:   "show <memo id>",
 		Short: "Print one memo",
@@ -190,10 +190,14 @@ func threadMemoShowCmd() *cobra.Command {
 				return fmt.Errorf("memo %s of %s: %w", args[0], p.ID, err)
 			}
 			printMemo(cmd.OutOrStdout(), m)
+			if notes {
+				fmt.Fprintf(cmd.OutOrStdout(), "\nFirst-level notes (evidence of what was read):\n%s\n", dash(m.Notes))
+			}
 			return nil
 		},
 	}
 	memoFlags(c, &who, &private)
+	c.Flags().BoolVar(&notes, "notes", false, "Also print the first-level notes kept as evidence")
 	return c
 }
 
@@ -217,6 +221,9 @@ func printMemo(out io.Writer, m threads.Memo) {
 		}
 		fmt.Fprintf(out, "Waiting:  %s (attempt %d, next %s)\n", dash(m.Reason), m.Attempts, next)
 		return
+	}
+	if len(m.MediaIDs) > 0 {
+		fmt.Fprintf(out, "Images:   %d kept while this memo exists\n", len(m.MediaIDs))
 	}
 	if m.Kind == threads.MemoKindVerbatim {
 		fmt.Fprintf(out, "\nThe conversation's own messages:\n%s\n", m.Summary)
@@ -278,12 +285,13 @@ running); clients delete their own memos with thread_memo_delete.`,
 			}
 			out := cmd.OutOrStdout()
 			fmt.Fprintf(out, "Deleted memo %s of %s.\n", m.ID, p.ID)
-			if m.BrainKey != "" {
-				if err := deleteMemoBrainCLI(cfg, p, m.BrainKey); err != nil {
-					fmt.Fprintf(out, "Its Brain copy (%s) was not deleted: %v\n", m.BrainKey, err)
-				} else {
-					fmt.Fprintln(out, "Its Brain copy was deleted.")
-				}
+			// By its deterministic key: also a copy whose key was never
+			// recorded. A missing Brain file means there is no copy.
+			key := threads.MemoBrainKey(m.ID)
+			if err := deleteMemoBrainCLI(cfg, p, key); err == nil {
+				fmt.Fprintln(out, "Its Brain copy, if any, was deleted.")
+			} else if !os.IsNotExist(err) {
+				fmt.Fprintf(out, "Its Brain copy (%s) was not deleted: %v\n", key, err)
 			}
 			return nil
 		},

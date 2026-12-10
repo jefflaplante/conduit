@@ -93,6 +93,17 @@ func (g *Gateway) pruneMedia() {
 			keep[id] = true
 		}
 	}
+	// Images a memo of a deleted (or due) thread still refers to.
+	if svc := g.threadSvc(); svc != nil {
+		memoIDs, err := svc.store.MemoMediaIDs(context.Background())
+		if err != nil {
+			g.logger.Warn("media prune skipped: memo media unavailable", "error", err)
+			return
+		}
+		for _, id := range memoIDs {
+			keep[id] = true
+		}
+	}
 	n, err := g.media.Prune(mediaPruneAge, func(id string) bool { return keep[id] })
 	if err != nil {
 		g.logger.Warn("media prune failed", "error", err)

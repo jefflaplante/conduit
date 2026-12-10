@@ -297,3 +297,22 @@ func (s *Store) Transcript(ctx context.Context, sessionKey string, add func(m Me
 	}
 	return n, rows.Err()
 }
+
+// MemoMediaIDs returns every media id a memo keeps (the media prune's
+// keep-set): the images the memos' threads referenced.
+func (s *Store) MemoMediaIDs(ctx context.Context) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT media_ids FROM thread_memos WHERE media_ids != ''`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var v string
+		if err := rows.Scan(&v); err != nil {
+			return nil, err
+		}
+		out = append(out, MediaIDs(v, nil)...)
+	}
+	return out, rows.Err()
+}

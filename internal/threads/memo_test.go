@@ -25,7 +25,7 @@ func TestBlocker(t *testing.T) {
 		{func() Thread { k := due; k.Keep = true; return k }(), 90, Facts{}, BlockKept},
 		{func() Thread { k := due; k.ArchivedBy = ArchivedBySystem; return k }(), 90, Facts{}, BlockAutoArchived},
 		{func() Thread { k := due; k.ArchivedBy = ""; return k }(), 90, Facts{}, BlockAutoArchived}, // unknown = system
-		{due, 180, Facts{}, BlockNotDue}, // the CURRENT setting counts
+		{due, 180, Facts{}, BlockNotDue},                                                            // the CURRENT setting counts
 		{due, Forever, Facts{}, BlockNotDue},
 		{func() Thread { g := due; g.SessionGone = true; return g }(), 90, Facts{}, BlockGone},
 		{due, 90, Facts{Draining: true}, BlockDraining},

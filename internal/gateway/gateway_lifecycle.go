@@ -237,6 +237,10 @@ func (g *Gateway) stopAll(shutdownCtx context.Context, server *http.Server) {
 		g.ws.Stop(shutdownCtx)
 	}
 
+	// The retention goroutine (its context is already cancelled): waited
+	// for, bounded, before anything it uses goes away.
+	g.waitThreadRetention(shutdownCtx)
+
 	// conduit-31jg.43: drop pending approvals (never run) and let in-flight
 	// approved actions finish while channels can still report the result.
 	if g.approvals != nil {

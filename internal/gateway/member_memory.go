@@ -5,6 +5,7 @@ import (
 	"sort"
 
 	"conduit/internal/agent"
+	"conduit/internal/brain"
 	"conduit/internal/members"
 	"conduit/internal/principal"
 	"conduit/internal/tools/types"
@@ -193,7 +194,7 @@ func (s *memberStores) MemberHighlights(ctx context.Context, p principal.Princip
 	var ltm []*types.BrainEntry
 	for _, e := range entries {
 		// Memo copies are untrusted memory: never in a prompt section.
-		if e != nil && e.Tier == types.BrainTierLongTerm && !isMemoBrainKey(e.Key) && e.Source != MemoBrainSource {
+		if e != nil && e.Tier == types.BrainTierLongTerm && !brain.IsMemoKey(e.Key) && e.Source != MemoBrainSource {
 			ltm = append(ltm, e)
 		}
 	}

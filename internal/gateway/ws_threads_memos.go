@@ -85,6 +85,11 @@ func (g *Gateway) handleThreadMemoGet(client *Client, msg *protocol.ThreadMemoGe
 		return
 	}
 	info := memoInfo(m, true)
+	for _, id := range m.MediaIDs {
+		if g.readerMayFetchMedia(client.TurnPrincipal(), id) {
+			info.MediaIDs = append(info.MediaIDs, id)
+		}
+	}
 	g.sendThreadFrame(client, &protocol.ThreadMemoGet{
 		BaseMessage: threadBase(protocol.TypeThreadMemoGet),
 		RequestID:   msg.RequestID, MemoID: m.ID, Memo: &info,
@@ -134,11 +139,19 @@ func (g *Gateway) handleThreadMemoDelete(client *Client, msg *protocol.ThreadMem
 // withMemoStates adds each archived entry's memo id, state, coverage and
 // reason, and when retention may delete it at the earliest.
 func (g *Gateway) withMemoStates(ctx context.Context, principalID string, days int, entries []protocol.ThreadArchivedEntry, list []threads.Thread) {
+	svc := g.threadSvc()
+	store := svc.store
 	now := time.Now()
-	store := g.threadSvc().store
+	if trusted, _, _, _, err := store.ClockStatus(ctx); err == nil && !trusted.IsZero() {
+		now = trusted
+	}
+	mode := g.threadDeletionMode()
 	for i := range entries {
 		if i < len(list) {
-			entries[i].DeleteAfter = rfc3339(store.DeleteAfter(ctx, list[i], days, now))
+			entries[i].DeleteAfter = rfc3339(store.DeleteAfter(ctx, list[i], days, now, mode))
+			if mode != threads.DeletionOn && entries[i].DeleteAfter != "" {
+				entries[i].Deletion = mode
+			}
 		}
 	}
 	if len(entries) == 0 {
