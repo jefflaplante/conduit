@@ -11,8 +11,8 @@ func TestClaudeCodeConfig_Defaults(t *testing.T) {
 	if cfg.ClaudePath != "claude" {
 		t.Errorf("ClaudePath: got %q, want %q", cfg.ClaudePath, "claude")
 	}
-	if cfg.MCPPort != 18790 {
-		t.Errorf("MCPPort: got %d, want %d", cfg.MCPPort, 18790)
+	if cfg.MCPPort != 18791 || DefaultMCPPort != 18791 {
+		t.Errorf("MCPPort: got %d (DefaultMCPPort %d), want 18791", cfg.MCPPort, DefaultMCPPort)
 	}
 	if cfg.PermissionMode != "acceptEdits" {
 		t.Errorf("PermissionMode: got %q, want %q", cfg.PermissionMode, "acceptEdits")
@@ -75,8 +75,8 @@ func TestClaudeCodeOrDefault_PartialConfig(t *testing.T) {
 		t.Errorf("WorkingDir: got %q, want %q", cfg.WorkingDir, "/home/user/project")
 	}
 	// Defaulted fields
-	if cfg.MCPPort != 18790 {
-		t.Errorf("MCPPort should default to 18790, got %d", cfg.MCPPort)
+	if cfg.MCPPort != 18791 {
+		t.Errorf("MCPPort should default to 18791, got %d", cfg.MCPPort)
 	}
 	if cfg.PermissionMode != "acceptEdits" {
 		t.Errorf("PermissionMode should default to 'acceptEdits', got %q", cfg.PermissionMode)
@@ -138,7 +138,7 @@ func TestClaudeCodeConfig_JSONRoundTrip(t *testing.T) {
 		Model: "claude-sonnet-4-6",
 		ClaudeCode: &ClaudeCodeConfig{
 			ClaudePath:     "/usr/bin/claude",
-			MCPPort:        18791,
+			MCPPort:        19999,
 			AllowedTools:   []string{"Read", "Edit", "Bash"},
 			PermissionMode: "acceptEdits",
 			MaxTurns:       30,
@@ -163,7 +163,7 @@ func TestClaudeCodeConfig_JSONRoundTrip(t *testing.T) {
 	if decoded.ClaudeCode.ClaudePath != "/usr/bin/claude" {
 		t.Errorf("ClaudePath: got %q", decoded.ClaudeCode.ClaudePath)
 	}
-	if decoded.ClaudeCode.MCPPort != 18791 {
+	if decoded.ClaudeCode.MCPPort != 19999 {
 		t.Errorf("MCPPort: got %d", decoded.ClaudeCode.MCPPort)
 	}
 	if len(decoded.ClaudeCode.AllowedTools) != 3 {

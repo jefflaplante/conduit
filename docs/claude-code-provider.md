@@ -11,7 +11,7 @@ User → Channel (WebSocket/TUI/Telegram)
       → claude -p --output-format stream-json --verbose --include-partial-messages "message"
         → Claude Code agent loop
           ├── Native tools: Read, Edit, Bash, Glob, Grep, Write
-          └── MCP tools → Conduit MCP Server (localhost:18790)
+          └── MCP tools → Conduit MCP Server (localhost:18791)
                             → Conduit ToolRegistry
                               → Brain, MQTT, Cron, WebSearch, etc.
         → stream-json stdout parsed by Conduit
@@ -65,7 +65,7 @@ Add a `claude-code` provider to your Conduit config:
 }
 ```
 
-This uses all defaults: `claude` on `$PATH`, MCP on port 18790, 25 max turns, 5-minute timeout.
+This uses all defaults: `claude` on `$PATH`, MCP on port 18791, 25 max turns, 5-minute timeout.
 
 ### Full Config
 
@@ -80,7 +80,7 @@ This uses all defaults: `claude` on `$PATH`, MCP on port 18790, 25 max turns, 5-
         "model": "claude-sonnet-4-6",
         "claude_code": {
           "claude_path": "/usr/local/bin/claude",
-          "mcp_port": 18790,
+          "mcp_port": 18791,
           "allowed_tools": ["Read", "Edit", "Bash", "Glob", "Grep", "Write"],
           "permission_mode": "acceptEdits",
           "max_turns": 25,
@@ -132,13 +132,15 @@ With `bypassPermissions`, Claude Code runs Bash and file writes without asking, 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `claude_path` | string | `"claude"` | Path to the Claude Code CLI binary |
-| `mcp_port` | int | `18790` | Port for Conduit's MCP server (localhost only) |
+| `mcp_port` | int | `18791` | Port for Conduit's MCP server (localhost only) |
 | `allowed_tools` | string[] | `["Read","Edit","Bash","Glob","Grep","Write"]` | Claude Code native tools to enable |
 | `permission_mode` | string | `"acceptEdits"` | Claude Code permission mode (`acceptEdits`, `bypassPermissions`, etc.) |
 | `max_turns` | int | `25` | Maximum agent loop iterations per request |
 | `timeout_seconds` | int | `300` | Process timeout in seconds |
 | `working_dir` | string | _(empty)_ | Directory where `claude -p` runs; also where `.mcp.json` is written |
 | `model` | string | _(empty)_ | Model override passed via `--model` (uses Claude Code default if empty) |
+
+The `mcp_port` default was 18790 before; that is also the HTTPS listener's default (`tls.port`), so with both on the MCP server could not bind. An explicit `mcp_port` is kept. The `.mcp.json` in `working_dir` is written by the gateway at every start with the port it serves, so the provider follows the change by itself. A `conduit` entry that still says `http://127.0.0.1:18790/mcp` in a file the gateway merges into (a leftover from a run that did not shut down cleanly, or a hand-made copy) is moved to the current port in the copy that is restored at shutdown. Client configs outside `working_dir` (another repo's `.mcp.json`, `~/.claude.json`, `claude mcp add`) are not touched: change their URL by hand. The config is refused at load when two enabled listeners would share a port (see DEPLOYMENT.md, "Ports").
 
 ## MCP Server
 
@@ -183,7 +185,7 @@ The gateway exports the token as `CONDUIT_MCP_TOKEN` in its own environment, so 
   "mcpServers": {
     "conduit": {
       "type": "http",
-      "url": "http://127.0.0.1:18790/mcp",
+      "url": "http://127.0.0.1:18791/mcp",
       "headers": { "Authorization": "Bearer ${CONDUIT_MCP_TOKEN}" }
     }
   }
@@ -227,7 +229,7 @@ When `working_dir` is set, Conduit writes a `.mcp.json` file on startup:
   "mcpServers": {
     "conduit": {
       "type": "http",
-      "url": "http://127.0.0.1:18790/mcp",
+      "url": "http://127.0.0.1:18791/mcp",
       "headers": { "Authorization": "Bearer ${CONDUIT_MCP_TOKEN:-}" }
     }
   }
@@ -248,20 +250,20 @@ If `working_dir` is not set, the MCP server still runs but no `.mcp.json` is wri
 
 Look for this log line on startup:
 ```
-level=INFO msg="claude-code provider configured" mcp_port=18790 working_dir=/path/to/project
+level=INFO msg="claude-code provider configured" mcp_port=18791 working_dir=/path/to/project
 ```
 
 ### Check the MCP server
 
 ```
 level=INFO msg="MCP server started"
-[mcp] server starting on 127.0.0.1:18790 (auth: warn)
+[mcp] server starting on 127.0.0.1:18791 (auth: warn)
 ```
 
 Verify auth (expect `401` without a token in enforce mode, and a non-401 with it):
 ```bash
-curl -s -o /dev/null -w '%{http_code}\n' -X POST http://127.0.0.1:18790/mcp
-curl -s -o /dev/null -w '%{http_code}\n' -X POST -H "Authorization: Bearer $(cat ~/.conduit/auth/mcp_token)" http://127.0.0.1:18790/mcp
+curl -s -o /dev/null -w '%{http_code}\n' -X POST http://127.0.0.1:18791/mcp
+curl -s -o /dev/null -w '%{http_code}\n' -X POST -H "Authorization: Bearer $(cat ~/.conduit/auth/mcp_token)" http://127.0.0.1:18791/mcp
 ```
 
 In warn mode, `[mcp] WARNING: served unauthenticated MCP request ...` lines identify clients that still need the header.

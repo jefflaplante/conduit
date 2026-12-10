@@ -110,16 +110,16 @@ own (this base always does, from `base/conduit.json`).
 |---|---|---|
 | 18789 | HTTP + WebSocket API, `/health` | yes (`http`) |
 | 18790 | HTTPS listener, config `tls` | commented in `service.yaml` and `statefulset.yaml` |
+| 18791 (loopback) | MCP server for a local Claude Code (`claude_code.mcp_port`) | no: binds 127.0.0.1 inside the pod |
 | 2222 | SSH/TUI server, config `ssh` (`listen_addr`) | commented |
-| 18790 (loopback) | MCP server for a local Claude Code (`claude_code.mcp_port`) | no: binds 127.0.0.1 inside the pod |
 
 With `tls.enabled` (and not `tls.keep_plain`), or `tailnet.only`, the plain
 listener binds 127.0.0.1 only, so HTTP probes from the kubelet fail. Then
 probe the HTTPS port (`httpGet: {scheme: HTTPS, port: https, path: /health}`;
 the kubelet does not verify certificates) or use an exec probe
-(`["wget", "-q", "--spider", "http://localhost:18789/health"]`). The MCP
-default port and the TLS default port are both 18790: if you enable both, set
-one of them to another port.
+(`["wget", "-q", "--spider", "http://localhost:18789/health"]`). The gateway
+refuses a config in which two enabled listeners share a port (DEPLOYMENT.md,
+"Ports"); the MCP default moved from 18790 to 18791 for that reason.
 
 ## Ingress and WebSockets
 

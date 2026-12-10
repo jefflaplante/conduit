@@ -83,8 +83,10 @@ func (m *MCPConfigManager) Setup() error {
 
 	existing, err := os.ReadFile(configPath)
 	if err == nil {
-		// File exists: back it up and merge
-		m.backup = existing
+		// File exists: back it up and merge. The backup is what Cleanup
+		// puts back, so a conduit entry left at the old default port is
+		// moved to this server's port there (see refreshLegacyURL).
+		m.backup = refreshLegacyURL(existing, m.port)
 		m.created = false
 
 		// conduit-31jg.8: merge via raw JSON so other servers' fields
@@ -126,6 +128,57 @@ func (m *MCPConfigManager) Setup() error {
 	}
 
 	return m.writeConfig(configPath, content)
+}
+
+// legacyDefaultURL is the conduit entry a gateway wrote while the MCP
+// server's default port was 18790. That port is now the HTTPS listener's
+// default (config.DefaultTLSPort).
+const legacyDefaultURL = "http://127.0.0.1:18790/mcp"
+
+// refreshLegacyURL returns the .mcp.json content Cleanup restores. A
+// "conduit" entry whose url is legacyDefaultURL is a leftover of an older
+// gateway (written before a crash, so never cleaned up, and restored on
+// every stop since) or a hand-made copy of one. Restored unchanged, it would
+// keep pointing Claude Code at 18790 between runs, where the HTTPS listener
+// may now be. When this server runs on another port, that url is set to this
+// server's; every other byte of the entry and the file is kept as parsed
+// JSON. Content that does not parse, or has no such entry, is returned as is.
+func refreshLegacyURL(content []byte, port int) []byte {
+	newURL := fmt.Sprintf("http://127.0.0.1:%d/mcp", port)
+	if newURL == legacyDefaultURL {
+		return content
+	}
+	var top map[string]json.RawMessage
+	if json.Unmarshal(content, &top) != nil {
+		return content
+	}
+	var servers map[string]json.RawMessage
+	if json.Unmarshal(top["mcpServers"], &servers) != nil {
+		return content
+	}
+	var entry map[string]json.RawMessage
+	if json.Unmarshal(servers["conduit"], &entry) != nil {
+		return content
+	}
+	var url string
+	if json.Unmarshal(entry["url"], &url) != nil || url != legacyDefaultURL {
+		return content
+	}
+	var err error
+	if entry["url"], err = json.Marshal(newURL); err != nil {
+		return content
+	}
+	if servers["conduit"], err = json.Marshal(entry); err != nil {
+		return content
+	}
+	if top["mcpServers"], err = json.Marshal(servers); err != nil {
+		return content
+	}
+	out, err := json.MarshalIndent(top, "", "  ")
+	if err != nil {
+		return content
+	}
+	return append(out, '\n')
 }
 
 // Cleanup restores the previous state of the .mcp.json file.
