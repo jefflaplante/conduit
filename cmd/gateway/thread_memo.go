@@ -16,7 +16,6 @@ import (
 	"conduit/internal/config"
 	"conduit/internal/members"
 	"conduit/internal/principal"
-	"conduit/internal/searchdb"
 	"conduit/internal/threads"
 
 	"github.com/spf13/cobra"
