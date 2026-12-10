@@ -395,7 +395,9 @@ func TestOptimize_TruncateNeverWaitsForAReader(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer writer.Close()
-	reader, err := sql.Open("sqlite", database.BuildDSN(path))
+	// The reader's transaction must be deferred (a read snapshot), not the
+	// gateway DSN's BEGIN IMMEDIATE, which would take the write lock.
+	reader, err := sql.Open("sqlite", housekeeping.CareDSN(path))
 	if err != nil {
 		t.Fatal(err)
 	}
