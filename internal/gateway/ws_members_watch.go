@@ -77,8 +77,9 @@ func (g *Gateway) gatewayInfo(client *Client) *protocol.GatewayInfo {
 	// Thread sync: present exactly when a hello declaring threads.v1 from
 	// this connection would be honoured (threadsOffered), so a client
 	// knows whether to wait for the snapshot.
+	// Memo frames are served under the same gate (threadGate).
 	if g.threadsOffered(client) {
-		info.Supports = []string{protocol.CapabilityThreadsV1}
+		info.Supports = []string{protocol.CapabilityThreadsV1, protocol.CapabilityThreadMemosV1}
 	}
 	return info
 }

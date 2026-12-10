@@ -1807,9 +1807,12 @@ before.
   `threads.v1` connection of the same principal (any token) sees the same
   list. Never across principals.
 - Detecting support: `gateway_info`, the first frame on every connection
-  (before any hello), carries `"supports":["threads.v1"]` exactly when a
-  hello declaring `threads.v1` from this connection would be honoured
-  (the owner, or a member who may chat now; never an automation token).
+  (before any hello), carries `"supports":["threads.v1","threads.memos.v1"]`
+  exactly when a hello declaring `threads.v1` from this connection would be
+  honoured (the owner, or a member who may chat now; never an automation
+  token). `threads.memos.v1` says the memo frames (`thread_memos`,
+  `thread_memo_get`, `thread_memo_delete`) are served on this connection
+  under the same gate; no hello declares it.
   It is the one change to an existing frame: `supports` is omitted when
   empty, older clients ignore it, and a `gateway_info` sent again (a
   member's features changed) carries it too. A client that sees it MUST
@@ -2362,7 +2365,8 @@ and texts; only `ready` and `deleted` memos are searched.
   state: `deletion_off`, `verbatim_only`, `enable_grace`, `grace`,
   `summary_review` (a summary waiting out its review time),
   `clock_anomaly`.
-- `model` absent for a verbatim memo. `snippet` ≤ 200 characters.
+- `model` absent for a verbatim memo. `snippet` ≤ 200 characters. List
+  and search answers never carry `summary`: only `thread_memo_get` does.
 
 ```json
 {"type":"thread_memo_get","request_id":"g1","memo_id":"memo-0123456789abcdef0123"}
@@ -2423,22 +2427,33 @@ those.
 - The answer goes to the requester (with `request_id`). A **change** is
   also pushed to every other `threads.v1` device of the principal (without
   `request_id`); setting the value it already has is answered, not pushed.
-- `retention_days`: 7, 30, 90, 180, 365 or 0 (forever); others
-  `invalid_request`. Members: `max_days` present when the household bounds
-  them; above it (forever included) `not_allowed`; their effective value is
-  clamped to it.
-- `chosen:false`: the configured default applies
-  (`threads.archive_retention_days`, default 90).
-- `pruning:"memo_first"`: a due thread is deleted only after its memo
-  is written and the graces (Memos above). (PR #67 sent `waiting_for_summary`:
-  nothing deleted.) A config default changed by the owner applies after a
-  restart, under the same 24-hour rule.
-- `deletion`: `off`, `verbatim` or `on` (Memos above); `deletion_enabled_at` when
-  not off; `summaries_enabled_at` when on; `summary_review_days`;
-  `clock_anomaly` (`clock_jump`) while deletion is suspended until the
-  owner's `accept-clock`. Not settable here.
-- Expiry is always `archived_at` + the current value: after a change,
-  re-read `thread_archived` if you show it.
+  Only `retention_days` is settable; a person in the app may lower or raise
+  it to any of the choices (a member within `max_days`). Only the agent's
+  `update_config` is refused the owner's config settings (`deletion`,
+  `summary_review_days`, a shorter default retention).
+
+Every field `thread_settings` sends:
+
+| field | type | when absent |
+|---|---|---|
+| `request_id` | string | on a pushed change |
+| `retention_days` | int: 7, 30, 90, 180, 365 or 0 (forever); others `invalid_request` | never |
+| `chosen` | bool: false = the configured default applies (`threads.archive_retention_days`, default 90) | never |
+| `default_days` | int: what applies without a choice | never |
+| `max_days` | int: the household's bound for members (above it, forever included, `not_allowed`; a member's effective value is clamped to it) | owner; member without a bound |
+| `retention_choices` | int array | never |
+| `pruning` | string, `memo_first`: a due thread is deleted only after its memo and the graces (Memos above; PR #67 sent `waiting_for_summary`) | never |
+| `deletion` | string: `off`, `verbatim` or `on` (Memos above); not settable here | never |
+| `deletion_enabled_at` | RFC 3339 UTC: when deletion was enabled (nothing deleted for 14 days after) | deletion `off`, or not recorded yet (before the first retention run) |
+| `summaries_enabled_at` | RFC 3339 UTC: when deletion became `on` (no summarised thread deleted for 14 days after) | deletion not `on`, or not recorded yet |
+| `summary_review_days` | int, 1 to 365 (default 7): a summary is `ready` this long before its thread may be deleted | never |
+| `clock_anomaly` | string, `clock_jump`: deletion and model calls are suspended until the owner runs `conduit thread retention accept-clock` | no unaccepted clock jump |
+| `max_open` | int (24) | never |
+| `max_kept` | int (200) | never |
+
+A config default changed by the owner applies after a restart, under the
+same 24-hour rule. Expiry is always `archived_at` + the current value:
+after a change, re-read `thread_archived` if you show it.
 
 #### Main on upgrade
 

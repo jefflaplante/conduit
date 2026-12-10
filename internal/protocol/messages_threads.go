@@ -15,6 +15,12 @@ import "encoding/json"
 // list.
 const CapabilityThreadsV1 = "threads.v1"
 
+// CapabilityThreadMemosV1 is advertised in gateway_info.supports next to
+// threads.v1 when the gateway serves the memo frames (thread_memos,
+// thread_memo_get, thread_memo_delete) to that connection; no hello
+// declares it.
+const CapabilityThreadMemosV1 = "threads.memos.v1"
+
 const (
 	// client -> gateway: ask for a snapshot (after a rev gap)
 	TypeThreadSync MessageType = "thread_sync"
