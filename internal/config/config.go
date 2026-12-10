@@ -49,6 +49,7 @@ type Config struct {
 	Reflection     *reflection.ReflectionConfig `json:"reflection,omitempty"`
 	STT            STTConfig                    `json:"stt,omitempty"`
 	Surface        SurfaceConfig                `json:"surface,omitempty"`     // rich-client canvas/widgets
+	Threads        ThreadsConfig                `json:"threads,omitempty"`     // rich-client thread sync (threads.go)
 	Voice          VoiceConfig                  `json:"voice,omitempty"`       // rich-client voice endpoints
 	Tailnet        TailnetConfig                `json:"tailnet,omitempty"`     // embedded Tailscale listener
 	TLS            TLSListenerConfig            `json:"tls,omitempty"`         // HTTPS listener (self-signed, files or ACME)

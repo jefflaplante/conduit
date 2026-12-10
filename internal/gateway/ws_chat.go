@@ -14,6 +14,7 @@ import (
 	"conduit/internal/approval"
 	"conduit/internal/protocol"
 	"conduit/internal/sessions"
+	"conduit/internal/threads"
 )
 
 // sendToClient sends a protocol message to a WebSocket client (non-blocking)
@@ -83,6 +84,12 @@ func (g *Gateway) handleWebSocketChat(ctx context.Context, client *Client, msg *
 
 	// Determine session key
 	channelID := wsChatChannel(userID)
+	// A threads.v1 connection writing in its principal's Main acts on
+	// Main's chat, whichever token it holds, so /topic and /home move Main
+	// on every device (ws_threads_main.go).
+	if ch, uid, ok := g.threadMainChat(client, msg.SessionKey); ok {
+		channelID, userID = ch, uid
+	}
 	explicit := msg.SessionKey != ""
 	sessionKey := msg.SessionKey
 	if sessionKey == "" {
@@ -109,6 +116,12 @@ func (g *Gateway) handleWebSocketChat(ctx context.Context, client *Client, msg *
 	if !wsCanAccessSession(client, session) {
 		g.logger.Warn("websocket session access denied", "client", client.Role, "session_key", session.Key)
 		g.sendErrorToClient(client, sessionKey, "forbidden", "This token cannot access that session")
+		return
+	}
+	// An archived thread is read-only for clients that keep threads
+	// (unarchive it to write in it). Other clients are unchanged.
+	if client.ThreadsCapable() && g.threadArchivedSession(client.TurnPrincipal(), session.Key) {
+		g.sendErrorToClient(client, session.Key, "archived", "This thread is archived; unarchive it to continue")
 		return
 	}
 	if notice != "" {
@@ -159,6 +172,7 @@ func (g *Gateway) handleWebSocketChat(ctx context.Context, client *Client, msg *
 	turnText, storeText := msg.Text, ""
 	var attachments []ai.Attachment
 	var ingestUsage ai.Usage
+	var storeMetadata map[string]string
 	if len(msg.Attachments) > 0 {
 		if !client.Owner {
 			g.sendErrorToClient(client, session.Key, "forbidden", "Image attachments need an owner token")
@@ -171,6 +185,9 @@ func (g *Gateway) handleWebSocketChat(ctx context.Context, client *Client, msg *
 			return
 		}
 		turnText, attachments, ingestUsage = g.preparePhotoAttachments(ctx, session, turnText, attachments)
+		// The ids go with the stored message, so thread history can show
+		// the pictures (threads.MetadataMediaIDs).
+		storeMetadata = map[string]string{threads.MetadataMediaIDs: strings.Join(msg.Attachments, ",")}
 	}
 
 	origin, nonInteractive := g.wsTurnOrigin(client, session, userID) // conduit-31jg.43/.55
@@ -180,6 +197,7 @@ func (g *Gateway) handleWebSocketChat(ctx context.Context, client *Client, msg *
 		UserID:               userID,
 		Text:                 turnText,
 		StoreText:            storeText,
+		StoreMetadata:        storeMetadata,
 		Attachments:          attachments,
 		IngestSideCalls:      ingestUsage,
 		Origin:               origin,

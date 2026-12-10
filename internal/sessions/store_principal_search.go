@@ -137,12 +137,14 @@ type PurgeResult struct {
 	DeletedRows
 	Surfaces int // surface_sessions rows
 	DLQ      int // ingest_dlq rows
+	Threads  int // threads rows (the member's synced thread list)
 }
 
 // PurgePrincipalSessions deletes every session recorded for member
 // principalID with all rows keyed by it (messages, and gateway.db's
 // messages_fts through its triggers, summaries, Claude Code mappings,
-// the session surface and dead-lettered ingress text), in one
+// the session surface and dead-lettered ingress text) and the member's
+// thread rows (migration 22), in one
 // transaction: either all of the member's conversations are gone or none
 // is. The returned keys let the caller drop them from search.db. Only
 // member principals are accepted.
@@ -208,6 +210,22 @@ func PurgePrincipalSessions(ctx context.Context, db *sql.DB, principalID string)
 					return fmt.Errorf("delete dead letters: %w", err)
 				}
 				res.DLQ += rowsAffected(r)
+			}
+		}
+		// The member's synced thread list goes with the sessions it
+		// points at, with its revision and settings row.
+		hasThreads, err := tableExists(ctx, tx, "threads")
+		if err != nil {
+			return err
+		}
+		if hasThreads {
+			r, err := tx.ExecContext(ctx, `DELETE FROM threads WHERE principal = ?`, p.ID)
+			if err != nil {
+				return fmt.Errorf("delete threads: %w", err)
+			}
+			res.Threads = rowsAffected(r)
+			if _, err := tx.ExecContext(ctx, `DELETE FROM threads_meta WHERE principal = ?`, p.ID); err != nil {
+				return fmt.Errorf("delete thread settings: %w", err)
 			}
 		}
 		return tx.Commit()

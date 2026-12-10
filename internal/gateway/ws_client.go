@@ -70,7 +70,11 @@ type Client struct {
 	// entityCmds bounds this connection's entity_command frames
 	// (homeEntities.allowCommand); made on first use, guarded by mu.
 	entityCmds  *ratelimit.TokenBuckets
-	sessionInfo bool     // declared session.info.v1 in client_hello (rich_client_session.go)
+	sessionInfo bool // declared session.info.v1 in client_hello (rich_client_session.go)
+	threads     bool // declared threads.v1 and its principal may chat (ws_threads.go)
+	// threadKeys maps the principal's open threads to their sessions; the
+	// connection watches them all (ws_threads.go). Guarded by mu.
+	threadKeys  map[string]string
 	sharedSpace bool     // declared shared.v1 and its principal may share (ws_shared.go)
 	clientName  string   // what the client called itself in client_hello, sanitized (rich_client_display.go)
 	clientTools []string // tools it declared in client_hello and the gateway accepted (rich_client_calls.go)
@@ -220,11 +224,28 @@ func (c *Client) watchLocked(key string) {
 	}
 }
 
-// WatchedSessions returns the sessions the connection has open.
+// WatchedSessions returns the sessions the connection has open: those it
+// opened itself and, for a threads.v1 connection, its principal's open
+// threads.
 func (c *Client) WatchedSessions() []string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return append([]string(nil), c.watched...)
+	out := append([]string(nil), c.watched...)
+	for _, k := range c.threadKeys {
+		if !containsString(out, k) {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
+func containsString(list []string, s string) bool {
+	for _, v := range list {
+		if v == s {
+			return true
+		}
+	}
+	return false
 }
 
 // Watches reports whether the connection has the session open: it is the
@@ -245,7 +266,7 @@ func (c *Client) Watches(key string) bool {
 			return true
 		}
 	}
-	return false
+	return c.watchesThreadLocked(key)
 }
 
 // Done returns a channel that is closed once the client's read loop has
@@ -528,6 +549,18 @@ func (g *Gateway) handleClientRead(ctx context.Context, client *Client) {
 			g.runControl("shared_delete", client, func() { g.handleSharedDelete(client, msg) })
 		case *protocol.RelayMute:
 			g.runControl("relay_mute", client, func() { g.handleRelayMute(client, msg) })
+		case *protocol.ThreadSync:
+			g.runControl("thread_sync", client, func() { g.handleThreadSync(client, msg) })
+		case *protocol.ThreadUpdate:
+			g.runControl("thread_update", client, func() { g.handleThreadUpdate(client, msg) })
+		case *protocol.ThreadHistoryRequest:
+			g.runControl("thread_history", client, func() { g.handleThreadHistory(client, msg) })
+		case *protocol.ThreadMessageGet:
+			g.runControl("thread_message_get", client, func() { g.handleThreadMessageGet(client, msg) })
+		case *protocol.ThreadArchivedRequest:
+			g.runControl("thread_archived", client, func() { g.handleThreadArchived(client, msg) })
+		case *protocol.ThreadSettingsRequest:
+			g.runControl("thread_settings", client, func() { g.handleThreadSettings(client, msg) })
 		case *protocol.HealthCheck:
 			g.sendToClient(client, &protocol.HealthCheck{
 				BaseMessage: protocol.BaseMessage{

@@ -183,6 +183,11 @@ type Gateway struct {
 	topics         *topics.Store
 	topicSummarize func(ctx context.Context, s *sessions.Session) string
 
+	// Thread sync for rich clients (threads_service.go); built lazily by
+	// threadSvc().
+	threadsOnce sync.Once
+	threadsSvc  *threadsService
+
 	// Graceful shutdown
 	shutdownMgr *ShutdownManager
 

@@ -191,5 +191,6 @@ func (s *Store) ClearSessionMessages(sessionKey string) error {
 		return fmt.Errorf("failed to update session: %w", err)
 	}
 
+	s.notifyTranscriptReset(sessionKey)
 	return nil
 }

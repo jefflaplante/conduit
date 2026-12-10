@@ -395,6 +395,18 @@ func GetMigrations() []Migration {
 			Name:    "add_member_home_and_media_owner",
 			Func:    addMemberHome,
 		},
+		{
+			// Thread sync for rich clients (docs/rich-client.md,
+			// "Threads"): threads (one row per thread of a principal,
+			// mapped to one session; unique session_key) and threads_meta
+			// (per-principal list revision and retention choice).
+			// Additive and replay-safe (CREATE ... IF NOT EXISTS). Inert
+			// until a client declares threads.v1: nothing writes a row
+			// before that.
+			Version: 22,
+			Name:    "create_threads",
+			Func:    addThreads,
+		},
 	}
 }
 

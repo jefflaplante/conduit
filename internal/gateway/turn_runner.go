@@ -84,6 +84,10 @@ type TurnRunner struct {
 	// members, when set, admits and accounts member turns
 	// (turn_runner_members.go). Unset, every member turn is refused.
 	members turnMembers
+	// busyChanged, when set, is told a session's turn started or ended
+	// (thread sync shows busy in the thread list). Called synchronously
+	// after the running-turn registry changed; it must not block.
+	busyChanged func(sessionKey string)
 
 	mu     sync.Mutex
 	queued map[string][]*queuedTurn
@@ -479,6 +483,9 @@ func (r *TurnRunner) Run(ctx context.Context, req TurnRequest, sink TurnSink) *T
 	}
 	r.updateActiveMetric(running)
 	r.setTurnState(key, sessions.SessionStateProcessing, nil) // conduit-3kgo
+	if r.busyChanged != nil {
+		r.busyChanged(key)
+	}
 
 	var afterUnlock func()
 	func() {
@@ -528,6 +535,9 @@ func (r *TurnRunner) Run(ctx context.Context, req TurnRequest, sink TurnSink) *T
 			r.mu.Unlock()
 			r.updateActiveMetric(n)
 			release()
+			if r.busyChanged != nil {
+				r.busyChanged(key)
+			}
 		}()
 		afterUnlock = r.runLocked(lockedCtx, ctx, req, rec, ts)
 		completed = true

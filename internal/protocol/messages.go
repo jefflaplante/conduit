@@ -523,6 +523,10 @@ func ParseMessage(data []byte) (interface{}, error) {
 		if msg, ok, err := parseSharedFrame(base.Type, data); ok {
 			return msg, err
 		}
+		// Thread sync frames (messages_threads.go).
+		if msg, ok, err := parseThreadFrame(base.Type, data); ok {
+			return msg, err
+		}
 		return &base, nil
 	}
 }

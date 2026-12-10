@@ -267,7 +267,8 @@ func (c *Config) ValidateSemantic() error {
 	validateWebMemberDeny(&me, c.Tools.Web) // multi-user: phase 1 review
 	validateRestartResume(&me, c.RestartResume)
 	validateCallLog(&me, c.AI.CallLog)
-	validateMaintenance(&me, c.Maintenance)               // conduit-2cxu
+	validateMaintenance(&me, c.Maintenance) // conduit-2cxu
+	validateThreads(&me, c.Threads)
 	validateToolPolicy(&me, c.ToolPolicy)                 // conduit-25lt.2
 	validateSessionStateConfig(&me, c.Brain.SessionState) // bd-8sib
 	validateListenerPorts(&me, c.startupListeners())

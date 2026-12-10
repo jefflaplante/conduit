@@ -34,6 +34,7 @@ var riskSections = map[string]string{
 	"agent_heartbeat": "unattended runs and where alerts go",
 	"heartbeat":       "unattended runs",
 	"maintenance":     "data retention",
+	"threads":         "how long archived conversations are kept",
 	"home":            "device control",
 }
 

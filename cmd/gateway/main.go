@@ -131,6 +131,7 @@ func init() {
 	rootCmd.AddCommand(ConfigRootCmd())
 	rootCmd.AddCommand(TLSRootCmd())
 	rootCmd.AddCommand(MemberRootCmd()) // multi-user phase 1
+	rootCmd.AddCommand(ThreadRootCmd()) // thread sync (docs/rich-client.md, "Threads")
 
 	// If no command is specified, default to server
 	rootCmd.RunE = func(cmd *cobra.Command, args []string) error {

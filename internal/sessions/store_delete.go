@@ -191,3 +191,26 @@ func (s *Store) DeleteSessionIfPromptOnly(ctx context.Context, key string) (bool
 	s.stateTracker.RemoveSession(key)
 	return true, nil
 }
+
+// DeleteSessionWithSurfaceTx is DeleteSessionTx plus the session's saved
+// surface (surface_sessions) and dead-lettered ingress text (ingest_dlq)
+// when those tables exist: everything gateway.db keeps under a session key.
+// The deletion of a synced thread uses it (internal/threads).
+func DeleteSessionWithSurfaceTx(ctx context.Context, tx *sql.Tx, key string, tables DependentTables) error {
+	if _, err := DeleteSessionTx(ctx, tx, key, tables); err != nil {
+		return err
+	}
+	for _, t := range []struct{ table, col string }{{"surface_sessions", "session_key"}, {"ingest_dlq", "session_key"}} {
+		ok, err := tableExists(ctx, tx, t.table)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM `+t.table+` WHERE `+t.col+` = ?`, key); err != nil {
+			return fmt.Errorf("delete %s: %w", t.table, err)
+		}
+	}
+	return nil
+}

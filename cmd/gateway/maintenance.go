@@ -301,6 +301,12 @@ func newMaintenanceScheduler(env *maintenanceEnv) (*maintenance.Scheduler, func(
 		cleanup()
 		return nil, nil, fmt.Errorf("failed to register session cleanup task: %w", err)
 	}
+	// Synced threads past their retention (reported only; see
+	// thread_maintenance.go).
+	if err := scheduler.RegisterTask(&threadRetentionTask{db: db, policy: threadPolicy(env.cfg), now: time.Now}); err != nil {
+		cleanup()
+		return nil, nil, fmt.Errorf("failed to register thread retention task: %w", err)
+	}
 	// fts_rebuild runs after session cleanup and before VACUUM, so pages
 	// the repair frees are reclaimed in the same run (conduit-3dad).
 	if err := scheduler.RegisterTask(maintenance.NewFTSRebuildTask(db, env.mcfg.Database, logger)); err != nil {
@@ -650,6 +656,9 @@ func displayMaintenanceResults(out io.Writer, env *maintenanceEnv, order []strin
 		}
 		if rep, ok := r.Details.(*maintenance.PruneReport); ok {
 			printPruneReport(out, rep)
+		}
+		if rep, ok := r.Details.(*ThreadRetentionReport); ok && len(rep.Threads) > 0 {
+			fmt.Fprintf(out, "Waiting for summary: %d thread(s) (see 'conduit thread list').\n", rep.WaitingForSummary)
 		}
 		if r.Error != nil {
 			fmt.Fprintf(out, "Error: %v\n", r.Error)

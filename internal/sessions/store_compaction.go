@@ -126,6 +126,7 @@ func (s *Store) ApplyCompaction(sessionKey string, compactedIDs []string, summar
 	if s.onMessageAdded != nil {
 		s.onMessageAdded(msg.ID, msg.SessionKey, msg.Role, msg.Content)
 	}
+	s.notifyTranscriptReset(sessionKey)
 
 	return msg, nil
 }

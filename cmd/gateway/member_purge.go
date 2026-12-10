@@ -78,8 +78,8 @@ func purgeMemberConversations(ctx context.Context, out io.Writer, id string) err
 		return err
 	}
 	indexed += more
-	fmt.Fprintf(out, "Deleted %d conversation(s) with %d message(s) (%d session surface(s), %d dead-lettered message(s)); search index rows: %d.\n",
-		res.Sessions, res.Messages, res.Surfaces, res.DLQ, indexed)
+	fmt.Fprintf(out, "Deleted %d conversation(s) with %d message(s) (%d session surface(s), %d dead-lettered message(s), %d synced thread(s)); search index rows: %d.\n",
+		res.Sessions, res.Messages, res.Surfaces, res.DLQ, res.Threads, indexed)
 	return nil
 }
 
