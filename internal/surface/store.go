@@ -36,8 +36,13 @@ type Widget struct {
 	ID    string `json:"id"`
 	Title string `json:"title,omitempty"`
 	Slot  string `json:"slot,omitempty"`
-	// Order sorts tiles within a slot, lowest first (0 = unset).
+	// Order sorts tiles within a slot, lowest first (0 = unset). On the
+	// home screen it sorts tiles within their page.
 	Order int `json:"order,omitempty"`
+	// Page is set only on home tiles: the id of the home page the tile is
+	// on, "" for the first page (home_pages.go). Clients that do not know
+	// pages are never sent it.
+	Page string `json:"page,omitempty"`
 	// Hidden asks the client not to show the tile with this id. It is how
 	// the agent removes one of the client's built-in home tiles.
 	Hidden bool `json:"hidden,omitempty"`
@@ -68,6 +73,7 @@ type Op struct {
 	Canvas   *Canvas   `json:"canvas,omitempty"`    // canvas.set, snapshot
 	Widget   *Widget   `json:"widget,omitempty"`    // widget.put
 	Widgets  []*Widget `json:"widgets,omitempty"`   // snapshot
+	Pages    []Page    `json:"pages,omitempty"`     // home.pages; home snapshot to paged clients
 	WidgetID string    `json:"widget_id,omitempty"` // widget.patch, widget.remove
 	NodeID   string    `json:"node_id,omitempty"`   // *.patch
 	Node     Node      `json:"node,omitempty"`      // *.patch replacement
@@ -132,7 +138,9 @@ func (s *Store) stamp() string { return s.now().UTC().Format(time.RFC3339) }
 
 // restore loads widgets saved earlier into sessionKey without stamping
 // them. Each is validated again (the schema may have changed since it was
-// saved); the ids of widgets that no longer validate are returned.
+// saved); the ids of widgets that no longer validate are returned. Only
+// the home screen uses it, so a widget with no scene is kept as a
+// placement-only entry (home_pages.go) rather than validated.
 func (s *Store) restore(sessionKey string, widgets []*Widget) (dropped []string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -144,9 +152,11 @@ func (s *Store) restore(sessionKey string, widgets []*Widget) (dropped []string)
 			}
 			continue
 		}
-		if _, err := Validate(w.Root, s.lim); err != nil {
-			dropped = append(dropped, w.ID)
-			continue
+		if !w.PlacementOnly() {
+			if _, err := Validate(w.Root, s.lim); err != nil {
+				dropped = append(dropped, w.ID)
+				continue
+			}
 		}
 		copy := *w
 		st.widgets[w.ID] = &copy
@@ -254,7 +264,7 @@ func (s *Store) Apply(sessionKey string, op *Op) (*Stats, error) {
 		}
 		stats = vs
 		st.widgets[w.ID] = &Widget{
-			ID: w.ID, Title: w.Title, Slot: w.Slot, Order: w.Order, Hidden: w.Hidden, Span: w.Span,
+			ID: w.ID, Title: w.Title, Slot: w.Slot, Order: w.Order, Page: w.Page, Hidden: w.Hidden, Span: w.Span,
 			Dismissed: w.Dismissed,
 			Refresh:   w.Refresh, UpdatedAt: s.stamp(), Root: w.Root,
 		}

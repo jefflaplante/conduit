@@ -16,6 +16,8 @@ const (
 	TypeSurfaceDismiss MessageType = "surface_dismiss"
 	// client -> gateway: the user ticked or unticked a checklist item on a home tile
 	TypeSurfaceCheck MessageType = "surface_check"
+	// client -> gateway: the user moved a home tile to another home page
+	TypeSurfacePlace MessageType = "surface_place"
 	// gateway -> client: an action's direct MQTT publish went out (no turn)
 	TypeSurfaceAck MessageType = "surface_ack"
 	// gateway -> client: run one of the tools the client declared
@@ -108,6 +110,13 @@ const CapabilitySurfaceV1 = "surface.v1"
 // saved home tiles) alongside their session's ops. Only owner connections
 // are sent the home screen.
 const CapabilitySurfaceHomeV1 = "surface.home.v1"
+
+// CapabilitySurfaceHomePagesV1 is declared, beside surface.home.v1, by
+// clients that show the home screen as pages: their home snapshot carries
+// the page list, each home widget names its page, and they receive the
+// home.pages op. Other home clients get the frames they got before pages
+// existed (surface/home_forms.go).
+const CapabilitySurfaceHomePagesV1 = "surface.home.pages.v1"
 
 // ClientHello is the first frame a rich client sends. Clients that never
 // send it (the TUI) keep the plain chat protocol and receive no surface ops.
@@ -215,4 +224,17 @@ type SurfaceCheck struct {
 	WidgetID string `json:"widget_id"`
 	ItemID   string `json:"item_id"`
 	Done     bool   `json:"done"`
+}
+
+// SurfacePlace moves a home tile to another home page because the user
+// did so in the client. Like SurfaceDismiss it is applied directly,
+// without an agent turn, and only connections that are shown the home
+// screen may send it. Page is a page id; the tile goes to the end of that
+// page. A built-in tile that has no home widget gets a placement-only
+// entry.
+type SurfacePlace struct {
+	BaseMessage
+	Scope    string `json:"scope,omitempty"` // "home"; the only scope so far
+	WidgetID string `json:"widget_id"`
+	Page     string `json:"page"`
 }

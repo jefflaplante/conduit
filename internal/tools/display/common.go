@@ -171,16 +171,30 @@ func homeWriteAllowed(ctx context.Context) bool {
 	return origin.Interactive || origin.Source == "cron" || origin.Source == "heartbeat"
 }
 
+func homeForbidden() *types.ToolResult {
+	return failure("forbidden", "the home screen can only be changed from the owner's own conversation or a scheduled job",
+		"Use a widget without slot \"home\" to pin something to this conversation instead.")
+}
+
 // applyHome runs one op on the saved, session-independent home screen.
 func applyHome(ctx context.Context, hub *surface.Hub, what string, op *surface.Op) *types.ToolResult {
 	if !homeWriteAllowed(ctx) {
-		return failure("forbidden", "the home screen can only be changed from the owner's own conversation or a scheduled job",
-			"Use a widget without slot \"home\" to pin something to this conversation instead.")
+		return homeForbidden()
 	}
 	res, err := hub.ApplyHome(op)
 	if err != nil {
 		return failure("invalid_scene", err.Error(), "Fix the reported problem and resend; nothing was changed.", describeHint)
 	}
+	extra := ""
+	if op.Op == surface.OpWidgetPut && op.Widget != nil && op.Widget.Refresh != nil && !op.Widget.Hidden {
+		extra = "Refresh: " + op.Widget.Refresh.Every + "."
+	}
+	return homeOutcome(what, res, extra)
+}
+
+// homeOutcome renders a change to the home screen: what was done, where it
+// is shown, extra, and any warning.
+func homeOutcome(what string, res *surface.Result, extra string) *types.ToolResult {
 	content := fmt.Sprintf("%s (home rev %d). ", what, res.Rev)
 	switch res.Delivered {
 	case 0:
@@ -190,8 +204,8 @@ func applyHome(ctx context.Context, hub *surface.Hub, what string, op *surface.O
 	default:
 		content += fmt.Sprintf("Saved and shown on %d devices.", res.Delivered)
 	}
-	if op.Op == surface.OpWidgetPut && op.Widget != nil && op.Widget.Refresh != nil && !op.Widget.Hidden {
-		content += " Refresh: " + op.Widget.Refresh.Every + "."
+	if extra != "" {
+		content += " " + extra
 	}
 	for _, w := range res.Warnings {
 		content += " WARNING: " + w + "."

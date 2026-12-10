@@ -46,8 +46,10 @@ type HomePersister interface {
 }
 
 // HomeDeliverer pushes a home op to every client entitled to the home
-// screen and returns how many received it.
-type HomeDeliverer func(op *Op) int
+// screen, in the form each client takes (home_forms.go), and returns how
+// many received it. It is called with the hub's home lock held, so it must
+// not call back into the hub's home methods.
+type HomeDeliverer func(ch HomeChange) int
 
 // RefreshScheduler creates and removes the recurring job behind a tile's
 // Refresh. The gateway provides it on top of its scheduler.
@@ -63,6 +65,9 @@ type homeState struct {
 	persister HomePersister
 	deliver   HomeDeliverer
 	refresher RefreshScheduler
+	// pages is the page list (home_pages.go); nil until one was saved or
+	// made, which means DefaultHomePage alone.
+	pages []Page
 }
 
 // SetHomePersister installs the storage behind the home screen.
@@ -97,11 +102,39 @@ func (h *Hub) loadLocked() error {
 		h.home.loaded = true
 		return nil
 	}
+	var pages []Page
+	if pp, ok := h.home.persister.(HomePagesPersister); ok {
+		saved, err := pp.LoadHomePages()
+		if err != nil {
+			return fmt.Errorf("surface: could not load the home pages: %w", err)
+		}
+		if saved != nil {
+			pages = sanitizePages(saved)
+		}
+	}
 	widgets, err := h.home.persister.LoadHome()
 	if err != nil {
 		return fmt.Errorf("surface: could not load the home screen: %w", err)
 	}
-	h.home.store.restore(homeKey, widgets)
+	// A tile whose page is not in the list (removed by an older gateway, or
+	// the list could not be read) is on the first page.
+	known := pages
+	if known == nil {
+		known = []Page{DefaultHomePage}
+	}
+	restored := make([]*Widget, 0, len(widgets))
+	for _, w := range widgets {
+		if w == nil {
+			continue
+		}
+		c := *w
+		if c.Page != "" && pageIndex(known, c.Page) < 0 {
+			c.Page = ""
+		}
+		restored = append(restored, &c)
+	}
+	h.home.store.restore(homeKey, restored)
+	h.home.pages = pages
 	h.home.loaded = true
 	return nil
 }
@@ -247,6 +280,17 @@ func (h *Hub) applyHome(op *Op, dismissed bool) (*Result, error) {
 		w.UpdatedAt = ""
 		w.Dismissed = dismissed
 		prev := before[w.ID]
+		if w.Page != "" {
+			// A page reference (id, number or name) becomes the page's id.
+			pages := h.pagesLocked()
+			i, err := resolvePage(pages, w.Page)
+			if err != nil {
+				return nil, err
+			}
+			w.Page = pages[i].ID
+		} else if prev != nil {
+			w.Page = prev.Page // a plain update keeps the page
+		}
 		if w.Span < 0 || w.Span > MaxHomeSpan {
 			return nil, verr("widget.span", "is %d: a home tile is 1 to %d columns wide", w.Span, MaxHomeSpan)
 		}
@@ -309,9 +353,7 @@ func (h *Hub) applyHome(op *Op, dismissed bool) (*Result, error) {
 	}
 	res.Warnings = append(res.Warnings, h.syncRefreshLocked(op, before, after, cron)...)
 
-	if h.home.deliver != nil {
-		res.Delivered = h.home.deliver(op)
-	}
+	res.Delivered = h.emitLocked(op, before)
 	return res, nil
 }
 

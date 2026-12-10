@@ -1,0 +1,193 @@
+package display
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"math"
+	"sort"
+	"strconv"
+	"strings"
+
+	"conduit/internal/surface"
+	"conduit/internal/tools/types"
+)
+
+// The Widget tool's home-page actions: place, pages, page_set and
+// page_remove (surface/home_pages*.go). Reading the pages needs nothing;
+// every change takes the same authority as any other home change
+// (homeWriteAllowed).
+
+// pageArg reads a page reference: an id, a name, or a number given as a
+// string or a JSON number.
+func pageArg(args map[string]interface{}) string {
+	switch v := args["page"].(type) {
+	case string:
+		return strings.TrimSpace(v)
+	case float64:
+		if v == math.Trunc(v) && math.Abs(v) < 1e6 {
+			return strconv.Itoa(int(v))
+		}
+		return strconv.FormatFloat(v, 'f', -1, 64)
+	case int:
+		return strconv.Itoa(v)
+	case int64:
+		return strconv.FormatInt(v, 10)
+	}
+	return ""
+}
+
+// pageFailure is a refused page action; its message always says what the
+// pages are.
+func (t *WidgetTool) pageFailure(errType, msg string) *types.ToolResult {
+	if !strings.Contains(msg, "pages are ") {
+		pages, _ := t.hub.HomePages()
+		msg += "; " + surface.DescribePages(pages)
+	}
+	return failure(errType, msg, "Nothing was changed.")
+}
+
+func (t *WidgetTool) pageAction(ctx context.Context, action string, args map[string]interface{}) *types.ToolResult {
+	if action == "pages" {
+		return t.pagesResult()
+	}
+	if !homeWriteAllowed(ctx) {
+		return homeForbidden()
+	}
+	switch action {
+	case "place":
+		id := stringArg(args, "id")
+		if id == "" {
+			return failure("missing_parameter", "id is required for place")
+		}
+		p := surface.Placement{ID: id, Page: pageArg(args)}
+		if _, given := args["order"]; given {
+			order := intArg(args, "order")
+			p.Order = &order
+		}
+		if _, given := args["span"]; given {
+			p.Span = intArg(args, "span")
+			if p.Span < 1 || p.Span > surface.MaxHomeSpan {
+				return failure("invalid_parameter", fmt.Sprintf("span must be 1 to %d columns", surface.MaxHomeSpan))
+			}
+		}
+		if p.Page == "" && p.Order == nil && p.Span == 0 {
+			return failure("missing_parameter", "place needs page, order or span")
+		}
+		res, err := t.hub.PlaceHome(p)
+		if err != nil {
+			return t.pageFailure("invalid_parameter", err.Error())
+		}
+		return homeOutcome("Home tile "+id+" placed", res, t.whereIs(id))
+
+	case "page_set":
+		ref, name := pageArg(args), stringArg(args, "name")
+		page, res, err := t.hub.SetHomePage(ref, name, intArg(args, "number"))
+		if err != nil {
+			return t.pageFailure("invalid_parameter", err.Error())
+		}
+		what := "Page " + page.Name + " (" + page.ID + ") saved"
+		if ref == "" {
+			what = "Page " + page.Name + " (" + page.ID + ") added"
+		}
+		return homeOutcome(what, res, t.pagesNote())
+
+	default: // page_remove
+		ref := pageArg(args)
+		if ref == "" {
+			return failure("missing_parameter", "page is required for page_remove")
+		}
+		page, moved, res, err := t.hub.RemoveHomePage(ref)
+		if err != nil {
+			return t.pageFailure("invalid_parameter", err.Error())
+		}
+		what := fmt.Sprintf("Page %s removed; %d tile(s) moved to page 1", page.Name, moved)
+		return homeOutcome(what, res, t.pagesNote())
+	}
+}
+
+// pagesNote is the page list as it is now, for a tool result.
+func (t *WidgetTool) pagesNote() string {
+	pages, _ := t.hub.HomePages()
+	return "The " + surface.DescribePages(pages) + "."
+}
+
+// whereIs says which page a home tile is on now.
+func (t *WidgetTool) whereIs(id string) string {
+	home, _, err := t.homeList()
+	if err != nil {
+		return ""
+	}
+	for _, e := range home {
+		if e.ID == id {
+			return fmt.Sprintf("It is on page %d, %s, order %d.", e.PageNumber, e.PageName, e.Order)
+		}
+	}
+	return ""
+}
+
+// homeListEntry is one home tile as the list action shows it.
+type homeListEntry struct {
+	*surface.Widget
+	PageNumber int    `json:"page_number"`
+	PageName   string `json:"page_name"`
+	// PlacementOnly marks a built-in tile that was only moved: the client
+	// draws its own content there.
+	PlacementOnly bool `json:"placement_only,omitempty"`
+}
+
+// homePageEntry is one page as the list and pages actions show it.
+type homePageEntry struct {
+	Number int      `json:"number"`
+	ID     string   `json:"id"`
+	Name   string   `json:"name"`
+	Tiles  []string `json:"tiles"` // tile ids on the page, in order
+}
+
+// homeList returns the home tiles with their page, and the pages with
+// their tiles.
+func (t *WidgetTool) homeList() ([]homeListEntry, []homePageEntry, error) {
+	snap, err := t.hub.HomeSnapshotFor(true)
+	if err != nil {
+		return nil, nil, err
+	}
+	pages := make([]homePageEntry, len(snap.Pages))
+	index := map[string]int{}
+	for i, p := range snap.Pages {
+		pages[i] = homePageEntry{Number: i + 1, ID: p.ID, Name: p.Name, Tiles: []string{}}
+		index[p.ID] = i
+	}
+	sorted := append([]*surface.Widget(nil), snap.Widgets...)
+	sort.SliceStable(sorted, func(i, j int) bool {
+		if sorted[i].Order != sorted[j].Order {
+			return sorted[i].Order < sorted[j].Order
+		}
+		return sorted[i].ID < sorted[j].ID
+	})
+	home := make([]homeListEntry, 0, len(snap.Widgets))
+	for _, w := range snap.Widgets {
+		i := index[w.Page]
+		home = append(home, homeListEntry{Widget: w, PageNumber: i + 1, PageName: pages[i].Name, PlacementOnly: w.PlacementOnly()})
+	}
+	for _, w := range sorted {
+		i := index[w.Page]
+		pages[i].Tiles = append(pages[i].Tiles, w.ID)
+	}
+	return home, pages, nil
+}
+
+// pagesResult answers the pages action.
+func (t *WidgetTool) pagesResult() *types.ToolResult {
+	_, pages, err := t.homeList()
+	if err != nil {
+		return failure("internal", err.Error())
+	}
+	raw, err := json.Marshal(map[string]interface{}{
+		"pages": pages,
+		"note":  "Tiles not listed are the client's built-in ones (" + strings.Join(HomeTileIDs, ", ") + ") that were never placed: they are on page 1.",
+	})
+	if err != nil {
+		return failure("internal", "could not encode the page list: "+err.Error())
+	}
+	return &types.ToolResult{Success: true, Content: string(raw)}
+}

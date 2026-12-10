@@ -361,7 +361,38 @@ func GetMigrations() []Migration {
 			Name:    "add_surface_home_widgets_dismissed",
 			Func:    addHomeWidgetDismissed,
 		},
+		{
+			// Home pages: the ordered page list (no rows = the one default
+			// page, nothing is written until the list changes) and each
+			// tile's page (NULL = the first page). A tile row whose root is
+			// "null" is a placement-only entry for a client's built-in tile.
+			// Replay-safe: the table is created if missing and the column
+			// is checked first.
+			Version: 19,
+			Name:    "add_surface_home_pages",
+			Func:    addHomePages,
+		},
 	}
+}
+
+// addHomePages is migration 19.
+func addHomePages(tx *sql.Tx) error {
+	if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS surface_home_pages (
+		id   TEXT PRIMARY KEY,
+		name TEXT NOT NULL,
+		pos  INTEGER NOT NULL
+	)`); err != nil {
+		return err
+	}
+	var n int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('surface_home_widgets') WHERE name = 'page'`).Scan(&n); err != nil {
+		return err
+	}
+	if n > 0 {
+		return nil
+	}
+	_, err := tx.Exec(`ALTER TABLE surface_home_widgets ADD COLUMN page TEXT`)
+	return err
 }
 
 // addHomeWidgetDismissed is migration 18.

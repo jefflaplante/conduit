@@ -44,6 +44,20 @@ func (c *Client) setHomeCapable(v bool) {
 	c.mu.Unlock()
 }
 
+// HomePagesCapable reports whether the client is shown the home screen as
+// pages (it declared surface.home.pages.v1 beside surface.home.v1).
+func (c *Client) HomePagesCapable() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.home && c.homePages
+}
+
+func (c *Client) setHomePagesCapable(v bool) {
+	c.mu.Lock()
+	c.homePages = v
+	c.mu.Unlock()
+}
+
 func homeOpMessage(op *surface.Op) interface{} {
 	msg := surfaceOpMessage("", op)
 	msg.Scope = surface.HomeScope
@@ -51,8 +65,9 @@ func homeOpMessage(op *surface.Op) interface{} {
 }
 
 // deliverHomeOp sends a home op to every client that is shown the home
-// screen, whatever session it is on.
-func (g *Gateway) deliverHomeOp(op *surface.Op) int {
+// screen, whatever session it is on: the paged form to clients that know
+// pages, the form they always got to the others (surface/home_forms.go).
+func (g *Gateway) deliverHomeOp(ch surface.HomeChange) int {
 	if g.ws == nil {
 		return 0
 	}
@@ -71,9 +86,19 @@ func (g *Gateway) deliverHomeOp(op *surface.Op) int {
 	if len(targets) == 0 {
 		return 0
 	}
-	msg := homeOpMessage(op)
+	var paged, legacy interface{}
 	for _, c := range targets {
-		g.sendToClient(c, msg)
+		if c.HomePagesCapable() {
+			if paged == nil {
+				paged = homeOpMessage(ch.Paged)
+			}
+			g.sendToClient(c, paged)
+			continue
+		}
+		if legacy == nil {
+			legacy = homeOpMessage(ch.Legacy)
+		}
+		g.sendToClient(c, legacy)
 	}
 	return len(targets)
 }
@@ -82,7 +107,7 @@ func (g *Gateway) sendHomeSnapshot(client *Client) {
 	if g.surface == nil || !client.HomeCapable() {
 		return
 	}
-	snap, err := g.surface.HomeSnapshot()
+	snap, err := g.surface.HomeSnapshotFor(client.HomePagesCapable())
 	if err != nil {
 		g.logger.Warn("home screen unavailable", "error", err)
 	}
@@ -159,6 +184,39 @@ func (g *Gateway) handleSurfaceCheck(client *Client, msg *protocol.SurfaceCheck)
 	}
 }
 
+// handleSurfacePlace moves a home tile to another page because the user
+// did so in the client. No agent turn is involved: the tile goes to the end
+// of the target page, the change is saved, and every client showing the
+// home screen gets it. A built-in tile with no home widget gets a
+// placement-only entry. An unknown tile or page is answered with a home
+// snapshot, which puts the client's tile back where the gateway has it.
+func (g *Gateway) handleSurfacePlace(client *Client, msg *protocol.SurfacePlace) {
+	if g.surface == nil {
+		return
+	}
+	if !client.HomeCapable() {
+		g.sendErrorToClient(client, "", "forbidden", "This connection cannot change the home screen")
+		return
+	}
+	if msg.Scope != "" && msg.Scope != surface.HomeScope {
+		g.sendErrorToClient(client, "", "invalid_request", "Only home tiles can be moved between pages")
+		return
+	}
+	if !surface.ValidID(msg.WidgetID) || !surface.ValidPageID(msg.Page) {
+		g.sendErrorToClient(client, "", "invalid_request", "Malformed tile or page id")
+		return
+	}
+	res, err := g.surface.PlaceHome(surface.Placement{ID: msg.WidgetID, Page: msg.Page, ByUser: true})
+	if err != nil {
+		g.sendHomeSnapshot(client)
+		return
+	}
+	g.logger.Info("home tile moved by the user", "client_id", client.ID, "widget", msg.WidgetID, "page", msg.Page)
+	for _, w := range res.Warnings {
+		g.logger.Warn("home tile moved", "widget", msg.WidgetID, "warning", w)
+	}
+}
+
 // homeStore keeps the home tiles in surface_home_widgets (migration 15).
 // The table is small (the widget limit bounds it), so a save rewrites it
 // in one transaction.
@@ -171,7 +229,7 @@ func (s homeStore) LoadHome() ([]*surface.Widget, error) {
 	if db == nil {
 		return nil, errors.New("the gateway database is not open")
 	}
-	rows, err := db.Query(`SELECT id, title, ord, hidden, refresh_every, refresh_instructions, updated_at, root, span, dismissed
+	rows, err := db.Query(`SELECT id, title, ord, hidden, refresh_every, refresh_instructions, updated_at, root, span, dismissed, page
 		FROM surface_home_widgets ORDER BY id`)
 	if err != nil {
 		return nil, err
@@ -185,10 +243,14 @@ func (s homeStore) LoadHome() ([]*surface.Widget, error) {
 			dismissed    int
 			every, instr string
 			root         string
+			page         sql.NullString
 		)
-		if err := rows.Scan(&w.ID, &w.Title, &w.Order, &hidden, &every, &instr, &w.UpdatedAt, &root, &w.Span, &dismissed); err != nil {
+		if err := rows.Scan(&w.ID, &w.Title, &w.Order, &hidden, &every, &instr, &w.UpdatedAt, &root, &w.Span, &dismissed, &page); err != nil {
 			return nil, err
 		}
+		w.Page = page.String
+		// A placement-only entry (a built-in tile moved to a page) is
+		// stored with the scene "null" and comes back with no scene.
 		if err := json.Unmarshal([]byte(root), &w.Root); err != nil {
 			// One unreadable tile must not take the home screen down.
 			continue
@@ -214,6 +276,15 @@ func (s homeStore) SaveHome(widgets []*surface.Widget) error {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err := saveHomeTiles(tx, widgets); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// saveHomeTiles rewrites surface_home_widgets inside tx. A tile on the
+// first page with no page recorded keeps a NULL page.
+func saveHomeTiles(tx *sql.Tx, widgets []*surface.Widget) error {
 	if _, err := tx.Exec(`DELETE FROM surface_home_widgets`); err != nil {
 		return err
 	}
@@ -234,12 +305,65 @@ func (s homeStore) SaveHome(widgets []*surface.Widget) error {
 		if w.Refresh != nil {
 			every, instr = w.Refresh.Every, w.Refresh.Instructions
 		}
+		var page interface{}
+		if w.Page != "" {
+			page = w.Page
+		}
 		if _, err := tx.Exec(`INSERT INTO surface_home_widgets
-			(id, title, ord, hidden, refresh_every, refresh_instructions, updated_at, root, span, dismissed)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			w.ID, w.Title, w.Order, hidden, every, instr, w.UpdatedAt, string(root), w.Span, dismissed); err != nil {
+			(id, title, ord, hidden, refresh_every, refresh_instructions, updated_at, root, span, dismissed, page)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			w.ID, w.Title, w.Order, hidden, every, instr, w.UpdatedAt, string(root), w.Span, dismissed, page); err != nil {
 			return fmt.Errorf("tile %s: %w", w.ID, err)
 		}
+	}
+	return nil
+}
+
+// LoadHomePages returns the saved page list, or nil when none was ever
+// saved (the home screen then has one page).
+func (s homeStore) LoadHomePages() ([]surface.Page, error) {
+	db := s.db()
+	if db == nil {
+		return nil, errors.New("the gateway database is not open")
+	}
+	rows, err := db.Query(`SELECT id, name FROM surface_home_pages ORDER BY pos, id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []surface.Page
+	for rows.Next() {
+		var p surface.Page
+		if err := rows.Scan(&p.ID, &p.Name); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+// SaveHomePages writes the page list and every tile in one transaction,
+// since a page change can move tiles.
+func (s homeStore) SaveHomePages(pages []surface.Page, widgets []*surface.Widget) error {
+	db := s.db()
+	if db == nil {
+		return errors.New("the gateway database is not open")
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.Exec(`DELETE FROM surface_home_pages`); err != nil {
+		return err
+	}
+	for i, p := range pages {
+		if _, err := tx.Exec(`INSERT INTO surface_home_pages (id, name, pos) VALUES (?, ?, ?)`, p.ID, p.Name, i); err != nil {
+			return fmt.Errorf("page %s: %w", p.ID, err)
+		}
+	}
+	if err := saveHomeTiles(tx, widgets); err != nil {
+		return err
 	}
 	return tx.Commit()
 }

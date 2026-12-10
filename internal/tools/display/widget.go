@@ -24,7 +24,7 @@ func NewWidgetTool(services *types.ToolServices) types.Tool {
 	return &WidgetTool{hub: services.Surface}
 }
 
-var widgetActions = []string{"put", "patch", "remove", "clear", "list", "describe"}
+var widgetActions = []string{"put", "patch", "remove", "clear", "list", "describe", "place", "pages", "page_set", "page_remove"}
 
 func (t *WidgetTool) Name() string { return "Widget" }
 
@@ -46,7 +46,7 @@ func (t *WidgetTool) Description() string {
 
 // HomeTileIDs are the built-in home-screen tiles a rich client starts with.
 // A home-slot widget with one of these ids takes that tile over.
-var HomeTileIDs = []string{"weather", "calendar", "markets", "news", "system"}
+var HomeTileIDs = surface.HomeBuiltInTiles
 
 func (t *WidgetTool) Parameters() map[string]interface{} {
 	props := map[string]interface{}{
@@ -70,13 +70,13 @@ func (t *WidgetTool) Parameters() map[string]interface{} {
 		},
 		"order": map[string]interface{}{
 			"type":        "integer",
-			"description": "Position among tiles in the same slot, lowest first (put only).",
+			"description": "Position among tiles in the same slot (home: on the same page), lowest first (put, place).",
 		},
 		"span": map[string]interface{}{
 			"type":        "integer",
 			"minimum":     1,
 			"maximum":     surface.MaxHomeSpan,
-			"description": "Home tiles only (put): width in columns of the home grid, 1 (default) to 4. A put without it keeps the tile's width. A narrow screen shows a wide tile at full width.",
+			"description": "Home tiles only (put, place): width in columns of the home grid, 1 (default) to 4. A put without it keeps the tile's width. A narrow screen shows a wide tile at full width.",
 		},
 		"hidden": map[string]interface{}{
 			"type":        "boolean",
@@ -93,6 +93,20 @@ func (t *WidgetTool) Parameters() map[string]interface{} {
 		"root": map[string]interface{}{
 			"type":        "object",
 			"description": "Root node of the widget scene (put only).",
+		},
+		"page": map[string]interface{}{
+			"type":        "string",
+			"description": "Home page: its id, number (\"2\") or name (put, place, page_set, page_remove). A put without it keeps the tile's page; a new tile goes on page 1.",
+		},
+		"name": map[string]interface{}{
+			"type":        "string",
+			"description": "Page name, up to 24 characters (page_set).",
+		},
+		"number": map[string]interface{}{
+			"type":        "integer",
+			"minimum":     1,
+			"maximum":     surface.MaxHomePages,
+			"description": "Page position, 1 = first (page_set).",
 		},
 		"node_id": map[string]interface{}{
 			"type":        "string",
@@ -148,6 +162,9 @@ func (t *WidgetTool) Execute(ctx context.Context, args map[string]interface{}) (
 			if every != "" || stringArg(args, "refresh_instructions") != "" {
 				return failure("invalid_parameter", "refresh_every and refresh_instructions apply only to home tiles (slot \"home\")"), nil
 			}
+			if pageArg(args) != "" {
+				return failure("invalid_parameter", "page applies only to home tiles (slot \"home\")"), nil
+			}
 			return apply(ctx, t.hub, what, &surface.Op{Op: surface.OpWidgetPut, Widget: widget}), nil
 		}
 		if every != "" {
@@ -159,6 +176,7 @@ func (t *WidgetTool) Execute(ctx context.Context, args map[string]interface{}) (
 			return failure("invalid_parameter", fmt.Sprintf("span must be 1 to %d columns", surface.MaxHomeSpan)), nil
 		}
 		widget.Span = span
+		widget.Page = pageArg(args)
 		if !hidden {
 			what = "Home tile " + id + " saved"
 		}
@@ -201,6 +219,9 @@ func (t *WidgetTool) Execute(ctx context.Context, args map[string]interface{}) (
 	case "describe":
 		return describeResult(args), nil
 
+	case "place", "pages", "page_set", "page_remove":
+		return t.pageAction(ctx, action, args), nil
+
 	case "list":
 		sessionKey := types.RequestSessionKey(ctx)
 		if sessionKey == "" {
@@ -211,15 +232,14 @@ func (t *WidgetTool) Execute(ctx context.Context, args map[string]interface{}) (
 		if widgets == nil {
 			widgets = []*surface.Widget{}
 		}
-		home := []*surface.Widget{}
-		if homeSnap, err := t.hub.HomeSnapshot(); err != nil {
+		home, pages, err := t.homeList()
+		if err != nil {
 			return failure("internal", err.Error()), nil
-		} else if homeSnap.Widgets != nil {
-			home = homeSnap.Widgets
 		}
 		raw, err := json.Marshal(map[string]interface{}{
 			"rev": snap.Rev, "widgets": widgets,
 			"home":           home,
+			"home_pages":     pages,
 			"home_built_ins": HomeTileIDs,
 		})
 		if err != nil {

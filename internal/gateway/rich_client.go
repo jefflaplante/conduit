@@ -199,7 +199,7 @@ func (g *Gateway) sendSurfaceSnapshot(client *Client, sessionKey string) {
 // handleClientHello records a rich client's capabilities and, when it
 // names a session it may see, attaches it and sends the current surface.
 func (g *Gateway) handleClientHello(client *Client, msg *protocol.ClientHello) {
-	capable, home, info := false, false, false
+	capable, home, pages, info := false, false, false, false
 	for _, c := range msg.Capabilities {
 		switch c {
 		case protocol.CapabilitySessionInfoV1:
@@ -208,12 +208,16 @@ func (g *Gateway) handleClientHello(client *Client, msg *protocol.ClientHello) {
 			capable = true
 		case protocol.CapabilitySurfaceHomeV1:
 			home = true
+		case protocol.CapabilitySurfaceHomePagesV1:
+			pages = true
 		}
 	}
 	client.setSurfaceCapable(capable && g.surface != nil)
 	client.setClientName(msg.Client)
 	// The home screen is the owner's: other tokens never receive it.
 	client.setHomeCapable(home && client.Owner && client.SurfaceCapable())
+	// Pages only add to the home screen: they mean nothing without it.
+	client.setHomePagesCapable(pages)
 	// Home device state (rich_client_entities.go): owner surface clients
 	// that declared it, when home devices are on.
 	g.helloEntities(client, hasCapability(msg.Capabilities, protocol.CapabilityEntities))
