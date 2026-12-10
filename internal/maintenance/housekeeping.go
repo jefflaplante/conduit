@@ -241,7 +241,11 @@ func NewHousekeepingRunner(ctx context.Context, e HousekeepingEnv, holder string
 		if err := housekeeping.RegisterPhaseA(reg, care, e.Collector()); err != nil {
 			return nil, closeFn, err
 		}
-		for _, t := range e.backupTasks().Tasks() {
+		tasks := e.backupTasks().Tasks()
+		if e.DB != nil {
+			tasks = append(tasks, (&AuthPrune{DB: e.DB}).Tasks()...)
+		}
+		for _, t := range tasks {
 			if err := reg.Register(t); err != nil {
 				return nil, closeFn, err
 			}

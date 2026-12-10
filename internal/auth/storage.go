@@ -528,20 +528,6 @@ func (ts *TokenStorage) UpdateTokenMetadata(tokenID string, metadata map[string]
 	return nil
 }
 
-// CleanupExpiredTokens removes expired tokens from the database
-func (ts *TokenStorage) CleanupExpiredTokens() (int64, error) {
-	result, err := ts.db.Exec(`
-		DELETE FROM auth_tokens 
-		WHERE expires_at IS NOT NULL AND expires_at < ?
-	`, time.Now())
-
-	if err != nil {
-		return 0, fmt.Errorf("failed to cleanup expired tokens: %w", err)
-	}
-
-	return result.RowsAffected()
-}
-
 // rehashToken upgrades a v1 (plain SHA256) token to v2 (HMAC-SHA256).
 // This is best-effort; failures are logged but do not affect validation.
 func (ts *TokenStorage) rehashToken(tokenID, newHash string) {

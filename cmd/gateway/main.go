@@ -108,7 +108,10 @@ func init() {
 	rootCmd.AddCommand(versionCmd)
 
 	// Add token management commands (populated in PersistentPreRunE).
-	rootCmd.AddCommand(auth.TokenRootCmd(tokenCLIConfig))
+	tokenCmd := auth.TokenRootCmd(tokenCLIConfig)
+	tokenCmd.AddCommand(newOwnerPruneCmd("tokens_prune", "Delete tokens revoked or expired more than 90 days ago",
+		"Delete client tokens that were revoked (last used, else created) or expired more than 90 days ago (housekeeping task tokens_prune)."))
+	rootCmd.AddCommand(tokenCmd)
 
 	// Add pairing management commands
 	rootCmd.AddCommand(PairingRootCmd(pairingCLIConfig)) // populated in PersistentPreRunE

@@ -5,9 +5,13 @@ package housekeeping
 // archives (policy report by default).
 var BackupTaskNames = []string{"backup_create", "backup_rotate"}
 
+// PruneTaskNames are the Phase B report-first prune tasks.
+var PruneTaskNames = []string{"tokens_prune", "pairings_prune"}
+
 // ConfigurableTaskNames are the task names maintenance.scheduler.tasks
 // accepts. The existing CLI tasks are not configurable there.
 func ConfigurableTaskNames() []string {
 	out := append([]string(nil), PhaseATaskNames...)
-	return append(out, BackupTaskNames...)
+	out = append(out, BackupTaskNames...)
+	return append(out, PruneTaskNames...)
 }
