@@ -89,7 +89,10 @@ func TestPhaseATasks_AreNonDestructiveAndValid(t *testing.T) {
 	if err := RegisterPhaseA(r, care, &Collector{}); err != nil {
 		t.Fatal(err)
 	}
-	want := "inventory,db_optimize,fts_optimize,db_integrity"
+	want := strings.Join(PhaseATaskNames, ",")
+	if want != "inventory,db_optimize,fts_optimize,db_integrity" {
+		t.Fatalf("PhaseATaskNames = %s", want)
+	}
 	if got := strings.Join(r.Names(), ","); got != want {
 		t.Fatalf("phase A order = %s, want %s", got, want)
 	}

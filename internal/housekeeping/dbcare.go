@@ -340,3 +340,11 @@ func mergeFTS(ctx context.Context, db *sql.DB, table string, step, maxSteps int)
 	}
 	return maxSteps, nil
 }
+
+// CareDSN is the DSN callers should open a target with: the file must
+// exist (mode=rw never creates one), a busy timeout so a checkpoint or merge
+// waits for the gateway's writers instead of failing, and nothing else:
+// unlike the gateway's own DSN it never changes the journal mode.
+func CareDSN(path string) string {
+	return "file:" + path + "?mode=rw&_pragma=busy_timeout(5000)"
+}

@@ -3,12 +3,16 @@ package config
 import (
 	"fmt"
 	"strings"
+	"time"
+
+	"conduit/internal/housekeeping"
 )
 
-// MaintenanceConfig configures the `conduit maintenance` CLI (conduit-2cxu).
-// Nothing in the gateway process reads it: maintenance runs only when the CLI
-// is invoked (e.g. from a system timer). Every field is optional; zero values
-// mean the built-in defaults.
+// MaintenanceConfig configures housekeeping: the `conduit maintenance` CLI
+// (conduit-2cxu) and, when Scheduler.Enabled, the gateway's in-process
+// scheduler of non-destructive tasks (docs/housekeeping.md). Every field is
+// optional; zero values mean the built-in defaults. The whole section is
+// KeyRisk "data retention".
 type MaintenanceConfig struct {
 	// RetentionDays is how long automated sessions are kept after their last
 	// activity. 0 means the default (30).
@@ -37,7 +41,94 @@ type MaintenanceConfig struct {
 	// files with exactly that name are ever deleted. Unset means the default
 	// (3); 0 keeps all backups (no rotation).
 	KeepBackups *int `json:"keep_backups,omitempty"`
+
+	// Scheduler is the gateway's in-process housekeeping scheduler. Off by
+	// default: then the gateway runs no housekeeping of its own beyond what
+	// it did before (media and surface pruning, thread retention report).
+	Scheduler MaintenanceSchedulerConfig `json:"scheduler,omitzero"`
+
+	// Warnings are the thresholds of `conduit maintenance report` and
+	// GET /api/housekeeping.
+	Warnings MaintenanceWarnings `json:"warnings,omitzero"`
 }
+
+// MaintenanceSchedulerConfig configures the in-process scheduler. It runs
+// only non-destructive tasks (inventory, db_optimize, fts_optimize,
+// db_integrity) when they are due, inside Window, never while turns are
+// processing or the gateway drains, under the same lease as
+// `conduit maintenance run`.
+type MaintenanceSchedulerConfig struct {
+	Enabled bool `json:"enabled,omitempty"`
+	// Window is "HH:MM-HH:MM" in the config's timezone. Empty means the
+	// agent heartbeat's quiet hours when they are enabled, else
+	// housekeeping.DefaultWindow (02:00-05:00).
+	Window string `json:"window,omitempty"`
+	// TaskTimeout bounds one task (default 10m); RunBudget one run
+	// (default 30m).
+	TaskTimeout Duration `json:"task_timeout,omitempty"`
+	RunBudget   Duration `json:"run_budget,omitempty"`
+	// Tasks overrides a task's interval or turns it off, by task name.
+	// These settings apply to `conduit maintenance run` too.
+	Tasks map[string]MaintenanceTaskConfig `json:"tasks,omitempty"`
+}
+
+// MaintenanceTaskConfig is one task's override.
+type MaintenanceTaskConfig struct {
+	// Every replaces the task's interval (at least one hour).
+	Every Duration `json:"every,omitempty"`
+	// Enabled false turns the task off (it still runs with `run-task`).
+	Enabled *bool `json:"enabled,omitempty"`
+}
+
+// MaintenanceWarnings are report thresholds; zero means the default.
+type MaintenanceWarnings struct {
+	WALMB           int     `json:"wal_mb,omitempty"`             // warn at this WAL size (default 64)
+	WALCritMB       int     `json:"wal_crit_mb,omitempty"`        // crit (default 512)
+	FreePct         float64 `json:"free_pct,omitempty"`           // free pages share of a DB over 16 MiB (default 25)
+	BackupAgeDays   int     `json:"backup_age_days,omitempty"`    // newest maintenance backup (default 7)
+	DiskFreePct     float64 `json:"disk_free_pct,omitempty"`      // warn under (default 15)
+	DiskFreeCritPct float64 `json:"disk_free_crit_pct,omitempty"` // crit under (default 5)
+	StaleRunDays    int     `json:"stale_run_days,omitempty"`     // scheduler on, no success (default 3)
+}
+
+// Thresholds returns the warning thresholds with defaults filled in.
+func (w MaintenanceWarnings) Thresholds() housekeeping.Thresholds {
+	th := housekeeping.DefaultThresholds()
+	if w.WALMB > 0 {
+		th.WALWarnBytes = int64(w.WALMB) << 20
+	}
+	if w.WALCritMB > 0 {
+		th.WALCritBytes = int64(w.WALCritMB) << 20
+	}
+	if w.FreePct > 0 {
+		th.FreePct = w.FreePct
+	}
+	if w.BackupAgeDays > 0 {
+		th.BackupAgeDays = w.BackupAgeDays
+	}
+	if w.DiskFreePct > 0 {
+		th.DiskFreeWarnPct = w.DiskFreePct
+	}
+	if w.DiskFreeCritPct > 0 {
+		th.DiskFreeCritPct = w.DiskFreeCritPct
+	}
+	if w.StaleRunDays > 0 {
+		th.StaleRunDays = w.StaleRunDays
+	}
+	return th
+}
+
+// Overrides returns the per-task overrides for the housekeeping runner.
+func (s MaintenanceSchedulerConfig) Overrides() map[string]housekeeping.Override {
+	out := make(map[string]housekeeping.Override, len(s.Tasks))
+	for name, t := range s.Tasks {
+		out[name] = housekeeping.Override{Every: t.Every.Duration(), Enabled: t.Enabled}
+	}
+	return out
+}
+
+// minTaskEvery is the shortest interval a task override may set.
+const minTaskEvery = time.Hour
 
 // DefaultKeepBackups is the number of maintenance backups kept when
 // maintenance.keep_backups is unset.
@@ -118,5 +209,42 @@ func validateMaintenance(me *multiError, m MaintenanceConfig) {
 	}
 	if _, err := NormalizePrunablePrefixes(m.PrunablePrefixes); err != nil {
 		me.add("%v", err)
+	}
+	validateMaintenanceScheduler(me, m.Scheduler)
+	w := m.Warnings
+	if w.WALMB < 0 || w.WALCritMB < 0 || w.BackupAgeDays < 0 || w.StaleRunDays < 0 {
+		me.add("maintenance.warnings: sizes and days must be >= 0")
+	}
+	for _, p := range []float64{w.FreePct, w.DiskFreePct, w.DiskFreeCritPct} {
+		if p < 0 || p > 100 {
+			me.add("maintenance.warnings: percentages must be between 0 and 100 (got %v)", p)
+		}
+	}
+}
+
+func validateMaintenanceScheduler(me *multiError, s MaintenanceSchedulerConfig) {
+	if s.Window != "" {
+		if _, err := housekeeping.ParseWindow(s.Window, time.UTC); err != nil {
+			me.add("maintenance.scheduler.window: %v", err)
+		}
+	}
+	if s.TaskTimeout < 0 || s.RunBudget < 0 {
+		me.add("maintenance.scheduler: task_timeout and run_budget must be >= 0")
+	}
+	if s.TaskTimeout > 0 && s.RunBudget > 0 && s.TaskTimeout > s.RunBudget {
+		me.add("maintenance.scheduler: task_timeout (%v) is longer than run_budget (%v)", s.TaskTimeout, s.RunBudget)
+	}
+	known := map[string]bool{}
+	for _, n := range housekeeping.PhaseATaskNames {
+		known[n] = true
+	}
+	for name, t := range s.Tasks {
+		if !known[name] {
+			me.add("maintenance.scheduler.tasks: unknown task %q (tasks: %s)", name, strings.Join(housekeeping.PhaseATaskNames, ", "))
+			continue
+		}
+		if t.Every != 0 && t.Every.Duration() < minTaskEvery {
+			me.add("maintenance.scheduler.tasks.%s.every must be at least %v (got %v)", name, minTaskEvery, t.Every)
+		}
 	}
 }

@@ -16,6 +16,10 @@ type FuncTask struct {
 func (t *FuncTask) Spec() Spec                                  { return t.S }
 func (t *FuncTask) Run(ctx context.Context, dryRun bool) Result { return t.F(ctx, dryRun) }
 
+// PhaseATaskNames are the tasks RegisterPhaseA registers, in order: the
+// names config maintenance.scheduler.tasks may name.
+var PhaseATaskNames = []string{"inventory", "db_optimize", "fts_optimize", "db_integrity"}
+
 // RegisterPhaseA registers the non-destructive tasks in their run order:
 // inventory first (so a report sees sizes before optimisation), then
 // db_optimize, fts_optimize and db_integrity.

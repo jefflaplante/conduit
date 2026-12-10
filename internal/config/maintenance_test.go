@@ -4,6 +4,9 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
+
+	"conduit/internal/housekeeping"
 )
 
 // conduit-2cxu: prunable session prefixes are exact key segments and may
@@ -63,5 +66,63 @@ func TestMaintenanceKeepBackups(t *testing.T) {
 	validateMaintenance(&me, MaintenanceConfig{KeepBackups: &zero})
 	if err := me.toError(); err != nil {
 		t.Fatalf("keep_backups 0 rejected: %v", err)
+	}
+}
+
+// Housekeeping Phase A: the scheduler and warnings settings are validated
+// at load, and unset values mean the defaults.
+func TestValidateMaintenanceScheduler(t *testing.T) {
+	yes := true
+	var me multiError
+	validateMaintenance(&me, MaintenanceConfig{
+		Scheduler: MaintenanceSchedulerConfig{
+			Enabled: true, Window: "01:30-04:00",
+			TaskTimeout: Duration(5 * time.Minute), RunBudget: Duration(20 * time.Minute),
+			Tasks: map[string]MaintenanceTaskConfig{"fts_optimize": {Every: Duration(48 * time.Hour), Enabled: &yes}},
+		},
+		Warnings: MaintenanceWarnings{WALMB: 32, DiskFreePct: 10},
+	})
+	if err := me.toError(); err != nil {
+		t.Fatalf("valid scheduler section refused: %v", err)
+	}
+
+	me = multiError{}
+	validateMaintenance(&me, MaintenanceConfig{
+		Scheduler: MaintenanceSchedulerConfig{
+			Window:      "03:00-03:00",
+			TaskTimeout: Duration(time.Hour), RunBudget: Duration(time.Minute),
+			Tasks: map[string]MaintenanceTaskConfig{
+				"session_cleanup": {},                             // legacy, never scheduled
+				"db_optimize":     {Every: Duration(time.Minute)}, // too often
+			},
+		},
+		Warnings: MaintenanceWarnings{WALMB: -1, FreePct: 150},
+	})
+	err := me.toError()
+	if err == nil {
+		t.Fatal("invalid scheduler section accepted")
+	}
+	for _, want := range []string{"window", "longer than run_budget", `unknown task "session_cleanup"`, "db_optimize.every", "sizes and days", "percentages"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error lacks %q: %v", want, err)
+		}
+	}
+}
+
+func TestMaintenanceWarningsAndOverrides(t *testing.T) {
+	th := (MaintenanceWarnings{}).Thresholds()
+	if th != housekeeping.DefaultThresholds() {
+		t.Fatalf("zero warnings = %+v", th)
+	}
+	th = (MaintenanceWarnings{WALMB: 8, StaleRunDays: 9}).Thresholds()
+	if th.WALWarnBytes != 8<<20 || th.StaleRunDays != 9 || th.WALCritBytes != housekeeping.DefaultThresholds().WALCritBytes {
+		t.Fatalf("thresholds = %+v", th)
+	}
+	no := false
+	ov := MaintenanceSchedulerConfig{Tasks: map[string]MaintenanceTaskConfig{
+		"db_integrity": {Enabled: &no}, "inventory": {Every: Duration(12 * time.Hour)},
+	}}.Overrides()
+	if ov["db_integrity"].Enabled == nil || *ov["db_integrity"].Enabled || ov["inventory"].Every != 12*time.Hour {
+		t.Fatalf("overrides = %+v", ov)
 	}
 }
