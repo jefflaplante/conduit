@@ -2524,6 +2524,10 @@ Client-visible changes, in the order of the subsections below:
    absent field are unchanged.
 8. Mirror access: a member's mirror connection is re-checked against the
    members registry at most every second while it receives a turn.
+9. Documentation only: approval codes are 6 characters (the examples
+   said `K7Q2`); the turn's `error_response` on live connections carries
+   `seq` and the turn's `request_id`, and on mirrors `mirror` and `by`
+   (it has a `catchup` field that is never set: errors are not buffered).
 
 Everything here is behind `threads.live.v1`, except three optional id
 fields that every connection gets (Message ids, below) and the approval
@@ -2609,6 +2613,12 @@ when it could not be stored).
 {"type":"stream_end","session_key":"tui_acme_1","request_id":"req_9","seq":9,"mirror":true,"by":"aegis-mac","content":"Job B …","message_id":"m-0047"}
 ```
 
+- The turn's `error_response` (for example `ai_error`) goes to live
+  connections with `seq` and the turn's `request_id` (the starter's), and
+  to mirrors also with `mirror: true` and `by`; it is followed by the
+  turn's `stream_end`. It is never in a catch-up, so its `catchup` field
+  is never set. A starter that is not live gets today's frame (no
+  `request_id`, no live fields).
 - Not mirrored: `command_response` `queued`/`steered`/`dropped` (they
   answer one connection's own request), `session_info` (sent to every
   connection that has the session open, as today), thread ops.
@@ -2757,7 +2767,7 @@ are revoked (Approvals, below).
   finished):
 
 ```json
-{"type":"approval_resolved","session_key":"tui_acme_1","approval_code":"K7Q2","decision":"approved","by":"aegis-iphone"}
+{"type":"approval_resolved","session_key":"tui_acme_1","approval_code":"K7Q2MX","decision":"approved","by":"aegis-iphone"}
 ```
 
   `decision`: `approved`, `denied` or `expired`. `by`: the client name of
@@ -2769,8 +2779,8 @@ are revoked (Approvals, below).
   While the turn runs, this frame is sent in the turn's order (after the
   prompt) and the prompt leaves the catch-up buffer, so a late joiner sees
   either an open prompt that is still open, or nothing of it.
-- The result notice ("Approved (K7Q2) and done: …", "Denied (K7Q2): …",
-  "Approval K7Q2 expired …", "Cancelled (K7Q2): …") goes to every
+- The result notice ("Approved (K7Q2MX) and done: …", "Denied (K7Q2MX): …",
+  "Approval K7Q2MX expired …", "Cancelled (K7Q2MX): …") goes to every
   connection that was shown the prompt and is still open (starter,
   mirrors, catch-up joiners, heirs) and, when the starter has gone, to the
   connections that may answer it. On live connections it carries
@@ -2788,7 +2798,7 @@ are revoked (Approvals, below).
   interrupt on any device or channel, the disconnect stop policy, the
   shutdown drain), its pending approvals are revoked as denied with
   `reason: "turn_stopped"`, on every channel (Telegram and the TUI get the
-  "Cancelled (K7Q2): …" notice in their chat); live devices get
+  "Cancelled (K7Q2MX): …" notice in their chat); live devices get
   `approval_resolved` `decision: "denied"`, `reason: "turn_stopped"`; a
   later answer gets that same resolution and executes nothing, and the
   stopped turn cannot ask for another. An approval whose turn ended
