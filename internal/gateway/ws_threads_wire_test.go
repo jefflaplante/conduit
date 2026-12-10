@@ -42,7 +42,8 @@ func TestThreadsWire_GatewayInfoSupports(t *testing.T) {
 		want bool
 	}{{"owner", owner, true}, {"member", member, true}, {"automation", bot, false}} {
 		info := gw.gatewayInfo(tc.c)
-		got := len(info.Supports) == 2 && info.Supports[0] == protocol.CapabilityThreadsV1 && info.Supports[1] == protocol.CapabilityThreadMemosV1
+		got := len(info.Supports) == 3 && info.Supports[0] == protocol.CapabilityThreadsV1 && info.Supports[1] == protocol.CapabilityThreadMemosV1 &&
+			info.Supports[2] == protocol.CapabilityThreadsLiveV1
 		if got != tc.want || (!tc.want && info.Supports != nil) {
 			t.Errorf("%s: supports = %v, want threads.v1 %v", tc.name, info.Supports, tc.want)
 		}
@@ -79,7 +80,7 @@ func TestThreadsWire_GatewayInfoGolden(t *testing.T) {
 	}
 	info.Supports = nil
 	without, _ := json.Marshal(info)
-	const tail = `,"supports":["threads.v1","threads.memos.v1"]}`
+	const tail = `,"supports":["threads.v1","threads.memos.v1","threads.live.v1"]}`
 	if !strings.HasSuffix(string(with), tail) {
 		t.Fatalf("gateway_info = %s", with)
 	}
