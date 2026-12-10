@@ -9,7 +9,7 @@ import (
 // TestMemberToolsGolden pins the member allowlist. Changing it is a
 // security decision: update the multi-user design and this list together.
 func TestMemberToolsGolden(t *testing.T) {
-	want := []string{"Brain", "Canvas", "MemorySearch", "Notes", "StatusUpdate", "WebFetch", "WebSearch", "Widget"}
+	want := []string{"Brain", "Canvas", "MemorySearch", "Notes", "Relay", "Shared", "StatusUpdate", "WebFetch", "WebSearch", "Widget"}
 	if got := MemberTools(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("MemberTools = %v, want %v", got, want)
 	}

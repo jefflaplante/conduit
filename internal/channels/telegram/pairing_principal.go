@@ -205,3 +205,40 @@ func RevokeUserPairings(db *sql.DB, userID string) (int, error) {
 	n, err := res.RowsAffected()
 	return int(n), err
 }
+
+// PrincipalUserIDs returns the Telegram users (and so private chats)
+// paired for principalID ("owner" or a member): users whose approved
+// pairings all act for that principal. A user whose approved pairings
+// disagree is left out, as their messages are dropped. Relay (multi-user
+// phase 3) delivers its notices to these chats.
+func PrincipalUserIDs(db *sql.DB, principalID string) ([]string, error) {
+	pr, err := principal.Parse(principalID)
+	if err != nil || !(pr.IsOwner() || pr.IsMember()) {
+		return nil, fmt.Errorf("pairing principal %q: a chat is the owner or a member", principalID)
+	}
+	rows, err := db.Query(`
+		SELECT DISTINCT p.user_id FROM telegram_pairings p
+		WHERE p.status = 'approved' AND `+rowPrincipalSQLFor("p")+` = ?
+		  AND NOT EXISTS (SELECT 1 FROM telegram_pairings q
+			WHERE q.user_id = p.user_id AND q.status = 'approved' AND `+rowPrincipalSQLFor("q")+` != ?)
+		ORDER BY p.user_id
+	`, pr.ID, pr.ID)
+	if err != nil {
+		return nil, fmt.Errorf("read pairings: %w", err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
+// rowPrincipalSQLFor is rowPrincipalSQL for the table alias a.
+func rowPrincipalSQLFor(a string) string {
+	return strings.ReplaceAll(rowPrincipalSQL, "metadata", a+".metadata")
+}

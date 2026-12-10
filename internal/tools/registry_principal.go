@@ -51,13 +51,22 @@ func (r *Registry) memberRefusal(ctx context.Context, name string) (*types.ToolR
 			return types.NewErrorResult("tool_disabled",
 				fmt.Sprintf("tool '%s' is only available in a household member's conversation", name)), p, nil
 		}
+		// The household tools (Shared, Relay) need the turn's sharing
+		// switch: the owner's turns have it once the household has
+		// members; the system's never do.
+		if principal.IsSharingTool(name) && !principal.ToolAllowedIn(ctx, p, name) {
+			return types.NewErrorResult("tool_disabled",
+				fmt.Sprintf("tool '%s' is not available in this conversation", name)), p, nil
+		}
 		return nil, p, nil
 	}
 	r.mu.RLock()
 	gate := r.memberGate
 	r.mu.RUnlock()
 	// Memory tools also need the member's memory switched on
-	// (principal.WithMemory, set at turn admission from the registry).
+	// (principal.WithMemory) and the household tools the member's
+	// sharing switched on (principal.WithSharing), both set at turn
+	// admission from the registry.
 	if !principal.ToolAllowedIn(ctx, p, name) {
 		if gate != nil {
 			gate.RecordMemberTool(ctx, p, name, false, "not_allowed")

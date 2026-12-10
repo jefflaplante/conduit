@@ -49,6 +49,7 @@ type ConduitAgentWithIntegration struct {
 	promptBuilder    *PromptBuilder
 	brainService     BrainLister
 	memberMemory     MemberMemory
+	householdNotes   HouseholdNotes
 	// quietHours drives the "quiet hours" hint in the Time Context line;
 	// nil keeps the legacy 23:00-08:00 heuristic. conduit-31jg.60
 	quietHours *config.AgentHeartbeatConfig
@@ -120,6 +121,7 @@ func (a *ConduitAgentWithIntegration) newPromptBuilder() *PromptBuilder {
 	)
 	pb.sectionParams.QuietHours = a.quietHours // conduit-31jg.60
 	pb.memberMemory = a.memberMemory           // multi-user phase 2
+	pb.householdNotes = a.householdNotes       // multi-user phase 3
 	if a.now != nil {
 		pb.SetClock(a.now) // conduit-31jg.65: every rebuild keeps the injected clock
 	}
@@ -170,6 +172,15 @@ func (a *ConduitAgentWithIntegration) BuildSystemPrompt(ctx context.Context, ses
 		if principal.MemoryEnabled(ctx) {
 			cacheKey += ":mem"
 		}
+		// Phase 3: sharing on adds the household tools and notes.
+		if principal.SharingEnabled(ctx) {
+			cacheKey += ":share"
+		}
+	} else if principal.ToolAllowedIn(ctx, m, "Shared") {
+		// Phase 3: the owner's Tooling line names the household tools
+		// once the household has members. Without members the key is
+		// unchanged.
+		cacheKey += ":share"
 	}
 
 	a.mu.RLock()

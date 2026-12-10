@@ -70,6 +70,24 @@ type Limits struct {
 	MaxProfileBytes int   `json:"max_profile_bytes,omitempty"`
 	MaxBrainEntries int   `json:"max_brain_entries,omitempty"`
 	MaxStoreBytes   int64 `json:"max_store_bytes,omitempty"`
+
+	// Sharing turns on the household tools for the member (phase 3):
+	// Shared (the household space) and Relay (confirmed messages to the
+	// owner and, when the household settings allow, to other members).
+	// `conduit member add` sets it unless --no-sharing; an entry written
+	// before phase 3 has no field and so no sharing until `conduit member
+	// set <name> --sharing on`. It is separate from Memory. Turning it off
+	// hides both tools, the published household notes and the member's
+	// shared items from their turns, and makes them neither an audience
+	// nor a relay target; it deletes nothing.
+	Sharing bool `json:"sharing,omitempty"`
+
+	// Caps on what the member writes to the household space: items
+	// (notes, lists and list entries) they authored, one item's size, and
+	// the bytes of all their items.
+	MaxSharedItems     int   `json:"max_shared_items,omitempty"`
+	MaxSharedItemBytes int   `json:"max_shared_item_bytes,omitempty"`
+	MaxSharedBytes     int64 `json:"max_shared_bytes,omitempty"`
 }
 
 // Default limits, applied to every zero field (design 5.7 proposal).
@@ -86,6 +104,10 @@ const (
 	DefaultMaxProfileBytes = 4 << 10
 	DefaultMaxBrainEntries = 1000
 	DefaultMaxStoreBytes   = 32 << 20
+
+	DefaultMaxSharedItems     = 200
+	DefaultMaxSharedItemBytes = 8 << 10
+	DefaultMaxSharedBytes     = 1 << 20
 )
 
 // Effective returns l with defaults filled in.
@@ -122,6 +144,15 @@ func (l Limits) Effective() Limits {
 	}
 	if l.MaxStoreBytes <= 0 {
 		l.MaxStoreBytes = DefaultMaxStoreBytes
+	}
+	if l.MaxSharedItems <= 0 {
+		l.MaxSharedItems = DefaultMaxSharedItems
+	}
+	if l.MaxSharedItemBytes <= 0 {
+		l.MaxSharedItemBytes = DefaultMaxSharedItemBytes
+	}
+	if l.MaxSharedBytes <= 0 {
+		l.MaxSharedBytes = DefaultMaxSharedBytes
 	}
 	return l
 }
@@ -188,6 +219,9 @@ type File struct {
 	Version int         `json:"version"`
 	Members []Member    `json:"members"`
 	Removed []Tombstone `json:"removed,omitempty"`
+	// Household holds the owner's sharing choices (phase 3, household.go).
+	// Absent means the defaults.
+	Household *Household `json:"household,omitempty"`
 }
 
 const fileVersion = 1
@@ -278,6 +312,11 @@ func parse(raw []byte) (*File, error) {
 			return nil, fmt.Errorf("members registry: removed member %s is also listed as a member", r.ID)
 		}
 	}
+	if f.Household != nil {
+		if err := f.Household.validate(); err != nil {
+			return nil, fmt.Errorf("members registry: household: %w", err)
+		}
+	}
 	if f.Version == 0 {
 		f.Version = fileVersion
 	}
@@ -356,6 +395,17 @@ func (f *File) Add(id, displayName, kind string, now time.Time, expires *time.Ti
 	m := Member{ID: id, DisplayName: name, Kind: kind, CreatedAt: now.UTC(), ExpiresAt: expires}
 	f.Members = append(f.Members, m)
 	return m, nil
+}
+
+// SetSharing turns member id's household tools on or off (Limits.Sharing).
+func (f *File) SetSharing(id string, on bool) error {
+	for i := range f.Members {
+		if f.Members[i].ID == id {
+			f.Members[i].Limits.Sharing = on
+			return nil
+		}
+	}
+	return fmt.Errorf("%w: %s", ErrNotFound, id)
 }
 
 // SetMemory turns member id's memory on or off (Limits.Memory).

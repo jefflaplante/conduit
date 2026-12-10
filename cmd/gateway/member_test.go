@@ -90,3 +90,73 @@ func TestMemberCLI_AddListCheck(t *testing.T) {
 		t.Fatalf("list = %q", out)
 	}
 }
+
+// Phase 3: sharing is on by default, --no-sharing adds without it, `set
+// --sharing` flips it; the household settings and published notes are
+// managed from the CLI.
+func TestMemberCLI_Sharing(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv(datadir.EnvVar, root)
+	oldCfg := cfgFile
+	cfgFile = ""
+	t.Cleanup(func() { cfgFile = oldCfg })
+	run := func(args ...string) (string, error) {
+		cmd := MemberRootCmd()
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		cmd.SetErr(&out)
+		cmd.SetIn(strings.NewReader("Trash day is Monday.\n"))
+		cmd.SetArgs(args)
+		err := cmd.Execute()
+		return out.String(), err
+	}
+	sharingOf := func(id string) bool {
+		f, err := members.Load(members.Path(root))
+		if err != nil {
+			t.Fatal(err)
+		}
+		m, _ := f.Get(id)
+		return m.Limits.Sharing
+	}
+	if _, err := run("add", "ana"); err != nil || !sharingOf("m_ana") {
+		t.Fatalf("add: sharing not on: %v", err)
+	}
+	if _, err := run("add", "bo", "--no-sharing"); err != nil || sharingOf("m_bo") {
+		t.Fatalf("--no-sharing: %v", err)
+	}
+	if out, err := run("set", "ana", "--sharing", "off"); err != nil || sharingOf("m_ana") || !strings.Contains(out, "Nothing was deleted") {
+		t.Fatalf("set --sharing off: %q %v", out, err)
+	}
+	if _, err := run("set", "ana"); err == nil {
+		t.Fatal("set without a setting accepted")
+	}
+	if _, err := run("set", "ana", "--sharing", "maybe"); err == nil {
+		t.Fatal("bad --sharing accepted")
+	}
+	if out, _ := run("list"); !strings.Contains(out, "SHARING") {
+		t.Fatalf("list = %q", out)
+	}
+	out, err := run("household", "--member-names", "off", "--owner-name", "Rex")
+	if err != nil || !strings.Contains(out, "member names visible:  off") || !strings.Contains(out, "relay between members: off") ||
+		!strings.Contains(out, "owner name:            Rex") {
+		t.Fatalf("household: %q %v", out, err)
+	}
+	if _, err := run("household", "--relay-owner", "sometimes"); err == nil {
+		t.Fatal("bad --relay-owner accepted")
+	}
+	if out, _ := run("published"); !strings.Contains(out, "No household notes") {
+		t.Fatalf("published (none): %q", out)
+	}
+	if _, err := run("published", "--set", "-"); err != nil {
+		t.Fatal(err)
+	}
+	if out, _ := run("published"); !strings.Contains(out, "Trash day is Monday.") {
+		t.Fatalf("published: %q", out)
+	}
+	if _, err := run("published", "--clear"); err != nil {
+		t.Fatal(err)
+	}
+	if out, _ := run("published"); !strings.Contains(out, "No household notes") {
+		t.Fatalf("published after clear: %q", out)
+	}
+}

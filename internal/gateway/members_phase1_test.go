@@ -343,9 +343,10 @@ func TestGatewayInfoPrincipal(t *testing.T) {
 		info.Principal.DisplayName != "Test m_ana" || info.Features == nil || info.Features.HomeScreen {
 		t.Fatalf("member gateway_info = %+v", info)
 	}
-	// Phase 2: memory is off for this member (enableTestMembers), so the
-	// three memory tools are not counted.
-	if info.SkillCount != 0 || info.ToolCount != len(principal.MemberTools())-3 {
+	// Phase 2/3: memory and sharing are off for this member
+	// (enableTestMembers), so the three memory tools and the two
+	// household tools are not counted, and the household features are off.
+	if info.SkillCount != 0 || info.ToolCount != len(principal.MemberTools())-5 || info.Features.SharedSpace || info.Features.Relay {
 		t.Fatalf("member counts = %d tools, %d skills", info.ToolCount, info.SkillCount)
 	}
 	info = &protocol.GatewayInfo{}

@@ -27,6 +27,11 @@ var untrustedOutputTools = map[string]bool{
 	"Image":            true, // text a vision model reads out of an image (may be a URL)
 	"google_workspace": true, // e-mail bodies, calendar invites from other people
 	"Home":             true, // device names, areas and sensor text from the MQTT broker
+	// Other people's words (multi-user phase 3): household notes and
+	// lists, and relayed messages, written by the owner or a member,
+	// possibly pasted from the web. Every result, for every reader.
+	"Shared": true,
+	"Relay":  true,
 }
 
 const untrustedClose = "[END UNTRUSTED EXTERNAL CONTENT]"

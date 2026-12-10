@@ -47,3 +47,30 @@ func TestScan_MemberStores(t *testing.T) {
 		t.Errorf("WAL not excluded as a sidecar: %+v", plan.Excluded)
 	}
 }
+
+// Phase 3: the household space is backed up the same way: shared.db is a
+// SQLite file and so is snapshotted (its WAL left out), published.md is a
+// plain file, and neither is a credential.
+func TestScan_HouseholdSpace(t *testing.T) {
+	root := t.TempDir()
+	fakeSQLite(t, filepath.Join(root, "members", "shared", "shared.db"))
+	write(t, filepath.Join(root, "members", "shared", "shared.db-wal"), "wal", 0o600)
+	write(t, filepath.Join(root, "members", "shared", "published.md"), "Trash day is Monday.", 0o600)
+	plan, err := Scan(Options{Root: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries := map[string]Entry{}
+	for _, e := range plan.Entries {
+		entries[e.Rel] = e
+	}
+	if e, ok := entries["members/shared/shared.db"]; !ok || !e.SQLite || e.Secret {
+		t.Fatalf("shared.db planned as %+v (ok=%v)", e, ok)
+	}
+	if e, ok := entries["members/shared/published.md"]; !ok || e.SQLite || e.Secret {
+		t.Fatalf("published.md planned as %+v (ok=%v)", e, ok)
+	}
+	if _, ok := entries["members/shared/shared.db-wal"]; ok {
+		t.Fatal("the household WAL is copied raw")
+	}
+}

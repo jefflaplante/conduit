@@ -30,6 +30,9 @@ type turnMembers interface {
 	// MemberOverBudget reports whether m is at a cap with running, the
 	// cost so far of its turn in flight, added.
 	MemberOverBudget(m members.Member, running float64) bool
+	// OwnerSharing reports whether the owner's turns get the household
+	// tools: the household has members (phase 3).
+	OwnerSharing() bool
 	// MemberTurnCost adds a turn's cost to p's ledger.
 	MemberTurnCost(p principal.Principal, usd float64)
 	// Audit records an audit line.
@@ -64,6 +67,11 @@ func (r *TurnRunner) admitPrincipal(ctx context.Context, session *sessions.Sessi
 		return ctx, sink, nil, errForeignSession
 	}
 	if !p.IsMember() {
+		// Phase 3: the owner has the household tools once the household
+		// has members; the system never does.
+		if p.IsOwner() && r.members != nil {
+			ctx = principal.WithSharing(ctx, r.members.OwnerSharing())
+		}
 		return ctx, sink, nil, nil
 	}
 	// A member's session must be recorded as the member's before anything
@@ -101,6 +109,9 @@ func (r *TurnRunner) admitPrincipal(ctx context.Context, session *sessions.Sessi
 	// Phase 2: the member's memory tools and prompt sections exist only
 	// when their registry entry turns memory on.
 	ctx = principal.WithMemory(ctx, mem.Limits.Memory)
+	// Phase 3: the household tools and published notes exist only when
+	// the member's sharing switch is on.
+	ctx = principal.WithSharing(ctx, mem.Limits.Sharing)
 	ctx = tools.WithMaxToolRounds(ctx, mem.Limits.Effective().MaxToolRounds)
 	ctx = tools.WithRoundGuard(ctx, func() string {
 		if r.members.MemberOverBudget(mem, calls.Usage().CostUSD) {

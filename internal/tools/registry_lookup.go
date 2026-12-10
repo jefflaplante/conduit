@@ -69,7 +69,7 @@ func (r *Registry) findSimilarEnabledTools(name string) []string {
 	defer r.mu.RUnlock()
 	var similar []string
 	for toolName := range r.tools {
-		if r.isToolEnabledLocked(toolName) && !principal.MemberOnly(toolName) && strings.Contains(strings.ToLower(toolName), lower[:min(len(lower), 3)]) {
+		if r.isToolEnabledLocked(toolName) && !principal.MemberOnly(toolName) && !principal.IsSharingTool(toolName) && strings.Contains(strings.ToLower(toolName), lower[:min(len(lower), 3)]) {
 			similar = append(similar, toolName)
 		}
 	}
@@ -85,7 +85,7 @@ func (r *Registry) findClosestToolName(name string) string {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	for toolName := range r.tools {
-		if r.isToolEnabledLocked(toolName) && !principal.MemberOnly(toolName) {
+		if r.isToolEnabledLocked(toolName) && !principal.MemberOnly(toolName) && !principal.IsSharingTool(toolName) {
 			score := commonPrefixLen(lower, strings.ToLower(toolName))
 			if score > bestScore {
 				bestScore = score

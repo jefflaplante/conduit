@@ -67,6 +67,15 @@ type ToolServices struct {
 	// owner's and the system's services leave them nil.
 	Notes          NotesService
 	MemberMessages MemberMessageSearcher
+
+	// Household resolves the household space and Relay per principal
+	// (phase 3). Tools call HouseholdFor; nil when the gateway has no
+	// members support.
+	Household Household
+	// Shared and Relay are set only on a member's view (For), bound to
+	// that member.
+	Shared SharedService
+	Relay  RelayService
 }
 
 // Tool defines the interface for executable tools

@@ -514,6 +514,10 @@ func ParseMessage(data []byte) (interface{}, error) {
 		return &msg, nil
 
 	default:
+		// Household frames (messages_shared.go, multi-user phase 3).
+		if msg, ok, err := parseSharedFrame(base.Type, data); ok {
+			return msg, err
+		}
 		return &base, nil
 	}
 }

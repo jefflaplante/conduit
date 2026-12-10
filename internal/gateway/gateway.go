@@ -75,6 +75,10 @@ type Gateway struct {
 	// memberStores are members' own notes, profiles and Brains (phase 2,
 	// member_stores.go); nil in struct-literal test gateways.
 	memberStores *memberStores
+	// household is the household space, published notes and Relay
+	// (phase 3, household*.go); nil in struct-literal test gateways,
+	// which then share nothing.
+	household *household
 
 	config           *config.Config
 	logger           *slog.Logger
@@ -460,6 +464,7 @@ func New(cfg *config.Config) (*Gateway, error) {
 	// reads nor creates anything until a member acts.
 	gw.members, gw.memberAudit = initMembers(cfg, logger)
 	gw.memberStores = newMemberStores(cfg, gw.members, sessionStore, gw.auditMember, logger)
+	gw.household = gw.initHousehold(logger)
 	toolsRegistry.SetServices(gw.buildToolServices(cfg, sessionStore, aiRouter, debugBuffer, skillsManager))
 	// conduit-25lt.2: shadow mode for tools. Taps on surface actions with
 	// a fixed MQTT publish use the same engine (its table is enforced for
@@ -494,6 +499,8 @@ func New(cfg *config.Config) (*Gateway, error) {
 	agentSystem.SetTools(aiTools)
 	// Phase 2: a member's prompt carries their own profile and memory.
 	agentSystem.SetMemberMemory(gw.memberStores)
+	// Phase 3: members with sharing on see the owner's published notes.
+	agentSystem.SetHouseholdNotes(gw.household)
 
 	// Wire brain service into agent for Situation Awareness prompt section
 	if gw.cognition.BrainEnabled() {

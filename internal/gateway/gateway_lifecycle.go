@@ -306,6 +306,8 @@ func (g *Gateway) stopAll(shutdownCtx context.Context, server *http.Server) {
 
 	// Members' Brains (phase 2): turns have drained, so none is in use.
 	g.memberStores.Close()
+	// The household space (phase 3).
+	g.household.Close()
 
 	// Close brain service (cognition; no-op when the brain is disabled).
 	if err := g.cognition.Stop(); err != nil {

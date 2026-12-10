@@ -12,7 +12,9 @@ import (
 // session's recorded principal (multi-user design, phase 1). A member's
 // entries use the tool's member description and parameters when it has
 // them (phase 2). The owner and the system get tools unchanged except
-// that member-only tools (Notes) are left out. Registry.ExecuteTool
+// that member-only tools (Notes) are left out, and so are the household
+// tools (Shared, Relay) unless the turn has sharing on (the owner's turn
+// in a household with members; never the system's). Registry.ExecuteTool
 // refuses the same tools at execution, so a tool name the model invents
 // is refused too.
 func memberCatalog(ctx context.Context, session *sessions.Session, tools []Tool) []Tool {
@@ -23,8 +25,8 @@ func memberCatalog(ctx context.Context, session *sessions.Session, tools []Tool)
 	p := principal.Effective(ctx, recorded)
 	if !p.IsMember() {
 		for i, t := range tools {
-			if principal.MemberOnly(t.Name) {
-				return withoutMemberOnly(tools, i)
+			if hiddenFromOwner(ctx, p, t.Name) {
+				return withoutHidden(ctx, p, tools, i)
 			}
 		}
 		return tools
@@ -46,13 +48,23 @@ func memberCatalog(ctx context.Context, session *sessions.Session, tools []Tool)
 	return out
 }
 
-// withoutMemberOnly copies tools without the member-only ones; first is
-// the index of the first such tool. The common case (none) does not copy.
-func withoutMemberOnly(tools []Tool, first int) []Tool {
+// hiddenFromOwner reports whether the owner's or the system's catalog
+// leaves tool name out: member-only tools always, household tools without
+// the turn's sharing switch.
+func hiddenFromOwner(ctx context.Context, p principal.Principal, name string) bool {
+	if principal.MemberOnly(name) {
+		return true
+	}
+	return principal.IsSharingTool(name) && !principal.ToolAllowedIn(ctx, p, name)
+}
+
+// withoutHidden copies tools without the hidden ones; first is the index
+// of the first such tool. The common case (none) does not copy.
+func withoutHidden(ctx context.Context, p principal.Principal, tools []Tool, first int) []Tool {
 	out := make([]Tool, 0, len(tools)-1)
 	out = append(out, tools[:first]...)
 	for _, t := range tools[first+1:] {
-		if !principal.MemberOnly(t.Name) {
+		if !hiddenFromOwner(ctx, p, t.Name) {
 			out = append(out, t)
 		}
 	}

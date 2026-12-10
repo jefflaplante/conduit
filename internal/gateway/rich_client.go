@@ -248,6 +248,8 @@ func (g *Gateway) handleClientHello(client *Client, msg *protocol.ClientHello) {
 		}
 	}
 	g.declareClientTools(client, msg.Tools)
+	// The household space and relay notices (multi-user phase 3).
+	g.helloShared(client, hasCapability(msg.Capabilities, protocol.CapabilitySharedV1))
 	g.logger.Info("client hello", "client_id", client.ID, "client", msg.Client,
 		"version", msg.Version, "surface", client.SurfaceCapable(), "templates", len(client.offeredTemplates()))
 

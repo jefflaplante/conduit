@@ -194,6 +194,11 @@ func (r *Registry) registerAllTools() {
 		core.NewMemorySearchTool(r.services, r.sandboxCfg),
 		// A household member's notes and profile (member-only, phase 2).
 		core.NewNotesTool(r.services),
+		// The household space and messages between people (phase 3):
+		// the owner's only once the household has members, a member's
+		// with sharing on; never the system's.
+		core.NewSharedTool(r.services),
+		core.NewRelayTool(r.services),
 		// Session tools
 		core.NewSessionsListTool(r.services),
 		core.NewSessionsSendTool(r.services),

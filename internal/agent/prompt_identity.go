@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
@@ -57,6 +58,16 @@ func (pb *PromptBuilder) buildIdentitySection(isOAuth bool) string {
 // are duplicated in the Skills section, so restating them here only inflates
 // the prompt.
 func (pb *PromptBuilder) buildToolingSection() string {
+	return pb.buildToolingSectionFor(context.Background())
+}
+
+// buildToolingSectionFor is buildToolingSection for the turn in ctx: the
+// household tools (Shared, Relay) are listed only when the turn has
+// sharing on, which for the owner means the household has members
+// (multi-user phase 3). Without them the section is byte-identical to
+// before.
+func (pb *PromptBuilder) buildToolingSectionFor(ctx context.Context) string {
+	p, _ := principal.From(ctx)
 	var builder strings.Builder
 
 	builder.WriteString("## Tooling\n")
@@ -73,6 +84,9 @@ func (pb *PromptBuilder) buildToolingSection() string {
 		// Member-only tools (Notes) are not the owner's (multi-user
 		// phase 2); the catalog leaves them out too.
 		if principal.MemberOnly(tool.Name) {
+			continue
+		}
+		if principal.IsSharingTool(tool.Name) && !principal.ToolAllowedIn(ctx, p, tool.Name) {
 			continue
 		}
 		toolNames = append(toolNames, tool.Name)
