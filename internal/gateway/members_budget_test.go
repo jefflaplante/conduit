@@ -68,8 +68,11 @@ func TestMemberBudget_StoppedTurnIsCharged(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("stopped turn never finished")
 	}
-	if got := memberDaySpend(t, gw, "m_ana"); !near(got, 0.10) {
-		t.Fatalf("stopped turn charged $%v, want $0.10", got)
+	// Every provider call that answered is charged ($0.10 each), the
+	// first round's included, although the turn was stopped.
+	want := 0.10 * float64(p.callCount())
+	if got := memberDaySpend(t, gw, "m_ana"); got < 0.10 || !near(got, want) {
+		t.Fatalf("stopped turn charged $%v, want $%v (%d calls)", got, want, p.callCount())
 	}
 }
 
@@ -168,6 +171,10 @@ func TestMemberBudget_SettleChargesWithoutFinish(t *testing.T) {
 	enableTestMembers(t, gw, "m_ana")
 	ana, _ := principal.Member("m_ana")
 	s := mustSession(t, store, "ws_ana", "principal:m_ana", "websocket")
+	if _, err := store.StampSessionPrincipal(s.Key, "m_ana"); err != nil {
+		t.Fatal(err)
+	}
+	s = mustContextSession(t, store, s.Key)
 	r := gw.turns()
 	ctx := principal.With(context.Background(), ana)
 	ctx, _, settle, err := r.admitPrincipal(ctx, s, TurnRequest{Session: s}, discardTurnSink{})

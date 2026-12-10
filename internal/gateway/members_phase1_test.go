@@ -239,6 +239,7 @@ func mustContextSession(t *testing.T, store *sessions.Store, key string) *sessio
 // messages, through the FTS searcher or the store's own search.
 func TestOwnerSearch_ExcludesMemberMessages(t *testing.T) {
 	gw, store := newTestGatewayWithSessions(t)
+	enableTestMembers(t, gw, "m_ana") // the filter applies once the install has members
 	ana := mustSession(t, store, "ws_ana", "principal:m_ana", "websocket")
 	if _, err := store.StampSessionPrincipal(ana.Key, "m_ana"); err != nil {
 		t.Fatal(err)

@@ -76,8 +76,17 @@ func TestPairingPrincipal_MemberAndNewestWins(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// Phase 1 review (M3b): approved rows that name different principals
+	// are refused rather than resolved by age; approvals now supersede the
+	// other principal's rows, so this state only comes from a hand edit.
 	got, err := pm.PairingPrincipal(user)
-	if err != nil || got.ID != "m_rex" || got.IsOwner() {
+	if err == nil || got.IsOwner() {
+		t.Fatalf("PairingPrincipal = %+v, %v; want a refusal", got, err)
+	}
+	if _, err := db.Exec(`UPDATE telegram_pairings SET status = 'superseded' WHERE code = 'code-old'`); err != nil {
+		t.Fatal(err)
+	}
+	if got, err = pm.PairingPrincipal(user); err != nil || got.ID != "m_rex" {
 		t.Fatalf("PairingPrincipal = %+v, %v; want member m_rex", got, err)
 	}
 	// Still paired: approval and principal are separate facts.
