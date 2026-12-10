@@ -4,6 +4,7 @@ import (
 	"sort"
 	"strings"
 
+	"conduit/internal/principal"
 	"conduit/internal/sandbox"
 )
 
@@ -25,7 +26,7 @@ func (r *Registry) getEnabledToolNames() []string {
 	defer r.mu.RUnlock()
 	var names []string
 	for name := range r.tools {
-		if r.isToolEnabledLocked(name) {
+		if r.isToolEnabledLocked(name) && !principal.MemberOnly(name) {
 			names = append(names, name)
 		}
 	}

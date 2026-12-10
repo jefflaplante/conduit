@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 
+	"conduit/internal/principal"
 	"conduit/internal/tools/types"
 )
 
@@ -33,8 +34,23 @@ func (r *Registry) getTool(name string) (types.Tool, bool) {
 	return tool, exists
 }
 
-// GetAvailableTools returns a list of available tools
+// GetAvailableTools returns the enabled tools the owner and the system can
+// use: every enabled tool except the member-only ones (Notes), which never
+// appear in owner-visible counts, schemas, self-tests or chain validation.
 func (r *Registry) GetAvailableTools() map[string]types.Tool {
+	all := r.GetAvailableToolsAll()
+	for name := range all {
+		if principal.MemberOnly(name) {
+			delete(all, name)
+		}
+	}
+	return all
+}
+
+// GetAvailableToolsAll returns every enabled tool, member-only ones
+// included: the source of the model catalog, which memberCatalog narrows
+// per principal.
+func (r *Registry) GetAvailableToolsAll() map[string]types.Tool {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	available := make(map[string]types.Tool)
@@ -53,7 +69,7 @@ func (r *Registry) findSimilarEnabledTools(name string) []string {
 	defer r.mu.RUnlock()
 	var similar []string
 	for toolName := range r.tools {
-		if r.isToolEnabledLocked(toolName) && strings.Contains(strings.ToLower(toolName), lower[:min(len(lower), 3)]) {
+		if r.isToolEnabledLocked(toolName) && !principal.MemberOnly(toolName) && strings.Contains(strings.ToLower(toolName), lower[:min(len(lower), 3)]) {
 			similar = append(similar, toolName)
 		}
 	}
@@ -69,7 +85,7 @@ func (r *Registry) findClosestToolName(name string) string {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	for toolName := range r.tools {
-		if r.isToolEnabledLocked(toolName) {
+		if r.isToolEnabledLocked(toolName) && !principal.MemberOnly(toolName) {
 			score := commonPrefixLen(lower, strings.ToLower(toolName))
 			if score > bestScore {
 				bestScore = score

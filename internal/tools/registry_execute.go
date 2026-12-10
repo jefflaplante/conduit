@@ -45,6 +45,12 @@ func (r *Registry) ExecuteTool(ctx context.Context, name string, args map[string
 	tool, exists := r.tools[name]
 	r.mu.RUnlock()
 
+	// A member's allowlisted tool that is not enabled or not registered
+	// here: a plain refusal, never the owner's tool names as suggestions.
+	if caller.IsMember() && (!enabled || !exists) {
+		return types.NewErrorResult("tool_disabled", fmt.Sprintf("tool '%s' is not available in this conversation", name)), nil
+	}
+
 	// Check if tool is enabled
 	if !enabled {
 		result := types.NewErrorResult("tool_disabled", fmt.Sprintf("tool '%s' is not enabled", name)).

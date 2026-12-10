@@ -144,7 +144,7 @@ func (b *Brain) evictLTMOverCapacity(ctx context.Context, now time.Time) {
 		return
 	}
 	for _, k := range evicted {
-		log.Printf("Brain: LTM at capacity (%d) — archived and evicted key=%q", b.maxLTMEntries, k)
+		log.Printf("Brain: LTM at capacity (%d) — archived and evicted key=%s", b.maxLTMEntries, b.logKey(k))
 	}
 	if shortfall > 0 {
 		log.Printf("Brain: LTM over capacity by %d but all remaining rows are within the %s eviction grace window; deferring",

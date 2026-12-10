@@ -46,15 +46,18 @@ func (pb *PromptBuilder) buildMemberSectionList(ctx context.Context, session *se
 	wakeSource := types.WakeSource(ctx)
 	displayPrompt := types.DisplayPrompt(ctx)
 	name := principal.DisplayName(ctx)
+	// Phase 2: with a memory tool in the member's catalog the member has
+	// memory of their own; its sections carry only the member's data.
+	hasMemory := pb.memberHasMemory(ctx, member)
 
 	raw := []promptSection{
 		{name: "Identity", priority: 1, build: pb.buildMemberIdentitySection},
 		{name: "Runtime", priority: 1, build: func() string { return buildRuntimeSection(params, pb.memberRuntimeInfo(session)) }},
-		{name: "Member Context", priority: 1, build: func() string { return buildMemberContextSection(name) }},
+		{name: "Member Context", priority: 1, build: func() string { return buildMemberContextSection(name, hasMemory) }},
 		{name: "Wake Context", priority: 1, dynamic: true, build: func() string { return buildWakeContextSection(wakeSource) }},
 		{name: "Display", priority: 1, dynamic: true, build: func() string { return buildDisplaySection(displayPrompt) }},
 		{name: "Project Context", priority: 2, build: func() string { return pb.buildMemberSoulSection(ctx) }},
-		{name: "Tooling", priority: 2, build: func() string { return pb.buildMemberToolingSection(member) }},
+		{name: "Tooling", priority: 2, build: func() string { return pb.buildMemberToolingSection(ctx, member) }},
 		{name: "Tool Strategy", priority: 3, build: buildMemberToolStrategySection},
 		{name: "Tool Integrity", priority: 3, build: func() string { return pb.buildToolCallStyleSection() }},
 		{name: "Error Recovery", priority: 3, build: func() string { return buildErrorRecoverySection(false) }},
@@ -62,6 +65,16 @@ func (pb *PromptBuilder) buildMemberSectionList(ctx context.Context, session *se
 		{name: "Reply Tags", priority: 3, build: func() string { return buildReplyTagsSection(false) }},
 		{name: "Silent Replies", priority: 4, build: func() string { return buildSilentRepliesSection(false) }},
 		{name: "Time Context", priority: 4, dynamic: true, build: func() string { return buildTimeContextSection(params) }},
+	}
+	if hasMemory {
+		// The profile and remembered facts change during a conversation
+		// (the member edits them), so they are dynamic: re-read every turn,
+		// never served stale from the static prompt cache.
+		raw = append(raw,
+			promptSection{name: "Member Memory", priority: 2, build: func() string { return pb.buildMemberMemorySection(ctx, member) }},
+			promptSection{name: "Member Profile", priority: 2, dynamic: true, build: func() string { return pb.buildMemberProfileSection(ctx, member) }},
+			promptSection{name: "Member Recall", priority: 3, dynamic: true, build: func() string { return pb.buildMemberRecallSection(ctx, member) }},
+		)
 	}
 	sort.SliceStable(raw, func(i, j int) bool { return raw[i].priority < raw[j].priority })
 	return raw
@@ -84,16 +97,20 @@ func (pb *PromptBuilder) memberRuntimeInfo(session *sessions.Session) map[string
 // it cannot see. It is a courtesy for honest answers, not the control: the
 // control is that owner data is not in this prompt and no member tool
 // returns it.
-func buildMemberContextSection(displayName string) string {
+func buildMemberContextSection(displayName string, hasMemory bool) string {
 	who := "a member of this household"
 	if displayName = sanitizeRuntimeValue(strings.TrimSpace(displayName)); displayName != "" {
 		who = displayName + ", a member of this household"
 	}
+	memory := "You keep no memory between conversations: anything the member wants remembered must be repeated in a later conversation."
+	if hasMemory {
+		memory = "You remember only what this member keeps in their own memory (see Member Memory); nothing about anyone else."
+	}
 	return fmt.Sprintf(`## Member Context
 You are talking with %s, not the owner.
 You have no access to the owner's messages, memory, files, email, calendar or devices beyond what is listed here. If asked about them, say so plainly; do not guess.
-You keep no memory between conversations: anything the member wants remembered must be repeated in a later conversation.
-`, who)
+%s
+`, who, memory)
 }
 
 // buildMemberSoulSection carries SOUL.md and nothing else from the
@@ -116,10 +133,10 @@ func (pb *PromptBuilder) buildMemberSoulSection(ctx context.Context) string {
 
 // buildMemberToolingSection lists the tools a member's catalog carries:
 // the builder's tools that the member allowlist admits.
-func (pb *PromptBuilder) buildMemberToolingSection(member principal.Principal) string {
+func (pb *PromptBuilder) buildMemberToolingSection(ctx context.Context, member principal.Principal) string {
 	var names []string
 	for _, t := range pb.tools {
-		if member.ToolAllowed(t.Name) {
+		if principal.ToolAllowedIn(ctx, member, t.Name) {
 			names = append(names, t.Name)
 		}
 	}

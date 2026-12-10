@@ -69,6 +69,9 @@ type PromptBuilder struct {
 	sectionParams    *SectionParams
 	promptScaling    config.PromptScalingConfig
 	brainService     BrainLister
+	// memberMemory reads a member's own profile and Brain for the member
+	// prompt (prompt_member_memory.go); never used for the owner.
+	memberMemory MemberMemory
 }
 
 // NewPromptBuilder creates a new prompt builder with full integration.

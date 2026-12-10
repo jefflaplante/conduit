@@ -23,7 +23,27 @@ func memberCtx(t *testing.T) context.Context {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return principal.With(types.WithRequestContext(context.Background(), "websocket", "principal:m_ana", "sess-m"), p)
+	// Memory on: the member's memory tools are part of their allowlist.
+	return principal.WithMemory(principal.With(types.WithRequestContext(context.Background(), "websocket", "principal:m_ana", "sess-m"), p), true)
+}
+
+// Review M1: with the member's memory off, Notes, Brain and MemorySearch
+// are refused before they run, like any tool outside the allowlist.
+func TestExecuteTool_MemberMemoryOff(t *testing.T) {
+	r, counts := allToolsRegistry(t)
+	ctx := principal.WithMemory(memberCtx(t), false)
+	for _, name := range []string{"Notes", "MemorySearch", "memory_search"} {
+		res, _ := r.ExecuteTool(ctx, name, map[string]interface{}{})
+		if res == nil || res.Success || res.ErrorDetails == nil || res.ErrorDetails.Type != "tool_disabled" {
+			t.Errorf("%s with memory off: %+v", name, res)
+		}
+	}
+	if n := atomic.LoadInt64(counts["Notes"]) + atomic.LoadInt64(counts["MemorySearch"]); n != 0 {
+		t.Fatalf("memory tools ran %d times with memory off", n)
+	}
+	if res, _ := r.ExecuteTool(ctx, "WebSearch", map[string]interface{}{}); !res.Success {
+		t.Fatalf("WebSearch refused: %+v", res)
+	}
 }
 
 // allToolsRegistry registers every built-in tool the registry knows (with
@@ -86,7 +106,7 @@ func TestExecuteTool_MemberDefaultDeny(t *testing.T) {
 		}
 	}
 	// Case and underscore variants resolve like the registry does.
-	for _, alias := range []string{"bash", "BASH", "sessions_spawn", "memory_search"} {
+	for _, alias := range []string{"bash", "BASH", "sessions_spawn", "debug_log"} {
 		if res, _ := r.ExecuteTool(ctx, alias, nil); res == nil || res.Success {
 			t.Errorf("alias %q not refused", alias)
 		}
@@ -100,6 +120,17 @@ func TestExecuteTool_MemberDefaultDeny(t *testing.T) {
 	}
 	if res, _ := r.ExecuteTool(context.Background(), "Bash", map[string]interface{}{}); !res.Success {
 		t.Error("a context without a principal lost Bash (system, unchanged)")
+	}
+	// Member-only tools (Notes) are refused to the owner and the system
+	// before they run.
+	for _, ctx := range []context.Context{principal.With(context.Background(), principal.Owner), context.Background()} {
+		res, _ := r.ExecuteTool(ctx, "notes", map[string]interface{}{})
+		if res == nil || res.Success || res.ErrorDetails == nil || res.ErrorDetails.Type != "tool_disabled" {
+			t.Errorf("owner/system reached Notes: %+v", res)
+		}
+	}
+	if n := atomic.LoadInt64(counts["Notes"]); n != 1 {
+		t.Errorf("Notes ran %d times, want 1 (the member's call)", n)
 	}
 }
 

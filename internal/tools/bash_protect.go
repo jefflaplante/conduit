@@ -63,6 +63,10 @@ func protectedPathDenial(command, cwd string) string {
 	if why := configAcceptDenial(command); why != "" {
 		return why
 	}
+	// Members' own files: reads too (bash_protect_members.go).
+	if why := deniedTreeDenial(command, cwd); why != "" {
+		return why
+	}
 	targets := protectedTargets()
 	if len(targets) == 0 {
 		return ""

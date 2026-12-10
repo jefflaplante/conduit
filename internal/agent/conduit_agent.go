@@ -10,6 +10,7 @@ import (
 
 	"conduit/internal/ai"
 	"conduit/internal/config"
+	"conduit/internal/principal"
 	"conduit/internal/sessions"
 	"conduit/internal/skills"
 	"conduit/internal/workspace"
@@ -47,6 +48,7 @@ type ConduitAgentWithIntegration struct {
 	modelAliases     map[string]string
 	promptBuilder    *PromptBuilder
 	brainService     BrainLister
+	memberMemory     MemberMemory
 	// quietHours drives the "quiet hours" hint in the Time Context line;
 	// nil keeps the legacy 23:00-08:00 heuristic. conduit-31jg.60
 	quietHours *config.AgentHeartbeatConfig
@@ -117,6 +119,7 @@ func (a *ConduitAgentWithIntegration) newPromptBuilder() *PromptBuilder {
 		a.brainService,
 	)
 	pb.sectionParams.QuietHours = a.quietHours // conduit-31jg.60
+	pb.memberMemory = a.memberMemory           // multi-user phase 2
 	if a.now != nil {
 		pb.SetClock(a.now) // conduit-31jg.65: every rebuild keeps the injected clock
 	}
@@ -163,6 +166,10 @@ func (a *ConduitAgentWithIntegration) BuildSystemPrompt(ctx context.Context, ses
 	// other's cache entry (multi-user phase 1).
 	if m := memberFor(ctx, session); m.IsMember() {
 		cacheKey += ":p=" + m.ID
+		// Phase 2: memory on or off changes the member's prompt.
+		if principal.MemoryEnabled(ctx) {
+			cacheKey += ":mem"
+		}
 	}
 
 	a.mu.RLock()

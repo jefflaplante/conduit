@@ -304,6 +304,9 @@ func (g *Gateway) stopAll(shutdownCtx context.Context, server *http.Server) {
 	// close the vector search service (no-op when disabled).
 	g.search.StopVector()
 
+	// Members' Brains (phase 2): turns have drained, so none is in use.
+	g.memberStores.Close()
+
 	// Close brain service (cognition; no-op when the brain is disabled).
 	if err := g.cognition.Stop(); err != nil {
 		g.logger.Error("error closing brain service", "error", err)

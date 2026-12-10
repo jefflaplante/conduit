@@ -42,6 +42,11 @@ const (
 	EventToolRefused    = "tool_refused"
 	EventIngressRefused = "ingress_refused"
 	EventSuppressed     = "refusals_suppressed"
+	// EventMemoryWrite is a change to the member's own memory (a note, the
+	// profile, a Brain entry): Tool names the tool, Action what it did
+	// ("notes.write", "brain.store"), Bytes the size written. Never the
+	// note name, key or content.
+	EventMemoryWrite = "memory_write"
 )
 
 func isRefusal(event string) bool {
@@ -58,6 +63,8 @@ type Event struct {
 	Channel    string    `json:"channel,omitempty"`
 	Model      string    `json:"model,omitempty"`
 	Tool       string    `json:"tool,omitempty"`
+	Action     string    `json:"action,omitempty"`
+	Bytes      int       `json:"bytes,omitempty"`
 	OK         *bool     `json:"ok,omitempty"`
 	Reason     string    `json:"reason,omitempty"`
 	Tokens     int       `json:"tokens,omitempty"`

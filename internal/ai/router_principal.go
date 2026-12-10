@@ -9,9 +9,12 @@ import (
 
 // memberCatalog narrows the tool catalog sent to the model to the member
 // allowlist when the work is a member's: the turn's principal, or the
-// session's recorded principal (multi-user design, phase 1). The owner and
-// the system get tools unchanged. Registry.ExecuteTool refuses the same
-// tools at execution, so a tool name the model invents is refused too.
+// session's recorded principal (multi-user design, phase 1). A member's
+// entries use the tool's member description and parameters when it has
+// them (phase 2). The owner and the system get tools unchanged except
+// that member-only tools (Notes) are left out. Registry.ExecuteTool
+// refuses the same tools at execution, so a tool name the model invents
+// is refused too.
 func memberCatalog(ctx context.Context, session *sessions.Session, tools []Tool) []Tool {
 	recorded := ""
 	if session != nil {
@@ -19,11 +22,37 @@ func memberCatalog(ctx context.Context, session *sessions.Session, tools []Tool)
 	}
 	p := principal.Effective(ctx, recorded)
 	if !p.IsMember() {
+		for i, t := range tools {
+			if principal.MemberOnly(t.Name) {
+				return withoutMemberOnly(tools, i)
+			}
+		}
 		return tools
 	}
 	out := make([]Tool, 0, len(tools))
 	for _, t := range tools {
-		if p.ToolAllowed(t.Name) {
+		if !principal.ToolAllowedIn(ctx, p, t.Name) {
+			continue
+		}
+		if t.MemberDescription != "" {
+			t.Description = t.MemberDescription
+		}
+		if t.MemberParameters != nil {
+			t.Parameters = t.MemberParameters
+		}
+		t.MemberDescription, t.MemberParameters = "", nil
+		out = append(out, t)
+	}
+	return out
+}
+
+// withoutMemberOnly copies tools without the member-only ones; first is
+// the index of the first such tool. The common case (none) does not copy.
+func withoutMemberOnly(tools []Tool, first int) []Tool {
+	out := make([]Tool, 0, len(tools)-1)
+	out = append(out, tools[:first]...)
+	for _, t := range tools[first+1:] {
+		if !principal.MemberOnly(t.Name) {
 			out = append(out, t)
 		}
 	}

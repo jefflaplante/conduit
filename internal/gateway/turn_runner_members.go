@@ -98,6 +98,9 @@ func (r *TurnRunner) admitPrincipal(ctx context.Context, session *sessions.Sessi
 	ctx, calls := ai.WithCallLedger(ctx)
 	calls.Add(req.IngestSideCalls) // metered at ingress, before this ledger existed
 	ctx = principal.WithDisplayName(ctx, mem.DisplayName)
+	// Phase 2: the member's memory tools and prompt sections exist only
+	// when their registry entry turns memory on.
+	ctx = principal.WithMemory(ctx, mem.Limits.Memory)
 	ctx = tools.WithMaxToolRounds(ctx, mem.Limits.Effective().MaxToolRounds)
 	ctx = tools.WithRoundGuard(ctx, func() string {
 		if r.members.MemberOverBudget(mem, calls.Usage().CostUSD) {

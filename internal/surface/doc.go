@@ -96,11 +96,18 @@ func schemaBasics(b *strings.Builder) {
 // SchemaIndex is the short form for tool descriptions: the basics, one
 // line per node type, and the names of the guides. The properties come
 // from Describe.
-func SchemaIndex() string {
+func SchemaIndex() string { return schemaIndex(NodeTypes()) }
+
+// SchemaIndexBuiltin is SchemaIndex without the node types the owner's
+// clients declared: a household member's tool descriptions (multi-user
+// design, phase 2) never name the owner's clients or what they draw.
+func SchemaIndexBuiltin() string { return schemaIndex(BuiltinNodeTypes()) }
+
+func schemaIndex(types []string) string {
 	var b strings.Builder
 	schemaBasics(&b)
 	b.WriteString("Node types (before you first use one in a conversation, get its properties with action=describe and `nodes`; a rejected scene names the exact node and property to fix):\n")
-	for _, name := range NodeTypes() {
+	for _, name := range types {
 		b.WriteString("- ")
 		b.WriteString(name)
 		spec, _ := specFor(name)
@@ -151,10 +158,20 @@ func describeNode(b *strings.Builder, name string) {
 // Describe returns the properties and usage notes of the named node types
 // and the text of the named guide. Names it does not know are listed, with
 // what it does know. With nothing asked for it returns everything.
-func Describe(nodes []string, guide string) string {
+func Describe(nodes []string, guide string) string { return describe(nodes, guide, true) }
+
+// DescribeBuiltin is Describe for a household member: node types the
+// owner's clients declared are reported as unknown and never listed.
+func DescribeBuiltin(nodes []string, guide string) string { return describe(nodes, guide, false) }
+
+func describe(nodes []string, guide string, withClient bool) string {
 	guide = strings.TrimSpace(guide)
 	if len(nodes) == 0 && guide == "" {
-		return SchemaDoc()
+		return schemaDoc(withClient)
+	}
+	known := NodeTypes
+	if !withClient {
+		known = BuiltinNodeTypes
 	}
 	var b strings.Builder
 	var unknown []string
@@ -167,7 +184,7 @@ func Describe(nodes []string, guide string) string {
 				continue
 			}
 			seen[name] = true
-			if _, ok := specFor(name); !ok {
+			if _, ok := specFor(name); !ok || (!withClient && IsClientNode(name)) {
 				unknown = append(unknown, name)
 				continue
 			}
@@ -193,7 +210,7 @@ func Describe(nodes []string, guide string) string {
 		b.WriteString("Not node types: ")
 		b.WriteString(strings.Join(unknown, ", "))
 		b.WriteString(". Node types: ")
-		b.WriteString(strings.Join(NodeTypes(), ", "))
+		b.WriteString(strings.Join(known(), ", "))
 		b.WriteString(".\n")
 	}
 	return b.String()
@@ -202,11 +219,17 @@ func Describe(nodes []string, guide string) string {
 // SchemaDoc is the whole vocabulary in one text: the basics, every node
 // type with its properties and notes, and every guide. Reference docs and
 // a describe with nothing named use it; tool descriptions use SchemaIndex.
-func SchemaDoc() string {
+func SchemaDoc() string { return schemaDoc(true) }
+
+func schemaDoc(withClient bool) string {
+	types := NodeTypes()
+	if !withClient {
+		types = BuiltinNodeTypes()
+	}
 	var b strings.Builder
 	schemaBasics(&b)
 	b.WriteString("Node types (a `*` marks a required property):\n")
-	for _, name := range NodeTypes() {
+	for _, name := range types {
 		describeNode(&b, name)
 	}
 	for _, name := range GuideNames() {

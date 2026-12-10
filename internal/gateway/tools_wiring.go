@@ -30,7 +30,8 @@ func deriveRuntimeChannel(channels []config.ChannelConfig) string {
 func convertToolsToAIFormat(registry *tools.Registry) []ai.Tool {
 	var aiTools []ai.Tool
 
-	availableTools := registry.GetAvailableTools()
+	// Member-only tools included: memberCatalog decides who sees them.
+	availableTools := registry.GetAvailableToolsAll()
 
 	// Sort tool names for deterministic ordering. GetAvailableTools returns
 	// a Go map whose iteration order is randomized per call; without this,
@@ -100,6 +101,12 @@ func convertToolsToAIFormat(registry *tools.Registry) []ai.Tool {
 			Name:        tool.Name(),
 			Description: description,
 			Parameters:  params,
+		}
+		// Multi-user phase 2: a tool's member variant (no owner examples,
+		// action docs or schema hints) for members' catalogs.
+		if mtd, ok := tool.(types.MemberToolDefinition); ok {
+			aiTool.MemberDescription = mtd.MemberDescription()
+			aiTool.MemberParameters = mtd.MemberParameters()
 		}
 		aiTools = append(aiTools, aiTool)
 	}

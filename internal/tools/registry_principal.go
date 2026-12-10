@@ -45,12 +45,20 @@ func (r *Registry) SetMemberToolGate(g MemberToolGate) {
 func (r *Registry) memberRefusal(ctx context.Context, name string) (*types.ToolResult, principal.Principal, MemberToolGate) {
 	p, _ := principal.From(ctx)
 	if !p.IsMember() {
+		// Member-only tools (Notes) do not exist for the owner or the
+		// system: their notes are the workspace's memory files.
+		if principal.MemberOnly(name) {
+			return types.NewErrorResult("tool_disabled",
+				fmt.Sprintf("tool '%s' is only available in a household member's conversation", name)), p, nil
+		}
 		return nil, p, nil
 	}
 	r.mu.RLock()
 	gate := r.memberGate
 	r.mu.RUnlock()
-	if !p.ToolAllowed(name) {
+	// Memory tools also need the member's memory switched on
+	// (principal.WithMemory, set at turn admission from the registry).
+	if !principal.ToolAllowedIn(ctx, p, name) {
 		if gate != nil {
 			gate.RecordMemberTool(ctx, p, name, false, "not_allowed")
 		}

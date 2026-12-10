@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"conduit/internal/config"
+	"conduit/internal/principal"
 	toolargs "conduit/internal/tools/args"
 	"conduit/internal/tools/types"
 )
@@ -125,6 +126,12 @@ func (t *MemorySearchTool) Parameters() map[string]interface{} {
 }
 
 func (t *MemorySearchTool) Execute(ctx context.Context, args map[string]interface{}) (*types.ToolResult, error) {
+	// Multi-user phase 2: a member's search is a separate implementation
+	// over the member's own stores only (memory_member.go); it never
+	// reaches the workspace, the search index or the owner's Brain.
+	if p, _ := principal.From(ctx); p.IsMember() {
+		return t.executeMember(ctx, p, args)
+	}
 	filter, err := memoryFilterFromArgs(args)
 	if err != nil {
 		return &types.ToolResult{Success: false, Error: err.Error()}, nil

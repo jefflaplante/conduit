@@ -192,6 +192,8 @@ func (r *Registry) registerAllTools() {
 		&ListFilesTool{registry: r},
 		// Memory tools (MemorySearch only - use Read for direct file access)
 		core.NewMemorySearchTool(r.services, r.sandboxCfg),
+		// A household member's notes and profile (member-only, phase 2).
+		core.NewNotesTool(r.services),
 		// Session tools
 		core.NewSessionsListTool(r.services),
 		core.NewSessionsSendTool(r.services),

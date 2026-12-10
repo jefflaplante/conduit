@@ -1744,8 +1744,24 @@ token from `conduit member invite <name>` (`role: member`, client name and
   device of one member shares its sessions; it opens only its own sessions,
   and nobody else (the owner included) opens a member's session;
 - gets the member tool set only (WebSearch, WebFetch with private addresses
-  blocked, StatusUpdate, Canvas, Widget for its own conversation) and a
-  prompt without any of the owner's context;
+  blocked, StatusUpdate, Canvas, Widget for its own conversation, and,
+  from phase 2, Notes, Brain and MemorySearch over the member's own notes,
+  profile, memory and conversations in `<data_dir>/members/<id>/`) and a
+  prompt without any of the owner's context (it carries the member's own
+  profile and remembered facts);
+- is never described, and cannot draw, node types that the owner's clients
+  declared in `client_hello.nodes`: a member's Canvas and Widget list only
+  the built-in types, `describe` reports a client type as unknown, and a
+  member's scenes are validated against the built-in types only, so a
+  validation error never lists a client type;
+- has memory only when the owner turned it on for them (`conduit member
+  add` does by default, `--no-memory` does not; members added before phase
+  2 have it off until `conduit member set <name> --memory on`). With memory
+  off the member's catalog and prompt are exactly the phase 1 ones and no
+  member file is opened or created. Working memory and the scratchpad are
+  held in memory only (at most 200 facts and 50 items) and are dropped when
+  the member's Brain is closed (idle, disabled, shutdown); long-term facts,
+  notes and the profile are files;
 - never receives the home screen, home devices, client node or tool
   declarations, saved views or MQTT action bindings, and cannot upload
   media or use voice; `GET /api/media/<id>` answers it only for images on
@@ -1765,6 +1781,19 @@ members (absent otherwise, which means the owner):
 "features":  { "home_screen": false, "entities": false, "voice": false,
                "media_upload": false, "shared_space": false, "relay": false }
 ```
+
+Members' files under `<data_dir>/members` are refused in code to the
+owner's file tools (Read, Write, Edit, Glob/List, Image, SCP, the Bash
+working directory), whatever `tools.sandbox.allowed_paths` says
+(`sandbox.DenyTree`). Bash commands naming them are refused too, but a
+shell cannot be confined: that check is best effort, and the owner, as the
+host's administrator, can always read the files.
+
+`tools.web.member_deny` entries are checked when the config loads: an
+entry that is not a CIDR, an IP address or a host name (a digits-and-dots
+entry such as `203.0.113.300` counts as a mistyped address) stops the
+gateway with `tools.web.member_deny: ["203.0.113.300"] is not a CIDR, IP
+address or host name`. Earlier versions ignored such entries silently.
 
 `features` is sent to members only; a client hides every feature that is
 false. A member's `tool_count` is the member tool set and `skill_count` 0.

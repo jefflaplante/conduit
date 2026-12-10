@@ -95,6 +95,10 @@ func (s *Sandbox) Resolve(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// Denied trees (members' own files) win over every root.
+	if err := CheckDenied(path); err != nil {
+		return "", err
+	}
 	for _, root := range s.roots {
 		realRoot, err := Canonicalize(root)
 		if err != nil {

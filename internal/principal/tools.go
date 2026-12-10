@@ -7,14 +7,17 @@ import (
 )
 
 // memberTools is the complete set of tools a member's turn may see or call
-// (multi-user design, sections 5.3 and 7, phase 1). It is a closed list in
-// code: configuration can only remove tools from it (enabled_tools still
-// applies), never add one, and a tool registered later is denied to members
-// until someone adds it here and updates the member catalog golden test.
+// (multi-user design, sections 5.3 and 7, phases 1 and 2). It is a closed
+// list in code: configuration can only remove tools from it (enabled_tools
+// still applies), never add one, and a tool registered later is denied to
+// members until someone adds it here and updates the member catalog golden
+// test.
 //
-// Every entry must be safe with no member-scoped store, because phase 1 has
-// none: it may reach only the public internet, the member's own channel or
-// the member's own session surface.
+// Every entry reaches only the public internet, the member's own channel,
+// the member's own session surface, or stores that hold nothing but the
+// member's own data and are bound to the member's principal in code
+// (types.ToolServices.For): a member's tool can never be handed the
+// owner's Brain, search index, workspace or sessions.
 //
 //   - WebSearch: public search results; nothing of the owner's.
 //   - WebFetch: public pages only; a member's fetch blocks private, loopback
@@ -22,14 +25,47 @@ import (
 //   - StatusUpdate: a short note to the turn's own channel and user.
 //   - Canvas, Widget: the member's own session surface. Home-screen writes
 //     and listings are refused for non-owners, image nodes may not name a
-//     file path and fetch only public addresses.
+//     file path and fetch only public addresses, and node types declared by
+//     the owner's clients are neither described nor accepted.
+//   - Notes (phase 2): the member's own notes and profile, files under
+//     <data_dir>/members/<id>/ resolved from the turn's principal; names are
+//     plain file names, never paths.
+//   - Brain (phase 2): bound to <data_dir>/members/<id>/brain.db, the
+//     member's own database. No REM cycle, consolidation or reflections.
+//   - MemorySearch (phase 2): a separate member implementation that reads
+//     only the member's notes, the member's Brain and the messages of the
+//     member's own sessions (SQL-scoped to the principal before ranking);
+//     never the workspace index, vectors or anyone else's sessions.
 var memberTools = map[string]bool{
 	"WebSearch":    true,
 	"WebFetch":     true,
 	"StatusUpdate": true,
 	"Canvas":       true,
 	"Widget":       true,
+	"Notes":        true,
+	"Brain":        true,
+	"MemorySearch": true,
 }
+
+// memberOnlyTools exist only for members: the owner's notes live in the
+// workspace, so the owner and the system neither see nor run them.
+var memberOnlyTools = map[string]bool{
+	"Notes": true,
+}
+
+// MemberOnly reports whether the tool name exists only in members' turns
+// (matched the way the registry matches names).
+func MemberOnly(name string) bool {
+	return memberOnlyNormalized[normalizeTool(name)]
+}
+
+var memberOnlyNormalized = func() map[string]bool {
+	m := make(map[string]bool, len(memberOnlyTools))
+	for name := range memberOnlyTools {
+		m[normalizeTool(name)] = true
+	}
+	return m
+}()
 
 // MemberTools returns the member tool allowlist, sorted.
 func MemberTools() []string {
@@ -58,12 +94,12 @@ var memberToolsNormalized = func() map[string]bool {
 
 // ToolAllowed reports whether p may see and call the tool name. The owner
 // and the system keep every tool the configuration enables (unchanged by
-// the member work); a member gets only the allowlist above. An invalid
-// principal gets nothing.
+// the member work) except the member-only ones; a member gets only the
+// allowlist above. An invalid principal gets nothing.
 func (p Principal) ToolAllowed(name string) bool {
 	switch {
 	case p.IsOwner(), p == System:
-		return true
+		return !MemberOnly(name)
 	case p.IsMember():
 		return memberToolsNormalized[normalizeTool(name)]
 	}
@@ -86,4 +122,41 @@ func Effective(ctx context.Context, recorded string) Principal {
 		return r
 	}
 	return p
+}
+
+// memoryTools are the member tools that reach the member's own memory
+// stores (phase 2). A member has them only when their registry entry
+// turns memory on (members.Limits.Memory); the turn carries that switch
+// on its context (WithMemory), set at admission from the registry.
+var memoryTools = map[string]bool{"notes": true, "brain": true, "memorysearch": true}
+
+// IsMemoryTool reports whether name is a member memory tool.
+func IsMemoryTool(name string) bool { return memoryTools[normalizeTool(name)] }
+
+type memoryKey struct{}
+
+// WithMemory records whether the turn's member has memory turned on.
+func WithMemory(ctx context.Context, on bool) context.Context {
+	return context.WithValue(ctx, memoryKey{}, on)
+}
+
+// MemoryEnabled reports whether ctx's member has memory turned on. A
+// context without the switch (a side call, a path that lost it) has none:
+// fail closed.
+func MemoryEnabled(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	on, _ := ctx.Value(memoryKey{}).(bool)
+	return on
+}
+
+// ToolAllowedIn is ToolAllowed for work in ctx: a member's memory tools
+// also need memory turned on for the turn (MemoryEnabled). The owner and
+// the system are unaffected.
+func ToolAllowedIn(ctx context.Context, p Principal, name string) bool {
+	if !p.ToolAllowed(name) {
+		return false
+	}
+	return !p.IsMember() || !IsMemoryTool(name) || MemoryEnabled(ctx)
 }

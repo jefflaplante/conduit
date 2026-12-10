@@ -117,6 +117,13 @@ type Tool struct {
 	Name        string                 `json:"name"`
 	Description string                 `json:"description"`
 	Parameters  map[string]interface{} `json:"parameters"`
+
+	// MemberDescription and MemberParameters, when set, replace
+	// Description and Parameters in a household member's catalog
+	// (memberCatalog): the member variant of a tool describes only what a
+	// member can do with it. Never serialized.
+	MemberDescription string                 `json:"-"`
+	MemberParameters  map[string]interface{} `json:"-"`
 }
 
 // ToolCall represents a tool function call from the AI

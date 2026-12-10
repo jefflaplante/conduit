@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"conduit/internal/sandbox"
 	"conduit/internal/tools/types"
 )
 
@@ -77,6 +78,10 @@ func (t *ListFilesTool) Execute(ctx context.Context, args map[string]interface{}
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s (%d entries):\n", dir, len(entries))
 	for _, entry := range entries {
+		// Members' own files are not even named (multi-user phase 2).
+		if sandbox.IsDenied(filepath.Join(dir, entry.Name())) {
+			continue
+		}
 		info, err := entry.Info()
 		if err != nil {
 			continue

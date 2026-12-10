@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"conduit/internal/principal"
 	"conduit/internal/tools/types"
 )
 
@@ -168,6 +169,12 @@ func (t *BrainTool) Execute(ctx context.Context, args map[string]interface{}) (*
 	action, _ := args["action"].(string)
 	if action == "" {
 		return &types.ToolResult{Success: false, Error: "action is required"}, nil
+	}
+
+	// Multi-user phase 2: a member's call is bound to the member's own
+	// brain.db (brain_member.go); it never sees t.services.Brain.
+	if p, _ := principal.From(ctx); p.IsMember() {
+		return t.executeMember(ctx, p, action, args)
 	}
 
 	brain := t.services.Brain

@@ -56,6 +56,17 @@ type ToolServices struct {
 
 	// Debug
 	DebugLog *debuglog.RingBuffer // In-memory ring buffer for debug log entries (nil-safe)
+
+	// Members resolves a household member's own stores (multi-user design,
+	// phase 2). Tools never read it directly: they call For, which binds
+	// Brain, Notes and MemberMessages to the turn's principal. Nil when the
+	// gateway has no members support.
+	Members MemberStores
+
+	// Notes and MemberMessages are set only on a member's view (For); the
+	// owner's and the system's services leave them nil.
+	Notes          NotesService
+	MemberMessages MemberMessageSearcher
 }
 
 // Tool defines the interface for executable tools

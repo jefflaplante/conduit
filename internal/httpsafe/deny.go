@@ -81,6 +81,10 @@ func validHostName(s string) bool {
 	if s == "" || len(s) > 253 {
 		return false
 	}
+	// Only digits and dots is a mistyped IP address, not a host name.
+	if strings.Trim(s, "0123456789.") == "" {
+		return false
+	}
 	for _, r := range s {
 		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '.') {
 			return false

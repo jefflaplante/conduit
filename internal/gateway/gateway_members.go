@@ -13,6 +13,7 @@ import (
 	"conduit/internal/members"
 	"conduit/internal/principal"
 	"conduit/internal/protocol"
+	"conduit/internal/sandbox"
 	"conduit/internal/sessions"
 	"conduit/internal/tools/types"
 )
@@ -33,6 +34,10 @@ func initMembers(cfg *config.Config, logger *slog.Logger) (*members.Store, *memb
 		logger.Warn("members: no data dir; member access is off", "component", "members", "error", err)
 		return nil, nil
 	}
+	// Members' own files are off limits to the agent's file tools and,
+	// best effort, to Bash, whatever allowed_paths says (phase 2). This
+	// only records the path: nothing is created.
+	sandbox.DenyTree(members.Dir(dd.Root()))
 	store := members.NewStore(dd.Root())
 	audit := members.NewAuditor(filepath.Join(dd.Root(), "logs"))
 	return store, audit
@@ -129,6 +134,8 @@ func (m gatewayMemberGate) RecordMemberTool(ctx context.Context, p principal.Pri
 type gatewayTurnMembers struct{ g *Gateway }
 
 func (m gatewayTurnMembers) AdmitMemberTurn(p principal.Principal, model string) (members.Member, func(), error) {
+	// Close the memory of members who were disabled or removed since.
+	m.g.memberStores.sweep()
 	mem, err := m.g.memberFor(p)
 	if err != nil {
 		return members.Member{}, nil, err

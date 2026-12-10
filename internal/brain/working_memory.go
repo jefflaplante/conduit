@@ -135,7 +135,7 @@ func (b *Brain) Consolidate(ctx context.Context, autoPromote bool) (*Consolidati
 	var promotedKeys []string
 	for _, entry := range toPromote {
 		if err := b.storeLTM(entry.Key, entry.Value, entry.Source, time.Now(), entry.ExpiresAt, 1.0, false, entry.Context); err != nil {
-			log.Printf("Brain: failed to promote %q: %v", entry.Key, err)
+			log.Printf("Brain: failed to promote %s: %v", b.logKey(entry.Key), err)
 			continue
 		}
 		promotedKeys = append(promotedKeys, entry.Key)

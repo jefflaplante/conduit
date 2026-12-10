@@ -89,7 +89,7 @@ func weightConflictClause(weightSet bool) string {
 
 func (b *Brain) Store(ctx context.Context, key, value string, tier Tier, source string, opts ...StoreOption) error {
 	if err := ValidateSource(source); err != nil {
-		log.Printf("Brain: warning: %v (key=%q)", err, key)
+		log.Printf("Brain: warning: %v (key=%s)", err, b.logKey(key))
 	}
 	o := &storeOpts{}
 	for _, opt := range opts {
@@ -187,7 +187,7 @@ func (b *Brain) StoreBulk(ctx context.Context, entries []BulkEntry) error {
 		}
 		if err := ValidateSource(e.Source); err != nil {
 			// Match Store(): warn but do not fail on weird sources.
-			log.Printf("Brain.StoreBulk: warning: %v (key=%q)", err, e.Key)
+			log.Printf("Brain.StoreBulk: warning: %v (key=%s)", err, b.logKey(e.Key))
 		}
 		normalized[i] = BulkEntry{Key: e.Key, Value: e.Value, Tier: tier, Source: e.Source, Weight: normalizeWeight(e.Weight), Context: e.Context}
 	}
