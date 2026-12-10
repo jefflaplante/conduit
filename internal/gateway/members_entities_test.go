@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"conduit/internal/entities"
 	"conduit/internal/members"
@@ -260,4 +261,55 @@ func TestMemberHomeService(t *testing.T) {
 	if eh.gw.HomeFor(bo).HomeEnabled() {
 		t.Fatal("member without home has devices")
 	}
+}
+
+// Guest expiry changes nothing on disk, yet the guest loses tiles and
+// devices at the next recheck: an empty home snapshot and an empty entity
+// snapshot.
+func TestMemberEntities_GuestExpiry(t *testing.T) {
+	eh, root := memberEntityHarness(t, &members.HomeGrants{Entities: []string{"light.kitchen_ceiling"}})
+	f, err := members.Load(members.Path(root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	soon := time.Now().Add(300 * time.Millisecond)
+	for i := range f.Members {
+		if f.Members[i].ID == "m_ana" {
+			f.Members[i].Kind, f.Members[i].ExpiresAt = members.KindGuest, &soon
+		}
+	}
+	if err := members.Save(members.Path(root), f); err != nil {
+		t.Fatal(err)
+	}
+	bumpRegistry(t, root)
+	c := memberEntityClient(t, eh, "ana")
+	if got := frameIDs(eh.entityFrame(t, c)); len(got) != 1 {
+		t.Fatalf("before expiry: %v", got)
+	}
+	_ = frames(c)
+	time.Sleep(400 * time.Millisecond)
+	eh.h.push.mu.Lock()
+	for _, ec := range eh.h.push.clients {
+		ec.memberAt = time.Time{} // due for its recheck now
+	}
+	eh.h.push.mu.Unlock()
+	eh.h.push.tick()
+	fs := frames(c)
+	emptyHome, emptyState := false, false
+	for _, m := range homeFrames(t, fs) {
+		if m["op"] == "snapshot" && m["widgets"] == nil {
+			emptyHome = true
+		}
+	}
+	for _, f := range fs {
+		var m map[string]interface{}
+		_ = json.Unmarshal([]byte(f), &m)
+		if m["type"] == "entity_state" && m["snapshot"] == true && len(frameIDs(m)) == 0 {
+			emptyState = true
+		}
+	}
+	if !emptyHome || !emptyState {
+		t.Fatalf("expired guest: empty home %v, empty state %v: %v", emptyHome, emptyState, fs)
+	}
+	wantEntityResult(t, eh.command(t, c, entityCmd("r", "light.kitchen_ceiling", "turn_on", "", "", "")), "r", "light.kitchen_ceiling", entities.CodeDenied)
 }

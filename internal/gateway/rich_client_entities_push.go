@@ -116,6 +116,9 @@ type entityClient struct {
 	// last recomputed.
 	memberGen uint64
 	memberAt  time.Time
+	// memberOff: the member's home was found off or the member refused
+	// (disabled, removed, expired) at the last recheck.
+	memberOff bool
 }
 
 func newEntityPusher(g *Gateway, reg *entities.Registry) *entityPusher {
@@ -283,6 +286,13 @@ func (p *entityPusher) serve(w entityWork, pending map[string]entities.Entity) {
 		}
 		if w.check {
 			ec.memberAt = now
+			// Expiry changes nothing on disk: send the emptied home screen
+			// as soon as the member is no longer allowed one.
+			off := !p.g.memberHomeOn(c.TurnPrincipal())
+			if off && !ec.memberOff {
+				p.g.sendMemberHome(c)
+			}
+			ec.memberOff = off
 		}
 	}
 	forced := w.forced || ec.owed
