@@ -204,7 +204,7 @@ func (b memoBrain) WriteMemo(ctx context.Context, principalID, key, text string)
 		return threads.ErrNoBrain
 	}
 	if p.IsOwner() {
-		if g.cognition == nil || g.cognition.Brain == nil {
+		if g.cognition.Brain == nil {
 			return threads.ErrNoBrain
 		}
 		return g.cognition.Brain.Store(brain.WithUserID(ctx, "system"), key, text, brain.TierLongTerm, "system:thread_memo")
@@ -237,7 +237,7 @@ func (g *Gateway) deleteMemoBrain(ctx context.Context, m threads.Memo) {
 	}
 	var derr error
 	switch {
-	case p.IsOwner() && g.cognition != nil && g.cognition.Brain != nil:
+	case p.IsOwner() && g.cognition.Brain != nil:
 		derr = g.cognition.Brain.Delete(brain.WithUserID(ctx, "system"), m.BrainKey)
 	case p.IsMember() && g.memberStores != nil:
 		if mb := g.memberStores.For(p).Brain; mb != nil {
