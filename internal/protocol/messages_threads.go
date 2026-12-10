@@ -47,6 +47,9 @@ const (
 	ThreadOpRemove   = "thread.remove"
 	ThreadOpOrder    = "thread.order"
 	ThreadOpBusy     = "thread.busy"
+	// ThreadOpUnavailable replaces a snapshot the gateway could not build:
+	// no rev; the client sends thread_sync again after RetryAfterMs.
+	ThreadOpUnavailable = "unavailable"
 )
 
 // ThreadInfo is one thread as clients see it. Times are RFC 3339 UTC.
@@ -127,19 +130,34 @@ type ThreadOp struct {
 	Busy           *bool  `json:"busy,omitempty"`
 	MessageCount   *int   `json:"message_count,omitempty"`
 	LastActivityAt string `json:"last_activity_at,omitempty"`
+	// unavailable only: when to send thread_sync again.
+	RetryAfterMs int `json:"retry_after_ms,omitempty"`
+	// RequestID is the thread_update that caused the op; By is the
+	// client name (from client_hello) of the connection that caused it.
+	// Both are omitted for ops with other causes.
+	RequestID string `json:"request_id,omitempty"`
+	By        string `json:"by,omitempty"`
 }
 
-// ThreadAdopted maps a client's local thread to the gateway's.
+// ThreadAdopted maps a client's local thread to the gateway's. MappedTo
+// is set (to ID) when the entry named a thread the gateway already had,
+// so no op was sent for it. Thread is the resulting thread.
 type ThreadAdopted struct {
-	LocalID string `json:"local_id"`
-	ID      string `json:"id"`
+	LocalID  string      `json:"local_id"`
+	ID       string      `json:"id"`
+	MappedTo string      `json:"mapped_to,omitempty"`
+	Thread   *ThreadInfo `json:"thread,omitempty"`
 }
 
-// ThreadRefused is an adopt entry the gateway did not take.
+// ThreadRefused is an adopt entry the gateway did not take. For the local
+// Main entry (local id "main") whose session this connection may use,
+// Reason and RegisteredAs say what the gateway knows of that session.
 type ThreadRefused struct {
-	LocalID string `json:"local_id"`
-	Code    string `json:"code"`
-	Message string `json:"message,omitempty"`
+	LocalID      string `json:"local_id"`
+	Code         string `json:"code"`
+	Message      string `json:"message,omitempty"`
+	Reason       string `json:"reason,omitempty"`
+	RegisteredAs string `json:"registered_as,omitempty"`
 }
 
 // ThreadAck answers a thread_update that was applied (or changed nothing).
@@ -153,6 +171,8 @@ type ThreadAck struct {
 	ID        string          `json:"id,omitempty"`
 	Adopted   []ThreadAdopted `json:"adopted,omitempty"`
 	Refused   []ThreadRefused `json:"refused,omitempty"`
+	// Thread is the resulting thread of an unarchive.
+	Thread *ThreadInfo `json:"thread,omitempty"`
 }
 
 // ThreadHistoryRequest asks for a page of a thread's transcript. Before or

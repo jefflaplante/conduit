@@ -123,7 +123,7 @@ func (g *Gateway) handleWebSocketChat(ctx context.Context, client *Client, msg *
 	// reopens the thread first (threadTurnGate), so nothing is written to
 	// an archived thread unseen.
 	if client.ThreadsCapable() && g.threadArchivedSession(session.Key) {
-		g.sendErrorToClient(client, session.Key, "archived", "This thread is archived; unarchive it to continue")
+		g.sendArchivedChatError(client, session.Key, msg.RequestID)
 		return
 	}
 	if notice != "" {

@@ -74,20 +74,28 @@ func (g *Gateway) gatewayInfo(client *Client) *protocol.GatewayInfo {
 		SkillCount:    skillCount,
 	}
 	g.describePrincipal(client, info) // multi-user phase 1
+	// Thread sync: present exactly when a hello declaring threads.v1 from
+	// this connection would be honoured (threadsOffered), so a client
+	// knows whether to wait for the snapshot.
+	if g.threadsOffered(client) {
+		info.Supports = []string{protocol.CapabilityThreadsV1}
+	}
 	return info
 }
 
 // infoKey is what info tells client it may use: a member's features and
-// tool count; for anyone else whether there is a household.
+// tool count; for anyone else whether there is a household; for both the
+// protocols it supports.
 func (g *Gateway) infoKey(client *Client, info *protocol.GatewayInfo) string {
+	supports := strings.Join(info.Supports, ",")
 	if client.TurnPrincipal().IsMember() {
 		raw, _ := json.Marshal(struct {
 			F *protocol.GatewayFeatures
 			T int
 		}{info.Features, info.ToolCount})
-		return "member:" + string(raw)
+		return "member:" + string(raw) + ";supports:" + supports
 	}
-	return fmt.Sprintf("household:%t", g.members.HasHousehold())
+	return fmt.Sprintf("household:%t;supports:%s", g.members.HasHousehold(), supports)
 }
 
 // sendGatewayInfo sends client its gateway_info (on connect).

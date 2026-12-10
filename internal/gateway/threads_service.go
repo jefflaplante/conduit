@@ -92,7 +92,7 @@ func (g *Gateway) activateThreads(svc *threadsService) {
 }
 
 // reloadIndex reads which sessions are threads. Called after every list
-// change (deliverThreadOpExceptLocked) and on activation.
+// change (deliverThreadOpLocked) and on activation.
 func (svc *threadsService) reloadIndex(g *Gateway) {
 	idx, err := svc.store.Index(context.Background())
 	if err != nil {

@@ -100,7 +100,7 @@ func (g *Gateway) SendToSession(ctx context.Context, sessionKey, label, message 
 	}
 
 	// Add message to target session as "user" role
-	_, err = g.sessions.AddMessage(targetSession.Key, "user", message, metadata)
+	_, err = g.addOutOfTurnMessage(targetSession.Key, "user", message, metadata)
 	if err != nil {
 		return fmt.Errorf("failed to add message to session %q: %w", targetSession.Key, err)
 	}
@@ -189,7 +189,7 @@ func (g *Gateway) deliverWake(ctx context.Context, targetSession *sessions.Sessi
 	}
 
 	// Add message to target session as "user" role
-	if _, err := g.sessions.AddMessage(targetSession.Key, "user", message, metadata); err != nil {
+	if _, err := g.addOutOfTurnMessage(targetSession.Key, "user", message, metadata); err != nil {
 		return fmt.Errorf("failed to add message to session %q: %w", targetSession.Key, err)
 	}
 
