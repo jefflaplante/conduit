@@ -236,6 +236,8 @@ Warnings to act on: `maintenance_not_running` (the nightly timer has not succeed
 
 ## Backup and Restore
 
+> **Before an upgrade**, take a cold copy with `scripts/pre-upgrade-backup.sh` (state, data directory, workspace and the current binary, verified): see [BACKUPS.md](BACKUPS.md). Migrations only go forward, so that copy is the way back.
+
 > **Behaviour change (PR #58):** `conduit backup create` now archives the token-signing key, OAuth tokens, the MCP token, TLS/tailnet/SSH private keys, `.env` and every credential file the config names, by default. Existing unattended jobs (cron, systemd timers, CI) that run `backup create` now produce **credential-bearing archives**: check where they are copied and who can read them, or add `--no-secrets`. `backup create --json` reports `contains_secrets` and `secret_paths` (the number of credential entries) for automation to check.
 
 `conduit backup create` writes one `.tar.gz` that is enough to restore a working install, without re-issuing client tokens or logging in to OAuth again. It runs while the gateway is up: every SQLite database is copied with `VACUUM INTO` (a consistent snapshot through the WAL), never as a raw file.
