@@ -9,7 +9,7 @@ import (
 
 func TestSetup_CreatesNewFile(t *testing.T) {
 	dir := t.TempDir()
-	mgr := NewMCPConfigManager(dir, 18790)
+	mgr := NewMCPConfigManager(dir, 18791)
 
 	if err := mgr.Setup(); err != nil {
 		t.Fatalf("Setup() error: %v", err)
@@ -32,8 +32,8 @@ func TestSetup_CreatesNewFile(t *testing.T) {
 	if entry.Type != "http" {
 		t.Errorf("expected type 'http', got %q", entry.Type)
 	}
-	if entry.URL != "http://127.0.0.1:18790/mcp" {
-		t.Errorf("expected url 'http://127.0.0.1:18790/mcp', got %q", entry.URL)
+	if entry.URL != "http://127.0.0.1:18791/mcp" {
+		t.Errorf("expected url 'http://127.0.0.1:18791/mcp', got %q", entry.URL)
 	}
 }
 
@@ -52,7 +52,7 @@ func TestSetup_MergesIntoExistingFile(t *testing.T) {
 		t.Fatalf("failed to write existing file: %v", err)
 	}
 
-	mgr := NewMCPConfigManager(dir, 18790)
+	mgr := NewMCPConfigManager(dir, 18791)
 	if err := mgr.Setup(); err != nil {
 		t.Fatalf("Setup() error: %v", err)
 	}
@@ -75,14 +75,14 @@ func TestSetup_MergesIntoExistingFile(t *testing.T) {
 	if !ok {
 		t.Fatal("expected 'conduit' key after merge")
 	}
-	if conduit.URL != "http://127.0.0.1:18790/mcp" {
-		t.Errorf("expected conduit URL 'http://127.0.0.1:18790/mcp', got %q", conduit.URL)
+	if conduit.URL != "http://127.0.0.1:18791/mcp" {
+		t.Errorf("expected conduit URL 'http://127.0.0.1:18791/mcp', got %q", conduit.URL)
 	}
 }
 
 func TestCleanup_DeletesCreatedFile(t *testing.T) {
 	dir := t.TempDir()
-	mgr := NewMCPConfigManager(dir, 18790)
+	mgr := NewMCPConfigManager(dir, 18791)
 
 	if err := mgr.Setup(); err != nil {
 		t.Fatalf("Setup() error: %v", err)
@@ -121,7 +121,7 @@ func TestCleanup_RestoresModifiedFile(t *testing.T) {
 		t.Fatalf("failed to write original file: %v", err)
 	}
 
-	mgr := NewMCPConfigManager(dir, 18790)
+	mgr := NewMCPConfigManager(dir, 18791)
 	if err := mgr.Setup(); err != nil {
 		t.Fatalf("Setup() error: %v", err)
 	}
@@ -150,7 +150,7 @@ func TestCleanup_RestoresModifiedFile(t *testing.T) {
 }
 
 func TestSetup_ErrorWhenDirDoesNotExist(t *testing.T) {
-	mgr := NewMCPConfigManager("/nonexistent/path/that/should/not/exist", 18790)
+	mgr := NewMCPConfigManager("/nonexistent/path/that/should/not/exist", 18791)
 
 	err := mgr.Setup()
 	if err == nil {
@@ -159,7 +159,7 @@ func TestSetup_ErrorWhenDirDoesNotExist(t *testing.T) {
 }
 
 func TestConfigPath(t *testing.T) {
-	mgr := NewMCPConfigManager("/some/dir", 18790)
+	mgr := NewMCPConfigManager("/some/dir", 18791)
 	expected := filepath.Join("/some/dir", ".mcp.json")
 	if mgr.ConfigPath() != expected {
 		t.Errorf("ConfigPath() = %q, want %q", mgr.ConfigPath(), expected)
@@ -168,7 +168,7 @@ func TestConfigPath(t *testing.T) {
 
 func TestCleanup_NopWhenSetupNotCalled(t *testing.T) {
 	dir := t.TempDir()
-	mgr := NewMCPConfigManager(dir, 18790)
+	mgr := NewMCPConfigManager(dir, 18791)
 
 	// Cleanup without Setup should be a no-op
 	if err := mgr.Cleanup(); err != nil {

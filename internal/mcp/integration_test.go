@@ -388,7 +388,7 @@ func TestIntegration_ToolCallWithComplexArguments(t *testing.T) {
 // setup creates the file, cleanup removes it.
 func TestIntegration_MCPConfigLifecycle(t *testing.T) {
 	dir := t.TempDir()
-	mgr := NewMCPConfigManager(dir, 18790)
+	mgr := NewMCPConfigManager(dir, 18791)
 
 	// Initially no config file.
 	configPath := mgr.ConfigPath()
@@ -408,7 +408,7 @@ func TestIntegration_MCPConfigLifecycle(t *testing.T) {
 	entry, ok := content.MCPServers["conduit"]
 	require.True(t, ok, "conduit entry should exist")
 	assert.Equal(t, "http", entry.Type)
-	assert.Equal(t, "http://127.0.0.1:18790/mcp", entry.URL)
+	assert.Equal(t, "http://127.0.0.1:18791/mcp", entry.URL)
 
 	// Cleanup removes the file.
 	err = mgr.Cleanup()
@@ -436,7 +436,7 @@ func TestIntegration_MCPConfigMerge(t *testing.T) {
 	originalData = append(originalData, '\n')
 	require.NoError(t, os.WriteFile(configPath, originalData, 0644))
 
-	mgr := NewMCPConfigManager(dir, 18790)
+	mgr := NewMCPConfigManager(dir, 18791)
 
 	// Setup should merge.
 	err = mgr.Setup()
@@ -454,7 +454,7 @@ func TestIntegration_MCPConfigMerge(t *testing.T) {
 	assert.Contains(t, merged.MCPServers, "remote-mcp")
 	conduit, ok := merged.MCPServers["conduit"]
 	require.True(t, ok)
-	assert.Equal(t, "http://127.0.0.1:18790/mcp", conduit.URL)
+	assert.Equal(t, "http://127.0.0.1:18791/mcp", conduit.URL)
 
 	// Cleanup should restore the original file exactly.
 	err = mgr.Cleanup()
@@ -479,7 +479,7 @@ func TestIntegration_MCPConfigMerge(t *testing.T) {
 // TestIntegration_MCPConfigSetupWithInvalidDir verifies that Setup fails
 // gracefully when the working directory does not exist.
 func TestIntegration_MCPConfigSetupWithInvalidDir(t *testing.T) {
-	mgr := NewMCPConfigManager("/nonexistent/path/xyz/abc", 18790)
+	mgr := NewMCPConfigManager("/nonexistent/path/xyz/abc", 18791)
 	err := mgr.Setup()
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "working directory")
@@ -489,7 +489,7 @@ func TestIntegration_MCPConfigSetupWithInvalidDir(t *testing.T) {
 // no-op when Setup was never called.
 func TestIntegration_MCPConfigCleanupWithoutSetup(t *testing.T) {
 	dir := t.TempDir()
-	mgr := NewMCPConfigManager(dir, 18790)
+	mgr := NewMCPConfigManager(dir, 18791)
 
 	// Cleanup without Setup should not error.
 	err := mgr.Cleanup()

@@ -118,8 +118,8 @@ USER conduit:conduit
 #   18789  HTTP + WebSocket API, /health (matches configs/container/conduit.json)
 #   18790  optional HTTPS listener (config "tls"; docs/rich-client.md)
 #   2222   optional SSH/TUI server (config "ssh")
-# The MCP server binds 127.0.0.1 only and is not reachable from outside the
-# container. EXPOSE is documentation; publish only what the config enables.
+# The MCP server (claude-code provider, default 18791) binds 127.0.0.1 only
+# and is not reachable from outside the container. EXPOSE is documentation; publish only what the config enables.
 EXPOSE 18789
 EXPOSE 18790 2222
 

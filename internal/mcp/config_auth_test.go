@@ -16,7 +16,7 @@ import (
 
 func TestSetup_WritesAuthHeader(t *testing.T) {
 	dir := t.TempDir()
-	mgr := NewMCPConfigManager(dir, 18790)
+	mgr := NewMCPConfigManager(dir, 18791)
 	mgr.SetAuthHeader(true)
 	require.NoError(t, mgr.Setup())
 
@@ -26,13 +26,13 @@ func TestSetup_WritesAuthHeader(t *testing.T) {
 	require.NoError(t, json.Unmarshal(data, &content))
 	e := content.MCPServers["conduit"]
 	assert.Equal(t, "http", e.Type)
-	assert.Equal(t, "http://127.0.0.1:18790/mcp", e.URL)
+	assert.Equal(t, "http://127.0.0.1:18791/mcp", e.URL)
 	assert.Equal(t, "Bearer ${CONDUIT_MCP_TOKEN:-}", e.Headers["Authorization"])
 }
 
 func TestSetup_NoAuthHeaderWhenDisabled(t *testing.T) {
 	dir := t.TempDir()
-	mgr := NewMCPConfigManager(dir, 18790)
+	mgr := NewMCPConfigManager(dir, 18791)
 	require.NoError(t, mgr.Setup())
 	data, err := os.ReadFile(mgr.ConfigPath())
 	require.NoError(t, err)
@@ -51,7 +51,7 @@ func TestSetup_MergePreservesOtherServerFields(t *testing.T) {
 	path := filepath.Join(dir, ".mcp.json")
 	require.NoError(t, os.WriteFile(path, []byte(orig), 0644))
 
-	mgr := NewMCPConfigManager(dir, 18790)
+	mgr := NewMCPConfigManager(dir, 18791)
 	mgr.SetAuthHeader(true)
 	require.NoError(t, mgr.Setup())
 
@@ -66,7 +66,7 @@ func TestSetup_MergePreservesOtherServerFields(t *testing.T) {
 	assert.Equal(t, []interface{}{"-y", "srv"}, other["args"])
 	assert.Equal(t, map[string]interface{}{"K": "V"}, other["env"])
 	conduit := servers["conduit"].(map[string]interface{})
-	assert.Equal(t, "http://127.0.0.1:18790/mcp", conduit["url"])
+	assert.Equal(t, "http://127.0.0.1:18791/mcp", conduit["url"])
 
 	require.NoError(t, mgr.Cleanup())
 	restored, err := os.ReadFile(path)
