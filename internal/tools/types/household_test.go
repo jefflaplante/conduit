@@ -26,7 +26,9 @@ func TestHouseholdFor(t *testing.T) {
 	s := &ToolServices{Household: h}
 	ana, _ := principal.Member("m_ana")
 	off := context.Background()
-	on := func(p principal.Principal) context.Context { return principal.WithSharing(principal.With(off, p), true) }
+	on := func(p principal.Principal) context.Context {
+		return principal.WithSharing(principal.With(off, p), true)
+	}
 	for _, p := range []principal.Principal{principal.Owner, ana, principal.System} {
 		if sh, rl := s.HouseholdFor(principal.With(off, p), p); sh != nil || rl != nil {
 			t.Fatalf("%s got household services with sharing off", p)
