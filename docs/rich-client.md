@@ -2469,7 +2469,7 @@ local id `main` tells you which.
 
 #### Live mirror, steering, interrupt (Phase 3, `threads.live.v1`)
 
-STATUS: stable as of 183079b (conduit `feat/threads-live`, PR #73; the commit after it changes only this line)
+STATUS: stable as of d2c134e (conduit `feat/threads-live`, PR #73; the commit after it changes only this line)
 
 ##### §10 changes after a63af6d (2026-12-10, fix round after review)
 
