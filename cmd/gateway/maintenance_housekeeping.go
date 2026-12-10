@@ -148,7 +148,8 @@ func buildLegacyTasks(env *maintenanceEnv, db *sql.DB) ([]*legacyTask, func()) {
 }
 
 func (env *maintenanceEnv) housekeeping(db *sql.DB) maintenance.HousekeepingEnv {
-	return maintenance.HousekeepingEnv{Cfg: env.cfg, DBPath: env.dbPath, DB: db, BackupDir: env.mcfg.Sessions.BackupDir}
+	return maintenance.HousekeepingEnv{Cfg: env.cfg, DBPath: env.dbPath, DB: db, BackupDir: env.mcfg.Sessions.BackupDir,
+		ConfigPath: env.configPath}
 }
 
 // maintenanceOutcome is what a `run` or `run-task` did, for the output
@@ -204,6 +205,7 @@ func runHousekeeping(env *maintenanceEnv, names []string) (*maintenanceOutcome, 
 		Trigger: housekeeping.TriggerCLI, Tasks: names, IncludeLegacy: true,
 		DryRun: maintenanceDryRun, LeaseWait: wait,
 		Apply: maintenanceApply, ToolShell: os.Getenv(config.ToolShellEnv) != "",
+		Host: housekeeping.HostCLI,
 	})
 	if err != nil {
 		var held *housekeeping.LeaseHeldError

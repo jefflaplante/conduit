@@ -142,8 +142,10 @@ func init() {
 type maintenanceEnv struct {
 	cfg    *config.Config // nil when running on --database with no config file
 	dbPath string
-	mcfg   maintenance.Config
-	source string // where the maintenance settings came from
+	// configPath is the loaded config file ("" when cfg is nil).
+	configPath string
+	mcfg       maintenance.Config
+	source     string // where the maintenance settings came from
 }
 
 // loadMaintenanceEnv resolves the gateway database exactly like the server
@@ -164,6 +166,9 @@ func loadMaintenanceEnv() (*maintenanceEnv, error) {
 		cfg = nil
 	}
 	env.cfg = cfg
+	if cfg != nil {
+		env.configPath = cfgFile
+	}
 	switch {
 	case dbOverride:
 		env.dbPath = dbPath

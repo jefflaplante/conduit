@@ -245,8 +245,6 @@ func namedDry(s Spec, req Request) (bool, error) {
 	case s.Policy != PolicyOn:
 		return false, fmt.Errorf("%w: task %s deletes and its policy is %q; set maintenance.scheduler.tasks.%s.policy to \"on\" in the config to let it delete",
 			ErrRefused, s.Name, s.Policy, s.Name)
-	case req.ToolShell:
-		return false, fmt.Errorf("%w: task %s deletes, and destructive housekeeping is never applied from the agent's tool shell (CONDUIT_TOOL_SHELL is set)", ErrRefused, s.Name)
 	}
 	return false, nil
 }

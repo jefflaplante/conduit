@@ -113,6 +113,7 @@ type Report struct {
 	Plans      map[string]any  `json:"plans,omitempty"`
 	Disk       Disk            `json:"disk"`
 	Backups    *Backups        `json:"backups,omitempty"`
+	Archives   *ArchiveInfo    `json:"archives,omitempty"`
 	Scheduler  SchedulerInfo   `json:"scheduler"`
 	Warnings   []Warning       `json:"warnings"`
 	Summary    Summary         `json:"summary"`
@@ -129,14 +130,17 @@ type BuildInput struct {
 	Thresholds Thresholds
 	Disk       Disk
 	Backups    *Backups
-	Scheduler  SchedulerInfo
+	// Archives is the scheduled backups directory, nil when
+	// maintenance.backups has no dir.
+	Archives  *ArchiveInfo
+	Scheduler SchedulerInfo
 }
 
 // Build assembles a Report and judges its warnings.
 func Build(in BuildInput) *Report {
 	rep := &Report{
 		GeneratedAt: in.Now.UTC(), Inventory: in.Inventory, Disk: in.Disk,
-		Backups: in.Backups, Scheduler: in.Scheduler, Warnings: []Warning{},
+		Backups: in.Backups, Archives: in.Archives, Scheduler: in.Scheduler, Warnings: []Warning{},
 	}
 	if rep.Inventory == nil {
 		rep.Inventory = &Inventory{Taken: in.Now.UTC()}
@@ -222,6 +226,7 @@ func Judge(rep *Report, th Thresholds, now time.Time) []Warning {
 			add("backup_old", SevWarn, "maintenance backups", "newest backup is %d days old", int(age.Hours()/24))
 		}
 	}
+	w = append(w, judgeArchives(rep.Archives, now)...)
 	if d := rep.Disk; d.TotalBytes > 0 {
 		switch {
 		case th.DiskFreeCritPct > 0 && d.FreePct < th.DiskFreeCritPct:
@@ -315,4 +320,41 @@ func DecodeInventory(r *Run) (*Inventory, error) {
 		return nil, err
 	}
 	return wrap.Details, nil
+}
+
+// judgeArchives warns about scheduled backup archives: none verified, the
+// newest verified one older than 2x the schedule (crit at 4x), archives
+// that failed verification, and modes wider than 0700/0600.
+func judgeArchives(a *ArchiveInfo, now time.Time) []Warning {
+	if a == nil {
+		return nil
+	}
+	var w []Warning
+	add := func(code, sev, format string, args ...any) {
+		w = append(w, Warning{Code: code, Severity: sev, Subject: "backup archives", Detail: fmt.Sprintf(format, args...)})
+	}
+	if a.Error != "" {
+		add("backup_archives_unreadable", SevWarn, "could not list %s: %s", a.Dir, a.Error)
+	}
+	every := a.Every
+	if every <= 0 {
+		every = 24 * time.Hour
+	}
+	switch {
+	case a.NewestVerified == nil:
+		add("backup_missing", SevWarn, "no verified backup archive in %s yet", a.Dir)
+	case now.Sub(*a.NewestVerified) > 4*every:
+		add("backup_old", SevCrit, "newest verified archive is from %s (over 4x the %s schedule)",
+			a.NewestVerified.UTC().Format(time.RFC3339), every)
+	case now.Sub(*a.NewestVerified) > 2*every:
+		add("backup_old", SevWarn, "newest verified archive is from %s (over 2x the %s schedule)",
+			a.NewestVerified.UTC().Format(time.RFC3339), every)
+	}
+	if a.Unverified > 0 {
+		add("backup_unverified", SevWarn, "%d archive(s) without a verification file (failed or interrupted backup_create); rotation keeps them", a.Unverified)
+	}
+	for _, p := range a.ModeProblems {
+		add("backup_mode", SevWarn, "%s: the archives include secrets", p)
+	}
+	return w
 }

@@ -33,6 +33,9 @@ type HousekeepingEnv struct {
 	DB *sql.DB
 	// BackupDir is maintenance.backup_dir ("" = next to the database).
 	BackupDir string
+	// ConfigPath is the loaded config file; backup_create archives from
+	// it ("" = backup_create fails when it would run).
+	ConfigPath string
 	// Logf, when set, is told about degraded setups (the lease falling
 	// back to the shared pool).
 	Logf func(format string, args ...any)
@@ -238,8 +241,16 @@ func NewHousekeepingRunner(ctx context.Context, e HousekeepingEnv, holder string
 		if err := housekeeping.RegisterPhaseA(reg, care, e.Collector()); err != nil {
 			return nil, closeFn, err
 		}
+		for _, t := range e.backupTasks().Tasks() {
+			if err := reg.Register(t); err != nil {
+				return nil, closeFn, err
+			}
+		}
 	}
 	r := &housekeeping.Runner{Registry: reg, Holder: holder}
+	if root := e.dataRoot(); root != "" && record {
+		r.Audit = housekeeping.NewDeletionLog(filepath.Join(root, "logs"))
+	}
 	if e.Cfg != nil {
 		s := e.Cfg.Maintenance.Scheduler
 		r.Overrides = s.Overrides()
@@ -264,6 +275,17 @@ func NewHousekeepingRunner(ctx context.Context, e HousekeepingEnv, holder string
 		r.History = housekeeping.NewSQLHistory(e.DB)
 	}
 	return r, closeFn, nil
+}
+
+// backupTasks returns the scheduled backup tasks for e (policy off when
+// maintenance.backups.dir is not set, or without a config).
+func (e HousekeepingEnv) backupTasks() *BackupTasks {
+	bt := &BackupTasks{ConfigPath: e.ConfigPath}
+	if e.Cfg != nil {
+		bt.Cfg = e.Cfg.Maintenance.Backups
+		bt.Workspace = e.workspace()
+	}
+	return bt
 }
 
 // openLeaseDB opens the lease's own connection (housekeeping.LeaseDSN).
@@ -351,8 +373,13 @@ func BuildHousekeepingReport(ctx context.Context, e HousekeepingEnv, in ReportIn
 	if e.Cfg != nil {
 		th = e.Cfg.Maintenance.Warnings.Thresholds()
 	}
+	var archives *housekeeping.ArchiveInfo
+	if e.Cfg != nil && e.Cfg.Maintenance.Backups.Enabled() {
+		b := e.Cfg.Maintenance.Backups
+		archives = housekeeping.InspectArchives(b.Dir, b.EffectiveEvery())
+	}
 	return housekeeping.Build(housekeeping.BuildInput{
 		Now: inv.Taken, Inventory: inv, Previous: prev, Runner: in.Runner, States: states,
-		Thresholds: th, Disk: housekeeping.DiskOf(diskPath), Backups: backups, Scheduler: in.Scheduler,
+		Thresholds: th, Disk: housekeeping.DiskOf(diskPath), Backups: backups, Archives: archives, Scheduler: in.Scheduler,
 	})
 }

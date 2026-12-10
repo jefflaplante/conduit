@@ -53,6 +53,10 @@ type MaintenanceConfig struct {
 
 	// Housekeeping holds switches for the CLI's use of housekeeping.
 	Housekeeping MaintenanceHousekeepingConfig `json:"housekeeping,omitzero"`
+
+	// Backups configures scheduled backup archives (backup_create,
+	// backup_rotate); off while backups.dir is empty.
+	Backups MaintenanceBackupsConfig `json:"backups,omitzero"`
 }
 
 // MaintenanceHousekeepingConfig: `cli_tasks` false makes `conduit
@@ -240,6 +244,7 @@ func validateMaintenance(me *multiError, m MaintenanceConfig) {
 		me.add("%v", err)
 	}
 	validateMaintenanceScheduler(me, m.Scheduler)
+	validateMaintenanceBackups(me, m.Backups)
 	w := m.Warnings
 	if w.WALMB < 0 || w.WALCritMB < 0 || w.BackupAgeDays < 0 || w.StaleRunDays < 0 {
 		me.add("maintenance.warnings: sizes and days must be >= 0")
@@ -267,12 +272,13 @@ func validateMaintenanceScheduler(me *multiError, s MaintenanceSchedulerConfig) 
 		me.add("maintenance.scheduler: task_timeout (%v) is longer than run_budget (%v)", s.TaskTimeout, s.RunBudget)
 	}
 	known := map[string]bool{}
-	for _, n := range housekeeping.PhaseATaskNames {
+	names := housekeeping.ConfigurableTaskNames()
+	for _, n := range names {
 		known[n] = true
 	}
 	for name, t := range s.Tasks {
 		if !known[name] {
-			me.add("maintenance.scheduler.tasks: unknown task %q (tasks: %s)", name, strings.Join(housekeeping.PhaseATaskNames, ", "))
+			me.add("maintenance.scheduler.tasks: unknown task %q (tasks: %s)", name, strings.Join(names, ", "))
 			continue
 		}
 		switch t.Policy {

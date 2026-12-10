@@ -75,7 +75,7 @@ func (s *Scheduler) RunOnce(ctx context.Context) (*RunReport, error) {
 	if s.gate(s.Runner.now()) != "" {
 		return nil, nil
 	}
-	rep, err := s.Runner.Run(ctx, Request{Trigger: TriggerScheduler, Gate: s.gate})
+	rep, err := s.Runner.Run(ctx, Request{Trigger: TriggerScheduler, Gate: s.gate, Host: HostGateway})
 	if errors.Is(err, ErrBusy) || errors.Is(err, ErrLeaseHeld) {
 		// Someone else is doing it; not a failure.
 		return nil, nil

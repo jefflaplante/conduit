@@ -163,7 +163,7 @@ func TestHousekeepingRunner_RecordsAndReports(t *testing.T) {
 		t.Fatalf("run = %+v, %v", rep, err)
 	}
 	report := BuildHousekeepingReport(ctx, f.env(), ReportInput{Runner: r})
-	if len(report.Tasks) != 8 || report.Tasks[4].LastRun == nil || report.Summary.TotalBytes == 0 || report.PreviousAt == nil {
+	if len(report.Tasks) != 10 || report.Tasks[4].LastRun == nil || report.Summary.TotalBytes == 0 || report.PreviousAt == nil {
 		t.Fatalf("report = %+v", report)
 	}
 	// The existing tasks are listed (from the history) and, never having
