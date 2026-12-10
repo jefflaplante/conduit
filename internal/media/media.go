@@ -67,11 +67,11 @@ type Store struct {
 	now      func() time.Time
 }
 
-// NewStore opens (creating if needed) a store in dir. maxBytes <= 0 means
-// DefaultMaxBytes.
 // Dir is the store's directory.
 func (s *Store) Dir() string { return s.dir }
 
+// NewStore opens (creating if needed) a store in dir. maxBytes <= 0 means
+// DefaultMaxBytes.
 func NewStore(dir string, maxBytes int64) (*Store, error) {
 	if maxBytes <= 0 {
 		maxBytes = DefaultMaxBytes
@@ -203,7 +203,12 @@ func (s *Store) PruneIDs(maxAge time.Duration, keep func(id string) bool, dryRun
 			continue
 		}
 		if !dryRun {
-			_ = os.Remove(filepath.Join(s.dir, id))
+			// Listed only when the file is gone (its description is
+			// best effort: a leftover .json is harmless and pruned with
+			// the next sweep of descriptions).
+			if err := os.Remove(filepath.Join(s.dir, id)); err != nil && !errors.Is(err, os.ErrNotExist) {
+				continue
+			}
 			_ = os.Remove(filepath.Join(s.dir, id+".json"))
 		}
 		removed = append(removed, id)

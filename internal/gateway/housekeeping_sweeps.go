@@ -2,33 +2,33 @@ package gateway
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
-	"strings"
+	"sync"
 	"time"
 
+	"conduit/internal/backup/statedir"
 	"conduit/internal/database"
 	"conduit/internal/housekeeping"
 	"conduit/internal/maintenance"
 	"conduit/internal/media"
-	"conduit/internal/scheduler"
 	"conduit/internal/threads"
 )
 
 // The gateway's own housekeeping tasks (maintenance.GatewayTaskSpecs):
 // surface_sessions_prune and media_sweep replace the untracked daily
-// pruneMedia timer (same rules, plus chat messages' media ids in the keep
-// set), uploads_sweep reports upload copies nothing needs (policy report),
-// and rem_cycle runs the REM cycle when its cron job fires, without a
-// model turn. They run through the housekeeping runner: recorded in the
-// run history, deletions in the deletion audit, under the lease.
+// pruneMedia timer (same rules; the keep set also holds chat messages',
+// saved views' and memos' images), uploads_sweep reports upload copies
+// nothing needs (policy report), and rem_cycle (housekeeping_rem.go) runs
+// the REM cycle when its cron job fires, without a model turn. They run
+// through the housekeeping runner whether or not maintenance.scheduler is
+// enabled: recorded in the run history, deletions in the deletion audit,
+// under the lease, yielding to a waiting CLI run between tasks.
 
 // sweepTick is how often the gateway checks whether its sweeps are due
 // (they are daily; the history decides).
@@ -38,8 +38,16 @@ const sweepTick = time.Hour
 // uploads_sweep deletes it (owner decision: 90 days).
 const uploadsMaxAge = 90 * 24 * time.Hour
 
-// remLeaseWait bounds how long a REM run waits for a CLI maintenance run.
-const remLeaseWait = 30 * time.Minute
+// keepSetTTL is how long one keep set serves the sweeps of one run (it is
+// built at most once per run: media_sweep and uploads_sweep share it).
+const keepSetTTL = 10 * time.Minute
+
+// sweepKeep caches the media keep set for one sweep run.
+type sweepKeep struct {
+	mu  sync.Mutex
+	at  time.Time
+	set map[string]bool
+}
 
 // gatewayTasks builds the real tasks for the gateway's registry.
 func (g *Gateway) gatewayTasks() []housekeeping.Task {
@@ -57,20 +65,27 @@ func (g *Gateway) gatewayTasks() []housekeeping.Task {
 }
 
 // startHousekeepingSweeps runs the daily sweeps through the runner, at
-// start and whenever due. False when housekeeping is unavailable: the
-// caller then keeps the old timer.
-func (g *Gateway) startHousekeepingSweeps(ctx context.Context) bool {
+// start and whenever due, on the housekeeping service's context (stopped
+// by stopHousekeeping, which waits for it). False when housekeeping is
+// unavailable: the caller then keeps the old timer, never both.
+func (g *Gateway) startHousekeepingSweeps() bool {
 	svc := g.housekeepingSvc
-	if svc == nil || svc.runner == nil {
+	if svc == nil || svc.runner == nil || svc.ctx == nil {
 		return false
 	}
+	ctx := svc.ctx
+	var wg sync.WaitGroup
+	wg.Add(1)
+	svc.sweepWait = wg.Wait
 	go func() {
+		defer wg.Done()
 		ticker := time.NewTicker(sweepTick)
 		defer ticker.Stop()
 		for {
+			svc.keep.reset()
 			rep, err := svc.runner.Run(ctx, housekeeping.Request{
 				Trigger: housekeeping.TriggerScheduler, Host: housekeeping.HostGateway,
-				Only: maintenance.GatewaySweepTasks,
+				Only: maintenance.GatewaySweepTasks, Gate: housekeeping.WaiterGate(svc.runner),
 			})
 			switch {
 			case err == nil:
@@ -92,8 +107,46 @@ func (g *Gateway) startHousekeepingSweeps(ctx context.Context) bool {
 	return true
 }
 
-// sweepSurfaces deletes saved session surfaces unchanged for 30 days.
-// The audit names a session by a hash of its key (keys embed chat ids).
+func (k *sweepKeep) reset() {
+	if k == nil {
+		return
+	}
+	k.mu.Lock()
+	k.set, k.at = nil, time.Time{}
+	k.mu.Unlock()
+}
+
+// sweepKeepSet is mediaKeepSet built once per sweep run.
+func (g *Gateway) sweepKeepSet(ctx context.Context) (map[string]bool, error) {
+	svc := g.housekeepingSvc
+	if svc == nil {
+		return g.mediaKeepSet(ctx)
+	}
+	k := &svc.keep
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.set != nil && time.Since(k.at) < keepSetTTL {
+		return k.set, nil
+	}
+	set, err := g.mediaKeepSet(ctx)
+	if err != nil {
+		return nil, err
+	}
+	k.set, k.at = set, time.Now()
+	return set, nil
+}
+
+// auditKey keys the deletion audit's references (maintenance.AuditRef).
+func (g *Gateway) auditKey() []byte {
+	if g.auth == nil || g.auth.AuthStorage == nil {
+		return nil
+	}
+	return g.auth.AuthStorage.DeriveKey(maintenance.AuditRefPurpose)
+}
+
+// sweepSurfaces deletes saved session surfaces unchanged for 30 days. The
+// audit names a session by a keyed reference to its key (keys embed chat
+// ids).
 func (g *Gateway) sweepSurfaces(ctx context.Context, dryRun bool) housekeeping.Result {
 	if g.surface == nil {
 		return housekeeping.Result{OK: true, Summary: "rich-client surfaces are off"}
@@ -107,18 +160,14 @@ func (g *Gateway) sweepSurfaces(ctx context.Context, dryRun bool) housekeeping.R
 	}
 	res := housekeeping.Result{OK: true, Summary: fmt.Sprintf("deleted %d saved surfaces unchanged for 30 days", len(keys))}
 	if len(keys) > 0 {
+		key := g.auditKey()
 		ids := make([]string, len(keys))
 		for i, k := range keys {
-			ids[i] = sessionAuditID(k)
+			ids[i] = maintenance.AuditRef(key, "session", k)
 		}
 		res.Deleted = []housekeeping.Deletion{{Kind: "surface_session", IDs: ids}}
 	}
 	return res
-}
-
-func sessionAuditID(key string) string {
-	sum := sha256.Sum256([]byte(key))
-	return "session_" + hex.EncodeToString(sum[:6])
 }
 
 // pruneKeys deletes (or, dry, lists) the surfaces unchanged for
@@ -159,32 +208,6 @@ func (s surfaceStore) pruneKeys(ctx context.Context, dryRun bool) ([]string, err
 	return keys, tx.Commit()
 }
 
-// sweepMedia deletes stored images older than mediaPruneAge that nothing
-// refers to (mediaKeepSet), then forgets owner records of images gone.
-func (g *Gateway) sweepMedia(ctx context.Context, dryRun bool) housekeeping.Result {
-	if g.media == nil {
-		return housekeeping.Result{OK: true, Summary: "media store is off"}
-	}
-	keep, err := g.mediaKeepSet(ctx)
-	if err != nil {
-		// Without the full keep set nothing is safe to delete.
-		return housekeeping.Result{OK: false, Summary: "keep set: " + err.Error(), Err: err}
-	}
-	ids, err := g.media.PruneIDs(mediaPruneAge, func(id string) bool { return keep[id] }, dryRun)
-	if err != nil {
-		return housekeeping.Result{OK: false, Summary: err.Error(), Err: err}
-	}
-	if dryRun {
-		return housekeeping.Result{OK: true, Summary: fmt.Sprintf("would delete %d unreferenced images older than 7 days; %d referenced", len(ids), len(keep))}
-	}
-	g.pruneMediaOwners()
-	res := housekeeping.Result{OK: true, Summary: fmt.Sprintf("deleted %d unreferenced images older than 7 days; %d referenced", len(ids), len(keep))}
-	if len(ids) > 0 {
-		res.Deleted = []housekeeping.Deletion{{Kind: "media", IDs: ids}}
-	}
-	return res
-}
-
 // messageMediaIDs returns the media ids chat messages carry
 // (threads.MetadataMediaIDs, written by the WS chat path): thread history
 // shows them, so they are kept as long as the message exists.
@@ -206,13 +229,46 @@ func messageMediaIDs(ctx context.Context, db *sql.DB) ([]string, error) {
 	return ids, rows.Err()
 }
 
-// uploadPathRe finds upload paths named in message text ("saved at
-// uploads/<day>/<id><ext>").
-var uploadPathRe = regexp.MustCompile(`uploads/[0-9A-Za-z_-]+/[0-9a-f]{12}(\.[a-z]+)?`)
+// sweepMedia deletes stored images older than mediaPruneAge that nothing
+// refers to (mediaKeepSet), then forgets owner records of images gone.
+func (g *Gateway) sweepMedia(ctx context.Context, dryRun bool) housekeeping.Result {
+	if g.media == nil {
+		return housekeeping.Result{OK: true, Summary: "media store is off"}
+	}
+	keep, err := g.sweepKeepSet(ctx)
+	if err != nil {
+		// Without the full keep set nothing is safe to delete.
+		return housekeeping.Result{OK: false, Summary: "keep set: " + err.Error(), Err: err}
+	}
+	ids, err := g.media.PruneIDs(mediaPruneAge, func(id string) bool { return keep[id] }, dryRun)
+	if err != nil {
+		return housekeeping.Result{OK: false, Summary: err.Error(), Err: err}
+	}
+	if dryRun {
+		return housekeeping.Result{OK: true, Summary: fmt.Sprintf("would delete %d unreferenced images older than 7 days; %d referenced", len(ids), len(keep))}
+	}
+	g.pruneMediaOwners()
+	res := housekeeping.Result{OK: true, Summary: fmt.Sprintf("deleted %d unreferenced images older than 7 days; %d referenced", len(ids), len(keep))}
+	if len(ids) > 0 {
+		res.Deleted = []housekeeping.Deletion{{Kind: "media", IDs: ids}}
+	}
+	return res
+}
+
+// uploadIDRe is the 12-hex short media id at the start of an upload copy's
+// name (uploadRelPath: uploads/<day>/<short id><ext>).
+var uploadIDRe = regexp.MustCompile(`^([0-9a-f]{12})(\.[A-Za-z0-9]+)?$`)
+
+// uploadRefRe finds short ids of upload copies named in message text
+// ("saved at uploads/<day>/<short id><ext>").
+var uploadRefRe = regexp.MustCompile(`uploads/[^/\s]+/([0-9a-f]{12})`)
 
 // sweepUploads deletes (policy report by default: lists) the copies under
-// <workspace>/uploads older than 90 days whose image is no longer in the
-// media store or the keep set and whose path no message names.
+// <workspace>/uploads older than 90 days whose short media id is neither
+// in the media store, nor in the keep set, nor named by any message. A
+// directory that cannot be read fails the task (never "all gone"). Every
+// removal is a regular file whose resolved path is inside the uploads
+// directory.
 func (g *Gateway) sweepUploads(ctx context.Context, dryRun bool) housekeeping.Result {
 	ws := ""
 	if g.config != nil {
@@ -225,21 +281,27 @@ func (g *Gateway) sweepUploads(ctx context.Context, dryRun bool) housekeeping.Re
 	if _, err := os.Lstat(root); errors.Is(err, fs.ErrNotExist) {
 		return housekeeping.Result{OK: true, Summary: "no uploads"}
 	}
-	keep, err := g.mediaKeepSet(ctx)
+	realRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return failResult(err)
+	}
+	keep, err := g.sweepKeepSet(ctx)
 	if err != nil {
 		return housekeeping.Result{OK: false, Summary: "keep set: " + err.Error(), Err: err}
 	}
-	named, err := g.uploadPathsNamed(ctx)
+	named, err := g.uploadIDsNamed(ctx)
 	if err != nil {
 		return housekeeping.Result{OK: false, Summary: "messages: " + err.Error(), Err: err}
 	}
 	stored := map[string]bool{}
 	if g.media != nil {
-		if entries, err := os.ReadDir(g.media.Dir()); err == nil {
-			for _, e := range entries {
-				if media.ValidID(e.Name()) && len(e.Name()) >= 12 {
-					stored[e.Name()[:12]] = true
-				}
+		entries, err := os.ReadDir(g.media.Dir())
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return housekeeping.Result{OK: false, Summary: "media store: " + err.Error(), Err: err}
+		}
+		for _, e := range entries {
+			if media.ValidID(e.Name()) && len(e.Name()) >= 12 {
+				stored[e.Name()[:12]] = true
 			}
 		}
 	}
@@ -248,41 +310,20 @@ func (g *Gateway) sweepUploads(ctx context.Context, dryRun bool) housekeeping.Re
 			stored[id[:12]] = true
 		}
 	}
-	cutoff := time.Now().Add(-uploadsMaxAge)
-	var victims []string
-	total := 0
-	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !d.Type().IsRegular() {
-			return nil
-		}
-		total++
-		rel, _ := filepath.Rel(ws, path)
-		rel = filepath.ToSlash(rel)
-		base := filepath.Base(path)
-		short := strings.TrimSuffix(base, filepath.Ext(base))
-		if len(short) != 12 || stored[short] || named[rel] {
-			return nil
-		}
-		info, err := d.Info()
-		if err != nil || info.ModTime().After(cutoff) {
-			return nil
-		}
-		victims = append(victims, rel)
-		return nil
-	})
+	victims, total, err := uploadCandidates(root, realRoot, stored, named, time.Now().Add(-uploadsMaxAge))
 	if err != nil {
-		return housekeeping.Result{OK: false, Summary: err.Error(), Err: err}
+		return failResult(err)
 	}
 	if dryRun {
 		return housekeeping.Result{OK: true, Summary: fmt.Sprintf("would delete %d of %d upload copies (older than 90 days, image gone, named by no message)", len(victims), total)}
 	}
 	var deleted, warnings []string
 	for _, rel := range victims {
-		if err := os.Remove(filepath.Join(ws, filepath.FromSlash(rel))); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err := removeUpload(realRoot, filepath.Join(root, filepath.FromSlash(rel))); err != nil {
 			warnings = append(warnings, err.Error())
 			continue
 		}
-		deleted = append(deleted, rel)
+		deleted = append(deleted, filepath.ToSlash(filepath.Join(uploadsDirName, rel)))
 	}
 	res := housekeeping.Result{OK: len(warnings) == 0, Warnings: warnings,
 		Summary: fmt.Sprintf("deleted %d of %d upload copies", len(deleted), total)}
@@ -292,8 +333,63 @@ func (g *Gateway) sweepUploads(ctx context.Context, dryRun bool) housekeeping.Re
 	return res
 }
 
-// uploadPathsNamed returns the upload paths that message text names.
-func (g *Gateway) uploadPathsNamed(ctx context.Context) (map[string]bool, error) {
+// uploadCandidates walks root (symlinks are not followed: only regular
+// files count) and returns the copies to delete, relative to root, and how
+// many copies there are.
+func uploadCandidates(root, realRoot string, stored, named map[string]bool, cutoff time.Time) ([]string, int, error) {
+	var victims []string
+	total := 0
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err // an unreadable directory fails the sweep
+		}
+		if d.IsDir() || !d.Type().IsRegular() {
+			return nil
+		}
+		total++
+		m := uploadIDRe.FindStringSubmatch(d.Name())
+		if m == nil || stored[m[1]] || named[m[1]] {
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		if info.ModTime().After(cutoff) {
+			return nil
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		victims = append(victims, filepath.ToSlash(rel))
+		return nil
+	})
+	return victims, total, err
+}
+
+// removeUpload deletes path only when it is still a regular file whose
+// resolved location is inside realRoot.
+func removeUpload(realRoot, path string) error {
+	st, err := os.Lstat(path)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	if !st.Mode().IsRegular() {
+		return fmt.Errorf("%s: not a regular file, kept", filepath.Base(path))
+	}
+	if !statedir.Within(realRoot, statedir.Resolve(path)) {
+		return fmt.Errorf("%s: outside the uploads directory, kept", filepath.Base(path))
+	}
+	return os.Remove(path)
+}
+
+// uploadIDsNamed returns the short ids of the upload copies message text
+// names.
+func (g *Gateway) uploadIDsNamed(ctx context.Context) (map[string]bool, error) {
 	out := map[string]bool{}
 	db := g.gatewayDB()
 	if db == nil {
@@ -309,92 +405,13 @@ func (g *Gateway) uploadPathsNamed(ctx context.Context) (map[string]bool, error)
 		if err := rows.Scan(&c); err != nil {
 			return nil, err
 		}
-		for _, m := range uploadPathRe.FindAllString(c, -1) {
-			out[m] = true
+		for _, m := range uploadRefRe.FindAllStringSubmatch(c, -1) {
+			out[m[1]] = true
 		}
 	}
 	return out, rows.Err()
 }
 
-// isREMJob reports whether a cron job is the REM sleep job
-// (initializeREMCycle's metadata).
-func isREMJob(job *scheduler.Job) bool {
-	v, ok := job.Metadata["rem_sleep"].(bool)
-	return ok && v
-}
-
-// runREMJob runs the REM cron job as the rem_cycle task: the REM cycle
-// itself is deterministic, so no model turn is needed (before, the job was
-// an LLM turn that called the Brain tool's rem_cycle action). Returns
-// handled=false when housekeeping is unavailable: the job then runs as
-// before.
-func (g *Gateway) runREMJob(ctx context.Context) (bool, error) {
-	svc := g.housekeepingSvc
-	if svc == nil || svc.runner == nil || g.cognition.REMCycle == nil {
-		return false, nil
-	}
-	t, ok := svc.runner.Registry.Get(maintenance.TaskREMCycle)
-	if !ok {
-		return false, nil
-	}
-	spec := svc.runner.Spec(t)
-	if spec.Policy == housekeeping.PolicyOff {
-		g.logger.Info("REM cycle skipped: maintenance.scheduler.tasks.rem_cycle.policy is off", "component", "housekeeping")
-		return true, nil
-	}
-	rep, err := svc.runner.Run(ctx, housekeeping.Request{
-		Trigger: housekeeping.TriggerScheduler, Host: housekeeping.HostGateway,
-		Tasks: []string{maintenance.TaskREMCycle}, Apply: spec.Policy == housekeeping.PolicyOn,
-		LeaseWait: remLeaseWait,
-	})
-	if err != nil {
-		return true, err
-	}
-	svc.invalidate()
-	if rep.Failed() > 0 {
-		return true, fmt.Errorf("rem_cycle: %s", rep.Runs[0].Run.Summary)
-	}
-	return true, nil
-}
-
-// runREMCycle is the rem_cycle task: the owner's brain only (members get
-// brain_expired_purge). The history holds counts, never keys or facts.
-func (g *Gateway) runREMCycle(ctx context.Context, dryRun bool) housekeeping.Result {
-	if g.cognition.REMCycle == nil {
-		return housekeeping.Result{OK: false, Summary: "REM is off (brain.rem_enabled)"}
-	}
-	r, err := g.cognition.REMCycle.Run(ctx, nil, dryRun)
-	if err != nil {
-		return housekeeping.Result{OK: false, Summary: err.Error(), Err: err}
-	}
-	counts := map[string]int{}
-	removed := 0
-	if r.Triage != nil {
-		counts["new_facts"], counts["updated_facts"], counts["stale_candidates"] = len(r.Triage.NewFacts), len(r.Triage.UpdatedFacts), len(r.Triage.StaleCandidates)
-	}
-	if r.Consolidation != nil {
-		counts["promoted"], counts["merged"] = len(r.Consolidation.Promoted), len(r.Consolidation.Merged)
-	}
-	if r.Pruning != nil {
-		counts["archived"], counts["expired_deleted"], counts["reflections_groomed"] = len(r.Pruning.Archived), r.Pruning.ExpiredDeleted, r.Pruning.ReflectionsGroomed
-		counts["cold_evicted"], counts["edges_removed"] = r.Pruning.ColdEvicted, r.Pruning.EdgesRemoved
-		removed = r.Pruning.ExpiredDeleted + r.Pruning.ColdEvicted
-	}
-	if r.Integration != nil {
-		counts["relationships_created"] = r.Integration.RelationshipsCreated
-	}
-	if r.Reflect != nil {
-		counts["patterns_promoted"] = r.Reflect.PatternsPromoted
-	}
-	verb := "REM cycle"
-	if dryRun {
-		verb = "REM cycle (dry run)"
-	}
-	res := housekeeping.Result{OK: true, Details: counts,
-		Summary: fmt.Sprintf("%s: %d expired deleted, %d archived, %d promoted, %d merged; no model call",
-			verb, counts["expired_deleted"], counts["archived"], counts["promoted"], counts["merged"])}
-	if !dryRun {
-		res.Removed = removed
-	}
-	return res
+func failResult(err error) housekeeping.Result {
+	return housekeeping.Result{OK: false, Summary: err.Error(), Err: err}
 }

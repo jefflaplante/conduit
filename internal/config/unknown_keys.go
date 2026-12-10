@@ -84,8 +84,10 @@ func walkUnknown(v any, t reflect.Type, path string, out *[]string) {
 		if !ok {
 			return
 		}
-		for k, sub := range obj {
-			walkUnknown(sub, t.Elem(), path+"."+k, out)
+		// Map keys are names the owner chose (task names, ids): the path
+		// shows "*" instead, so no id reaches the report.
+		for _, sub := range obj {
+			walkUnknown(sub, t.Elem(), path+".*", out)
 		}
 	}
 }

@@ -268,7 +268,11 @@ func hostName(h string) string {
 // (task failures are in the report, not the error).
 func (r *Runner) Run(ctx context.Context, req Request) (*RunReport, error) {
 	if !r.mu.TryLock() {
-		return nil, ErrBusy
+		// A named request that may wait for the lease (the REM job) also
+		// waits for this process's current run, within the same bound.
+		if len(req.Tasks) == 0 || req.LeaseWait <= 0 || !r.waitLock(ctx, req.LeaseWait) {
+			return nil, ErrBusy
+		}
 	}
 	defer r.mu.Unlock()
 
@@ -522,4 +526,24 @@ func contains(list []string, s string) bool {
 		}
 	}
 	return false
+}
+
+// waitLock tries to take r.mu until wait passes or ctx ends.
+func (r *Runner) waitLock(ctx context.Context, wait time.Duration) bool {
+	deadline := time.NewTimer(wait)
+	defer deadline.Stop()
+	tick := time.NewTicker(50 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		if r.mu.TryLock() {
+			return true
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-deadline.C:
+			return false
+		case <-tick.C:
+		}
+	}
 }

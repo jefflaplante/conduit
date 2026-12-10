@@ -49,7 +49,7 @@ func (g *Gateway) executeScheduledJob(ctx context.Context, job *scheduler.Job) e
 	// The REM job runs the rem_cycle housekeeping task directly: the REM
 	// cycle is deterministic, so no model turn (and no model cost).
 	if isREMJob(job) {
-		if handled, err := g.runREMJob(ctx); handled {
+		if handled, err := g.runREMJob(ctx, job); handled {
 			return err
 		}
 	}
@@ -106,31 +106,7 @@ func (g *Gateway) executeScheduledJob(ctx context.Context, job *scheduler.Job) e
 			return nil
 		}
 
-		// Target format: "telegram:chatid" or just "chatid".
-		parts := strings.SplitN(job.Target, ":", 2)
-		var channelID, userID string
-		if len(parts) == 2 {
-			channelID = parts[0]
-			userID = parts[1]
-		} else {
-			channelID = "telegram"
-			userID = job.Target
-		}
-
-		outgoingMsg := &protocol.OutgoingMessage{
-			BaseMessage: protocol.BaseMessage{
-				Type:      protocol.TypeOutgoingMessage,
-				ID:        fmt.Sprintf(agent.CronSessionKeyPrefix+"%s_%d", job.ID, time.Now().UnixNano()),
-				Timestamp: time.Now(),
-			},
-			ChannelID: channelID,
-			UserID:    userID,
-			Text:      responseContent,
-		}
-
-		if err := g.channelManager.SendMessage(outgoingMsg); err != nil {
-			g.logger.Error("failed to send job output", "job_id", job.ID, "target", job.Target, "error", err)
-		}
+		g.sendJobTarget(job, responseContent)
 	}
 
 	g.logger.Info("job completed", "job_id", job.ID, "response_chars", len(responseContent))
@@ -462,4 +438,36 @@ func (g *Gateway) initializeREMCycle(cfg *config.Config) error {
 	log.Printf("[REMCycle] Auto-created REM sleep cycle job: %s (schedule: %s)", jobID, cfg.Brain.REMSchedule)
 
 	return nil
+}
+
+// jobTarget splits a job target: "telegram:chatid" or just "chatid"
+// (Telegram).
+func jobTarget(target string) (channelID, userID string) {
+	if parts := strings.SplitN(target, ":", 2); len(parts) == 2 {
+		return parts[0], parts[1]
+	}
+	return "telegram", target
+}
+
+// sendJobTarget sends a job's output to its Target (cron turns, and the
+// REM job's run summary).
+func (g *Gateway) sendJobTarget(job *scheduler.Job, text string) {
+	channelID, userID := jobTarget(job.Target)
+	msg := &protocol.OutgoingMessage{
+		BaseMessage: protocol.BaseMessage{
+			Type:      protocol.TypeOutgoingMessage,
+			ID:        fmt.Sprintf(agent.CronSessionKeyPrefix+"%s_%d", job.ID, time.Now().UnixNano()),
+			Timestamp: time.Now(),
+		},
+		ChannelID: channelID,
+		UserID:    userID,
+		Text:      text,
+	}
+	if g.channelManager == nil {
+		g.logger.Error("failed to send job output", "job_id", job.ID, "target", job.Target, "error", "no channel manager")
+		return
+	}
+	if err := g.channelManager.SendMessage(msg); err != nil {
+		g.logger.Error("failed to send job output", "job_id", job.ID, "target", job.Target, "error", err)
+	}
 }

@@ -2,9 +2,7 @@ package maintenance
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"fmt"
 	"time"
 
@@ -28,6 +26,9 @@ const (
 type AuthPrune struct {
 	DB  *sql.DB
 	Now func() time.Time
+	// AuditKey returns the key for the audit's pairing references
+	// (AuditRef); called only when a pairing is deleted. nil: SHA-256.
+	AuditKey func() []byte
 }
 
 func (a *AuthPrune) now() time.Time {
@@ -145,13 +146,6 @@ func (a *AuthPrune) runTokens(ctx context.Context, dryRun bool) housekeeping.Res
 		Summary: fmt.Sprintf("deleted %d of %d tokens (%d expired, %d revoked over %d days ago)", len(ids), total, byReason["expired"], byReason["revoked"], int(TokenRetention.Hours()/24))}
 }
 
-// PairingAuditID is how the deletion audit names a pairing code: a hash
-// prefix, so the log holds neither the code nor the Telegram user id.
-func PairingAuditID(code string) string {
-	sum := sha256.Sum256([]byte(code))
-	return "pairing_" + hex.EncodeToString(sum[:6])
-}
-
 func (a *AuthPrune) runPairings(ctx context.Context, dryRun bool) housekeeping.Result {
 	cutoff := a.now().Add(-PairingRetention)
 	tx, err := a.DB.BeginTx(ctx, nil)
@@ -192,12 +186,16 @@ func (a *AuthPrune) runPairings(ctx context.Context, dryRun bool) housekeeping.R
 		return housekeeping.Result{OK: true, Details: details,
 			Summary: fmt.Sprintf("%s %d of %d superseded pairing codes", verb, len(codes), superseded)}
 	}
+	var key []byte
+	if a.AuditKey != nil {
+		key = a.AuditKey()
+	}
 	ids := make([]string, 0, len(codes))
 	for _, c := range codes {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM telegram_pairings WHERE code = ? AND status = 'superseded'`, c); err != nil {
 			return failed(err)
 		}
-		ids = append(ids, PairingAuditID(c))
+		ids = append(ids, AuditRef(key, "pairing", c))
 	}
 	if err := tx.Commit(); err != nil {
 		return failed(err)

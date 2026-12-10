@@ -37,6 +37,9 @@ type Thresholds struct {
 	// tasks (session cleanup and the others: only the CLI runs them) in
 	// this many days; 0 = off.
 	CLIStaleDays int `json:"cli_stale_days"`
+	// MediaWarnBytes warns when the image store (<data_dir>/media) is
+	// larger: chat images now live as long as their messages. 0 = off.
+	MediaWarnBytes int64 `json:"media_warn_bytes"`
 }
 
 // DefaultThresholds are the design's defaults.
@@ -46,8 +49,9 @@ func DefaultThresholds() Thresholds {
 		FreePct: 25, FreeMinBytes: 16 << 20,
 		BackupAgeDays:   7,
 		DiskFreeWarnPct: 15, DiskFreeCritPct: 5,
-		StaleRunDays: 3,
-		CLIStaleDays: 3,
+		StaleRunDays:   3,
+		CLIStaleDays:   3,
+		MediaWarnBytes: 5 << 30,
 	}
 }
 
@@ -224,6 +228,14 @@ func Judge(rep *Report, th Thresholds, now time.Time) []Warning {
 	if b := rep.Backups; b != nil && b.Count > 0 && b.Newest != nil && th.BackupAgeDays > 0 {
 		if age := now.Sub(*b.Newest); age > time.Duration(th.BackupAgeDays)*24*time.Hour {
 			add("backup_old", SevWarn, "maintenance backups", "newest backup is %d days old", int(age.Hours()/24))
+		}
+	}
+	if th.MediaWarnBytes > 0 {
+		for _, f := range rep.Inventory.Files {
+			if f.Name == "media" && f.Bytes > th.MediaWarnBytes {
+				add("media_large", SevWarn, "media", "the image store holds %s in %d files (over %s); chat images are kept as long as their messages",
+					HumanBytes(f.Bytes), f.Files, HumanBytes(th.MediaWarnBytes))
+			}
 		}
 	}
 	w = append(w, judgeArchives(rep.Archives, now)...)

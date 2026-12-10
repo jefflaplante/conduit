@@ -92,13 +92,13 @@ func TestPairingsPrune(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	a := &AuthPrune{DB: db, Now: func() time.Time { return now }}
+	a := &AuthPrune{DB: db, Now: func() time.Time { return now }, AuditKey: func() []byte { return []byte("k") }}
 	pairings := a.Tasks()[1]
 	if res := pairings.Run(context.Background(), true); !res.OK || !strings.Contains(res.Summary, "would delete 1 of 2") {
 		t.Fatalf("dry = %+v", res)
 	}
 	res := pairings.Run(context.Background(), false)
-	if !res.OK || len(res.Deleted) != 1 || len(res.Deleted[0].IDs) != 1 || res.Deleted[0].IDs[0] != PairingAuditID("CODE-A") {
+	if !res.OK || len(res.Deleted) != 1 || len(res.Deleted[0].IDs) != 1 || res.Deleted[0].IDs[0] != AuditRef([]byte("k"), "pairing", "CODE-A") {
 		t.Fatalf("apply = %+v", res)
 	}
 	if strings.Contains(res.Deleted[0].IDs[0], "CODE") || strings.Contains(res.Deleted[0].IDs[0], "123456789") {

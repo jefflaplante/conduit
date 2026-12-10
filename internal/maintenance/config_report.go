@@ -15,6 +15,8 @@ import (
 	"conduit/internal/config"
 	"conduit/internal/members"
 	"conduit/internal/scheduler"
+
+	"github.com/robfig/cron/v3"
 )
 
 // `conduit maintenance config-report` (design §12): things that rot in the
@@ -161,8 +163,8 @@ func cronFindings(path string, now time.Time, add func(ConfigFinding), rep *Conf
 			add(ConfigFinding{Area: "cron", Item: item, Detail: "one-shot job that already ran", Fix: fix})
 		case j.FailureStreak != nil && (j.FailureStreak.Count >= 10 || now.Sub(j.FailureStreak.Since) > 7*24*time.Hour):
 			add(ConfigFinding{Area: "cron", Item: item, Detail: fmt.Sprintf("failing: %d runs in a row since %s", j.FailureStreak.Count, j.FailureStreak.Since.UTC().Format("2006-01-02")), Fix: fix})
-		case j.Enabled && !last.IsZero() && now.Sub(last) > configStaleAge:
-			add(ConfigFinding{Area: "cron", Item: item, Detail: fmt.Sprintf("enabled but has not run since %s", last.UTC().Format("2006-01-02")), Fix: fix})
+		case j.Enabled && !last.IsZero() && now.Sub(last) > configStaleAge && missedRun(j.Schedule, last, now):
+			add(ConfigFinding{Area: "cron", Item: item, Detail: fmt.Sprintf("enabled but has not run since %s although its schedule fired since", last.UTC().Format("2006-01-02")), Fix: fix})
 		}
 	}
 }
@@ -185,4 +187,20 @@ func memberFindings(root string, add func(ConfigFinding)) {
 			Detail: "the member directory is still there (removed without --purge, or an interrupted purge)",
 			Fix:    "`conduit member list` names them; `conduit member remove <name> --purge` finishes the purge"})
 	}
+}
+
+// cronParser reads job schedules as the scheduler does (5 or 6 fields,
+// descriptors such as @daily).
+var cronParser = cron.NewParser(cron.SecondOptional | cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow | cron.Descriptor)
+
+// missedRun reports whether the schedule should have fired, a day ago or
+// earlier, since last: a yearly job idle for months is not "not running".
+// An unparsable schedule counts as missed.
+func missedRun(schedule string, last, now time.Time) bool {
+	s, err := cronParser.Parse(schedule)
+	if err != nil {
+		return true
+	}
+	next := s.Next(last)
+	return !next.IsZero() && next.Before(now.Add(-24*time.Hour))
 }

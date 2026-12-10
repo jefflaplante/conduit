@@ -246,7 +246,8 @@ func NewHousekeepingRunner(ctx context.Context, e HousekeepingEnv, holder string
 		}
 		tasks := e.backupTasks().Tasks()
 		if e.DB != nil {
-			tasks = append(tasks, (&AuthPrune{DB: e.DB}).Tasks()...)
+			cfg := e.Cfg
+			tasks = append(tasks, (&AuthPrune{DB: e.DB, AuditKey: func() []byte { return AuditKeyFor(cfg) }}).Tasks()...)
 		}
 		for _, t := range tasks {
 			if err := reg.Register(t); err != nil {

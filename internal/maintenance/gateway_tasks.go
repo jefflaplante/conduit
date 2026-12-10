@@ -23,6 +23,10 @@ const (
 	TaskREMCycle             = "rem_cycle"
 )
 
+// REMTimeout bounds one REM cycle (longer than the 10-minute default task
+// timeout: REM reads and rewrites the whole brain).
+const REMTimeout = 30 * time.Minute
+
 // GatewaySweepTasks are the daily sweeps the gateway runs whether or not
 // the scheduler is on (in this order).
 var GatewaySweepTasks = []string{TaskSurfaceSessionsPrune, TaskMediaSweep, TaskUploadsSweep}
@@ -37,12 +41,12 @@ func GatewayTaskSpecs() []housekeeping.Spec {
 		{Name: TaskMediaSweep, Description: "Delete stored images older than 7 days that no saved surface, home tile, member home or chat message refers to",
 			Touches: []string{"<data_dir>/media", "gateway.db media_owner"}, Destructive: true, DryRun: true, Every: day,
 			Policy: housekeeping.PolicyOn, Host: housekeeping.HostGateway},
-		{Name: TaskUploadsSweep, Description: "Delete workspace upload copies older than 90 days whose image is no longer stored or referred to and that no message names",
-			Touches: []string{"<workspace>/uploads"}, Destructive: true, DryRun: true, Every: day,
+		{Name: TaskUploadsSweep, Description: "Delete workspace upload copies older than 90 days whose image is no longer stored or referred to and that no message names (weekly: it scans every message)",
+			Touches: []string{"<workspace>/uploads"}, Destructive: true, DryRun: true, Every: 7 * day,
 			Policy: housekeeping.PolicyReport, Host: housekeeping.HostGateway},
 		{Name: TaskREMCycle, Description: "The owner's brain REM cycle (triage, reflect, consolidate, prune, integrate, groom), run when the REM cron job fires; deterministic, no model call",
 			Touches: []string{"brain.db (archive, consolidate, expired entries)", "workspace REM log"}, Destructive: true, DryRun: true, Every: day,
-			Policy: housekeeping.PolicyOn, Host: housekeeping.HostGateway, Manual: true},
+			Policy: housekeeping.PolicyOn, Host: housekeeping.HostGateway, Manual: true, Timeout: REMTimeout},
 	}
 }
 

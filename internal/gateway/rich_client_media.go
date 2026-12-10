@@ -2,6 +2,8 @@ package gateway
 
 import (
 	"context"
+	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -69,22 +71,46 @@ func (g *Gateway) initMedia(cfg *config.Config) {
 const mediaPruneInterval = 24 * time.Hour
 
 // mediaKeepSet is every stored image something still refers to: saved
-// session surfaces, home tiles, members' homes and chat messages (the
-// media_ids a rich client sent with a message; thread history shows them).
-// media_sweep keeps these whatever their age.
+// session surfaces, home tiles, members' homes, saved views (canvas, tile
+// and page), chat messages (the media_ids a rich client sent with a
+// message; thread history shows them) and thread memos. media_sweep and
+// uploads_sweep keep these whatever their age. Any source that cannot be
+// read fails the whole set: the sweeps then delete nothing.
 func (g *Gateway) mediaKeepSet(ctx context.Context) (map[string]bool, error) {
 	keep := map[string]bool{}
+	add := func(what string, ids []string, err error) error {
+		if err != nil {
+			return fmt.Errorf("%s: %w", what, err)
+		}
+		for _, id := range ids {
+			keep[id] = true
+		}
+		return nil
+	}
 	if g.surface != nil {
-		for _, id := range g.surfaceStore().mediaIDs() {
-			keep[id] = true
+		ids, err := g.surfaceStore().mediaIDs()
+		if err := add("saved surfaces", ids, err); err != nil {
+			return nil, err
 		}
-		for _, id := range g.surface.HomeMediaIDs() {
-			keep[id] = true
+		ids, err = g.surface.HomeMediaIDsErr()
+		if err := add("home tiles", ids, err); err != nil {
+			return nil, err
 		}
-		for _, id := range g.memberHomeMediaIDs() {
-			keep[id] = true
+		ids, err = g.memberHomeMediaIDs()
+		if err := add("member homes", ids, err); err != nil {
+			return nil, err
 		}
 	}
+	if db := g.gatewayDB(); db != nil {
+		ids, err := savedViewMediaIDs(ctx, db)
+		if err := add("saved views", ids, err); err != nil {
+			return nil, err
+		}
+	}
+	// Queued client calls (surface/client-queue.json) carry a client tool's
+	// own arguments: opaque data the client interprets, not scene nodes. No
+	// field there names a stored image the gateway serves, so nothing in
+	// the queue is a media reference to keep.
 	if db := g.gatewayDB(); db != nil {
 		ids, err := messageMediaIDs(ctx, db)
 		if err != nil {
@@ -461,4 +487,51 @@ func (g *Gateway) chatAttachments(ids []string, text string) (attachments []ai.A
 	}
 	storeText += "\n" + block
 	return attachments, textForAI, storeText, nil
+}
+
+// savedViewMediaIDs returns the images the saved views' scenes show
+// (surface_views bodies: canvas, tile and page views).
+func savedViewMediaIDs(ctx context.Context, db *sql.DB) ([]string, error) {
+	rows, err := db.QueryContext(ctx, `SELECT body FROM surface_views`)
+	if err != nil {
+		if strings.Contains(err.Error(), "no such table") {
+			return nil, nil // a database from before migration 20
+		}
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var body string
+		if err := rows.Scan(&body); err != nil {
+			return nil, err
+		}
+		var v any
+		if err := json.Unmarshal([]byte(body), &v); err != nil {
+			return nil, fmt.Errorf("saved view: %w", err)
+		}
+		ids = jsonImageMediaIDs(v, ids)
+	}
+	return ids, rows.Err()
+}
+
+// jsonImageMediaIDs walks decoded JSON and collects the "media" of every
+// object whose "type" is "image" (an image node, wherever it is nested).
+func jsonImageMediaIDs(v any, ids []string) []string {
+	switch t := v.(type) {
+	case map[string]any:
+		if typ, _ := t["type"].(string); typ == "image" {
+			if id, _ := t["media"].(string); id != "" {
+				ids = append(ids, id)
+			}
+		}
+		for _, sub := range t {
+			ids = jsonImageMediaIDs(sub, ids)
+		}
+	case []any:
+		for _, sub := range t {
+			ids = jsonImageMediaIDs(sub, ids)
+		}
+	}
+	return ids
 }

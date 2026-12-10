@@ -34,7 +34,7 @@ what they deleted before (images now less: see `media_sweep`).
 | `pairings_prune` | deletes superseded Telegram pairing codes created more than 30 days ago; policy `report` | rows (with policy `on` or `conduit pairing prune --yes`) | 7 days | CLI only |
 | `surface_sessions_prune` | deletes saved session surfaces unchanged for 30 days (as before, now recorded) | yes (as before) | 24 h | gateway only |
 | `media_sweep` | deletes stored images older than 7 days that no surface, home tile, member home or chat message refers to (as before, plus chat messages) | yes (as before, fewer) | 24 h | gateway only |
-| `uploads_sweep` | deletes `<workspace>/uploads` copies older than 90 days whose image is gone and that no message names; policy `report` | files (with policy `on`) | 24 h | gateway only |
+| `uploads_sweep` | deletes `<workspace>/uploads` copies older than 90 days whose image is gone and that no message names; policy `report` | files (with policy `on`) | 7 days | gateway only |
 | `rem_cycle` | the owner brain's REM cycle, run when the REM cron job fires (never by a due run) | as before | cron | gateway only |
 
 The first four are the existing `conduit maintenance` tasks ("legacy" in
@@ -75,51 +75,91 @@ gateway's report still lists it with its history.
 
 ## The gateway's sweeps and REM
 
+Three grandfathered tasks, `surface_sessions_prune`, `media_sweep` and
+`rem_cycle`, now **always run through the gateway's housekeeping runner
+(lease and run history), even with `maintenance.scheduler.enabled`
+false**; that switch only governs the Phase A due tasks (inventory,
+db_optimize, fts_optimize, db_integrity). `uploads_sweep` runs the same way
+(policy `report`).
+
 `surface_sessions_prune` and `media_sweep` were an untracked daily timer
-in the gateway. They now run through the housekeeping runner at start and
-whenever due (hourly check), **whether or not the scheduler is enabled**,
+in the gateway. They now run at start and whenever due (hourly check),
 with their old default policy `on`: recorded in the run history, deletions
-in the deletion audit (surfaces by a hash of the session key, images by
-id), under the lease (a CLI run holding it delays them to the next hour).
-So the gateway now writes to `housekeeping_runs` and takes the lease even
-with the scheduler off. `media_sweep`'s keep set gains the `media_ids` of
-chat messages (the images a rich client sent), which thread history shows:
-before, those were deleted after 7 days. Set a policy to `report` to stop
-either from deleting.
+in the deletion audit (surfaces by a keyed reference to the session key,
+images by id), under the lease (a CLI run holding it delays them to the
+next hour), stopping between tasks while a CLI run waits for the lease.
+Shutdown cancels them and waits up to 5 seconds. Set a policy to `report`
+to stop either from deleting.
+
+The media keep set is built once per sweep run and holds every image
+something refers to: saved session surfaces, home tiles, members' homes,
+saved views (canvas, tile and page), chat messages (the `media_ids` a rich
+client sent; thread history shows them) and thread memos. Queued client
+calls are not a source: their arguments are the client tool's own data,
+not scene nodes. **If any source cannot be read, `media_sweep` and
+`uploads_sweep` fail and delete nothing.** Because chat images now live as
+long as their messages, the image store can grow without bound: the report
+warns `media_large` over `maintenance.warnings.media_gb` (default 5, -1
+off). Building the keep set reads every message's metadata, and
+`uploads_sweep` also scans message text, so `uploads_sweep` runs weekly.
+
+`uploads_sweep` matches an upload copy by the 12-hex short id in its name
+(`uploads/<day>/<id><ext>`): it is deleted (with policy `on`) only when
+older than 90 days, no stored image has that id, no keep-set image has it
+and no message names it. Symlinks and other non-regular files are never
+counted or removed; every removal is checked to resolve inside the uploads
+directory; an unreadable media store or uploads directory fails the task.
 
 The REM cron job (`brain.rem_enabled`, `brain.rem_schedule`) is still the
-trigger, but it no longer starts a model turn: the gateway runs the
-`rem_cycle` task, which calls the same deterministic REM code the Brain
-tool's `rem_cycle` action did. There is no model call, so no cost (the
-design's $0.25 cap is moot: nothing is spent). The run history keeps
-counts only (expired, archived, promoted, merged...), never keys or facts.
-Policy `report` makes it a dry run, `off` skips it. Without the
+trigger. **What changed: no model turn.** The gateway runs the `rem_cycle`
+task, which calls the same deterministic REM code the Brain tool's
+`rem_cycle` action called, **with the same explicit phase list** (triage,
+reflect, consolidation, pruning, integration, grooming), so integration
+still runs every night as before and the nightly result is the same. A job
+with a `target` still gets a message there: the run summary (counts)
+instead of the model's text. A hand-edited `command` on the REM job is
+ignored (logged once): the cycle always runs. It has its own 30-minute
+timeout. If the runner is busy (a sweep in this process, or a CLI run
+holding the lease) it waits up to 30 minutes; a run that still cannot
+start is recorded "not run (busy)" and is not a cron job failure. There is
+no model call, so no cost (the design's $0.25 cap is moot). REM deletions
+are recorded as counts only (expired, archived, evicted...), never keys,
+by design. Policy `report` makes it a dry run, `off` skips it. Without the
 housekeeping runner the job runs as before.
 
 Members get no REM (owner decision): `brain_expired_purge` deletes only
-entries whose TTL passed, from each `members/<id>/brain.db`, with raw SQL
-on a `mode=rw` connection. It never opens a brain through `brain.New`,
-because that runs the brain migrations and migration 9 depends on the
-configured recency weight: housekeeping must not be the opener that
-migrates a member's brain. A brain without `expires_at` is skipped. The
-history folds members (counts only); the audit lists row ids.
+entries whose TTL passed, from each `members/<id>/brain.db`, in one
+`DELETE ... RETURNING` statement, together with the relationships whose
+endpoint was purged, in one transaction, with raw SQL on a `mode=rw`
+connection. It never opens a brain through `brain.New`, because that runs
+the brain migrations and migration 9 depends on the configured recency
+weight: housekeeping must not be the opener that migrates a member's
+brain. A brain without `expires_at` is skipped. The history folds members
+(counts only); the audit lists row ids. Known limit: search.db rows of a
+purged entry (if any were indexed) are not purged here; the owner's REM
+prune has the same limit.
 
 ## Prune commands and config-report
 
 `conduit token prune` and `conduit pairing prune` print what
 `tokens_prune` / `pairings_prune` would delete; `--yes` deletes, whatever
 the task's policy (an owner command), under the lease, recorded, audited
-(token ids; pairing codes as a hash, never the Telegram user id). Both are
+(token ids; pairing codes as an HMAC keyed by a key derived from the
+gateway's token secret, never the code or the Telegram user id). Both are
 refused under `CONDUIT_TOOL_SHELL` (best effort, like `--apply`).
+`pairings_prune` covers superseded codes only (expired pending codes are
+not pruned).
 
 `conduit maintenance config-report [--json]` lists, never fixes: config
-keys the config does not know (typos, removed keys), copies of the config
-file older than 30 days (`config.json.*`, the `.bak` included), cron jobs
-disabled for 30 days, one-shot jobs that already ran, jobs failing for 10
-runs or 7 days, enabled jobs idle for 30 days, what the two prune tasks
-would delete, and how many removed members still have a directory (a
-count, no ids). Tile refresh jobs without a tile and stale client
-declarations are not checked yet.
+keys the config does not know (typos, removed keys; map keys such as task
+names appear as `*`), copies of the config file older than 30 days
+(`config.json.*`, the `.bak` included), cron jobs disabled for 30 days,
+one-shot jobs that already ran, jobs failing for 10 runs or 7 days,
+enabled jobs idle for 30 days whose schedule should have fired since (a
+yearly job is not flagged), what the two prune tasks would delete, and how
+many removed members still have a directory (a count, no ids). Tile
+refresh jobs without a tile and stale client declarations are not checked
+yet.
 
 ## Scheduled backups
 

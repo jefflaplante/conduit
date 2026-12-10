@@ -22,6 +22,10 @@ import (
 //
 // The run history holds counts only (members fold into member_brains);
 // the deletion audit holds row ids, never keys or values or member ids.
+// Relationships whose endpoint was purged are deleted in the same
+// transaction. Known limit: a member brain's rows in search.db (if any
+// were indexed) are not purged here; the owner's REM prune has the same
+// limit.
 type BrainExpiredPurgeTask struct {
 	Care *DBCare
 }
@@ -48,7 +52,7 @@ func (t *BrainExpiredPurgeTask) Run(ctx context.Context, dryRun bool) Result {
 		return out
 	}}
 	var ids []string
-	total := 0
+	total, edgesTotal := 0, 0
 	res := care.eachTarget(ctx, "purged", func(ctx context.Context, _ DBTarget, db *sql.DB) (string, string, error) {
 		has, err := hasColumn(ctx, db, "brain_ltm", "expires_at")
 		if err != nil || !has {
@@ -67,26 +71,41 @@ func (t *BrainExpiredPurgeTask) Run(ctx context.Context, dryRun bool) Result {
 			return "", "", err
 		}
 		defer tx.Rollback()
-		rows, err := tx.QueryContext(ctx, `SELECT rowid FROM brain_ltm WHERE `+expiredWhere)
+		// One statement selects and deletes (no window for a snapshot
+		// that went stale between a SELECT and the DELETE).
+		rows, err := tx.QueryContext(ctx, `DELETE FROM brain_ltm WHERE `+expiredWhere+` RETURNING rowid, key`)
 		if err != nil {
 			return "", "", err
 		}
 		var rowids []int64
+		var keys []string
 		for rows.Next() {
 			var id int64
-			if err := rows.Scan(&id); err != nil {
+			var key string
+			if err := rows.Scan(&id, &key); err != nil {
 				rows.Close()
 				return "", "", err
 			}
 			rowids = append(rowids, id)
+			keys = append(keys, key)
 		}
 		rows.Close()
 		if err := rows.Err(); err != nil {
 			return "", "", err
 		}
-		for _, id := range rowids {
-			if _, err := tx.ExecContext(ctx, `DELETE FROM brain_ltm WHERE rowid = ? AND `+expiredWhere, id); err != nil {
-				return "", "", err
+		// Edges whose endpoint was purged go in the same transaction
+		// (keys are used here only, never recorded).
+		edges := 0
+		if hasRel, err := hasColumn(ctx, tx, "brain_relationships", "key_a"); err != nil {
+			return "", "", err
+		} else if hasRel {
+			for _, k := range keys {
+				res, err := tx.ExecContext(ctx, `DELETE FROM brain_relationships WHERE key_a = ? OR key_b = ?`, k, k)
+				if err != nil {
+					return "", "", err
+				}
+				n, _ := res.RowsAffected()
+				edges += int(n)
 			}
 		}
 		if err := tx.Commit(); err != nil {
@@ -95,14 +114,15 @@ func (t *BrainExpiredPurgeTask) Run(ctx context.Context, dryRun bool) Result {
 		for _, id := range rowids {
 			ids = append(ids, strconv.FormatInt(id, 10))
 		}
+		edgesTotal += edges
 		total += len(rowids)
-		return fmt.Sprintf("deleted %d expired entries", len(rowids)), "", nil
+		return fmt.Sprintf("deleted %d expired entries and %d of their relationships", len(rowids), edges), "", nil
 	})
 	verb := "deleted"
 	if dryRun {
 		verb = "would delete"
 	}
-	res.Summary = fmt.Sprintf("%s %d expired member brain entries; %s", verb, total, res.Summary)
+	res.Summary = fmt.Sprintf("%s %d expired member brain entries (%d relationships); %s", verb, total, edgesTotal, res.Summary)
 	if !dryRun {
 		res.Removed = total
 		if len(ids) > 0 {
@@ -112,7 +132,12 @@ func (t *BrainExpiredPurgeTask) Run(ctx context.Context, dryRun bool) Result {
 	return res
 }
 
-func hasColumn(ctx context.Context, db *sql.DB, table, column string) (bool, error) {
+// querier is what hasColumn needs (a *sql.DB or a *sql.Tx).
+type querier interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
+func hasColumn(ctx context.Context, db querier, table, column string) (bool, error) {
 	rows, err := db.QueryContext(ctx, `SELECT name FROM pragma_table_info(?)`, table)
 	if err != nil {
 		return false, err

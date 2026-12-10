@@ -17,7 +17,7 @@ func TestUnknownKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "maintenace,maintenance.backups.keep_dayly,maintenance.scheduler.tasks.inventory.evry"
+	want := "maintenace,maintenance.backups.keep_dayly,maintenance.scheduler.tasks.*.evry"
 	if strings.Join(got, ",") != want {
 		t.Fatalf("unknown = %v, want %s", got, want)
 	}

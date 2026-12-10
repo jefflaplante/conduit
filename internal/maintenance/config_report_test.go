@@ -46,6 +46,7 @@ func TestBuildConfigReport(t *testing.T) {
 		{ID: "job-b", OneShot: true, Enabled: true, CreatedAt: old, LastRun: &recent},
 		{ID: "job-c", Enabled: true, CreatedAt: old, LastRun: &recent, FailureStreak: &scheduler.FailureStreak{Count: 12, Since: old}},
 		{ID: "job-d", Enabled: true, CreatedAt: old, LastRun: &recent},
+		{ID: "job-e", Enabled: true, Schedule: "*/5 * * * *", CreatedAt: old, LastRun: &old},
 	}
 	jraw, _ := json.Marshal(jobs)
 	if err := os.WriteFile(filepath.Join(f.ws, "cron_jobs.json"), jraw, 0o600); err != nil {
@@ -58,7 +59,7 @@ func TestBuildConfigReport(t *testing.T) {
 		lines = append(lines, fd.Area+":"+fd.Item)
 	}
 	got := strings.Join(lines, "\n")
-	for _, want := range []string{"config:maintenace", "config:" + oldCopy, "cron:job-a (Job A)", "cron:job-b", "cron:job-c"} {
+	for _, want := range []string{"config:maintenace", "config:" + oldCopy, "cron:job-a (Job A)", "cron:job-b", "cron:job-c", "cron:job-e"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q in\n%s", want, got)
 		}
@@ -67,5 +68,19 @@ func TestBuildConfigReport(t *testing.T) {
 		if strings.Contains(got, not) {
 			t.Errorf("unexpected %q in\n%s", not, got)
 		}
+	}
+}
+
+func TestMissedRun(t *testing.T) {
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	last := now.Add(-60 * 24 * time.Hour)
+	if !missedRun("0 3 * * *", last, now) {
+		t.Error("daily job idle for 60 days not flagged")
+	}
+	if missedRun("0 0 1 1 *", time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), now) {
+		t.Error("yearly job that ran on January 1 flagged in December")
+	}
+	if !missedRun("not a schedule", last, now) {
+		t.Error("unparsable schedule not flagged")
 	}
 }

@@ -494,8 +494,7 @@ func (t *BrainTool) handleREMCycle(ctx context.Context, args map[string]interfac
 	// conduit-31jg.54: the default now includes reflect (it was missing, so the
 	// nightly job never clustered tool outcomes, promoted SPAR patterns, or
 	// marked brain_reflections processed for grooming).
-	defaultPhases := []string{"triage", "reflect", "consolidation", "pruning", "integration", "grooming"}
-	phases := defaultPhases
+	phases := append([]string(nil), DefaultREMPhases...)
 	if p, ok := args["phases"].([]interface{}); ok {
 		phases = make([]string, len(p))
 		for i, v := range p {
@@ -654,3 +653,10 @@ func (t *BrainTool) SelfTest(ctx context.Context, opts *types.SelfTestOptions) *
 
 	return result
 }
+
+// DefaultREMPhases are the phases the rem_cycle action runs when none are
+// given. Passing them explicitly makes the cycle a manual run (integration
+// every time, not only on brain.rem integration day): the nightly REM job
+// has always run this way, and the gateway's direct rem_cycle task passes
+// the same list so the night's result does not change.
+var DefaultREMPhases = []string{"triage", "reflect", "consolidation", "pruning", "integration", "grooming"}

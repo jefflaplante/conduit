@@ -433,7 +433,7 @@ func (g *Gateway) Start(ctx context.Context) error {
 	if g.surface != nil {
 		// Surfaces and images are swept through the housekeeping runner
 		// (recorded, audited); the old timer only when it is unavailable.
-		if !g.startHousekeepingSweeps(g.lifecycleCtx()) {
+		if !g.startHousekeepingSweeps() {
 			g.pruneMedia()
 			go g.pruneMediaDaily(g.lifecycleCtx())
 		}

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 
 	"conduit/internal/database"
@@ -135,27 +136,34 @@ func (g *Gateway) legacyMemberMedia(ctx context.Context, db *sql.DB, p principal
 }
 
 // memberHomeMediaIDs lists the images on members' saved home tiles, which
-// the daily prune keeps like the owner's.
-func (g *Gateway) memberHomeMediaIDs() []string {
+// the daily sweep keeps like the owner's. Any read error is returned: the
+// sweep then deletes nothing.
+func (g *Gateway) memberHomeMediaIDs() ([]string, error) {
 	db := g.gatewayDB()
 	if db == nil {
-		return nil
+		return nil, nil
 	}
 	rows, err := db.Query(`SELECT root FROM surface_home_widgets WHERE principal != 'owner'`)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	defer rows.Close()
 	var ids []string
 	for rows.Next() {
-		var raw string
+		var raw sql.NullString
+		if err := rows.Scan(&raw); err != nil {
+			return nil, err
+		}
+		if !raw.Valid || raw.String == "" || raw.String == "null" {
+			continue // a placement-only row has no scene
+		}
 		var root surface.Node
-		if rows.Scan(&raw) != nil || json.Unmarshal([]byte(raw), &root) != nil {
-			continue
+		if err := json.Unmarshal([]byte(raw.String), &root); err != nil {
+			return nil, fmt.Errorf("member home tile: %w", err)
 		}
 		ids = append(ids, surface.MediaIDs(root)...)
 	}
-	return ids
+	return ids, rows.Err()
 }
 
 // pruneMediaOwners forgets the owner records of images no longer stored.

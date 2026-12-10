@@ -136,3 +136,31 @@ func TestRunner_ManualAndOnly(t *testing.T) {
 		t.Fatalf("named manual task: %v", err)
 	}
 }
+
+// A named request with a lease wait waits for this process's running
+// run instead of failing ErrBusy; without a wait it still fails at once.
+func TestRunner_NamedRequestWaitsForBusyRunner(t *testing.T) {
+	slow, rem := newTestTask("slow_task", time.Hour), newTestTask("rem_cycle", time.Hour)
+	rem.spec.Manual = true
+	slow.block = make(chan struct{})
+	r, _, _, _ := newRunner(t, slow, rem)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = r.Run(context.Background(), Request{Trigger: TriggerScheduler, Only: []string{"slow_task"}})
+	}()
+	for slow.count() == 0 {
+		time.Sleep(time.Millisecond)
+	}
+	if _, err := r.Run(context.Background(), Request{Trigger: TriggerScheduler, Tasks: []string{"rem_cycle"}}); !errors.Is(err, ErrBusy) {
+		t.Fatalf("no wait: %v", err)
+	}
+	if _, err := r.Run(context.Background(), Request{Trigger: TriggerScheduler, Tasks: []string{"rem_cycle"}, LeaseWait: 30 * time.Millisecond}); !errors.Is(err, ErrBusy) {
+		t.Fatalf("short wait: %v", err)
+	}
+	go func() { time.Sleep(50 * time.Millisecond); close(slow.block) }()
+	if _, err := r.Run(context.Background(), Request{Trigger: TriggerScheduler, Tasks: []string{"rem_cycle"}, LeaseWait: 5 * time.Second}); err != nil || rem.count() != 1 {
+		t.Fatalf("waited run: %v (ran %d)", err, rem.count())
+	}
+	<-done
+}

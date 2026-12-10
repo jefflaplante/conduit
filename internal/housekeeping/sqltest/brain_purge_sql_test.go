@@ -37,6 +37,8 @@ func memberBrain(t *testing.T, path string, withTTL bool) {
 		`INSERT INTO brain_ltm VALUES ('old', 'synthetic', '2020-01-01 00:00:00.000')`,
 		`INSERT INTO brain_ltm VALUES ('future', 'synthetic', '2999-01-01 00:00:00.000')`,
 		`INSERT INTO brain_ltm VALUES ('forever', 'synthetic', NULL)`,
+		`CREATE TABLE brain_relationships (key_a TEXT NOT NULL, key_b TEXT NOT NULL, PRIMARY KEY (key_a, key_b))`,
+		`INSERT INTO brain_relationships VALUES ('old', 'future'), ('future', 'forever')`,
 	} {
 		if _, err := db.Exec(q); err != nil {
 			t.Fatal(err)
@@ -91,6 +93,14 @@ func TestBrainExpiredPurge(t *testing.T) {
 			t.Fatal(err)
 		}
 		return n
+	}
+	var edges int
+	if db, err := sql.Open("sqlite", alpha); err == nil {
+		_ = db.QueryRow(`SELECT COUNT(*) FROM brain_relationships`).Scan(&edges)
+		db.Close()
+	}
+	if edges != 1 {
+		t.Fatalf("relationships left %d, want 1 (the one to the purged entry removed)", edges)
 	}
 	if count(alpha) != 2 || count(beta) != 1 || count(owner) != 3 {
 		t.Fatalf("rows: alpha %d beta %d owner %d", count(alpha), count(beta), count(owner))

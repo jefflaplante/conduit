@@ -55,7 +55,7 @@ func runOwnerPrune(cmd *cobra.Command, task string, apply bool) error {
 	hk := env.housekeeping(db)
 	hk.NoPhaseA = true // only the named task
 	var pre housekeeping.Task
-	for _, t := range (&maintenance.AuthPrune{DB: db}).Tasks() {
+	for _, t := range (&maintenance.AuthPrune{DB: db, AuditKey: func() []byte { return maintenance.AuditKeyFor(env.cfg) }}).Tasks() {
 		if t.Spec().Name == task {
 			pre = t
 		}
