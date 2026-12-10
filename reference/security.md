@@ -192,7 +192,7 @@ Guarantees:
 
 ## MCP Endpoint Auth (conduit-31jg.8)
 
-The claude-code MCP bridge (`127.0.0.1:18790`) exposes Bash/Write/Message, so it requires `Authorization: Bearer <token>`. The token is a dedicated 0600 secret (`{data_dir}/auth/mcp_token`), compared in constant time; the SDK's DNS-rebinding and cross-origin protections remain enabled. `mcp.require_auth` unset = warn-only transition (unauthenticated requests served and logged, wrong tokens rejected); set it to `true` once clients send the header. MCP tool calls go through the ExecutionEngine (timeout, truncation, reflection, panic recovery) and are non-interactive for approvals, so owner-account email sends fail closed. Details: [docs/claude-code-provider.md](../docs/claude-code-provider.md#authentication).
+The claude-code MCP bridge (`127.0.0.1:18791`) exposes Bash/Write/Message, so it requires `Authorization: Bearer <token>`. The token is a dedicated 0600 secret (`{data_dir}/auth/mcp_token`), compared in constant time; the SDK's DNS-rebinding and cross-origin protections remain enabled. `mcp.require_auth` unset = warn-only transition (unauthenticated requests served and logged, wrong tokens rejected); set it to `true` once clients send the header. MCP tool calls go through the ExecutionEngine (timeout, truncation, reflection, panic recovery) and are non-interactive for approvals, so owner-account email sends fail closed. Details: [docs/claude-code-provider.md](../docs/claude-code-provider.md#authentication).
 
 ## Home Control
 

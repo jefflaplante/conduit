@@ -167,12 +167,18 @@ func (p ProviderConfig) IsRoutable() bool {
 	return p.Routable == nil || *p.Routable
 }
 
+// DefaultMCPPort is the loopback port of Conduit's MCP server when
+// claude_code.mcp_port is unset. It used to be 18790, which is also
+// DefaultTLSPort, so turning on both the claude-code provider and the
+// HTTPS listener with defaults left the MCP server unable to bind.
+const DefaultMCPPort = 18791
+
 // ClaudeCodeConfig holds settings for the claude-code provider type.
 // When Type is "claude-code", these fields configure how Conduit
 // shells out to the Claude Code CLI.
 type ClaudeCodeConfig struct {
 	ClaudePath     string   `json:"claude_path"`     // Path to claude binary; default: "claude"
-	MCPPort        int      `json:"mcp_port"`        // Conduit's MCP server port; default: 18790
+	MCPPort        int      `json:"mcp_port"`        // Conduit's MCP server port; default: DefaultMCPPort (18791)
 	AllowedTools   []string `json:"allowed_tools"`   // Claude Code native tools to enable
 	PermissionMode string   `json:"permission_mode"` // default: "acceptEdits"
 	MaxTurns       int      `json:"max_turns"`       // default: 25
@@ -184,7 +190,7 @@ type ClaudeCodeConfig struct {
 func DefaultClaudeCodeConfig() ClaudeCodeConfig {
 	return ClaudeCodeConfig{
 		ClaudePath:     "claude",
-		MCPPort:        18790,
+		MCPPort:        DefaultMCPPort,
 		AllowedTools:   []string{"Read", "Edit", "Bash", "Glob", "Grep", "Write"},
 		PermissionMode: "acceptEdits",
 		MaxTurns:       25,
@@ -201,7 +207,7 @@ func (p ProviderConfig) ClaudeCodeOrDefault() ClaudeCodeConfig {
 			cfg.ClaudePath = "claude"
 		}
 		if cfg.MCPPort == 0 {
-			cfg.MCPPort = 18790
+			cfg.MCPPort = DefaultMCPPort
 		}
 		if cfg.PermissionMode == "" {
 			cfg.PermissionMode = "acceptEdits"

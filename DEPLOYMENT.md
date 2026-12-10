@@ -327,11 +327,15 @@ Set `TZ` (e.g. `-e TZ=Europe/Paris`) for quiet hours, cron schedules and log tim
 
 | Port | Listener | Notes |
 |---|---|---|
-| 18789 | HTTP + WebSocket, `/health` | Published on loopback by the examples |
-| 18790 | HTTPS listener (config `tls`) | With TLS on, the plain listener binds loopback inside the container unless `tls.keep_plain`; the in-container health check still works, remote HTTP does not |
+| 18789 | HTTP + WebSocket, `/health` (`port`) | Published on loopback by the examples |
+| 18790 | HTTPS listener (`tls.port`, config `tls`) | With TLS on, the plain listener binds loopback inside the container unless `tls.keep_plain`; the in-container health check still works, remote HTTP does not |
+| 18791 on 127.0.0.1 | MCP server for the claude-code provider (`claude_code.mcp_port`) | Loopback only, not reachable from outside the container |
 | 2222 | SSH/TUI (config `ssh`, `listen_addr`) | Off by default |
-| 18790 on 127.0.0.1 | MCP server (`claude_code.mcp_port`) | Loopback only, not reachable from outside the container; same default port as TLS, so change one if both are on |
-| tailnet | Embedded Tailscale (`with_tailnet`: `full`, `toolbox`) | Userspace, needs no capabilities or TUN device; node state in `/data/tailnet` |
+| tailnet | Embedded Tailscale (`with_tailnet`: `full`, `toolbox`) | Userspace, needs no capabilities or TUN device; binds no host port; node state in `/data/tailnet` |
+
+The config is refused at load (startup, `config accept`, a live reload) when two enabled listeners would bind the same port on overlapping addresses, for example `port` and `tls.port` both 18790. The message names both settings and the port. Listeners that are off are not checked, and loopback and all-interfaces count as overlapping.
+
+Behaviour change: the MCP server's default port was 18790, the same as the HTTPS listener's, so with both on the MCP server failed to bind (logged, gateway running without it). It is now 18791. An install that set `mcp_port` keeps it. The claude-code provider follows by itself: the gateway writes `.mcp.json` in `working_dir` with the port it serves at every start, and moves a leftover `conduit` entry at `http://127.0.0.1:18790/mcp` there to the new port. A Claude Code config you wrote yourself elsewhere (`~/.claude.json`, another repo's `.mcp.json`) still says 18790: change it. An install whose `port` is 18791 and that runs the claude-code provider without `mcp_port` is now refused at load; set either one.
 
 ### Config approval in a container
 
