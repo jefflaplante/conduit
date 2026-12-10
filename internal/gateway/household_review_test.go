@@ -218,6 +218,9 @@ func TestRelayNamesAndText(t *testing.T) {
 	_, _ = f.Add("m_bo2", "Bo", members.KindMember, time.Now(), nil)
 	_ = f.SetSharing("m_bo2", true)
 	writeRegistry(t, fx.root, f)
+	fx.mu.Lock()
+	fx.reach["m_bo2"] = true
+	fx.mu.Unlock()
 	actx := turnCtx(mustMember(t, "m_ana"), true)
 	if out := fx.call(actx, "Relay", map[string]interface{}{"action": "send", "to": "bo", "text": "hi"}); !strings.Contains(out, errAmbiguous.Error()) {
 		t.Fatalf("ambiguous name: %s", out)

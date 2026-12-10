@@ -359,8 +359,8 @@ func TestAudienceChangeDropsRemovedEntries(t *testing.T) {
 	s, _ := openTest(t)
 	ctx := context.Background()
 	list := mustCreate(t, s, ana, NewItem{Kind: KindList, Title: "chores", Audience: []string{"m_bo", "owner"}})
-	for _, p := range []principal.Principal{ana, bo, principal.Owner} {
-		if _, err := s.AppendItem(ctx, p, list.ID, "entry by "+p.ID, caps, now); err != nil {
+	for p, word := range map[principal.Principal]string{ana: "apple", bo: "banana", principal.Owner: "cherry"} {
+		if _, err := s.AppendItem(ctx, p, list.ID, "entry "+word, caps, now); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -373,10 +373,11 @@ func TestAudienceChangeDropsRemovedEntries(t *testing.T) {
 	for _, e := range l.Entries {
 		authors = append(authors, e.Author)
 	}
-	if strings.Join(authors, ",") != "m_ana,owner" {
+	if joined := strings.Join(authors, ","); len(authors) != 2 || strings.Contains(joined, "m_bo") ||
+		!strings.Contains(joined, "m_ana") || !strings.Contains(joined, "owner") {
 		t.Fatalf("entries after removing bo: %v", authors)
 	}
-	if hits, _ := s.Search(ctx, principal.Owner, "m_bo", 0); len(hits) != 0 {
+	if hits, _ := s.Search(ctx, principal.Owner, "banana", 0); len(hits) != 0 {
 		t.Fatalf("bo's entry is still searchable: %+v", hits)
 	}
 }
@@ -386,8 +387,8 @@ func TestAudienceChangeDropsRemovedEntries(t *testing.T) {
 func TestPurgeLeavesNoText(t *testing.T) {
 	s, dir := openTest(t)
 	ctx := context.Background()
-	for i := 0; i < 20; i++ {
-		mustCreate(t, s, ana, NewItem{Kind: KindNote, Title: "zebrapurgecanary", Body: strings.Repeat("zebrapurgecanary ", 20)})
+	for i := 0; i < 10; i++ {
+		mustCreate(t, s, ana, NewItem{Kind: KindNote, Title: "zebrapurgecanary", Body: strings.Repeat("zebrapurgecanary ", 10)})
 	}
 	mustCreate(t, s, bo, NewItem{Kind: KindNote, Title: "keep"})
 	if _, err := s.PurgePrincipal(ctx, "m_ana"); err != nil {

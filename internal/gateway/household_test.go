@@ -152,7 +152,7 @@ func TestHouseholdWithoutMembers(t *testing.T) {
 		t.Fatal("owner shares without members")
 	}
 	sv, rl := h.For(principal.Owner)
-	if _, err := sv.Create(context.Background(), shared.NewItem{Kind: shared.KindNote, Title: "x"}); !errors.Is(err, errNoSharing) {
+	if _, err := sv.Create(turnCtx(principal.Owner, true), shared.NewItem{Kind: shared.KindNote, Title: "x"}); !errors.Is(err, errNoSharing) {
 		t.Fatalf("create without members: %v", err)
 	}
 	if _, err := sv.List(context.Background(), "", 0); !errors.Is(err, errNoSharing) {
