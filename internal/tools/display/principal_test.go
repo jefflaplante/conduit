@@ -47,7 +47,7 @@ func TestMemberWidgetSeesNoHomeScreen(t *testing.T) {
 	ownerLive := principal.With(approval.WithInteractiveOrigin(sessionCtx(), approval.Origin{Source: "test"}), principal.Owner)
 	put := map[string]interface{}{
 		"action": "put", "id": "owner-tile", "slot": "home",
-		"root": map[string]interface{}{"type": "text", "text": "CANARY-OWNER-HOME"},
+		"root": map[string]interface{}{"type": "text", "value": "CANARY-OWNER-HOME"},
 	}
 	if res, _ := widget.Execute(ownerLive, put); !res.Success {
 		t.Fatalf("owner put: %+v", res)
