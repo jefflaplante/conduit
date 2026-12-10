@@ -22,8 +22,9 @@ import (
 // scan of the connection map and, only when a threads.v1 connection of any
 // principal is open, one indexed SELECT of the thread by session key and a
 // thread.busy frame to that principal's connections; a chat from a
-// threads.v1 connection costs one more indexed SELECT (archived and Main
-// checks); a /reset or compaction of a thread's session one UPDATE.
+// threads.v1 connection costs two indexed SELECTs (Main and archived
+// checks) plus a session read when it is sent in Main; a /reset or
+// compaction of a thread's session one UPDATE.
 
 // threadRetentionInterval is how often archived threads are checked
 // against their retention.

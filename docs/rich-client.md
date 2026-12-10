@@ -1743,9 +1743,10 @@ logged above debug level and never reach a system prompt.
 transcript hooks stop at one atomic load. Once threads exist, every turn
 start and end scans the connection map and, only while a `threads.v1`
 connection is open, reads the thread by session key (one indexed SELECT)
-and sends `thread.busy`; a chat from a `threads.v1` connection reads the
-thread once more (archived and Main checks); a `/reset` or compaction of a
-thread's session is one UPDATE.
+and sends `thread.busy`; a chat from a `threads.v1` connection costs two
+indexed SELECTs (Main and archived checks) plus a session read when sent in
+Main; chats from other connections cost nothing; a `/reset` or compaction
+of a thread's session is one UPDATE.
 
 **Main** (`id: "main"`) is the principal's one shared conversation: the
 session a keyless chat of the principal's chat goes to, including a topic
