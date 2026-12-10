@@ -188,7 +188,8 @@ func (g *Gateway) handleWebSocketCommandFromChat(ctx context.Context, client *Cl
 	case text == "/topic" || text == "/home" || strings.HasPrefix(text, "/topic ") || strings.HasPrefix(text, "/home "):
 		// conduit-tui-topics-c90u: shared with channel ingress (conduit-43vk).
 		// Only owner-role tokens reach other chats' topics (H1).
-		topicCtx := ctx
+		// A Main move this causes names this connection (thread_op by).
+		topicCtx := withThreadCause(ctx, client.ClientName())
 		if client.Owner {
 			topicCtx = withTopicOwnerAccess(ctx)
 		}

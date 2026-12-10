@@ -239,7 +239,7 @@ func (g *Gateway) topicSwitch(ctx context.Context, sc topicScope, slugIn string)
 	if err := store.SetPointer(chat, tp.Slug); err != nil {
 		return "", err
 	}
-	g.threadsPointerMoved()
+	g.threadsPointerMoved(ctx)
 
 	if created {
 		return fmt.Sprintf("🧵 Topic: %s — new", topicSlugRef(tp.Slug)), nil
@@ -267,7 +267,7 @@ func (g *Gateway) topicGoHome(ctx context.Context, sc topicScope) (string, error
 	if err := store.SetPointer(chat, ""); err != nil {
 		return "", err
 	}
-	g.threadsPointerMoved()
+	g.threadsPointerMoved(ctx)
 	return "🏠 Back home.", nil
 }
 
@@ -285,7 +285,7 @@ func (g *Gateway) topicPark(ctx context.Context, sc topicScope, slug string) (st
 	if _, err := g.topicStore().ClearPointersTo(tp.Slug); err != nil {
 		return "", err
 	}
-	g.threadsPointerMoved()
+	g.threadsPointerMoved(ctx)
 	return fmt.Sprintf("🅿️ Parked %s. Summary: %s", topicSlugRef(tp.Slug), summary), nil
 }
 
@@ -308,7 +308,7 @@ func (g *Gateway) topicClose(ctx context.Context, sc topicScope, slug string) (s
 	if _, err := g.topicStore().ClearPointersTo(tp.Slug); err != nil {
 		return "", err
 	}
-	g.threadsPointerMoved()
+	g.threadsPointerMoved(ctx)
 	return fmt.Sprintf("📦 Closed %s. Final summary: %s", topicSlugRef(tp.Slug), summary), nil
 }
 
