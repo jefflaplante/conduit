@@ -64,7 +64,7 @@ func TestHousekeepingEndpoint_ReportAndSummary(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &rep); err != nil {
 		t.Fatal(err)
 	}
-	if rep.Scheduler.Enabled || len(rep.Tasks) != 8 || rep.Inventory == nil || len(rep.Inventory.Databases) == 0 ||
+	if rep.Scheduler.Enabled || len(rep.Tasks) != 10 || rep.Inventory == nil || len(rep.Inventory.Databases) == 0 ||
 		rep.Inventory.Databases[0].Name != "gateway" || !rep.Inventory.Databases[0].Present {
 		t.Fatalf("report = %+v", rep)
 	}
@@ -104,8 +104,9 @@ func TestHousekeeping_SchedulerEnabledRunsAndRecords(t *testing.T) {
 	}
 	report := svc.report(ctx, true)
 	for _, ts := range report.Tasks {
-		if ts.Spec.Legacy {
-			// The existing CLI tasks are listed, never run here.
+		if ts.Spec.Legacy || ts.Spec.Host == housekeeping.HostCLI {
+			// The existing CLI tasks and the CLI-only tasks (scheduled
+			// backups) are listed, never run here.
 			if ts.LastRun != nil {
 				t.Errorf("%s ran in the gateway: %+v", ts.Spec.Name, ts.LastRun)
 			}
