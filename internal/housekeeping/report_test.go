@@ -32,7 +32,7 @@ func TestJudge_Thresholds(t *testing.T) {
 		Backups: &Backups{Count: 2, Newest: &old},
 		Disk:    Disk{Path: "/data", TotalBytes: 100, FreeBytes: 4, FreePct: 4},
 		Tasks: []TaskStatus{
-			{Spec: Spec{Name: "db_integrity"}, LastRun: &Run{Outcome: OutcomeFailed, Summary: "row 3 missing from index"}},
+			{Spec: Spec{Name: "db_integrity"}, LastRun: &Run{Outcome: OutcomeFailed, Summary: IntegrityFailedMark + "; checked 1 database(s); 1 failed: gateway: row 3 missing from index"}},
 			{Spec: Spec{Name: "db_optimize"}, LastRun: &Run{Outcome: OutcomeOK}, LastSuccess: &Run{Outcome: OutcomeOK, Finished: now.Add(-time.Hour)}},
 		},
 		Scheduler: SchedulerInfo{Enabled: true},
@@ -194,5 +194,84 @@ func TestHumanBytes(t *testing.T) {
 		if got := HumanBytes(n); got != want {
 			t.Errorf("HumanBytes(%d) = %s, want %s", n, got, want)
 		}
+	}
+}
+
+// M3: only an actual integrity failure is critical; a check that could not
+// open a database is a plain failure (warn), and an incomplete check is a
+// task warning.
+func TestJudge_IntegritySeverities(t *testing.T) {
+	now := time.Date(2026, 3, 1, 3, 0, 0, 0, time.UTC)
+	rep := &Report{Inventory: &Inventory{}, Tasks: []TaskStatus{
+		{Spec: Spec{Name: "db_integrity"}, LastRun: &Run{Outcome: OutcomeFailed, Summary: "checked 0 database(s); 1 failed: brain: unable to open"}},
+		{Spec: Spec{Name: "fts_optimize"}, LastRun: &Run{Outcome: OutcomeOK, Warnings: []string{"brain: integrity check incomplete (timed out after 5m0s)"}}},
+	}}
+	got := codes(Judge(rep, DefaultThresholds(), now))
+	if !strings.Contains(got, "task_failed/warn/db_integrity") || strings.Contains(got, "crit") || !strings.Contains(got, "task_warning/warn/fts_optimize") {
+		t.Fatalf("warnings = %s", got)
+	}
+}
+
+// M4: the existing CLI tasks' last success is watched whether the
+// scheduler is on or not.
+func TestJudge_NightlyMaintenanceNotRunning(t *testing.T) {
+	now := time.Date(2026, 3, 10, 3, 0, 0, 0, time.UTC)
+	legacy := func(ago time.Duration) TaskStatus {
+		ts := TaskStatus{Spec: Spec{Name: "session_cleanup", Legacy: true}}
+		if ago > 0 {
+			r := &Run{Outcome: OutcomeOK, Trigger: TriggerCLI, Finished: now.Add(-ago)}
+			ts.LastRun, ts.LastSuccess = r, r
+		}
+		return ts
+	}
+	for _, c := range []struct {
+		name  string
+		ago   time.Duration
+		sched bool
+		warn  bool
+	}{
+		{"never ran", 0, false, true},
+		{"ran last night", 20 * time.Hour, false, false},
+		{"stale, scheduler off", 4 * 24 * time.Hour, false, true},
+		{"stale, scheduler on", 4 * 24 * time.Hour, true, true},
+	} {
+		rep := &Report{Inventory: &Inventory{}, Tasks: []TaskStatus{legacy(c.ago)}, Scheduler: SchedulerInfo{Enabled: c.sched}}
+		got := strings.Contains(codes(Judge(rep, DefaultThresholds(), now)), "maintenance_not_running")
+		if got != c.warn {
+			t.Errorf("%s: warned = %v, want %v", c.name, got, c.warn)
+		}
+	}
+	th := DefaultThresholds()
+	th.CLIStaleDays = 0
+	rep := &Report{Inventory: &Inventory{}, Tasks: []TaskStatus{legacy(0)}}
+	if strings.Contains(codes(Judge(rep, th, now)), "maintenance_not_running") {
+		t.Error("cli_stale_days 0 still warns")
+	}
+}
+
+// Low: the run history never keeps a member id; members' databases are
+// one folded entry, and growth compares the folded forms.
+func TestInventory_ForHistoryFoldsMembers(t *testing.T) {
+	inv := &Inventory{Databases: []DBStats{
+		{Name: "gateway", Kind: KindGateway, Bytes: 10},
+		{Name: "member_brain:m_alpha", Kind: KindMemberBrain, Member: "m_alpha", Path: "/d/members/m_alpha/brain.db", Bytes: 5, Present: true,
+			Tables: []TableCount{{Name: "brain_ltm", Rows: 3}}},
+		{Name: "member_brain:m_beta", Kind: KindMemberBrain, Member: "m_beta", Bytes: 7, Present: true},
+	}}
+	h := inv.ForHistory()
+	b, _ := json.Marshal(h)
+	if strings.Contains(string(b), "m_alpha") || strings.Contains(string(b), "m_beta") || strings.Contains(string(b), "brain_ltm") {
+		t.Fatalf("history inventory carries member detail: %s", b)
+	}
+	if len(h.Databases) != 2 || h.Databases[1].Name != MemberBrainsName || h.Databases[1].Bytes != 12 {
+		t.Fatalf("folded = %+v", h.Databases)
+	}
+	if len(inv.Databases) != 3 {
+		t.Fatal("ForHistory changed the live inventory")
+	}
+	prev := &Inventory{Databases: []DBStats{{Name: MemberBrainsName, Kind: KindMemberBrain, Bytes: 2}}}
+	rep := Build(BuildInput{Now: time.Now(), Inventory: inv, Previous: prev, Thresholds: DefaultThresholds()})
+	if len(rep.Growth) != 1 || rep.Growth[0].Name != "db:"+MemberBrainsName || rep.Growth[0].Bytes != 10 {
+		t.Fatalf("growth = %+v", rep.Growth)
 	}
 }

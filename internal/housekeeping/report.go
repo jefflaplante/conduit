@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -32,6 +33,10 @@ type Thresholds struct {
 	DiskFreeWarnPct float64 `json:"disk_free_warn_pct"`
 	DiskFreeCritPct float64 `json:"disk_free_crit_pct"`
 	StaleRunDays    int     `json:"stale_run_days"` // scheduler on, no successful run
+	// CLIStaleDays: no successful run of the existing `conduit maintenance`
+	// tasks (session cleanup and the others: only the CLI runs them) in
+	// this many days; 0 = off.
+	CLIStaleDays int `json:"cli_stale_days"`
 }
 
 // DefaultThresholds are the design's defaults.
@@ -42,6 +47,7 @@ func DefaultThresholds() Thresholds {
 		BackupAgeDays:   7,
 		DiskFreeWarnPct: 15, DiskFreeCritPct: 5,
 		StaleRunDays: 3,
+		CLIStaleDays: 3,
 	}
 }
 
@@ -138,7 +144,7 @@ func Build(in BuildInput) *Report {
 	if in.Previous != nil {
 		t := in.Previous.Taken
 		rep.PreviousAt = &t
-		rep.Growth = growth(in.Previous, rep.Inventory)
+		rep.Growth = growth(in.Previous, rep.Inventory.ForHistory())
 	}
 	var lastRun *time.Time
 	if in.Runner != nil {
@@ -221,23 +227,46 @@ func Judge(rep *Report, th Thresholds, now time.Time) []Warning {
 			add("disk_free", SevWarn, d.Path, "%.1f%% free (%s)", d.FreePct, HumanBytes(int64(d.FreeBytes)))
 		}
 	}
-	var newestOK time.Time
+	var newestOK, newestCLI time.Time
+	legacy := 0
 	for _, t := range rep.Tasks {
-		if t.LastSuccess != nil && !t.Spec.Legacy && t.LastSuccess.Finished.After(newestOK) {
+		if t.Spec.Legacy {
+			legacy++
+			if t.LastSuccess != nil && t.LastSuccess.Finished.After(newestCLI) {
+				newestCLI = t.LastSuccess.Finished
+			}
+		} else if t.LastSuccess != nil && t.LastSuccess.Finished.After(newestOK) {
 			newestOK = t.LastSuccess.Finished
 		}
-		if t.LastRun == nil || t.LastRun.Outcome != OutcomeFailed {
+		if t.LastRun == nil {
 			continue
 		}
-		sev := SevWarn
-		if t.Spec.Name == "db_integrity" {
-			sev = SevCrit
+		if t.LastRun.Outcome == OutcomeFailed {
+			sev := SevWarn
+			if strings.Contains(t.LastRun.Summary, IntegrityFailedMark) {
+				sev = SevCrit
+			}
+			add("task_failed", sev, t.Spec.Name, "last run %s failed: %s", t.LastRun.Started.UTC().Format(time.RFC3339), t.LastRun.Summary)
 		}
-		add("task_failed", sev, t.Spec.Name, "last run %s failed: %s", t.LastRun.Started.UTC().Format(time.RFC3339), t.LastRun.Summary)
+		for _, tw := range t.LastRun.Warnings {
+			add("task_warning", SevWarn, t.Spec.Name, "%s", tw)
+		}
 	}
-	if rep.Scheduler.Enabled && th.StaleRunDays > 0 && len(rep.Tasks) > 0 {
+	if rep.Scheduler.Enabled && th.StaleRunDays > 0 && len(rep.Tasks) > legacy {
 		if newestOK.IsZero() || now.Sub(newestOK) > time.Duration(th.StaleRunDays)*24*time.Hour {
 			add("scheduler_stale", SevWarn, "scheduler", "no successful housekeeping run in %d days", th.StaleRunDays)
+		}
+	}
+	// The existing tasks run only from `conduit maintenance run` (the
+	// nightly timer): the scheduler never runs them, so this is checked
+	// whether it is on or not.
+	if legacy > 0 && th.CLIStaleDays > 0 {
+		switch {
+		case newestCLI.IsZero():
+			add("maintenance_not_running", SevWarn, "nightly maintenance", "no successful `conduit maintenance run` recorded (is the timer installed?)")
+		case now.Sub(newestCLI) > time.Duration(th.CLIStaleDays)*24*time.Hour:
+			add("maintenance_not_running", SevWarn, "nightly maintenance", "no successful `conduit maintenance run` since %s (%d days)",
+				newestCLI.UTC().Format(time.RFC3339), int(now.Sub(newestCLI).Hours()/24))
 		}
 	}
 	return w

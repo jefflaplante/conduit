@@ -1,6 +1,7 @@
 package housekeeping
 
 import (
+	"fmt"
 	"testing"
 	"time"
 )
@@ -78,6 +79,9 @@ func TestDue(t *testing.T) {
 	}{
 		{"never ran", TaskState{}, true},
 		{"ran 2h ago", TaskState{LastRun: run(2*time.Hour, OutcomeOK), LastSuccess: run(2*time.Hour, OutcomeOK)}, false},
+		// Within the tolerance (min(every/8, 2h) = 2h for a day): due.
+		{"ran 22h30m ago", TaskState{LastRun: run(22*time.Hour+30*time.Minute, OutcomeOK), LastSuccess: run(22*time.Hour+30*time.Minute, OutcomeOK)}, true},
+		{"ran 21h ago", TaskState{LastRun: run(21*time.Hour, OutcomeOK), LastSuccess: run(21*time.Hour, OutcomeOK)}, false},
 		{"ran 25h ago", TaskState{LastRun: run(25*time.Hour, OutcomeOK), LastSuccess: run(25*time.Hour, OutcomeOK)}, true},
 		// Failed 30 min ago after an old success: wait for the backoff,
 		// not "success was long ago, run again now".
@@ -117,5 +121,70 @@ func TestFoldStates(t *testing.T) {
 	}
 	if b := st["b"]; b.FailStreak != 0 || b.LastSuccess == nil || b.LastSuccess.ID != 7 {
 		t.Fatalf("b = %+v", b)
+	}
+}
+
+func TestTolerance(t *testing.T) {
+	for every, want := range map[time.Duration]time.Duration{
+		time.Hour: 7*time.Minute + 30*time.Second, 24 * time.Hour: 2 * time.Hour, 7 * 24 * time.Hour: 2 * time.Hour, 0: 0,
+	} {
+		if got := Tolerance(every); got != want {
+			t.Errorf("Tolerance(%v) = %v, want %v", every, got, want)
+		}
+	}
+}
+
+// H1: thirty nights of a timer at 03:00 ± 15 min, with the tasks before
+// ours taking 0-40 minutes: the daily task runs every night and the weekly
+// one every 7th night, never skipping or doubling.
+func TestDue_NightlyJitterNeverSkips(t *testing.T) {
+	daily := Spec{Name: "daily", Every: 24 * time.Hour, Policy: PolicyOn}
+	weekly := Spec{Name: "weekly", Every: 7 * 24 * time.Hour, Policy: PolicyOn}
+	states := map[string]TaskState{}
+	ran := map[string][]int{}
+	base := time.Date(2026, 1, 1, 3, 0, 0, 0, time.UTC)
+	// Deterministic pseudo-random jitter and durations (worst cases included:
+	// late one night, early the next).
+	jitter := []int{15, -15, 3, -14, 15, -15, 0, 7, -9, 14, -15, 15, -1, 12, -13, 15, -15, 4, 9, -12, 15, -15, -2, 6, 11, -15, 15, -8, 2, -15}
+	before := []int{40, 0, 22, 0, 35, 1, 40, 0, 18, 30, 0, 40, 5, 12, 0, 39, 0, 25, 3, 40, 0, 40, 10, 0, 33, 0, 40, 2, 20, 0}
+	for night := 0; night < 30; night++ {
+		now := base.AddDate(0, 0, night).Add(time.Duration(jitter[night]+before[night]) * time.Minute)
+		for _, s := range []Spec{daily, weekly} {
+			if Due(s, states[s.Name], now) {
+				r := &Run{Task: s.Name, Started: now, Finished: now.Add(time.Minute), Outcome: OutcomeOK}
+				states[s.Name] = TaskState{LastRun: r, LastSuccess: r}
+				ran[s.Name] = append(ran[s.Name], night)
+			}
+		}
+	}
+	if len(ran["daily"]) != 30 {
+		t.Fatalf("daily ran on nights %v, want all 30", ran["daily"])
+	}
+	want := []int{0, 7, 14, 21, 28}
+	if fmt.Sprint(ran["weekly"]) != fmt.Sprint(want) {
+		t.Fatalf("weekly ran on nights %v, want %v", ran["weekly"], want)
+	}
+}
+
+func TestWindow_SpringForwardGapOpensAfterGap(t *testing.T) {
+	la, err := time.LoadLocation("America/Los_Angeles")
+	if err != nil {
+		t.Skip("no tzdata:", err)
+	}
+	// 2026-03-08: clocks go from 02:00 to 03:00; 02:15-02:45 never exists.
+	w, err := ParseWindow("02:15-02:45", la)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gapEnd := time.Date(2026, 3, 8, 10, 0, 0, 0, time.UTC) // 03:00 PDT
+	if !w.Contains(gapEnd) || !w.Contains(gapEnd.Add(29*time.Minute)) {
+		t.Fatal("window skipped on the spring-forward day")
+	}
+	if w.Contains(gapEnd.Add(30*time.Minute)) || w.Contains(gapEnd.Add(-time.Minute)) {
+		t.Fatal("shifted window longer than usual or opened early")
+	}
+	// An ordinary day is unchanged.
+	if w.Contains(time.Date(2026, 3, 9, 3, 0, 0, 0, la)) || !w.Contains(time.Date(2026, 3, 9, 2, 20, 0, 0, la)) {
+		t.Fatal("ordinary day changed")
 	}
 }

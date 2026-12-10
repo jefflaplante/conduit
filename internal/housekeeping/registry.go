@@ -89,6 +89,21 @@ type Task interface {
 
 var nameRe = regexp.MustCompile(`^[a-z][a-z0-9_]{1,47}$`)
 
+// LegacyTaskNames are the `conduit maintenance` tasks that predate the
+// registry. Only they may be Legacy (keep their old defaults, run by name
+// as they always did, never run by the in-process scheduler); any other
+// task goes through the registry's deletion rules.
+var LegacyTaskNames = []string{"session_cleanup", "thread_retention", "fts_rebuild", "database_maintenance"}
+
+func isLegacyName(name string) bool {
+	for _, n := range LegacyTaskNames {
+		if n == name {
+			return true
+		}
+	}
+	return false
+}
+
 // Registry holds tasks in registration order.
 type Registry struct {
 	mu    sync.RWMutex
@@ -111,6 +126,8 @@ func Validate(s Spec) error {
 		return fmt.Errorf("housekeeping: task %s has no description", s.Name)
 	case s.Policy != PolicyOn && s.Policy != PolicyReport && s.Policy != PolicyOff:
 		return fmt.Errorf("housekeeping: task %s has policy %q (on, report or off)", s.Name, s.Policy)
+	case s.Legacy && !isLegacyName(s.Name):
+		return fmt.Errorf("housekeeping: task %s cannot be Legacy (only %v are)", s.Name, LegacyTaskNames)
 	case s.Every < 0:
 		return fmt.Errorf("housekeeping: task %s has a negative interval", s.Name)
 	case s.Destructive && !s.DryRun:
@@ -168,14 +185,21 @@ func (r *Registry) Names() []string {
 type Override struct {
 	Every   time.Duration // 0 = the spec's
 	Enabled *bool         // nil = the spec's policy decides
+	// Policy, when set, replaces the policy (tasks.<name>.policy): the only
+	// way to let a destructive task delete. Legacy tasks ignore it.
+	Policy Policy
 }
 
-// Effective applies o to s: Every replaced when set; Enabled false turns
-// the task off, Enabled true turns an off task on (report for destructive
-// tasks: deleting needs a Phase B/C policy, not this switch).
+// Effective applies o to s: Every replaced when set; Policy replaced when
+// set (not for legacy tasks); Enabled false turns the task off, Enabled
+// true turns an off task on (report for destructive tasks: deleting needs
+// policy "on", not this switch).
 func Effective(s Spec, o Override) Spec {
 	if o.Every > 0 {
 		s.Every = o.Every
+	}
+	if o.Policy != "" && !s.Legacy {
+		s.Policy = o.Policy
 	}
 	if o.Enabled != nil {
 		switch {

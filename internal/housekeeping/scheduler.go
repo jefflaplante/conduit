@@ -57,6 +57,15 @@ func (s *Scheduler) gate(now time.Time) string {
 			return why
 		}
 	}
+	// A `conduit maintenance run` waiting for the lease goes first: the
+	// scheduler stops between tasks and releases it.
+	if w, ok := s.Runner.Lease.(Waiters); ok {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		if info, err := w.Waiting(ctx, now); err == nil && info != nil && info.Holder != s.Runner.Holder {
+			return "yielding to " + info.Holder + ", waiting for the lease"
+		}
+	}
 	return ""
 }
 

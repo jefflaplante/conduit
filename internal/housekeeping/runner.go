@@ -18,11 +18,17 @@ const (
 
 // Gate is asked before every task of a scheduled run. It returns "" to go
 // on, or why the run must stop now (draining, turns processing, outside the
-// window). The remaining tasks stay due and run at the next tick.
+// window, a CLI run waiting for the lease). The remaining tasks stay due and
+// run at the next tick.
 type Gate func(now time.Time) (stop string)
 
 // ErrBusy is returned when a run is already in progress in this process.
 var ErrBusy = errors.New("housekeeping: a run is already in progress")
+
+// ErrRefused is returned when a request asks for something the rules forbid
+// (deleting with a task whose policy is off or report, deleting from the
+// agent's tool shell).
+var ErrRefused = errors.New("housekeeping: refused")
 
 // Runner runs tasks from a registry under the lease and records each run.
 // One Runner serves one process; Run is single-flight.
@@ -36,11 +42,11 @@ type Runner struct {
 	TaskTimeout time.Duration // 0 = DefaultTaskTimeout
 	Budget      time.Duration // 0 = DefaultRunBudget
 	Now         func() time.Time
-	// Logf, when set, gets one line per task.
+	// Logf, when set, gets one line per task and every lease problem.
 	Logf func(format string, args ...any)
 
-	// renewEvery overrides LeaseTTL/3 (tests).
-	renewEvery time.Duration
+	// leaseTTL and renewEvery override LeaseTTL and LeaseTTL/3 (tests).
+	leaseTTL, renewEvery time.Duration
 
 	mu sync.Mutex
 }
@@ -48,8 +54,8 @@ type Runner struct {
 // Request says what to run.
 type Request struct {
 	Trigger Trigger
-	// Tasks names tasks to run now whatever their schedule or policy (in
-	// this order). Empty means every due task in registry order.
+	// Tasks names tasks to run now whatever their schedule (in this
+	// order). Empty means every due task in registry order.
 	Tasks []string
 	// IncludeLegacy lets a due-task run include Legacy tasks (the CLI);
 	// the in-process scheduler leaves it false.
@@ -57,7 +63,14 @@ type Request struct {
 	// DryRun asks every task for a plan only. Dry runs take no lease and
 	// record nothing: they change nothing, gateway.db included.
 	DryRun bool
-	Gate   Gate
+	// Apply lets a named destructive (non-legacy) task delete. Without it
+	// a named destructive task runs as a dry run. It is refused for a task
+	// whose policy is off or report, and from the agent's tool shell.
+	Apply bool
+	// ToolShell is true when the caller runs inside the agent's Bash tool
+	// (CONDUIT_TOOL_SHELL): destructive tasks then never delete.
+	ToolShell bool
+	Gate      Gate
 	// LeaseWait is how long to wait for a held lease (0 = fail at once).
 	LeaseWait time.Duration
 }
@@ -78,6 +91,9 @@ type RunReport struct {
 	Runs     []TaskRun `json:"runs"`
 	// NotDue lists due-run candidates that were not due yet.
 	NotDue []string `json:"not_due,omitempty"`
+	// NotRun lists tasks the run meant to run but did not reach (it
+	// stopped early: see Stopped).
+	NotRun []string `json:"not_run,omitempty"`
 	// Stopped says why the run ended before its last task ("" = it did not).
 	Stopped string `json:"stopped,omitempty"`
 }
@@ -106,6 +122,13 @@ func (r *Runner) logf(format string, args ...any) {
 	}
 }
 
+func (r *Runner) ttl() time.Duration {
+	if r.leaseTTL > 0 {
+		return r.leaseTTL
+	}
+	return LeaseTTL
+}
+
 // Spec returns t's spec with the owner's override applied.
 func (r *Runner) Spec(t Task) Spec {
 	s := t.Spec()
@@ -120,17 +143,31 @@ func (r *Runner) States(ctx context.Context) (map[string]TaskState, error) {
 	return r.History.States(ctx)
 }
 
-// plan resolves the tasks a request runs.
-func (r *Runner) plan(ctx context.Context, req Request) (tasks []Task, notDue []string, err error) {
+// planned is one task of a run with how it runs.
+type planned struct {
+	task Task
+	dry  bool
+}
+
+// plan resolves the tasks a request runs and how (dry or not), enforcing
+// the deletion rules before anything runs.
+func (r *Runner) plan(ctx context.Context, req Request) (tasks []planned, notDue []string, err error) {
 	if len(req.Tasks) > 0 {
 		for _, name := range req.Tasks {
 			t, ok := r.Registry.Get(name)
 			if !ok {
 				return nil, nil, fmt.Errorf("housekeeping: unknown task %q (tasks: %v)", name, r.Registry.Names())
 			}
-			tasks = append(tasks, t)
+			dry, err := namedDry(r.Spec(t), req)
+			if err != nil {
+				return nil, nil, err
+			}
+			tasks = append(tasks, planned{t, dry})
 		}
 		return tasks, nil, nil
+	}
+	if req.Apply {
+		return nil, nil, fmt.Errorf("%w: --apply needs a task name", ErrRefused)
 	}
 	states, err := r.States(ctx)
 	if err != nil {
@@ -148,15 +185,49 @@ func (r *Runner) plan(ctx context.Context, req Request) (tasks []Task, notDue []
 			}
 			continue
 		}
-		tasks = append(tasks, t)
+		tasks = append(tasks, planned{t, dueDry(s, req)})
 	}
 	return tasks, notDue, nil
 }
 
+// dueDry decides whether a due task runs as a dry run: always under a dry
+// run; a destructive (non-legacy) task whose policy is not on, or that runs
+// from the agent's tool shell.
+func dueDry(s Spec, req Request) bool {
+	switch {
+	case req.DryRun:
+		return true
+	case !s.Destructive || s.Legacy:
+		return false
+	}
+	return s.Policy != PolicyOn || req.ToolShell
+}
+
+// namedDry decides how a task named in the request runs. Legacy tasks run
+// as they always did. A destructive task deletes only with Apply, only when
+// its policy is on and never from the agent's tool shell; without Apply it
+// is a dry run.
+func namedDry(s Spec, req Request) (bool, error) {
+	switch {
+	case req.DryRun:
+		return true, nil
+	case !s.Destructive || s.Legacy:
+		return false, nil
+	case !req.Apply:
+		return true, nil
+	case s.Policy != PolicyOn:
+		return false, fmt.Errorf("%w: task %s deletes and its policy is %q; set maintenance.scheduler.tasks.%s.policy to \"on\" in the config to let it delete",
+			ErrRefused, s.Name, s.Policy, s.Name)
+	case req.ToolShell:
+		return false, fmt.Errorf("%w: task %s deletes, and destructive housekeeping is never applied from the agent's tool shell (CONDUIT_TOOL_SHELL is set)", ErrRefused, s.Name)
+	}
+	return false, nil
+}
+
 // Run runs the request's tasks under the lease. It returns ErrBusy when
 // this process already runs, a *LeaseHeldError when another holds the
-// lease, and otherwise a RunReport (task failures are in the report, not the
-// error).
+// lease, ErrRefused for a forbidden request, and otherwise a RunReport
+// (task failures are in the report, not the error).
 func (r *Runner) Run(ctx context.Context, req Request) (*RunReport, error) {
 	if !r.mu.TryLock() {
 		return nil, ErrBusy
@@ -173,13 +244,16 @@ func (r *Runner) Run(ctx context.Context, req Request) (*RunReport, error) {
 		return rep, nil
 	}
 
-	runCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
+	// leaseCtx ends when the lease is lost. It interrupts housekeeping
+	// tasks, never a legacy task mid-way (session cleanup, VACUUM): those
+	// finish and the run stops before the next task.
+	leaseCtx, leaseLost := context.WithCancel(context.Background())
+	defer leaseLost()
 	if r.Lease != nil && !req.DryRun {
-		if err := AcquireWait(ctx, r.Lease, r.Holder, LeaseTTL, req.LeaseWait, 5*time.Second, r.now); err != nil {
+		if err := AcquireWait(ctx, r.Lease, r.Holder, r.ttl(), req.LeaseWait, 5*time.Second, r.now); err != nil {
 			return nil, err
 		}
-		stopRenew := r.renew(runCtx, cancel)
+		stopRenew := r.renew(leaseCtx, leaseLost, r.now().Add(r.ttl()))
 		defer func() {
 			stopRenew()
 			// Released with a fresh context: the run's may be cancelled.
@@ -195,83 +269,135 @@ func (r *Runner) Run(ctx context.Context, req Request) (*RunReport, error) {
 	if budget <= 0 {
 		budget = DefaultRunBudget
 	}
-	budgetCtx, budgetCancel := context.WithTimeout(runCtx, budget)
+	budgetCtx, budgetCancel := context.WithTimeout(ctx, budget)
 	defer budgetCancel()
 
-	for _, t := range tasks {
+	for i, p := range tasks {
+		stop := ""
 		if req.Gate != nil {
-			if stop := req.Gate(r.now()); stop != "" {
-				rep.Stopped = stop
-				break
-			}
+			stop = req.Gate(r.now())
 		}
-		if err := budgetCtx.Err(); err != nil {
-			rep.Stopped = stopReason(ctx, runCtx, err)
+		switch {
+		case stop != "":
+		case leaseCtx.Err() != nil:
+			stop = "lease lost"
+		case ctx.Err() != nil:
+			stop = "cancelled"
+		case budgetCtx.Err() != nil:
+			stop = "run budget exhausted"
+		}
+		if stop != "" {
+			rep.Stopped = stop
+			for _, rest := range tasks[i:] {
+				rep.NotRun = append(rep.NotRun, rest.task.Spec().Name)
+			}
 			break
 		}
-		tr := r.runOne(budgetCtx, t, req)
-		rep.Runs = append(rep.Runs, tr)
-		if !req.DryRun && r.History != nil {
-			// Recorded with a fresh context so a cancelled run still
-			// leaves its last row.
-			recCtx, recCancel := context.WithTimeout(context.Background(), 5*time.Second)
-			if err := r.History.Record(recCtx, tr.Run); err != nil {
-				r.logf("housekeeping: record %s: %v", tr.Run.Task, err)
-			}
-			recCancel()
-		}
+		r.record(rep, r.runPlanned(budgetCtx, leaseCtx, p, req), req)
 	}
 	rep.Finished = r.now()
 	return rep, nil
 }
 
-func stopReason(parent, run context.Context, err error) string {
-	switch {
-	case parent.Err() != nil:
-		return "cancelled"
-	case run.Err() != nil:
-		return "lease lost"
-	case errors.Is(err, context.DeadlineExceeded):
-		return "run budget exhausted"
+// runPlanned runs p. A housekeeping task is cancelled when the lease is
+// lost; a legacy task is not (see Run).
+func (r *Runner) runPlanned(budgetCtx, leaseCtx context.Context, p planned, req Request) TaskRun {
+	if p.task.Spec().Legacy {
+		return r.runOne(budgetCtx, p, req)
 	}
-	return err.Error()
+	taskCtx, cancel := context.WithCancel(budgetCtx)
+	defer cancel()
+	unhook := context.AfterFunc(leaseCtx, cancel)
+	defer unhook()
+	return r.runOne(taskCtx, p, req)
 }
 
-// renew keeps the lease alive every LeaseTTL/3 until stopped; losing it
-// cancels the run.
-func (r *Runner) renew(ctx context.Context, cancel context.CancelFunc) (stop func()) {
+// record adds tr to the report and, unless dry, to the history (with a
+// fresh context so a cancelled run still leaves its last row).
+func (r *Runner) record(rep *RunReport, tr TaskRun, req Request) {
+	rep.Runs = append(rep.Runs, tr)
+	if req.DryRun || r.History == nil {
+		return
+	}
+	recCtx, recCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer recCancel()
+	if err := r.History.Record(recCtx, tr.Run); err != nil {
+		r.logf("housekeeping: record %s: %v", tr.Run.Task, err)
+	}
+}
+
+// renewMargin is how long before expiry renewal gives up and the run
+// stops: min(30 s, TTL/10).
+func renewMargin(ttl time.Duration) time.Duration {
+	if m := ttl / 10; m < 30*time.Second {
+		return m
+	}
+	return 30 * time.Second
+}
+
+// renew keeps the lease alive every TTL/3 until stopped. A renewal that
+// fails for a transient reason (busy, locked, a timeout on the statement)
+// is retried with a short backoff until shortly before the lease expires;
+// only a lost lease (another holder, or expired) or running out of time
+// calls lost. Every failure is logged.
+func (r *Runner) renew(ctx context.Context, lost context.CancelFunc, expires time.Time) (stop func()) {
+	ttl := r.ttl()
+	every := r.renewEvery
+	if every <= 0 {
+		every = ttl / 3
+	}
 	done := make(chan struct{})
 	var wg sync.WaitGroup
 	wg.Add(1)
+	wait := func(d time.Duration) bool {
+		t := time.NewTimer(d)
+		defer t.Stop()
+		select {
+		case <-done:
+			return false
+		case <-ctx.Done():
+			return false
+		case <-t.C:
+			return true
+		}
+	}
 	go func() {
 		defer wg.Done()
-		every := r.renewEvery
-		if every <= 0 {
-			every = LeaseTTL / 3
-		}
-		tick := time.NewTicker(every)
-		defer tick.Stop()
-		for {
-			select {
-			case <-done:
-				return
-			case <-ctx.Done():
-				return
-			case <-tick.C:
-				if err := r.Lease.Renew(ctx, r.Holder, r.now(), LeaseTTL); err != nil {
-					r.logf("housekeeping: %v; stopping the run", err)
-					cancel()
+		for wait(every) {
+			backoff := min(max(every/30, time.Millisecond), time.Second)
+			for {
+				rctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+				err := r.Lease.Renew(rctx, r.Holder, r.now(), ttl)
+				cancel()
+				if err == nil {
+					expires = r.now().Add(ttl)
+					break
+				}
+				if errors.Is(err, ErrLeaseHeld) {
+					r.logf("housekeeping: lease lost (%v); stopping the run", err)
+					lost()
 					return
 				}
+				if !r.now().Add(backoff).Before(expires.Add(-renewMargin(ttl))) {
+					r.logf("housekeeping: lease renewal failing until expiry (%v); stopping the run", err)
+					lost()
+					return
+				}
+				r.logf("housekeeping: lease renewal failed, retrying in %v: %v", backoff, err)
+				if !wait(backoff) {
+					return
+				}
+				backoff = min(backoff*2, 15*time.Second)
 			}
 		}
 	}()
 	return func() { close(done); wg.Wait() }
 }
 
-// runOne runs t with its timeout and turns the result into a Run.
-func (r *Runner) runOne(ctx context.Context, t Task, req Request) TaskRun {
-	s := r.Spec(t)
+// runOne runs one planned task with its timeout and turns the result into
+// a Run.
+func (r *Runner) runOne(ctx context.Context, p planned, req Request) TaskRun {
+	s := r.Spec(p.task)
 	timeout := s.Timeout
 	if timeout <= 0 {
 		timeout = r.TaskTimeout
@@ -279,22 +405,20 @@ func (r *Runner) runOne(ctx context.Context, t Task, req Request) TaskRun {
 	if timeout <= 0 {
 		timeout = DefaultTaskTimeout
 	}
-	// A destructive task whose policy is report runs as a dry run even
-	// when named explicitly: report is the owner's choice.
-	dry := req.DryRun || (s.Destructive && s.Policy == PolicyReport)
 	taskCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
 	start := r.now()
-	res := safeRun(taskCtx, t, dry)
+	res := safeRun(taskCtx, p.task, p.dry)
 	end := r.now()
 	if !res.OK && taskCtx.Err() != nil && ctx.Err() == nil {
 		res.Summary = fmt.Sprintf("timeout after %v: %s", timeout, res.Summary)
 	}
 	run := Run{
 		Task: s.Name, Trigger: req.Trigger, Holder: r.Holder,
-		Started: start, Finished: end, DryRun: dry,
+		Started: start, Finished: end, DryRun: p.dry,
 		Outcome: OutcomeOK, Summary: res.Summary, Removed: res.Removed, Reclaimed: res.Reclaimed,
+		Warnings: res.Warnings,
 	}
 	if !res.OK {
 		run.Outcome = OutcomeFailed
@@ -306,7 +430,10 @@ func (r *Runner) runOne(ctx context.Context, t Task, req Request) TaskRun {
 		run.Details = encodeDetails(res)
 	}
 	r.logf("housekeeping: task=%s outcome=%s dry_run=%v duration=%v %s",
-		s.Name, run.Outcome, dry, run.Duration().Round(time.Millisecond), run.Summary)
+		s.Name, run.Outcome, p.dry, run.Duration().Round(time.Millisecond), run.Summary)
+	for _, w := range res.Warnings {
+		r.logf("housekeeping: task=%s warning: %s", s.Name, w)
+	}
 	return TaskRun{Spec: s, Run: run, Result: res}
 }
 

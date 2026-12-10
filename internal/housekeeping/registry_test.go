@@ -35,8 +35,14 @@ func TestValidate_Rules(t *testing.T) {
 	}
 	legacy := ok
 	legacy.Destructive, legacy.Legacy = true, true
-	if err := Validate(legacy); err != nil {
-		t.Errorf("legacy destructive task (session_cleanup) refused: %v", err)
+	if err := Validate(legacy); err == nil || !strings.Contains(err.Error(), "cannot be Legacy") {
+		t.Errorf("Legacy accepted for %s: %v", legacy.Name, err)
+	}
+	for _, name := range LegacyTaskNames {
+		legacy.Name = name
+		if err := Validate(legacy); err != nil {
+			t.Errorf("legacy destructive task %s refused: %v", name, err)
+		}
 	}
 	capped := ok
 	capped.ModelCalls, capped.CostCapUSD = true, 0.25
@@ -75,6 +81,12 @@ func TestEffective_Overrides(t *testing.T) {
 	off := Spec{Name: "y_task", Policy: PolicyOff}
 	if got := Effective(off, Override{Enabled: &yes}); got.Policy != PolicyOn {
 		t.Fatalf("enable: %+v", got)
+	}
+	if got := Effective(Spec{Name: "p", Policy: PolicyReport, Destructive: true}, Override{Policy: PolicyOn}); got.Policy != PolicyOn {
+		t.Fatalf("policy override: %+v", got)
+	}
+	if got := Effective(Spec{Name: "session_cleanup", Policy: PolicyOn, Legacy: true}, Override{Policy: PolicyOff}); got.Policy != PolicyOn {
+		t.Fatalf("policy override applied to a legacy task: %+v", got)
 	}
 	// Enabling a destructive task never makes it delete: report only.
 	d := Spec{Name: "z_task", Policy: PolicyOff, Destructive: true, DryRun: true}

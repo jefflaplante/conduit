@@ -2,7 +2,9 @@ package housekeeping
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -49,13 +51,32 @@ type Lease interface {
 	Current(ctx context.Context, now time.Time) (*LeaseInfo, error)
 }
 
-// HolderID names this process: "<kind>:<host>:<pid>".
+// HolderID names this process: "<kind>:<host>:<pid>:<random>". The random
+// part keeps two processes apart that share a host name and pid (two
+// containers on one volume, a pid reused after a crash).
 func HolderID(kind string) string {
 	host, _ := os.Hostname()
 	if host == "" {
 		host = "unknown"
 	}
-	return fmt.Sprintf("%s:%s:%d", kind, host, os.Getpid())
+	var b [4]byte
+	_, _ = rand.Read(b[:])
+	return fmt.Sprintf("%s:%s:%d:%s", kind, host, os.Getpid(), hex.EncodeToString(b[:]))
+}
+
+// WaiterSuffix names the waiter row: a CLI run waiting for the lease writes
+// (LeaseName+WaiterSuffix, its holder id, expiry) so the in-process
+// scheduler stops between tasks and lets it in.
+const WaiterSuffix = ".waiter"
+
+// Waiters is implemented by leases that can record a waiting holder.
+type Waiters interface {
+	// MarkWaiting records holder as waiting until the given time.
+	MarkWaiting(ctx context.Context, holder string, until time.Time) error
+	// ClearWaiting removes holder's waiting record.
+	ClearWaiting(ctx context.Context, holder string) error
+	// Waiting returns the live waiter, or nil.
+	Waiting(ctx context.Context, now time.Time) (*LeaseInfo, error)
 }
 
 // SQLLease is a lease row in housekeeping_lease (gateway.db). Acquisition is
@@ -134,14 +155,49 @@ func (l *SQLLease) Current(ctx context.Context, now time.Time) (*LeaseInfo, erro
 	return &LeaseInfo{Holder: holder, Acquired: time.Unix(0, acq).UTC(), Expires: time.Unix(0, exp).UTC()}, nil
 }
 
+// MarkWaiting writes the waiter row (one waiter at a time: the newest).
+func (l *SQLLease) MarkWaiting(ctx context.Context, holder string, until time.Time) error {
+	_, err := l.db.ExecContext(ctx, `INSERT INTO housekeeping_lease (name, holder, acquired_ns, expires_ns)
+		VALUES (?, ?, ?, ?)
+		ON CONFLICT(name) DO UPDATE SET holder = excluded.holder, acquired_ns = excluded.acquired_ns, expires_ns = excluded.expires_ns`,
+		l.name+WaiterSuffix, holder, time.Now().UnixNano(), until.UnixNano())
+	return err
+}
+
+// ClearWaiting removes holder's waiter row.
+func (l *SQLLease) ClearWaiting(ctx context.Context, holder string) error {
+	_, err := l.db.ExecContext(ctx, `DELETE FROM housekeeping_lease WHERE name = ? AND holder = ?`, l.name+WaiterSuffix, holder)
+	return err
+}
+
+// Waiting returns the live waiter, or nil.
+func (l *SQLLease) Waiting(ctx context.Context, now time.Time) (*LeaseInfo, error) {
+	return (&SQLLease{db: l.db, name: l.name + WaiterSuffix}).Current(ctx, now)
+}
+
 // AcquireWait retries Acquire every poll until it succeeds, wait elapses or
-// ctx ends. wait <= 0 tries once.
+// ctx ends. wait <= 0 tries once. While it waits, a lease that implements
+// Waiters records holder as waiting, so an in-process scheduler holding the
+// lease stops between tasks and releases it.
 func AcquireWait(ctx context.Context, l Lease, holder string, ttl, wait, poll time.Duration, now func() time.Time) error {
 	deadline := now().Add(wait)
+	marked := false
+	defer func() {
+		if w, ok := l.(Waiters); ok && marked {
+			cctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_ = w.ClearWaiting(cctx, holder)
+		}
+	}()
 	for {
 		err := l.Acquire(ctx, holder, now(), ttl)
 		if err == nil || !errors.Is(err, ErrLeaseHeld) || wait <= 0 || !now().Before(deadline) {
 			return err
+		}
+		if w, ok := l.(Waiters); ok && !marked {
+			if w.MarkWaiting(ctx, holder, deadline) == nil {
+				marked = true
+			}
 		}
 		t := time.NewTimer(poll)
 		select {

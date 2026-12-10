@@ -3,6 +3,7 @@ package housekeeping
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -216,22 +217,201 @@ func TestRunner_ReportPolicyForcesDryRunForDestructive(t *testing.T) {
 	}
 }
 
-func TestRunner_LeaseLostStopsRun(t *testing.T) {
-	a := newTestTask("a_task", time.Hour)
-	a.fn = func(ctx context.Context) Result {
-		<-ctx.Done() // a long task, interrupted when the lease is lost
+// blockingTask returns a task that waits for its context to end (or for
+// d, when d > 0) and reports whether its context was cancelled.
+func blockingTask(name string, d time.Duration) *testTask {
+	t := newTestTask(name, time.Hour)
+	t.fn = func(ctx context.Context) Result {
+		if d > 0 {
+			select {
+			case <-ctx.Done():
+				return Result{OK: false, Summary: "interrupted"}
+			case <-time.After(d):
+				return Result{OK: true, Summary: "finished"}
+			}
+		}
+		<-ctx.Done()
 		return Result{OK: false, Summary: "interrupted"}
 	}
-	b := newTestTask("b_task", time.Hour)
+	return t
+}
+
+// H2: a lease held by another holder (or expired) stops the run at once.
+func TestRunner_LeaseLostStopsRun(t *testing.T) {
+	a, b := blockingTask("a_task", 0), newTestTask("b_task", time.Hour)
 	r, h, l, _ := newRunner(t, a, b)
-	r.renewEvery = time.Millisecond
-	l.renewErr = errors.New("lease row gone")
+	r.Now = nil // real time: the renewal loop runs on timers
+	r.leaseTTL, r.renewEvery = time.Second, 10*time.Millisecond
+	l.renewErr = fmt.Errorf("renew: %w (lost by test:1)", ErrLeaseHeld)
 	rep, err := r.Run(context.Background(), Request{Trigger: TriggerScheduler})
 	if err != nil || rep.Stopped != "lease lost" || len(rep.Runs) != 1 || b.count() != 0 {
 		t.Fatalf("lease lost: %+v, %v", rep, err)
 	}
+	if strings.Join(rep.NotRun, ",") != "b_task" {
+		t.Fatalf("not run = %v", rep.NotRun)
+	}
 	if runs := h.all(); len(runs) != 1 || runs[0].Outcome != OutcomeFailed {
 		t.Fatalf("history = %+v", runs)
+	}
+}
+
+// H2: transient renewal errors (busy, locked, timeouts) are retried and do
+// not stop the run when a later renewal succeeds.
+func TestRunner_TransientRenewalErrorsRetried(t *testing.T) {
+	a := blockingTask("a_task", 300*time.Millisecond)
+	r, _, l, _ := newRunner(t, a)
+	r.Now = nil
+	r.leaseTTL, r.renewEvery = 2*time.Second, 20*time.Millisecond
+	busy := errors.New("database is locked (5) (SQLITE_BUSY)")
+	l.renewErrs = []error{busy, busy, context.DeadlineExceeded, busy}
+	var logs []string
+	var mu sync.Mutex
+	r.Logf = func(f string, args ...any) { mu.Lock(); logs = append(logs, fmt.Sprintf(f, args...)); mu.Unlock() }
+	rep, err := r.Run(context.Background(), Request{Trigger: TriggerScheduler})
+	if err != nil || rep.Stopped != "" || rep.Failed() != 0 {
+		t.Fatalf("transient errors stopped the run: %+v, %v", rep, err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	retries := 0
+	for _, line := range logs {
+		if strings.Contains(line, "lease renewal failed, retrying") {
+			retries++
+		}
+	}
+	if retries != 4 {
+		t.Fatalf("each failure must be logged: %d retry lines in %v", retries, logs)
+	}
+}
+
+// H2: renewal that keeps failing gives up shortly before the lease expires.
+func TestRunner_RenewalFailingUntilExpiryStops(t *testing.T) {
+	a := blockingTask("a_task", 0)
+	r, _, l, _ := newRunner(t, a)
+	r.Now = nil
+	r.leaseTTL, r.renewEvery = 400*time.Millisecond, 20*time.Millisecond
+	l.renewErr = errors.New("database is locked")
+	start := time.Now()
+	rep, err := r.Run(context.Background(), Request{Trigger: TriggerScheduler})
+	if err != nil || len(rep.Runs) != 1 || rep.Runs[0].Run.Outcome != OutcomeFailed {
+		t.Fatalf("run = %+v, %v", rep, err)
+	}
+	// Stopped before expiry (TTL less the margin of TTL/10), not after.
+	if took := time.Since(start); took > 400*time.Millisecond {
+		t.Fatalf("renewal gave up after %v, past the lease's expiry", took)
+	}
+}
+
+// H2: losing the lease never interrupts a legacy task (session cleanup,
+// VACUUM) mid-way: it finishes, and the run stops before the next task.
+func TestRunner_LeaseLostDoesNotInterruptLegacyTask(t *testing.T) {
+	leg := blockingTask("database_maintenance", 150*time.Millisecond)
+	leg.spec.Legacy = true
+	b := newTestTask("b_task", time.Hour)
+	r, _, l, _ := newRunner(t, leg, b)
+	r.Now = nil
+	r.leaseTTL, r.renewEvery = time.Second, 10*time.Millisecond
+	l.renewErr = ErrLeaseHeld
+	rep, err := r.Run(context.Background(), Request{Trigger: TriggerCLI, IncludeLegacy: true})
+	if err != nil || len(rep.Runs) != 1 || rep.Runs[0].Run.Outcome != OutcomeOK || rep.Runs[0].Run.Summary != "finished" {
+		t.Fatalf("legacy task interrupted: %+v, %v", rep, err)
+	}
+	if rep.Stopped != "lease lost" || b.count() != 0 {
+		t.Fatalf("run went on after losing the lease: %+v", rep)
+	}
+}
+
+// M6: destructive tasks run by name never delete without --apply, never
+// with a policy that is not on, and never from the agent's tool shell.
+func TestRunner_DestructiveByNameRules(t *testing.T) {
+	d := newTestTask("purge_task", time.Hour)
+	d.spec.Destructive, d.spec.Policy = true, PolicyReport
+	r, h, _, _ := newRunner(t, d)
+	ctx := context.Background()
+
+	if _, err := r.Run(ctx, Request{Trigger: TriggerCLI, Tasks: []string{"purge_task"}}); err != nil || !d.dry[0] {
+		t.Fatalf("named without --apply: dry=%v, %v", d.dry, err)
+	}
+	_, err := r.Run(ctx, Request{Trigger: TriggerCLI, Tasks: []string{"purge_task"}, Apply: true})
+	if !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "maintenance.scheduler.tasks.purge_task.policy") {
+		t.Fatalf("--apply with policy report: %v", err)
+	}
+	r.Overrides = map[string]Override{"purge_task": {Policy: PolicyOn}}
+	_, err = r.Run(ctx, Request{Trigger: TriggerCLI, Tasks: []string{"purge_task"}, Apply: true, ToolShell: true})
+	if !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "CONDUIT_TOOL_SHELL") {
+		t.Fatalf("--apply from the tool shell: %v", err)
+	}
+	if _, err := r.Run(ctx, Request{Trigger: TriggerCLI, Tasks: []string{"purge_task"}, Apply: true}); err != nil || d.dry[len(d.dry)-1] {
+		t.Fatalf("--apply with policy on: dry=%v, %v", d.dry, err)
+	}
+	if _, err := r.Run(ctx, Request{Trigger: TriggerCLI, Apply: true}); !errors.Is(err, ErrRefused) {
+		t.Fatalf("--apply without a task name: %v", err)
+	}
+	// Due run from the tool shell: dry even with policy on.
+	h.runs = nil
+	if _, err := r.Run(ctx, Request{Trigger: TriggerCLI, ToolShell: true}); err != nil || !d.dry[len(d.dry)-1] {
+		t.Fatalf("due run from the tool shell deleted: dry=%v, %v", d.dry, err)
+	}
+	// An off policy is never applied either.
+	r.Overrides = map[string]Override{"purge_task": {Policy: PolicyOff}}
+	if _, err := r.Run(ctx, Request{Trigger: TriggerCLI, Tasks: []string{"purge_task"}, Apply: true}); !errors.Is(err, ErrRefused) {
+		t.Fatalf("--apply with policy off: %v", err)
+	}
+	// Legacy tasks are unchanged: named, they run for real without --apply.
+	leg := newTestTask("session_cleanup", 0)
+	leg.spec.Legacy, leg.spec.Destructive = true, true
+	r2, _, _, _ := newRunner(t, leg)
+	if _, err := r2.Run(ctx, Request{Trigger: TriggerCLI, Tasks: []string{"session_cleanup"}}); err != nil || leg.dry[0] {
+		t.Fatalf("legacy named: dry=%v, %v", leg.dry, err)
+	}
+}
+
+// M2: a CLI run waiting for the lease makes the scheduler stop between
+// tasks; the waiter row is cleared once the CLI has the lease.
+func TestScheduler_YieldsToWaitingCLI(t *testing.T) {
+	a, b := newTestTask("a_task", time.Hour), newTestTask("b_task", time.Hour)
+	r, _, l, c := newRunner(t, a, b)
+	s := &Scheduler{Runner: r, Window: Window{Inside: func(time.Time) bool { return true }}}
+	a.fn = func(context.Context) Result {
+		_ = l.MarkWaiting(context.Background(), "cli:x:1:ab", c.Now().Add(time.Minute))
+		return Result{OK: true}
+	}
+	rep, err := s.RunOnce(context.Background())
+	if err != nil || rep == nil || len(rep.Runs) != 1 || !strings.Contains(rep.Stopped, "yielding to cli:x:1:ab") || b.count() != 0 {
+		t.Fatalf("scheduler did not yield: %+v, %v", rep, err)
+	}
+	if strings.Join(rep.NotRun, ",") != "b_task" {
+		t.Fatalf("not run = %v", rep.NotRun)
+	}
+	// While the waiter is there no new scheduled run starts either.
+	if rep, _ := s.RunOnce(context.Background()); rep != nil {
+		t.Fatalf("scheduler started a run with a waiter: %+v", rep)
+	}
+}
+
+func TestAcquireWait_MarksAndClearsWaiter(t *testing.T) {
+	l := &memLease{}
+	c := &clock{t: time.Unix(0, 0)}
+	_ = l.Acquire(context.Background(), "gateway:h:1:aa", c.Now(), time.Minute)
+	seen := make(chan *LeaseInfo, 1)
+	go func() {
+		for {
+			if w, _ := l.Waiting(context.Background(), c.Now()); w != nil {
+				seen <- w
+				_ = l.Release(context.Background(), "gateway:h:1:aa")
+				return
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}()
+	if err := AcquireWait(context.Background(), l, "cli:h:2:bb", time.Minute, time.Hour, time.Millisecond, c.Now); err != nil {
+		t.Fatal(err)
+	}
+	if w := <-seen; w.Holder != "cli:h:2:bb" {
+		t.Fatalf("waiter = %+v", w)
+	}
+	if w, _ := l.Waiting(context.Background(), c.Now()); w != nil {
+		t.Fatalf("waiter not cleared: %+v", w)
 	}
 }
 

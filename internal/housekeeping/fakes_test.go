@@ -49,10 +49,39 @@ func (h *memHistory) all() []Run {
 
 // memLease is an in-memory Lease with the SQL lease's rules.
 type memLease struct {
-	mu       sync.Mutex
-	cur      *LeaseInfo
-	renewErr error
-	released int
+	mu        sync.Mutex
+	cur       *LeaseInfo
+	waiter    *LeaseInfo
+	renewErr  error   // returned by every renewal once renewErrs is used up
+	renewErrs []error // returned by the next renewals, in order
+	renewals  int
+	released  int
+}
+
+func (l *memLease) MarkWaiting(_ context.Context, holder string, until time.Time) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.waiter = &LeaseInfo{Holder: holder, Expires: until}
+	return nil
+}
+
+func (l *memLease) ClearWaiting(_ context.Context, holder string) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.waiter != nil && l.waiter.Holder == holder {
+		l.waiter = nil
+	}
+	return nil
+}
+
+func (l *memLease) Waiting(_ context.Context, now time.Time) (*LeaseInfo, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.waiter == nil || !l.waiter.Expires.After(now) {
+		return nil, nil
+	}
+	w := *l.waiter
+	return &w, nil
 }
 
 func (l *memLease) Acquire(_ context.Context, holder string, now time.Time, ttl time.Duration) error {
@@ -68,7 +97,14 @@ func (l *memLease) Acquire(_ context.Context, holder string, now time.Time, ttl 
 func (l *memLease) Renew(_ context.Context, holder string, now time.Time, ttl time.Duration) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.renewErr != nil {
+	l.renewals++
+	if len(l.renewErrs) > 0 {
+		err := l.renewErrs[0]
+		l.renewErrs = l.renewErrs[1:]
+		if err != nil {
+			return err
+		}
+	} else if l.renewErr != nil {
 		return l.renewErr
 	}
 	if l.cur == nil || l.cur.Holder != holder {

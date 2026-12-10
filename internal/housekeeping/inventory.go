@@ -290,7 +290,9 @@ func (t *InventoryTask) Run(ctx context.Context, _ bool) Result {
 			errs = append(errs, d.Name+": "+d.Error)
 		}
 	}
-	res := Result{OK: len(errs) == 0, Details: inv}
+	// The run history keeps the inventory with members' databases folded
+	// into one entry: no member id outlives the member in gateway.db.
+	res := Result{OK: len(errs) == 0, Details: inv.ForHistory()}
 	res.Summary = "measured " + itoa(len(inv.Databases)) + " database(s) and " + itoa(len(inv.Files)) +
 		" file families, " + HumanBytes(inv.TotalBytes()) + " in all, " + HumanBytes(inv.Reclaimable()) + " reclaimable"
 	if len(errs) > 0 {
@@ -316,4 +318,36 @@ func HumanBytes(n int64) string {
 	whole := n / div
 	tenth := (n % div) * 10 / div
 	return itoa(int(whole)) + "." + itoa(int(tenth)) + " " + string("KMGTP"[exp]) + "iB"
+}
+
+// MemberBrainsName is the one entry members' databases fold into in a
+// recorded inventory.
+const MemberBrainsName = "member_brains"
+
+// ForHistory returns a copy of inv with every member's database folded into
+// one MemberBrainsName entry (sizes and page counts summed, no ids, no
+// paths, no table list), for the run history.
+func (inv *Inventory) ForHistory() *Inventory {
+	out := &Inventory{Taken: inv.Taken, Files: append([]FileFamily(nil), inv.Files...)}
+	var agg *DBStats
+	for _, d := range inv.Databases {
+		if d.Kind != KindMemberBrain {
+			out.Databases = append(out.Databases, d)
+			continue
+		}
+		if agg == nil {
+			out.Databases = append(out.Databases, DBStats{Name: MemberBrainsName, Kind: KindMemberBrain})
+			agg = &out.Databases[len(out.Databases)-1]
+		}
+		agg.Present = agg.Present || d.Present
+		agg.Bytes += d.Bytes
+		agg.WALBytes += d.WALBytes
+		agg.PageCount += d.PageCount
+		agg.FreePages += d.FreePages
+		agg.Reclaimable += d.Reclaimable
+		if d.Error != "" {
+			agg.Error = "a member database could not be measured"
+		}
+	}
+	return out
 }

@@ -3,6 +3,7 @@ package housekeeping
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -70,17 +71,26 @@ func withDB(t DBTarget, open Opener, fn func(*sql.DB) error) error {
 type DBCare struct {
 	Targets func() []DBTarget
 	Open    Opener
-	// WALTruncateBytes: a WAL larger than this is truncated after the
-	// passive checkpoint (0 = DefaultWALTruncateBytes).
+	// WALTruncateBytes: when the WAL holds more than this (frames × page
+	// size, from the checkpoint's own answer, not the file's high-water
+	// size) db_optimize tries a TRUNCATE checkpoint (0 =
+	// DefaultWALTruncateBytes).
 	WALTruncateBytes int64
 	// FullIntegrity makes db_integrity run integrity_check instead of
 	// quick_check (`run-task db_integrity --full`).
 	FullIntegrity bool
+	// IntegrityTimeout bounds the check of one database (0 =
+	// DefaultIntegrityTimeout). A check cut off is reported as incomplete,
+	// a warning, not as a failed check.
+	IntegrityTimeout time.Duration
 }
 
-// DefaultWALTruncateBytes is the WAL size above which db_optimize runs a
-// TRUNCATE checkpoint.
+// DefaultWALTruncateBytes is the WAL content above which db_optimize tries
+// a TRUNCATE checkpoint.
 const DefaultWALTruncateBytes = 64 << 20
+
+// DefaultIntegrityTimeout bounds db_integrity on one database.
+const DefaultIntegrityTimeout = 5 * time.Minute
 
 // DBOutcome is one target's line in a task's details.
 type DBOutcome struct {
@@ -88,17 +98,23 @@ type DBOutcome struct {
 	OK       bool   `json:"ok"`
 	Skipped  bool   `json:"skipped,omitempty"`
 	Detail   string `json:"detail"`
+	Warning  string `json:"warning,omitempty"`
 	WALAfter int64  `json:"wal_bytes_after,omitempty"`
 }
+
+// targetFunc does a task's work on one database: a detail line, an
+// optional warning (the task still succeeds), or an error (it fails).
+type targetFunc func(context.Context, DBTarget, *sql.DB) (detail, warning string, err error)
 
 // eachTarget runs fn on every target and folds the outcomes into a Result.
 // A missing file is skipped, not a failure; a failure on one target does
 // not stop the others.
-func (c *DBCare) eachTarget(ctx context.Context, verb string, fn func(context.Context, DBTarget, *sql.DB) (string, error)) Result {
+func (c *DBCare) eachTarget(ctx context.Context, verb string, fn targetFunc) Result {
 	var (
-		outs   []DBOutcome
-		failed []string
-		done   int
+		outs     []DBOutcome
+		failed   []string
+		warnings []string
+		done     int
 	)
 	for _, t := range c.Targets() {
 		if err := ctx.Err(); err != nil {
@@ -106,10 +122,10 @@ func (c *DBCare) eachTarget(ctx context.Context, verb string, fn func(context.Co
 			outs = append(outs, DBOutcome{Target: t.Name, Detail: err.Error()})
 			continue
 		}
-		var detail string
+		var detail, warning string
 		err := withDB(t, c.Open, func(db *sql.DB) error {
 			var err error
-			detail, err = fn(ctx, t, db)
+			detail, warning, err = fn(ctx, t, db)
 			return err
 		})
 		switch {
@@ -120,11 +136,17 @@ func (c *DBCare) eachTarget(ctx context.Context, verb string, fn func(context.Co
 			outs = append(outs, DBOutcome{Target: t.Name, Detail: err.Error()})
 		default:
 			done++
-			outs = append(outs, DBOutcome{Target: t.Name, OK: true, Detail: detail, WALAfter: fileSize(t.Path + "-wal")})
+			if warning != "" {
+				warnings = append(warnings, t.Name+": "+warning)
+			}
+			outs = append(outs, DBOutcome{Target: t.Name, OK: true, Detail: detail, Warning: warning, WALAfter: fileSize(t.Path + "-wal")})
 		}
 	}
-	res := Result{OK: len(failed) == 0, Details: outs}
+	res := Result{OK: len(failed) == 0, Details: outs, Warnings: warnings}
 	res.Summary = fmt.Sprintf("%s %d database(s)", verb, done)
+	if len(warnings) > 0 {
+		res.Summary += fmt.Sprintf("; %d warning(s)", len(warnings))
+	}
 	if len(failed) > 0 {
 		res.Summary += fmt.Sprintf("; %d failed: %s", len(failed), strings.Join(failed, "; "))
 	}
@@ -140,19 +162,24 @@ func fileSize(path string) int64 {
 }
 
 // OptimizeTask is db_optimize: PRAGMA optimize and a WAL checkpoint on
-// every database. PASSIVE never waits for readers or blocks writers; a WAL
-// over the threshold gets a TRUNCATE checkpoint, which waits for readers
-// up to the busy timeout and gives up (reported, not failed) if it cannot.
+// every database. The PASSIVE checkpoint never waits for readers and never
+// blocks a writer. When it reports more WAL content than the threshold, a
+// TRUNCATE checkpoint is tried with busy_timeout 0 on its own connection:
+// it never holds the writer lock waiting for a reader. If a reader blocks
+// it, the WAL stays as PASSIVE left it and the task warns.
 type OptimizeTask struct{ Care *DBCare }
 
 func (t *OptimizeTask) Spec() Spec {
 	return Spec{
 		Name:        "db_optimize",
-		Description: "PRAGMA optimize and WAL checkpoint (truncate when the WAL is large) on every database",
+		Description: "PRAGMA optimize and WAL checkpoint (truncate when the WAL holds a lot) on every database",
 		Touches:     []string{"gateway.db", "search.db", "brain.db", "member brain.db", "shared.db", "vector db"},
 		DryRun:      true, Every: 24 * time.Hour, Policy: PolicyOn,
 	}
 }
+
+// WarnCheckpointBlocked starts the warning when a reader blocked TRUNCATE.
+const WarnCheckpointBlocked = "WAL large, checkpoint blocked by a reader"
 
 func (t *OptimizeTask) Run(ctx context.Context, dry bool) Result {
 	limit := t.Care.WALTruncateBytes
@@ -163,35 +190,73 @@ func (t *OptimizeTask) Run(ctx context.Context, dry bool) Result {
 	if dry {
 		verb = "would optimize"
 	}
-	return t.Care.eachTarget(ctx, verb, func(ctx context.Context, tg DBTarget, db *sql.DB) (string, error) {
-		wal := fileSize(tg.Path + "-wal")
+	return t.Care.eachTarget(ctx, verb, func(ctx context.Context, tg DBTarget, db *sql.DB) (string, string, error) {
 		if dry {
-			if wal > limit {
-				return fmt.Sprintf("WAL %d bytes: would optimize and truncate the WAL", wal), nil
-			}
-			return fmt.Sprintf("WAL %d bytes: would optimize and checkpoint", wal), nil
+			return fmt.Sprintf("WAL file %d bytes: would optimize and checkpoint", fileSize(tg.Path+"-wal")), "", nil
 		}
 		if _, err := db.ExecContext(ctx, `PRAGMA optimize`); err != nil {
-			return "", fmt.Errorf("optimize: %w", err)
+			return "", "", fmt.Errorf("optimize: %w", err)
 		}
-		mode := "PASSIVE"
-		if wal > limit {
-			mode = "TRUNCATE"
-		}
-		var busy, logPages, ckpt int
-		if err := db.QueryRowContext(ctx, `PRAGMA wal_checkpoint(`+mode+`)`).Scan(&busy, &logPages, &ckpt); err != nil {
-			return "", fmt.Errorf("checkpoint: %w", err)
-		}
-		detail := fmt.Sprintf("optimized; %s checkpoint %d/%d pages", strings.ToLower(mode), ckpt, logPages)
-		if busy != 0 {
-			detail += " (readers active: WAL not fully checkpointed)"
-		}
-		return detail, nil
+		return checkpoint(ctx, db, limit)
 	})
 }
 
+// checkpoint runs PASSIVE, then TRUNCATE without waiting when the WAL holds
+// more than limit bytes. Both run on one connection taken from the pool;
+// its busy timeout is set to 0 for TRUNCATE and put back before the
+// connection returns (or the connection is discarded).
+func checkpoint(ctx context.Context, db *sql.DB, limit int64) (detail, warning string, err error) {
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return "", "", err
+	}
+	defer conn.Close()
+	var busy, logFrames, done, pageSize int64
+	if err := conn.QueryRowContext(ctx, `PRAGMA wal_checkpoint(PASSIVE)`).Scan(&busy, &logFrames, &done); err != nil {
+		return "", "", fmt.Errorf("checkpoint: %w", err)
+	}
+	if err := conn.QueryRowContext(ctx, `PRAGMA page_size`).Scan(&pageSize); err != nil {
+		return "", "", err
+	}
+	content := logFrames * pageSize
+	detail = fmt.Sprintf("optimized; passive checkpoint %d/%d frames", done, logFrames)
+	if logFrames < 0 || content <= limit {
+		return detail, "", nil
+	}
+	var prev int64
+	if err := conn.QueryRowContext(ctx, `PRAGMA busy_timeout`).Scan(&prev); err != nil {
+		return "", "", err
+	}
+	if _, err := conn.ExecContext(ctx, `PRAGMA busy_timeout = 0`); err != nil {
+		return "", "", err
+	}
+	defer func() {
+		if _, rerr := conn.ExecContext(context.Background(), fmt.Sprintf(`PRAGMA busy_timeout = %d`, prev)); rerr != nil {
+			// Never hand a connection without a busy timeout back to the pool.
+			_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+		}
+	}()
+	var tbusy, tlog, tdone int64
+	terr := conn.QueryRowContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&tbusy, &tlog, &tdone)
+	switch {
+	case terr != nil && !isBusy(terr):
+		return "", "", fmt.Errorf("truncate checkpoint: %w", terr)
+	case terr != nil || tbusy != 0:
+		return detail, fmt.Sprintf("%s (%s in the WAL)", WarnCheckpointBlocked, HumanBytes(content)), nil
+	}
+	return detail + fmt.Sprintf("; WAL truncated (held %s)", HumanBytes(content)), "", nil
+}
+
+// isBusy reports whether err is SQLite's busy or locked.
+func isBusy(err error) bool {
+	s := strings.ToLower(err.Error())
+	return strings.Contains(s, "busy") || strings.Contains(s, "locked")
+}
+
 // IntegrityTask is db_integrity: PRAGMA quick_check (or integrity_check
-// when Full) on every database. It only reads.
+// when Full) on every database, each under IntegrityTimeout. It only
+// reads. A database that fails the check fails the task (critical); one
+// whose check did not finish in time is a warning ("incomplete").
 type IntegrityTask struct {
 	Care *DBCare
 	Full bool
@@ -209,40 +274,62 @@ func (t *IntegrityTask) Spec() Spec {
 // maxIntegrityErrors bounds what one check returns.
 const maxIntegrityErrors = 20
 
+// IntegrityFailedMark is in the summary of a db_integrity run that found
+// a database not ok: the report's critical warning keys on it.
+const IntegrityFailedMark = "integrity check failed"
+
 func (t *IntegrityTask) Run(ctx context.Context, _ bool) Result {
 	pragma := "quick_check"
 	if t.Full || t.Care.FullIntegrity {
 		pragma = "integrity_check"
 	}
-	res := t.Care.eachTarget(ctx, "checked", func(ctx context.Context, _ DBTarget, db *sql.DB) (string, error) {
-		rows, err := db.QueryContext(ctx, fmt.Sprintf(`PRAGMA %s(%d)`, pragma, maxIntegrityErrors))
-		if err != nil {
-			return "", err
+	timeout := t.Care.IntegrityTimeout
+	if timeout <= 0 {
+		timeout = DefaultIntegrityTimeout
+	}
+	corrupt := false
+	res := t.Care.eachTarget(ctx, "checked", func(ctx context.Context, _ DBTarget, db *sql.DB) (string, string, error) {
+		dbCtx, cancel := context.WithTimeout(ctx, timeout)
+		defer cancel()
+		msgs, err := integrityRows(dbCtx, db, pragma)
+		switch {
+		case err != nil && dbCtx.Err() != nil && ctx.Err() == nil:
+			return pragma + ": incomplete", fmt.Sprintf("integrity check incomplete (timed out after %v)", timeout), nil
+		case err != nil:
+			return "", "", err
+		case len(msgs) == 1 && msgs[0] == "ok":
+			return pragma + ": ok", "", nil
 		}
-		defer rows.Close()
-		var msgs []string
-		for rows.Next() {
-			var m string
-			if err := rows.Scan(&m); err != nil {
-				return "", err
-			}
-			msgs = append(msgs, m)
-		}
-		if err := rows.Err(); err != nil {
-			return "", err
-		}
-		if len(msgs) == 1 && msgs[0] == "ok" {
-			return pragma + ": ok", nil
-		}
-		return "", fmt.Errorf("%s: %s", pragma, strings.Join(msgs, "; "))
+		corrupt = true
+		return "", "", fmt.Errorf("%s: %s: %s", IntegrityFailedMark, pragma, strings.Join(msgs, "; "))
 	})
+	if corrupt {
+		res.Summary = IntegrityFailedMark + "; " + res.Summary
+	}
 	return res
 }
 
-// FTSOptimizeTask is fts5_merge (registered as fts_optimize): every FTS5
-// table is merged into one segment in small steps ('merge' with a negative
-// page budget), each its own short write, so a writer (a turn storing a
-// message) waits at most one step instead of a whole 'optimize'.
+func integrityRows(ctx context.Context, db *sql.DB, pragma string) ([]string, error) {
+	rows, err := db.QueryContext(ctx, fmt.Sprintf(`PRAGMA %s(%d)`, pragma, maxIntegrityErrors))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var msgs []string
+	for rows.Next() {
+		var m string
+		if err := rows.Scan(&m); err != nil {
+			return nil, err
+		}
+		msgs = append(msgs, m)
+	}
+	return msgs, rows.Err()
+}
+
+// FTSOptimizeTask is fts_optimize: every FTS5 table is merged into one
+// segment in small steps ('merge' with a negative page budget), each its
+// own short write, so a writer (a turn storing a message) waits at most one
+// step instead of a whole 'optimize'.
 type FTSOptimizeTask struct {
 	Care *DBCare
 	// StepPages is the work per step (0 = 256 pages); MaxSteps bounds one
@@ -293,13 +380,13 @@ func (t *FTSOptimizeTask) Run(ctx context.Context, dry bool) Result {
 	if dry {
 		verb = "would merge FTS5 indexes in"
 	}
-	return t.Care.eachTarget(ctx, verb, func(ctx context.Context, _ DBTarget, db *sql.DB) (string, error) {
+	return t.Care.eachTarget(ctx, verb, func(ctx context.Context, _ DBTarget, db *sql.DB) (string, string, error) {
 		tables, err := FTSTables(ctx, db)
 		if err != nil {
-			return "", err
+			return "", "", err
 		}
 		if len(tables) == 0 {
-			return "no FTS5 tables", nil
+			return "no FTS5 tables", "", nil
 		}
 		var parts []string
 		for _, name := range tables {
@@ -309,11 +396,11 @@ func (t *FTSOptimizeTask) Run(ctx context.Context, dry bool) Result {
 			}
 			steps, err := mergeFTS(ctx, db, name, step, maxSteps)
 			if err != nil {
-				return "", fmt.Errorf("%s: %w", name, err)
+				return "", "", fmt.Errorf("%s: %w", name, err)
 			}
 			parts = append(parts, fmt.Sprintf("%s (%d steps)", name, steps))
 		}
-		return strings.Join(parts, ", "), nil
+		return strings.Join(parts, ", "), "", nil
 	})
 }
 
@@ -349,5 +436,19 @@ func mergeFTS(ctx context.Context, db *sql.DB, table string, step, maxSteps int)
 // waits for the gateway's writers instead of failing, and nothing else:
 // unlike the gateway's own DSN it never changes the journal mode.
 func CareDSN(path string) string {
-	return "file:" + path + "?mode=rw&_pragma=busy_timeout(5000)"
+	return "file:" + EscapeURIPath(path) + "?mode=rw&_pragma=busy_timeout(5000)"
+}
+
+// LeaseDSN opens gateway.db for the lease alone: a short busy timeout, so a
+// renewal fails fast (and is retried) instead of queuing behind this
+// process's own long write (a VACUUM).
+func LeaseDSN(path string) string {
+	return "file:" + EscapeURIPath(path) + "?mode=rw&_pragma=busy_timeout(1000)"
+}
+
+// EscapeURIPath escapes the characters that end or change an SQLite URI
+// path: '%' (escape), '?' (query) and '#' (fragment).
+func EscapeURIPath(path string) string {
+	r := strings.NewReplacer("%", "%25", "?", "%3f", "#", "%23")
+	return r.Replace(path)
 }

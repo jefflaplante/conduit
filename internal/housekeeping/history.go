@@ -41,6 +41,8 @@ type Run struct {
 	Removed   int             `json:"removed,omitempty"`
 	Reclaimed int64           `json:"reclaimed_bytes,omitempty"`
 	Details   json.RawMessage `json:"details,omitempty"`
+	// Warnings are the task's warnings (kept in the details column).
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 // Duration is Finished - Started.
@@ -67,11 +69,11 @@ const (
 	maxDetails = 256 << 10
 )
 
-// schemaSQL creates the housekeeping tables in gateway.db. They are created
-// on first use instead of by a gateway.db migration: they hold only
-// housekeeping's own bookkeeping, every opener (gateway, CLI) creates them
-// the same way, and an older binary simply ignores them. Times are Unix
-// nanoseconds (UTC), compared as integers.
+// schemaSQL creates the housekeeping tables in gateway.db (gateway DB
+// migration 24, and EnsureSchema as the fallback for a database opened
+// without migrating). An older binary ignores them. Times are Unix
+// nanoseconds (UTC), compared as integers. The lease table also holds the
+// waiter row (name LeaseName+WaiterSuffix) a CLI run writes while it waits.
 const schemaSQL = `
 CREATE TABLE IF NOT EXISTS housekeeping_runs (
 	id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -95,12 +97,23 @@ CREATE TABLE IF NOT EXISTS housekeeping_lease (
 	expires_ns  INTEGER NOT NULL
 );`
 
+// SchemaStatements are the statements that create the housekeeping tables
+// (CREATE ... IF NOT EXISTS, so replaying them is a no-op). Gateway DB
+// migration 24 runs them; EnsureSchema runs them for a database that was
+// opened without migrating.
+func SchemaStatements() []string {
+	var out []string
+	for _, stmt := range strings.Split(schemaSQL, ";") {
+		if strings.TrimSpace(stmt) != "" {
+			out = append(out, strings.TrimSpace(stmt))
+		}
+	}
+	return out
+}
+
 // EnsureSchema creates the housekeeping tables if they are missing.
 func EnsureSchema(ctx context.Context, db *sql.DB) error {
-	for _, stmt := range strings.Split(schemaSQL, ";") {
-		if strings.TrimSpace(stmt) == "" {
-			continue
-		}
+	for _, stmt := range SchemaStatements() {
 		if _, err := db.ExecContext(ctx, stmt); err != nil {
 			return fmt.Errorf("housekeeping schema: %w", err)
 		}
@@ -187,6 +200,12 @@ func scanRun(sc interface{ Scan(...any) error }) (Run, error) {
 	r.Removed, r.Reclaimed = int(removed), reclaim
 	if details.Valid && details.String != "" {
 		r.Details = json.RawMessage(details.String)
+		var w struct {
+			Warnings []string `json:"warnings"`
+		}
+		if json.Unmarshal(r.Details, &w) == nil {
+			r.Warnings = w.Warnings
+		}
 	}
 	return r, nil
 }
