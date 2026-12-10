@@ -405,11 +405,6 @@ type skipError struct{ err error }
 func (e *skipError) Error() string { return e.err.Error() }
 func (e *skipError) Unwrap() error { return e.err }
 
-// writeTarFile adds a file from disk to the tar archive with its own mode.
-func writeTarFile(tw *tar.Writer, archivePath, diskPath string) error {
-	return writeTarFileMode(tw, archivePath, diskPath, 0, nil)
-}
-
 // writeTarFileMode adds a file from disk; mode 0 keeps the file's own
 // permission bits. The file is opened without following a final symlink
 // and, when want is set, must still be the file a scan saw (same device and
