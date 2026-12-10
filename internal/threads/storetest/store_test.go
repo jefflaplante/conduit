@@ -297,33 +297,35 @@ func TestPaging(t *testing.T) {
 	addRaw(t, db, key, "m5", "assistant", "five", "2026-01-01 11:00:00.000000000", "")
 	addRaw(t, db, key, "m0", "assistant", "[Context Summary]", "2026-01-01 08:00:00.000000000", `{"compaction_summary":"true"}`)
 
-	page, more, err := st.Page(ctx, key, threads.PageRequest{Limit: 2})
-	if err != nil || ids(page) != "m4,m5" || !more {
-		t.Fatalf("newest = %s more=%v err=%v", ids(page), more, err)
+	p, err := st.Page(ctx, key, threads.PageRequest{Limit: 2})
+	if err != nil || ids(p.Messages) != "m4,m5" || !p.More || p.AfterCursor != "m0" {
+		t.Fatalf("newest = %s more=%v after=%q err=%v", ids(p.Messages), p.More, p.AfterCursor, err)
 	}
-	if len(page[0].Media) != 1 || page[0].Media[0] != "abc" {
-		t.Errorf("media = %v", page[0].Media)
+	if len(p.Messages[0].Media) != 1 || p.Messages[0].Media[0] != "abc" {
+		t.Errorf("media = %v", p.Messages[0].Media)
 	}
-	page, more, _ = st.Page(ctx, key, threads.PageRequest{Before: "m4", Limit: 2})
-	if ids(page) != "m1,m2" || !more {
-		t.Fatalf("before m4 = %s more=%v (equal timestamps break by rowid; tool rows left out)", ids(page), more)
+	p, _ = st.Page(ctx, key, threads.PageRequest{Before: "m4", Limit: 2})
+	if ids(p.Messages) != "m1,m2" || !p.More {
+		t.Fatalf("before m4 = %s more=%v (equal timestamps break by rowid; tool rows left out)", ids(p.Messages), p.More)
 	}
-	page, more, _ = st.Page(ctx, key, threads.PageRequest{Before: "m1", Limit: 5})
-	if ids(page) != "m0" || more || page[0].Kind != threads.KindSummary {
-		t.Fatalf("before m1 = %s more=%v kind=%q", ids(page), more, page[0].Kind)
+	p, _ = st.Page(ctx, key, threads.PageRequest{Before: "m1", Limit: 5})
+	if ids(p.Messages) != "m0" || p.More || p.Messages[0].Kind != threads.KindSummary {
+		t.Fatalf("before m1 = %s more=%v", ids(p.Messages), p.More)
 	}
-	page, more, _ = st.Page(ctx, key, threads.PageRequest{After: "m2", Limit: 5})
-	if ids(page) != "m4,m5" || more {
-		t.Fatalf("after m2 = %s more=%v", ids(page), more)
+	// After walks insertion order: m0 was inserted last (with the oldest
+	// timestamp), so it comes after m5 and is shown first.
+	p, _ = st.Page(ctx, key, threads.PageRequest{After: "m2", Limit: 5})
+	if ids(p.Messages) != "m0,m4,m5" || p.More || p.AfterCursor != "m0" {
+		t.Fatalf("after m2 = %s more=%v after=%q", ids(p.Messages), p.More, p.AfterCursor)
 	}
-	if _, _, err := st.Page(ctx, key, threads.PageRequest{After: "gone"}); !errors.Is(err, threads.ErrAnchorGone) {
+	if _, err := st.Page(ctx, key, threads.PageRequest{After: "gone"}); !errors.Is(err, threads.ErrAnchorGone) {
 		t.Fatalf("missing anchor: %v", err)
 	}
 	// An anchor from another session is gone too.
-	if _, _, err := st.Page(ctx, session(t, ss, "u1"), threads.PageRequest{Before: "m4"}); !errors.Is(err, threads.ErrAnchorGone) {
+	if _, err := st.Page(ctx, session(t, ss, "u1"), threads.PageRequest{Before: "m4"}); !errors.Is(err, threads.ErrAnchorGone) {
 		t.Fatalf("anchor of another session: %v", err)
 	}
-	if _, err := st.Message(ctx, key, "m3"); !errors.Is(err, threads.ErrNotFound) {
+	if _, err := st.Message(ctx, key, "m3", 0, 0); !errors.Is(err, threads.ErrNotFound) {
 		t.Fatalf("tool row fetched: %v", err)
 	}
 }
@@ -337,24 +339,37 @@ func TestPagingByteBudgetAndVacuum(t *testing.T) {
 	addRaw(t, db, key, "a1", "user", "first", "2026-01-01 09:00:00.000000000", "")
 	addRaw(t, db, key, "a2", "assistant", big, "2026-01-01 09:00:01.000000000", "")
 	addRaw(t, db, key, "a3", "user", "third", "2026-01-01 09:00:02.000000000", "")
-	page, more, err := st.Page(ctx, key, threads.PageRequest{Limit: 10, MaxBytes: 1024})
-	if err != nil || ids(page) != "a3" || !more {
-		t.Fatalf("budget page = %s more=%v err=%v", ids(page), more, err)
+	p, err := st.Page(ctx, key, threads.PageRequest{Limit: 10, MaxBytes: 1024})
+	if err != nil || ids(p.Messages) != "a3" || !p.More {
+		t.Fatalf("budget page = %s more=%v err=%v", ids(p.Messages), p.More, err)
 	}
-	page, _, _ = st.Page(ctx, key, threads.PageRequest{Before: "a3", Limit: 10})
-	if len(page) == 0 || page[len(page)-1].ID != "a2" || !page[len(page)-1].Truncated || page[len(page)-1].Length != len(big) {
-		t.Fatalf("big message not truncated: %+v", page)
+	p, _ = st.Page(ctx, key, threads.PageRequest{Before: "a3", Limit: 10})
+	msgs := p.Messages
+	if len(msgs) == 0 || msgs[len(msgs)-1].ID != "a2" || !msgs[len(msgs)-1].Truncated || msgs[len(msgs)-1].Length != len(big) {
+		t.Fatalf("big message not truncated: %d messages", len(msgs))
 	}
-	full, err := st.Message(ctx, key, "a2")
-	if err != nil || len(full.Content) != len(big) || full.Truncated {
-		t.Fatalf("message get: len=%d truncated=%v err=%v", len(full.Content), full.Truncated, err)
+	// Ranged reads join up to the whole message, each under 1 MiB encoded.
+	var whole strings.Builder
+	for off := 0; ; {
+		part, err := st.Message(ctx, key, "a2", off, 0)
+		if err != nil || part.Offset != off || threads.JSONStringLen(part.Content) > threads.MaxGetBytes {
+			t.Fatalf("range at %d: offset %d, %d bytes, %v", off, part.Offset, len(part.Content), err)
+		}
+		whole.WriteString(part.Content)
+		off += len(part.Content)
+		if !part.Truncated {
+			break
+		}
+	}
+	if whole.String() != big {
+		t.Fatalf("ranges joined to %d of %d bytes", whole.Len(), len(big))
 	}
 	if _, err := db.Exec(`VACUUM`); err != nil {
 		t.Fatal(err)
 	}
-	page, _, err = st.Page(ctx, key, threads.PageRequest{After: "a1", Limit: 1})
-	if err != nil || ids(page) != "a2" {
-		t.Fatalf("after VACUUM = %s %v", ids(page), err)
+	p, err = st.Page(ctx, key, threads.PageRequest{After: "a1", Limit: 1})
+	if err != nil || ids(p.Messages) != "a2" {
+		t.Fatalf("after VACUUM = %s %v", ids(p.Messages), err)
 	}
 }
 
@@ -493,5 +508,174 @@ func TestArchivedPagingAndSearchSnippet(t *testing.T) {
 	// FTS syntax is matched as text.
 	if _, err := st.Search(ctx, "owner", `"unbalanced OR (`, 10); err != nil {
 		t.Fatalf("hostile query: %v", err)
+	}
+}
+
+// A message written after the client's anchor with an EARLIER timestamp
+// (writers outside the turn lock take their timestamp before the write
+// lock) is still returned by "after".
+func TestAfterCatchUpSeesLateRowsWithOldTimestamps(t *testing.T) {
+	ctx := context.Background()
+	ss, st := newStores(t)
+	key := session(t, ss, "u1")
+	db := ss.DB()
+	addRaw(t, db, key, "x1", "user", "one", "2026-01-01 10:00:00.000000000", "")
+	addRaw(t, db, key, "x2", "assistant", "two", "2026-01-01 10:00:05.000000000", "")
+	p, _ := st.Page(ctx, key, threads.PageRequest{})
+	if p.AfterCursor != "x2" {
+		t.Fatalf("after cursor = %q", p.AfterCursor)
+	}
+	addRaw(t, db, key, "x3", "user", "late delivery", "2026-01-01 10:00:01.000000000", "")
+	p, err := st.Page(ctx, key, threads.PageRequest{After: "x2"})
+	if err != nil || ids(p.Messages) != "x3" || p.AfterCursor != "x3" {
+		t.Fatalf("catch-up = %s after=%q %v", ids(p.Messages), p.AfterCursor, err)
+	}
+}
+
+// The page queries use the indexes and never sort in a temp B-tree.
+func TestPageQueryPlans(t *testing.T) {
+	ss, _ := newStores(t)
+	for q, args := range threads.PageQueries() {
+		rows, err := ss.DB().Query(`EXPLAIN QUERY PLAN `+q, args...)
+		if err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+		var plan []string
+		for rows.Next() {
+			var id, parent, unused int
+			var detail string
+			if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+				t.Fatal(err)
+			}
+			plan = append(plan, detail)
+		}
+		rows.Close()
+		joined := strings.Join(plan, " | ")
+		if !strings.Contains(joined, "idx_messages_session_") {
+			t.Errorf("no index in plan %q for %s", joined, q)
+		}
+		if strings.Contains(joined, "TEMP B-TREE") {
+			t.Errorf("temp B-tree in plan %q for %s", joined, q)
+		}
+	}
+}
+
+func TestCreateOrAdoptArchived(t *testing.T) {
+	ctx := context.Background()
+	ss, st := newStores(t)
+	key := session(t, ss, "u1")
+	st.Create(ctx, "owner", "t-a", "A", false, key)
+	st.Archive(ctx, "owner", "t-a")
+	if _, _, _, err := st.Create(ctx, "owner", "t-a", "A", false, session(t, ss, "u1")); !errors.Is(err, threads.ErrArchived) {
+		t.Fatalf("create of an archived id: %v", err)
+	}
+	res, _, err := st.Adopt(ctx, "owner", "t-other", "A", false, key, func() string { return "t-x" })
+	if err != nil || !errors.Is(res.Err, threads.ErrArchived) {
+		t.Fatalf("adopt of an archived session: %+v %v", res, err)
+	}
+}
+
+// Main is the most recently active home session with messages, whichever
+// device asks; the other homes with messages become threads; a second call
+// changes nothing.
+func TestHomeSessionsAndCreateMain(t *testing.T) {
+	ctx := context.Background()
+	ss, st := newStores(t)
+	mk := func(user string, msgs int) string {
+		s, err := ss.GetOrCreateSession(user, "tui_"+user)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ss.StampSessionPrincipal(s.Key, "owner"); err != nil {
+			t.Fatal(err)
+		}
+		for i := 0; i < msgs; i++ {
+			if _, err := ss.AddMessage(s.Key, "user", "hi", nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return s.Key
+	}
+	mac := mk("aegis-mac", 2)
+	time.Sleep(5 * time.Millisecond)
+	ios := mk("aegis-ios", 1) // most recent
+	empty := mk("aegis-watch", 0)
+	other, _ := ss.GetOrCreateSession("aegis-mac", "tui_aegis-mac_123") // a create session: never a home
+	ss.AddMessage(other.Key, "user", "x", nil)
+	telegram, _ := ss.GetOrCreateSession("42", "telegram")
+	ss.AddMessage(telegram.Key, "user", "x", nil)
+	for _, who := range []string{"aegis-mac", "aegis-watch"} {
+		homes, err := st.HomeSessions(ctx, "owner", who)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(homes) != 3 || homes[0].SessionKey != ios || homes[1].SessionKey != mac || homes[2].SessionKey != empty {
+			t.Fatalf("homes for %s = %+v", who, homes)
+		}
+	}
+	main, _, created, err := st.CreateMain(ctx, "owner", ios, ios, []threads.HomeThread{{SessionKey: mac, Title: "Main (aegis-mac)"}})
+	if err != nil || !created || main.SessionKey != ios {
+		t.Fatalf("create main: %+v %v", main, err)
+	}
+	if _, _, created, _ := st.CreateMain(ctx, "owner", mac, mac, nil); created {
+		t.Fatal("Main chosen twice")
+	}
+	th, err := st.BySession(ctx, mac)
+	if err != nil || th.ID != threads.HomeThreadID(mac) || th.Title != "Main (aegis-mac)" || th.TitleAuto || th.Archived() {
+		t.Fatalf("former home thread: %+v %v", th, err)
+	}
+	idx, _ := st.Index(ctx)
+	if !idx[ios].Main || idx[mac].ID != th.ID {
+		t.Fatalf("index = %+v", idx)
+	}
+}
+
+// Search returns up to limit DISTINCT threads even when one thread has
+// many matching messages.
+func TestSearchDistinctThreads(t *testing.T) {
+	ctx := context.Background()
+	ss, st := newStores(t)
+	for i := 0; i < 4; i++ {
+		id := fmt.Sprintf("t-%d", i)
+		key := session(t, ss, "u1")
+		st.Create(ctx, "owner", id, "x", false, key)
+		n := 1
+		if i == 0 {
+			n = 30
+		}
+		for j := 0; j < n; j++ {
+			ss.AddMessage(key, "user", "needle here", nil)
+		}
+		st.Archive(ctx, "owner", id)
+	}
+	hits, err := st.Search(ctx, "owner", "needle", 3)
+	if err != nil || len(hits) != 3 {
+		t.Fatalf("hits = %d %v", len(hits), err)
+	}
+	seen := map[string]bool{}
+	for _, h := range hits {
+		if seen[h.Thread.ID] {
+			t.Fatalf("thread %s twice", h.Thread.ID)
+		}
+		seen[h.Thread.ID] = true
+	}
+}
+
+func TestPositionsContiguous(t *testing.T) {
+	ctx := context.Background()
+	ss, st := newStores(t)
+	for _, id := range []string{"t-a", "t-b", "t-c"} {
+		st.Create(ctx, "owner", id, id, false, session(t, ss, "u1"))
+	}
+	st.Archive(ctx, "owner", "t-a")
+	list, _, _ := st.Open(ctx, "owner")
+	for i, th := range list {
+		if th.Position != i+1 {
+			t.Fatalf("positions after archive: %s at %d", th.ID, th.Position)
+		}
+	}
+	th, _, _, _ := st.Unarchive(ctx, "owner", "t-a")
+	if th.Position != 3 {
+		t.Fatalf("unarchived at %d", th.Position)
 	}
 }

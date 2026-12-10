@@ -119,7 +119,7 @@ func (s *Store) Search(ctx context.Context, principalID, query string, limit int
 	if len(hits) >= limit {
 		return hits, nil
 	}
-	found, err := s.searchMessages(ctx, principalID, query, like, limit*3)
+	found, err := s.searchMessages(ctx, principalID, query, like, limit+len(hits))
 	if err != nil {
 		return nil, err
 	}
@@ -144,19 +144,23 @@ var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 
 type messageHit struct{ threadID, msgID, content string }
 
+// searchMessages returns at most limit DISTINCT archived threads of the
+// principal whose messages match, each with its best match (lowest FTS
+// rank, or the newest message for LIKE). The grouping is in the SQL, so
+// limit threads come back whenever that many match.
 func (s *Store) searchMessages(ctx context.Context, principalID, query, like string, limit int) ([]messageHit, error) {
 	const scope = ` JOIN threads t ON t.session_key = m.session_key
 		WHERE t.principal = ? AND t.archived_at IS NOT NULL AND m.role IN ('user', 'assistant') `
 	var rows *sql.Rows
 	var err error
 	if fq := ftsquery.Build(query); fq != "" {
-		rows, err = s.db.QueryContext(ctx, `SELECT t.id, m.id, m.content FROM messages_fts fts
+		rows, err = s.db.QueryContext(ctx, `SELECT t.id, m.id, m.content, MIN(fts.rank) FROM messages_fts fts
 			JOIN messages m ON fts.message_id = m.id`+scope+`AND messages_fts MATCH ?
-			ORDER BY fts.rank LIMIT ?`, principalID, ftsquery.Column("content", fq), limit)
+			GROUP BY t.id ORDER BY MIN(fts.rank) LIMIT ?`, principalID, ftsquery.Column("content", fq), limit)
 	}
 	if rows == nil || err != nil {
-		rows, err = s.db.QueryContext(ctx, `SELECT t.id, m.id, m.content FROM messages m`+scope+
-			`AND LOWER(m.content) LIKE LOWER(?) ESCAPE '\' ORDER BY m.timestamp DESC LIMIT ?`, principalID, like, limit)
+		rows, err = s.db.QueryContext(ctx, `SELECT t.id, m.id, m.content, MAX(m.timestamp) FROM messages m`+scope+
+			`AND LOWER(m.content) LIKE LOWER(?) ESCAPE '\' GROUP BY t.id ORDER BY MAX(m.timestamp) DESC LIMIT ?`, principalID, like, limit)
 		if err != nil {
 			return nil, err
 		}
@@ -165,7 +169,8 @@ func (s *Store) searchMessages(ctx context.Context, principalID, query, like str
 	var out []messageHit
 	for rows.Next() {
 		var h messageHit
-		if err := rows.Scan(&h.threadID, &h.msgID, &h.content); err != nil {
+		var order any
+		if err := rows.Scan(&h.threadID, &h.msgID, &h.content, &order); err != nil {
 			return nil, err
 		}
 		out = append(out, h)

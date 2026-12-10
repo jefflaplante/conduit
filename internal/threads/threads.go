@@ -94,9 +94,9 @@ type Thread struct {
 	UpdatedAt        time.Time
 
 	// From the session row (read with the thread, not stored on it).
-	LastMessageAt time.Time
-	MessageCount  int
-	SessionGone   bool // the session no longer exists
+	LastActivityAt time.Time
+	MessageCount   int
+	SessionGone    bool // the session no longer exists
 }
 
 // Archived reports whether the thread is archived.

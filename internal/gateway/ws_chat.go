@@ -119,8 +119,10 @@ func (g *Gateway) handleWebSocketChat(ctx context.Context, client *Client, msg *
 		return
 	}
 	// An archived thread is read-only for clients that keep threads
-	// (unarchive it to write in it). Other clients are unchanged.
-	if client.ThreadsCapable() && g.threadArchivedSession(client.TurnPrincipal(), session.Key) {
+	// (unarchive it to write in it). For any other client the turn gate
+	// reopens the thread first (threadTurnGate), so nothing is written to
+	// an archived thread unseen.
+	if client.ThreadsCapable() && g.threadArchivedSession(session.Key) {
 		g.sendErrorToClient(client, session.Key, "archived", "This thread is archived; unarchive it to continue")
 		return
 	}

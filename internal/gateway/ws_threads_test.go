@@ -76,10 +76,10 @@ func TestThreads_SnapshotOnHelloWithMain(t *testing.T) {
 	if ops[0]["max_open"] != float64(threads.MaxOpen) {
 		t.Fatalf("max_open = %v", ops[0]["max_open"])
 	}
-	// Main is watched.
+	// Opening nothing, it watches nothing (thread ops only, review M1).
 	m, _ := gw.threadSvc().store.Get(context.Background(), principal.OwnerID, threads.MainID)
-	if !c.Watches(m.SessionKey) {
-		t.Fatal("Main's session is not watched")
+	if c.Watches(m.SessionKey) {
+		t.Fatal("Main's session is watched without being opened")
 	}
 	// A second sync is a snapshot of the same rev: Main is never duplicated.
 	gw.handleThreadSync(c, &protocol.ThreadSync{})
@@ -111,8 +111,8 @@ func TestThreads_TwoTokensSamePrincipalSync(t *testing.T) {
 	}
 	th := put[0]["thread"].(map[string]interface{})
 	key := th["session_key"].(string)
-	if th["id"] != "t-beta" || !phone.Watches(key) || !mac.Watches(key) {
-		t.Fatalf("put %v; watched phone=%v mac=%v", th, phone.Watches(key), mac.Watches(key))
+	if th["id"] != "t-beta" || phone.Watches(key) {
+		t.Fatalf("put %v; watched by the other device=%v", th, phone.Watches(key))
 	}
 	if put[0]["rev"] != macFrames[0]["rev"] {
 		t.Fatal("devices saw different revisions")
@@ -151,9 +151,6 @@ func TestThreads_ArchiveIsReadOnlyAndRemoved(t *testing.T) {
 		t.Fatalf("archive on the other device = %v", ops)
 	}
 	st, _ := gw.threadSvc().store.Get(context.Background(), principal.OwnerID, "t-x")
-	if b.Watches(st.SessionKey) {
-		t.Fatal("an archived thread is still watched")
-	}
 	// Chat into it from a threads.v1 connection is refused.
 	gw.handleWebSocketChat(context.Background(), b, &protocol.ChatMessage{SessionKey: st.SessionKey, Text: "hello"})
 	errs := thFrames(t, b, string(protocol.TypeErrorResponse))
@@ -299,27 +296,26 @@ func TestThreads_ResetBumpsEpochAndBusy(t *testing.T) {
 	}
 }
 
-// The thread watch set is separate from the 16 sessions a connection
-// opens itself, and covers the whole open-thread cap.
+// A threads.v1 connection may open every open thread on top of the 16
+// sessions any connection may keep open, so opening all of them never
+// closes one it shows; other clients keep 16.
 func TestThreads_WatchCapCoversOpenThreads(t *testing.T) {
 	gw, _ := newTestGatewayWithSessions(t)
 	c := threadClient(t, gw, "a", "aegis-mac")
-	for i := 1; i < threads.MaxOpen; i++ {
-		update(gw, c, fmt.Sprint(i), "create", &protocol.ThreadSpec{ID: fmt.Sprintf("t-%d", i), Title: "x"})
+	for i := 0; i < maxWatchedSessions+threads.MaxOpen; i++ {
+		c.Watch(fmt.Sprintf("s_%d", i))
 	}
-	update(gw, c, "over", "create", &protocol.ThreadSpec{ID: "t-over", Title: "x"})
-	drainAll(t, c)
-	for i := 0; i < maxWatchedSessions+4; i++ {
-		c.Watch(fmt.Sprintf("other_%d", i))
-	}
-	list, _, _ := gw.threadSvc().store.Open(context.Background(), principal.OwnerID)
-	if len(list) != threads.MaxOpen {
-		t.Fatalf("open = %d", len(list))
-	}
-	for _, th := range list {
-		if !c.Watches(th.SessionKey) {
-			t.Fatalf("thread %s not watched", th.ID)
+	for i := 0; i < maxWatchedSessions+threads.MaxOpen; i++ {
+		if !c.Watches(fmt.Sprintf("s_%d", i)) {
+			t.Fatalf("session %d forgotten", i)
 		}
+	}
+	plain := newTestWSClient("plain")
+	for i := 0; i < maxWatchedSessions+1; i++ {
+		plain.Watch(fmt.Sprintf("s_%d", i))
+	}
+	if plain.Watches("s_0") || len(plain.WatchedSessions()) != maxWatchedSessions {
+		t.Fatalf("plain client cap changed: %d", len(plain.WatchedSessions()))
 	}
 }
 

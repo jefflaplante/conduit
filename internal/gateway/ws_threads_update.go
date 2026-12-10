@@ -18,14 +18,11 @@ import (
 // thread_op frames, and then answered to the sender with thread_ack, or
 // with an error_response carrying the request_id. A request that changes
 // nothing (a resent create, an auto title over a manual one) is acked with
-// changed false and sends no op.
+// changed false and sends no op. thread_update frames of one connection
+// are handled on its read loop, so they apply in the order they arrived.
 
 func (g *Gateway) handleThreadUpdate(client *Client, msg *protocol.ThreadUpdate) {
-	if !client.ThreadsCapable() {
-		g.sendThreadError(client, msg.RequestID, "forbidden", "This connection does not keep threads (declare threads.v1)")
-		return
-	}
-	if g.wsMemberGone(client) {
+	if !g.threadGate(client, msg.RequestID) {
 		return
 	}
 	svc := g.threadSvc()
@@ -114,12 +111,8 @@ func (g *Gateway) handleThreadUpdate(client *Client, msg *protocol.ThreadUpdate)
 			return
 		}
 		on := spec.StopOnDisconnect != nil && *spec.StopOnDisconnect
-		grace := spec.GraceSeconds
-		if grace > int(maxDisconnectGrace/time.Second) {
-			grace = int(maxDisconnectGrace / time.Second)
-		}
 		svc.mu.Lock()
-		t, rev, changed, err = svc.store.SetPolicy(ctx, p.ID, spec.ID, on, grace)
+		t, rev, changed, err = svc.store.SetPolicy(ctx, p.ID, spec.ID, on, spec.GraceSeconds)
 		if err == nil && g.ws != nil {
 			g.ws.disconnect.set(t.SessionKey, t.StopOnDisconnect, t.GraceSeconds)
 		}
@@ -144,10 +137,10 @@ func (g *Gateway) finishThreadUpdate(client *Client, msg *protocol.ThreadUpdate,
 		g.sendThreadError(client, msg.RequestID, code, threadErrorText(err))
 		return
 	}
-	g.sendToClient(client, &protocol.ThreadAck{
+	g.sendThreadFrame(client, &protocol.ThreadAck{
 		BaseMessage: threadBase(protocol.TypeThreadAck),
 		RequestID:   msg.RequestID, Action: msg.Action, Rev: rev, Changed: changed, ID: id,
-	})
+	}, msg.RequestID)
 }
 
 func threadErrorText(err error) string {
@@ -160,6 +153,8 @@ func threadErrorText(err error) string {
 		return fmt.Sprintf("At most %d threads can be kept", threads.MaxKept)
 	case errors.Is(err, threads.ErrMain):
 		return "The Main thread cannot be renamed, archived or kept"
+	case errors.Is(err, threads.ErrArchived):
+		return "That thread is archived; unarchive it first"
 	case errors.Is(err, threads.ErrConflict):
 		return "This connection cannot use that session"
 	case errors.Is(err, threads.ErrInvalid):
@@ -187,6 +182,10 @@ func (g *Gateway) threadCreate(ctx context.Context, client *Client, msg *protoco
 	svc.mu.Lock()
 	defer svc.mu.Unlock()
 	if existing, err := svc.store.Get(ctx, p.ID, spec.ID); err == nil {
+		if existing.Archived() {
+			g.finishThreadUpdate(client, msg, existing.ID, 0, false, threads.ErrArchived)
+			return
+		}
 		rev, _ := svc.store.Rev(ctx, p.ID)
 		g.finishThreadUpdate(client, msg, existing.ID, rev, false, nil)
 		return
@@ -235,14 +234,15 @@ func (g *Gateway) threadAdopt(ctx context.Context, client *Client, msg *protocol
 	svc.mu.Lock()
 	defer svc.mu.Unlock()
 	for _, spec := range msg.Threads {
-		if !threads.ValidClientID(spec.ID) || spec.SessionKey == "" {
-			refuse(spec.ID, threads.ErrInvalid)
+		local := spec.ID
+		if !threads.ValidID(spec.ID) || spec.SessionKey == "" {
+			refuse(local, threads.ErrInvalid)
 			continue
 		}
 		s, err := g.sessions.GetSession(spec.SessionKey)
 		if err != nil || s == nil || !wsCanAccessSession(client, s) || !strings.HasPrefix(s.ChannelID, "tui_") ||
 			isTopicSessionKey(s.Key) || sessionThreadPrincipal(client, s) != p {
-			refuse(spec.ID, threads.ErrConflict)
+			refuse(local, threads.ErrConflict)
 			continue
 		}
 		title, ok := threads.CleanTitle(spec.Title)
@@ -251,16 +251,25 @@ func (g *Gateway) threadAdopt(ctx context.Context, client *Client, msg *protocol
 		}
 		auto := spec.TitleAuto != nil && *spec.TitleAuto
 		if main, err := svc.store.Get(ctx, p.ID, threads.MainID); err == nil && (main.SessionKey == s.Key || main.HomeSessionKey == s.Key) {
-			ack.Adopted = append(ack.Adopted, protocol.ThreadAdopted{LocalID: spec.ID, ID: threads.MainID})
+			ack.Adopted = append(ack.Adopted, protocol.ThreadAdopted{LocalID: local, ID: threads.MainID})
 			continue
 		}
-		res, rev, err := svc.store.Adopt(ctx, p.ID, spec.ID, title, auto, s.Key, newThreadID)
+		id := spec.ID
+		if id == threads.MainID {
+			// A device's local Main that is not the principal's Main
+			// becomes a thread of its own, under a fresh id.
+			id = threads.HomeThreadID(s.Key)
+			if !ok || spec.Title == "" {
+				title, _ = threads.CleanTitle("Main (" + s.UserID + ")")
+			}
+		}
+		res, rev, err := svc.store.Adopt(ctx, p.ID, id, title, auto, s.Key, newThreadID)
 		if err != nil {
-			refuse(spec.ID, err)
+			refuse(local, err)
 			continue
 		}
 		if res.Err != nil {
-			refuse(spec.ID, res.Err)
+			refuse(local, res.Err)
 			continue
 		}
 		ack.Rev = rev
@@ -268,12 +277,12 @@ func (g *Gateway) threadAdopt(ctx context.Context, client *Client, msg *protocol
 			ack.Changed = true
 			g.deliverThreadPutLocked(res.Thread, rev)
 		}
-		ack.Adopted = append(ack.Adopted, protocol.ThreadAdopted{LocalID: spec.ID, ID: res.Thread.ID})
+		ack.Adopted = append(ack.Adopted, protocol.ThreadAdopted{LocalID: local, ID: res.Thread.ID})
 	}
 	if ack.Rev == 0 {
 		ack.Rev, _ = svc.store.Rev(ctx, p.ID)
 	}
-	g.sendToClient(client, ack)
+	g.sendThreadFrame(client, ack, msg.RequestID)
 }
 
 // newThreadID makes a thread id for an adopted thread whose local id is

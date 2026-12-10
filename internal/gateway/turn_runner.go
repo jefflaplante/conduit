@@ -88,6 +88,10 @@ type TurnRunner struct {
 	// (thread sync shows busy in the thread list). Called synchronously
 	// after the running-turn registry changed; it must not block.
 	busyChanged func(sessionKey string)
+	// threadGate, when set, may refuse a turn before it is queued (thread
+	// sync: an archived thread's session is reopened first, or the turn
+	// fails when it cannot be).
+	threadGate func(sessionKey string) error
 
 	mu     sync.Mutex
 	queued map[string][]*queuedTurn
@@ -394,6 +398,13 @@ func (r *TurnRunner) Run(ctx context.Context, req TurnRequest, sink TurnSink) *T
 		return rec.res
 	}
 
+	if r.threadGate != nil {
+		if err := r.threadGate(key); err != nil {
+			rec.Finish(ctx, &TurnResult{Err: err})
+			return rec.res
+		}
+	}
+
 	reqCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
@@ -483,9 +494,6 @@ func (r *TurnRunner) Run(ctx context.Context, req TurnRequest, sink TurnSink) *T
 	}
 	r.updateActiveMetric(running)
 	r.setTurnState(key, sessions.SessionStateProcessing, nil) // conduit-3kgo
-	if r.busyChanged != nil {
-		r.busyChanged(key)
-	}
 
 	var afterUnlock func()
 	func() {
@@ -539,6 +547,9 @@ func (r *TurnRunner) Run(ctx context.Context, req TurnRequest, sink TurnSink) *T
 				r.busyChanged(key)
 			}
 		}()
+		if r.busyChanged != nil {
+			r.busyChanged(key) // inside the recovered body
+		}
 		afterUnlock = r.runLocked(lockedCtx, ctx, req, rec, ts)
 		completed = true
 	}()

@@ -14,14 +14,18 @@ import (
 // so it is answered without a broadcast.
 
 // Create adds a thread on sessionKey (a session the caller just made for
-// it). An id the principal already has returns that thread unchanged, so a
-// client may resend a create whose answer it never saw.
+// it). An id the principal already has open returns that thread
+// unchanged, so a client may resend a create whose answer it never saw; an
+// archived one is ErrArchived.
 func (s *Store) Create(ctx context.Context, principalID, id, title string, auto bool, sessionKey string) (Thread, int64, bool, error) {
 	if !ValidClientID(id) || sessionKey == "" {
 		return Thread{}, 0, false, ErrInvalid
 	}
 	rev, changed, err := s.change(ctx, principalID, func(tx *sql.Tx, now time.Time) (bool, error) {
-		if _, err := getThread(ctx, tx, principalID, id); err == nil {
+		if cur, err := getThread(ctx, tx, principalID, id); err == nil {
+			if cur.Archived() {
+				return false, ErrArchived // unarchive it instead
+			}
 			return false, nil
 		} else if !errors.Is(err, ErrNotFound) {
 			return false, err
@@ -63,8 +67,8 @@ type AdoptResult struct {
 // Adopt registers a thread the client kept locally before the gateway kept
 // threads. The caller has checked that the principal may use the session.
 // A session already registered for this principal maps to that thread
-// (first title wins); one registered for another principal is
-// ErrConflict. An id the principal already uses for another session gets
+// (first title wins), or ErrArchived when that thread is archived; one
+// registered for another principal is ErrConflict. An id the principal already uses for another session gets
 // newID() instead.
 func (s *Store) Adopt(ctx context.Context, principalID, id, title string, auto bool, sessionKey string, newID func() string) (AdoptResult, int64, error) {
 	res := AdoptResult{LocalID: id}
@@ -75,8 +79,12 @@ func (s *Store) Adopt(ctx context.Context, principalID, id, title string, auto b
 	assigned := id
 	rev, _, err := s.change(ctx, principalID, func(tx *sql.Tx, now time.Time) (bool, error) {
 		var holder, holderP string
-		err := tx.QueryRowContext(ctx, `SELECT id, principal FROM threads WHERE session_key = ?`, sessionKey).Scan(&holder, &holderP)
+		var holderArchived sql.NullString
+		err := tx.QueryRowContext(ctx, `SELECT id, principal, archived_at FROM threads WHERE session_key = ?`, sessionKey).Scan(&holder, &holderP, &holderArchived)
 		switch {
+		case err == nil && holderP == principalID && holderArchived.Valid:
+			res.Err = ErrArchived // unarchive it instead
+			return false, nil
 		case err == nil && holderP == principalID:
 			assigned = holder
 			return false, nil
@@ -168,9 +176,41 @@ func (s *Store) Archive(ctx context.Context, principalID, id string) (Thread, in
 		if cur.Archived() {
 			return false, nil
 		}
-		return exec(ctx, tx, `UPDATE threads SET archived_at = ?, updated_at = ? WHERE principal = ? AND id = ?`,
-			formatTime(now), formatTime(now), principalID, id)
+		if _, err := tx.ExecContext(ctx, `UPDATE threads SET archived_at = ?, updated_at = ? WHERE principal = ? AND id = ?`,
+			formatTime(now), formatTime(now), principalID, id); err != nil {
+			return false, err
+		}
+		return true, renumber(ctx, tx, principalID)
 	})
+}
+
+// renumber makes the open threads' positions 1..n in their current order
+// (Main stays 0), so positions stay contiguous after an archive.
+func renumber(ctx context.Context, tx *sql.Tx, principalID string) error {
+	rows, err := tx.QueryContext(ctx, `SELECT id FROM threads WHERE principal = ? AND archived_at IS NULL AND main = 0
+		ORDER BY position, created_at, id`, principalID)
+	if err != nil {
+		return err
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return err
+		}
+		ids = append(ids, id)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return err
+	}
+	for i, id := range ids {
+		if _, err := tx.ExecContext(ctx, `UPDATE threads SET position = ? WHERE principal = ? AND id = ? AND position != ?`,
+			i+1, principalID, id, i+1); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Unarchive puts an archived thread back at the end of the open list,
@@ -191,8 +231,11 @@ func (s *Store) Unarchive(ctx context.Context, principalID, id string) (Thread, 
 		if err != nil {
 			return false, err
 		}
-		return exec(ctx, tx, `UPDATE threads SET archived_at = NULL, position = ?, updated_at = ? WHERE principal = ? AND id = ?`,
-			pos, formatTime(now), principalID, id)
+		if _, err := tx.ExecContext(ctx, `UPDATE threads SET archived_at = NULL, position = ?, updated_at = ? WHERE principal = ? AND id = ?`,
+			pos, formatTime(now), principalID, id); err != nil {
+			return false, err
+		}
+		return true, renumber(ctx, tx, principalID)
 	})
 }
 
@@ -220,11 +263,31 @@ func (s *Store) SetKeep(ctx context.Context, principalID, id string, keep bool) 
 	})
 }
 
-// SetPolicy stores a thread's stop-on-disconnect policy.
-func (s *Store) SetPolicy(ctx context.Context, principalID, id string, on bool, graceSeconds int) (Thread, int64, bool, error) {
-	if !on || graceSeconds < 0 {
-		graceSeconds = 0
+// Stop-on-disconnect grace bounds (the gateway's defaultDisconnectGrace
+// and maxDisconnectGrace).
+const (
+	DefaultGraceSeconds = 60
+	MaxGraceSeconds     = 3600
+)
+
+// NormalizeGrace is the grace stored for a policy: 0 when off, the default
+// for 0 or less, at most MaxGraceSeconds.
+func NormalizeGrace(on bool, graceSeconds int) int {
+	switch {
+	case !on:
+		return 0
+	case graceSeconds <= 0:
+		return DefaultGraceSeconds
+	case graceSeconds > MaxGraceSeconds:
+		return MaxGraceSeconds
 	}
+	return graceSeconds
+}
+
+// SetPolicy stores a thread's stop-on-disconnect policy (grace normalized
+// by NormalizeGrace, so the row says what applies).
+func (s *Store) SetPolicy(ctx context.Context, principalID, id string, on bool, graceSeconds int) (Thread, int64, bool, error) {
+	graceSeconds = NormalizeGrace(on, graceSeconds)
 	return s.update(ctx, principalID, id, func(tx *sql.Tx, cur Thread, now time.Time) (bool, error) {
 		if cur.StopOnDisconnect == on && cur.GraceSeconds == graceSeconds {
 			return false, nil

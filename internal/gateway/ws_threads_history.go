@@ -17,8 +17,8 @@ import (
 // threadForRead finds a thread of the connection's principal for reading
 // (open or archived). It answers the error itself and returns ok false.
 func (g *Gateway) threadForRead(ctx context.Context, client *Client, requestID, id string) (threads.Thread, bool) {
-	if !client.ThreadsCapable() {
-		g.sendThreadError(client, requestID, "forbidden", "This connection does not keep threads (declare threads.v1)")
+	// The gate re-checks a member's registry state on every read.
+	if !g.threadGate(client, requestID) {
 		return threads.Thread{}, false
 	}
 	if !threads.ValidID(id) {
@@ -55,7 +55,7 @@ func (g *Gateway) threadMessages(p principal.Principal, msgs []threads.Message) 
 	for _, m := range msgs {
 		w := protocol.ThreadMessage{
 			ID: m.ID, Role: m.Role, Content: m.Content, Timestamp: rfc3339(m.Timestamp), Kind: m.Kind,
-			Truncated: m.Truncated, Length: m.Length,
+			Truncated: m.Truncated, Length: m.Length, Offset: m.Offset,
 		}
 		for _, id := range m.Media {
 			if g.readerMayFetchMedia(p, id) {
@@ -99,32 +99,33 @@ func (g *Gateway) handleThreadHistory(client *Client, msg *protocol.ThreadHistor
 		reset, req.Before, req.After = true, "", ""
 	}
 	store := g.threadsSvc.store
-	msgs, more, err := store.Page(ctx, t.SessionKey, req)
+	page, err := store.Page(ctx, t.SessionKey, req)
 	if errors.Is(err, threads.ErrAnchorGone) {
 		reset, req.Before, req.After = true, "", ""
-		msgs, more, err = store.Page(ctx, t.SessionKey, req)
+		page, err = store.Page(ctx, t.SessionKey, req)
 	}
 	if err != nil {
 		g.logger.Warn("threads: history unavailable", "thread", t.ID, "error", err)
 		g.sendThreadError(client, msg.RequestID, "unavailable", "History is unavailable")
 		return
 	}
-	g.sendToClient(client, &protocol.ThreadHistory{
+	g.sendThreadFrame(client, &protocol.ThreadHistory{
 		BaseMessage: threadBase(protocol.TypeThreadHistory),
 		RequestID:   msg.RequestID, ThreadID: t.ID, SessionKey: t.SessionKey, Epoch: t.Epoch,
-		Reset: reset, HasMore: more, Archived: t.Archived(),
-		Messages: g.threadMessages(client.TurnPrincipal(), msgs),
-	})
+		Reset: reset, HasMore: page.More, Archived: t.Archived(), AfterCursor: page.AfterCursor,
+		Messages: g.threadMessages(client.TurnPrincipal(), page.Messages),
+	}, msg.RequestID)
 }
 
-// handleThreadMessageGet answers one message whole (up to 3 MiB).
+// handleThreadMessageGet answers one message, or the range of it from
+// offset that fits max_bytes encoded (at most 1 MiB).
 func (g *Gateway) handleThreadMessageGet(client *Client, msg *protocol.ThreadMessageGet) {
 	ctx := context.Background()
 	t, ok := g.threadForRead(ctx, client, msg.RequestID, msg.ThreadID)
 	if !ok {
 		return
 	}
-	m, err := g.threadsSvc.store.Message(ctx, t.SessionKey, msg.MessageID)
+	m, err := g.threadsSvc.store.Message(ctx, t.SessionKey, msg.MessageID, msg.Offset, msg.MaxBytes)
 	if err != nil {
 		code := threads.Code(err)
 		if code == "unavailable" {
@@ -134,17 +135,16 @@ func (g *Gateway) handleThreadMessageGet(client *Client, msg *protocol.ThreadMes
 		return
 	}
 	one := g.threadMessages(client.TurnPrincipal(), []threads.Message{m})[0]
-	g.sendToClient(client, &protocol.ThreadMessageGet{
+	g.sendThreadFrame(client, &protocol.ThreadMessageGet{
 		BaseMessage: threadBase(protocol.TypeThreadMessageGet),
 		RequestID:   msg.RequestID, ThreadID: t.ID, MessageID: m.ID, Message: &one,
-	})
+	}, msg.RequestID)
 }
 
 // handleThreadArchived answers a page of archived threads, or a search
 // over their titles and messages (recall).
 func (g *Gateway) handleThreadArchived(client *Client, msg *protocol.ThreadArchivedRequest) {
-	if !client.ThreadsCapable() {
-		g.sendThreadError(client, msg.RequestID, "forbidden", "This connection does not keep threads (declare threads.v1)")
+	if !g.threadGate(client, msg.RequestID) {
 		return
 	}
 	ctx := context.Background()
@@ -167,7 +167,7 @@ func (g *Gateway) handleThreadArchived(client *Client, msg *protocol.ThreadArchi
 				ThreadInfo: g.threadInfo(h.Thread, days), Snippet: h.Snippet, MessageID: h.Message,
 			})
 		}
-		g.sendToClient(client, out)
+		g.sendThreadFrame(client, out, msg.RequestID)
 		return
 	}
 	list, next, err := svc.store.Archived(ctx, p.ID, msg.Cursor, msg.Limit)
@@ -179,7 +179,7 @@ func (g *Gateway) handleThreadArchived(client *Client, msg *protocol.ThreadArchi
 		out.Threads = append(out.Threads, protocol.ThreadArchivedEntry{ThreadInfo: g.threadInfo(t, days)})
 	}
 	out.Next = next
-	g.sendToClient(client, out)
+	g.sendThreadFrame(client, out, msg.RequestID)
 }
 
 // threadSettingsFrame describes principalID's settings.
@@ -208,15 +208,14 @@ func (g *Gateway) threadSettingsFrame(ctx context.Context, principalID, requestI
 // change is sent to every device of the principal; their archived
 // threads' expiry follows from it (clients read thread_archived again).
 func (g *Gateway) handleThreadSettings(client *Client, msg *protocol.ThreadSettingsRequest) {
-	if !client.ThreadsCapable() {
-		g.sendThreadError(client, msg.RequestID, "forbidden", "This connection does not keep threads (declare threads.v1)")
+	if !g.threadGate(client, msg.RequestID) {
 		return
 	}
 	ctx := context.Background()
 	svc := g.threadSvc()
 	p := client.TurnPrincipal()
 	if msg.RetentionDays == nil {
-		g.sendToClient(client, g.threadSettingsFrame(ctx, p.ID, msg.RequestID))
+		g.sendThreadFrame(client, g.threadSettingsFrame(ctx, p.ID, msg.RequestID), msg.RequestID)
 		return
 	}
 	if err := svc.policy.Allowed(p.IsMember(), *msg.RetentionDays); err != nil {
@@ -229,6 +228,11 @@ func (g *Gateway) handleThreadSettings(client *Client, msg *protocol.ThreadSetti
 	}
 	svc.mu.Lock()
 	defer svc.mu.Unlock()
+	if cur, err := svc.store.RetentionChoice(ctx, p.ID); err == nil && cur != nil && *cur == *msg.RetentionDays {
+		// Unchanged: answered, not pushed.
+		g.sendThreadFrame(client, g.threadSettingsFrame(ctx, p.ID, msg.RequestID), msg.RequestID)
+		return
+	}
 	if err := svc.store.SetRetentionChoice(ctx, p.ID, *msg.RetentionDays); err != nil {
 		g.logger.Warn("threads: retention not saved", "error", err)
 		g.sendThreadError(client, msg.RequestID, "unavailable", "Settings are unavailable")
@@ -239,6 +243,6 @@ func (g *Gateway) handleThreadSettings(client *Client, msg *protocol.ThreadSetti
 		if c == client {
 			rid = msg.RequestID
 		}
-		g.sendToClient(c, g.threadSettingsFrame(ctx, p.ID, rid))
+		g.sendThreadFrame(c, g.threadSettingsFrame(ctx, p.ID, rid), rid)
 	}
 }

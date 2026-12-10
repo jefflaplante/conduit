@@ -59,11 +59,21 @@ type ThreadInfo struct {
 	MessageCount     int    `json:"message_count"`
 	CreatedAt        string `json:"created_at"`
 	UpdatedAt        string `json:"updated_at"`
-	LastMessageAt    string `json:"last_message_at,omitempty"`
+	LastActivityAt   string `json:"last_activity_at,omitempty"`
 	// Archived threads only.
 	ArchivedAt     string `json:"archived_at,omitempty"`
 	ExpiresAt      string `json:"expires_at,omitempty"`
 	RetentionState string `json:"retention_state,omitempty"`
+}
+
+// ThreadSnapshot is the thread_op "snapshot": the open list. Rev and
+// Threads are always present (an empty list is []).
+type ThreadSnapshot struct {
+	BaseMessage
+	Op      string       `json:"op"`
+	Rev     int64        `json:"rev"`
+	MaxOpen int          `json:"max_open"`
+	Threads []ThreadInfo `json:"threads"`
 }
 
 // ThreadSync asks for a snapshot. Rev is the client's last revision
@@ -108,9 +118,9 @@ type ThreadOp struct {
 	Order   []string     `json:"order,omitempty"`
 	MaxOpen int          `json:"max_open,omitempty"`
 	// thread.busy only.
-	Busy          *bool  `json:"busy,omitempty"`
-	MessageCount  *int   `json:"message_count,omitempty"`
-	LastMessageAt string `json:"last_message_at,omitempty"`
+	Busy           *bool  `json:"busy,omitempty"`
+	MessageCount   *int   `json:"message_count,omitempty"`
+	LastActivityAt string `json:"last_activity_at,omitempty"`
 }
 
 // ThreadAdopted maps a client's local thread to the gateway's.
@@ -168,27 +178,36 @@ type ThreadMessage struct {
 	Media     []ThreadMedia `json:"media,omitempty"`
 	Truncated bool          `json:"truncated,omitempty"`
 	Length    int           `json:"length,omitempty"`
+	Offset    int           `json:"offset,omitempty"`
 }
 
 // ThreadHistory is a page of a transcript. Messages is never null.
 type ThreadHistory struct {
 	BaseMessage
-	RequestID  string          `json:"request_id"`
-	ThreadID   string          `json:"thread_id"`
-	SessionKey string          `json:"session_key"`
-	Epoch      int64           `json:"epoch"`
-	Reset      bool            `json:"reset"`
-	HasMore    bool            `json:"has_more"`
-	Archived   bool            `json:"archived"`
-	Messages   []ThreadMessage `json:"messages"`
+	RequestID  string `json:"request_id"`
+	ThreadID   string `json:"thread_id"`
+	SessionKey string `json:"session_key"`
+	Epoch      int64  `json:"epoch"`
+	Reset      bool   `json:"reset"`
+	HasMore    bool   `json:"has_more"`
+	Archived   bool   `json:"archived"`
+	// AfterCursor is the message id to send as "after" next to get what
+	// is written from now on ("" for an empty thread).
+	AfterCursor string          `json:"after_cursor"`
+	Messages    []ThreadMessage `json:"messages"`
 }
 
-// ThreadMessageGet asks for (and answers with) one whole message.
+// ThreadMessageGet asks for (and answers with) one message, or the range
+// of it from Offset (bytes) whose encoded size fits MaxBytes (default and
+// at most 1 MiB). The answer's message has truncated true while more
+// follows; read on from offset + the content's byte length.
 type ThreadMessageGet struct {
 	BaseMessage
 	RequestID string         `json:"request_id"`
 	ThreadID  string         `json:"thread_id"`
 	MessageID string         `json:"message_id"`
+	Offset    int            `json:"offset,omitempty"`
+	MaxBytes  int            `json:"max_bytes,omitempty"`
 	Message   *ThreadMessage `json:"message,omitempty"`
 }
 

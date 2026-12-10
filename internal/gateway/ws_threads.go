@@ -1,7 +1,9 @@
 package gateway
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"time"
 
@@ -10,90 +12,87 @@ import (
 	"conduit/internal/threads"
 )
 
-// threads.v1 connections: capability, delivery, snapshots and Main.
+// threads.v1 connections: capability, delivery, encoding and snapshots.
+//
+// What a threads.v1 connection receives for a thread it has NOT opened
+// (with session_switch switch/watch or a chat_message): thread_op frames
+// only (put, remove, order, busy). Session info, canvas ops and stream
+// frames still follow the sessions the connection opened itself (Watches),
+// exactly as for any client; the live mirror is Phase 3.
 
-// ThreadsCapable reports whether the connection keeps the gateway's thread
-// list (declared threads.v1, and its principal may chat).
+// ThreadsCapable reports whether the connection is synced: it declared
+// threads.v1, may keep threads and was sent its first snapshot.
 func (c *Client) ThreadsCapable() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.threads
 }
 
-func (c *Client) setThreadsCapable(v bool) {
-	c.mu.Lock()
-	c.threads = v
-	if !v {
-		c.threadKeys = nil
-	}
-	c.mu.Unlock()
-}
-
-// setThreadKeys records the sessions of the principal's open threads: the
-// connection watches all of them (Watches), so their session info, canvas
-// ops and stop-on-disconnect follow every device. At most threads.MaxOpen,
-// apart from the 16 sessions it opened itself.
-func (c *Client) setThreadKeys(byID map[string]string) {
-	c.mu.Lock()
-	if c.threads {
-		c.threadKeys = byID
-	}
-	c.mu.Unlock()
-}
-
-// putThreadKey records (key != "") or forgets one thread's session.
-func (c *Client) putThreadKey(id, key string) {
+// threadsPermitted reports whether the connection declared threads.v1 and
+// may keep threads (synced or about to be).
+func (c *Client) threadsPermitted() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if !c.threads {
-		return
-	}
-	if c.threadKeys == nil {
-		c.threadKeys = map[string]string{}
-	}
-	if key == "" {
-		delete(c.threadKeys, id)
-		return
-	}
-	if len(c.threadKeys) >= threads.MaxOpen {
-		if _, ok := c.threadKeys[id]; !ok {
-			return
-		}
-	}
-	c.threadKeys[id] = key
+	return c.threadsAllowed
 }
 
-// watchesThreadLocked reports whether key is one of the connection's
-// thread sessions. c.mu must be held.
-func (c *Client) watchesThreadLocked(key string) bool {
-	for _, k := range c.threadKeys {
-		if k == key {
-			return true
-		}
+func (c *Client) setThreadsAllowed(v bool) {
+	c.mu.Lock()
+	c.threadsAllowed = v
+	if !v {
+		c.threads = false
 	}
-	return false
+	c.mu.Unlock()
 }
 
-// handleThreadsHello applies threads.v1 from client_hello: only the owner
-// and enabled members (who may chat at all) keep a thread list; automation
-// tokens never do. A capable connection is sent the snapshot at once.
+// markThreadsSynced is set under the service lock right after the first
+// snapshot is queued, so no thread op or busy frame can precede it.
+func (c *Client) markThreadsSynced() {
+	c.mu.Lock()
+	c.threads = c.threadsAllowed
+	c.mu.Unlock()
+}
+
+// threadsAllowedFor reports whether principal p may keep threads now: the
+// owner, or a member the registry lets act.
+func (g *Gateway) threadsAllowedFor(p principal.Principal) bool {
+	return p.IsOwner() || p.IsMember() && g.memberRefusal(p) == nil
+}
+
+// handleThreadsHello applies threads.v1 from client_hello. Automation
+// tokens never keep threads. A permitted connection is sent the snapshot
+// at once.
 func (g *Gateway) handleThreadsHello(client *Client, declared bool) {
-	p := client.TurnPrincipal()
-	ok := declared && g.sessions != nil && (p.IsOwner() || p.IsMember() && g.memberRefusal(p) == nil)
-	client.setThreadsCapable(ok)
+	ok := declared && g.sessions != nil && g.threadsAllowedFor(client.TurnPrincipal())
+	client.setThreadsAllowed(ok)
 	if !ok {
 		return
 	}
 	svc := g.threadSvc()
 	if svc == nil {
-		client.setThreadsCapable(false)
+		client.setThreadsAllowed(false)
 		return
 	}
-	svc.active.Store(true)
+	g.activateThreads(svc)
 	g.sendThreadSnapshot(client)
 }
 
-// anyThreadClient reports whether any threads.v1 connection is open.
+// threadGate checks that a thread frame may be handled: the connection
+// keeps threads and, for a member, the member may act now. It answers the
+// refusal itself.
+func (g *Gateway) threadGate(client *Client, requestID string) bool {
+	if !client.threadsPermitted() {
+		g.sendThreadError(client, requestID, "forbidden", "This connection does not keep threads (declare threads.v1)")
+		return false
+	}
+	if p := client.TurnPrincipal(); p.IsMember() && g.memberRefusal(p) != nil {
+		g.sendThreadError(client, requestID, "not_allowed", "Threads are not available to this person now")
+		return false
+	}
+	return true
+}
+
+// anyThreadClient reports whether any synced threads.v1 connection is open.
 func (g *Gateway) anyThreadClient() bool {
 	if g.ws == nil {
 		return false
@@ -108,7 +107,7 @@ func (g *Gateway) anyThreadClient() bool {
 	return false
 }
 
-// threadClients returns principalID's open threads.v1 connections. A
+// threadClients returns principalID's synced threads.v1 connections. A
 // member who was disabled gets nothing from the moment the registry says
 // so, before the connection is closed.
 func (g *Gateway) threadClients(principalID string) []*Client {
@@ -116,10 +115,7 @@ func (g *Gateway) threadClients(principalID string) []*Client {
 		return nil
 	}
 	p, err := principal.Parse(principalID)
-	if err != nil || !(p.IsOwner() || p.IsMember()) {
-		return nil
-	}
-	if p.IsMember() && g.memberRefusal(p) != nil {
+	if err != nil || !g.threadsAllowedFor(p) {
 		return nil
 	}
 	g.ws.ClientMu.RLock()
@@ -145,6 +141,42 @@ func rfc3339(t time.Time) string {
 	return t.UTC().Format(time.RFC3339)
 }
 
+// encodeThreadFrame encodes a thread frame with HTML escaping off (only
+// the thread frames: every other frame keeps json.Marshal's bytes), which
+// is what the page budgets measure.
+func encodeThreadFrame(v interface{}) ([]byte, error) {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(b.Bytes(), []byte("\n")), nil
+}
+
+// sendThreadFrame queues a thread frame. Nothing over threads.MaxFrameBytes
+// is ever written: such a frame is a bug in a budget, so it is logged and
+// the client gets an unavailable error instead. Otherwise the frame is
+// queued like sendToClient queues a non-delta frame.
+func (g *Gateway) sendThreadFrame(client *Client, v interface{}, requestID string) {
+	data, err := encodeThreadFrame(v)
+	if err != nil {
+		g.logger.Error("threads: frame not encoded", "client_id", client.ID, "error", err)
+		return
+	}
+	if len(data) > threads.MaxFrameBytes {
+		g.logger.Error("threads: frame over the size limit was not sent", "client_id", client.ID,
+			"bytes", len(data), "limit", threads.MaxFrameBytes)
+		g.sendThreadError(client, requestID, "unavailable", "The answer is too large")
+		return
+	}
+	select {
+	case client.Send <- data:
+	default:
+		g.dropSlowClient(client)
+	}
+}
+
 // threadInfo renders a thread for the wire. days is the principal's
 // retention (used for archived threads only).
 func (g *Gateway) threadInfo(t threads.Thread, days int) protocol.ThreadInfo {
@@ -152,7 +184,7 @@ func (g *Gateway) threadInfo(t threads.Thread, days int) protocol.ThreadInfo {
 		ID: t.ID, Main: t.Main, Title: t.Title, TitleAuto: t.TitleAuto, SessionKey: t.SessionKey,
 		Position: t.Position, Keep: t.Keep, StopOnDisconnect: t.StopOnDisconnect, Epoch: t.Epoch,
 		MessageCount: t.MessageCount, CreatedAt: rfc3339(t.CreatedAt), UpdatedAt: rfc3339(t.UpdatedAt),
-		LastMessageAt: rfc3339(t.LastMessageAt),
+		LastActivityAt: rfc3339(t.LastActivityAt),
 	}
 	if t.StopOnDisconnect {
 		info.GraceSeconds = t.GraceSeconds
@@ -177,11 +209,12 @@ func (g *Gateway) principalRetention(ctx context.Context, principalID string) in
 	return svc.retentionDays(principalID, chosen)
 }
 
-// sendThreadSnapshot sends the connection its principal's open threads,
-// making Main first when the principal has none.
+// sendThreadSnapshot sends the connection its principal's open threads
+// (choosing Main first when the principal has none) and marks the
+// connection synced, all under the service lock.
 func (g *Gateway) sendThreadSnapshot(client *Client) {
 	svc := g.threadSvc()
-	if svc == nil || !client.ThreadsCapable() {
+	if svc == nil || !client.threadsPermitted() {
 		return
 	}
 	ctx := context.Background()
@@ -197,40 +230,40 @@ func (g *Gateway) sendThreadSnapshot(client *Client) {
 		g.sendThreadError(client, "", "unavailable", "The thread list is unavailable")
 		return
 	}
-	keys := make(map[string]string, len(list))
 	infos := make([]protocol.ThreadInfo, 0, len(list))
 	for _, t := range list {
 		if t.SessionGone && !t.Main {
 			continue // removed by the next reconcile; never shown
 		}
-		keys[t.ID] = t.SessionKey
 		infos = append(infos, g.threadInfo(t, 0))
 	}
-	client.setThreadKeys(keys)
-	g.sendToClient(client, &protocol.ThreadOp{
+	g.sendThreadFrame(client, &protocol.ThreadSnapshot{
 		BaseMessage: threadBase(protocol.TypeThreadOp),
 		Op:          protocol.ThreadOpSnapshot, Rev: rev, Threads: infos, MaxOpen: threads.MaxOpen,
-	})
+	}, "")
+	client.markThreadsSynced()
 }
 
 // handleThreadSync answers thread_sync with a snapshot.
 func (g *Gateway) handleThreadSync(client *Client, _ *protocol.ThreadSync) {
-	if !client.ThreadsCapable() {
-		g.sendThreadError(client, "", "forbidden", "This connection does not keep threads (declare threads.v1)")
+	if !g.threadGate(client, "") {
 		return
 	}
 	g.reconcileThreadOrphans(context.Background())
 	g.sendThreadSnapshot(client)
 }
 
-// deliverThreadOpLocked sends op to every threads.v1 connection of
-// principalID and keeps their thread watch sets in step. svc.mu is held.
+// deliverThreadOpLocked sends op to every synced threads.v1 connection of
+// principalID. svc.mu is held.
 func (g *Gateway) deliverThreadOpLocked(principalID string, op *protocol.ThreadOp) {
 	g.deliverThreadOpExceptLocked(principalID, op, nil)
 }
 
 // deliverThreadOpExceptLocked is deliverThreadOpLocked skipping except.
+// Every list change goes through here, so it also refreshes the in-memory
+// session index.
 func (g *Gateway) deliverThreadOpExceptLocked(principalID string, op *protocol.ThreadOp, except *Client) {
+	g.threadsSvc.reloadIndex(g)
 	if op.Type == "" {
 		op.BaseMessage = threadBase(protocol.TypeThreadOp)
 	}
@@ -238,17 +271,7 @@ func (g *Gateway) deliverThreadOpExceptLocked(principalID string, op *protocol.T
 		if c == except {
 			continue
 		}
-		switch op.Op {
-		case protocol.ThreadOpPut:
-			if op.Thread.ArchivedAt != "" {
-				c.putThreadKey(op.Thread.ID, "")
-			} else {
-				c.putThreadKey(op.Thread.ID, op.Thread.SessionKey)
-			}
-		case protocol.ThreadOpRemove:
-			c.putThreadKey(op.ID, "")
-		}
-		g.sendToClient(c, op)
+		g.sendThreadFrame(c, op, "")
 	}
 }
 

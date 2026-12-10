@@ -13,6 +13,7 @@ import (
 	"conduit/internal/protocol"
 	"conduit/internal/ratelimit"
 	"conduit/internal/surface"
+	"conduit/internal/threads"
 
 	"github.com/gorilla/websocket"
 )
@@ -71,15 +72,16 @@ type Client struct {
 	// (homeEntities.allowCommand); made on first use, guarded by mu.
 	entityCmds  *ratelimit.TokenBuckets
 	sessionInfo bool // declared session.info.v1 in client_hello (rich_client_session.go)
-	threads     bool // declared threads.v1 and its principal may chat (ws_threads.go)
-	// threadKeys maps the principal's open threads to their sessions; the
-	// connection watches them all (ws_threads.go). Guarded by mu.
-	threadKeys  map[string]string
-	sharedSpace bool     // declared shared.v1 and its principal may share (ws_shared.go)
-	clientName  string   // what the client called itself in client_hello, sanitized (rich_client_display.go)
-	clientTools []string // tools it declared in client_hello and the gateway accepted (rich_client_calls.go)
-	done        chan struct{}
-	doneOnce    sync.Once
+	// threadsAllowed: declared threads.v1 and its principal may keep
+	// threads; threads: it has also been sent its first snapshot, so thread
+	// ops reach it (ws_threads.go). Guarded by mu.
+	threadsAllowed bool
+	threads        bool
+	sharedSpace    bool     // declared shared.v1 and its principal may share (ws_shared.go)
+	clientName     string   // what the client called itself in client_hello, sanitized (rich_client_display.go)
+	clientTools    []string // tools it declared in client_hello and the gateway accepted (rich_client_calls.go)
+	done           chan struct{}
+	doneOnce       sync.Once
 	// overflowOnce guards closing a client that stopped reading (ws_chat.go).
 	overflowOnce sync.Once
 	// control bounds the session and command requests one connection may
@@ -194,7 +196,7 @@ func (c *Client) watchIfRoom(key string) bool {
 			return true
 		}
 	}
-	if len(c.watched) >= maxWatchedSessions {
+	if len(c.watched) >= c.watchCapLocked() {
 		return false
 	}
 	c.watched = append(c.watched, key)
@@ -219,33 +221,27 @@ func (c *Client) watchLocked(key string) {
 		}
 	}
 	c.watched = append(c.watched, key)
-	if len(c.watched) > maxWatchedSessions {
-		c.watched = c.watched[len(c.watched)-maxWatchedSessions:]
+	if n := c.watchCapLocked(); len(c.watched) > n {
+		c.watched = c.watched[len(c.watched)-n:]
 	}
 }
 
-// WatchedSessions returns the sessions the connection has open: those it
-// opened itself and, for a threads.v1 connection, its principal's open
-// threads.
+// watchCapLocked is how many sessions the connection may keep open: 16,
+// and for a threads.v1 connection room for every open thread on top
+// (threads.MaxOpen), so opening all of them never closes one it shows.
+// c.mu is held.
+func (c *Client) watchCapLocked() int {
+	if c.threads {
+		return maxWatchedSessions + threads.MaxOpen
+	}
+	return maxWatchedSessions
+}
+
+// WatchedSessions returns the sessions the connection has open.
 func (c *Client) WatchedSessions() []string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	out := append([]string(nil), c.watched...)
-	for _, k := range c.threadKeys {
-		if !containsString(out, k) {
-			out = append(out, k)
-		}
-	}
-	return out
-}
-
-func containsString(list []string, s string) bool {
-	for _, v := range list {
-		if v == s {
-			return true
-		}
-	}
-	return false
+	return append([]string(nil), c.watched...)
 }
 
 // Watches reports whether the connection has the session open: it is the
@@ -266,7 +262,7 @@ func (c *Client) Watches(key string) bool {
 			return true
 		}
 	}
-	return c.watchesThreadLocked(key)
+	return false
 }
 
 // Done returns a channel that is closed once the client's read loop has
@@ -550,9 +546,11 @@ func (g *Gateway) handleClientRead(ctx context.Context, client *Client) {
 		case *protocol.RelayMute:
 			g.runControl("relay_mute", client, func() { g.handleRelayMute(client, msg) })
 		case *protocol.ThreadSync:
-			g.runControl("thread_sync", client, func() { g.handleThreadSync(client, msg) })
+			g.runSafe("thread_sync", client, func() { g.handleThreadSync(client, msg) })
 		case *protocol.ThreadUpdate:
-			g.runControl("thread_update", client, func() { g.handleThreadUpdate(client, msg) })
+			// Changes from one connection apply in arrival order: they are
+			// handled here, on the read loop (short transactions).
+			g.runSafe("thread_update", client, func() { g.handleThreadUpdate(client, msg) })
 		case *protocol.ThreadHistoryRequest:
 			g.runControl("thread_history", client, func() { g.handleThreadHistory(client, msg) })
 		case *protocol.ThreadMessageGet:
@@ -560,7 +558,7 @@ func (g *Gateway) handleClientRead(ctx context.Context, client *Client) {
 		case *protocol.ThreadArchivedRequest:
 			g.runControl("thread_archived", client, func() { g.handleThreadArchived(client, msg) })
 		case *protocol.ThreadSettingsRequest:
-			g.runControl("thread_settings", client, func() { g.handleThreadSettings(client, msg) })
+			g.runSafe("thread_settings", client, func() { g.handleThreadSettings(client, msg) })
 		case *protocol.HealthCheck:
 			g.sendToClient(client, &protocol.HealthCheck{
 				BaseMessage: protocol.BaseMessage{

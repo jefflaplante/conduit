@@ -46,11 +46,12 @@ func NewStore(db *sql.DB) *Store {
 func (s *Store) SetClock(now func() time.Time) { s.now = now }
 
 // threadCols selects a thread with what the client list shows of its
-// session; it is used with "FROM threads t LEFT JOIN sessions s".
+// session (message count and last activity: the session's updated_at,
+// which moves with every message and turn; no per-thread scan of
+// messages); it is used with "FROM threads t LEFT JOIN sessions s".
 const threadCols = `t.id, t.principal, t.session_key, t.home_session_key, t.main, t.title, t.title_auto,
 	t.position, COALESCE(t.archived_at, ''), t.keep, t.stop_on_disconnect, t.grace_seconds, t.epoch,
-	t.created_at, t.updated_at, s.key IS NULL, COALESCE(s.message_count, 0),
-	COALESCE((SELECT MAX(m.timestamp) FROM messages m WHERE m.session_key = t.session_key), '')`
+	t.created_at, t.updated_at, s.key IS NULL, COALESCE(s.message_count, 0), COALESCE(s.updated_at, '')`
 
 const threadFrom = ` FROM threads t LEFT JOIN sessions s ON s.key = t.session_key `
 
@@ -66,7 +67,7 @@ func scanThread(r scanner) (Thread, error) {
 		return t, err
 	}
 	t.Main, t.TitleAuto, t.Keep, t.StopOnDisconnect, t.SessionGone = main != 0, auto != 0, keep != 0, stop != 0, gone != 0
-	t.ArchivedAt, t.CreatedAt, t.UpdatedAt, t.LastMessageAt = parseTime(archived), parseTime(created), parseTime(updated), parseTime(last)
+	t.ArchivedAt, t.CreatedAt, t.UpdatedAt, t.LastActivityAt = parseTime(archived), parseTime(created), parseTime(updated), parseTime(last)
 	return t, nil
 }
 

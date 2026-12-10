@@ -2,6 +2,8 @@ package gateway
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -16,15 +18,18 @@ import (
 // 22) and sends every change to all of that principal's connections that
 // declared threads.v1.
 //
-// Cost when no client uses it: nothing is written and the hooks below stop
-// at one atomic load (active) until a thread row exists or a threads.v1
-// client says hello. Once threads exist, a turn costs, per start and end, a
-// scan of the connection map and, only when a threads.v1 connection of any
-// principal is open, one indexed SELECT of the thread by session key and a
-// thread.busy frame to that principal's connections; a chat from a
-// threads.v1 connection costs two indexed SELECTs (Main and archived
-// checks) plus a session read when it is sent in Main; a /reset or
-// compaction of a thread's session one UPDATE.
+// Cost. Until a thread row exists or a threads.v1 client says hello,
+// nothing is written and every hook stops at one atomic load (active).
+// After that, which sessions are threads is kept in memory (index,
+// reloaded after every list change), so:
+//   - a turn of a session that is not a thread costs one map lookup at its
+//     start, end and gate;
+//   - a turn of a thread costs, at start and end, one indexed SELECT (the
+//     thread with its session's count and activity) and a thread.busy
+//     frame, only while a threads.v1 connection of any principal is open;
+//   - a chat from a threads.v1 connection costs map lookups, plus one
+//     indexed SELECT and a session read when it is sent in Main;
+//   - a /reset or compaction of a thread's session costs one UPDATE.
 
 // threadRetentionInterval is how often archived threads are checked
 // against their retention.
@@ -41,6 +46,9 @@ type threadsService struct {
 	// latest state.
 	busyMu sync.Mutex
 	policy threads.RetentionPolicy
+
+	idxMu sync.RWMutex
+	index map[string]threads.Ref // session key -> thread
 }
 
 // threadSvc returns the thread service, or nil when the gateway has no
@@ -59,13 +67,42 @@ func (g *Gateway) threadSvc() *threadsService {
 		} else {
 			svc.policy = threads.RetentionPolicy{DefaultDays: threads.DefaultRetentionDays}
 		}
+		g.threadsSvc = svc
 		if exists, err := svc.store.Any(context.Background()); err == nil && exists {
-			svc.active.Store(true)
+			g.activateThreads(svc)
 		}
 		g.sessions.SetTranscriptResetHook(g.threadTranscriptReset)
-		g.threadsSvc = svc
 	})
 	return g.threadsSvc
+}
+
+// activateThreads turns the hooks on and loads the session index.
+func (g *Gateway) activateThreads(svc *threadsService) {
+	if svc.active.Swap(true) {
+		return
+	}
+	svc.reloadIndex(g)
+}
+
+// reloadIndex reads which sessions are threads. Called after every list
+// change (deliverThreadOpExceptLocked) and on activation.
+func (svc *threadsService) reloadIndex(g *Gateway) {
+	idx, err := svc.store.Index(context.Background())
+	if err != nil {
+		g.logger.Warn("threads: session index not loaded", "error", err)
+		return
+	}
+	svc.idxMu.Lock()
+	svc.index = idx
+	svc.idxMu.Unlock()
+}
+
+// ref returns the thread on sessionKey from the in-memory index.
+func (svc *threadsService) ref(sessionKey string) (threads.Ref, bool) {
+	svc.idxMu.RLock()
+	defer svc.idxMu.RUnlock()
+	r, ok := svc.index[sessionKey]
+	return r, ok
 }
 
 // threadsActive returns the service when threads are in use.
@@ -149,7 +186,7 @@ func (g *Gateway) reconcileThreadOrphans(ctx context.Context) {
 }
 
 // removeOrphanThread deletes the row of a thread whose session is gone and
-// tells the principal's connections.
+// tells the principal's connections (thread.remove, reason "deleted").
 func (g *Gateway) removeOrphanThread(ctx context.Context, t threads.Thread) {
 	svc := g.threadsSvc
 	svc.mu.Lock()
@@ -203,18 +240,28 @@ func (g *Gateway) threadRetentionRun(ctx context.Context) {
 }
 
 // threadBusyChanged is the turn runner's start/end hook: it sends
-// thread.busy to the thread's principal's connections.
+// thread.busy to the thread's principal's connections. A session that is
+// not a thread costs one map lookup. It never panics into the turn.
 func (g *Gateway) threadBusyChanged(sessionKey string) {
+	defer func() {
+		if p := recover(); p != nil {
+			g.logger.Error("threads: busy hook panicked", "panic", fmt.Sprint(p))
+		}
+	}()
 	svc := g.threadsActive()
-	if svc == nil || !g.anyThreadClient() {
+	if svc == nil {
+		return
+	}
+	ref, ok := svc.ref(sessionKey)
+	if !ok || ref.Archived || !g.anyThreadClient() {
+		return
+	}
+	targets := g.threadClients(ref.Principal)
+	if len(targets) == 0 {
 		return
 	}
 	t, err := svc.store.BySession(context.Background(), sessionKey)
 	if err != nil || t.Archived() {
-		return
-	}
-	targets := g.threadClients(t.Principal)
-	if len(targets) == 0 {
 		return
 	}
 	svc.busyMu.Lock()
@@ -224,10 +271,10 @@ func (g *Gateway) threadBusyChanged(sessionKey string) {
 	op := &protocol.ThreadOp{
 		BaseMessage: threadBase(protocol.TypeThreadOp),
 		Op:          protocol.ThreadOpBusy, ID: t.ID, Busy: &busy, MessageCount: &count,
-		LastMessageAt: rfc3339(t.LastMessageAt),
+		LastActivityAt: rfc3339(t.LastActivityAt),
 	}
 	for _, c := range targets {
-		g.sendToClient(c, op)
+		g.sendThreadFrame(c, op, "")
 	}
 }
 
@@ -237,6 +284,9 @@ func (g *Gateway) threadBusyChanged(sessionKey string) {
 func (g *Gateway) threadTranscriptReset(sessionKey string) {
 	svc := g.threadsActive()
 	if svc == nil {
+		return
+	}
+	if _, ok := svc.ref(sessionKey); !ok {
 		return
 	}
 	svc.mu.Lock()
@@ -252,16 +302,47 @@ func (g *Gateway) threadTranscriptReset(sessionKey string) {
 	g.deliverThreadPutLocked(t, rev)
 }
 
-// threadArchivedSession reports whether sessionKey is an archived thread of
-// p (chat into it from a threads.v1 connection is refused: archived threads
-// are read-only).
-func (g *Gateway) threadArchivedSession(p principal.Principal, sessionKey string) bool {
+// threadArchivedSession reports whether sessionKey is an archived thread
+// (of any principal).
+func (g *Gateway) threadArchivedSession(sessionKey string) bool {
 	svc := g.threadsActive()
 	if svc == nil {
 		return false
 	}
-	t, err := svc.store.BySession(context.Background(), sessionKey)
-	return err == nil && t.Principal == p.ID && t.Archived()
+	r, ok := svc.ref(sessionKey)
+	return ok && r.Archived
+}
+
+// errArchivedFull is the turn error when an archived thread cannot be
+// brought back because the open list is full.
+var errArchivedFull = fmt.Errorf("this conversation is archived and %d threads are open; archive one in the app first", threads.MaxOpen)
+
+// threadTurnGate is the turn runner's gate: nothing is ever written to an
+// archived thread's session. A threads.v1 connection is refused before it
+// gets here (ws_chat.go); any other turn (an older app, the TUI, a wake)
+// unarchives the thread first, which every device is told of, or fails
+// when the open list is full.
+func (g *Gateway) threadTurnGate(sessionKey string) error {
+	if !g.threadArchivedSession(sessionKey) {
+		return nil
+	}
+	svc := g.threadsSvc
+	ref, _ := svc.ref(sessionKey)
+	svc.mu.Lock()
+	defer svc.mu.Unlock()
+	t, rev, changed, err := svc.store.Unarchive(context.Background(), ref.Principal, ref.ID)
+	switch {
+	case errors.Is(err, threads.ErrLimit):
+		return errArchivedFull
+	case err != nil:
+		g.logger.Warn("threads: archived thread not unarchived for a turn", "thread", ref.ID, "error", err)
+		return errors.New("this conversation is archived and could not be reopened")
+	}
+	if changed {
+		g.logger.Info("threads: archived thread reopened by a turn", "thread", ref.ID, "principal", ref.Principal)
+		g.deliverThreadPutLocked(t, rev)
+	}
+	return nil
 }
 
 // persistThreadPolicy saves a stop-on-disconnect policy set through
@@ -272,19 +353,19 @@ func (g *Gateway) persistThreadPolicy(sessionKey string, on bool, graceSeconds i
 	if svc == nil {
 		return
 	}
+	if _, ok := svc.ref(sessionKey); !ok {
+		return
+	}
 	ctx := context.Background()
-	t, err := svc.store.BySession(ctx, sessionKey)
+	cur, err := svc.store.BySession(ctx, sessionKey) // the thread ON this session (not Main's home)
 	if err != nil {
 		return
 	}
-	if graceSeconds > int(maxDisconnectGrace/time.Second) {
-		graceSeconds = int(maxDisconnectGrace / time.Second)
-	}
 	svc.mu.Lock()
 	defer svc.mu.Unlock()
-	t, rev, changed, err := svc.store.SetPolicy(ctx, t.Principal, t.ID, on, graceSeconds)
+	t, rev, changed, err := svc.store.SetPolicy(ctx, cur.Principal, cur.ID, on, graceSeconds)
 	if err != nil {
-		g.logger.Warn("threads: policy not saved", "thread", t.ID, "error", err)
+		g.logger.Warn("threads: policy not saved", "thread", cur.ID, "error", err)
 		return
 	}
 	if changed {

@@ -1,6 +1,9 @@
 package database
 
-import "database/sql"
+import (
+	"database/sql"
+	"log"
+)
 
 // addThreads is migration 22: the thread registry (internal/threads).
 //
@@ -14,7 +17,24 @@ import "database/sql"
 // threads_meta: per principal, the list revision (bumped in the same
 // transaction as every change, so it survives a restart) and the archive
 // retention the principal chose (NULL = the configured default).
+//
+// idx_messages_session_ts (session_key, timestamp) serves paged history in
+// display order (internal/threads). Building it reads every message once:
+// roughly a second per few hundred thousand messages; the size is logged.
 func addThreads(tx *sql.Tx) error {
+	var exists, n int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'idx_messages_session_ts'`).Scan(&exists); err != nil {
+		return err
+	}
+	if exists == 0 {
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM messages`).Scan(&n); err != nil {
+			return err
+		}
+		log.Printf("migration 22: building index idx_messages_session_ts over %d messages", n)
+		if _, err := tx.Exec(`CREATE INDEX IF NOT EXISTS idx_messages_session_ts ON messages(session_key, timestamp)`); err != nil {
+			return err
+		}
+	}
 	for _, q := range []string{
 		`CREATE TABLE IF NOT EXISTS threads (
 			id                 TEXT NOT NULL,

@@ -10,16 +10,25 @@ import (
 	"conduit/internal/threads"
 )
 
-// Main: one shared thread per principal (owner decision 2). Its row points
-// at the session a keyless chat of the principal's chat resolves to (the
-// home session, or the topic /topic switched to) and its home_session_key
-// at the chat's home session. The chat is that of the connection that
-// first synced; every other device addresses Main by its session key, and
-// a threads.v1 connection's chat or command in Main acts on Main's chat
+// Main: one shared thread per principal (owner decision 2).
+//
+// Choosing it (review M2, deterministic and losing nothing): when the
+// principal first syncs, Main is the principal's most recently active home
+// chat session (channel "tui_<client name>", across all of its tokens'
+// names; sessions with messages first; never a Telegram chat or a session
+// made by session_switch create), whichever device connects first. Every
+// other home session of the principal that has messages becomes an
+// ordinary thread "Main (<client name>)" in the same transaction (open
+// while there is room, archived beyond the cap), so each device's old main
+// conversation is still there. Once chosen, Main is stable: it only follows
+// its chat's topic pointer.
+//
+// Following: Main's row points at the session a keyless chat of its chat
+// resolves to (the home session, or the topic /topic switched to). A
+// threads.v1 connection's chat or command in Main acts on Main's chat
 // (threadMainChat), so /topic and /home from any device move Main for all.
 
-// mainChatFor returns the chat (channel, user) a connection's Main uses
-// when the principal has no Main yet.
+// mainChatFor returns the chat (channel, user) of a connection's own home.
 func mainChatFor(client *Client) (channelID, userID string) {
 	uid := wsIdentity(client)
 	return wsChatChannel(uid), uid
@@ -42,26 +51,61 @@ func (g *Gateway) resolveMainSessions(p principal.Principal, channelID, userID s
 }
 
 // ensureMainLocked makes sure the connection's principal has a Main on a
-// live session, re-resolving it when it has one. svc.mu is held. A change
-// is delivered.
+// live session: it chooses one the first time, re-resolves it after that.
+// svc.mu is held. A move is delivered to every other connection (the
+// caller sends this one a snapshot).
 func (g *Gateway) ensureMainLocked(ctx context.Context, client *Client) error {
 	svc := g.threadsSvc
 	p := client.TurnPrincipal()
 	cur, err := svc.store.Get(ctx, p.ID, threads.MainID)
-	var channelID, userID string
 	switch {
 	case errors.Is(err, threads.ErrNotFound):
-		channelID, userID = mainChatFor(client)
+		return g.createMainLocked(ctx, client)
 	case err != nil:
 		return err
-	default:
-		var ok bool
-		if channelID, userID, ok = g.mainChat(cur); !ok {
-			channelID, userID = mainChatFor(client)
-		}
 	}
-	// The connection gets the snapshot that follows instead of a put.
+	channelID, userID, ok := g.mainChat(cur)
+	if !ok {
+		channelID, userID = mainChatFor(client)
+	}
 	return g.moveMainLocked(ctx, p, channelID, userID, client)
+}
+
+// createMainLocked chooses the principal's Main and registers its other
+// home sessions as threads. svc.mu is held.
+func (g *Gateway) createMainLocked(ctx context.Context, client *Client) error {
+	svc := g.threadsSvc
+	p := client.TurnPrincipal()
+	homes, err := svc.store.HomeSessions(ctx, p.ID, wsIdentity(client))
+	if err != nil {
+		return err
+	}
+	channelID, userID := mainChatFor(client)
+	if len(homes) > 0 && homes[0].MessageCount > 0 {
+		channelID, userID = homes[0].ChannelID, homes[0].UserID
+	}
+	current, home, err := g.resolveMainSessions(p, channelID, userID)
+	if err != nil {
+		return err
+	}
+	var others []threads.HomeThread
+	for _, h := range homes {
+		if h.MessageCount == 0 || h.SessionKey == current || h.SessionKey == home {
+			continue
+		}
+		title, ok := threads.CleanTitle("Main (" + h.UserID + ")")
+		if !ok {
+			title = "Main"
+		}
+		others = append(others, threads.HomeThread{SessionKey: h.SessionKey, Title: title})
+	}
+	if _, _, created, err := svc.store.CreateMain(ctx, p.ID, current, home, others); err != nil {
+		return err
+	} else if created {
+		g.logger.Info("threads: Main chosen", "principal", p.ID, "former_homes_as_threads", len(others))
+	}
+	svc.reloadIndex(g)
+	return nil
 }
 
 // mainChat returns the chat Main follows, from its home session (or its
@@ -146,6 +190,9 @@ func (g *Gateway) threadMainChat(client *Client, sessionKey string) (channelID, 
 		return "", "", false
 	}
 	p := client.TurnPrincipal()
+	if ref, found := svc.ref(sessionKey); !found || !ref.Main || ref.Principal != p.ID {
+		return "", "", false
+	}
 	t, err := svc.store.Get(context.Background(), p.ID, threads.MainID)
 	if err != nil || (t.SessionKey != sessionKey && t.HomeSessionKey != sessionKey) {
 		return "", "", false

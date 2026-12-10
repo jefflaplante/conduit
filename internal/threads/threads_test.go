@@ -1,11 +1,14 @@
 package threads
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func TestValidID(t *testing.T) {
@@ -174,7 +177,8 @@ func TestFitPage(t *testing.T) {
 	if len(kept) != 3 || more {
 		t.Fatalf("roomy: kept %d more %v", len(kept), more)
 	}
-	if !kept[1].Truncated || kept[1].Length != len(big) || len(kept[1].Content) != MaxMessageBytes {
+	if !kept[1].Truncated || kept[1].Length != len(big) || JSONStringLen(kept[1].Content) > MaxMessageBytes ||
+		JSONStringLen(kept[1].Content) < MaxMessageBytes-8 {
 		t.Errorf("big message: truncated=%v length=%d content=%d", kept[1].Truncated, kept[1].Length, len(kept[1].Content))
 	}
 	// The first message is always kept, however large.
@@ -263,5 +267,117 @@ func TestParseTime(t *testing.T) {
 	}
 	if !parseTime("").IsZero() || !parseTime("junk").IsZero() {
 		t.Error("bad input parsed")
+	}
+}
+
+// encodeNoHTML is how thread frames are encoded.
+func encodeNoHTML(t *testing.T, v interface{}) []byte {
+	t.Helper()
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		t.Fatal(err)
+	}
+	return bytes.TrimSuffix(b.Bytes(), []byte("\n"))
+}
+
+// JSONStringLen agrees with encoding/json (HTML escaping off) on hostile
+// text: HTML, quotes, backslashes, control characters, line separators,
+// multi-byte and invalid UTF-8.
+func TestJSONStringLenMatchesEncoder(t *testing.T) {
+	cases := []string{
+		"", "plain", `<script>alert("x")</script>&amp;`, strings.Repeat(`"\\`, 50),
+		"tab\tnl\ncr\r\x00\x1f\x7f", "sep\u2028\u2029", "héllo wörld 日本語 🎉", "bad\xff\xfe utf8",
+	}
+	for _, c := range cases {
+		if got, want := JSONStringLen(c), len(encodeNoHTML(t, c)); got != want {
+			t.Errorf("JSONStringLen(%q) = %d, encoder %d", c, got, want)
+		}
+	}
+	if !bytes.Contains(encodeNoHTML(t, "<a>&"), []byte("<a>&")) {
+		t.Fatal("HTML is escaped")
+	}
+}
+
+func TestCutEncodedAndEncodedSize(t *testing.T) {
+	for _, unit := range []string{"<", `"`, "é", "日", "\x01", "🎉"} {
+		s := strings.Repeat(unit, 5000)
+		cut, ok := CutEncoded(s, 1000)
+		if !ok || JSONStringLen(cut) > 1000 || JSONStringLen(cut) < 1000-12 || !utf8.ValidString(cut) {
+			t.Errorf("unit %q: cut to %d encoded bytes", unit, JSONStringLen(cut))
+		}
+		m := Message{ID: "m1", Role: "user", Content: cut, Timestamp: time.Unix(1, 0), Media: []string{"abc"}}
+		w := wireMessage{ID: m.ID, Role: m.Role, Content: m.Content, Timestamp: time.Unix(1, 0).UTC().Format(time.RFC3339),
+			Media: []wireMedia{{ID: "abc"}}}
+		if got, want := EncodedSize(m), len(encodeNoHTML(t, w))+1; got != want {
+			t.Errorf("EncodedSize = %d, want %d", got, want)
+		}
+	}
+}
+
+// A page's messages fit the frame budget as encoded, whatever the text.
+func TestFitPageEncodedBudget(t *testing.T) {
+	var walk []Message
+	for i := 0; i < 40; i++ {
+		walk = append(walk, Message{ID: fmt.Sprintf("m%d", i), Role: "assistant",
+			Content: strings.Repeat(`<b>"q"</b>\x01é`, 2000)})
+	}
+	for _, budget := range []int{64 << 10, 256 << 10, MaxPageBytes} {
+		kept, more := FitPage(walk, budget)
+		total := 0
+		for _, m := range kept {
+			total += EncodedSize(m)
+		}
+		if total > budget-FrameReserve && len(kept) > 1 {
+			t.Errorf("budget %d: %d encoded bytes in %d messages", budget, total, len(kept))
+		}
+		if !more {
+			t.Errorf("budget %d: nothing left out", budget)
+		}
+	}
+}
+
+// A huge message is read in ranges that join up to the whole text.
+func TestRangeReadsWholeText(t *testing.T) {
+	text := strings.Repeat(`<p class="x">日本 "quoted" \x02</p>`, 60000) + "bad\xff"
+	clean := ClientText(text)
+	var decoded string
+	if err := json.Unmarshal(encodeNoHTML(t, text), &decoded); err != nil || decoded != clean {
+		t.Fatal("ClientText differs from what a client decodes")
+	}
+	var got strings.Builder
+	offset := 0
+	for i := 0; i < 100; i++ {
+		part, start, length, more := Range(text, offset, MaxGetBytes)
+		if start != offset || length != len(clean) {
+			t.Fatalf("range %d: start %d (want %d) length %d", i, start, offset, length)
+		}
+		if JSONStringLen(part) > MaxGetBytes-FrameReserve {
+			t.Fatalf("range %d: %d encoded bytes", i, JSONStringLen(part))
+		}
+		got.WriteString(part)
+		offset = start + len(part)
+		if !more {
+			break
+		}
+	}
+	if got.String() != clean {
+		t.Fatalf("ranges do not join up: %d of %d bytes", got.Len(), len(clean))
+	}
+	// An offset inside a rune moves to the next rune start.
+	if _, start, _, _ := Range("日本", 1, 0); start != 3 {
+		t.Errorf("start = %d", start)
+	}
+}
+
+func TestNormalizeGrace(t *testing.T) {
+	for _, c := range []struct {
+		on       bool
+		in, want int
+	}{{false, 30, 0}, {true, 0, 60}, {true, -5, 60}, {true, 30, 30}, {true, 99999, 3600}} {
+		if got := NormalizeGrace(c.on, c.in); got != c.want {
+			t.Errorf("NormalizeGrace(%v, %d) = %d", c.on, c.in, got)
+		}
 	}
 }

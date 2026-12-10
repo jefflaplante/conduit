@@ -2,11 +2,17 @@ package gateway
 
 import (
 	"context"
+	"fmt"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
+	"conduit/internal/principal"
 	"conduit/internal/protocol"
+	"conduit/internal/threads"
+	"conduit/internal/tui"
 )
 
 // Old clients are byte-identical: a connection that never declared
@@ -136,5 +142,110 @@ func TestThreads_OldClientHistoryGolden(t *testing.T) {
 		`"created_at":"X","history":[{"role":"user","content":"hello","timestamp":"X"},{"role":"assistant","content":"hi there","timestamp":"X"}]}`
 	if got != want {
 		t.Fatalf("history frame:\n got %s\nwant %s", got, want)
+	}
+}
+
+// turnScriptResult is what an older client and the TUI observe in a real
+// model turn.
+type turnScriptResult struct {
+	frames  []string
+	display string
+	stopped bool
+	tui     []string
+}
+
+// turnScript runs a real model turn (test provider) from a plain owner
+// client in the TUI's home chat, a stop-on-disconnect with the plain client
+// gone, and a TUI DirectClient turn in the same chat. withThreads connects
+// a threads.v1 device of the same principal first, whose Main becomes that
+// chat.
+func turnScript(t *testing.T, withThreads bool) turnScriptResult {
+	t.Helper()
+	old := disconnectGraceUnit
+	disconnectGraceUnit = 5 * time.Millisecond
+	t.Cleanup(func() { disconnectGraceUnit = old })
+	gw, store, _ := newTurnTestGateway(t)
+	sess, _ := store.GetOrCreateSession("u1", "tui_u1")
+	_, _ = store.StampSessionPrincipal(sess.Key, principal.OwnerID)
+	_, _ = store.AddMessage(sess.Key, "user", "earlier", nil)
+	if withThreads {
+		app := threadClient(t, gw, "app", "aegis-ios")
+		main, _ := gw.threadSvc().store.Get(context.Background(), principal.OwnerID, threads.MainID)
+		if main.SessionKey != sess.Key || !app.ThreadsCapable() {
+			t.Fatalf("Main = %s, want the chat with history", main.SessionKey)
+		}
+	}
+	plain := newTestWSClient("plain")
+	plain.UserID = "u1"
+	plain.Send = make(chan []byte, 512)
+	plain.setSessionInfoCapable(true)
+	plain.setSurfaceCapable(true)
+	registerClient(gw, plain)
+	plain.SetSessionKey(sess.Key)
+
+	var res turnScriptResult
+	gw.handleWebSocketChat(context.Background(), plain, &protocol.ChatMessage{SessionKey: sess.Key, Text: "hello", RequestID: "r1"})
+	res.display = gw.displayPromptFor(sess)
+	on := true
+	gw.handleWebSocketSessionSwitch(plain, &protocol.SessionSwitch{Action: "policy", SessionKey: sess.Key, StopOnDisconnect: &on, GraceSeconds: 1})
+	for _, f := range rawFrames(plain) {
+		res.frames = append(res.frames, normalizeFrame(f, []string{sess.Key}))
+	}
+
+	var stopped atomic.Bool
+	gw.turns().RegisterSubAgent(SubAgentInfo{SessionKey: "sub_x", ParentSessionKey: sess.Key, StartedAt: time.Now()},
+		func() { stopped.Store(true) })
+	gw.ws.ClientMu.Lock()
+	delete(gw.ws.Clients, plain.ID)
+	gw.ws.ClientMu.Unlock()
+	gw.armDisconnectStops(plain)
+	deadline := time.Now().Add(2 * time.Second)
+	for !stopped.Load() && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	res.stopped = stopped.Load()
+
+	tc := NewDirectClient(DirectClientConfig{ParentCtx: context.Background(), UserID: "u1", Sessions: store, AI: gw.ai, Turns: gw.turns()})
+	defer tc.Close()
+	if err := tc.SendChatWithID(sess.Key, "from the terminal", "t1"); err != nil {
+		t.Fatal(err)
+	}
+	timeout := time.After(10 * time.Second)
+	for done := false; !done; {
+		select {
+		case m := <-tc.inbox:
+			line := fmt.Sprintf("%T", m)
+			if end, ok := m.(tui.StreamEndMsg); ok {
+				line += " " + end.Content
+				done = true
+			}
+			res.tui = append(res.tui, line)
+		case <-timeout:
+			t.Fatal("no StreamEnd for the TUI turn")
+		}
+	}
+	return res
+}
+
+// M1: with a threads.v1 device of the same principal connected, a real
+// turn's frames for an older client, the Display note, stop-on-disconnect
+// and a TUI turn in the Main chat are all unchanged.
+func TestThreads_OldClientRealTurnUnchanged(t *testing.T) {
+	without := turnScript(t, false)
+	with := turnScript(t, true)
+	if strings.Join(without.frames, "\n") != strings.Join(with.frames, "\n") {
+		t.Errorf("WS frames differ:\nwithout:\n%s\nwith:\n%s", strings.Join(without.frames, "\n"), strings.Join(with.frames, "\n"))
+	}
+	if !strings.Contains(strings.Join(with.frames, "\n"), `"type":"stream_end"`) {
+		t.Errorf("no stream_end in %v", with.frames)
+	}
+	if without.display != with.display {
+		t.Errorf("Display note differs:\n%q\n%q", without.display, with.display)
+	}
+	if without.stopped != with.stopped || !with.stopped {
+		t.Errorf("stop-on-disconnect: without=%v with=%v", without.stopped, with.stopped)
+	}
+	if strings.Join(without.tui, "|") != strings.Join(with.tui, "|") {
+		t.Errorf("TUI messages differ:\n%v\n%v", without.tui, with.tui)
 	}
 }
