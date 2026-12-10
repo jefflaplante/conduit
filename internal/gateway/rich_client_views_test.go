@@ -24,7 +24,7 @@ func energyCanvas() surface.Node {
 	}}
 }
 
-func noFrame(t *testing.T, c *Client, what string) {
+func noViewFrame(t *testing.T, c *Client, what string) {
 	t.Helper()
 	select {
 	case data := <-c.Send:
@@ -59,15 +59,15 @@ func TestViewsCapabilityGating(t *testing.T) {
 		list[0].(map[string]interface{})["description"] != "Power now" {
 		t.Fatalf("list = %v", list)
 	}
-	noFrame(t, legacy, "save")
-	noFrame(t, paged, "save")
+	noViewFrame(t, legacy, "save")
+	noViewFrame(t, paged, "save")
 
 	// A data-only show changes no list.
 	if _, _, err := ph.hub.ShowCanvasView(ph.gw.lifecycleCtx(), "s1", "energy",
 		map[string]interface{}{"power": map[string]interface{}{"value": "2"}}); err != nil {
 		t.Fatal(err)
 	}
-	noFrame(t, viewer, "data-only show")
+	noViewFrame(t, viewer, "data-only show")
 
 	// The same tile put with and without fields: the legacy frame is the
 	// same bytes apart from its rev, id and timestamp.
@@ -101,8 +101,8 @@ func TestViewsCapabilityGating(t *testing.T) {
 	if m := drainClientMessage(t, viewer); m["type"] != "surface_views" || len(m["views"].([]interface{})) != 0 {
 		t.Fatalf("after forget viewer got %v", m)
 	}
-	noFrame(t, legacy, "forget")
-	noFrame(t, paged, "forget")
+	noViewFrame(t, legacy, "forget")
+	noViewFrame(t, paged, "forget")
 }
 
 // client_hello: the views capability counts only on an owner surface
