@@ -56,6 +56,8 @@ func (g *Gateway) recordApprovalOutcome(r approval.Resolution) {
 		note = fmt.Sprintf("[System note: %s APPROVED request %s (%s); it has been carried out.]", who, r.Ticket.Code, r.Action.Title)
 	case r.Decision == approval.DecisionApproved:
 		note = fmt.Sprintf("[System note: %s approved request %s (%s), but it FAILED: %v]", who, r.Ticket.Code, r.Action.Title, r.Err)
+	case r.Decision == approval.DecisionDenied && r.Reason == approval.ReasonTurnStopped:
+		note = fmt.Sprintf("[System note: request %s (%s) was CANCELLED because the request that asked for it was stopped; nothing was done.]", r.Ticket.Code, r.Action.Title)
 	case r.Decision == approval.DecisionDenied:
 		note = fmt.Sprintf("[System note: %s DENIED request %s (%s); nothing was done.]", who, r.Ticket.Code, r.Action.Title)
 	default:

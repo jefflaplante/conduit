@@ -569,10 +569,11 @@ func (r *TurnRunner) Run(ctx context.Context, req TurnRequest, sink TurnSink) *T
 			r.active.mu.Unlock()
 			r.mu.Unlock()
 			r.updateActiveMetric(n)
-			release()
+			// A stopped turn's approvals end before the next turn can start.
 			if r.turnStopped != nil && rec.res != nil && rec.res.Cancelled {
 				r.turnStopped(key, ts.id)
 			}
+			release()
 			if r.busyChanged != nil {
 				r.busyChanged(key)
 			}
