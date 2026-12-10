@@ -193,6 +193,76 @@ $PROJECT_DIR/
 - No system-wide file pollution
 - Systemd security hardening enabled
 
+## Backup and Restore
+
+> **Behaviour change (PR #58):** `conduit backup create` now archives the token-signing key, OAuth tokens, the MCP token, TLS/tailnet/SSH private keys, `.env` and every credential file the config names, by default. Existing unattended jobs (cron, systemd timers, CI) that run `backup create` now produce **credential-bearing archives**: check where they are copied and who can read them, or add `--no-secrets`. `backup create --json` reports `contains_secrets` and `secret_paths` (the number of credential entries) for automation to check.
+
+`conduit backup create` writes one `.tar.gz` that is enough to restore a working install, without re-issuing client tokens or logging in to OAuth again. It runs while the gateway is up: every SQLite database is copied with `VACUUM INTO` (a consistent snapshot through the WAL), never as a raw file.
+
+```bash
+umask 077
+conduit --config $CONFIG backup create -o /secure/conduit-backup.tar.gz
+conduit backup list /secure/conduit-backup.tar.gz            # what is in it, what was left out and why
+conduit backup list --verbose /secure/conduit-backup.tar.gz  # every entry, plus the exclusion rules
+```
+
+**The archive contains credentials**: the token-signing key (`auth/token_secret`; without it every client token stops working), OAuth tokens, the MCP token, TLS, tailnet and SSH private keys, `authorized_keys`, `.env`, and every credential file the config names wherever it lies (`secrets_file`, `mcp.token_file`, `tailnet.state_dir`, `ssh.*_path`, `tls.cert_file`/`key_file`, `remote_ssh` identity files, kubeconfigs, MQTT client certificates). It is created mode 0600 (written to a temporary file and renamed, so an existing looser file at the output path does not keep its mode) and `backup create` says so when it holds secrets. Encrypt it before it leaves the host. `--no-secrets` leaves all of these out; a restore from such an archive needs new client tokens (unless `CONDUIT_TOKEN_SECRET`/`auth.token_secret` supplies the same key), a new `conduit auth login`, and clients re-pin a regenerated self-signed certificate. `--no-secrets` does **not** remove `gateway.db` and `brain.db` (token hashes, Telegram pairings, conversations, memory) or the config file: a secret written inline in the config (rather than `${VAR}`) is in the archive either way.
+
+What it contains: the data directory is included **by default**, minus a documented exclusion list, so state a later release adds under it is covered without a change to the backup code. `manifest.json` is written last and records every exclusion and every file that could not be archived.
+
+| Path | In the archive | Why |
+|---|---|---|
+| `database.path` (gateway.db) | yes, `database/` (snapshot) | sessions, messages, token hashes, pairings, topics, home tiles |
+| `brain.path` (brain.db) | yes, `database/` (snapshot) | long-term memory |
+| config file | yes, `config/` | |
+| `.<config>.approved` next to the config | yes, `config/`; restored next to the restored config | without it the restored hash record makes the gateway refuse to start |
+| `workspace.context_dir` | yes, `workspace/` | `cron_jobs.json`, `memory/` (incl. heartbeat `alerts/deferred.json`), workspace files; symlinks that lead out of the workspace are not followed |
+| `<data_dir>/auth/` (`token_secret`, `mcp_token`) | yes (secret) | client tokens and the MCP bearer token keep working |
+| `<data_dir>/auth.json` | yes (secret) | OAuth login |
+| `<data_dir>/tls/` | yes (secret) | self-signed certificate clients pin, ACME cache |
+| `<data_dir>/tailnet/` | yes (secret) | tailnet node identity |
+| `<data_dir>/ssh/`, `ssh_host_key`, `authorized_keys` | yes (secret) | SSH/TUI server identity and access |
+| `<data_dir>/.env`, `tui.json` | yes (secret) | |
+| `<data_dir>/config/` | yes | approved-config hash records and container snapshots |
+| `<data_dir>/media/`, `surface/`, any other file or directory | yes | images, client node/tool declarations, queued device calls, future state |
+| other SQLite files under `<data_dir>` | yes (snapshot) | |
+| OAuth store outside the data dir, `mcp.token_file`, `tailnet.state_dir`, `secrets_file` | yes, `external/` (secret) | credentials the config keeps elsewhere |
+| `ssh.host_key_path`, `ssh.authorized_keys_path` outside the data dir | yes, `ssh/` | restored only with `--restore-ssh-keys` (they are written to config-named paths) |
+| `<data_dir>/logs/` | no, unless `--include-logs` | transient: policy decision log, LLM call log |
+| `conduit.pid`, `*.pid.port`, `.conduit-restart.json` | no | transient |
+| search.db, vector index | no | derived: the gateway re-syncs search.db at start; the vector index is re-embedded over time (embedding calls) |
+| `*-wal`, `*-shm`, `*-journal` | no | the database is snapshotted instead |
+| `<db>.backup.<timestamp>`, `*.tar.gz`, `*.tgz`, `.conduit-backup-*.partial`, the archive being written | no | earlier or unfinished backups |
+| symlinks, sockets, devices under the data dir | no | not followed |
+| unreadable files, files that look like SQLite but cannot be snapshotted | no, with a warning | `backup create` ends with "Backup completed with N warning(s)" and the manifest lists them |
+| skills directories | only with `--include-skills` | usually a checkout |
+| `tls.cert_file`/`key_file` (mode `files`) and `remote_ssh` key paths outside the data dir | no | managed by the operator (certbot, your SSH setup) |
+
+`--include-ssh-keys` is still accepted but no longer needed (SSH keys are included by default); together with `--no-secrets` it is an error. Database snapshots are made in a private `$TMPDIR/conduit-backup-<n>` directory that is removed at the end; a later run removes such directories older than 24 hours that a crashed run left behind.
+
+### Restore
+
+Stop the gateway first: `backup restore` refuses while the pidfile names a live process or the port answers.
+
+```bash
+umask 077
+conduit backup restore --dry-run conduit-backup.tar.gz   # the plan, nothing written
+conduit backup restore conduit-backup.tar.gz             # to the archived paths
+conduit backup restore --data-dir /srv/conduit/data --config-path /etc/conduit/config.json conduit-backup.tar.gz
+```
+
+Restore first builds one plan from the archive and prints it, for `--dry-run`, before the confirmation prompt, and also with `--force` (which only skips the question). The plan lists every destination (the data directory, config, databases, SSH keys, external credentials), marking those outside `--data-dir`/`--workspace-path`; every entry as WRITE, MKDIR (create), CHMOD (an existing directory inside the data directory gets the archived mode), KEEP (an existing directory left as it is: a section root such as the data directory itself is never chmodded), SKIP (with the reason) or REJECT (unsafe); and every stale `-wal`/`-shm`/`-journal` that will be deleted beside a restored database. The restore then follows that plan and stops if the archive changed meanwhile.
+
+- The data directory goes back to its archived path or `--data-dir`; databases, config and workspace that lived inside the archived data directory move with it unless `--database-path`, `--config-path` or `--workspace-path` say otherwise.
+- Credentials the config kept outside the data directory (`external/`) are written to the absolute paths recorded in the archive, and only with `--restore-external`. Without it they are skipped and listed as skipped, also with `--force`. They are not moved by `--data-dir`.
+- `authorized_keys` grants SSH access: it is restored (from the data directory or from `ssh.authorized_keys_path`) only with `--restore-ssh-keys`, like SSH keys named by the config.
+- `--skip-config` keeps the current config file, its approved snapshot and its approval records in `<data_dir>/config/`.
+- Restored credential files are 0600 and credential directories 0700 whatever the archive says; every other mode loses group/other write; new data-directory directories are 0700.
+- Entries that would land outside their directory (`../`, absolute names, symlink or hard-link entries, a symlinked directory in the target) are refused. A data directory, workspace, skills or external directory that is `/`, a system directory (`/etc`, `/usr`, `/var`, ...) or the home directory is refused, as is an archived file destination of `/`.
+- Archives are bounded: at most 1,000,000 entries (`--max-entries`), 256 GiB written (`--max-total-size`, bytes) and a 16 MiB `manifest.json`; an archive with two manifests is refused.
+- Files in the target that are not in the archive are left alone. Restoring to a different config path works: the approved snapshot is placed next to the new config, and the gateway records a new hash on its first start.
+- Archives from earlier releases (format 1.0, without the data directory) still restore; a release before this one refuses a 2.0 archive rather than silently skipping its data directory.
+
 ## Container
 
 The `Containerfile` builds a static binary into an Alpine image that runs as uid/gid 1000 (`conduit`) under `tini` as PID 1 (signal forwarding, reaping of orphaned Bash-tool processes). `.github/workflows/container.yml` publishes multi-arch (amd64/arm64) images to `ghcr.io/jefflaplante/conduit`:
@@ -324,17 +394,16 @@ docker compose -f deploy/compose.yaml logs -f
 
 ### Backup
 
-Everything stateful is on the `/data` and `/workspace` volumes. `conduit backup create` makes a consistent copy of the databases, config and workspace while the gateway runs, but not of the rest of `/data` (`auth/token_secret`, without which client tokens stop working, `auth.json`, `tls/`, `config/`, `media/`, `tailnet/`), so also copy the volume, with the gateway stopped for a consistent copy:
+Everything stateful is on the `/data` and `/workspace` volumes, and `conduit backup create` covers both, consistently, while the gateway runs (see [Backup and Restore](#backup-and-restore)):
 
 ```bash
-docker compose -f deploy/compose.yaml exec conduit conduit backup create --include-ssh-keys -o /data/conduit-backup.tar.gz
-docker compose -f deploy/compose.yaml stop
-docker run --rm --entrypoint tar -v conduit_conduit-data:/data:ro -v conduit_conduit-workspace:/workspace:ro \
-  -v "$PWD":/backup ghcr.io/jefflaplante/conduit:latest czf /backup/conduit-volumes.tgz /data /workspace
-docker compose -f deploy/compose.yaml start
+umask 077   # the local copy is created owner-only
+docker compose -f deploy/compose.yaml exec conduit conduit backup create -o /data/conduit-backup.tar.gz
+docker compose -f deploy/compose.yaml cp conduit:/data/conduit-backup.tar.gz ./conduit-backup.tar.gz
+docker compose -f deploy/compose.yaml exec conduit rm /data/conduit-backup.tar.gz
 ```
 
-(`/backup` must be writable by uid 1000, or add `--user 0`.) Stop the container before a restore: `conduit backup restore` refuses to run while the pidfile names a live process or the port answers; run it with `docker compose ... run --rm conduit backup restore <archive>`.
+The archive written into `/data` is not included in itself or in later backups. Stop the container before a restore: `conduit backup restore` refuses to run while the pidfile names a live process or the port answers; run it with `docker compose ... run --rm -v "$PWD":/restore:ro conduit backup restore /restore/conduit-backup.tar.gz`.
 
 No Helm chart is provided; the reference host runs systemd, which remains supported.
 

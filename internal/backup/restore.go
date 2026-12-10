@@ -14,27 +14,28 @@ import (
 	"strings"
 	"syscall"
 	"time"
-
-	"conduit/internal/config"
 )
 
-// RestoreBackup extracts a backup archive to the appropriate locations.
+// RestoreBackup restores an archive. It builds one plan (PlanRestore) that
+// --dry-run prints, that is printed before every real restore (with or
+// without --force) and that the restore then follows entry by entry.
 func RestoreBackup(opts RestoreOptions) (*RestoreResult, error) {
-	manifest, err := readManifestFromArchive(opts.BackupPath)
+	plan, err := PlanRestore(opts)
 	if err != nil {
-		return nil, fmt.Errorf("read manifest: %w", err)
+		return nil, err
 	}
-
-	if err := ValidateManifest(manifest); err != nil {
-		return nil, fmt.Errorf("invalid backup: %w", err)
-	}
-
-	result := &RestoreResult{
-		Components: manifest.Components,
+	result := &RestoreResult{Components: plan.Manifest.Components}
+	out := opts.PlanOutput
+	if out == nil {
+		out = os.Stdout
 	}
 
 	if opts.DryRun {
-		return dryRunRestore(manifest, opts, result)
+		fmt.Fprintf(out, "Dry-run restore of: %s\n", opts.BackupPath)
+		plan.Print(out)
+		result.FilesRestored = plan.Writes
+		result.FilesSkipped = plan.Skipped + plan.Rejected
+		return result, nil
 	}
 
 	// conduit-31jg.9: never overwrite files under a running gateway (its open
@@ -44,13 +45,11 @@ func RestoreBackup(opts RestoreOptions) (*RestoreResult, error) {
 		return nil, err
 	}
 
+	fmt.Fprintf(out, "Restore of: %s\n", opts.BackupPath)
+	plan.Print(out)
 	if !opts.Force {
-		fmt.Println("WARNING: The gateway should be stopped before restoring a backup.")
-		fmt.Println("This will overwrite existing files at the target locations.")
-		fmt.Printf("Backup from: %s (gateway %s)\n", manifest.Timestamp.Format("2006-01-02 15:04:05 UTC"), manifest.GatewayVersion)
-		fmt.Printf("Components: %s\n", manifest.Components)
-		fmt.Print("\nContinue? [y/N] ")
-
+		fmt.Fprintln(out, "\nThe gateway must be stopped. Existing files at the destinations above are overwritten.")
+		fmt.Fprint(out, "Continue? [y/N] ")
 		reader := bufio.NewReader(os.Stdin)
 		answer, _ := reader.ReadString('\n')
 		answer = strings.TrimSpace(strings.ToLower(answer))
@@ -59,146 +58,115 @@ func RestoreBackup(opts RestoreOptions) (*RestoreResult, error) {
 		}
 	}
 
-	f, err := os.Open(opts.BackupPath)
-	if err != nil {
-		return nil, fmt.Errorf("open archive: %w", err)
+	if err := executePlan(plan, opts, result); err != nil {
+		return nil, err
 	}
-	defer f.Close()
-
-	gr, err := gzip.NewReader(f)
-	if err != nil {
-		return nil, fmt.Errorf("open gzip: %w", err)
-	}
-	defer gr.Close()
-
-	tr := tar.NewReader(gr)
-
-	for {
-		hdr, err := tr.Next()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return nil, fmt.Errorf("read tar entry: %w", err)
-		}
-
-		dest, root, skip := mapEntryToDestination(hdr.Name, manifest, opts)
-		if skip {
-			result.FilesSkipped++
-			if opts.Verbose {
-				result.Warnings = append(result.Warnings, fmt.Sprintf("skipped: %s", hdr.Name))
-			}
-			continue
-		}
-		if dest == "" {
-			// manifest.json or unrecognized — skip silently.
-			continue
-		}
-
-		// conduit-31jg.9: validate against the entry's containment root (the
-		// workspace/skills/database directory). Previously targetDir was
-		// always "", so "workspace/../config.json" escaped the workspace.
-		if err := validateTarEntry(hdr, root, dest); err != nil {
-			result.Warnings = append(result.Warnings, fmt.Sprintf("rejected %s: %v", hdr.Name, err))
-			result.FilesSkipped++
-			continue
-		}
-		if hdr.Typeflag == tar.TypeDir {
-			continue
-		}
-
-		if err := extractFile(tr, hdr, dest); err != nil {
-			result.Warnings = append(result.Warnings, fmt.Sprintf("failed to restore %s: %v", hdr.Name, err))
-			result.FilesSkipped++
-			continue
-		}
-		result.FilesRestored++
-	}
-
 	return result, nil
 }
 
-// mapEntryToDestination determines the on-disk path for a tar entry.
-// Returns (path, root, skip). Empty path with skip=false means ignore
-// silently. root is the directory the destination must stay inside when the
-// path is derived from the (untrusted) entry name; it is "" for entries whose
-// destination is fixed by the manifest/options (config, SSH keys, DBs).
-func mapEntryToDestination(name string, m *BackupManifest, opts RestoreOptions) (string, string, bool) {
-	switch {
-	case name == "manifest.json":
-		return "", "", false
-
-	case name == "database/brain.db":
-		// conduit-31jg.9: restore to the brain DB path that was backed up
-		// (honours brain.path) unless the gateway DB is being relocated.
-		if opts.DatabasePath != "" {
-			return config.DeriveBrainDBPath(opts.DatabasePath), "", false
-		}
-		if m.OriginalPaths.BrainDatabase != "" {
-			return m.OriginalPaths.BrainDatabase, "", false
-		}
-		return config.DeriveBrainDBPath(m.OriginalPaths.Database), "", false
-
-	case strings.HasPrefix(name, "database/"):
-		relName := strings.TrimPrefix(name, "database/")
-		if opts.DatabasePath != "" {
-			return opts.DatabasePath, "", false
-		}
-		root := filepath.Dir(m.OriginalPaths.Database)
-		return filepath.Join(root, relName), root, false
-
-	case strings.HasPrefix(name, "config/"):
-		if opts.SkipConfig {
-			return "", "", true
-		}
-		if opts.ConfigPath != "" {
-			return opts.ConfigPath, "", false
-		}
-		return m.OriginalPaths.Config, "", false
-
-	case strings.HasPrefix(name, "workspace/"):
-		rel := strings.TrimPrefix(name, "workspace/")
-		baseDir := m.OriginalPaths.WorkspaceDir
-		if opts.WorkspacePath != "" {
-			baseDir = opts.WorkspacePath
-		}
-		return filepath.Join(baseDir, rel), baseDir, false
-
-	case strings.HasPrefix(name, "ssh/"):
-		if !opts.RestoreSSHKeys {
-			return "", "", true
-		}
-		base := filepath.Base(name)
-		switch base {
-		case "ssh_host_key":
-			if m.OriginalPaths.SSHHostKey != "" {
-				return m.OriginalPaths.SSHHostKey, "", false
-			}
-		case "authorized_keys":
-			if m.OriginalPaths.SSHAuthKeys != "" {
-				return m.OriginalPaths.SSHAuthKeys, "", false
-			}
-		}
-		return "", "", true
-
-	case strings.HasPrefix(name, "skills/"):
-		// Restore skills to original paths based on directory name.
-		parts := strings.SplitN(strings.TrimPrefix(name, "skills/"), "/", 2)
-		if len(parts) < 2 {
-			return "", "", false
-		}
-		dirName := parts[0]
-		relPath := parts[1]
-		for _, sp := range m.OriginalPaths.SkillsPaths {
-			if filepath.Base(sp) == dirName {
-				return filepath.Join(sp, relPath), sp, false
-			}
-		}
-		return "", "", true
-
-	default:
-		return "", "", false
+// executePlan reads the archive again and carries out each planned step.
+// The archive must still be the one that was planned (same entries in the
+// same order); containment is checked again before every write.
+func executePlan(plan *RestorePlan, opts RestoreOptions, result *RestoreResult) error {
+	f, err := os.Open(opts.BackupPath)
+	if err != nil {
+		return fmt.Errorf("open archive: %w", err)
 	}
+	defer f.Close()
+	gr, err := gzip.NewReader(f)
+	if err != nil {
+		return fmt.Errorf("open gzip: %w", err)
+	}
+	defer gr.Close()
+	tr := tar.NewReader(gr)
+
+	var written int64
+	for i := 0; ; i++ {
+		hdr, err := tr.Next()
+		if err == io.EOF {
+			if i != len(plan.entries) {
+				return errArchiveChanged
+			}
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("read tar entry: %w", err)
+		}
+		if i >= len(plan.entries) || !plan.entries[i].matches(hdr) {
+			return errArchiveChanged
+		}
+		step := plan.entries[i].step
+		if step == nil {
+			continue
+		}
+		switch step.Action {
+		case ActSkip:
+			result.FilesSkipped++
+			if opts.Verbose {
+				result.Warnings = append(result.Warnings, fmt.Sprintf("skipped: %s (%s)", hdr.Name, step.Reason))
+			}
+		case ActReject:
+			result.FilesSkipped++
+			result.Warnings = append(result.Warnings, fmt.Sprintf("rejected %s: %s", hdr.Name, step.Reason))
+		case ActKeep:
+		case ActMkdir:
+			if !step.target.isRoot {
+				if err := validateTarEntry(hdr, step.target.root, step.Dest); err != nil {
+					result.Warnings = append(result.Warnings, fmt.Sprintf("rejected %s: %v", hdr.Name, err))
+					continue
+				}
+			}
+			if err := createDir(step.Dest, step.Mode, step.target.parentMode()); err != nil {
+				if step.target.isRoot {
+					return fmt.Errorf("create %s: %w", step.Dest, err)
+				}
+				result.Warnings = append(result.Warnings, fmt.Sprintf("failed to restore %s: %v", hdr.Name, err))
+			}
+		case ActChmod:
+			if err := validateTarEntry(hdr, step.target.root, step.Dest); err != nil {
+				result.Warnings = append(result.Warnings, fmt.Sprintf("rejected %s: %v", hdr.Name, err))
+				continue
+			}
+			if err := os.Chmod(step.Dest, step.Mode); err != nil {
+				result.Warnings = append(result.Warnings, fmt.Sprintf("failed to restore %s: %v", hdr.Name, err))
+			}
+		case ActWrite:
+			written += hdr.Size
+			if written > plan.maxTotal {
+				return fmt.Errorf("archive writes more than %d bytes; raise --max-total-size if this is expected", plan.maxTotal)
+			}
+			if err := validateTarEntry(hdr, step.target.root, step.Dest); err != nil {
+				result.Warnings = append(result.Warnings, fmt.Sprintf("rejected %s: %v", hdr.Name, err))
+				result.FilesSkipped++
+				continue
+			}
+			if err := extractFileMode(tr, hdr, step.Dest, step.Mode, step.target.parentMode()); err != nil {
+				result.Warnings = append(result.Warnings, fmt.Sprintf("failed to restore %s: %v", hdr.Name, err))
+				result.FilesSkipped++
+				continue
+			}
+			result.FilesRestored++
+		}
+	}
+}
+
+// errArchiveChanged: the archive differs from the one that was planned.
+var errArchiveChanged = errors.New("archive changed since the restore plan was made; nothing further restored")
+
+// createDir creates dir with mode (parents with parentMode). A directory
+// that exists by now is left as it is: restore changes the mode only of
+// directories it created.
+func createDir(dir string, mode, parentMode os.FileMode) error {
+	if err := os.MkdirAll(filepath.Dir(dir), parentMode); err != nil {
+		return err
+	}
+	if err := os.Mkdir(dir, mode); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return nil
+		}
+		return err
+	}
+	return os.Chmod(dir, mode) // the umask applied to Mkdir
 }
 
 // validateTarEntry checks a tar header for path traversal and unsafe entry types.
@@ -286,12 +254,20 @@ var maxExtractFileSize int64 = 1 << 30 // 1 GB
 // removed before the rename — otherwise SQLite would replay the old WAL
 // frames onto the restored file.
 func extractFile(tr *tar.Reader, hdr *tar.Header, dest string) error {
+	return extractFileMode(tr, hdr, dest, 0, 0755)
+}
+
+// extractFileMode is extractFile with the file's mode (0 = the archived
+// mode, else 0644) and the mode of parent directories it creates.
+func extractFileMode(tr *tar.Reader, hdr *tar.Header, dest string, mode, parentMode os.FileMode) error {
 	dir := filepath.Dir(dest)
-	if err := os.MkdirAll(dir, 0755); err != nil {
+	if err := os.MkdirAll(dir, parentMode); err != nil {
 		return fmt.Errorf("create parent dir: %w", err)
 	}
 
-	mode := os.FileMode(hdr.Mode).Perm()
+	if mode == 0 {
+		mode = os.FileMode(hdr.Mode).Perm()
+	}
 	if mode == 0 {
 		mode = 0644
 	}
@@ -384,91 +360,9 @@ func processAlive(pid int) bool {
 	return err == nil || errors.Is(err, syscall.EPERM)
 }
 
-// dryRunRestore reports what would be restored without writing any files.
-func dryRunRestore(m *BackupManifest, opts RestoreOptions, result *RestoreResult) (*RestoreResult, error) {
-	f, err := os.Open(opts.BackupPath)
-	if err != nil {
-		return nil, fmt.Errorf("open archive: %w", err)
-	}
-	defer f.Close()
-
-	gr, err := gzip.NewReader(f)
-	if err != nil {
-		return nil, fmt.Errorf("open gzip: %w", err)
-	}
-	defer gr.Close()
-
-	tr := tar.NewReader(gr)
-
-	fmt.Printf("Dry-run restore of: %s\n", opts.BackupPath)
-	fmt.Printf("Backup from: %s (gateway %s)\n", m.Timestamp.Format("2006-01-02 15:04:05 UTC"), m.GatewayVersion)
-	fmt.Printf("Components: %s\n\n", m.Components)
-
-	for {
-		hdr, err := tr.Next()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return nil, fmt.Errorf("read tar entry: %w", err)
-		}
-
-		dest, root, skip := mapEntryToDestination(hdr.Name, m, opts)
-		if skip {
-			fmt.Printf("  SKIP  %s\n", hdr.Name)
-			result.FilesSkipped++
-			continue
-		}
-		if dest == "" {
-			continue
-		}
-		if err := validateTarEntry(hdr, root, dest); err != nil {
-			fmt.Printf("  REJECT %s: %v\n", hdr.Name, err)
-			result.FilesSkipped++
-			continue
-		}
-
-		fmt.Printf("  WRITE %s -> %s\n", hdr.Name, dest)
-		result.FilesRestored++
-	}
-
-	fmt.Printf("\nWould restore %d files, skip %d files\n", result.FilesRestored, result.FilesSkipped)
-	return result, nil
-}
-
-// readManifestFromArchive opens the archive and extracts manifest.json.
+// readManifestFromArchive opens the archive and extracts manifest.json
+// (wherever it is: 2.0 archives write it last). See readArchiveManifest.
 func readManifestFromArchive(archivePath string) (*BackupManifest, error) {
-	f, err := os.Open(archivePath)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-
-	gr, err := gzip.NewReader(f)
-	if err != nil {
-		return nil, fmt.Errorf("open gzip: %w", err)
-	}
-	defer gr.Close()
-
-	tr := tar.NewReader(gr)
-
-	for {
-		hdr, err := tr.Next()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return nil, fmt.Errorf("read tar: %w", err)
-		}
-
-		if hdr.Name == "manifest.json" {
-			data, err := io.ReadAll(tr)
-			if err != nil {
-				return nil, fmt.Errorf("read manifest: %w", err)
-			}
-			return UnmarshalManifest(data)
-		}
-	}
-
-	return nil, fmt.Errorf("manifest.json not found in archive")
+	m, _, err := readArchiveManifest(archivePath, DefaultMaxEntries)
+	return m, err
 }

@@ -156,24 +156,29 @@ conduit briefing list
 
 ### backup
 
-Backup and restore gateway data.
+Backup and restore gateway data. Full reference: DEPLOYMENT.md, "Backup and Restore".
 
 ```bash
-# Create a backup
+# Create a backup (mode 0600; contains credentials unless --no-secrets)
 conduit backup create
 conduit backup create --output /path/to/backup.tar.gz
+conduit backup create --no-secrets          # leave credential files out
+conduit backup create --include-logs        # also <data_dir>/logs
+conduit backup create --json                # includes contains_secrets and secret_paths
 
-# List available backups
-conduit backup list
+# Inspect an archive: contents, what was left out and why, warnings
+conduit backup list backup.tar.gz
+conduit backup list --verbose backup.tar.gz
 
-# Restore from backup
-conduit backup restore backup-2026-02-26.tar.gz
-conduit backup restore backup.tar.gz --dry-run     # Preview without restoring
+# Restore (the plan is printed first, also with --force)
+conduit backup restore backup.tar.gz --dry-run
+conduit backup restore backup.tar.gz --data-dir /srv/conduit/data
+conduit backup restore backup.tar.gz --restore-ssh-keys --restore-external
 ```
 
-Backups include: database, brain database (`brain.path`, or derived from `database.path`), config, workspace files, and optionally SSH keys and skills. Database snapshots use `VACUUM INTO`, so un-checkpointed WAL content is included.
+Backups include the gateway and brain databases (`VACUUM INTO` snapshots, so un-checkpointed WAL content is included), the config and its approved snapshot, workspace files, the data directory (token-signing key, OAuth store, MCP token, TLS, tailnet, media, surface state, ...) and credential files the config keeps elsewhere; skills with `--include-skills`. SSH server keys are included by default; `--include-ssh-keys` is accepted for compatibility and conflicts with `--no-secrets`.
 
-Restore refuses to run while the gateway is live (the `--pidfile` names a running process, or the `--config` port accepts connections); `--force` only skips the confirmation prompt. Databases are written to a temp file and renamed into place, and stale `-wal`/`-shm` files are removed. Archive entries that resolve outside their target directory (e.g. `workspace/../config.json`) are rejected.
+Restore refuses to run while the gateway is live (the `--pidfile` names a running process, or the `--config` port accepts connections); `--force` only skips the confirmation prompt. SSH keys named by the config and any `authorized_keys` (it grants SSH access) are restored only with `--restore-ssh-keys`; credentials the config kept outside the data directory only with `--restore-external`. Databases are written to a temp file and renamed into place, and stale `-wal`/`-shm` files are removed. Archive entries that resolve outside their target directory (e.g. `workspace/../config.json`), link entries and system directories as restore roots are rejected.
 
 ### maintenance
 
