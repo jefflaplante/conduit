@@ -1739,23 +1739,21 @@ are never logged above debug level and never reach a system prompt.
 **Rolling back** past migration 22: an older binary ignores both tables
 and the index, so it runs unchanged; nothing it writes conflicts with them.
 Migration 23 adds `thread_memos` (one row per principal and session: the
-memo of an archived thread, kept after the thread is deleted) and
-`thread_memo_spend` (the owner's memo spend per UTC day). An older binary
-ignores them, but it also never deletes threads, so rolling back only
-stops retention.
+memo of an archived thread, its progress while a summary is being written,
+its coverage, and a pending search purge; kept after the thread is
+deleted), `thread_memo_spend` (the owner's memo spend per UTC day),
+`thread_due` (when each archived thread was first seen due, for the
+24-hour grace) and `thread_retention_meta` (the last run, for clock
+checks). An older binary ignores them, but it also never deletes threads,
+so rolling back only stops retention.
 
-**Retention cost.** Config `threads`: `memo_max_per_run` (default 10, at
-most 1000: model memos per retention run; short-thread memos do not count),
-`memo_daily_usd` (default 1.0, 0 to 1000; 0 = no model memos for the owner,
-so the owner's long threads are kept), `memo_model` (default: the default
-model; it must be priced, otherwise memos are refused `unpriced_model`).
-A model memo makes at most 13 calls (one per transcript chunk of 16,000
-characters, at most 12 chunks: the first two and the last ten, earlier
-compaction summaries included; then one combining call), each answering at
-most 1,500 tokens. The owner's cap is checked before every call and the
-spend recorded after it, so one call's cost is the most it is exceeded by.
-A member's memo is admitted and charged like a member turn (their running
-slot, turn rate, budget; stopped between calls at the budget).
+**Retention cost.** Config `threads`: `memo_max_calls_per_run` (default
+200, at most 10000: summariser calls per retention run; a summary that
+needs more continues at the next run), `memo_daily_usd` (default 1.0, 0 to
+1000; 0 = no model calls for the owner, so the owner's long threads stay),
+`memo_model` (default: the default model; it must be priced and on a
+plain text provider, otherwise memos stop with `unpriced_model` or
+`unsupported_provider`). See Memos below for how many calls a memo takes.
 To remove them, drop `threads`, `threads_meta` and `idx_messages_session_ts`
 and delete the row `version = 22` from `schema_migrations`.
 
@@ -2092,7 +2090,8 @@ this principal's archived threads only; FTS syntax is matched as text.
   {"id":"t-alpha","title":"Thread alpha","title_auto":false,"session_key":"…","position":0,"busy":false,"keep":false,
    "stop_on_disconnect":false,"epoch":0,"message_count":4,"created_at":"…","updated_at":"…","last_activity_at":"…",
    "archived_at":"2026-01-01T10:00:00Z","expires_at":"2026-04-01T10:00:00Z","retention_state":"scheduled",
-   "memo_id":"memo-0123456789abcdef0123","memo_state":"waiting","memo_reason":"over_budget"}]}
+   "memo_id":"memo-0123456789abcdef0123","memo_state":"in_progress","memo_reason":"budget",
+   "memo_coverage":"partial","delete_after":"2026-04-02T10:00:00Z"}]}
 ```
 - Newest archived first; `next` absent on the last page (opaque).
 - Search answers carry `query`, no `next`, and per entry `snippet` (≤ 160
@@ -2100,30 +2099,83 @@ this principal's archived threads only; FTS syntax is matched as text.
   (absent for a title match).
 - `retention_state`: `scheduled` (due at `expires_at`), `kept` (no
   `expires_at`), `forever` (no `expires_at`), `waiting_for_summary` (past
-  `expires_at`: deleted at the gateway's next retention run once its memo
-  is written; see `memo_state`).
-- `memo_id`, `memo_state`, `memo_reason` (absent when the thread has no
-  memo row yet): `memo_state` `ready` (written; the thread is deleted at
-  the next run unless it changes, is unarchived or kept) or `waiting` (no
-  usable memo yet; `memo_reason` says why, see Memos). A thread unarchived
-  after its memo keeps the memo; it is written again if the thread changed.
+  `expires_at`: deleted once the 24-hour grace has passed and its memo is
+  written; see `memo_state` and `delete_after`).
+- `memo_id`, `memo_state`, `memo_coverage`, `memo_reason` (absent when
+  the thread has no memo row yet): `memo_state` `waiting`, `in_progress` or
+  `ready` (Memos below); `memo_reason` says why it is not ready. A thread
+  unarchived after its memo keeps the memo; a new one is written if the
+  thread changed or was archived again.
+- `delete_after`: the earliest time retention may delete the thread (24
+  hours after a run first saw it due; absent when it never will: kept,
+  forever). Lowering the setting moves it no earlier than 24 hours ahead.
 - Archived entries carry the position they had when archived; ignore it.
 - Open read-only with `thread_history` (`archived:true`); no send.
 
 #### Memos (decision 8)
 
-Retention runs at gateway start and daily. For each archived thread past
-its retention (current setting) that is not Main, not kept, not running a
-turn and not waiting on an approval, it writes a memo, commits it, and
-only then deletes the thread (row, session, messages, search rows, session
-surface) in one transaction that re-checks all of that and that the memo
-still covers the thread (same epoch, message count, no activity since). A
-thread with fewer than three user/assistant messages gets a memo without a
-model call (its first messages, cut). Others are summarised by a side model
-call under the thread's principal: a member's is charged to the member's
-budget and refused over it; the owner's stop at a daily cost cap. No memo,
-no deletion: the thread stays, `memo_state:"waiting"`, retried with backoff
-(1 h doubling, at most 7 days).
+**When a thread is deleted.** Retention runs 10 minutes after the gateway
+starts (on its own goroutine, never on a request path) and then every 24
+hours. An archived thread past its retention under the principal's
+**current** setting is deleted only when all of these hold, in order:
+
+1. The run's clock is sane: a run whose wall clock is before the newest
+   time retention stored (minus 5 minutes), or more than 48 hours after
+   the last run, is skipped and logged (a jump also records the run, so
+   the next one proceeds).
+2. Two-phase grace: the thread was first seen due by an earlier run at
+   least 24 hours ago, for this same archive and this same setting. The
+   record is forgotten when the thread stops being due, is unarchived or
+   kept, or the setting changes (a client setting, or a config default
+   changed across a restart). So lowering retention never deletes anything
+   sooner than 24 hours later. `delete_after` (Archived threads above) is the earliest time.
+3. Not Main, archived, not kept, session present, no turn running or
+   queued, no approval pending, gateway not draining.
+4. A **ready** memo with **full** coverage of exactly the thread's current
+   state (epoch, message count, last activity, archive time) is committed:
+   written now if needed.
+5. The facts of 3 again, under the lock a turn into the thread takes.
+6. One transaction re-checks the rows: archived, not Main, not kept, due
+   under the current retention, the 24-hour grace, and the memo still
+   ready, full and covering. Only then are the thread row, session,
+   messages, session surface and dead letters deleted and the memo marked
+   `deleted` (with a search purge pending). After the commit: search.db
+   rows (retried every run until done; the maintenance task also sweeps
+   rows of sessions that no longer exist), devices told (`thread.remove`
+   `expired`), the memo copied to the principal's own Brain, an audit line.
+
+**How a memo is written.** The summariser reads **every** user and
+assistant message (earlier compaction summaries included, labelled);
+nothing is sampled. A transcript of at most 16,384 characters is its own
+memo, unchanged (`kind:"verbatim"`, no model call). A longer one
+(`kind:"summary"`) is cut into chunks of 16,000 characters on message
+boundaries (a longer message is split into labelled parts, never cut); each
+chunk gives notes, the notes are combined level by level until they fit
+one call, and that call writes the memo with four headed parts (Discussed,
+Decisions, Open items, Notable facts; at most 4,000 characters). Progress
+is saved after every call (state `in_progress`, coverage `partial`), so a
+summary continues at the next run after a budget stop, a per-run call
+limit, a restart or an error; a thread that changes starts again. Model
+calls go to a plain text-generation provider (never the claude-code
+provider: `unsupported_provider`) as one user message, with no system
+prompt and no tools; the material is fenced with a random marker per call
+and the instruction never to follow it. An answer that was cut off
+(`max_tokens`/`length`), refused, partial, empty, or a memo without its
+four parts or too short for its input is a `model_error`.
+
+**Cost.** One call per chunk, plus one per group of notes at each level,
+plus one; each answer at most 1,500 tokens. Each run makes at most
+`threads.memo_max_calls_per_run` calls (default 200). The owner's calls
+stop at `threads.memo_daily_usd` per UTC day (default 1.00; checked before
+every call, so a day overshoots by at most one call). A member's calls are
+charged to the member's own budget and stop at it; they never take the
+member's turn slot, so a member who is chatting does not hold them up. A
+thread whose summary the budget can never finish simply stays
+(`waiting_for_summary`, reason `budget`): keep it, or raise the cap.
+
+**No memo, no deletion.** The thread stays. Budget, configuration and run
+limits are tried again at the next run; a `model_error` waits 1 hour,
+doubling, at most 7 days.
 
 ```json
 {"type":"thread_memos","request_id":"m1","limit":20}
@@ -2132,47 +2184,65 @@ no deletion: the thread stays, `memo_state:"waiting"`, retried with backoff
 ```
 `limit` default 20, max 50 (search max 20); `query` ≤ 200 characters,
 matched (case-insensitive substring) against this principal's memo titles
-and summaries; waiting memos are not searched.
+and texts; only `ready` and `deleted` memos are searched.
 
 ```json
 {"type":"thread_memos","request_id":"m1","next":"<opaque>","memos":[
   {"id":"memo-0123456789abcdef0123","thread_id":"t-alpha","title":"Thread alpha","state":"deleted",
-   "snippet":"The user and the assistant compared Acme quotes…","message_count":42,"model":"model-a",
+   "kind":"summary","coverage":"full","chunks_read":66,"chars_read":1052310,"total_chars":1052310,
+   "snippet":"Discussed: Acme quotes…","message_count":501,"model":"model-a",
    "thread_created_at":"…","archived_at":"…","deleted_at":"2026-04-02T03:00:00Z",
    "created_at":"…","updated_at":"…"}]}
 ```
 - Newest change first; `next` absent on the last page. Search answers carry
   `query` and no `next`. `memos` is never null.
-- `state`: `ready` (written, thread still exists), `deleted` (the thread
-  was deleted; the memo remains), `waiting` (no summary yet; `reason` and
-  `next_attempt_at`, no snippet).
-- `reason` (waiting only): `over_budget`, `member_busy`,
-  `model_not_allowed`, `member_refused`, `daily_cap`, `owner_memos_off`,
-  `unpriced_model`, `no_model`, `model_error`, `empty_summary`,
-  `canceled`, `store_error`. A thread held back only by the per-run limit
-  has no memo row (no `memo_state`) until a later run reaches it.
-- `model` absent for a memo written without a model call.
-- `snippet` ≤ 200 characters of the summary.
+- `state`: `waiting` (nothing yet), `in_progress` (a summary part way:
+  `coverage:"partial"`, `chars_read` of `total_chars`), `ready` (written;
+  the thread still exists), `deleted` (the thread was deleted; the memo
+  remains). `waiting`/`in_progress` carry `reason` and, after a
+  `model_error`, `next_attempt_at`; no text.
+- `kind`: `verbatim` (the conversation's own messages) or `summary`
+  (written by a model from all of them): **show a summary labelled as a
+  model's summary**; it may be incomplete or wrong.
+- `coverage`: `none`, `partial`, `full`; a `ready` or `deleted` memo is
+  always `full`, with `chars_read` = `total_chars`.
+- `reason`: `budget` (owner daily cap or member budget), `run_limit`,
+  `owner_memos_off` (`memo_daily_usd` 0), `unpriced_model`, `no_model`,
+  `unsupported_provider`, `model_not_allowed`, `member_refused`,
+  `too_large` (over 64 Mi characters), `model_error`, `draining`,
+  `canceled`.
+- `model` absent for a verbatim memo. `snippet` ≤ 200 characters.
 
 ```json
 {"type":"thread_memo_get","request_id":"g1","memo_id":"memo-0123456789abcdef0123"}
 {"type":"thread_memo_get","request_id":"g1","memo_id":"memo-0123456789abcdef0123","memo":{… ,"summary":"…"}}
 ```
-`summary` is the whole memo (≤ 4,000 characters, plain text).
+`summary` is the whole memo text (a summary ≤ 4,000 characters; a verbatim
+memo ≤ 16,384), plain text.
 
 ```json
 {"type":"thread_memo_delete","request_id":"d1","memo_id":"memo-0123456789abcdef0123"}
 {"type":"thread_memo_delete","request_id":"d1","memo_id":"memo-0123456789abcdef0123","deleted":true}
 ```
-Deletes the memo and its copy in the principal's own Brain (owner: the
-owner's Brain; member: their own, only when their memory is on). Deleting
-the memo of a thread that still exists only means a new memo is written
-before that thread can be deleted. Not pushed to other devices.
+Deletes the memo and its copy in the principal's own Brain. Deleting the
+memo of a thread that still exists only means a new memo is written before
+that thread can be deleted. Not pushed to other devices.
 
 Errors: `invalid_request` (malformed `memo_id`), `not_found` (unknown id or
-another principal's memo, the same answer), `not_allowed` (member disabled),
-`unavailable`. Memo text is private: never logged, never put in any system
-prompt, never readable by another principal.
+another principal's memo, the same answer), `not_allowed` (member
+disabled), `unavailable`.
+
+**Privacy and trust.** Memo text is never logged, never put in any system
+prompt, never readable by another principal. The Brain copy (key
+`thread_memo:<memo id>`, written only after the thread is deleted, the
+owner's to the owner's Brain, a member's to their own only with memory on)
+is stored inside the untrusted-content envelope with source
+`system:thread_memo`, so Brain and MemorySearch results show it as data;
+REM consolidation never merges it and no prompt section lists it. This
+deviates from storing it "like briefings" on purpose: a memo is a model's
+summary of text anyone may have pasted. Every memo written or deleted and
+every retention deletion is a line in `<data_dir>/logs/threads.jsonl`
+(ids, principal, counts, coverage; no titles or text).
 
 #### Settings
 
@@ -2192,8 +2262,9 @@ prompt, never readable by another principal.
 - `chosen:false`: the configured default applies
   (`threads.archive_retention_days`, default 90).
 - `pruning:"memo_first"`: a due thread is deleted only after its memo
-  is written (Memos above). (Gateways before migration 23 sent
-  `waiting_for_summary`: nothing deleted.)
+  is written and a 24-hour grace (Memos above). (Gateways before migration
+  23 sent `waiting_for_summary`: nothing deleted.) A config default changed
+  by the owner applies after a restart, under the same 24-hour rule.
 - Expiry is always `archived_at` + the current value: after a change,
   re-read `thread_archived` if you show it.
 
@@ -2225,14 +2296,26 @@ open thread, Main, a thread active in the last 10 minutes, and runs only
 while the gateway is stopped (pidfile check; `--offline` to skip it), since
 running turns and pending approvals live in the gateway's memory. `conduit thread
 memo list|show|delete` reads and deletes the owner's memos (a member's need
-`--principal m_<name> --private`; `delete` needs `--yes`, the gateway
-stopped or `--offline`, and also removes the memo's Brain copy). `conduit
+`--principal m_<name> --private`; `list` shows kind and coverage, `show`
+labels a summary as a model's; `delete` needs `--yes`, the gateway stopped
+or `--offline`, and also removes the memo's Brain copy). `conduit
 maintenance run-task thread_retention [--dry-run]` runs the same routine
-as the gateway: `--dry-run`, or any run while the gateway is running, only
-plans (each due thread, by id, with what would happen and why); a real run
-with the gateway stopped writes no memos (no model calls from the CLI) and
-deletes only due threads whose memo is already written. A member purge deletes the member's threads
-with their sessions.
+as the gateway: `--dry-run`, a running gateway or the agent's shell only
+plan (each due thread, by id, with what would happen, why, and the
+earliest deletion time); a real run with the gateway stopped writes
+verbatim memos (never a summary: no model calls from the CLI), deletes due
+threads whose memo covers them past the 24-hour grace, retries pending
+search purges and sweeps search.db rows of sessions that no longer exist.
+`thread list` shows each archived thread's earliest deletion time and memo
+state. `thread delete`, `thread memo delete` and a real `thread_retention`
+run are refused in the agent's shell (`CONDUIT_TOOL_SHELL`, like `config
+accept`) and by the Bash tool. In a container where the CLI cannot see the
+gateway's process, `--offline` is needed and the delete transaction's own
+checks (archived, not Main, not kept, due under the current setting, the
+grace, memo coverage) are the only safety: a running turn cannot be seen.
+A member purge deletes the member's threads
+with their sessions, and their memo, memo spend and due rows (their Brain
+copies go with their own brain.db).
 
 ## Connecting a client
 
