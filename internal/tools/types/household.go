@@ -93,7 +93,7 @@ type Household interface {
 // use them (principal.ToolAllowedIn: the owner with members, a member
 // with sharing on), else nils.
 func (s *ToolServices) HouseholdFor(ctx context.Context, p principal.Principal) (SharedService, RelayService) {
-	if s == nil || !principal.SharingEnabled(ctx) {
+	if s == nil || !principal.SharingEnabled(ctx, p) {
 		return nil, nil
 	}
 	switch {

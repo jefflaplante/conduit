@@ -410,6 +410,24 @@ func TestRelayConsentAndDelivery(t *testing.T) {
 	if out := fx.call(actx, "Relay", map[string]interface{}{"action": "send", "to": "m_bo", "text": "hi"}); !strings.Contains(out, errRelayUnreachable.Error()) {
 		t.Fatalf("unreachable: %s", out)
 	}
+	// A disabled member is not a recipient, and cannot send.
+	fx.mu.Lock()
+	fx.reach["m_bo"] = true
+	fx.mu.Unlock()
+	f0, _ := members.Load(members.Path(fx.root))
+	_ = f0.SetDisabled("m_bo", true, time.Now())
+	writeRegistry(t, fx.root, f0)
+	if out := fx.call(actx, "Relay", map[string]interface{}{"action": "send", "to": "m_bo", "text": "hi"}); !strings.Contains(out, errNoPerson.Error()) {
+		t.Fatalf("to a disabled member: %s", out)
+	}
+	if out := fx.call(turnCtx(mustMember(t, "m_bo"), true), "Relay", map[string]interface{}{"action": "send", "to": "owner", "text": "hi"}); !strings.Contains(out, "not available") {
+		t.Fatalf("disabled sender: %s", out)
+	}
+	_ = f0.Remove("m_bo", time.Now())
+	writeRegistry(t, fx.root, f0)
+	if out := fx.call(actx, "Relay", map[string]interface{}{"action": "send", "to": "m_bo", "text": "hi"}); !strings.Contains(out, errNoPerson.Error()) {
+		t.Fatalf("to a removed member: %s", out)
+	}
 	// Sharing off (m_cy) or a removed member: not a recipient; a member
 	// with sharing off cannot send.
 	if out := fx.call(actx, "Relay", map[string]interface{}{"action": "send", "to": "m_cy", "text": "hi"}); !strings.Contains(out, errNoPerson.Error()) {

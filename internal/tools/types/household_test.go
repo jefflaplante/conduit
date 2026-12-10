@@ -26,9 +26,9 @@ func TestHouseholdFor(t *testing.T) {
 	s := &ToolServices{Household: h}
 	ana, _ := principal.Member("m_ana")
 	off := context.Background()
-	on := principal.WithSharing(off, true)
+	on := func(p principal.Principal) context.Context { return principal.WithSharing(principal.With(off, p), true) }
 	for _, p := range []principal.Principal{principal.Owner, ana, principal.System} {
-		if sh, rl := s.HouseholdFor(off, p); sh != nil || rl != nil {
+		if sh, rl := s.HouseholdFor(principal.With(off, p), p); sh != nil || rl != nil {
 			t.Fatalf("%s got household services with sharing off", p)
 		}
 	}
@@ -36,16 +36,20 @@ func TestHouseholdFor(t *testing.T) {
 		t.Fatalf("resolver asked with sharing off: %v", h.seen)
 	}
 	for _, p := range []principal.Principal{principal.Owner, ana} {
-		sh, _ := s.HouseholdFor(on, p)
+		sh, _ := s.HouseholdFor(on(p), p)
 		if got, ok := sh.(stubShared); !ok || got.p != p {
 			t.Fatalf("%s got %+v", p, sh)
 		}
 	}
-	if sh, _ := s.HouseholdFor(on, principal.System); sh != nil {
+	if sh, _ := s.HouseholdFor(on(principal.System), principal.System); sh != nil {
 		t.Fatal("system got the household space")
 	}
+	// The owner's switch does not open a member's services.
+	if sh, _ := s.HouseholdFor(on(principal.Owner), ana); sh != nil {
+		t.Fatal("the owner's switch opened a member's household services")
+	}
 	var nilSvc *ToolServices
-	if sh, _ := nilSvc.HouseholdFor(on, principal.Owner); sh != nil {
+	if sh, _ := nilSvc.HouseholdFor(on(principal.Owner), principal.Owner); sh != nil {
 		t.Fatal("nil services")
 	}
 }

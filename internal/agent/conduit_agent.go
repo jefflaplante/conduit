@@ -173,7 +173,7 @@ func (a *ConduitAgentWithIntegration) BuildSystemPrompt(ctx context.Context, ses
 			cacheKey += ":mem"
 		}
 		// Phase 3: sharing on adds the household tools and notes.
-		if principal.SharingEnabled(ctx) {
+		if principal.SharingEnabled(ctx, m) {
 			cacheKey += ":share"
 		}
 	} else if principal.ToolAllowedIn(ctx, m, "Shared") {

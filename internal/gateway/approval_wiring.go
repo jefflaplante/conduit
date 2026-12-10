@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"conduit/internal/approval"
+	"conduit/internal/principal"
 	"conduit/internal/protocol"
 	"conduit/internal/tui"
 )
@@ -42,14 +43,20 @@ func (g *Gateway) recordApprovalOutcome(r approval.Resolution) {
 	if g.sessions == nil || r.Ticket.SessionKey == "" {
 		return
 	}
+	// A member approves only their own actions (a Relay message, phase 3):
+	// the note must not say the owner did.
+	who := "the owner"
+	if p, err := principal.Parse(r.Ticket.Principal); err == nil && p.IsMember() {
+		who = "the person you are talking with"
+	}
 	var note string
 	switch {
 	case r.Decision == approval.DecisionApproved && r.Err == nil:
-		note = fmt.Sprintf("[System note: the owner APPROVED request %s (%s); it has been carried out.]", r.Ticket.Code, r.Action.Title)
+		note = fmt.Sprintf("[System note: %s APPROVED request %s (%s); it has been carried out.]", who, r.Ticket.Code, r.Action.Title)
 	case r.Decision == approval.DecisionApproved:
-		note = fmt.Sprintf("[System note: the owner approved request %s (%s), but it FAILED: %v]", r.Ticket.Code, r.Action.Title, r.Err)
+		note = fmt.Sprintf("[System note: %s approved request %s (%s), but it FAILED: %v]", who, r.Ticket.Code, r.Action.Title, r.Err)
 	case r.Decision == approval.DecisionDenied:
-		note = fmt.Sprintf("[System note: the owner DENIED request %s (%s); nothing was done.]", r.Ticket.Code, r.Action.Title)
+		note = fmt.Sprintf("[System note: %s DENIED request %s (%s); nothing was done.]", who, r.Ticket.Code, r.Action.Title)
 	default:
 		note = fmt.Sprintf("[System note: request %s (%s) EXPIRED without approval; nothing was done.]", r.Ticket.Code, r.Action.Title)
 	}

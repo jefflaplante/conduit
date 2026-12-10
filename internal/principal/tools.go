@@ -175,7 +175,7 @@ func ToolAllowedIn(ctx context.Context, p Principal, name string) bool {
 	if !p.ToolAllowed(name) {
 		return false
 	}
-	if IsSharingTool(name) && !SharingEnabled(ctx) {
+	if IsSharingTool(name) && !SharingEnabled(ctx, p) {
 		return false
 	}
 	return !p.IsMember() || !IsMemoryTool(name) || MemoryEnabled(ctx)

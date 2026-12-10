@@ -14,7 +14,10 @@ import "context"
 //   - the system (cron, heartbeat, MCP, automation): never (ToolAllowed).
 //
 // A context without the switch (a side call, a path that lost it) has no
-// sharing: fail closed.
+// sharing: fail closed. The switch is bound to the principal the context
+// carried when it was set, so an owner's turn that happens to act on a
+// member's session (where the member's limits apply) never lends the
+// member the owner's switch, and the reverse.
 
 // sharingTools are the household tools, by normalized name.
 var sharingTools = map[string]bool{"shared": true, "relay": true}
@@ -25,16 +28,24 @@ func IsSharingTool(name string) bool { return sharingTools[normalizeTool(name)] 
 
 type sharingKey struct{}
 
-// WithSharing records whether the turn may use the household tools.
-func WithSharing(ctx context.Context, on bool) context.Context {
-	return context.WithValue(ctx, sharingKey{}, on)
+type sharingSwitch struct {
+	id string
+	on bool
 }
 
-// SharingEnabled reports whether ctx's turn may use the household tools.
-func SharingEnabled(ctx context.Context) bool {
+// WithSharing records whether the turn of the principal on ctx (set it
+// first, With) may use the household tools.
+func WithSharing(ctx context.Context, on bool) context.Context {
+	p, _ := From(ctx)
+	return context.WithValue(ctx, sharingKey{}, sharingSwitch{id: p.ID, on: on})
+}
+
+// SharingEnabled reports whether p may use the household tools in ctx:
+// the switch is on and was set for p.
+func SharingEnabled(ctx context.Context, p Principal) bool {
 	if ctx == nil {
 		return false
 	}
-	on, _ := ctx.Value(sharingKey{}).(bool)
-	return on
+	sw, _ := ctx.Value(sharingKey{}).(sharingSwitch)
+	return sw.on && sw.id == p.ID && (p.IsOwner() || p.IsMember())
 }

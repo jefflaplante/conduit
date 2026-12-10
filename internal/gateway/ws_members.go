@@ -94,7 +94,7 @@ func (g *Gateway) describePrincipal(client *Client, info *protocol.GatewayInfo) 
 // allowlist, narrowed to the enabled tools and to memory and sharing on
 // or off.
 func (g *Gateway) memberToolCount(p principal.Principal, memory, sharing bool) int {
-	ctx := principal.WithSharing(principal.WithMemory(context.Background(), memory), sharing)
+	ctx := principal.WithSharing(principal.WithMemory(principal.With(context.Background(), p), memory), sharing)
 	if g.tools == nil {
 		n := 0
 		for _, name := range principal.MemberTools() {
