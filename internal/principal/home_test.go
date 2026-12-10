@@ -34,7 +34,8 @@ func TestToolAllowedIn_Home(t *testing.T) {
 	if HomeEnabled(ownerOn, Owner) || HomeEnabled(WithHome(off, true), System) {
 		t.Error("the owner or the system has a member home")
 	}
-	if HomeEnabled(nil, ana) { //nolint:staticcheck // nil context is the point
+	var none context.Context
+	if HomeEnabled(none, ana) {
 		t.Error("nil context has home")
 	}
 	// Home, memory and sharing are separate switches.

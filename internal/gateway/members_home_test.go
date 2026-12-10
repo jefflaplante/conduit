@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -43,6 +44,8 @@ func setMemberHome(t *testing.T, root, id string, home bool, grants *members.Hom
 }
 
 var registryBumps int
+
+var updatedAtRe = regexp.MustCompile(`"updated_at":"[^"]*"`)
 
 func bumpRegistry(t *testing.T, root string) {
 	t.Helper()
@@ -196,7 +199,9 @@ func TestMemberHome_OffIsPhase3(t *testing.T) {
 				_ = json.Unmarshal([]byte(f), &m)
 				delete(m, "timestamp")
 				raw, _ := json.Marshal(m)
-				out = append(out, string(raw))
+				// Content timestamps differ between the two runs only by
+				// when each ran.
+				out = append(out, updatedAtRe.ReplaceAllString(string(raw), `"updated_at":"T"`))
 			}
 			return out
 		}
@@ -261,7 +266,7 @@ func TestMemberHome_SnapshotAndSharedTiles(t *testing.T) {
 	if len(snap) != 1 {
 		t.Fatalf("surface_sync home: %v", fs)
 	}
-	op, _ := snap[0]["op"].(map[string]interface{})
+	op := snap[0]
 	raw, _ := json.Marshal(op)
 	if op["op"] != "snapshot" || !strings.Contains(string(raw), `"id":"shared.trash"`) || !strings.Contains(string(raw), `"shared":true`) ||
 		!strings.Contains(string(raw), "Monday") || !strings.Contains(string(raw), surface.UnavailableText) {
@@ -358,8 +363,8 @@ func TestMemberHome_FramesCannotChangeOwnerHome(t *testing.T) {
 	if len(snaps) != 1 {
 		t.Fatalf("home off: %v", snaps)
 	}
-	if op, _ := snaps[0]["op"].(map[string]interface{}); op["widgets"] != nil {
-		t.Fatalf("home off still shows tiles: %v", op)
+	if snaps[0]["op"] != "snapshot" || snaps[0]["widgets"] != nil {
+		t.Fatalf("home off still shows tiles: %v", snaps[0])
 	}
 }
 
