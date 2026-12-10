@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"conduit/internal/approval"
+	"conduit/internal/principal"
 	"conduit/internal/tools/types"
 )
 
@@ -302,10 +303,11 @@ type SessionAccessChecker interface {
 }
 
 // sessionReadFilter returns nil when the turn may search every session's
-// messages (a live human turn, the owner), else a per-session predicate. It
-// fails closed: without a checker no other session is readable (H4).
+// messages (a live turn of the owner principal), else a per-session
+// predicate. It fails closed: without a checker no other session is
+// readable (H4).
 func (t *FindTool) sessionReadFilter(ctx context.Context) func(sessionKey string) bool {
-	if o, ok := approval.OriginFrom(ctx); ok && o.Interactive {
+	if o, ok := approval.OriginFrom(ctx); ok && o.Interactive && principal.IsOwner(ctx) {
 		return nil
 	}
 	checker, _ := t.services.Gateway.(SessionAccessChecker)

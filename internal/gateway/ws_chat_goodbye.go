@@ -52,6 +52,7 @@ func (g *Gateway) handleReflectiveSessionEnd(ctx context.Context, client *Client
 				NonInteractiveSource: nonInteractive,
 				SanitizeStored:       true,
 				SkipReflection:       true, // this turn IS the reflection
+				Principal:            client.TurnPrincipal(),
 			}, sink)
 			switch {
 			case !sink.ran:

@@ -10,8 +10,9 @@
 // the model emits (tool args, assistant text, inter-session sends, wakes)
 // travels that path, so the model can never approve its own request.
 //
-// The package is deliberately a leaf (stdlib only) so tools, skills, the
-// gateway and future runbook gates (conduit-w3l7) can all import it.
+// The package is deliberately a leaf (stdlib and internal/principal only)
+// so tools, skills, the gateway and future runbook gates (conduit-w3l7) can
+// all import it.
 package approval
 
 import "context"

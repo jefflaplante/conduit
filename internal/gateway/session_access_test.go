@@ -9,6 +9,7 @@ import (
 
 	"conduit/internal/ai"
 	"conduit/internal/approval"
+	"conduit/internal/principal"
 	"conduit/internal/protocol"
 	"conduit/internal/sessions"
 	"conduit/internal/tools/types"
@@ -16,10 +17,11 @@ import (
 
 // H4: SessionsSend authorization and the wake recursion guard.
 
-// ownerTestCtx is a turn started by a live human message (isOwnerTurn).
+// ownerTestCtx is a live turn of the owner principal (isOwnerTurn).
 func ownerTestCtx() context.Context {
 	ctx := types.WithRequestContext(context.Background(), "telegram", "42", "telegram_owner")
-	return approval.WithInteractiveOrigin(ctx, approval.Origin{Source: "telegram", ChannelID: "telegram", UserID: "42"})
+	ctx = approval.WithInteractiveOrigin(ctx, approval.Origin{Source: "telegram", ChannelID: "telegram", UserID: "42"})
+	return principal.With(ctx, principal.Owner)
 }
 
 func mustSession(t *testing.T, store *sessions.Store, key, user, channel string) *sessions.Session {

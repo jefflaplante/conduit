@@ -84,6 +84,11 @@ func (a *Adapter) handlePhotoMessage(ctx context.Context, b *bot.Bot, update *mo
 		"photo_height":    strconv.Itoa(bestPhoto.Height),
 	}
 
+	principalID, ok := a.pairedPrincipal(userID)
+	if !ok {
+		return
+	}
+
 	incomingMsg := &protocol.IncomingMessage{
 		BaseMessage: protocol.BaseMessage{
 			Type:      protocol.TypeIncomingMessage,
@@ -91,6 +96,7 @@ func (a *Adapter) handlePhotoMessage(ctx context.Context, b *bot.Bot, update *mo
 			Timestamp: time.Now(),
 		},
 		ChannelID:  a.id,
+		Principal:  principalID,
 		SessionKey: fmt.Sprintf("telegram_%d", update.Message.Chat.ID),
 		UserID:     userID,
 		Text:       update.Message.Caption,

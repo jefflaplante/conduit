@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"conduit/internal/approval"
+	"conduit/internal/principal"
 	"conduit/internal/surface"
 	"conduit/internal/tools/types"
 )
@@ -194,7 +195,7 @@ func TestCanvasTemplatesAndFreeLayout(t *testing.T) {
 }
 
 func ownerCtx() context.Context {
-	return approval.WithInteractiveOrigin(sessionCtx(), approval.Origin{Source: "test"})
+	return principal.With(approval.WithInteractiveOrigin(sessionCtx(), approval.Origin{Source: "test"}), principal.Owner)
 }
 
 type memHome struct{ saved []*surface.Widget }
@@ -326,8 +327,8 @@ func TestHomeWritesNeedTheOwnerOrAScheduledJob(t *testing.T) {
 	}
 	for name, ctx := range map[string]context.Context{
 		"owner":     ownerCtx(),
-		"cron":      approval.WithNonInteractive(sessionCtx(), "cron"),
-		"heartbeat": approval.WithNonInteractive(sessionCtx(), "heartbeat"),
+		"cron":      principal.With(approval.WithNonInteractive(sessionCtx(), "cron"), principal.Owner),
+		"heartbeat": principal.With(approval.WithNonInteractive(sessionCtx(), "heartbeat"), principal.Owner),
 	} {
 		if res, _ := widget.Execute(ctx, put); !res.Success {
 			t.Errorf("%s was refused: %+v", name, res)

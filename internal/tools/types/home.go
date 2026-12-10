@@ -89,6 +89,8 @@ type HomeCaller struct {
 	SessionKey  string
 	Source      string // the turn's origin, e.g. "telegram", "cron"
 	Interactive bool
+	// Principal is the turn's principal ID (principal.From), for the audit.
+	Principal string
 	// Approved: the command ran after a human approved it.
 	Approved bool
 }

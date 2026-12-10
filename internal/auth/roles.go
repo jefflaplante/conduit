@@ -3,6 +3,8 @@ package auth
 import (
 	"fmt"
 	"strings"
+
+	"conduit/internal/principal"
 )
 
 // Token roles (conduit-31jg.67, conduit-31jg.55). A token's role lives in
@@ -43,6 +45,16 @@ func TokenRole(metadata map[string]string) (role string, explicit bool) {
 		return r, true
 	}
 	return DefaultRole, false
+}
+
+// RolePrincipal is the principal a token with role acts for: the owner for
+// owner tokens (untagged tokens included, via DefaultRole), the system for
+// automation tokens and anything else. Members (phase 1) get their own role.
+func RolePrincipal(role string) principal.Principal {
+	if role == RoleOwner {
+		return principal.Owner
+	}
+	return principal.System
 }
 
 // SetTokenRole records role in the token's metadata, keeping other keys.

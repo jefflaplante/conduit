@@ -70,6 +70,11 @@ func (a *Adapter) handleUpdate(ctx context.Context, b *bot.Bot, update *models.U
 			}
 		}
 
+		principalID, ok := a.pairedPrincipal(userID)
+		if !ok {
+			return
+		}
+
 		incomingMsg := &protocol.IncomingMessage{
 			BaseMessage: protocol.BaseMessage{
 				Type:      protocol.TypeIncomingMessage,
@@ -77,6 +82,7 @@ func (a *Adapter) handleUpdate(ctx context.Context, b *bot.Bot, update *models.U
 				Timestamp: time.Now(),
 			},
 			ChannelID:  a.id,
+			Principal:  principalID,
 			SessionKey: fmt.Sprintf("telegram_%d", update.Message.Chat.ID),
 			UserID:     strconv.FormatInt(update.Message.Chat.ID, 10),
 			Text:       update.Message.Text,
@@ -131,6 +137,14 @@ func (a *Adapter) handleUpdate(ctx context.Context, b *bot.Bot, update *models.U
 			}
 		}
 
+		principalID, ok := a.pairedPrincipal(userID)
+		if !ok {
+			a.getBot().AnswerCallbackQuery(ctx, &bot.AnswerCallbackQueryParams{
+				CallbackQueryID: update.CallbackQuery.ID,
+			})
+			return
+		}
+
 		incomingMsg := &protocol.IncomingMessage{
 			BaseMessage: protocol.BaseMessage{
 				Type:      protocol.TypeIncomingMessage,
@@ -138,6 +152,7 @@ func (a *Adapter) handleUpdate(ctx context.Context, b *bot.Bot, update *models.U
 				Timestamp: time.Now(),
 			},
 			ChannelID:  a.id,
+			Principal:  principalID,
 			SessionKey: fmt.Sprintf("telegram_%d", update.CallbackQuery.From.ID),
 			UserID:     strconv.FormatInt(update.CallbackQuery.From.ID, 10),
 			Text:       update.CallbackQuery.Data,

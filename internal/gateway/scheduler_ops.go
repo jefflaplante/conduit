@@ -13,6 +13,7 @@ import (
 	"conduit/internal/channels"
 	"conduit/internal/config"
 	"conduit/internal/heartbeat"
+	"conduit/internal/principal"
 	"conduit/internal/protocol"
 	"conduit/internal/scheduler"
 	"conduit/internal/sessions"
@@ -32,6 +33,9 @@ import (
 func (g *Gateway) executeScheduledJob(ctx context.Context, job *scheduler.Job) error {
 	g.logger.Info("executing scheduled job", "job_id", job.ID, "command", job.Command)
 	ctx = withScheduledJobID(ctx, job.ID)
+	// Multi-user phase 0: jobs record no principal yet; every job is the
+	// owner's (only the owner's turns can create one).
+	ctx = principal.With(ctx, principal.Owner)
 
 	// Check if this is a heartbeat job.
 	if heartbeat.IsHeartbeatJob(job) {
@@ -79,6 +83,7 @@ func (g *Gateway) executeScheduledJob(ctx context.Context, job *scheduler.Job) e
 		Text:                 job.Command,
 		NonInteractiveSource: "cron",
 		ScheduledJob:         job.ID,
+		Principal:            principal.Owner, // jobs are the owner's (see above)
 	}, discardTurnSink{})
 	if res.Err != nil {
 		return fmt.Errorf("AI execution failed: %w", res.Err)
@@ -174,6 +179,7 @@ func (e *turnAIExecutor) ExecutePrompt(ctx context.Context, session *sessions.Se
 		Text:                 prompt,
 		NonInteractiveSource: "heartbeat",
 		ScheduledJob:         scheduledJobID(ctx),
+		Principal:            principal.Owner, // HEARTBEAT.md is the owner's
 	}
 	if req.ScheduledJob == "" {
 		req.ScheduledJob = "heartbeat"
