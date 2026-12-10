@@ -123,8 +123,11 @@ func (svc *threadsService) retentionDays(principalID string, chosen *int) int {
 }
 
 // startThreads runs at gateway start: restores the stop-on-disconnect
-// policies saved on thread rows, drops rows whose session is gone, and
-// checks retention now and daily.
+// policies saved on thread rows and drops rows whose session is gone. The
+// first retention run is threadRetentionDelay later, on its own goroutine
+// (never on the start or request path), then one every
+// threadRetentionInterval; ctx (the gateway's lifetime) stops it, and a
+// draining gateway stops a run between threads and between model calls.
 func (g *Gateway) startThreads(ctx context.Context) {
 	svc := g.threadSvc()
 	if svc == nil {
@@ -133,9 +136,22 @@ func (g *Gateway) startThreads(ctx context.Context) {
 	if svc.active.Load() {
 		g.restoreThreadPolicies(ctx)
 		g.reconcileThreadOrphans(ctx)
-		g.threadRetentionRun(ctx)
 	}
 	go func() {
+		delay := time.NewTimer(threadRetentionDelay)
+		defer delay.Stop()
+		select {
+		case <-ctx.Done():
+			return
+		case <-delay.C:
+		}
+		run := func() {
+			if g.threadsActive() != nil && !g.draining() {
+				g.reconcileThreadOrphans(ctx)
+				g.threadRetentionRun(ctx)
+			}
+		}
+		run()
 		ticker := time.NewTicker(threadRetentionInterval)
 		defer ticker.Stop()
 		for {
@@ -143,10 +159,7 @@ func (g *Gateway) startThreads(ctx context.Context) {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				if g.threadsActive() != nil {
-					g.reconcileThreadOrphans(ctx)
-					g.threadRetentionRun(ctx)
-				}
+				run()
 			}
 		}
 	}()

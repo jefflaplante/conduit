@@ -193,13 +193,25 @@ func (s *Store) RetentionChoice(ctx context.Context, principalID string) (*int, 
 }
 
 // SetRetentionChoice stores the principal's choice (the caller checked it
-// with RetentionPolicy.Allowed). It does not change the list revision:
-// clients learn it from thread_settings.
+// with RetentionPolicy.Allowed) and forgets when each of the principal's
+// threads was first seen due, so a new setting deletes nothing sooner
+// than DueGrace later. It does not change the list revision: clients
+// learn it from thread_settings.
 func (s *Store) SetRetentionChoice(ctx context.Context, principalID string, days int) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO threads_meta (principal, rev, retention_days, updated_at) VALUES (?, 0, ?, ?)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback() //nolint:errcheck // no-op after Commit
+	if _, err := tx.ExecContext(ctx, `INSERT INTO threads_meta (principal, rev, retention_days, updated_at) VALUES (?, 0, ?, ?)
 		ON CONFLICT(principal) DO UPDATE SET retention_days = excluded.retention_days, updated_at = excluded.updated_at`,
-		principalID, days, formatTime(s.now()))
-	return err
+		principalID, days, formatTime(s.now())); err != nil {
+		return err
+	}
+	if err := clearDue(ctx, tx, principalID, ""); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // Candidate is an archived thread past its retention.

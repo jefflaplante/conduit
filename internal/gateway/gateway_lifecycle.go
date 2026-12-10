@@ -406,9 +406,11 @@ func (g *Gateway) Start(ctx context.Context) error {
 		}
 	}
 
-	// Thread sync: restore stop-on-disconnect policies, reconcile rows
-	// whose session is gone, and plan retention at start and daily
-	// (threads_service.go). Nothing runs before a thread row exists.
+	// Thread sync: restore stop-on-disconnect policies and reconcile rows
+	// whose session is gone; retention runs on its own goroutine
+	// threadRetentionDelay after start, then daily (threads_service.go),
+	// never on the start or request path. Nothing runs before a thread
+	// row exists.
 	g.startThreads(g.lifecycleCtx())
 
 	// Home tiles own their refresh jobs: restore any the scheduler's file

@@ -15,35 +15,37 @@ type ThreadsConfig struct {
 	// 0 allows forever.
 	MemberMaxRetentionDays int `json:"member_max_retention_days,omitempty"`
 
-	// MemoMaxPerRun bounds the memos written with a model call in one
-	// retention run (the start run, the daily run, a maintenance run);
-	// the rest wait for the next run. Unset or 0 means 10; at most 1000.
-	MemoMaxPerRun int `json:"memo_max_per_run,omitempty"`
+	// MemoMaxCallsPerRun bounds the summariser's model calls in one
+	// retention run (the start run, the daily run); a summary that needs
+	// more continues at the next run from where it stopped. Unset or 0
+	// means 200; at most 10000.
+	MemoMaxCallsPerRun int `json:"memo_max_calls_per_run,omitempty"`
 
 	// MemoDailyUSD caps what the owner's memo model calls may cost per UTC
-	// day. Unset means 1.00; 0 turns the owner's model memos off (archived
-	// threads past retention then wait, unless they are short enough for a
-	// memo without a model). A member's memos are charged to the member's
-	// own budget instead.
+	// day, checked before every call. Unset means 1.00; 0 turns the owner's
+	// model memos off (archived threads past retention then stay, unless
+	// their transcript is short enough to be its own memo). A member's
+	// memos are charged to the member's own budget instead.
 	MemoDailyUSD *float64 `json:"memo_daily_usd,omitempty"`
 
-	// MemoModel is the model the owner's memos use; empty means the
-	// default model.
+	// MemoModel is the model memos use; empty means the default model. It
+	// must be priced, on a provider that only generates text (not the
+	// claude-code provider).
 	MemoModel string `json:"memo_model,omitempty"`
 }
 
 // Memo defaults.
 const (
-	DefaultMemoMaxPerRun = 10
-	DefaultMemoDailyUSD  = 1.0
+	DefaultMemoMaxCallsPerRun = 200
+	DefaultMemoDailyUSD       = 1.0
 )
 
-// EffectiveMemoMaxPerRun returns memo_max_per_run or its default.
-func (t ThreadsConfig) EffectiveMemoMaxPerRun() int {
-	if t.MemoMaxPerRun <= 0 {
-		return DefaultMemoMaxPerRun
+// EffectiveMemoMaxCallsPerRun returns memo_max_calls_per_run or its default.
+func (t ThreadsConfig) EffectiveMemoMaxCallsPerRun() int {
+	if t.MemoMaxCallsPerRun <= 0 {
+		return DefaultMemoMaxCallsPerRun
 	}
-	return t.MemoMaxPerRun
+	return t.MemoMaxCallsPerRun
 }
 
 // EffectiveMemoDailyUSD returns memo_daily_usd or its default.
@@ -84,8 +86,8 @@ func validateThreads(me *multiError, t ThreadsConfig) {
 	if t.ArchiveRetentionDays != nil && !validRetentionChoice(*t.ArchiveRetentionDays) {
 		me.add("threads.archive_retention_days must be one of 7, 30, 90, 180, 365 or 0 (forever) (got %d)", *t.ArchiveRetentionDays)
 	}
-	if t.MemoMaxPerRun < 0 || t.MemoMaxPerRun > 1000 {
-		me.add("threads.memo_max_per_run must be 0 (default 10) to 1000 (got %d)", t.MemoMaxPerRun)
+	if t.MemoMaxCallsPerRun < 0 || t.MemoMaxCallsPerRun > 10000 {
+		me.add("threads.memo_max_calls_per_run must be 0 (default 200) to 10000 (got %d)", t.MemoMaxCallsPerRun)
 	}
 	if t.MemoDailyUSD != nil && (*t.MemoDailyUSD < 0 || *t.MemoDailyUSD > 1000) {
 		me.add("threads.memo_daily_usd must be 0 to 1000 (got %v)", *t.MemoDailyUSD)

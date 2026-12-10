@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"sort"
 	"text/tabwriter"
@@ -105,6 +104,8 @@ type threadRow struct {
 	RetentionState string `json:"retention_state,omitempty"`
 	MemoState      string `json:"memo_state,omitempty"`
 	MemoReason     string `json:"memo_reason,omitempty"`
+	MemoCoverage   string `json:"memo_coverage,omitempty"`
+	DeleteAfter    string `json:"delete_after,omitempty"`
 }
 
 func threadList(ctx context.Context, out io.Writer, db *sql.DB, policy threads.RetentionPolicy, who string, titles, asJSON bool, now time.Time) error {
@@ -156,10 +157,13 @@ func threadList(ctx context.Context, out io.Writer, db *sql.DB, policy threads.R
 			}
 			r.RetentionState = st
 			if m, err := store.MemoFor(ctx, t.Principal, t.SessionKey); err == nil {
-				r.MemoState = m.State
-				if m.State == threads.MemoWaiting {
+				r.MemoState, r.MemoCoverage = m.State, m.Coverage
+				if m.State == threads.MemoWaiting || m.State == threads.MemoInProgress {
 					r.MemoReason = m.Reason
 				}
+			}
+			if da := store.DeleteAfter(ctx, t, d, now); !da.IsZero() {
+				r.DeleteAfter = da.UTC().Format(time.RFC3339)
 			}
 		} else if t.Keep {
 			r.RetentionState = threads.StateKept
@@ -187,14 +191,17 @@ func threadList(ctx context.Context, out io.Writer, db *sql.DB, policy threads.R
 		return nil
 	}
 	w := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(w, "PRINCIPAL\tID\tSTATE\tMESSAGES\tARCHIVED\tEXPIRES\tRETENTION\tMEMO\tTITLE")
+	fmt.Fprintln(w, "PRINCIPAL\tID\tSTATE\tMESSAGES\tARCHIVED\tEXPIRES\tNOT BEFORE\tRETENTION\tMEMO\tTITLE")
 	for _, r := range rows {
 		memo := r.MemoState
+		if r.MemoCoverage != "" && r.MemoState != "" {
+			memo += " " + r.MemoCoverage
+		}
 		if r.MemoReason != "" {
 			memo += " (" + r.MemoReason + ")"
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%s\t%s\t%s\t%s\t%s\n", r.Principal, r.ID, r.State, r.Messages,
-			dash(r.ArchivedAt), dash(r.ExpiresAt), dash(threadStateText(r.RetentionState)), dash(memo), r.Title)
+		fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%s\t%s\t%s\t%s\t%s\t%s\n", r.Principal, r.ID, r.State, r.Messages,
+			dash(r.ArchivedAt), dash(r.ExpiresAt), dash(r.DeleteAfter), dash(threadStateText(r.RetentionState)), dash(memo), r.Title)
 	}
 	return w.Flush()
 }
@@ -241,6 +248,9 @@ The deletion is recorded by id in <data_dir>/logs/threads.jsonl before the
 search index is purged. Clients learn of it at their next sync.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if why := agentShellReason(); why != "" {
+				return fmt.Errorf("refused (%s): deleting threads is the owner's step, never the agent's", why)
+			}
 			if !yes {
 				return errors.New("this deletes the thread's messages for good; pass --yes to confirm")
 			}
@@ -336,28 +346,30 @@ func threadDelete(ctx context.Context, db, searchDB *sql.DB, who, id string, now
 	return res, err
 }
 
-// auditThreadDeletion appends one line (ids only) to
-// <data_dir>/logs/threads.jsonl.
-func auditThreadDeletion(cfg *config.Config, by string, d threadDeletion) error {
+// threadLogsDir is <data_dir>/logs.
+func threadLogsDir(cfg *config.Config) (string, error) {
 	dataDir := ""
 	if cfg != nil {
 		dataDir = cfg.DataDir
 	}
 	dd, err := datadir.New(dataDir)
 	if err != nil {
-		return err
+		return "", err
 	}
-	dir := filepath.Join(dd.Root(), "logs")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	f, err := os.OpenFile(filepath.Join(dir, "threads.jsonl"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	return filepath.Join(dd.Root(), "logs"), nil
+}
+
+// auditThread appends one line (ids only) to <data_dir>/logs/threads.jsonl.
+func auditThread(cfg *config.Config, ev map[string]any) error {
+	dir, err := threadLogsDir(cfg)
 	if err != nil {
 		return err
 	}
-	defer f.Close()
-	return json.NewEncoder(f).Encode(map[string]string{
-		"time": time.Now().UTC().Format(time.RFC3339), "event": "thread_deleted", "by": "cli",
-		"principal": d.Principal, "thread": d.ID, "session_key": d.SessionKey, "requested_for": by,
-	})
+	return threads.AppendAudit(dir, ev)
+}
+
+// auditThreadDeletion records a CLI thread deletion.
+func auditThreadDeletion(cfg *config.Config, by string, d threadDeletion) error {
+	return auditThread(cfg, map[string]any{"event": "thread_deleted", "by": "cli", "principal": d.Principal,
+		"thread": d.ID, "session_key": d.SessionKey, "requested_for": by})
 }

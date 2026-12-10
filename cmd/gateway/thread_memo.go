@@ -16,6 +16,7 @@ import (
 	"conduit/internal/config"
 	"conduit/internal/members"
 	"conduit/internal/principal"
+	"conduit/internal/searchdb"
 	"conduit/internal/threads"
 
 	"github.com/spf13/cobra"
@@ -73,6 +74,10 @@ type memoRow struct {
 	ID        string `json:"id"`
 	Thread    string `json:"thread"`
 	State     string `json:"state"`
+	Kind      string `json:"kind,omitempty"`
+	Coverage  string `json:"coverage"`
+	CharsRead int    `json:"chars_read"`
+	Total     int    `json:"total_chars"`
 	Reason    string `json:"reason,omitempty"`
 	Messages  int    `json:"messages"`
 	Model     string `json:"model,omitempty"`
@@ -127,6 +132,7 @@ func memoList(ctx context.Context, out io.Writer, store *threads.Store, who, que
 	rows := make([]memoRow, 0, len(list))
 	for _, m := range list {
 		r := memoRow{ID: m.ID, Thread: m.ThreadID, State: m.State, Reason: m.Reason, Messages: m.MessageCount,
+			Kind: m.Kind, Coverage: m.Coverage, CharsRead: m.CharsRead, Total: m.TotalChars,
 			Model: m.Model, UpdatedAt: m.UpdatedAt.UTC().Format(time.RFC3339), Title: m.Title}
 		if !m.DeletedAt.IsZero() {
 			r.DeletedAt = m.DeletedAt.UTC().Format(time.RFC3339)
@@ -141,13 +147,14 @@ func memoList(ctx context.Context, out io.Writer, store *threads.Store, who, que
 		return nil
 	}
 	w := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(w, "ID\tTHREAD\tSTATE\tMESSAGES\tUPDATED\tTITLE")
+	fmt.Fprintln(w, "ID\tTHREAD\tSTATE\tKIND\tCOVERAGE\tMESSAGES\tUPDATED\tTITLE")
 	for _, r := range rows {
 		st := r.State
-		if r.Reason != "" && r.State == threads.MemoWaiting {
+		if r.Reason != "" && (r.State == threads.MemoWaiting || r.State == threads.MemoInProgress) {
 			st += " (" + r.Reason + ")"
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%s\t%s\n", r.ID, r.Thread, st, r.Messages, r.UpdatedAt, r.Title)
+		cov := fmt.Sprintf("%s %d/%d", r.Coverage, r.CharsRead, r.Total)
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%d\t%s\t%s\n", r.ID, r.Thread, st, dash(r.Kind), cov, r.Messages, r.UpdatedAt, r.Title)
 	}
 	if err := w.Flush(); err != nil {
 		return err
@@ -202,11 +209,20 @@ func printMemo(out io.Writer, m threads.Memo) {
 	if !m.DeletedAt.IsZero() {
 		fmt.Fprintf(out, "Deleted:  %s\n", m.DeletedAt.UTC().Format(time.RFC3339))
 	}
-	if m.State == threads.MemoWaiting {
-		fmt.Fprintf(out, "Waiting:  %s (attempt %d, next %s)\n", m.Reason, m.Attempts, m.NextAttempt.UTC().Format(time.RFC3339))
+	fmt.Fprintf(out, "Coverage: %s (%d of %d characters read, %d chunks)\n", m.Coverage, m.CharsRead, m.TotalChars, m.ChunksRead)
+	if m.State == threads.MemoWaiting || m.State == threads.MemoInProgress {
+		next := "next run"
+		if !m.NextAttempt.IsZero() {
+			next = m.NextAttempt.UTC().Format(time.RFC3339)
+		}
+		fmt.Fprintf(out, "Waiting:  %s (attempt %d, next %s)\n", dash(m.Reason), m.Attempts, next)
 		return
 	}
-	fmt.Fprintf(out, "\n%s\n", m.Summary)
+	if m.Kind == threads.MemoKindVerbatim {
+		fmt.Fprintf(out, "\nThe conversation's own messages:\n%s\n", m.Summary)
+		return
+	}
+	fmt.Fprintf(out, "\nSummary (written by a model from the whole conversation; it may be incomplete or wrong):\n%s\n", m.Summary)
 }
 
 func threadMemoDeleteCmd() *cobra.Command {
@@ -226,6 +242,9 @@ running); clients delete their own memos with thread_memo_delete.`,
 			if err != nil {
 				return err
 			}
+			if why := agentShellReason(); why != "" {
+				return fmt.Errorf("refused (%s): deleting memos is the owner's step, never the agent's", why)
+			}
 			if !yes {
 				return errors.New("this deletes the memo for good; pass --yes to confirm")
 			}
@@ -240,9 +259,22 @@ running); clients delete their own memos with thread_memo_delete.`,
 				return err
 			}
 			defer db.Close()
-			m, err := threads.NewStore(db).DeleteMemo(cmd.Context(), p.ID, args[0])
+			store := threads.NewStore(db)
+			if m, err := store.Memo(cmd.Context(), p.ID, args[0]); err == nil && m.PurgePending {
+				if env, err := loadMaintenanceEnv(); err == nil {
+					if sdb := openSearchIndex(env); sdb != nil {
+						_, _ = searchdb.PurgeSessionMessages(cmd.Context(), sdb, []string{m.SessionKey})
+						sdb.Close()
+					}
+				}
+			}
+			m, err := store.DeleteMemo(cmd.Context(), p.ID, args[0])
 			if err != nil {
 				return fmt.Errorf("memo %s of %s: %w", args[0], p.ID, err)
+			}
+			if err := auditThread(cfg, map[string]any{"event": "memo_deleted", "by": "cli", "principal": m.Principal,
+				"memo": m.ID, "thread": m.ThreadID}); err != nil {
+				fmt.Fprintf(cmd.ErrOrStderr(), "Warning: not audited: %v\n", err)
 			}
 			out := cmd.OutOrStdout()
 			fmt.Fprintf(out, "Deleted memo %s of %s.\n", m.ID, p.ID)

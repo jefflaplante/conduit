@@ -235,6 +235,9 @@ func (s *Store) Unarchive(ctx context.Context, principalID, id string) (Thread, 
 			pos, formatTime(now), principalID, id); err != nil {
 			return false, err
 		}
+		if err := clearDue(ctx, tx, principalID, cur.SessionKey); err != nil {
+			return false, err
+		}
 		return true, renumber(ctx, tx, principalID)
 	})
 }
@@ -257,6 +260,9 @@ func (s *Store) SetKeep(ctx context.Context, principalID, id string, keep bool) 
 			if n >= MaxKept {
 				return false, ErrKeepCap
 			}
+		}
+		if err := clearDue(ctx, tx, principalID, cur.SessionKey); err != nil {
+			return false, err
 		}
 		return exec(ctx, tx, `UPDATE threads SET keep = ?, updated_at = ? WHERE principal = ? AND id = ?`,
 			boolInt(keep), formatTime(now), principalID, id)

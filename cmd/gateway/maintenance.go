@@ -306,6 +306,7 @@ func newMaintenanceScheduler(env *maintenanceEnv) (*maintenance.Scheduler, func(
 	var threadSearch *sql.DB
 	threadTask := &threadRetentionTask{
 		db: db, policy: threadPolicy(env.cfg), now: time.Now, dryRun: maintenanceDryRun, running: gatewayRunning,
+		agent: agentShellReason,
 		searchDB: func() *sql.DB {
 			if threadSearch == nil {
 				if threadSearch = openSearchIndex(env); threadSearch != nil {
@@ -314,9 +315,10 @@ func newMaintenanceScheduler(env *maintenanceEnv) (*maintenance.Scheduler, func(
 			}
 			return threadSearch
 		},
-		audit: func(d threadDeletion) {
-			if err := auditThreadDeletion(env.cfg, "retention", d); err != nil {
-				fmt.Fprintf(os.Stderr, "Warning: thread deletion not audited: %v\n", err)
+		audit: func(ev map[string]any) {
+			ev["by_process"] = "cli"
+			if err := auditThread(env.cfg, ev); err != nil {
+				fmt.Fprintf(os.Stderr, "Warning: thread event not audited: %v\n", err)
 			}
 		},
 	}

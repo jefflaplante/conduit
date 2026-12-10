@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -14,58 +15,72 @@ import (
 	"conduit/internal/threads"
 )
 
-// fakeSummarizer counts opens and calls; refuse or fail make it refuse an
-// open or fail a call.
+// Retention with memos (decision 8, review of PR #68) against a migrated
+// gateway DB.
+
+const day = 24 * time.Hour
+
+// fakeSummarizer answers notes and a valid memo. refuse makes Open
+// refuse; fail(n) may fail call n (1-based, across sessions); hook runs
+// before each call.
 type fakeSummarizer struct {
 	mu      sync.Mutex
 	opens   map[string]int
+	prompts []string // successful calls only
 	calls   int
 	refuse  error
-	fail    error
+	fail    func(n int) error
+	hook    func(n int)
 	perCall float64
-	closed  map[string]float64
 }
 
 func (f *fakeSummarizer) Open(_ context.Context, principalID string) (threads.MemoSession, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.opens == nil {
-		f.opens, f.closed = map[string]int{}, map[string]float64{}
+		f.opens = map[string]int{}
 	}
 	f.opens[principalID]++
 	if f.refuse != nil {
 		return nil, f.refuse
 	}
-	return &fakeSession{f: f, p: principalID}, nil
+	return &fakeSession{f: f}, nil
 }
 
 type fakeSession struct {
 	f    *fakeSummarizer
-	p    string
 	cost float64
 }
 
-func (s *fakeSession) Call(_ context.Context, prompt string) (string, error) {
-	s.f.mu.Lock()
-	defer s.f.mu.Unlock()
-	s.f.calls++
-	s.cost += s.f.perCall
-	if s.f.fail != nil {
-		return "", s.f.fail
+func (s *fakeSession) Call(_ context.Context, prompt string) (threads.Answer, error) {
+	f := s.f
+	f.mu.Lock()
+	f.calls++
+	n := f.calls
+	hook, fail := f.hook, f.fail
+	f.mu.Unlock()
+	if hook != nil {
+		hook(n)
 	}
-	if !strings.Contains(prompt, "<<<") {
-		return "", errors.New("prompt without fenced material")
+	s.cost += f.perCall
+	if fail != nil {
+		if err := fail(n); err != nil {
+			return threads.Answer{}, err
+		}
 	}
-	return "Summary of the discussion about Acme.", nil
+	f.mu.Lock()
+	f.prompts = append(f.prompts, prompt)
+	f.mu.Unlock()
+	if strings.Contains(prompt, "Write the memo") {
+		return threads.Answer{Text: "Discussed: Acme planning.\nDecisions: none.\nOpen items: none.\nNotable facts: " +
+			strings.Repeat("Acme ", 100), Stop: "end_turn"}, nil
+	}
+	return threads.Answer{Text: "Notes about Acme " + strings.Repeat("n", 1200), Stop: "end_turn"}, nil
 }
 
-func (s *fakeSession) Model() string { return "test-model" }
-func (s *fakeSession) Close() float64 {
-	s.f.mu.Lock()
-	defer s.f.mu.Unlock()
-	s.f.closed[s.p] += s.cost
-	return s.cost
-}
+func (s *fakeSession) Model() string  { return "model-a" }
+func (s *fakeSession) Cost() float64  { return s.cost }
+func (s *fakeSession) Close() float64 { return s.cost }
 
 type fakeGate struct{ f threads.Facts }
 
@@ -73,10 +88,7 @@ func (g fakeGate) Facts(string) threads.Facts { return g.f }
 
 type fakeBrain struct{ got map[string][]string } // principal -> keys
 
-func (b *fakeBrain) WriteMemo(_ context.Context, principalID, key, _ string) error {
-	if principalID == "m_noBrain" {
-		return threads.ErrNoBrain
-	}
+func (b *fakeBrain) WriteMemo(_ context.Context, principalID, key string, _ threads.Memo) error {
 	if b.got == nil {
 		b.got = map[string][]string{}
 	}
@@ -92,17 +104,21 @@ func deleteSession(ctx context.Context, tx *sql.Tx, key string) error {
 	return sessions.DeleteSessionWithSurfaceTx(ctx, tx, key, tables)
 }
 
-func pruner(st *threads.Store, s threads.Summarizer, g threads.Gate) *threads.Pruner {
-	policy := threads.RetentionPolicy{DefaultDays: 90}
+var policy = threads.RetentionPolicy{DefaultDays: 90}
+
+func days(p string, chosen *int) int { return policy.Effective(strings.HasPrefix(p, "m_"), chosen) }
+
+// pruner returns a Pruner whose clock is *now.
+func pruner(st *threads.Store, s threads.Summarizer, g threads.Gate, now *time.Time) *threads.Pruner {
 	return &threads.Pruner{
-		Store: st, Summarizer: s, Gate: g, MaxModelMemos: 10, DeleteSession: deleteSession,
-		Days: func(p string, chosen *int) int { return policy.Effective(strings.HasPrefix(p, "m_"), chosen) },
+		Store: st, Summarizer: s, Gate: g, MaxCalls: 1000, DeleteSession: deleteSession, Days: days,
+		Now: func() time.Time { return *now },
 	}
 }
 
-// dueThread creates an archived thread of who archived 91 days ago with n
-// user/assistant messages.
-func dueThread(t *testing.T, ss *sessions.Store, st *threads.Store, who, id string, n int) string {
+// dueThread creates an archived thread of who, archived ago, with n
+// user/assistant messages of size characters, and returns its session.
+func dueThread(t *testing.T, ss *sessions.Store, st *threads.Store, who, id string, n, size int, ago time.Duration) string {
 	t.Helper()
 	ctx := context.Background()
 	user := "u1"
@@ -114,18 +130,16 @@ func dueThread(t *testing.T, ss *sessions.Store, st *threads.Store, who, id stri
 		t.Fatal(err)
 	}
 	for i := 0; i < n; i++ {
-		role := "user"
-		if i%2 == 1 {
-			role = "assistant"
-		}
-		if _, err := ss.AddMessage(key, role, fmt.Sprintf("message %d about Acme", i), nil); err != nil {
+		body := fmt.Sprintf("<%s-%04d> ", id, i)
+		body += strings.Repeat("a", max(size-len(body), 0))
+		if _, err := ss.AddMessage(key, []string{"user", "assistant"}[i%2], body, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if _, _, _, err := st.Archive(ctx, who, id); err != nil {
 		t.Fatal(err)
 	}
-	setArchivedAt(t, ss.DB(), who, id, time.Now().Add(-91*24*time.Hour))
+	setArchivedAt(t, ss.DB(), who, id, time.Now().Add(-ago))
 	return key
 }
 
@@ -147,254 +161,408 @@ func count(t *testing.T, db *sql.DB, q string, args ...any) int {
 	return n
 }
 
-// A short thread gets a memo without a model call, then is deleted with
-// its session and messages; the memo outlives it. A dry run first plans
-// and changes nothing.
-func TestPrunerTrivialMemoThenDelete(t *testing.T) {
+func run(t *testing.T, p *threads.Pruner) threads.Report {
+	t.Helper()
+	rep, err := p.Run(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rep
+}
+
+// A short thread is its own memo (no model call), deleted only on a run
+// at least DueGrace after the first that saw it due; purge, Brain copy
+// and audit follow the delete.
+func TestPrunerVerbatimTwoPhase(t *testing.T) {
 	ctx := context.Background()
 	ss, st := newStores(t)
-	key := dueThread(t, ss, st, "owner", "t-short", 2)
+	key := dueThread(t, ss, st, "owner", "t-short", 3, 50, 91*day)
+	now := time.Now()
 	sum := &fakeSummarizer{}
-	dry := pruner(st, sum, fakeGate{})
-	dry.DryRun = true
-	rep, err := dry.Run(ctx)
-	if err != nil || rep.Due != 1 || rep.Items[0].Action != threads.ActWouldSummary || !exists(t, st, "owner", "t-short") {
-		t.Fatalf("dry run = %+v %v", rep, err)
-	}
-	if _, err := st.MemoFor(ctx, "owner", key); !errors.Is(err, threads.ErrNotFound) {
-		t.Fatalf("dry run wrote a memo: %v", err)
-	}
 	brain := &fakeBrain{}
-	p := pruner(st, sum, fakeGate{})
+	var purged []string
+	var events []string
+	p := pruner(st, sum, fakeGate{}, &now)
 	p.Brain = brain
-	var deleted []string
-	p.Deleted = func(th threads.Thread, _ int64) { deleted = append(deleted, th.ID) }
-	rep, err = p.Run(ctx)
-	if err != nil || rep.Deleted != 1 || rep.MemosWritten != 1 || rep.ModelMemos != 0 || len(deleted) != 1 {
-		t.Fatalf("run = %+v %v", rep, err)
+	p.Purge = func(_ context.Context, k string) error { purged = append(purged, k); return nil }
+	p.Audit = func(ev map[string]any) {
+		for _, v := range ev {
+			if s, ok := v.(string); ok && strings.Contains(s, "Acme") {
+				t.Errorf("audit line carries text: %v", ev)
+			}
+		}
+		events = append(events, ev["event"].(string))
 	}
-	if sum.calls != 0 || len(sum.opens) != 0 {
-		t.Fatalf("a short thread made model calls: %d opens %v", sum.calls, sum.opens)
+
+	dry := pruner(st, sum, fakeGate{}, &now)
+	dry.DryRun = true
+	if rep := run(t, dry); rep.Items[0].Reason != threads.ReasonGrace || rep.Items[0].DeleteAfter.Before(now.Add(day-time.Minute)) {
+		t.Fatalf("dry run = %+v", rep)
 	}
-	if exists(t, st, "owner", "t-short") || count(t, ss.DB(), `SELECT COUNT(*) FROM sessions WHERE key = ?`, key) != 0 ||
-		count(t, ss.DB(), `SELECT COUNT(*) FROM messages WHERE session_key = ?`, key) != 0 {
-		t.Fatal("thread, session or messages left")
+	if rep := run(t, p); rep.Deleted != 0 || rep.Items[0].Reason != threads.ReasonGrace {
+		t.Fatalf("first run = %+v", rep)
+	}
+	now = now.Add(23 * time.Hour)
+	if rep := run(t, p); rep.Deleted != 0 || !exists(t, st, "owner", "t-short") {
+		t.Fatalf("run before the grace = %+v", rep)
+	}
+	now = now.Add(time.Hour + time.Minute)
+	rep := run(t, p)
+	if rep.Deleted != 1 || rep.MemosWritten != 1 || rep.ModelCalls != 0 || len(sum.opens) != 0 {
+		t.Fatalf("run after the grace = %+v opens %v", rep, sum.opens)
+	}
+	if exists(t, st, "owner", "t-short") || count(t, ss.DB(), `SELECT COUNT(*) FROM messages WHERE session_key = ?`, key) != 0 ||
+		count(t, ss.DB(), `SELECT COUNT(*) FROM thread_due`) != 0 {
+		t.Fatal("thread, messages or due record left")
 	}
 	m, err := st.MemoFor(ctx, "owner", key)
-	if err != nil || m.State != threads.MemoDeleted || m.DeletedAt.IsZero() || m.Model != "" ||
-		!strings.HasPrefix(m.Summary, "Short conversation.") || m.MessageCount != 2 {
+	if err != nil || m.State != threads.MemoDeleted || m.Kind != threads.MemoKindVerbatim || m.Coverage != threads.CoverageFull ||
+		m.CharsRead != m.TotalChars || !strings.Contains(m.Summary, "<t-short-0002> ") || m.PurgePending {
 		t.Fatalf("memo = %+v %v", m, err)
 	}
-	if len(brain.got["owner"]) != 1 || m.BrainKey != brain.got["owner"][0] {
-		t.Fatalf("brain = %v key %q", brain.got, m.BrainKey)
+	if len(purged) != 1 || purged[0] != key || len(brain.got["owner"]) != 1 || m.BrainKey != brain.got["owner"][0] {
+		t.Fatalf("purged %v brain %v key %q", purged, brain.got, m.BrainKey)
 	}
-	list, _, err := st.Memos(ctx, "owner", "", 10)
-	if err != nil || len(list) != 1 {
-		t.Fatalf("memo list = %v %v", list, err)
+	if strings.Join(events, ",") != "memo_written,thread_deleted" {
+		t.Fatalf("audit events = %v", events)
 	}
-	if hits, err := st.SearchMemos(ctx, "owner", "acme", 10); err != nil || len(hits) != 1 {
+	if hits, err := st.SearchMemos(ctx, "owner", "t-short-0001", 10); err != nil || len(hits) != 1 {
 		t.Fatalf("search = %v %v", hits, err)
 	}
 }
 
-// No memo, no deletion: a refused summariser (member over budget), a
-// failed model call and draining all leave the thread, and a failure
-// backs off.
+// No memo, no deletion: a refused summariser (budget), a failed model
+// call and draining all leave the thread. Budget refusals retry at the
+// next run; model errors back off; progress made is kept.
 func TestPrunerNoDeletionWithoutMemo(t *testing.T) {
 	ctx := context.Background()
 	ss, st := newStores(t)
-	key := dueThread(t, ss, st, "m_ana", "t-long", 6)
+	key := dueThread(t, ss, st, "m_ana", "t-long", 6, 4000, 91*day)
+	now := time.Now()
+	run(t, pruner(st, &fakeSummarizer{}, fakeGate{}, &now)) // first seen due
+	now = now.Add(day + time.Minute)
 
-	refused := &fakeSummarizer{refuse: &threads.ReasonError{Reason: "over_budget", Err: errors.New("budget")}}
-	rep, _ := pruner(st, refused, fakeGate{}).Run(ctx)
-	if rep.Deleted != 0 || rep.Items[0].Reason != "over_budget" || !exists(t, st, "m_ana", "t-long") {
-		t.Fatalf("over budget = %+v", rep)
+	refused := &fakeSummarizer{refuse: &threads.ReasonError{Reason: threads.ReasonBudget, Err: errors.New("budget")}}
+	rep := run(t, pruner(st, refused, fakeGate{}, &now))
+	m, _ := st.MemoFor(ctx, "m_ana", key)
+	if rep.Deleted != 0 || rep.Items[0].Reason != threads.ReasonBudget || m.State != threads.MemoWaiting ||
+		!m.NextAttempt.IsZero() || !exists(t, st, "m_ana", "t-long") {
+		t.Fatalf("budget: %+v memo %+v", rep, m)
 	}
-	m, err := st.MemoFor(ctx, "m_ana", key)
-	if err != nil || m.State != threads.MemoWaiting || m.Reason != "over_budget" || !m.NextAttempt.After(time.Now()) || m.Attempts != 1 {
-		t.Fatalf("waiting memo = %+v %v", m, err)
+	// Retried at the very next run (no backoff for budget).
+	run(t, pruner(st, refused, fakeGate{}, &now))
+	if refused.opens["m_ana"] != 2 {
+		t.Fatalf("opens after a budget refusal = %v", refused.opens)
 	}
-	// Backoff: the next run does not try again yet.
+
+	// A model error part way: progress kept, backoff set, nothing deleted.
+	failing := &fakeSummarizer{perCall: 0.01, fail: func(n int) error {
+		if n == 2 {
+			return errors.New("provider down")
+		}
+		return nil
+	}}
+	rep = run(t, pruner(st, failing, fakeGate{}, &now))
+	m, _ = st.MemoFor(ctx, "m_ana", key)
+	if rep.Items[0].Reason != threads.ReasonModelError || m.State != threads.MemoInProgress || m.Coverage != threads.CoveragePartial ||
+		m.ChunksRead != 1 || m.Attempts != 1 || !m.NextAttempt.After(now) || m.CostUSD <= 0 || !exists(t, st, "m_ana", "t-long") {
+		t.Fatalf("model error: %+v memo %+v", rep, m)
+	}
+	// During the backoff nothing is opened.
 	again := &fakeSummarizer{}
-	rep, _ = pruner(st, again, fakeGate{}).Run(ctx)
-	if len(again.opens) != 0 || rep.Items[0].Reason != "over_budget" || !exists(t, st, "m_ana", "t-long") {
-		t.Fatalf("retried during backoff: %+v opens %v", rep, again.opens)
-	}
-
-	// After the backoff a failing model call still deletes nothing and
-	// records its cost.
-	if _, err := ss.DB().Exec(`UPDATE thread_memos SET next_attempt_at = ? WHERE principal = 'm_ana'`,
-		time.Now().Add(-time.Minute).UTC().Format(threads.StoredTimeLayout)); err != nil {
-		t.Fatal(err)
-	}
-	failing := &fakeSummarizer{fail: errors.New("provider down"), perCall: 0.01}
-	rep, _ = pruner(st, failing, fakeGate{}).Run(ctx)
-	if rep.Deleted != 0 || rep.Items[0].Reason != "model_error" || !exists(t, st, "m_ana", "t-long") {
-		t.Fatalf("model error = %+v", rep)
-	}
-	if m, _ := st.MemoFor(ctx, "m_ana", key); m.Attempts != 2 || m.CostUSD <= 0 || failing.closed["m_ana"] <= 0 {
-		t.Fatalf("after a model error: %+v closed %v", m, failing.closed)
+	run(t, pruner(st, again, fakeGate{}, &now))
+	if len(again.opens) != 0 {
+		t.Fatal("retried during the backoff")
 	}
 
 	// Draining: nothing is opened and the run stops.
-	if _, err := ss.DB().Exec(`UPDATE thread_memos SET next_attempt_at = NULL WHERE principal = 'm_ana'`); err != nil {
-		t.Fatal(err)
-	}
-	dueThread(t, ss, st, "owner", "t-other", 6)
+	now = now.Add(2 * time.Hour)
 	draining := &fakeSummarizer{}
-	rep, _ = pruner(st, draining, fakeGate{f: threads.Facts{Draining: true}}).Run(ctx)
-	if len(draining.opens) != 0 || len(rep.Items) != 1 || rep.Items[0].Reason != threads.BlockDraining {
-		t.Fatalf("draining = %+v opens %v", rep, draining.opens)
+	rep = run(t, pruner(st, draining, fakeGate{f: threads.Facts{Draining: true}}, &now))
+	if len(draining.opens) != 0 || rep.Items[0].Reason != threads.BlockDraining || !exists(t, st, "m_ana", "t-long") {
+		t.Fatalf("draining = %+v", rep)
 	}
-	if !exists(t, st, "m_ana", "t-long") || !exists(t, st, "owner", "t-other") {
-		t.Fatal("deleted while draining")
+	// After the backoff it resumes from the saved chunk, not from the start.
+	resume := &fakeSummarizer{}
+	rep = run(t, pruner(st, resume, fakeGate{}, &now))
+	if rep.Deleted != 1 || strings.Contains(strings.Join(resume.prompts, ""), "<t-long-0000>") {
+		t.Fatalf("resume = %+v (first chunk read again: %v)", rep, strings.Contains(strings.Join(resume.prompts, ""), "<t-long-0000>"))
 	}
 }
 
-// A crash between the memo commit and the delete: the next run deletes
-// without summarising again. A thread that changed after its memo is
-// summarised again.
-func TestPrunerCrashBetweenAndChanged(t *testing.T) {
+var markRe = regexp.MustCompile(`<t-big-\d{4}>`)
+
+// A large thread is read in full across runs: every message exactly once
+// at the first level, each run within its call budget, a fresh Pruner
+// each run (as after a restart).
+func TestPrunerFullCoverageAcrossRuns(t *testing.T) {
 	ctx := context.Background()
 	ss, st := newStores(t)
-	dueThread(t, ss, st, "owner", "t-a", 6)
-	dueThread(t, ss, st, "owner", "t-b", 6)
-	for _, id := range []string{"t-a", "t-b"} {
-		th, _ := st.Get(ctx, "owner", id)
-		if _, err := st.SaveMemo(ctx, th, "Earlier memo.", "test-model", 0.02); err != nil {
-			t.Fatal(err)
-		}
-	}
-	// t-b gets a message after its memo (as an unarchive + turn + archive
-	// would leave it).
-	tb, _ := st.Get(ctx, "owner", "t-b")
-	time.Sleep(5 * time.Millisecond)
-	if _, err := ss.AddMessage(tb.SessionKey, "user", "one more", nil); err != nil {
+	key := dueThread(t, ss, st, "owner", "t-big", 500, 2000, 91*day)
+	big := strings.Repeat("Z", 50000) // one 50,000-character message: split, never cut
+	if _, err := ss.AddMessage(key, "assistant", big, nil); err != nil {
 		t.Fatal(err)
 	}
+	now := time.Now()
 	sum := &fakeSummarizer{}
-	rep, err := pruner(st, sum, fakeGate{}).Run(ctx)
-	if err != nil || rep.Deleted != 2 || rep.ModelMemos != 1 || sum.opens["owner"] != 1 {
-		t.Fatalf("run = %+v %v opens %v", rep, err, sum.opens)
+	runs := 0
+	for ; runs < 20 && exists(t, st, "owner", "t-big"); runs++ {
+		p := pruner(st, sum, fakeGate{}, &now)
+		p.MaxCalls = 20
+		rep := run(t, p)
+		if rep.ModelCalls > 20 {
+			t.Fatalf("run %d made %d calls", runs, rep.ModelCalls)
+		}
+		now = now.Add(day + time.Minute)
 	}
-	mb, _ := st.MemoFor(ctx, "owner", tb.SessionKey)
-	if mb.Summary == "Earlier memo." || mb.MessageCount != 7 || mb.State != threads.MemoDeleted {
-		t.Fatalf("changed thread's memo = %+v", mb)
+	if exists(t, st, "owner", "t-big") || runs < 4 {
+		t.Fatalf("not deleted after %d runs", runs)
+	}
+	seen := map[string]int{}
+	zs := 0
+	for _, pr := range sum.prompts {
+		if !strings.Contains(pr, "of a conversation is between") {
+			continue
+		}
+		for _, mk := range markRe.FindAllString(pr, -1) {
+			seen[mk]++
+		}
+		zs += strings.Count(pr, "Z")
+	}
+	for i := 0; i < 500; i++ {
+		if k := fmt.Sprintf("<t-big-%04d>", i); seen[k] != 1 {
+			t.Fatalf("%s read %d times", k, seen[k])
+		}
+	}
+	if zs != len(big) {
+		t.Fatalf("the long message: %d of %d characters read", zs, len(big))
+	}
+	m, _ := st.MemoFor(ctx, "owner", key)
+	if m.Kind != threads.MemoKindSummary || m.Coverage != threads.CoverageFull || m.CharsRead != m.TotalChars || m.ChunksRead < 60 {
+		t.Fatalf("memo = %+v", m)
 	}
 }
 
-// The delete transaction re-checks the thread and its memo: a memo
-// deleted meanwhile, or a thread unarchived, keeps the thread.
+// A thread that changes while its summary is in progress starts again;
+// one unarchived and archived again during memo writing, or whose
+// setting changed, is not deleted.
+func TestPrunerChangedMidway(t *testing.T) {
+	ctx := context.Background()
+	ss, st := newStores(t)
+	key := dueThread(t, ss, st, "owner", "t-a", 20, 3000, 91*day)
+	now := time.Now()
+	run(t, pruner(st, &fakeSummarizer{}, fakeGate{}, &now))
+	now = now.Add(day + time.Minute)
+	p := pruner(st, &fakeSummarizer{}, fakeGate{}, &now)
+	p.MaxCalls = 2
+	run(t, p)
+	if m, _ := st.MemoFor(ctx, "owner", key); m.ChunksRead != 2 {
+		t.Fatalf("partial = %+v", m)
+	}
+	time.Sleep(2 * time.Millisecond)
+	ss.AddMessage(key, "user", "one more", nil)
+	p.MaxCalls = 1
+	run(t, p)
+	if m, _ := st.MemoFor(ctx, "owner", key); m.ChunksRead != 1 || m.MessageCount != 21 {
+		t.Fatalf("a changed thread did not start again: %+v", m)
+	}
+
+	// Unarchived and archived again while its memo is written: the new
+	// archive is not the one the memo covers, so nothing is deleted.
+	dueThread(t, ss, st, "owner", "t-b", 2, 20000, 91*day) // > VerbatimChars: summarised
+	now = now.Add(day + time.Minute)
+	run(t, pruner(st, &fakeSummarizer{}, fakeGate{}, &now)) // t-b first seen due
+	now = now.Add(day + time.Minute)
+	flip := &fakeSummarizer{hook: func(n int) {
+		if n == 1 {
+			st.Unarchive(ctx, "owner", "t-b")
+			st.Archive(ctx, "owner", "t-b")
+			setArchivedAt(t, ss.DB(), "owner", "t-b", time.Now().Add(-91*day+time.Second))
+		}
+	}}
+	rep := run(t, pruner(st, flip, fakeGate{}, &now))
+	if !exists(t, st, "owner", "t-b") {
+		t.Fatalf("deleted after unarchive and re-archive: %+v", rep)
+	}
+	// The setting raised while the memo is written: not deleted.
+	dueThread(t, ss, st, "owner", "t-c", 2, 20000, 91*day)
+	now = now.Add(day + time.Minute)
+	run(t, pruner(st, &fakeSummarizer{}, fakeGate{}, &now))
+	now = now.Add(day + time.Minute)
+	raise := &fakeSummarizer{hook: func(n int) {
+		if n == 1 {
+			st.SetRetentionChoice(ctx, "owner", 365)
+		}
+	}}
+	run(t, pruner(st, raise, fakeGate{}, &now))
+	if !exists(t, st, "owner", "t-c") {
+		t.Fatal("deleted after the setting was raised during the run")
+	}
+}
+
+// DeleteWithMemo re-checks inside its transaction: current retention
+// (longer, forever), grace, archive, and that the memo still exists.
 func TestDeleteWithMemoRechecks(t *testing.T) {
 	ctx := context.Background()
 	ss, st := newStores(t)
-	dueThread(t, ss, st, "owner", "t-a", 2)
+	dueThread(t, ss, st, "owner", "t-a", 2, 50, 91*day)
 	th, _ := st.Get(ctx, "owner", "t-a")
-	m, err := st.SaveMemo(ctx, th, "Memo.", "", 0)
+	now := time.Now()
+	m, err := st.SaveMemo(ctx, th, threads.MemoResult{Summary: "x", Kind: threads.MemoKindVerbatim})
 	if err != nil {
 		t.Fatal(err)
 	}
+	chk := threads.DeleteCheck{Days: days, Now: now, Grace: threads.DueGrace}
+	if _, err := st.DeleteWithMemo(ctx, th, m.ID, chk, deleteSession); !errors.Is(err, threads.ErrChanged) {
+		t.Fatalf("never seen due: %v", err)
+	}
+	if _, err := st.ObserveDue(ctx, th, 90, now.Add(-day-time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	for name, d := range map[string]int{"longer": 365, "forever": threads.Forever} {
+		longer := chk
+		longer.Days = func(string, *int) int { return d }
+		if _, err := st.DeleteWithMemo(ctx, th, m.ID, longer, deleteSession); !errors.Is(err, threads.ErrChanged) {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	if err := st.SetRetentionChoice(ctx, "owner", 180); err != nil { // also forgets the due record
+		t.Fatal(err)
+	}
+	if _, err := st.DeleteWithMemo(ctx, th, m.ID, chk, deleteSession); !errors.Is(err, threads.ErrChanged) {
+		t.Fatalf("after a setting change: %v", err)
+	}
+	st.SetRetentionChoice(ctx, "owner", 90)
+	st.ObserveDue(ctx, th, 90, now.Add(-day-time.Minute))
 	if _, err := st.DeleteMemo(ctx, "owner", m.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DeleteWithMemo(ctx, th, m, deleteSession); !errors.Is(err, threads.ErrChanged) {
+	if _, err := st.DeleteWithMemo(ctx, th, m.ID, chk, deleteSession); !errors.Is(err, threads.ErrChanged) {
 		t.Fatalf("deleted memo: %v", err)
 	}
-	m, _ = st.SaveMemo(ctx, th, "Memo.", "", 0)
+	m, _ = st.SaveMemo(ctx, th, threads.MemoResult{Summary: "x", Kind: threads.MemoKindVerbatim})
 	if _, _, _, err := st.Unarchive(ctx, "owner", "t-a"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DeleteWithMemo(ctx, th, m, deleteSession); !errors.Is(err, threads.ErrChanged) || !exists(t, st, "owner", "t-a") {
+	if _, err := st.DeleteWithMemo(ctx, th, m.ID, chk, deleteSession); !errors.Is(err, threads.ErrChanged) || !exists(t, st, "owner", "t-a") {
 		t.Fatalf("unarchived: %v", err)
 	}
 	if kept, err := st.MemoFor(ctx, "owner", th.SessionKey); err != nil || kept.State != threads.MemoReady {
 		t.Fatalf("an unarchived thread's memo = %+v %v", kept, err)
 	}
+	if count(t, ss.DB(), `SELECT COUNT(*) FROM thread_due`) != 0 {
+		t.Fatal("unarchive kept the due record")
+	}
 }
 
-// Main, kept, open, not-due, running and approval-pending threads are
-// never deleted, and the current retention setting applies.
+// Lowering the setting deletes nothing for DueGrace; a clock jump or a
+// clock behind skips the run.
+func TestPrunerGraceAndClock(t *testing.T) {
+	ctx := context.Background()
+	ss, st := newStores(t)
+	dueThread(t, ss, st, "owner", "t-a", 2, 50, 40*day) // not due at 90
+	now := time.Now()
+	p := pruner(st, &fakeSummarizer{}, fakeGate{}, &now)
+	if rep := run(t, p); rep.Due != 0 {
+		t.Fatalf("due at 90 days: %+v", rep)
+	}
+	st.SetRetentionChoice(ctx, "owner", 30)
+	now = now.Add(time.Hour)
+	run(t, p) // first seen due
+	now = now.Add(23 * time.Hour)
+	if run(t, p); !exists(t, st, "owner", "t-a") {
+		t.Fatal("deleted within a day of lowering the setting")
+	}
+	now = now.Add(time.Hour + time.Minute)
+	if rep := run(t, p); rep.Deleted != 1 {
+		t.Fatalf("not deleted after the grace: %+v", rep)
+	}
+
+	// Clock jump: a thread not due yet becomes due only by a +7 day jump.
+	dueThread(t, ss, st, "owner", "t-b", 2, 50, 25*day)
+	run(t, p)
+	now = now.Add(7 * day)
+	if rep := run(t, p); rep.Skipped != threads.ClockJump || !exists(t, st, "owner", "t-b") {
+		t.Fatalf("clock jump: %+v", rep)
+	}
+	now = now.Add(day)
+	if run(t, p); !exists(t, st, "owner", "t-b") {
+		t.Fatal("deleted on the first run after a jump")
+	}
+	// Clock behind the last run: skipped.
+	behind := now.Add(-time.Hour)
+	pb := pruner(st, &fakeSummarizer{}, fakeGate{}, &behind)
+	if rep := run(t, pb); rep.Skipped != threads.ClockBehind {
+		t.Fatalf("clock behind: %+v", rep)
+	}
+	now = now.Add(day + time.Minute)
+	if rep := run(t, p); rep.Deleted != 1 {
+		t.Fatalf("not deleted on the next good run: %+v", rep)
+	}
+}
+
+// Main, kept, open, running and approval-pending threads are never
+// deleted.
 func TestPrunerNeverDeletes(t *testing.T) {
 	ctx := context.Background()
 	ss, st := newStores(t)
-	dueThread(t, ss, st, "owner", "t-kept", 2)
+	dueThread(t, ss, st, "owner", "t-kept", 2, 50, 91*day)
 	if _, _, _, err := st.SetKeep(ctx, "owner", "t-kept", true); err != nil {
 		t.Fatal(err)
 	}
 	st.Create(ctx, "owner", "t-open", "open", false, session(t, ss, "u1"))
-	dueThread(t, ss, st, "owner", "t-due", 2)
+	dueThread(t, ss, st, "owner", "t-due", 2, 50, 91*day)
+	now := time.Now()
+	run(t, pruner(st, &fakeSummarizer{}, fakeGate{}, &now))
+	now = now.Add(day + time.Minute)
 	for _, f := range []threads.Facts{{Busy: true}, {ApprovalPending: true}} {
-		rep, _ := pruner(st, &fakeSummarizer{}, fakeGate{f: f}).Run(ctx)
+		rep := run(t, pruner(st, &fakeSummarizer{}, fakeGate{f: f}, &now))
 		if rep.Deleted != 0 || len(rep.Items) != 1 || rep.Items[0].ThreadID != "t-due" {
 			t.Fatalf("facts %+v: %+v", f, rep)
 		}
 	}
-	// A longer setting chosen before the run keeps it.
-	if err := st.SetRetentionChoice(ctx, "owner", 365); err != nil {
-		t.Fatal(err)
+	if !exists(t, st, "owner", "t-due") || !exists(t, st, "owner", "t-kept") || !exists(t, st, "owner", "t-open") {
+		t.Fatal("a protected thread was deleted")
 	}
-	rep, _ := pruner(st, &fakeSummarizer{}, fakeGate{}).Run(ctx)
-	if rep.Due != 0 || !exists(t, st, "owner", "t-due") || !exists(t, st, "owner", "t-kept") || !exists(t, st, "owner", "t-open") {
-		t.Fatalf("365 days: %+v", rep)
-	}
-	now := time.Now()
-	main := threads.Thread{Main: true}
-	if b := threads.Blocker(main, 1, now, threads.Facts{}); b != threads.BlockMain {
+	if b := threads.Blocker(threads.Thread{Main: true}, 1, now, threads.Facts{}); b != threads.BlockMain {
 		t.Fatalf("main blocker = %q", b)
 	}
 }
 
-// At most MaxModelMemos model memos per run; transcripts are chunked
-// within MaxModelCalls; each principal's calls are opened for it.
-func TestPrunerRunLimitAndChunks(t *testing.T) {
+// Memos are scoped by principal in SQL; Brain copies go to their own
+// principal only; a failed search purge is retried; a member purge takes
+// the member's memo rows.
+func TestMemoScopingPurgeAndMemberPurge(t *testing.T) {
 	ctx := context.Background()
 	ss, st := newStores(t)
-	for i := 0; i < 3; i++ {
-		dueThread(t, ss, st, "owner", fmt.Sprintf("t-%d", i), 4)
-	}
-	big := dueThread(t, ss, st, "m_ana", "t-big", 0)
-	long := strings.Repeat("Acme report line. ", 2000)
-	for i := 0; i < 60; i++ {
-		ss.AddMessage(big, []string{"user", "assistant"}[i%2], long, nil)
-	}
-	sum := &fakeSummarizer{}
-	p := pruner(st, sum, fakeGate{})
-	p.MaxModelMemos = 2
-	rep, err := p.Run(ctx)
-	if err != nil || rep.ModelMemos != 2 || rep.Deleted != 2 {
-		t.Fatalf("run = %+v %v", rep, err)
-	}
-	limited := 0
-	for _, it := range rep.Items {
-		if it.Reason == threads.ReasonRunLimit {
-			limited++
-		}
-	}
-	if limited != 2 {
-		t.Fatalf("run-limited = %d (%+v)", limited, rep.Items)
-	}
-	sum2 := &fakeSummarizer{}
-	p = pruner(st, sum2, fakeGate{})
-	rep, _ = p.Run(ctx)
-	if rep.Deleted != 2 || sum2.opens["m_ana"] != 1 || sum2.calls > threads.MaxModelCalls+1 {
-		t.Fatalf("second run = %+v opens %v calls %d", rep, sum2.opens, sum2.calls)
-	}
-}
-
-// Memos are scoped by principal in SQL.
-func TestMemoScoping(t *testing.T) {
-	ctx := context.Background()
-	ss, st := newStores(t)
-	key := dueThread(t, ss, st, "m_ana", "t-a", 2)
-	dueThread(t, ss, st, "owner", "t-o", 2)
+	key := dueThread(t, ss, st, "m_ana", "t-a", 2, 50, 91*day)
+	dueThread(t, ss, st, "owner", "t-o", 2, 50, 91*day)
+	now := time.Now()
 	brain := &fakeBrain{}
-	p := pruner(st, &fakeSummarizer{}, fakeGate{})
+	fails := true
+	p := pruner(st, &fakeSummarizer{}, fakeGate{}, &now)
 	p.Brain = brain
-	if rep, _ := p.Run(ctx); rep.Deleted != 2 {
+	p.Purge = func(context.Context, string) error {
+		if fails {
+			return errors.New("search.db busy")
+		}
+		return nil
+	}
+	run(t, p)
+	now = now.Add(day + time.Minute)
+	if rep := run(t, p); rep.Deleted != 2 {
 		t.Fatalf("run = %+v", rep)
 	}
 	if len(brain.got["m_ana"]) != 1 || len(brain.got["owner"]) != 1 {
 		t.Fatalf("brain writes = %v", brain.got)
+	}
+	if pend, _ := st.PendingPurges(ctx); len(pend) != 2 {
+		t.Fatalf("pending purges = %d", len(pend))
+	}
+	fails = false
+	now = now.Add(day)
+	if rep := run(t, p); rep.Purged != 2 {
+		t.Fatalf("purges retried = %+v", rep)
 	}
 	id := threads.MemoID("m_ana", key)
 	for _, who := range []string{"owner", "m_bob"} {
@@ -405,13 +573,24 @@ func TestMemoScoping(t *testing.T) {
 			t.Fatalf("%s deleted m_ana's memo: %v", who, err)
 		}
 	}
-	if hits, _ := st.SearchMemos(ctx, "m_bob", "acme", 10); len(hits) != 0 {
+	if hits, _ := st.SearchMemos(ctx, "m_bob", "t-a", 10); len(hits) != 0 {
 		t.Fatalf("m_bob found %d memos", len(hits))
 	}
 	if list, _, _ := st.Memos(ctx, "owner", "", 10); len(list) != 1 {
 		t.Fatalf("owner lists %d memos", len(list))
 	}
-	if _, err := st.Memo(ctx, "m_ana", id); err != nil {
+	if err := st.AddMemoSpend(ctx, "m_ana", "2026-01-01", 0.5); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := sessions.PurgePrincipalSessions(ctx, ss.DB(), "m_ana"); err != nil {
+		t.Fatal(err)
+	}
+	for _, table := range []string{"thread_memos", "thread_memo_spend", "thread_due"} {
+		if n := count(t, ss.DB(), `SELECT COUNT(*) FROM `+table+` WHERE principal = 'm_ana'`); n != 0 {
+			t.Fatalf("%s rows of a purged member: %d", table, n)
+		}
+	}
+	if count(t, ss.DB(), `SELECT COUNT(*) FROM thread_memos WHERE principal = 'owner'`) != 1 {
+		t.Fatal("the owner's memo went with the member")
 	}
 }

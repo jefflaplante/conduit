@@ -54,3 +54,29 @@ func PurgeSessionMessages(ctx context.Context, db *sql.DB, keys []string) (int, 
 	}
 	return total, nil
 }
+
+// SessionKeys returns every session key with message rows in search.db
+// (for orphan sweeps: rows whose session no longer exists in gateway.db).
+func SessionKeys(ctx context.Context, db *sql.DB) ([]string, error) {
+	if db == nil {
+		return nil, nil
+	}
+	var n int
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE name = 'messages_fts'`).Scan(&n); err != nil || n == 0 {
+		return nil, err
+	}
+	rows, err := db.QueryContext(ctx, `SELECT DISTINCT session_key FROM messages_fts`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var k string
+		if err := rows.Scan(&k); err != nil {
+			return nil, err
+		}
+		out = append(out, k)
+	}
+	return out, rows.Err()
+}

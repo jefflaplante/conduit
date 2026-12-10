@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"errors"
+	"time"
 
 	"conduit/internal/protocol"
 	"conduit/internal/threads"
@@ -21,10 +22,11 @@ const memoSnippetRunes = 200
 func memoInfo(m threads.Memo, whole bool) protocol.ThreadMemoInfo {
 	info := protocol.ThreadMemoInfo{
 		ID: m.ID, ThreadID: m.ThreadID, Title: m.Title, State: m.State, MessageCount: m.MessageCount,
+		Kind: m.Kind, Coverage: m.Coverage, ChunksRead: m.ChunksRead, CharsRead: m.CharsRead, TotalChars: m.TotalChars,
 		Model: m.Model, ThreadCreatedAt: rfc3339(m.ThreadCreatedAt), ArchivedAt: rfc3339(m.ArchivedAt),
 		DeletedAt: rfc3339(m.DeletedAt), CreatedAt: rfc3339(m.CreatedAt), UpdatedAt: rfc3339(m.UpdatedAt),
 	}
-	if m.State == threads.MemoWaiting {
+	if m.State == threads.MemoWaiting || m.State == threads.MemoInProgress {
 		info.Reason = m.Reason
 		info.NextAttemptAt = rfc3339(m.NextAttempt)
 		return info
@@ -104,7 +106,14 @@ func (g *Gateway) handleThreadMemoDelete(client *Client, msg *protocol.ThreadMem
 	svc := g.threadSvc()
 	// No lock with retention runs: a run re-reads the memo inside its
 	// delete transaction, so a thread whose memo is gone is not deleted.
-	m, err := svc.store.DeleteMemo(ctx, client.TurnPrincipal().ID, msg.MemoID)
+	p := client.TurnPrincipal()
+	if m, err := svc.store.Memo(ctx, p.ID, msg.MemoID); err == nil && m.PurgePending {
+		// Its search purge first (else the maintenance orphan sweep).
+		if err := g.purgeThreadSearch(ctx, m.SessionKey); err != nil {
+			g.logger.Warn("threads: search rows of a deleted thread not purged", "memo", m.ID, "error", err)
+		}
+	}
+	m, err := svc.store.DeleteMemo(ctx, p.ID, msg.MemoID)
 	if err != nil {
 		if !errors.Is(err, threads.ErrNotFound) {
 			g.logger.Warn("threads: memo not deleted", "memo", msg.MemoID, "error", err)
@@ -114,14 +123,24 @@ func (g *Gateway) handleThreadMemoDelete(client *Client, msg *protocol.ThreadMem
 	}
 	g.deleteMemoBrain(ctx, m)
 	g.logger.Info("threads: memo deleted", "memo", m.ID, "principal", m.Principal)
+	g.auditThreadEvent(map[string]any{"event": "memo_deleted", "by": "client", "principal": m.Principal,
+		"memo": m.ID, "thread": m.ThreadID})
 	g.sendThreadFrame(client, &protocol.ThreadMemoDelete{
 		BaseMessage: threadBase(protocol.TypeThreadMemoDelete),
 		RequestID:   msg.RequestID, MemoID: m.ID, Deleted: true,
 	}, msg.RequestID)
 }
 
-// withMemoStates adds each archived entry's memo id, state and reason.
-func (g *Gateway) withMemoStates(ctx context.Context, principalID string, entries []protocol.ThreadArchivedEntry) {
+// withMemoStates adds each archived entry's memo id, state, coverage and
+// reason, and when retention may delete it at the earliest.
+func (g *Gateway) withMemoStates(ctx context.Context, principalID string, days int, entries []protocol.ThreadArchivedEntry, list []threads.Thread) {
+	now := time.Now()
+	store := g.threadSvc().store
+	for i := range entries {
+		if i < len(list) {
+			entries[i].DeleteAfter = rfc3339(store.DeleteAfter(ctx, list[i], days, now))
+		}
+	}
 	if len(entries) == 0 {
 		return
 	}
@@ -139,8 +158,8 @@ func (g *Gateway) withMemoStates(ctx context.Context, principalID string, entrie
 		if !ok {
 			continue
 		}
-		entries[i].MemoID, entries[i].MemoState = m.ID, m.State
-		if m.State == threads.MemoWaiting {
+		entries[i].MemoID, entries[i].MemoState, entries[i].MemoCoverage = m.ID, m.State, m.Coverage
+		if m.State == threads.MemoWaiting || m.State == threads.MemoInProgress {
 			entries[i].MemoReason = m.Reason
 		}
 	}

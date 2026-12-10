@@ -23,6 +23,13 @@ func TestMigration23_ThreadMemos(t *testing.T) {
 	if _, err := db.Exec(`INSERT INTO thread_memo_spend (principal, day, usd) VALUES ('owner', '2026-01-01', 0.5)`); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := db.Exec(`INSERT INTO thread_due (principal, session_key, thread_id, archived_at, days, due_seen_at)
+		VALUES ('owner', 'k1', 't-a', 'x', 90, 'x')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO thread_retention_meta (name, value) VALUES ('last_run_at', 'x')`); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := db.Exec(`DELETE FROM schema_migrations WHERE version >= 23`); err != nil {
 		t.Fatal(err)
 	}

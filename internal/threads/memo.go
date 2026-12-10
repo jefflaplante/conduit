@@ -13,19 +13,21 @@ import (
 // Memos (owner decision 8): before retention deletes an archived thread, a
 // memo of it is written and committed. The memo outlives the thread and is
 // the principal's private recall of it. Table thread_memos (migration 23):
-// one row per (principal, session); a thread whose memo could not be
-// written has a row in state MemoWaiting with the reason and the time of
-// the next attempt.
+// one row per (principal, session). Writing is in memo_write.go, the
+// summariser in memo_summary.go and memo_progress.go, the routine that
+// deletes in prune.go.
 
 // Memo states.
 const (
-	MemoWaiting = "waiting" // no usable memo yet (Reason, NextAttempt)
-	MemoReady   = "ready"   // written; the thread still exists
-	MemoDeleted = "deleted" // the thread was deleted; the memo remains
+	MemoWaiting    = "waiting"     // nothing usable yet (Reason, NextAttempt)
+	MemoInProgress = "in_progress" // a summary in the making (Progress); Reason says why it paused
+	MemoReady      = "ready"       // written; the thread still exists
+	MemoDeleted    = "deleted"     // the thread was deleted; the memo remains
 )
 
-// MaxSummaryChars bounds a memo's summary.
-const MaxSummaryChars = 4000
+// ErrChanged: the thread, its memo or its retention changed since the
+// memo; nothing was deleted.
+var ErrChanged = errors.New("the thread changed since its memo")
 
 // Memo is one memo row.
 type Memo struct {
@@ -35,11 +37,17 @@ type Memo struct {
 	SessionKey      string
 	Title           string
 	ThreadCreatedAt time.Time
-	ArchivedAt      time.Time
+	ArchivedAt      time.Time // the archive the memo covers
 	DeletedAt       time.Time
 	MessageCount    int
 	Epoch           int64
 	Activity        time.Time // the session's last activity the memo covers
+	Kind            string    // MemoKindVerbatim or MemoKindSummary
+	Coverage        string    // CoverageNone, CoveragePartial, CoverageFull
+	ChunksRead      int
+	CharsRead       int
+	TotalChars      int
+	Progress        *Progress // in_progress only
 	Summary         string
 	Model           string // "" for a memo written without a model call
 	CostUSD         float64
@@ -48,6 +56,7 @@ type Memo struct {
 	Attempts        int
 	NextAttempt     time.Time
 	BrainKey        string
+	PurgePending    bool // search.db rows of the deleted session still to purge
 	CreatedAt       time.Time
 	UpdatedAt       time.Time
 }
@@ -73,29 +82,35 @@ func MemoID(principalID, sessionKey string) string {
 	return "memo-" + hex.EncodeToString(sum[:])[:20]
 }
 
-// Covers reports whether m is a ready memo of t as it is now: same epoch,
-// same message count and no activity since. A thread that changed after
-// its memo needs a new one.
+// Covers reports whether m is a complete memo of t as it is now: ready,
+// full coverage, same session, epoch, message count, last activity and
+// archive. A thread that changed, or was unarchived and archived again,
+// needs a new memo.
 func (m Memo) Covers(t Thread) bool {
-	return m.State == MemoReady && m.SessionKey == t.SessionKey && m.Epoch == t.Epoch &&
-		m.MessageCount == t.MessageCount && m.Activity.Equal(t.LastActivityAt)
+	return m.State == MemoReady && m.Coverage == CoverageFull && m.SessionKey == t.SessionKey &&
+		m.Epoch == t.Epoch && m.MessageCount == t.MessageCount && sameTime(m.Activity, t.LastActivityAt) &&
+		sameTime(m.ArchivedAt, t.ArchivedAt)
 }
 
-// ErrChanged: the thread changed between its memo and the deletion.
-var ErrChanged = errors.New("the thread changed since its memo")
+// sameTime compares two times as stored.
+func sameTime(a, b time.Time) bool { return formatTime(a) == formatTime(b) }
 
 const memoCols = `id, principal, thread_id, session_key, title, COALESCE(thread_created_at, ''), COALESCE(archived_at, ''),
-	COALESCE(deleted_at, ''), message_count, epoch, COALESCE(activity, ''), summary, model, cost_usd, state, reason,
-	attempts, COALESCE(next_attempt_at, ''), brain_key, created_at, updated_at`
+	COALESCE(deleted_at, ''), message_count, epoch, COALESCE(activity, ''), kind, coverage, chunks_read, chars_read,
+	total_chars, progress, summary, model, cost_usd, state, reason, attempts, COALESCE(next_attempt_at, ''), brain_key,
+	purge_pending, created_at, updated_at`
 
 func scanMemo(r scanner) (Memo, error) {
 	var m Memo
-	var created, archived, deleted, activity, next, mc, mu string
+	var created, archived, deleted, activity, next, mc, mu, progress string
+	var purge int
 	err := r.Scan(&m.ID, &m.Principal, &m.ThreadID, &m.SessionKey, &m.Title, &created, &archived, &deleted,
-		&m.MessageCount, &m.Epoch, &activity, &m.Summary, &m.Model, &m.CostUSD, &m.State, &m.Reason,
-		&m.Attempts, &next, &m.BrainKey, &mc, &mu)
+		&m.MessageCount, &m.Epoch, &activity, &m.Kind, &m.Coverage, &m.ChunksRead, &m.CharsRead, &m.TotalChars,
+		&progress, &m.Summary, &m.Model, &m.CostUSD, &m.State, &m.Reason, &m.Attempts, &next, &m.BrainKey, &purge,
+		&mc, &mu)
 	m.ThreadCreatedAt, m.ArchivedAt, m.DeletedAt = parseTime(created), parseTime(archived), parseTime(deleted)
 	m.Activity, m.NextAttempt, m.CreatedAt, m.UpdatedAt = parseTime(activity), parseTime(next), parseTime(mc), parseTime(mu)
+	m.Progress, m.PurgePending = decodeProgress(progress), purge != 0
 	return m, err
 }
 
@@ -114,15 +129,19 @@ func (s *Store) MemoFor(ctx context.Context, principalID, sessionKey string) (Me
 // Memo returns one memo of principalID by id. Another principal's id is
 // ErrNotFound.
 func (s *Store) Memo(ctx context.Context, principalID, id string) (Memo, error) {
-	m, err := scanMemo(s.db.QueryRowContext(ctx, `SELECT `+memoCols+` FROM thread_memos WHERE principal = ? AND id = ?`, principalID, id))
+	return memoIn(ctx, s.db, principalID, id)
+}
+
+func memoIn(ctx context.Context, q querier, principalID, id string) (Memo, error) {
+	m, err := scanMemo(q.QueryRowContext(ctx, `SELECT `+memoCols+` FROM thread_memos WHERE principal = ? AND id = ?`, principalID, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return m, ErrNotFound
 	}
 	return m, err
 }
 
-// MemoStates returns the memo state and reason of each of the principal's
-// sessions that has a memo row (for the archived list).
+// MemoStates returns the memo row (without text or progress) of each of
+// the principal's sessions that has one (for the archived list).
 func (s *Store) MemoStates(ctx context.Context, principalID string, sessionKeys []string) (map[string]Memo, error) {
 	out := map[string]Memo{}
 	for _, k := range sessionKeys {
@@ -133,113 +152,10 @@ func (s *Store) MemoStates(ctx context.Context, principalID string, sessionKeys 
 		if err != nil {
 			return nil, err
 		}
-		m.Summary = ""
+		m.Summary, m.Progress = "", nil
 		out[k] = m
 	}
 	return out, nil
-}
-
-// SaveMemo commits a ready memo of t (replacing a waiting or outdated row).
-// It runs in its own transaction, before any deletion.
-func (s *Store) SaveMemo(ctx context.Context, t Thread, summary, model string, cost float64) (Memo, error) {
-	now := s.now()
-	id := MemoID(t.Principal, t.SessionKey)
-	_, err := s.db.ExecContext(ctx, `INSERT INTO thread_memos (id, principal, thread_id, session_key, title, thread_created_at,
-		archived_at, message_count, epoch, activity, summary, model, cost_usd, state, reason, attempts, next_attempt_at,
-		brain_key, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', 0, NULL, '', ?, ?)
-		ON CONFLICT(id) DO UPDATE SET title = excluded.title, archived_at = excluded.archived_at,
-			message_count = excluded.message_count, epoch = excluded.epoch, activity = excluded.activity,
-			summary = excluded.summary, model = excluded.model, cost_usd = thread_memos.cost_usd + excluded.cost_usd,
-			state = excluded.state, reason = '', attempts = 0, next_attempt_at = NULL, deleted_at = NULL,
-			updated_at = excluded.updated_at`,
-		id, t.Principal, t.ID, t.SessionKey, t.Title, nullTime(t.CreatedAt), nullTime(t.ArchivedAt), t.MessageCount,
-		t.Epoch, nullTime(t.LastActivityAt), summary, model, cost, MemoReady, formatTime(now), formatTime(now))
-	if err != nil {
-		return Memo{}, err
-	}
-	return s.Memo(ctx, t.Principal, id)
-}
-
-// RecordMemoFailure records that no memo of t could be written: the
-// reason, one more attempt, and when to try again. A ready memo of an
-// older state of the thread becomes waiting too.
-func (s *Store) RecordMemoFailure(ctx context.Context, t Thread, reason string, cost float64) (Memo, error) {
-	now := s.now()
-	id := MemoID(t.Principal, t.SessionKey)
-	prev, err := s.Memo(ctx, t.Principal, id)
-	attempts := 1
-	if err == nil {
-		attempts = prev.Attempts + 1
-	} else if !errors.Is(err, ErrNotFound) {
-		return Memo{}, err
-	}
-	next := now.Add(Backoff(attempts))
-	_, err = s.db.ExecContext(ctx, `INSERT INTO thread_memos (id, principal, thread_id, session_key, title, thread_created_at,
-		archived_at, message_count, epoch, summary, model, cost_usd, state, reason, attempts, next_attempt_at, brain_key,
-		created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', ?, ?, ?, ?, ?, '', ?, ?)
-		ON CONFLICT(id) DO UPDATE SET title = excluded.title, state = excluded.state, reason = excluded.reason,
-			attempts = excluded.attempts, next_attempt_at = excluded.next_attempt_at,
-			cost_usd = thread_memos.cost_usd + excluded.cost_usd, updated_at = excluded.updated_at`,
-		id, t.Principal, t.ID, t.SessionKey, t.Title, nullTime(t.CreatedAt), nullTime(t.ArchivedAt), t.MessageCount,
-		t.Epoch, cost, MemoWaiting, reason, attempts, formatTime(next), formatTime(now), formatTime(now))
-	if err != nil {
-		return Memo{}, err
-	}
-	return s.Memo(ctx, t.Principal, id)
-}
-
-// SetMemoBrainKey records the Brain entry a memo was also written to.
-func (s *Store) SetMemoBrainKey(ctx context.Context, principalID, id, key string) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE thread_memos SET brain_key = ? WHERE principal = ? AND id = ?`, key, principalID, id)
-	return err
-}
-
-// Backoff is the wait before attempt n+1 after n failed attempts: one
-// hour, doubling, at most a week.
-func Backoff(attempts int) time.Duration {
-	d := time.Hour
-	for i := 1; i < attempts && d < 7*24*time.Hour; i++ {
-		d *= 2
-	}
-	if d > 7*24*time.Hour {
-		d = 7 * 24 * time.Hour
-	}
-	return d
-}
-
-// DeleteWithMemo deletes archived thread t, its session (deleteSession)
-// and marks its memo deleted, in one transaction, after checking inside it
-// that the thread is still archived, not kept, and exactly what memo
-// covers (ErrChanged otherwise: nothing is deleted). It returns the new
-// list revision.
-func (s *Store) DeleteWithMemo(ctx context.Context, t Thread, memo Memo, deleteSession SessionDeleter) (int64, error) {
-	rev, _, err := s.change(ctx, t.Principal, func(tx *sql.Tx, now time.Time) (bool, error) {
-		cur, err := getThread(ctx, tx, t.Principal, t.ID)
-		if err != nil {
-			return false, err
-		}
-		var state string
-		if err := tx.QueryRowContext(ctx, `SELECT state FROM thread_memos WHERE principal = ? AND id = ?`,
-			t.Principal, memo.ID).Scan(&state); err != nil {
-			return false, ErrChanged
-		}
-		memo.State = state
-		if cur.Main || !cur.Archived() || cur.Keep || cur.SessionGone || !memo.Covers(cur) {
-			return false, ErrChanged
-		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM threads WHERE principal = ? AND id = ?`, t.Principal, t.ID); err != nil {
-			return false, err
-		}
-		if err := deleteSession(ctx, tx, cur.SessionKey); err != nil {
-			return false, err
-		}
-		_, err = tx.ExecContext(ctx, `UPDATE thread_memos SET state = ?, deleted_at = ?, updated_at = ? WHERE principal = ? AND id = ?`,
-			MemoDeleted, formatTime(now), formatTime(now), t.Principal, memo.ID)
-		return err == nil, err
-	})
-	return rev, err
 }
 
 // MemoCursor pages the memo list (newest change first).
@@ -302,9 +218,9 @@ func (s *Store) SearchMemos(ctx context.Context, principalID, query string, limi
 		limit = MaxSearchResults
 	}
 	like := "%" + likeEscaper.Replace(query) + "%"
-	rows, err := s.db.QueryContext(ctx, `SELECT `+memoCols+` FROM thread_memos WHERE principal = ? AND state != ?
+	rows, err := s.db.QueryContext(ctx, `SELECT `+memoCols+` FROM thread_memos WHERE principal = ? AND state IN (?, ?)
 		AND (LOWER(title) LIKE LOWER(?) ESCAPE '\' OR LOWER(summary) LIKE LOWER(?) ESCAPE '\')
-		ORDER BY updated_at DESC LIMIT ?`, principalID, MemoWaiting, like, like, limit)
+		ORDER BY updated_at DESC LIMIT ?`, principalID, MemoReady, MemoDeleted, like, like, limit)
 	if err != nil {
 		return nil, err
 	}

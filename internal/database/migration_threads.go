@@ -70,11 +70,17 @@ func addThreads(tx *sql.Tx) error {
 	return nil
 }
 
-// addThreadMemos is migration 23: thread memos (internal/threads/memo.go).
-// A memo row is keyed by an id derived from (principal, session key), so a
-// memo never moves to another thread; (principal, session_key) is unique.
-// state is waiting (no usable memo: reason, attempts, next_attempt_at),
-// ready or deleted (the thread is gone, the memo stays). Times use
+// addThreadMemos is migration 23: thread memos and retention bookkeeping
+// (internal/threads memo*.go, retention_due.go). A memo row is keyed by
+// an id derived from (principal, session key), so a memo never moves to
+// another thread; (principal, session_key) is unique. state is waiting (no
+// usable memo: reason, attempts, next_attempt_at), in_progress (partial
+// notes in progress), ready or deleted (the thread is gone, the memo
+// stays). The coverage tuple (epoch, message_count, activity, archived_at)
+// says which state of the thread the memo or its progress is of.
+// thread_due records when each archived thread was first seen past its
+// retention (two-phase deletion), thread_retention_meta the last run (clock
+// checks), thread_memo_spend the owner's memo spend per UTC day. Times use
 // StoredTimeLayout.
 func addThreadMemos(tx *sql.Tx) error {
 	for _, q := range []string{
@@ -90,6 +96,12 @@ func addThreadMemos(tx *sql.Tx) error {
 			message_count     INTEGER NOT NULL DEFAULT 0,
 			epoch             INTEGER NOT NULL DEFAULT 0,
 			activity          TEXT,
+			kind              TEXT NOT NULL DEFAULT '',
+			coverage          TEXT NOT NULL DEFAULT 'none',
+			chunks_read       INTEGER NOT NULL DEFAULT 0,
+			chars_read        INTEGER NOT NULL DEFAULT 0,
+			total_chars       INTEGER NOT NULL DEFAULT 0,
+			progress          TEXT NOT NULL DEFAULT '',
 			summary           TEXT NOT NULL DEFAULT '',
 			model             TEXT NOT NULL DEFAULT '',
 			cost_usd          REAL NOT NULL DEFAULT 0,
@@ -98,6 +110,7 @@ func addThreadMemos(tx *sql.Tx) error {
 			attempts          INTEGER NOT NULL DEFAULT 0,
 			next_attempt_at   TEXT,
 			brain_key         TEXT NOT NULL DEFAULT '',
+			purge_pending     INTEGER NOT NULL DEFAULT 0,
 			created_at        TEXT NOT NULL,
 			updated_at        TEXT NOT NULL
 		)`,
@@ -108,6 +121,19 @@ func addThreadMemos(tx *sql.Tx) error {
 			day       TEXT NOT NULL,
 			usd       REAL NOT NULL DEFAULT 0,
 			PRIMARY KEY (principal, day)
+		)`,
+		`CREATE TABLE IF NOT EXISTS thread_due (
+			principal   TEXT NOT NULL,
+			session_key TEXT NOT NULL,
+			thread_id   TEXT NOT NULL,
+			archived_at TEXT NOT NULL,
+			days        INTEGER NOT NULL,
+			due_seen_at TEXT NOT NULL,
+			PRIMARY KEY (principal, session_key)
+		)`,
+		`CREATE TABLE IF NOT EXISTS thread_retention_meta (
+			name  TEXT PRIMARY KEY,
+			value TEXT NOT NULL
 		)`,
 	} {
 		if _, err := tx.Exec(q); err != nil {

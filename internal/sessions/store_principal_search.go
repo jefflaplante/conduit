@@ -138,6 +138,7 @@ type PurgeResult struct {
 	Surfaces int // surface_sessions rows
 	DLQ      int // ingest_dlq rows
 	Threads  int // threads rows (the member's synced thread list)
+	Memos    int // thread_memos rows
 }
 
 // PurgePrincipalSessions deletes every session recorded for member
@@ -226,6 +227,25 @@ func PurgePrincipalSessions(ctx context.Context, db *sql.DB, principalID string)
 			res.Threads = rowsAffected(r)
 			if _, err := tx.ExecContext(ctx, `DELETE FROM threads_meta WHERE principal = ?`, p.ID); err != nil {
 				return fmt.Errorf("delete thread settings: %w", err)
+			}
+		}
+		// Their memos of deleted threads, memo spend and due records go
+		// too (migration 23). Brain copies live in the member's own
+		// brain.db, removed with members/<id>/.
+		for _, table := range []string{"thread_memos", "thread_memo_spend", "thread_due"} {
+			ok, err := tableExists(ctx, tx, table)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				continue
+			}
+			r, err := tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE principal = ?`, p.ID)
+			if err != nil {
+				return fmt.Errorf("delete %s: %w", table, err)
+			}
+			if table == "thread_memos" {
+				res.Memos = rowsAffected(r)
 			}
 		}
 		return tx.Commit()

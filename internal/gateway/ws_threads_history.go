@@ -163,12 +163,14 @@ func (g *Gateway) handleThreadArchived(client *Client, msg *protocol.ThreadArchi
 			return
 		}
 		out.Query = msg.Query
+		list := make([]threads.Thread, 0, len(hits))
 		for _, h := range hits {
 			out.Threads = append(out.Threads, protocol.ThreadArchivedEntry{
 				ThreadInfo: g.threadInfo(h.Thread, days), Snippet: h.Snippet, MessageID: h.Message,
 			})
+			list = append(list, h.Thread)
 		}
-		g.withMemoStates(ctx, p.ID, out.Threads)
+		g.withMemoStates(ctx, p.ID, days, out.Threads, list)
 		g.sendThreadFrame(client, out, msg.RequestID)
 		return
 	}
@@ -181,7 +183,7 @@ func (g *Gateway) handleThreadArchived(client *Client, msg *protocol.ThreadArchi
 		out.Threads = append(out.Threads, protocol.ThreadArchivedEntry{ThreadInfo: g.threadInfo(t, days)})
 	}
 	out.Next = next
-	g.withMemoStates(ctx, p.ID, out.Threads)
+	g.withMemoStates(ctx, p.ID, days, out.Threads, list)
 	g.sendThreadFrame(client, out, msg.RequestID)
 }
 

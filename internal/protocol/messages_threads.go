@@ -232,11 +232,15 @@ type ThreadArchivedEntry struct {
 	ThreadInfo
 	Snippet   string `json:"snippet,omitempty"`
 	MessageID string `json:"message_id,omitempty"`
-	// A thread with a memo row: its id, state (waiting, ready) and, while
-	// waiting, why.
-	MemoID     string `json:"memo_id,omitempty"`
-	MemoState  string `json:"memo_state,omitempty"`
-	MemoReason string `json:"memo_reason,omitempty"`
+	// A thread with a memo row: its id, state (waiting, in_progress,
+	// ready), coverage (none, partial, full) and why it is not ready.
+	MemoID       string `json:"memo_id,omitempty"`
+	MemoState    string `json:"memo_state,omitempty"`
+	MemoReason   string `json:"memo_reason,omitempty"`
+	MemoCoverage string `json:"memo_coverage,omitempty"`
+	// DeleteAfter is the earliest time retention may delete the thread
+	// (absent when it never will: kept, forever).
+	DeleteAfter string `json:"delete_after,omitempty"`
 }
 
 // ThreadArchived answers thread_archived. Threads is never null.
@@ -307,11 +311,19 @@ func parseThreadFrame(t MessageType, data []byte) (interface{}, bool, error) {
 // ThreadMemoInfo is a memo as clients see it. Summary is whole in
 // thread_memo_get; the list carries Snippet instead.
 type ThreadMemoInfo struct {
-	ID              string `json:"id"`
-	ThreadID        string `json:"thread_id"`
-	Title           string `json:"title"`
-	State           string `json:"state"`
-	Reason          string `json:"reason,omitempty"`
+	ID       string `json:"id"`
+	ThreadID string `json:"thread_id"`
+	Title    string `json:"title"`
+	State    string `json:"state"`
+	Reason   string `json:"reason,omitempty"`
+	// Kind is "verbatim" (the conversation's own messages) or "summary"
+	// (written by a model from all of them); clients label a summary as
+	// such. Coverage is none, partial or full; a ready memo is full.
+	Kind            string `json:"kind,omitempty"`
+	Coverage        string `json:"coverage"`
+	ChunksRead      int    `json:"chunks_read"`
+	CharsRead       int    `json:"chars_read"`
+	TotalChars      int    `json:"total_chars"`
 	Summary         string `json:"summary,omitempty"`
 	Snippet         string `json:"snippet,omitempty"`
 	MessageCount    int    `json:"message_count"`
