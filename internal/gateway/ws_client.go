@@ -13,7 +13,6 @@ import (
 	"conduit/internal/protocol"
 	"conduit/internal/ratelimit"
 	"conduit/internal/surface"
-	"conduit/internal/version"
 
 	"github.com/gorilla/websocket"
 )
@@ -85,6 +84,14 @@ type Client struct {
 	// slowControl bounds the slow Home Assistant commands in flight
 	// (trySlowControl); made on first use under mu.
 	slowControl chan struct{}
+	// sharedDeclared: the last client_hello declared shared.v1, whether or
+	// not the principal may share (ws_shared.go).
+	sharedDeclared bool
+	// infoKey is what the last gateway_info said the connection may use
+	// ("" until it is sent); mutesKey the last relay_mutes it was sent
+	// (ws_members_watch.go). Guarded by mu.
+	infoKey  string
+	mutesKey string
 }
 
 // maxControlInFlight is how many session_switch and command frames of one
@@ -354,30 +361,9 @@ func (g *Gateway) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 
 	g.logger.Info("client connected", "client_id", client.ID, "auth", authResult.AuthInfo.ClientName, "role", role)
 
-	// Send enriched gateway info to client
-	toolCount := len(g.tools.GetAvailableTools())
-	var skillCount int
-	if g.skillsManager != nil {
-		if skills, err := g.skillsManager.GetAvailableSkills(context.Background()); err == nil {
-			skillCount = len(skills)
-		}
-	}
-	info := &protocol.GatewayInfo{
-		BaseMessage: protocol.BaseMessage{
-			Type:      protocol.TypeGatewayInfo,
-			ID:        fmt.Sprintf("gi_%d", time.Now().UnixNano()),
-			Timestamp: time.Now(),
-		},
-		AssistantName: g.config.Agent.Name,
-		Version:       version.Info(),
-		GitCommit:     version.GitCommit,
-		UptimeSeconds: int64(g.monitoring.GatewayMetrics.GetUptime().Seconds()),
-		ModelAliases:  g.getModelAliases(),
-		ToolCount:     toolCount,
-		SkillCount:    skillCount,
-	}
-	g.describePrincipal(client, info) // multi-user phase 1
-	g.sendToClient(client, info)
+	// Send enriched gateway info to client (ws_members_watch.go sends it
+	// again when what a member may use changes).
+	g.sendGatewayInfo(client)
 
 	// Handle client in separate goroutines.
 	// Use g.lifecycleCtx() (gateway lifecycle) instead of r.Context() because the HTTP request

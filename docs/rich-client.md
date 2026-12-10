@@ -1588,7 +1588,7 @@ All frames share the existing envelope (`type`, `id`, `timestamp`).
 | Frame | Direction | Purpose |
 |---|---|---|
 | `chat_message` | client → gateway | The existing chat frame; rich clients may add `attachments: [media id, ...]` (see Images from the user). |
-| `client_hello` | client → gateway | `{client, version, capabilities:["surface.v1"], session_key?, templates?, nodes?, tools?}`. Capabilities: `surface.v1` (the surface), `surface.home.v1` (the home screen), `surface.home.pages.v1` (the home screen as pages; see Pages), `surface.views.v1` (saved views; see Saved views), `session.info.v1` (`session_info`), `entities` (home device state and commands; owner connections only). Clients that never send it get the plain chat protocol. |
+| `client_hello` | client → gateway | `{client, version, capabilities:["surface.v1"], session_key?, templates?, nodes?, tools?}`. Capabilities: `surface.v1` (the surface), `surface.home.v1` (the home screen), `surface.home.pages.v1` (the home screen as pages; see Pages), `surface.views.v1` (saved views; see Saved views), `session.info.v1` (`session_info`), `entities` (home device state and commands; owner connections, and a member's with home on, home devices running and at least one grant: see Member home screen and devices), `shared.v1` (the household space and Relay: see Household space and Relay). Clients that never send it get the plain chat protocol. |
 | `surface_op` | gateway → client | `{session_key, scope?, op, rev, ...}`; `op` is `canvas.set`, `canvas.patch`, `canvas.clear`, `widget.put`, `widget.patch`, `widget.remove`, `widget.clear` or `snapshot`, and on the home scope `home.pages` (clients with `surface.home.pages.v1` only). |
 | `surface_sync` | client → gateway | Ask for a `snapshot` (`scope: "home"` for the home screen). Send it after learning the session key and whenever `rev` skips. |
 | `surface_event` | client → gateway | `{action_id, widget_id?, request_id?}`: the user activated an `action` node. |
@@ -1599,7 +1599,8 @@ All frames share the existing envelope (`type`, `id`, `timestamp`).
 | `surface_views` | gateway → client | `{views: [{name, kind, description}]}`: the saved views, to owner clients that declare `surface.views.v1`, after `client_hello` and when the list changes. See Saved views. |
 | `surface_view_show` | client → gateway | `{request_id?, name, session_key}`: open a canvas view on a session's canvas with its latest saved data; never starts a turn. `session_key` required. Owner clients with `surface.views.v1` only. Answered by `surface_view_shown` or an `error_response` with `request_id` echoed. See Saved views. |
 | `surface_view_shown` | gateway → client | `{request_id?, name, session_key}`: the view was set on that session's canvas; sent after the `canvas.set` for it. See Saved views. |
-| `entity_state`, `entity_command`, `entity_result` | both | Home device state and commands, for owner clients that declare `entities`. See Home devices. |
+| `entity_state`, `entity_command`, `entity_result` | both | Home device state and commands, for clients that declare `entities` and may use it (owner connections; members as above). See Home devices. |
+| `shared_items`, `shared_item`, `shared_result`, `shared_changed`, `relay_notice`, `relay_mutes`, `shared_list`, `shared_get`, `shared_delete`, `relay_mute` | both | The household space and Relay, for clients that declare `shared.v1`. See Frames (`shared.v1`). |
 | `client_call`, `client_result` | gateway → client, client → gateway | The agent's `Device` tool calling a tool the client declared. See Tools a client adds. |
 | `session_info` | gateway → client | For clients declaring `session.info.v1`: `{session_key?, model, model_is_default, provider, context_window, context_tokens, message_count, session_cost, busy, models:[{alias, model, provider, current, unavailable}], commands:[{name, args, description, confirm}]}`. Sent after `client_hello` and after every slash command. |
 
@@ -1797,6 +1798,23 @@ members (absent otherwise, which means the owner):
 `features`: the owner's client learns whether the household space is there
 from the `shared_items` frame that answers a `shared.v1` hello.
 
+`gateway_info` is sent again, in the same shape, to a member's live
+connections when what it says they may use changes: memory, sharing, the
+home switch, grants going from none to some or back to none, or anything
+else that changes `features` or `tool_count`. A rename or a guest's expiry
+coming closer does not re-send it. The owner's connections that declared
+`shared.v1` get it again when the household appears (first member added)
+or goes (last member removed); other owner connections never do. The
+gateway notices registry changes within about a second and waits until the
+registry has been quiet for a whole second, so a burst of `conduit member`
+commands sends one frame; a connection whose frame would not change is sent
+nothing. The client adopts the new frame; if the capabilities it would
+declare have changed it reconnects (there is no second hello). A
+`shared.v1` connection whose person may now share is sent `shared_items`
+and `relay_mutes` right after that `gateway_info`, as after a hello; one
+whose person no longer may is sent nothing more. This runs on the member
+watcher, which needs the surface (rich clients) enabled.
+
 Members' files under `<data_dir>/members` are refused in code to the
 owner's file tools (Read, Write, Edit, Glob/List, Image, SCP, the Bash
 working directory), whatever `tools.sandbox.allowed_paths` says
@@ -1885,9 +1903,10 @@ every case.
 | `session.info.v1`, `shared.v1` | as before |
 
 **The member's home screen** is sent only as whole snapshots, in the
-home-scope `surface_op` frame the owner's clients know, with a rev that
-only increases (take each snapshot as the whole home; never expect a
-`widget.put` here). It is sent after the hello, on `surface_sync` with
+home-scope `surface_op` frame the owner's clients know. Its `rev` increases
+while the gateway runs but starts again after a restart: take every
+snapshot as the whole home whatever its rev, never compare it with an
+earlier one, and never expect a `widget.put` here. It is sent after the hello, on `surface_sync` with
 scope `home`, after every change of the member's own tiles (on all of the
 member's devices), whenever the owner changes a tile they share, and when
 the owner changes the member's switch or grants. With home switched off
@@ -1896,7 +1915,7 @@ while connected, the client gets one empty snapshot and nothing after.
 ```json
 {"type": "surface_op", "id": "so_1", "timestamp": "2026-01-01T10:00:00Z",
  "session_key": "", "scope": "home",
- "op": {"op": "snapshot", "rev": 7, "widgets": [
+ "op": "snapshot", "rev": 7, "widgets": [
    {"id": "todo", "title": "My list", "slot": "home", "order": 10,
     "updated_at": "2026-01-01T09:58:00Z",
     "root": {"type": "checklist", "items": [{"id": "milk", "label": "Milk"}]}},
@@ -1905,7 +1924,7 @@ while connected, the client gets one empty snapshot and nothing after.
     "root": {"type": "stack", "children": [
       {"type": "text", "value": "Monday"},
       {"type": "entity", "entity": "light.guest_room", "label": "Guest light"},
-      {"type": "text", "value": "Unavailable", "style": "caption"}]}}]}}
+      {"type": "text", "value": "Unavailable", "style": "caption"}]}}]}
 ```
 
 - The member's own tiles are written by the agent in the member's turn
@@ -1921,9 +1940,10 @@ while connected, the client gets one empty snapshot and nothing after.
   shared tile cannot be activated (`stale_action`).
 - `surface_dismiss` closes one of the member's own tiles (removed: member
   tiles have no schedule). On a shared tile it is answered
-  `error_response` `read_only`: hide it on the device instead.
+  `error_response` `read_only` with `widget_id` naming the tile: hide it on
+  the device instead.
 - `surface_check` ticks a checklist item on the member's own tiles; on a
-  shared tile it is answered `read_only`. `surface_place` is refused
+  shared tile it is answered `read_only` (with `widget_id`). `surface_place` is refused
   (`forbidden`): no pages.
 - Images on shared tiles may be fetched with the member's token while
   their home is on.
@@ -2045,8 +2065,8 @@ conversations stay their own.
   tool. Both tools also need `"Shared"` and `"Relay"` in `enabled_tools`.
 - **Household settings** (`conduit member household`, kept in
   members.json): `--member-names on|off` (default on; off, a member sees
-  only the owner and themselves and other members' items show "a household
-  member"), `--relay-members on|off` (default on; needs names on),
+  only the owner and themselves, and other members appear as "a household
+  member" with an opaque sender handle instead of their id: see Frames), `--relay-members on|off` (default on; needs names on),
   `--relay-owner on|off` (default on; the owner may always message a
   member), `--owner-name NAME` (default "the owner").
 - **Writes need a person.** Shared changes (create, update, entries,
@@ -2066,7 +2086,8 @@ conversations stay their own.
   hourly rate, and the rate is checked before reachability, so asking
   cannot poll presence; counters are persisted (a member's in their usage
   ledger, the owner's in shared.db). A name that matches two people is
-  refused (use the id); the confirmation shows name and id. Text that looks
+  refused (use the id; a `relay_mute` naming one is answered
+  `invalid_request`); the confirmation shows name and id. Text that looks
   like an approval prompt or reply ("YES AB12CD", "APPROVAL NEEDED") is
   refused. Telegram shows a relay as a fixed header line, `From <name>, via
   <agent>:`, then every line of the text quoted with `> `.
@@ -2107,14 +2128,19 @@ conversations stay their own.
 
 #### Frames (`shared.v1`)
 
-A client declares `shared.v1` in `client_hello.capabilities`. It is
-accepted only on a connection whose person may share now (the owner of a
-household with members, a member with sharing on); otherwise it is ignored
-and nothing below is ever sent, so a client that does not declare it sees
-exactly the frames it saw before. Every frame is checked again when sent:
-a member whose sharing is turned off stops receiving at once.
+A client declares `shared.v1` in `client_hello.capabilities`. Frames are
+sent only to a connection whose person may share now (the owner of a
+household with members, a member with sharing on), and every frame is
+checked again when sent: a member whose sharing is turned off stops
+receiving at once. A connection that declared `shared.v1` while its person
+may not share is sent nothing unsolicited, and its requests below are
+answered `shared_result` with `ok: false`, `code: "not_allowed"` and its
+`request_id`. A client that never declares `shared.v1` is sent none of
+these frames and is answered nothing, so it sees exactly the frames it saw
+before.
 
-After the hello the gateway sends the current list (empty `request_id`):
+After the hello the gateway sends the current list (empty `request_id`),
+then the person's mutes (`relay_mutes`, below):
 
 ```json
 {"type":"shared_items","id":"shi_…","timestamp":"…","request_id":"",
@@ -2127,17 +2153,38 @@ After the hello the gateway sends the current list (empty `request_id`):
 
 A note carries `body` (cut to 240 characters with `"truncated":true` in a
 list), a list `entry_count`; `pinned` and `checked` appear when true.
-`author` is `"member"` and `author_name` "a household member" when the
-household hides member names from this person.
+When the household hides member names from this person, another member's
+`author` and `updated_by` are that member's sender handle (below) and
+`author_name` is "a household member".
 
-Client to gateway (each answered by the frame shown):
+**Sender handles.** Wherever a frame names a sender (`relay_notice.from`,
+`relay_mutes[].sender`, an item's `author`), it is a handle `relay_mute`
+accepts: the person id (`owner`, `m_ana`) when this person may see names,
+otherwise an opaque `s_` and 16 hex digits. A handle is the same every time
+for one recipient and one sender, differs between recipients (two members
+cannot compare them), and says nothing about the sender. It is
+HMAC-SHA256 under a key derived from the gateway's token secret, so it
+survives restarts and changes only when that secret is rotated. Mutes are
+stored by person id: muting by handle mutes that person. The Relay tool's
+`mute`/`unmute` take the same handles, which its `inbox` and `mutes` show.
+
+Client to gateway, from a connection whose person may share:
 
 ```json
 {"type":"shared_list","request_id":"r1","kind":"list"}            // -> shared_items (kind optional: note, list)
 {"type":"shared_get","request_id":"r2","item_id":"sh_3f…"}        // -> shared_item
 {"type":"shared_delete","request_id":"r3","item_id":"sh_3f…"}     // -> shared_result
-{"type":"relay_mute","request_id":"r4","sender":"m_bo","muted":true} // -> shared_result
+{"type":"relay_mute","request_id":"r4","sender":"m_bo","muted":true} // -> relay_mutes, then shared_result
 ```
+
+`shared_list` is answered `shared_items`, `shared_get` `shared_item`, and
+both are answered `shared_result` instead when they fail (`not_found`
+included). `shared_delete` and `relay_mute` are always answered
+`shared_result`. A `relay_mute` that changes nothing (muting someone
+already muted) is still `ok: true`. After every mute or unmute, from any of
+the person's devices or their agent's Relay tool, all of the person's
+`shared.v1` connections get `relay_mutes`; the one that asked gets it
+before its `shared_result`.
 
 ```json
 {"type":"shared_item","request_id":"r2","item":{"id":"sh_3f…","kind":"list","title":"Groceries",
@@ -2149,7 +2196,9 @@ Client to gateway (each answered by the frame shown):
  "message":"only the item's author or the owner can change or delete it"}
 ```
 
-`code` is `not_found`, `not_allowed`, `invalid_request` or `unavailable`.
+`code` is `not_found`, `not_allowed` (also: this person may not share now),
+`invalid_request` (also: a `relay_mute` name that matches two people) or
+`unavailable`.
 A delete is the author's, or the owner's for any item the owner can see; it
 is audited like the tool's.
 
@@ -2159,14 +2208,22 @@ Gateway to client, unsolicited:
 {"type":"shared_changed","item_id":"sh_3f…","change":"updated"}   // created | updated | deleted
 {"type":"relay_notice","from":"m_ana","from_name":"Ana","agent":"Rex",
  "text":"Dinner at 7?","at":"2026-01-01T18:00:00Z"}
+{"type":"relay_mutes","mutes":[{"sender":"m_ana","name":"Ana"},
+ {"sender":"s_3f9a1c2b7d4e5f60","name":"a household member"}]}
 ```
+
+`relay_mutes` is the whole list of senders this person has muted (`mutes`
+is never null), sent after the hello, after every mute or unmute, and when
+the list changes otherwise: a muted member removed with `--purge`, renamed,
+or names hidden or shown.
 
 `shared_changed` carries no content: fetch the item again (or drop it on
 `deleted`, or when `shared_get` answers `not_found`: the item was taken off
 this person's audience). It goes to the people who can see the item, or
 could before the change. A list entry's change is announced as `updated`
 of its list. `relay_notice.text` is exactly what the sender confirmed; show
-it as a notice, not as a chat message, and offer `relay_mute` with `from`.
+it as a notice, not as a chat message, and offer `relay_mute` with `from`
+(never the literal `"member"`, which earlier versions sent).
 
 ## TLS
 

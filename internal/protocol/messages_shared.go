@@ -6,11 +6,14 @@ import "encoding/json"
 // multi-user phase 3). A client that declares CapabilitySharedV1 in
 // client_hello, on a connection whose principal may share (the owner of
 // a household with members, a member with sharing on), is sent
-// shared_items once after the hello, shared_changed when an item it can
-// see changes, and relay_notice when someone relays it a message; it may
-// send shared_list, shared_get, shared_delete and relay_mute. Every other
-// connection is sent none of them, so existing clients see the frames
-// they always did.
+// shared_items and relay_mutes once after the hello, shared_changed when
+// an item it can see changes, relay_notice when someone relays it a
+// message and relay_mutes after every mute or unmute of its person; it
+// may send shared_list, shared_get, shared_delete and relay_mute. A
+// connection that declared shared.v1 but whose person may not share is
+// answered shared_result not_allowed to those requests and sent nothing
+// else. A connection that never declared it is sent none of them, so
+// existing clients see the frames they always did.
 
 // CapabilitySharedV1 is declared by clients that show the household space
 // and relay notices.
@@ -38,6 +41,9 @@ const (
 	TypeSharedChanged MessageType = "shared_changed"
 	// gateway -> client: a relayed message for this connection's person
 	TypeRelayNotice MessageType = "relay_notice"
+	// gateway -> client: everyone this connection's person has muted
+	// (after the hello and after every mute or unmute)
+	TypeRelayMutes MessageType = "relay_mutes"
 )
 
 // SharedList asks for the visible items (kind "", "note" or "list").
@@ -61,8 +67,9 @@ type SharedDelete struct {
 	ItemID    string `json:"item_id"`
 }
 
-// RelayMute mutes (muted true) or unmutes relays from Sender (a person id
-// from a relay_notice's from or an item's author).
+// RelayMute mutes (muted true) or unmutes relays from Sender: a sender
+// handle from a relay_notice's from, a relay_mutes entry or an item's
+// author, or a person id.
 type RelayMute struct {
 	BaseMessage
 	RequestID string `json:"request_id"`
@@ -104,8 +111,9 @@ type SharedChanged struct {
 }
 
 // RelayNotice is a relayed message. Text is exactly what the sender
-// confirmed; From is the sender's id ("member" when the household hides
-// member names from this person), FromName their name.
+// confirmed; From is the sender's handle (their id, or an opaque s_ handle
+// when the household hides member names from this person), FromName their
+// name as this person may see it.
 type RelayNotice struct {
 	BaseMessage
 	From     string `json:"from"`
@@ -113,6 +121,21 @@ type RelayNotice struct {
 	Agent    string `json:"agent"`
 	Text     string `json:"text"`
 	At       string `json:"at"`
+}
+
+// RelayMutes lists everyone this connection's person has muted. Mutes is
+// never null on the wire.
+type RelayMutes struct {
+	BaseMessage
+	Mutes []RelayMuteEntry `json:"mutes"`
+}
+
+// RelayMuteEntry is one muted sender: Sender is the handle relay_mute
+// accepts (as in relay_notice.from), Name the sender as this person may
+// see them.
+type RelayMuteEntry struct {
+	Sender string `json:"sender"`
+	Name   string `json:"name"`
 }
 
 // parseSharedFrame decodes the client -> gateway household frames; ok is

@@ -80,6 +80,7 @@ type householdCaller struct {
 	p      principal.Principal
 	hh     members.HouseholdView
 	member members.Member // zero for the owner
+	key    []byte         // the household's sender-handle key (senderHandle)
 }
 
 type household struct {
@@ -90,11 +91,17 @@ type household struct {
 	now    func() time.Time
 
 	// Hooks set by the gateway (wireHousehold); tests replace them.
-	notify    func(targets map[string]bool, all bool, itemID, change string)
-	deliver   func(ctx context.Context, to principal.Principal, n relayNotice) (int, error)
-	reachable func(to principal.Principal) bool
-	approvals approval.Requester
-	agentName func() string
+	notify func(targets map[string]bool, all bool, itemID, change string)
+	// mutesChanged is told after p muted or unmuted someone.
+	mutesChanged func(p principal.Principal)
+	deliver      func(ctx context.Context, to principal.Principal, n relayNotice) (int, error)
+	reachable    func(to principal.Principal) bool
+	approvals    approval.Requester
+	agentName    func() string
+	// handleKey keys the opaque sender handles (household_handles.go).
+	// The gateway derives it from the token secret; until then it is a
+	// random key of this process.
+	handleKey []byte
 
 	mu     sync.Mutex
 	store  *shared.Store
@@ -113,6 +120,8 @@ func newHousehold(reg *members.Store, audit func(members.Event), logger *slog.Lo
 		h.logger = slog.Default()
 	}
 	h.notify = func(map[string]bool, bool, string, string) {}
+	h.mutesChanged = func(principal.Principal) {}
+	h.handleKey = randomHandleKey()
 	h.agentName = func() string { return "the assistant" }
 	return h
 }
@@ -126,7 +135,7 @@ func (h *household) caller(p principal.Principal) (householdCaller, error) {
 	if err != nil {
 		return householdCaller{}, errNoSharing
 	}
-	c := householdCaller{p: p, hh: view}
+	c := householdCaller{p: p, hh: view, key: h.handleKey}
 	if p.IsOwner() {
 		return c, nil
 	}
@@ -169,9 +178,6 @@ func (c householdCaller) seesNames() bool {
 	return c.p.IsOwner() || c.hh.Settings.MemberNamesVisible
 }
 
-// hiddenMember is how an unnamed member appears.
-const hiddenMember = "member"
-
 // nameOf is how the caller sees principal id.
 func (c householdCaller) nameOf(id string) string {
 	switch {
@@ -196,12 +202,13 @@ func (c householdCaller) nameOf(id string) string {
 
 // idFor is how the caller sees principal id in an id field: another
 // member's id is withheld when names are hidden (an id usually spells the
-// name).
+// name) and replaced by the caller's opaque handle for them, which Relay
+// mute and unmute accept.
 func (c householdCaller) idFor(id string) string {
 	if id == "" || id == principal.OwnerID || id == c.p.ID || id == shared.AudienceAll || c.seesNames() {
 		return id
 	}
-	return hiddenMember
+	return senderHandle(c.key, c.p.ID, id)
 }
 
 // view renders item for the caller. listAuthor is the real author of the

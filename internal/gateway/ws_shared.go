@@ -22,7 +22,9 @@ import (
 // messages_shared.go, docs/rich-client.md). A connection gets them only
 // when it declared shared.v1 and its principal may share now; every
 // frame re-checks that, so a member whose sharing is turned off (or who
-// is disabled) stops receiving them at once.
+// is disabled) stops receiving them at once. Its requests are refused
+// with not_allowed while its principal may not share; a connection that
+// never declared shared.v1 is sent nothing at all.
 
 // initHousehold builds the household service and connects it to the
 // gateway: change notices and relay notices to WebSocket clients, relay
@@ -31,10 +33,18 @@ import (
 func (g *Gateway) initHousehold(logger *slog.Logger) *household {
 	h := newHousehold(g.members, g.auditMember, logger)
 	h.notify = g.notifySharedChange
+	h.mutesChanged = g.pushRelayMutes
 	h.deliver = g.deliverRelay
 	h.reachable = g.relayReachable
 	if g.approvals != nil {
 		h.approvals = g.approvals
+	}
+	// Sender handles are keyed by a key derived from the token secret, so
+	// they survive restarts (household_handles.go).
+	if g.auth != nil && g.auth.AuthStorage != nil {
+		if k := g.auth.AuthStorage.DeriveKey(handleKeyPurpose); k != nil {
+			h.handleKey = k
+		}
 	}
 	h.agentName = func() string {
 		if g.config != nil && g.config.Agent.Name != "" {
@@ -55,22 +65,119 @@ func (c *Client) SharedCapable() bool {
 func (c *Client) setSharedCapable(v bool) {
 	c.mu.Lock()
 	c.sharedSpace = v
+	if !v {
+		c.mutesKey = ""
+	}
 	c.mu.Unlock()
 }
 
-// sharedClient reports whether client may receive household frames now.
-func (g *Gateway) sharedClient(client *Client) bool {
-	return client.SharedCapable() && g.household.sharingOn(client.TurnPrincipal())
+// SharedDeclared reports whether the client's last hello declared shared.v1.
+func (c *Client) SharedDeclared() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.sharedDeclared
+}
+
+// sharingOn reports whether p may share now (false without a household).
+func (g *Gateway) sharingOn(p principal.Principal) bool {
+	return g.household != nil && g.household.sharingOn(p)
+}
+
+// sharedRequest decides whether a household request from client is
+// served: yes when its principal may share now; when it declared shared.v1
+// but may not, it is answered shared_result not_allowed; a client that
+// never declared shared.v1 is not answered at all, as before.
+func (g *Gateway) sharedRequest(client *Client, requestID string) bool {
+	if !client.SharedDeclared() {
+		return false
+	}
+	if !g.sharingOn(client.TurnPrincipal()) {
+		g.sendSharedResult(client, requestID, errNoSharing)
+		return false
+	}
+	return true
 }
 
 // helloShared records the shared.v1 capability and sends the first
-// shared_items. A connection whose principal may not share is left as it
-// was: nothing is sent.
+// shared_items and relay_mutes. A connection whose principal may not share
+// is sent nothing (its requests are refused); the member watcher starts it
+// when that changes (ws_members_watch.go).
 func (g *Gateway) helloShared(client *Client, declared bool) {
-	ok := declared && g.household != nil && g.household.sharingOn(client.TurnPrincipal())
+	client.mu.Lock()
+	client.sharedDeclared = declared
+	client.mu.Unlock()
+	ok := declared && g.sharingOn(client.TurnPrincipal())
 	client.setSharedCapable(ok)
 	if ok {
-		g.sendSharedItems(client, "", "")
+		g.startShared(client)
+	}
+}
+
+// startShared sends a connection that may now share its first household
+// frames: the items it can see, then its mutes. Relay is available to
+// everyone who may share (the owner may always relay to a member, and a
+// member with sharing on may be relayed to by the owner), so both go
+// together.
+func (g *Gateway) startShared(client *Client) {
+	g.sendSharedItems(client, "", "")
+	g.sendRelayMutes(client)
+}
+
+// relayMutesFrame is p's relay_mutes frame, with senders as p may see
+// them (handles when names are hidden).
+func (g *Gateway) relayMutesFrame(p principal.Principal) (*protocol.RelayMutes, error) {
+	_, relay := g.household.For(p)
+	if relay == nil {
+		return nil, errNoSharing
+	}
+	people, err := relay.Mutes(context.Background())
+	if err != nil {
+		return nil, err
+	}
+	frame := &protocol.RelayMutes{BaseMessage: sharedFrameBase(protocol.TypeRelayMutes, "rlm"),
+		Mutes: make([]protocol.RelayMuteEntry, 0, len(people))}
+	for _, m := range people {
+		frame.Mutes = append(frame.Mutes, protocol.RelayMuteEntry{Sender: m.ID, Name: m.DisplayName})
+	}
+	return frame, nil
+}
+
+// mutesKeyOf is what a relay_mutes frame says, for telling whether a
+// connection already has it.
+func mutesKeyOf(f *protocol.RelayMutes) string {
+	raw, _ := json.Marshal(f.Mutes)
+	return string(raw)
+}
+
+// sendRelayMutes sends client its principal's mutes.
+func (g *Gateway) sendRelayMutes(client *Client) {
+	g.sendRelayMutesIf(client, false)
+}
+
+// sendRelayMutesIf sends client its principal's mutes; with onlyChanged,
+// only when they differ from the last list it was sent.
+func (g *Gateway) sendRelayMutesIf(client *Client, onlyChanged bool) {
+	frame, err := g.relayMutesFrame(client.TurnPrincipal())
+	if err != nil {
+		g.logger.Warn("household: cannot read relay mutes", "component", "members", "client_id", client.ID, "error", err)
+		return
+	}
+	key := mutesKeyOf(frame)
+	client.mu.Lock()
+	same := client.mutesKey == key
+	client.mutesKey = key
+	client.mu.Unlock()
+	if onlyChanged && same {
+		return
+	}
+	g.sendToClient(client, frame)
+}
+
+// pushRelayMutes sends p's mutes to every shared.v1 connection of p's
+// (after a mute or unmute from any device or the Relay tool).
+func (g *Gateway) pushRelayMutes(p principal.Principal) {
+	for _, c := range g.sharedTargets(map[string]bool{p.ID: true}, false) {
+		g.sendRelayMutes(c)
 	}
 }
 
@@ -93,7 +200,8 @@ func sharedErrorCode(err error) string {
 		return "not_found"
 	case errors.Is(err, shared.ErrNotAllowed), errors.Is(err, errNoSharing):
 		return "not_allowed"
-	case errors.Is(err, shared.ErrKind):
+	case errors.Is(err, shared.ErrKind), errors.Is(err, errAmbiguous):
+		// A name two people share is the request's fault: use the handle.
 		return "invalid_request"
 	}
 	return "unavailable"
@@ -122,14 +230,14 @@ func (g *Gateway) sendSharedItems(client *Client, requestID, kind string) {
 }
 
 func (g *Gateway) handleSharedList(client *Client, msg *protocol.SharedList) {
-	if !g.sharedClient(client) {
+	if !g.sharedRequest(client, msg.RequestID) {
 		return
 	}
 	g.sendSharedItems(client, msg.RequestID, msg.Kind)
 }
 
 func (g *Gateway) handleSharedGet(client *Client, msg *protocol.SharedGet) {
-	if !g.sharedClient(client) {
+	if !g.sharedRequest(client, msg.RequestID) {
 		return
 	}
 	svc, _ := g.household.For(client.TurnPrincipal())
@@ -151,15 +259,18 @@ func (g *Gateway) handleSharedGet(client *Client, msg *protocol.SharedGet) {
 // allows the author, or the owner for any item the owner can see. It is
 // audited like the tool (tool "Shared", no session).
 func (g *Gateway) handleSharedDelete(client *Client, msg *protocol.SharedDelete) {
-	if !g.sharedClient(client) {
+	if !g.sharedRequest(client, msg.RequestID) {
 		return
 	}
 	svc, _ := g.household.For(client.TurnPrincipal())
 	g.sendSharedResult(client, msg.RequestID, svc.Delete(withClientAction(context.Background()), msg.ItemID))
 }
 
+// handleRelayMute mutes or unmutes for the connection's person. A change
+// sends relay_mutes to all of the person's shared.v1 connections (this one
+// included) before the shared_result.
 func (g *Gateway) handleRelayMute(client *Client, msg *protocol.RelayMute) {
-	if !g.sharedClient(client) {
+	if !g.sharedRequest(client, msg.RequestID) {
 		return
 	}
 	_, relay := g.household.For(client.TurnPrincipal())
@@ -238,7 +349,7 @@ func (g *Gateway) deliverRelay(_ context.Context, to principal.Principal, n rela
 		return 0, err
 	}
 	// The sender as the recipient may see them (names hidden: "a
-	// household member", id "member").
+	// household member", and the recipient's handle for them).
 	n.FromName = c.nameOf(n.From)
 	n.Agent = textfold.DropFormat(n.Agent)
 	for _, cl := range g.sharedTargets(map[string]bool{to.ID: true}, false) {

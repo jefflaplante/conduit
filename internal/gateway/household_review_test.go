@@ -306,7 +306,7 @@ func TestRelayNoticeFrameNamesHidden(t *testing.T) {
 		t.Fatal(err)
 	}
 	rn := framesOfType(drainFrames(t, a), "relay_notice")
-	if len(rn) != 1 || rn[0]["from"] != "member" || strings.Contains(mustJSON(t, rn[0]), "m_bo") {
+	if len(rn) != 1 || !isSenderHandle(rn[0]["from"].(string)) || strings.Contains(mustJSON(t, rn[0]), "m_bo") {
 		t.Fatalf("relay_notice with names hidden: %v", rn)
 	}
 }

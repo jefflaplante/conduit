@@ -82,6 +82,9 @@ type Gateway struct {
 	// memberHome sends members' home screens (phase 4,
 	// rich_client_member_home.go).
 	memberHome memberHomeSender
+	// wire is the member watcher's memory of what it last acted on
+	// (ws_members_watch.go).
+	wire wireWatch
 
 	config           *config.Config
 	logger           *slog.Logger
