@@ -21,6 +21,12 @@ type wsTurnSink struct {
 	client     *Client
 	sessionKey string
 	requestID  string
+	// userText and media are the user message as stored (for mirrors'
+	// stream_start); lt is the running turn's live delivery, set by Begin
+	// (ws_threads_live.go).
+	userText string
+	media    []string
+	lt       *liveTurn
 }
 
 // send delivers one of the turn's frames. The turn belongs to the session,
@@ -29,6 +35,10 @@ type wsTurnSink struct {
 // connections have the session open now and may see it, so a client that
 // reconnects mid-turn picks the stream back up.
 func (s *wsTurnSink) send(msg interface{}) {
+	if s.lt != nil {
+		s.lt.deliver(msg) // numbered, mirrored and buffered
+		return
+	}
 	if s.client != nil && !s.client.Gone() {
 		s.g.sendToClient(s.client, msg)
 		return
@@ -40,23 +50,7 @@ func (s *wsTurnSink) send(msg interface{}) {
 
 // heirs are the live connections that have the session open and belong to
 // the owner or to the user who started the turn.
-func (s *wsTurnSink) heirs() []*Client {
-	if s.g.ws == nil || s.client == nil || s.sessionKey == "" {
-		return nil
-	}
-	s.g.ws.ClientMu.RLock()
-	defer s.g.ws.ClientMu.RUnlock()
-	var out []*Client
-	for _, c := range s.g.ws.Clients {
-		if c == s.client || c.Gone() || !c.Watches(s.sessionKey) {
-			continue
-		}
-		if c.Owner || wsIdentity(c) == wsIdentity(s.client) {
-			out = append(out, c)
-		}
-	}
-	return out
-}
+func (s *wsTurnSink) heirs() []*Client { return s.g.turnHeirs(s.client, s.sessionKey) }
 
 // queuedNoticeText is the WS/TUI queued notice (conduit-31jg.66).
 const queuedNoticeText = "Queued — I'll handle this right after the current request."
@@ -73,9 +67,14 @@ func (s *wsTurnSink) Queued(ctx context.Context) {
 	s.notice(tui.QueuedNoticeCommand, text)
 }
 
-// notice sends a command_response tied to this sink's request.
+// notice sends a command_response tied to this sink's request to the
+// connection that sent it (never mirrored: it answers that request).
 func (s *wsTurnSink) notice(command, text string) {
-	s.send(&protocol.CommandResponse{
+	s.noticeID(command, text, "")
+}
+
+func (s *wsTurnSink) noticeID(command, text, messageID string) {
+	msg := &protocol.CommandResponse{
 		BaseMessage: protocol.BaseMessage{
 			Type:      protocol.TypeCommandResponse,
 			ID:        fmt.Sprintf("cr_%d", time.Now().UnixNano()),
@@ -85,18 +84,35 @@ func (s *wsTurnSink) notice(command, text string) {
 		RequestID:  s.requestID,
 		Command:    command,
 		Response:   text,
-	})
+		MessageID:  messageID,
+	}
+	if s.client != nil && !s.client.Gone() {
+		s.g.sendToClient(s.client, msg)
+		return
+	}
+	for _, c := range s.heirs() {
+		s.g.sendToClient(c, msg)
+	}
 }
 
-func (s *wsTurnSink) Begin(context.Context) ai.StreamCallback {
+func (s *wsTurnSink) Begin(ctx context.Context) ai.StreamCallback {
+	now := time.Now()
+	userID := ai.CurrentUserMessageID(ctx)
+	if s.client != nil && s.g != nil {
+		s.lt = &liveTurn{g: s.g, key: s.sessionKey, principal: s.client.TurnPrincipal(), starter: s.client,
+			requestID: s.requestID, by: s.client.ClientName(),
+			userMsg: liveMessage(userID, "user", s.userText, s.media, now)}
+		s.g.liveTurns().put(s.lt)
+	}
 	s.send(&protocol.StreamStart{
 		BaseMessage: protocol.BaseMessage{
 			Type:      protocol.TypeStreamStart,
-			ID:        fmt.Sprintf("ss_%d", time.Now().UnixNano()),
-			Timestamp: time.Now(),
+			ID:        fmt.Sprintf("ss_%d", now.UnixNano()),
+			Timestamp: now,
 		},
-		SessionKey: s.sessionKey,
-		RequestID:  s.requestID,
+		SessionKey:    s.sessionKey,
+		RequestID:     s.requestID,
+		UserMessageID: userID,
 	})
 	// The model's "waiting on the user" marker is not text for the user.
 	var marker protocol.AwaitingUserFilter
@@ -152,6 +168,9 @@ func (s *wsTurnSink) streamEnd(content string, res *TurnResult) {
 		RequestID:  s.requestID,
 		Content:    content,
 	}
+	if res != nil {
+		end.MessageID = res.ReplyMessageID
+	}
 	// Only when the model was asked to mark its replies: a rich client is
 	// showing the session (rich_client_display.go). Otherwise the field is
 	// left out and the client is on its own.
@@ -194,6 +213,9 @@ func (s *wsTurnSink) streamEnd(content string, res *TurnResult) {
 }
 
 func (s *wsTurnSink) Finish(_ context.Context, res *TurnResult) {
+	if s.lt != nil {
+		defer s.lt.end() // after the last frame below
+	}
 	// Other connections that have the session open learn that the turn is
 	// over. One of them may be the same app after a reconnect: the stream
 	// went to the connection that started the turn, which is gone, so this
@@ -203,18 +225,26 @@ func (s *wsTurnSink) Finish(_ context.Context, res *TurnResult) {
 	}
 	switch {
 	case res.Dropped:
-		return // stopped while queued; nothing was started
+		// Stopped while queued; nothing was started. Only a live
+		// connection is told (threads.live.v1): older clients never were.
+		if s.client != nil && !s.client.Gone() && s.client.LiveCapable() {
+			s.notice(protocol.CommandDropped, "Dropped: the conversation was stopped before this message ran.")
+		}
+		return
 	case res.Steered:
 		// conduit-5uw3: folded into the running turn. Close this request
 		// with a "steered" notice; a StreamEnd would end that turn's stream.
-		s.notice(tui.SteeredNoticeCommand, steeredNoticeText)
+		s.noticeID(tui.SteeredNoticeCommand, steeredNoticeText, res.UserMessageID)
 		return
 	case res.Cancelled:
 		log.Printf("WS request cancelled for session: %s", s.sessionKey)
+		if s.lt != nil {
+			s.lt.cancelled(s.sessionKey, s.requestID)
+		}
 		return
 	case res.Err != nil:
 		log.Printf("Error generating AI response for WS client: %v", res.Err)
-		s.g.sendErrorToClient(s.client, s.sessionKey, "ai_error", ai.UserFriendlyError(res.Err))
+		s.sendError("ai_error", ai.UserFriendlyError(res.Err))
 		// Send StreamEnd with empty content to signal completion
 		s.streamEnd("", nil)
 		s.sessionInfo()
@@ -231,6 +261,25 @@ func (s *wsTurnSink) Finish(_ context.Context, res *TurnResult) {
 	// Sanitize internal markers — TUI doesn't support reply threading
 	s.streamEnd(channels.SanitizeOutgoingText(res.Content), res)
 	s.sessionInfo()
+}
+
+// sendError sends the turn's error: to the starting connection exactly as
+// before, and numbered to the turn's live connections.
+func (s *wsTurnSink) sendError(code, message string) {
+	if s.lt == nil {
+		s.g.sendErrorToClient(s.client, s.sessionKey, code, message)
+		return
+	}
+	s.lt.deliverError(&protocol.ErrorResponse{
+		BaseMessage: protocol.BaseMessage{
+			Type:      protocol.TypeErrorResponse,
+			ID:        fmt.Sprintf("err_%d", time.Now().UnixNano()),
+			Timestamp: time.Now(),
+		},
+		SessionKey: s.sessionKey,
+		Code:       code,
+		Message:    message,
+	})
 }
 
 // sessionInfo tells a client that shows the session's state (model,

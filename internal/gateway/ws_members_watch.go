@@ -79,7 +79,7 @@ func (g *Gateway) gatewayInfo(client *Client) *protocol.GatewayInfo {
 	// knows whether to wait for the snapshot.
 	// Memo frames are served under the same gate (threadGate).
 	if g.threadsOffered(client) {
-		info.Supports = []string{protocol.CapabilityThreadsV1, protocol.CapabilityThreadMemosV1}
+		info.Supports = []string{protocol.CapabilityThreadsV1, protocol.CapabilityThreadMemosV1, protocol.CapabilityThreadsLiveV1}
 	}
 	return info
 }

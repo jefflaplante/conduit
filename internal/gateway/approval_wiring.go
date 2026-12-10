@@ -40,6 +40,7 @@ func (g *Gateway) initApprovals() {
 // model learns what happened on its next turn. Body text is never included.
 func (g *Gateway) recordApprovalOutcome(r approval.Resolution) {
 	g.recordConfigApproval(r) // conduit-2qes
+	g.liveApprovalResolved(r) // thread sync Phase 3: every live device is told
 	if g.sessions == nil || r.Ticket.SessionKey == "" {
 		return
 	}
@@ -93,26 +94,6 @@ func (g *Gateway) channelApprovalNotifier(channelID, userID, sessionKey string) 
 			Text:       n.Text,
 			Metadata:   md,
 		})
-	}
-}
-
-// wsApprovalNotifier reaches a WebSocket chat client.
-func (g *Gateway) wsApprovalNotifier(client *Client, sessionKey string) approval.Notifier {
-	return func(ctx context.Context, n approval.Notice) error {
-		if client == nil {
-			return errors.New("no websocket client")
-		}
-		g.sendToClient(client, &protocol.CommandResponse{
-			BaseMessage: protocol.BaseMessage{
-				Type:      protocol.TypeCommandResponse,
-				ID:        fmt.Sprintf("approval_%d", time.Now().UnixNano()),
-				Timestamp: time.Now(),
-			},
-			SessionKey: sessionKey,
-			Command:    "approval",
-			Response:   n.Text,
-		})
-		return nil
 	}
 }
 

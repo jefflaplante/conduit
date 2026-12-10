@@ -590,3 +590,12 @@ func TestPromptNotice_RequestAndPurpose(t *testing.T) {
 		t.Fatalf("empty context must add no lines:\n%s", plain.Text)
 	}
 }
+
+// An approval prompt carries its code for rich clients (thread sync
+// Phase 3: approval_code); other notices carry none.
+func TestPromptNotice_Code(t *testing.T) {
+	n := promptNotice(Ticket{Code: "ABC234", ExpiresAt: time.Now()}, Action{Title: "Send"}, time.Minute, "")
+	if n.Code != "ABC234" {
+		t.Fatalf("code = %q", n.Code)
+	}
+}

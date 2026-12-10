@@ -92,6 +92,10 @@ type TurnRunner struct {
 	// sync: an archived thread's session is reopened first, or the turn
 	// fails when it cannot be).
 	threadGate func(sessionKey string) error
+	// steerStored, when set, is told a folded message was stored (thread
+	// sync Phase 3 mirrors it to the principal's other live connections).
+	// Called inside the running turn; it must not block.
+	steerStored func(sessionKey string, req TurnRequest, msgID string)
 
 	mu     sync.Mutex
 	queued map[string][]*queuedTurn
@@ -227,6 +231,11 @@ type TurnRequest struct {
 	// steerable.
 	SteerScope string
 
+	// Live delivery (thread sync Phase 3, WebSocket only): the starting
+	// connection's id and hello client name, and the chat request id. They
+	// label mirrored frames and folded messages; "" elsewhere.
+	ClientID, ClientName, RequestID string
+
 	// Principal is who the turn acts for, resolved at ingress (token role,
 	// Telegram pairing, TUI, scheduler, sub-agent parent), never from model
 	// output or client fields. Zero means the entry point has no ingress of
@@ -270,6 +279,9 @@ type TurnResult struct {
 	// UserMessageID is the transcript row of this turn's user message
 	// ("" when the turn was dropped or the message could not be stored).
 	UserMessageID string
+	// ReplyMessageID is the transcript row of the stored reply ("" when
+	// nothing was stored: silent, empty, error, cancelled).
+	ReplyMessageID string
 }
 
 // Delivered reports whether the result carries a reply for the user.

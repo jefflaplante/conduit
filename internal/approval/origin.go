@@ -39,6 +39,9 @@ const (
 type Notice struct {
 	Text    string
 	Choices []Choice
+	// Code is the ticket's code on an approval prompt ("" on every other
+	// notice), so a rich client can offer the answer without parsing Text.
+	Code string
 }
 
 // Notifier delivers a Notice to the human who owns the originating turn.

@@ -37,6 +37,7 @@ func (g *Gateway) turns() *TurnRunner {
 		g.turnRunner.members = gatewayTurnMembers{g}      // multi-user phase 1
 		g.turnRunner.busyChanged = g.threadBusyChanged    // thread sync: busy in the list
 		g.turnRunner.threadGate = g.threadTurnGate        // thread sync: never write to an archived thread
+		g.turnRunner.steerStored = g.liveSteerStored      // thread sync Phase 3: folded messages to live devices
 		// conduit-31jg.88: tools cap their timeout to the drain budget.
 		g.turnRunner.drainDeadline = func() (time.Time, bool) {
 			if g.shutdownMgr == nil {

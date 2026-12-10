@@ -159,6 +159,9 @@ type ChatMessage struct {
 	// Attachments are ids of images uploaded with POST /api/media, to go
 	// with this message (rich clients).
 	Attachments []string `json:"attachments,omitempty"`
+	// Mode is ChatModeNormal or, on a threads.live.v1 connection,
+	// ChatModeInterrupt: stop the session's turn first.
+	Mode string `json:"mode,omitempty"`
 }
 
 // CommandMessage represents a slash command from a TUI/SSH client
@@ -174,6 +177,17 @@ type StreamStart struct {
 	BaseMessage
 	SessionKey string `json:"session_key"`
 	RequestID  string `json:"request_id"`
+	// UserMessageID is the stored row of the turn's user message.
+	UserMessageID string `json:"user_message_id,omitempty"`
+	// threads.live.v1 (messages_threads_live.go); omitted when empty.
+	Seq     int    `json:"seq,omitempty"`
+	Mirror  bool   `json:"mirror,omitempty"`
+	By      string `json:"by,omitempty"`
+	Catchup bool   `json:"catchup,omitempty"`
+	// Truncated (catch-up): the start of the turn is missing.
+	Truncated bool `json:"truncated,omitempty"`
+	// UserMessage (mirrors): the user message the turn answers.
+	UserMessage *ThreadMessage `json:"user_message,omitempty"`
 }
 
 // StreamDelta delivers a text chunk during streaming
@@ -182,6 +196,11 @@ type StreamDelta struct {
 	SessionKey string `json:"session_key"`
 	RequestID  string `json:"request_id"`
 	Delta      string `json:"delta"`
+	// threads.live.v1 (messages_threads_live.go); omitted when empty.
+	Seq     int    `json:"seq,omitempty"`
+	Mirror  bool   `json:"mirror,omitempty"`
+	By      string `json:"by,omitempty"`
+	Catchup bool   `json:"catchup,omitempty"`
 }
 
 // StreamEnd signals the completion of a streaming response
@@ -208,6 +227,15 @@ type StreamEnd struct {
 	// its replies, which is when a rich client is showing the session;
 	// absent means the gateway does not know.
 	AwaitingUser *bool `json:"awaiting_user,omitempty"`
+	// MessageID is the stored row of the reply ("" when none was stored).
+	MessageID string `json:"message_id,omitempty"`
+	// threads.live.v1 (messages_threads_live.go); omitted when empty.
+	Seq     int    `json:"seq,omitempty"`
+	Mirror  bool   `json:"mirror,omitempty"`
+	By      string `json:"by,omitempty"`
+	Catchup bool   `json:"catchup,omitempty"`
+	// Cancelled (live connections): the turn was stopped; By says who.
+	Cancelled bool `json:"cancelled,omitempty"`
 }
 
 // ToolEvent represents a tool execution lifecycle event
@@ -221,6 +249,11 @@ type ToolEvent struct {
 	Result     string        `json:"result,omitempty"`
 	Error      string        `json:"error,omitempty"`
 	Duration   time.Duration `json:"duration,omitempty"`
+	// threads.live.v1 (messages_threads_live.go); omitted when empty.
+	Seq     int    `json:"seq,omitempty"`
+	Mirror  bool   `json:"mirror,omitempty"`
+	By      string `json:"by,omitempty"`
+	Catchup bool   `json:"catchup,omitempty"`
 }
 
 // SessionSwitch represents a session management request/response
@@ -233,7 +266,7 @@ type SessionSwitch struct {
 	Model      string        `json:"model,omitempty"`
 	CreatedAt  time.Time     `json:"created_at,omitempty"`
 	Sessions   []SessionInfo `json:"sessions,omitempty"`
-	History    []MessageInfo `json:"history,omitempty"`
+	History    MessageList   `json:"history,omitempty"`
 	// Action "policy": what happens to the session's work when no client
 	// has it open any more. StopOnDisconnect nil leaves the setting as it
 	// is; GraceSeconds 0 means the default.
@@ -258,6 +291,15 @@ type CommandResponse struct {
 	Command   string `json:"command"`
 	Response  string `json:"response"`
 	Model     string `json:"model,omitempty"`
+	// MessageID ("steered"): the stored row of the folded message.
+	MessageID string `json:"message_id,omitempty"`
+	// ApprovalCode ("approval" on live connections): the code to answer.
+	ApprovalCode string `json:"approval_code,omitempty"`
+	// threads.live.v1 (messages_threads_live.go); omitted when empty.
+	Seq     int    `json:"seq,omitempty"`
+	Mirror  bool   `json:"mirror,omitempty"`
+	By      string `json:"by,omitempty"`
+	Catchup bool   `json:"catchup,omitempty"`
 }
 
 // ErrorResponse delivers an error notification to the client
@@ -276,6 +318,11 @@ type ErrorResponse struct {
 	// ThreadID names the thread a chat_message was refused for (code
 	// archived, threads.v1 connections). Omitted when empty.
 	ThreadID string `json:"thread_id,omitempty"`
+	// threads.live.v1 (messages_threads_live.go); omitted when empty.
+	Seq     int    `json:"seq,omitempty"`
+	Mirror  bool   `json:"mirror,omitempty"`
+	By      string `json:"by,omitempty"`
+	Catchup bool   `json:"catchup,omitempty"`
 }
 
 // GatewayInfo delivers server metadata to the client on connect, and again

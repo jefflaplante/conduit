@@ -49,6 +49,10 @@ func WithCurrentUserMessageID(ctx context.Context, id string) context.Context {
 	return context.WithValue(ctx, currentUserMessageIDKey{}, id)
 }
 
+// CurrentUserMessageID returns the stored row of the turn's user message
+// set by WithCurrentUserMessageID ("" when none).
+func CurrentUserMessageID(ctx context.Context) string { return currentUserMessageIDFrom(ctx) }
+
 func currentUserMessageIDFrom(ctx context.Context) string {
 	if ctx == nil {
 		return ""

@@ -126,6 +126,12 @@ func (g *Gateway) handleWebSocketChat(ctx context.Context, client *Client, msg *
 		g.sendArchivedChatError(client, session.Key, msg.RequestID)
 		return
 	}
+	// threads.live.v1: chat_message.mode (ws_threads_live_chat.go).
+	live := client.LiveCapable()
+	if live && msg.Mode != protocol.ChatModeNormal && msg.Mode != protocol.ChatModeInterrupt {
+		g.sendChatRefusal(client, session.Key, msg.RequestID, "invalid_request", "mode must be empty or \"interrupt\"")
+		return
+	}
 	if notice != "" {
 		g.sendWSNotice(client, session.Key, notice)
 	}
@@ -137,12 +143,18 @@ func (g *Gateway) handleWebSocketChat(ctx context.Context, client *Client, msg *
 	// per-session turn lock (see approval_wiring.go). Only owner tokens may
 	// approve (conduit-31jg.55), and members their own prompts: a reply
 	// answers only a ticket of the same principal (multi-user phase 1).
-	if (client.Owner || client.TurnPrincipal().IsMember()) && g.approvals.HandleReply(ctx, approval.Inbound{
-		ChannelID: session.ChannelID, UserID: userID, SessionKey: session.Key,
-		Text: msg.Text, Notify: g.wsApprovalNotifier(client, session.Key),
-		Principal: client.TurnPrincipal(),
-	}) {
-		return
+	if client.Owner || client.TurnPrincipal().IsMember() {
+		in := approval.Inbound{
+			ChannelID: session.ChannelID, UserID: userID, SessionKey: session.Key,
+			Text: msg.Text, Notify: g.wsApprovalNotifier(client, session.Key),
+			Principal: client.TurnPrincipal(),
+		}
+		// A live connection may answer a prompt another device of the
+		// principal was shown (ws_threads_live_approval.go).
+		in, handled := g.liveApprovalReply(client, session, in)
+		if handled || g.approvals.HandleReply(ctx, in) {
+			return
+		}
 	}
 
 	// Check for commands
@@ -155,6 +167,11 @@ func (g *Gateway) handleWebSocketChat(ctx context.Context, client *Client, msg *
 	if g.ai == nil {
 		g.sendErrorToClient(client, session.Key, "ai_error", "AI is not available")
 		return
+	}
+	if live && msg.Mode == protocol.ChatModeInterrupt {
+		// Stop whatever runs or waits in the session (as /stop), then this
+		// message runs as the next turn.
+		g.liveStop(client, session.Key)
 	}
 	if text == "" && len(msg.Attachments) == 0 {
 		return // nothing to answer
@@ -193,6 +210,17 @@ func (g *Gateway) handleWebSocketChat(ctx context.Context, client *Client, msg *
 	}
 
 	origin, nonInteractive := g.wsTurnOrigin(client, session, userID) // conduit-31jg.43/.55
+	// conduit-5uw3: replies go to this connection, so only its own messages
+	// steer its turn; a live connection's replies reach every live device
+	// of the principal, so its scope is the principal's session.
+	steerScope := "ws:" + client.ID
+	if live {
+		steerScope = liveSteerScope(client.TurnPrincipal(), session.Key)
+	}
+	stored := storeText
+	if stored == "" {
+		stored = msg.Text
+	}
 	g.turns().Run(ctx, TurnRequest{
 		Session:              session,
 		ChannelID:            session.ChannelID,
@@ -205,7 +233,11 @@ func (g *Gateway) handleWebSocketChat(ctx context.Context, client *Client, msg *
 		Origin:               origin,
 		NonInteractiveSource: nonInteractive,
 		SanitizeStored:       true,
-		SteerScope:           "ws:" + client.ID, // conduit-5uw3: replies go to this connection
+		SteerScope:           steerScope,
 		Principal:            client.TurnPrincipal(),
-	}, &wsTurnSink{g: g, client: client, sessionKey: session.Key, requestID: requestID})
+		ClientID:             client.ID,
+		ClientName:           client.ClientName(),
+		RequestID:            requestID,
+	}, &wsTurnSink{g: g, client: client, sessionKey: session.Key, requestID: requestID,
+		userText: stored, media: msg.Attachments})
 }

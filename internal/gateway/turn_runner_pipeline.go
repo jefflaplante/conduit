@@ -290,8 +290,10 @@ func (r *TurnRunner) runLocked(ctx, parentCtx context.Context, req TurnRequest, 
 			if src := untrusted.List(); len(src) > 0 {
 				md = map[string]string{types.MetaUntrustedSources: strings.Join(src, ",")}
 			}
-			if _, aerr := r.sessions.AddMessage(key, "assistant", stored, md); aerr != nil {
+			if m, aerr := r.sessions.AddMessage(key, "assistant", stored, md); aerr != nil {
 				r.logger.Error("turn: error saving AI message", "session_key", key, "error", aerr)
+			} else if m != nil {
+				res.ReplyMessageID = m.ID
 			}
 		}
 	} else if res.Silent {

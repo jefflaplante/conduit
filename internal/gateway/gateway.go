@@ -187,6 +187,11 @@ type Gateway struct {
 	// threadSvc().
 	threadsOnce sync.Once
 	threadsSvc  *threadsService
+	// Thread sync Phase 3 (ws_threads_live*.go): running WebSocket turns
+	// by session, and recent approval answers for live connections.
+	live     *liveRegistry
+	liveOnce sync.Once
+	liveAppr liveApprovals
 
 	// Housekeeping report and optional in-process scheduler
 	// (housekeeping.go); nil until Start.

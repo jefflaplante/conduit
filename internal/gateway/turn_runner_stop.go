@@ -13,6 +13,14 @@ import (
 func (r *TurnRunner) Stop(sessionKey string) (stoppedRunning bool, droppedQueued int) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	// Nothing more is folded into the turn being stopped: a message sent
+	// with or right after the stop (an interrupt) runs as its own turn.
+	// Offers still pending belong to queued turns, which are dropped
+	// below: none is folded into the cancelled turn either.
+	if box := r.steer[sessionKey]; box != nil {
+		box.closed = true
+		box.pending = nil
+	}
 	for _, q := range r.queued[sessionKey] {
 		q.cancel()
 	}
