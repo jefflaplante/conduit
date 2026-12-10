@@ -173,7 +173,7 @@ jobs:
           set -euo pipefail
           cfg=$(mktemp -d)
           chmod 0755 "$cfg"
-          install -m 0644 deploy/kubernetes/base/config.json "$cfg/config.json"
+          install -m 0644 deploy/kubernetes/base/conduit.json "$cfg/config.json"
           crun() {
             local pre=()
             while [ "$1" != "--" ]; do pre+=("$1"); shift; done

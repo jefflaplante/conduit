@@ -32,7 +32,7 @@ resources:
 configMapGenerator:
   - name: conduit-config
     files:
-      - config.json
+      - config.json=conduit.json
     options:
       disableNameSuffixHash: true
 

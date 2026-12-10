@@ -24,7 +24,7 @@ configMapGenerator:
   - name: conduit-config
     behavior: replace
     files:
-      - config.json
+      - config.json=conduit.json
     options:
       disableNameSuffixHash: true
 

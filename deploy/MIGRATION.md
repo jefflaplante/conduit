@@ -123,7 +123,7 @@ or with rootless Podman use `UserNS=keep-id:uid=1000,gid=1000`
 (deploy/podman/README.md).
 
 Kubernetes: create the Secret from `$STAGE/conduit.env` and put
-`$STAGE/config.json` into your overlay. Apply, then scale to 0 so the volumes
+`$STAGE/config.json` into your overlay as `conduit.json`. Apply, then scale to 0 so the volumes
 exist but no gateway runs, and copy through the admin pod
 (`deploy/kubernetes/examples/admin-pod.yaml`):
 

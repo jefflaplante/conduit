@@ -19,7 +19,7 @@ func TestContainerDefaultConfigMatchesContainerfile(t *testing.T) {
 	// outside its directory); it must satisfy the same layout.
 	for _, cfgPath := range []string{
 		"../../configs/container/conduit.json",
-		"../../deploy/kubernetes/base/config.json",
+		"../../deploy/kubernetes/base/conduit.json",
 	} {
 		t.Run(filepath.Base(filepath.Dir(cfgPath)), func(t *testing.T) {
 			checkContainerConfig(t, cfgPath)

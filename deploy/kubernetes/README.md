@@ -4,7 +4,7 @@ A kustomize base (no Helm chart) for one gateway pod:
 
 | Path | What |
 |---|---|
-| `base/` | Namespace-scoped StatefulSet (1 replica), Service, ServiceAccount (no API token), ConfigMap from `base/config.json` |
+| `base/` | Namespace-scoped StatefulSet (1 replica), Service, ServiceAccount (no API token), ConfigMap from `base/conduit.json` |
 | `components/maintenance/` | Optional nightly `conduit maintenance run` CronJob |
 | `overlays/example/` | Pins the image variant, time zone, storage class, own config, enables maintenance |
 | `examples/` | Not applied by kustomize: admin pod, Ingress, NetworkPolicy, Secret placeholder |
@@ -33,7 +33,7 @@ CLI commands run with `kubectl exec` use the gateway's config without
 Keep your real config and overlay outside this public repository (a private
 repo or a directory next to it): copy `overlays/example/`, point `resources`
 at this base (a path or a `github.com/jefflaplante/conduit//deploy/kubernetes/base?ref=<tag>` URL),
-and edit its `config.json`.
+and edit its `conduit.json` (named so because `config.json` is gitignored here; the ConfigMap key stays `config.json`).
 
 ## One replica, no overlap
 
@@ -102,7 +102,7 @@ it, scale back to 1.
 
 The image's built-in default config is only for a first look: if a new image
 changes it, the approval check stops the gateway after the upgrade. Mount your
-own (this base always does, from `base/config.json`).
+own (this base always does, from `base/conduit.json`).
 
 ## Ports
 
