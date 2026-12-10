@@ -188,7 +188,7 @@ func TestLiveJoin_StarterGone(t *testing.T) {
 	s.Finish(ctx, &TurnResult{Content: "Acme two three", Raw: "x"})
 
 	lf := turnFrames(t, live)
-	if types := frameTypes(lf); types != "stream_delta,command_response,stream_delta,stream_end" {
+	if types := liveTypes(lf); types != "stream_delta,command_response,stream_delta,stream_end" {
 		t.Fatalf("live heir frames = %s", types)
 	}
 	for _, f := range lf {
@@ -200,7 +200,7 @@ func TestLiveJoin_StarterGone(t *testing.T) {
 		t.Fatalf("live heir prompt = %v", lf[1])
 	}
 	of := turnFrames(t, old)
-	if types := frameTypes(of); types != "stream_delta,command_response,stream_delta,stream_end" {
+	if types := liveTypes(of); types != "stream_delta,command_response,stream_delta,stream_end" {
 		t.Fatalf("non-live heir frames = %s", types)
 	}
 	if of[1]["approval_code"] != nil || of[1]["seq"] != nil || !strings.HasPrefix(of[1]["response"].(string), "APPROVAL NEEDED") {
@@ -213,7 +213,7 @@ func TestLiveJoin_StarterGone(t *testing.T) {
 	}
 }
 
-func frameTypes(fs []map[string]interface{}) string {
+func liveTypes(fs []map[string]interface{}) string {
 	var out []string
 	for _, f := range fs {
 		out = append(out, f["type"].(string))
