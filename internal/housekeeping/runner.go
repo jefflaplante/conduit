@@ -250,7 +250,8 @@ func (r *Runner) Run(ctx context.Context, req Request) (*RunReport, error) {
 	leaseCtx, leaseLost := context.WithCancel(context.Background())
 	defer leaseLost()
 	if r.Lease != nil && !req.DryRun {
-		if err := AcquireWait(ctx, r.Lease, r.Holder, r.ttl(), req.LeaseWait, 5*time.Second, r.now); err != nil {
+		poll := min(max(req.LeaseWait/10, 10*time.Millisecond), 5*time.Second)
+		if err := AcquireWait(ctx, r.Lease, r.Holder, r.ttl(), req.LeaseWait, poll, r.now); err != nil {
 			return nil, err
 		}
 		stopRenew := r.renew(leaseCtx, leaseLost, r.now().Add(r.ttl()))

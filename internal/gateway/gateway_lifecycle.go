@@ -271,6 +271,10 @@ func (g *Gateway) stopAll(shutdownCtx context.Context, server *http.Server) {
 		g.scheduler.Stop()
 	}
 
+	// Stop the housekeeping scheduler (bounded): its run releases the
+	// housekeeping lease before gateway.db closes.
+	g.stopHousekeeping()
+
 	// Stop rate limiting middleware.
 	if g.rateLimitMiddleware != nil {
 		g.rateLimitMiddleware.Stop()

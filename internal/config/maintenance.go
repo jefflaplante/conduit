@@ -50,7 +50,22 @@ type MaintenanceConfig struct {
 	// Warnings are the thresholds of `conduit maintenance report` and
 	// GET /api/housekeeping.
 	Warnings MaintenanceWarnings `json:"warnings,omitzero"`
+
+	// Housekeeping holds switches for the CLI's use of housekeeping.
+	Housekeeping MaintenanceHousekeepingConfig `json:"housekeeping,omitzero"`
 }
+
+// MaintenanceHousekeepingConfig: `cli_tasks` false makes `conduit
+// maintenance run` run only the existing four tasks again (no inventory,
+// db_optimize, fts_optimize or db_integrity, no other database opened).
+// Runs are still recorded and the lease still taken.
+type MaintenanceHousekeepingConfig struct {
+	CLITasks *bool `json:"cli_tasks,omitempty"`
+}
+
+// CLITasksOn reports whether `maintenance run` also runs the due
+// housekeeping tasks (default true).
+func (h MaintenanceHousekeepingConfig) CLITasksOn() bool { return h.CLITasks == nil || *h.CLITasks }
 
 // MaintenanceSchedulerConfig configures the in-process scheduler. It runs
 // only non-destructive tasks (inventory, db_optimize, fts_optimize,
@@ -78,6 +93,10 @@ type MaintenanceTaskConfig struct {
 	Every Duration `json:"every,omitempty"`
 	// Enabled false turns the task off (it still runs with `run-task`).
 	Enabled *bool `json:"enabled,omitempty"`
+	// Policy is "on", "report" or "off". It is the only switch that lets a
+	// destructive task delete ("on"); for the non-destructive Phase A tasks
+	// "report" means a dry run.
+	Policy string `json:"policy,omitempty"`
 }
 
 // MaintenanceWarnings are report thresholds; zero means the default.
@@ -89,6 +108,10 @@ type MaintenanceWarnings struct {
 	DiskFreePct     float64 `json:"disk_free_pct,omitempty"`      // warn under (default 15)
 	DiskFreeCritPct float64 `json:"disk_free_crit_pct,omitempty"` // crit under (default 5)
 	StaleRunDays    int     `json:"stale_run_days,omitempty"`     // scheduler on, no success (default 3)
+	// CLIStaleDays warns when `conduit maintenance run` (session cleanup
+	// and the other existing tasks) has not succeeded for this many days
+	// (default 3; -1 turns the warning off).
+	CLIStaleDays int `json:"cli_stale_days,omitempty"`
 }
 
 // Thresholds returns the warning thresholds with defaults filled in.
@@ -115,6 +138,12 @@ func (w MaintenanceWarnings) Thresholds() housekeeping.Thresholds {
 	if w.StaleRunDays > 0 {
 		th.StaleRunDays = w.StaleRunDays
 	}
+	switch {
+	case w.CLIStaleDays > 0:
+		th.CLIStaleDays = w.CLIStaleDays
+	case w.CLIStaleDays < 0:
+		th.CLIStaleDays = 0
+	}
 	return th
 }
 
@@ -122,7 +151,7 @@ func (w MaintenanceWarnings) Thresholds() housekeeping.Thresholds {
 func (s MaintenanceSchedulerConfig) Overrides() map[string]housekeeping.Override {
 	out := make(map[string]housekeeping.Override, len(s.Tasks))
 	for name, t := range s.Tasks {
-		out[name] = housekeeping.Override{Every: t.Every.Duration(), Enabled: t.Enabled}
+		out[name] = housekeeping.Override{Every: t.Every.Duration(), Enabled: t.Enabled, Policy: housekeeping.Policy(t.Policy)}
 	}
 	return out
 }
@@ -215,6 +244,9 @@ func validateMaintenance(me *multiError, m MaintenanceConfig) {
 	if w.WALMB < 0 || w.WALCritMB < 0 || w.BackupAgeDays < 0 || w.StaleRunDays < 0 {
 		me.add("maintenance.warnings: sizes and days must be >= 0")
 	}
+	if w.CLIStaleDays < -1 {
+		me.add("maintenance.warnings.cli_stale_days must be >= 0, or -1 for off (got %d)", w.CLIStaleDays)
+	}
 	for _, p := range []float64{w.FreePct, w.DiskFreePct, w.DiskFreeCritPct} {
 		if p < 0 || p > 100 {
 			me.add("maintenance.warnings: percentages must be between 0 and 100 (got %v)", p)
@@ -242,6 +274,11 @@ func validateMaintenanceScheduler(me *multiError, s MaintenanceSchedulerConfig) 
 		if !known[name] {
 			me.add("maintenance.scheduler.tasks: unknown task %q (tasks: %s)", name, strings.Join(housekeeping.PhaseATaskNames, ", "))
 			continue
+		}
+		switch t.Policy {
+		case "", "on", "report", "off":
+		default:
+			me.add("maintenance.scheduler.tasks.%s.policy must be on, report or off (got %q)", name, t.Policy)
 		}
 		if t.Every != 0 && t.Every.Duration() < minTaskEvery {
 			me.add("maintenance.scheduler.tasks.%s.every must be at least %v (got %v)", name, minTaskEvery, t.Every)

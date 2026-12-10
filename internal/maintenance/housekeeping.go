@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"conduit/internal/config"
 	"conduit/internal/datadir"
@@ -31,6 +32,59 @@ type HousekeepingEnv struct {
 	DB *sql.DB
 	// BackupDir is maintenance.backup_dir ("" = next to the database).
 	BackupDir string
+	// NoPhaseA leaves the housekeeping tasks out of the registry
+	// (maintenance.housekeeping.cli_tasks false): the CLI then runs only
+	// the existing tasks and opens no other database.
+	NoPhaseA bool
+}
+
+// legacyInfo describes the existing `conduit maintenance` tasks for the
+// registry (housekeeping.LegacyTaskNames, in their run order).
+var legacyInfo = map[string]struct {
+	desc        string
+	destructive bool
+	touches     []string
+}{
+	"session_cleanup": {"Delete automated sessions (cron_, heartbeat_, subagent_, test_) and their messages past retention", true,
+		[]string{"gateway.db automated sessions", "search.db rows of those sessions", "maintenance backups (rotation)"}},
+	"thread_retention":     {"Report archived threads past their retention (kept until a summary exists)", false, []string{"nothing (report only)"}},
+	"fts_rebuild":          {"Repair the messages_fts search index: delete stale rows, index missing messages", false, []string{"gateway.db messages_fts"}},
+	"database_maintenance": {"VACUUM gateway.db above the threshold (backup first) and ANALYZE", false, []string{"gateway.db (VACUUM, ANALYZE)", "maintenance backups (rotation)"}},
+}
+
+// LegacyTaskTimeout bounds each existing task as the one 30-minute context
+// of `conduit maintenance run` always did.
+const LegacyTaskTimeout = 30 * time.Minute
+
+// LegacySpec is the registry spec of an existing task.
+func LegacySpec(name, description string, destructive bool) housekeeping.Spec {
+	info := legacyInfo[name]
+	if description == "" {
+		description = info.desc
+	}
+	return housekeeping.Spec{
+		Name: name, Description: description, Touches: info.touches,
+		Destructive: destructive, DryRun: true, Policy: housekeeping.PolicyOn,
+		Legacy: true, Timeout: LegacyTaskTimeout,
+	}
+}
+
+// LegacyStubs are the existing tasks as the gateway registers them: for the
+// report only (their last runs, from the history). They never run in the
+// gateway: the scheduler skips Legacy tasks, and running one by name here
+// fails.
+func LegacyStubs() []housekeeping.Task {
+	var out []housekeeping.Task
+	for _, name := range housekeeping.LegacyTaskNames {
+		info := legacyInfo[name]
+		out = append(out, &housekeeping.FuncTask{
+			S: LegacySpec(name, info.desc, info.destructive),
+			F: func(context.Context, bool) housekeeping.Result {
+				return housekeeping.Result{OK: false, Summary: "runs only from `conduit maintenance run`"}
+			},
+		})
+	}
+	return out
 }
 
 // OpenCareDB opens an existing database for housekeeping (one connection,
@@ -160,19 +214,26 @@ func (e HousekeepingEnv) Collector() *housekeeping.Collector {
 }
 
 // NewHousekeepingRunner builds the registry (pre first, in order, then the
-// Phase A tasks) and a runner over gateway.db's history and lease. With
-// record false (dry runs, reports) the runner has no lease and records
-// nothing, and the history is read only if its table already exists.
-func NewHousekeepingRunner(ctx context.Context, e HousekeepingEnv, holder string, record bool, pre ...housekeeping.Task) (*housekeeping.Runner, error) {
+// Phase A tasks unless e.NoPhaseA) and a runner over gateway.db's history
+// and lease. With record false (dry runs, reports) the runner has no lease
+// and records nothing, and the history is read only if its table already
+// exists. With record true the lease gets its own connection to gateway.db
+// (housekeeping.LeaseDSN: one-second busy timeout), so a renewal never
+// queues behind this process's own long write; close it with the returned
+// func.
+func NewHousekeepingRunner(ctx context.Context, e HousekeepingEnv, holder string, record bool, pre ...housekeeping.Task) (*housekeeping.Runner, func(), error) {
+	closeFn := func() {}
 	reg := housekeeping.NewRegistry()
 	for _, t := range pre {
 		if err := reg.Register(t); err != nil {
-			return nil, err
+			return nil, closeFn, err
 		}
 	}
-	care := &housekeeping.DBCare{Targets: e.Targets, Open: OpenCareDB}
-	if err := housekeeping.RegisterPhaseA(reg, care, e.Collector()); err != nil {
-		return nil, err
+	if !e.NoPhaseA {
+		care := &housekeeping.DBCare{Targets: e.Targets, Open: OpenCareDB}
+		if err := housekeeping.RegisterPhaseA(reg, care, e.Collector()); err != nil {
+			return nil, closeFn, err
+		}
 	}
 	r := &housekeeping.Runner{Registry: reg, Holder: holder}
 	if e.Cfg != nil {
@@ -184,14 +245,25 @@ func NewHousekeepingRunner(ctx context.Context, e HousekeepingEnv, holder string
 	case e.DB == nil:
 	case record:
 		if err := housekeeping.EnsureSchema(ctx, e.DB); err != nil {
-			return nil, err
+			return nil, closeFn, err
 		}
 		r.History = housekeeping.NewSQLHistory(e.DB)
-		r.Lease = housekeeping.NewSQLLease(e.DB, housekeeping.LeaseName)
+		leaseDB := e.DB
+		if e.DBPath != "" {
+			if ldb, err := sql.Open("sqlite", housekeeping.LeaseDSN(e.DBPath)); err == nil {
+				ldb.SetMaxOpenConns(1)
+				if ldb.PingContext(ctx) == nil {
+					leaseDB, closeFn = ldb, func() { ldb.Close() }
+				} else {
+					ldb.Close()
+				}
+			}
+		}
+		r.Lease = housekeeping.NewSQLLease(leaseDB, housekeeping.LeaseName)
 	case housekeeping.HasSchema(ctx, e.DB):
 		r.History = housekeeping.NewSQLHistory(e.DB)
 	}
-	return r, nil
+	return r, closeFn, nil
 }
 
 // SchedulerWindow returns the in-process scheduler's window: the configured

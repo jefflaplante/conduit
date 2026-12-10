@@ -296,11 +296,11 @@ func runMaintenanceTasks(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return fmt.Errorf("failed to load maintenance configuration: %w", err)
 	}
-	order, status, err := runHousekeeping(env, nil)
+	res, err := runHousekeeping(env, nil)
 	if err != nil {
 		return fmt.Errorf("failed to run maintenance tasks: %w", err)
 	}
-	return displayMaintenanceResults(os.Stdout, env, order, status)
+	return displayMaintenanceResults(os.Stdout, env, res)
 }
 
 // runSpecificMaintenanceTask executes a single maintenance task, due or not.
@@ -309,11 +309,11 @@ func runSpecificMaintenanceTask(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return fmt.Errorf("failed to load maintenance configuration: %w", err)
 	}
-	order, status, err := runHousekeeping(env, []string{args[0]})
+	res, err := runHousekeeping(env, []string{args[0]})
 	if err != nil {
 		return err
 	}
-	return displayMaintenanceResults(os.Stdout, env, order, status)
+	return displayMaintenanceResults(os.Stdout, env, res)
 }
 
 // maintenanceNoScheduleNote is shown by `status` (conduit-3kgo): the
@@ -573,29 +573,67 @@ func printPruneReport(out io.Writer, rep *maintenance.PruneReport) {
 	}
 }
 
-// displayMaintenanceResults shows the results of the tasks in order.
-func displayMaintenanceResults(out io.Writer, env *maintenanceEnv, order []string, status map[string]maintenance.TaskStatus) error {
-	if maintenanceJSONOutput {
-		results := make([]map[string]interface{}, 0, len(order))
-		for _, name := range order {
-			if st, ok := status[name]; ok {
-				results = append(results, map[string]interface{}{"task": name, "status": st})
+// displayMaintenanceResults shows the results of the tasks in order and
+// decides the exit status (M1): the command fails when a required task
+// (the existing four in a `run`, the named task in a `run-task`, every
+// task with --strict) failed or was not run. Any other failure is printed
+// as a warning and recorded, and the command succeeds.
+func displayMaintenanceResults(out io.Writer, env *maintenanceEnv, res *maintenanceOutcome) error {
+	var failedRequired, failedOther []string
+	for _, name := range res.order {
+		if st, ok := res.status[name]; ok && !st.LastResult.Success {
+			if res.required[name] {
+				failedRequired = append(failedRequired, name)
+			} else {
+				failedOther = append(failedOther, name)
 			}
 		}
-		return json.NewEncoder(out).Encode(map[string]interface{}{
+	}
+	var notRunRequired []string
+	for _, name := range res.notRun {
+		if res.required[name] {
+			notRunRequired = append(notRunRequired, name)
+		}
+	}
+	exitErr := func() error {
+		var parts []string
+		if n := len(failedRequired); n > 0 {
+			parts = append(parts, fmt.Sprintf("%d maintenance task(s) failed: %s", n, strings.Join(failedRequired, ", ")))
+		}
+		if n := len(notRunRequired); n > 0 {
+			parts = append(parts, fmt.Sprintf("%d maintenance task(s) not run (%s): %s", n, res.stopped, strings.Join(notRunRequired, ", ")))
+		}
+		if len(parts) == 0 {
+			return nil
+		}
+		return errors.New(strings.Join(parts, "; "))
+	}
+
+	if maintenanceJSONOutput {
+		results := make([]map[string]interface{}, 0, len(res.order))
+		for _, name := range res.order {
+			if st, ok := res.status[name]; ok {
+				results = append(results, map[string]interface{}{"task": name, "status": st, "required": res.required[name]})
+			}
+		}
+		if err := json.NewEncoder(out).Encode(map[string]interface{}{
 			"database": env.dbPath,
 			"dry_run":  maintenanceDryRun,
 			"results":  results,
-		})
+			"not_run":  res.notRun,
+			"stopped":  res.stopped,
+		}); err != nil {
+			return err
+		}
+		return exitErr()
 	}
 
 	fmt.Fprintf(out, "Database: %s\n", env.dbPath)
 	if maintenanceDryRun {
 		fmt.Fprintln(out, "DRY RUN: nothing is changed.")
 	}
-	failed := 0
-	for _, name := range order {
-		st, ok := status[name]
+	for _, name := range res.order {
+		st, ok := res.status[name]
 		if !ok {
 			continue
 		}
@@ -603,7 +641,6 @@ func displayMaintenanceResults(out io.Writer, env *maintenanceEnv, order []strin
 		state := "SUCCESS"
 		if !r.Success {
 			state = "FAILED"
-			failed++
 		}
 		fmt.Fprintf(out, "\n== %s: %s (%v)\n%s\n", name, state, r.Duration.Round(time.Millisecond), r.Message)
 		if r.SpaceReclaimed > 0 {
@@ -622,8 +659,14 @@ func displayMaintenanceResults(out io.Writer, env *maintenanceEnv, order []strin
 			fmt.Fprintf(out, "Error: %v\n", r.Error)
 		}
 	}
-	if failed > 0 {
-		return fmt.Errorf("%d maintenance task(s) failed", failed)
+	if len(res.notRun) > 0 {
+		fmt.Fprintf(out, "\nNot run (%s): %s\n", res.stopped, strings.Join(res.notRun, ", "))
 	}
-	return nil
+	for _, name := range failedOther {
+		fmt.Fprintf(out, "Warning: housekeeping task %s failed (recorded; see 'conduit maintenance report'; --strict makes this fail the run)\n", name)
+	}
+	for _, w := range res.warnings {
+		fmt.Fprintf(out, "Warning: %s\n", w)
+	}
+	return exitErr()
 }

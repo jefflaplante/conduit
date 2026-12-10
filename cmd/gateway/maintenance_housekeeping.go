@@ -13,6 +13,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"conduit/internal/config"
 	"conduit/internal/housekeeping"
 	"conduit/internal/maintenance"
 
@@ -46,28 +47,41 @@ var (
 	maintenanceLeaseWait time.Duration
 	maintenanceFull      bool
 	maintenanceSummary   bool
+	maintenanceStrict    bool
+	maintenanceApply     bool
 )
 
 func init() {
 	maintenanceCmd.AddCommand(maintenanceReportCmd)
 	for _, c := range []*cobra.Command{maintenanceRunCmd, maintenanceRunTaskCmd} {
-		c.Flags().DurationVar(&maintenanceLeaseWait, "lease-wait", 15*time.Minute,
-			"How long to wait while the gateway's scheduler (or another run) holds the housekeeping lease")
+		c.Flags().DurationVar(&maintenanceLeaseWait, "lease-wait", 0,
+			"How long to wait while the gateway's scheduler (or another run) holds the housekeeping lease (default: the larger of 15m and maintenance.scheduler.task_timeout + 5m)")
 	}
+	maintenanceRunCmd.Flags().BoolVar(&maintenanceStrict, "strict", false, "Exit non-zero when a housekeeping task (inventory, db_optimize, fts_optimize, db_integrity) fails, not only an existing one")
 	maintenanceRunTaskCmd.Flags().BoolVar(&maintenanceFull, "full", false, "db_integrity: full integrity_check instead of quick_check")
+	maintenanceRunTaskCmd.Flags().BoolVar(&maintenanceApply, "apply", false, "Let a destructive housekeeping task delete (refused when its policy is not on, and from the agent's shell); without it such a task is a dry run")
 	maintenanceReportCmd.Flags().BoolVar(&maintenanceSummary, "summary", false, "Print only the summary")
 }
 
 // cliRunTimeout bounds the existing tasks of one run, as before the
 // housekeeping runner existed (they had one 30-minute context).
-const cliRunTimeout = 30 * time.Minute
+const cliRunTimeout = maintenance.LegacyTaskTimeout
 
-// legacyTouches says what each existing task touches, for the registry.
-var legacyTouches = map[string][]string{
-	"session_cleanup":      {"gateway.db automated sessions (cron_, heartbeat_, subagent_, test_)", "search.db rows of those sessions", "maintenance backups (rotation)"},
-	"thread_retention":     {"nothing (reports archived threads past retention)"},
-	"fts_rebuild":          {"gateway.db messages_fts"},
-	"database_maintenance": {"gateway.db (VACUUM, ANALYZE)", "maintenance backups (rotation)"},
+// leaseWait is --lease-wait, or the default: long enough for the
+// scheduler's current task to finish (it stops before its next one when it
+// sees this run waiting) and at least 15 minutes (a crashed holder's lease
+// expires after 10).
+func leaseWait(env *maintenanceEnv) time.Duration {
+	if maintenanceLeaseWait > 0 {
+		return maintenanceLeaseWait
+	}
+	wait := 15 * time.Minute
+	if env.cfg != nil {
+		if tt := env.cfg.Maintenance.Scheduler.TaskTimeout.Duration(); tt+5*time.Minute > wait {
+			wait = tt + 5*time.Minute
+		}
+	}
+	return wait
 }
 
 // legacyTask adapts a maintenance.Task to the housekeeping registry. It
@@ -79,11 +93,7 @@ type legacyTask struct {
 }
 
 func (l *legacyTask) Spec() housekeeping.Spec {
-	return housekeeping.Spec{
-		Name: l.t.Name(), Description: l.t.Description(), Touches: legacyTouches[l.t.Name()],
-		Destructive: l.t.IsDestructive(), DryRun: true, Policy: housekeeping.PolicyOn,
-		Legacy: true, Timeout: cliRunTimeout,
-	}
+	return maintenance.LegacySpec(l.t.Name(), l.t.Description(), l.t.IsDestructive())
 }
 
 // Run executes the task. Its dry run comes from the maintenance config
@@ -141,25 +151,41 @@ func (env *maintenanceEnv) housekeeping(db *sql.DB) maintenance.HousekeepingEnv 
 	return maintenance.HousekeepingEnv{Cfg: env.cfg, DBPath: env.dbPath, DB: db, BackupDir: env.mcfg.Sessions.BackupDir}
 }
 
+// maintenanceOutcome is what a `run` or `run-task` did, for the output
+// and the exit status.
+type maintenanceOutcome struct {
+	order    []string
+	status   map[string]maintenance.TaskStatus
+	notRun   []string
+	stopped  string
+	required map[string]bool // a failure or a skip of these fails the command
+	warnings []string
+}
+
 // runHousekeeping runs names (nil = everything due, the existing tasks
-// always) under the lease and returns the runner's report plus the
-// results in the existing status shape, for displayMaintenanceResults.
-func runHousekeeping(env *maintenanceEnv, names []string) ([]string, map[string]maintenance.TaskStatus, error) {
+// always) under the lease and returns the results in the existing status
+// shape.
+func runHousekeeping(env *maintenanceEnv, names []string) (*maintenanceOutcome, error) {
 	db, legacy, cleanup, err := openMaintenanceTasks(env)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	defer cleanup()
 	pre := make([]housekeeping.Task, len(legacy))
 	for i, l := range legacy {
 		pre[i] = l
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), cliRunTimeout+maintenanceLeaseWait+time.Minute)
+	wait := leaseWait(env)
+	ctx, cancel := context.WithTimeout(context.Background(), cliRunTimeout+wait+time.Minute)
 	defer cancel()
 	hk := env.housekeeping(db)
-	runner, err := maintenance.NewHousekeepingRunner(ctx, hk, housekeeping.HolderID("cli"), !maintenanceDryRun, pre...)
+	if env.cfg != nil && !env.cfg.Maintenance.Housekeeping.CLITasksOn() {
+		hk.NoPhaseA = true
+	}
+	runner, closeRunner, err := maintenance.NewHousekeepingRunner(ctx, hk, housekeeping.HolderID("cli"), !maintenanceDryRun, pre...)
+	defer closeRunner()
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	// The CLI's budget is the one the existing tasks always had;
 	// maintenance.scheduler.run_budget is the in-process scheduler's.
@@ -175,27 +201,44 @@ func runHousekeeping(env *maintenanceEnv, names []string) ([]string, map[string]
 	}
 	rep, err := runner.Run(ctx, housekeeping.Request{
 		Trigger: housekeeping.TriggerCLI, Tasks: names, IncludeLegacy: true,
-		DryRun: maintenanceDryRun, LeaseWait: maintenanceLeaseWait,
+		DryRun: maintenanceDryRun, LeaseWait: wait,
+		Apply: maintenanceApply, ToolShell: os.Getenv(config.ToolShellEnv) != "",
 	})
 	if err != nil {
 		var held *housekeeping.LeaseHeldError
-		if errors.As(err, &held) {
-			return nil, nil, fmt.Errorf("%w (waited %v; another `conduit maintenance` run or the gateway's housekeeping scheduler is running)", err, maintenanceLeaseWait)
+		switch {
+		case errors.As(err, &held):
+			return nil, fmt.Errorf("%w (waited %v; another `conduit maintenance` run or the gateway's housekeeping scheduler is running)", err, wait)
+		case strings.Contains(err.Error(), "unknown task"):
+			return nil, fmt.Errorf("failed to run maintenance task %s (tasks: %s)", strings.Join(names, ", "), strings.Join(runner.Registry.Names(), ", "))
 		}
-		if strings.Contains(err.Error(), "unknown task") {
-			return nil, nil, fmt.Errorf("failed to run maintenance task %s (tasks: %s)", strings.Join(names, ", "), strings.Join(runner.Registry.Names(), ", "))
-		}
-		return nil, nil, err
+		return nil, err
+	}
+	res := &maintenanceOutcome{
+		status: make(map[string]maintenance.TaskStatus, len(rep.Runs)), notRun: rep.NotRun, stopped: rep.Stopped,
+		required: map[string]bool{},
 	}
 	byName := map[string]*legacyTask{}
 	for _, l := range legacy {
 		byName[l.t.Name()] = l
 	}
-	order := make([]string, 0, len(rep.Runs))
-	status := make(map[string]maintenance.TaskStatus, len(rep.Runs))
+	switch {
+	case len(names) > 0:
+		for _, n := range names {
+			res.required[n] = true
+		}
+	case maintenanceStrict:
+		for _, n := range runner.Registry.Names() {
+			res.required[n] = true
+		}
+	default:
+		for n := range byName {
+			res.required[n] = true
+		}
+	}
 	for _, tr := range rep.Runs {
 		name := tr.Spec.Name
-		order = append(order, name)
+		res.order = append(res.order, name)
 		st := maintenance.TaskStatus{Name: name, Description: tr.Spec.Description, LastRun: tr.Run.Started, Enabled: true}
 		if l, ok := byName[name]; ok {
 			st.LastResult = l.last
@@ -209,12 +252,12 @@ func runHousekeeping(env *maintenanceEnv, names []string) ([]string, map[string]
 			// The runner judged it failed (timeout, panic).
 			st.LastResult.Success, st.LastResult.Message = false, tr.Run.Summary
 		}
-		status[name] = st
+		res.status[name] = st
+		for _, w := range tr.Result.Warnings {
+			res.warnings = append(res.warnings, name+": "+w)
+		}
 	}
-	if rep.Stopped != "" {
-		fmt.Fprintf(os.Stderr, "Warning: maintenance run stopped early: %s\n", rep.Stopped)
-	}
-	return order, status, nil
+	return res, nil
 }
 
 // showMaintenanceReport prints the housekeeping report. Read-only.
@@ -242,7 +285,11 @@ func showMaintenanceReport(cmd *cobra.Command, args []string) error {
 	for i, l := range legacy {
 		pre[i] = l
 	}
-	runner, err := maintenance.NewHousekeepingRunner(ctx, hk, housekeeping.HolderID("cli"), false, pre...)
+	if env.cfg != nil && !env.cfg.Maintenance.Housekeeping.CLITasksOn() {
+		hk.NoPhaseA = true
+	}
+	runner, closeRunner, err := maintenance.NewHousekeepingRunner(ctx, hk, housekeeping.HolderID("cli"), false, pre...)
+	defer closeRunner()
 	if err != nil {
 		return err
 	}

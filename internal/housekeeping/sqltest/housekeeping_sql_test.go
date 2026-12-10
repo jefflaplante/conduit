@@ -384,3 +384,183 @@ func TestRunner_EndToEndWithSQLHistoryAndLease(t *testing.T) {
 		t.Fatalf("inventory tables = %+v", inv.Databases[0].Tables)
 	}
 }
+
+// H3: a reader holding a snapshot blocks a TRUNCATE checkpoint; db_optimize
+// then warns at once instead of holding the writer lock for the busy
+// timeout, and a concurrent writer is not delayed.
+func TestOptimize_TruncateNeverWaitsForAReader(t *testing.T) {
+	path := ftsDB(t, "brain.db")
+	writer, err := sql.Open("sqlite", database.BuildDSN(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	reader, err := sql.Open("sqlite", database.BuildDSN(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	rtx, err := reader.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rtx.Rollback()
+	var n int
+	if err := rtx.QueryRow(`SELECT COUNT(*) FROM notes`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 50; i++ { // WAL frames after the reader's snapshot
+		if _, err := writer.Exec(`INSERT INTO notes (body) VALUES ('more')`); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// A writer keeps writing while the checkpoint runs.
+	stop := make(chan struct{})
+	var worst time.Duration
+	var werr error
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			start := time.Now()
+			if _, err := writer.Exec(`INSERT INTO notes (body) VALUES ('during')`); err != nil {
+				werr = err
+				return
+			}
+			if d := time.Since(start); d > worst {
+				worst = d
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}()
+
+	// A borrowed one-connection pool: the connection the checkpoint used
+	// must come back with its busy timeout.
+	borrowed, err := opener(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer borrowed.Close()
+	care := &housekeeping.DBCare{
+		Targets: func() []housekeeping.DBTarget {
+			return []housekeeping.DBTarget{{Name: "brain", Path: path, DB: borrowed}}
+		},
+		Open:             opener,
+		WALTruncateBytes: 1,
+	}
+	start := time.Now()
+	res := (&housekeeping.OptimizeTask{Care: care}).Run(context.Background(), false)
+	took := time.Since(start)
+	close(stop)
+	wg.Wait()
+	if werr != nil {
+		t.Fatalf("writer failed during the checkpoint: %v", werr)
+	}
+	if !res.OK || len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0], housekeeping.WarnCheckpointBlocked) {
+		t.Fatalf("result = %+v", res)
+	}
+	if took > 2*time.Second {
+		t.Fatalf("db_optimize waited %v for the reader (busy timeout not 0)", took)
+	}
+	if worst > time.Second {
+		t.Fatalf("a writer was delayed %v by the checkpoint", worst)
+	}
+
+	var bt int
+	if err := borrowed.QueryRow(`PRAGMA busy_timeout`).Scan(&bt); err != nil || bt != 5000 {
+		t.Fatalf("busy_timeout = %d, %v", bt, err)
+	}
+
+	// Reader gone: the next run truncates.
+	_ = rtx.Rollback()
+	res = (&housekeeping.OptimizeTask{Care: care}).Run(context.Background(), false)
+	outs := res.Details.([]housekeeping.DBOutcome)
+	if !res.OK || len(res.Warnings) != 0 || !strings.Contains(outs[0].Detail, "WAL truncated") {
+		t.Fatalf("without the reader = %+v", res)
+	}
+}
+
+// H3: a small WAL (below the threshold) gets no TRUNCATE, whatever the
+// file's high-water size.
+func TestOptimize_SmallWALOnlyPassive(t *testing.T) {
+	path := ftsDB(t, "brain.db")
+	care := &housekeeping.DBCare{
+		Targets: func() []housekeeping.DBTarget { return []housekeeping.DBTarget{{Name: "brain", Path: path}} },
+		Open:    opener,
+	}
+	res := (&housekeeping.OptimizeTask{Care: care}).Run(context.Background(), false)
+	outs := res.Details.([]housekeeping.DBOutcome)
+	if !res.OK || strings.Contains(outs[0].Detail, "truncated") || !strings.Contains(outs[0].Detail, "passive checkpoint") {
+		t.Fatalf("result = %+v", outs)
+	}
+}
+
+func TestLease_WaiterRow(t *testing.T) {
+	db, _ := gatewayDB(t)
+	ctx := context.Background()
+	l := housekeeping.NewSQLLease(db, housekeeping.LeaseName)
+	now := time.Now()
+	if err := l.Acquire(ctx, "gateway:h:1:aa", now, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.MarkWaiting(ctx, "cli:h:2:bb", now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	w, err := l.Waiting(ctx, now)
+	if err != nil || w == nil || w.Holder != "cli:h:2:bb" {
+		t.Fatalf("waiting = %+v, %v", w, err)
+	}
+	// The waiter row is not the lease.
+	if cur, _ := l.Current(ctx, now); cur == nil || cur.Holder != "gateway:h:1:aa" {
+		t.Fatalf("lease = %+v", cur)
+	}
+	_ = l.ClearWaiting(ctx, "someone-else")
+	if w, _ := l.Waiting(ctx, now); w == nil {
+		t.Fatal("another holder cleared the waiter")
+	}
+	_ = l.ClearWaiting(ctx, "cli:h:2:bb")
+	if w, _ := l.Waiting(ctx, now); w != nil {
+		t.Fatalf("waiter not cleared: %+v", w)
+	}
+	// An expired waiter is no waiter.
+	_ = l.MarkWaiting(ctx, "cli:h:3:cc", now.Add(-time.Second))
+	if w, _ := l.Waiting(ctx, now); w != nil {
+		t.Fatalf("expired waiter = %+v", w)
+	}
+}
+
+// Paths with URI-special characters open the file they name.
+func TestCareDSN_EscapesPaths(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "a#b?c%d")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "x.db")
+	db, err := sql.Open("sqlite", "file:"+housekeeping.EscapeURIPath(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`CREATE TABLE t (x)`); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("file not at the escaped path: %v", err)
+	}
+	db, err = opener(path)
+	if err != nil {
+		t.Fatalf("CareDSN: %v", err)
+	}
+	defer db.Close()
+	var n int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE name = 't'`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("opened another file: %d, %v", n, err)
+	}
+}

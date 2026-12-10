@@ -94,15 +94,16 @@ func TestValidateMaintenanceScheduler(t *testing.T) {
 			Tasks: map[string]MaintenanceTaskConfig{
 				"session_cleanup": {},                             // legacy, never scheduled
 				"db_optimize":     {Every: Duration(time.Minute)}, // too often
+				"db_integrity":    {Policy: "maybe"},
 			},
 		},
-		Warnings: MaintenanceWarnings{WALMB: -1, FreePct: 150},
+		Warnings: MaintenanceWarnings{WALMB: -1, FreePct: 150, CLIStaleDays: -2},
 	})
 	err := me.toError()
 	if err == nil {
 		t.Fatal("invalid scheduler section accepted")
 	}
-	for _, want := range []string{"window", "longer than run_budget", `unknown task "session_cleanup"`, "db_optimize.every", "sizes and days", "percentages"} {
+	for _, want := range []string{"window", "longer than run_budget", `unknown task "session_cleanup"`, "db_optimize.every", "sizes and days", "percentages", "db_integrity.policy", "cli_stale_days"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error lacks %q: %v", want, err)
 		}
@@ -118,11 +119,17 @@ func TestMaintenanceWarningsAndOverrides(t *testing.T) {
 	if th.WALWarnBytes != 8<<20 || th.StaleRunDays != 9 || th.WALCritBytes != housekeeping.DefaultThresholds().WALCritBytes {
 		t.Fatalf("thresholds = %+v", th)
 	}
+	if th := (MaintenanceWarnings{CLIStaleDays: -1}).Thresholds(); th.CLIStaleDays != 0 {
+		t.Fatalf("cli_stale_days -1 = %d, want off", th.CLIStaleDays)
+	}
 	no := false
 	ov := MaintenanceSchedulerConfig{Tasks: map[string]MaintenanceTaskConfig{
-		"db_integrity": {Enabled: &no}, "inventory": {Every: Duration(12 * time.Hour)},
+		"db_integrity": {Enabled: &no}, "inventory": {Every: Duration(12 * time.Hour)}, "fts_optimize": {Policy: "report"},
 	}}.Overrides()
-	if ov["db_integrity"].Enabled == nil || *ov["db_integrity"].Enabled || ov["inventory"].Every != 12*time.Hour {
+	if ov["db_integrity"].Enabled == nil || *ov["db_integrity"].Enabled || ov["inventory"].Every != 12*time.Hour || ov["fts_optimize"].Policy != housekeeping.PolicyReport {
 		t.Fatalf("overrides = %+v", ov)
+	}
+	if !(MaintenanceHousekeepingConfig{}).CLITasksOn() || (MaintenanceHousekeepingConfig{CLITasks: &no}).CLITasksOn() {
+		t.Fatal("cli_tasks default must be on, false off")
 	}
 }

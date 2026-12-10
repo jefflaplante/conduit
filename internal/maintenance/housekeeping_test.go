@@ -138,33 +138,69 @@ func TestHousekeepingRunner_RecordsAndReports(t *testing.T) {
 	ctx := context.Background()
 
 	// A dry-run/report runner writes nothing, not even the tables.
-	dry, err := NewHousekeepingRunner(ctx, f.env(), "cli:test:1", false)
+	dry, closeDry, err := NewHousekeepingRunner(ctx, f.env(), "cli:test:1", false)
+	defer closeDry()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if rep, err := dry.Run(ctx, housekeeping.Request{Trigger: housekeeping.TriggerCLI, DryRun: true}); err != nil || len(rep.Runs) != 4 {
 		t.Fatalf("dry run = %+v, %v", rep, err)
 	}
-	if housekeeping.HasSchema(ctx, f.db) {
-		t.Fatal("a dry run created the housekeeping tables")
+	var n int
+	if err := f.db.QueryRow(`SELECT COUNT(*) FROM housekeeping_runs`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("a dry run recorded %d runs (%v)", n, err)
 	}
 
-	r, err := NewHousekeepingRunner(ctx, f.env(), "cli:test:1", true)
+	r, closeR, err := NewHousekeepingRunner(ctx, f.env(), "cli:test:1", true, LegacyStubs()...)
+	defer closeR()
 	if err != nil {
 		t.Fatal(err)
 	}
-	rep, err := r.Run(ctx, housekeeping.Request{Trigger: housekeeping.TriggerCLI})
+	// The scheduler's kind of run: the legacy stubs are never run.
+	rep, err := r.Run(ctx, housekeeping.Request{Trigger: housekeeping.TriggerScheduler})
 	if err != nil || rep.Failed() != 0 || len(rep.Runs) != 4 {
 		t.Fatalf("run = %+v, %v", rep, err)
 	}
 	report := BuildHousekeepingReport(ctx, f.env(), ReportInput{Runner: r})
-	if len(report.Tasks) != 4 || report.Tasks[0].LastRun == nil || report.Summary.TotalBytes == 0 || report.PreviousAt == nil {
+	if len(report.Tasks) != 8 || report.Tasks[4].LastRun == nil || report.Summary.TotalBytes == 0 || report.PreviousAt == nil {
 		t.Fatalf("report = %+v", report)
 	}
+	// The existing tasks are listed (from the history) and, never having
+	// run, warned about.
+	if !report.Tasks[0].Spec.Legacy || report.Tasks[0].Spec.Name != "session_cleanup" {
+		t.Fatalf("legacy tasks missing: %+v", report.Tasks[0].Spec)
+	}
+	var notRunning bool
 	for _, w := range report.Warnings {
 		if w.Code == "task_failed" || w.Code == "db_unreadable" {
 			t.Errorf("warning %+v", w)
 		}
+		notRunning = notRunning || w.Code == "maintenance_not_running"
+	}
+	if !notRunning {
+		t.Error("no warning that nightly maintenance has not run")
+	}
+	// The member's id never reaches the recorded inventory.
+	var details string
+	if err := f.db.QueryRow(`SELECT details FROM housekeeping_runs WHERE task = 'inventory'`).Scan(&details); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(details, "m_alpha") {
+		t.Fatalf("recorded inventory names a member: %s", details)
+	}
+}
+
+func TestHousekeepingRunner_NoPhaseA(t *testing.T) {
+	f := newHKFixture(t)
+	env := f.env()
+	env.NoPhaseA = true
+	r, closeR, err := NewHousekeepingRunner(context.Background(), env, "cli:test:1", true, LegacyStubs()...)
+	defer closeR()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if names := strings.Join(r.Registry.Names(), ","); names != strings.Join(housekeeping.LegacyTaskNames, ",") {
+		t.Fatalf("tasks = %s", names)
 	}
 }
 

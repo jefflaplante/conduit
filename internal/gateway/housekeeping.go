@@ -24,9 +24,17 @@ import (
 //     as `conduit maintenance run`. Off by default: then nothing is written
 //     and no goroutine runs.
 
-// housekeepingReportTTL is how long a computed report is served from
-// memory: measuring counts every row of every table.
-const housekeepingReportTTL = time.Minute
+// A computed report is served from memory for housekeepingReportTTL;
+// ?refresh=1 forces a new one at most once per housekeepingRefreshEvery.
+// Measuring counts every row of every table.
+const (
+	housekeepingReportTTL    = 5 * time.Minute
+	housekeepingRefreshEvery = time.Minute
+)
+
+// housekeepingStopWait bounds how long shutdown waits for a scheduled run
+// to stop (its task is cancelled; the lease is released on the way out).
+const housekeepingStopWait = 5 * time.Second
 
 // housekeepingService holds the runner, the optional scheduler and the
 // cached report.
@@ -35,10 +43,14 @@ type housekeepingService struct {
 	runner *housekeeping.Runner
 	sched  *housekeeping.Scheduler // nil when the scheduler is off
 	info   housekeeping.SchedulerInfo
+	cancel context.CancelFunc
+	wait   func() // waits for the scheduler loop; nil when off
+	close  func() // closes the lease connection
 
-	mu       sync.Mutex // serializes report builds
+	mu       sync.Mutex // guards the fields below, never held while measuring
 	cached   *housekeeping.Report
 	cachedAt time.Time
+	building chan struct{} // closed when the build in progress ends
 }
 
 // initHousekeeping builds the service and, when enabled, starts the
@@ -51,15 +63,19 @@ func (g *Gateway) initHousekeeping(ctx context.Context, cfg *config.Config) {
 	}
 	env := maintenance.HousekeepingEnv{Cfg: cfg, DBPath: cfg.Database.Path, DB: db, BackupDir: cfg.Maintenance.BackupDir}
 	sc := cfg.Maintenance.Scheduler
-	runner, err := maintenance.NewHousekeepingRunner(ctx, env, housekeeping.HolderID("gateway"), sc.Enabled)
+	// The existing CLI tasks are registered as stubs: the report shows
+	// their last runs (from the history); the scheduler never runs them.
+	runner, closeRunner, err := maintenance.NewHousekeepingRunner(ctx, env, housekeeping.HolderID("gateway"), sc.Enabled, maintenance.LegacyStubs()...)
 	if err != nil {
+		closeRunner()
 		g.logger.Warn("housekeeping disabled", "component", "housekeeping", "error", err)
 		return
 	}
 	runner.Logf = func(format string, args ...any) {
 		g.logger.Info(fmt.Sprintf(format, args...), "component", "housekeeping")
 	}
-	svc := &housekeepingService{env: env, runner: runner}
+	ctx, cancel := context.WithCancel(ctx)
+	svc := &housekeepingService{env: env, runner: runner, cancel: cancel, close: closeRunner}
 	if sc.Enabled {
 		window, err := maintenance.SchedulerWindow(cfg)
 		if err != nil {
@@ -71,12 +87,34 @@ func (g *Gateway) initHousekeeping(ctx context.Context, cfg *config.Config) {
 				Runner: runner, Window: window, Busy: g.housekeepingBusy,
 				After: func(rep *housekeeping.RunReport, err error) { svc.afterRun(g, rep, err) },
 			}
-			svc.sched.Start(ctx)
+			svc.wait = svc.sched.Start(ctx)
 			g.logger.Info("housekeeping scheduler started", "component", "housekeeping", "window", window.String(),
 				"tasks", housekeeping.PhaseATaskNames)
 		}
 	}
 	g.housekeepingSvc = svc
+}
+
+// stopHousekeeping cancels a scheduled run, waits (bounded) for the
+// scheduler loop to end, so the run releases its lease, and closes the
+// lease connection. Called from stopAll.
+func (g *Gateway) stopHousekeeping() {
+	svc := g.housekeepingSvc
+	if svc == nil {
+		return
+	}
+	svc.cancel()
+	if svc.wait != nil {
+		done := make(chan struct{})
+		go func() { svc.wait(); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(housekeepingStopWait):
+			g.logger.Warn("housekeeping scheduler did not stop in time; its lease expires on its own", "component", "housekeeping")
+			return // the run still uses the lease connection
+		}
+	}
+	svc.close()
 }
 
 // housekeepingBusy says why housekeeping must wait: the gateway drains, or
@@ -96,7 +134,7 @@ func (g *Gateway) housekeepingBusy() string {
 // afterRun logs a scheduled run and drops the cached report.
 func (s *housekeepingService) afterRun(g *Gateway, rep *housekeeping.RunReport, err error) {
 	s.mu.Lock()
-	s.cached = nil
+	s.cached, s.cachedAt = nil, time.Time{}
 	s.mu.Unlock()
 	if err != nil {
 		g.logger.Warn("housekeeping run failed", "component", "housekeeping", "error", err)
@@ -110,21 +148,58 @@ func (s *housekeepingService) afterRun(g *Gateway, rep *housekeeping.RunReport, 
 		"duration", rep.Finished.Sub(rep.Started).Round(time.Millisecond))
 }
 
-// report returns the cached report or builds one (single-flight).
+// report returns the cached report or builds one. One build at a time:
+// others wait for it. The mutex is never held while measuring. refresh
+// skips the cache once the cached report is a minute old.
 func (s *housekeepingService) report(ctx context.Context, refresh bool) *housekeeping.Report {
+	for {
+		s.mu.Lock()
+		age := time.Since(s.cachedAt)
+		fresh := age < housekeepingReportTTL
+		if refresh {
+			fresh = age < housekeepingRefreshEvery
+		}
+		if s.cached != nil && fresh {
+			rep := s.cached
+			s.mu.Unlock()
+			return rep
+		}
+		if s.building != nil {
+			ch := s.building
+			s.mu.Unlock()
+			select {
+			case <-ch:
+				continue
+			case <-ctx.Done():
+				return s.lastOrEmpty()
+			}
+		}
+		ch := make(chan struct{})
+		s.building = ch
+		s.mu.Unlock()
+
+		rep := maintenance.BuildHousekeepingReport(ctx, s.env, maintenance.ReportInput{Runner: s.runner, Scheduler: s.info})
+
+		s.mu.Lock()
+		s.cached, s.cachedAt, s.building = rep, time.Now(), nil
+		s.mu.Unlock()
+		close(ch)
+		return rep
+	}
+}
+
+func (s *housekeepingService) lastOrEmpty() *housekeeping.Report {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.cached != nil && !refresh && time.Since(s.cachedAt) < housekeepingReportTTL {
+	if s.cached != nil {
 		return s.cached
 	}
-	rep := maintenance.BuildHousekeepingReport(ctx, s.env, maintenance.ReportInput{Runner: s.runner, Scheduler: s.info})
-	s.cached, s.cachedAt = rep, time.Now()
-	return rep
+	return housekeeping.Build(housekeeping.BuildInput{Now: time.Now(), Thresholds: housekeeping.DefaultThresholds()})
 }
 
 // handleHousekeeping serves GET /api/housekeeping (owner tokens: it names
 // paths and members' store sizes). ?summary=1 returns the summary block
-// only; ?refresh=1 skips the one-minute cache.
+// only; ?refresh=1 skips the five-minute cache, at most once a minute.
 func (g *Gateway) handleHousekeeping(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")

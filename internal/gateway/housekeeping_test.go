@@ -50,8 +50,9 @@ func TestHousekeepingEndpoint_ReportAndSummary(t *testing.T) {
 		t.Fatal("scheduler started while disabled")
 	}
 	// Disabled: nothing is written to gateway.db.
-	if housekeeping.HasSchema(ctx, g.sessions.DB()) {
-		t.Fatal("housekeeping tables created with the scheduler off")
+	var n int
+	if err := g.sessions.DB().QueryRow(`SELECT COUNT(*) FROM housekeeping_runs`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("runs recorded with the scheduler off: %d, %v", n, err)
 	}
 
 	rec = httptest.NewRecorder()
@@ -63,7 +64,7 @@ func TestHousekeepingEndpoint_ReportAndSummary(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &rep); err != nil {
 		t.Fatal(err)
 	}
-	if rep.Scheduler.Enabled || len(rep.Tasks) != 4 || rep.Inventory == nil || len(rep.Inventory.Databases) == 0 ||
+	if rep.Scheduler.Enabled || len(rep.Tasks) != 8 || rep.Inventory == nil || len(rep.Inventory.Databases) == 0 ||
 		rep.Inventory.Databases[0].Name != "gateway" || !rep.Inventory.Databases[0].Present {
 		t.Fatalf("report = %+v", rep)
 	}
@@ -103,11 +104,44 @@ func TestHousekeeping_SchedulerEnabledRunsAndRecords(t *testing.T) {
 	}
 	report := svc.report(ctx, true)
 	for _, ts := range report.Tasks {
+		if ts.Spec.Legacy {
+			// The existing CLI tasks are listed, never run here.
+			if ts.LastRun != nil {
+				t.Errorf("%s ran in the gateway: %+v", ts.Spec.Name, ts.LastRun)
+			}
+			continue
+		}
 		if ts.LastRun == nil || ts.LastRun.Trigger != housekeeping.TriggerScheduler {
 			t.Errorf("%s not recorded: %+v", ts.Spec.Name, ts.LastRun)
 		}
 	}
+	// Shutdown waits for the loop and leaves the lease free.
+	g.stopHousekeeping()
+	cur, err := housekeeping.NewSQLLease(g.sessions.DB(), housekeeping.LeaseName).Current(context.Background(), time.Now())
+	if err != nil || cur != nil {
+		t.Fatalf("lease after shutdown: %+v, %v", cur, err)
+	}
 	if busy := g.housekeepingBusy(); busy != "" {
 		t.Fatalf("idle gateway busy: %q", busy)
+	}
+}
+
+// ?refresh=1 rebuilds at most once a minute; plain requests use the cache.
+func TestHousekeepingReport_RefreshRateLimited(t *testing.T) {
+	g := newHousekeepingGateway(t, false)
+	g.initHousekeeping(context.Background(), g.config)
+	svc := g.housekeepingSvc
+	first := svc.report(context.Background(), false)
+	if again := svc.report(context.Background(), true); again != first {
+		t.Fatal("refresh within a minute rebuilt the report")
+	}
+	svc.mu.Lock()
+	svc.cachedAt = time.Now().Add(-2 * time.Minute)
+	svc.mu.Unlock()
+	if plain := svc.report(context.Background(), false); plain != first {
+		t.Fatal("a two-minute-old report was rebuilt without refresh")
+	}
+	if fresh := svc.report(context.Background(), true); fresh == first {
+		t.Fatal("refresh after a minute did not rebuild")
 	}
 }
