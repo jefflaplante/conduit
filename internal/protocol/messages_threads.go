@@ -301,8 +301,18 @@ type ThreadSettings struct {
 	// DeletionEnabledAt is when deletion was enabled (nothing is deleted
 	// for 14 days after it); absent while it is off.
 	DeletionEnabledAt string `json:"deletion_enabled_at,omitempty"`
-	MaxOpen           int    `json:"max_open"`
-	MaxKept           int    `json:"max_kept"`
+	// SummariesEnabledAt is when deletion became on (a thread whose memo
+	// is a summary waits 14 days after it); absent unless deletion is on.
+	SummariesEnabledAt string `json:"summaries_enabled_at,omitempty"`
+	// SummaryReviewDays is how long a summary memo is ready before its
+	// thread may be deleted (threads.summary_review_days).
+	SummaryReviewDays int `json:"summary_review_days"`
+	// ClockAnomaly is set while the retention clock is suspended
+	// ("clock_jump": until the owner runs `conduit thread retention
+	// accept-clock`): nothing is deleted.
+	ClockAnomaly string `json:"clock_anomaly,omitempty"`
+	MaxOpen      int    `json:"max_open"`
+	MaxKept      int    `json:"max_kept"`
 }
 
 // parseThreadFrame decodes the client -> gateway thread frames; ok is false

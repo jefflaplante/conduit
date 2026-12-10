@@ -6,7 +6,26 @@ import "testing"
 // (principal, session) are unique.
 func TestMigration23_ThreadMemos(t *testing.T) {
 	db := openDBAtVersion(t, 22)
+	// Rows from before migration 23: an archived one and an open one.
+	for _, q := range []string{
+		`INSERT INTO threads (id, principal, session_key, archived_at, created_at, updated_at) VALUES ('t-old', 'owner', 'k-old', 'x', 'x', 'x')`,
+		`INSERT INTO threads (id, principal, session_key, created_at, updated_at) VALUES ('t-open', 'owner', 'k-open', 'x', 'x')`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := RunMigrations(db); err != nil {
+		t.Fatal(err)
+	}
+	var by string
+	if err := db.QueryRow(`SELECT COALESCE(archived_by, '') FROM threads WHERE id = 't-old'`).Scan(&by); err != nil || by != "system" {
+		t.Fatalf("pre-existing archived row: archived_by %q %v, want system", by, err)
+	}
+	if err := db.QueryRow(`SELECT COALESCE(archived_by, '') FROM threads WHERE id = 't-open'`).Scan(&by); err != nil || by != "" {
+		t.Fatalf("open row: archived_by %q %v, want none", by, err)
+	}
+	if _, err := db.Exec(`INSERT INTO thread_outbox (kind, principal, ref, created_at) VALUES ('purge', 'owner', 'k1', 'x')`); err != nil {
 		t.Fatal(err)
 	}
 	ins := `INSERT INTO thread_memos (id, principal, thread_id, session_key, state, created_at, updated_at)
@@ -37,6 +56,9 @@ func TestMigration23_ThreadMemos(t *testing.T) {
 		t.Fatalf("replay: %v", err)
 	}
 	var n int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM thread_outbox`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("outbox rows after replay: %d %v", n, err)
+	}
 	if err := db.QueryRow(`SELECT COUNT(*) FROM thread_memos`).Scan(&n); err != nil || n != 2 {
 		t.Fatalf("rows after replay: %d %v", n, err)
 	}

@@ -231,8 +231,10 @@ func PurgePrincipalSessions(ctx context.Context, db *sql.DB, principalID string)
 		}
 		// Their memos of deleted threads, memo spend and due records go
 		// too (migration 23). Brain copies live in the member's own
-		// brain.db, removed with members/<id>/.
-		for _, table := range []string{"thread_memos", "thread_memo_spend", "thread_due"} {
+		// brain.db, removed with members/<id>/, so their queued Brain work
+		// goes; queued search purges and audit lines stay (the gateway
+		// finishes them; a purge of rows already gone does nothing).
+		for _, table := range []string{"thread_outbox", "thread_memos", "thread_memo_spend", "thread_due"} {
 			ok, err := tableExists(ctx, tx, table)
 			if err != nil {
 				return err
@@ -240,14 +242,18 @@ func PurgePrincipalSessions(ctx context.Context, db *sql.DB, principalID string)
 			if !ok {
 				continue
 			}
-			if table == "thread_memos" {
-				// Sessions retention already deleted whose search rows are
-				// still pending: the caller purges them with the rest.
-				pending, err := pendingMemoKeys(ctx, tx, p.ID)
+			if table == "thread_outbox" {
+				// Sessions already deleted whose search rows are still
+				// pending: the caller purges them with the rest.
+				pending, err := pendingPurgeKeys(ctx, tx, p.ID)
 				if err != nil {
 					return err
 				}
 				res.SessionKeys = append(res.SessionKeys, pending...)
+				if _, err := tx.ExecContext(ctx, `DELETE FROM thread_outbox WHERE principal = ? AND kind IN ('brain_write', 'brain_delete')`, p.ID); err != nil {
+					return fmt.Errorf("delete queued brain work: %w", err)
+				}
+				continue
 			}
 			r, err := tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE principal = ?`, p.ID)
 			if err != nil {
@@ -265,10 +271,10 @@ func PurgePrincipalSessions(ctx context.Context, db *sql.DB, principalID string)
 	return res, nil
 }
 
-// pendingMemoKeys returns the session keys of principalID's memos whose
-// deleted session's search rows are still to purge.
-func pendingMemoKeys(ctx context.Context, tx *sql.Tx, principalID string) ([]string, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT session_key FROM thread_memos WHERE principal = ? AND purge_pending = 1`, principalID)
+// pendingPurgeKeys returns the session keys of principalID's deleted
+// sessions whose search rows are still queued for purging (thread_outbox).
+func pendingPurgeKeys(ctx context.Context, tx *sql.Tx, principalID string) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT ref FROM thread_outbox WHERE principal = ? AND kind = 'purge'`, principalID)
 	if err != nil {
 		return nil, err
 	}

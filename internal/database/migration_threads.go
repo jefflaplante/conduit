@@ -82,7 +82,9 @@ func addThreads(tx *sql.Tx) error {
 // thread_due records when each archived thread was first seen past its
 // retention (two-phase deletion), thread_retention_meta the trusted
 // clock and the deletion mode, thread_memo_spend the owner's memo spend
-// per UTC day; threads gains archived_by. Times use StoredTimeLayout.
+// per UTC day, thread_outbox the work a deletion leaves to do after its
+// transaction (search purge, Brain copy, audit line), kept until done;
+// threads gains archived_by. Times use StoredTimeLayout.
 func addThreadMemos(tx *sql.Tx) error {
 	for _, q := range []string{
 		`CREATE TABLE IF NOT EXISTS thread_memos (
@@ -115,7 +117,7 @@ func addThreadMemos(tx *sql.Tx) error {
 			attempts          INTEGER NOT NULL DEFAULT 0,
 			next_attempt_at   TEXT,
 			brain_key         TEXT NOT NULL DEFAULT '',
-			purge_pending     INTEGER NOT NULL DEFAULT 0,
+			ready_at          TEXT,
 			created_at        TEXT NOT NULL,
 			updated_at        TEXT NOT NULL
 		)`,
@@ -135,6 +137,15 @@ func addThreadMemos(tx *sql.Tx) error {
 			days        INTEGER NOT NULL,
 			due_seen_at TEXT NOT NULL,
 			PRIMARY KEY (principal, session_key)
+		)`,
+		`CREATE TABLE IF NOT EXISTS thread_outbox (
+			id         INTEGER PRIMARY KEY AUTOINCREMENT,
+			kind       TEXT NOT NULL,
+			principal  TEXT NOT NULL,
+			ref        TEXT NOT NULL DEFAULT '',
+			payload    TEXT NOT NULL DEFAULT '',
+			attempts   INTEGER NOT NULL DEFAULT 0,
+			created_at TEXT NOT NULL
 		)`,
 		`CREATE TABLE IF NOT EXISTS thread_retention_meta (
 			name  TEXT PRIMARY KEY,

@@ -1,5 +1,7 @@
 package config
 
+import "strings"
+
 // ThreadsConfig configures thread sync for rich clients (docs/rich-client.md,
 // "Threads"). Every field is optional.
 type ThreadsConfig struct {
@@ -20,9 +22,16 @@ type ThreadsConfig struct {
 	// prepared, no model calls are made), "verbatim" (only threads whose
 	// whole transcript is their memo may be deleted) or "on" (summarised
 	// threads too). After a change from off, nothing is deleted for 14
-	// days. Risky: changed only by the owner in the config (update_config
-	// approval), never from a client.
+	// days; after a change to on, no summarised thread for 14 days. The
+	// owner's alone: update_config refuses it (edit the file, then
+	// `conduit config accept`), and no client can set it.
 	Deletion string `json:"deletion,omitempty"`
+
+	// SummaryReviewDays is how long a summary memo is ready before its
+	// thread may be deleted, so the owner can read it first (verbatim
+	// memos, which hold every user and assistant message, are exempt).
+	// Unset means 7; at least 1, at most 365. Refused by update_config.
+	SummaryReviewDays *int `json:"summary_review_days,omitempty"`
 
 	// MemoMaxCallsPerRun bounds the summariser's model calls in one
 	// retention run (the start run, the daily run); a summary that needs
@@ -45,6 +54,7 @@ type ThreadsConfig struct {
 
 // Memo defaults.
 const (
+	DefaultSummaryReviewDays  = 7
 	DefaultMemoMaxCallsPerRun = 200
 	DefaultMemoDailyUSD       = 1.0
 )
@@ -71,6 +81,14 @@ func (t ThreadsConfig) EffectiveDeletion() string {
 		return t.Deletion
 	}
 	return DeletionOff
+}
+
+// EffectiveSummaryReviewDays returns summary_review_days or its default.
+func (t ThreadsConfig) EffectiveSummaryReviewDays() int {
+	if t.SummaryReviewDays == nil {
+		return DefaultSummaryReviewDays
+	}
+	return *t.SummaryReviewDays
 }
 
 // EffectiveMemoDailyUSD returns memo_daily_usd or its default.
@@ -116,6 +134,9 @@ func validateThreads(me *multiError, t ThreadsConfig) {
 	default:
 		me.add("threads.deletion must be off, verbatim or on (got %q)", t.Deletion)
 	}
+	if t.SummaryReviewDays != nil && (*t.SummaryReviewDays < 1 || *t.SummaryReviewDays > 365) {
+		me.add("threads.summary_review_days must be 1 to 365 (got %d)", *t.SummaryReviewDays)
+	}
 	if t.MemoMaxCallsPerRun < 0 || t.MemoMaxCallsPerRun > 10000 {
 		me.add("threads.memo_max_calls_per_run must be 0 (default 200) to 10000 (got %d)", t.MemoMaxCallsPerRun)
 	}
@@ -125,4 +146,34 @@ func validateThreads(me *multiError, t ThreadsConfig) {
 	if !validRetentionChoice(t.MemberMaxRetentionDays) {
 		me.add("threads.member_max_retention_days must be one of 7, 30, 90, 180, 365 or 0 (no bound) (got %d)", t.MemberMaxRetentionDays)
 	}
+}
+
+// IsThreadDeletionKey reports whether a config key path is
+// threads.deletion or threads.summary_review_days (update_config refuses
+// them outright: the owner edits the file and runs `conduit config
+// accept`).
+func IsThreadDeletionKey(path []string) bool {
+	return len(path) > 1 && strings.EqualFold(path[0], "threads") &&
+		(strings.EqualFold(path[1], "deletion") || strings.EqualFold(path[1], "summary_review_days"))
+}
+
+// ThreadDeletionChanged reports whether next, compared with old, changes
+// the deletion mode or the summary review, or shortens the default
+// archive retention (raising it is allowed).
+func ThreadDeletionChanged(old, next *Config) bool {
+	if old == nil || next == nil {
+		return old != next
+	}
+	o, n := old.Threads, next.Threads
+	return o.EffectiveDeletion() != n.EffectiveDeletion() ||
+		o.EffectiveSummaryReviewDays() != n.EffectiveSummaryReviewDays() ||
+		retentionRank(n.EffectiveArchiveRetentionDays()) < retentionRank(o.EffectiveArchiveRetentionDays())
+}
+
+// retentionRank orders retention days with 0 (forever) longest.
+func retentionRank(d int) int {
+	if d == 0 {
+		return 1 << 30
+	}
+	return d
 }

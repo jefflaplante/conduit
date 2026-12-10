@@ -57,7 +57,7 @@ type Memo struct {
 	Attempts        int
 	NextAttempt     time.Time
 	BrainKey        string
-	PurgePending    bool // search.db rows of the deleted session still to purge
+	ReadyAt         time.Time // when it became ready (trusted time); summaries wait SummaryReview from here
 	CreatedAt       time.Time
 	UpdatedAt       time.Time
 }
@@ -98,20 +98,19 @@ func sameTime(a, b time.Time) bool { return formatTime(a) == formatTime(b) }
 const memoCols = `id, principal, thread_id, session_key, title, COALESCE(thread_created_at, ''), COALESCE(archived_at, ''),
 	COALESCE(deleted_at, ''), message_count, epoch, cov_messages, last_rowid, cov_chars, kind, coverage, chunks_read,
 	chars_read, total_chars, progress, summary, notes, media_ids, model, cost_usd, state, reason, attempts,
-	COALESCE(next_attempt_at, ''), brain_key, purge_pending, created_at, updated_at`
+	COALESCE(next_attempt_at, ''), brain_key, COALESCE(ready_at, ''), created_at, updated_at`
 
 func scanMemo(r scanner) (Memo, error) {
 	var m Memo
-	var created, archived, deleted, next, mc, mu, progress, media string
-	var purge int
+	var created, archived, deleted, next, mc, mu, progress, media, ready string
 	err := r.Scan(&m.ID, &m.Principal, &m.ThreadID, &m.SessionKey, &m.Title, &created, &archived, &deleted,
 		&m.MessageCount, &m.Cov.Epoch, &m.Cov.Messages, &m.Cov.LastRowID, &m.Cov.Chars, &m.Kind, &m.Coverage,
 		&m.ChunksRead, &m.CharsRead, &m.TotalChars, &progress, &m.Summary, &m.Notes, &media, &m.Model, &m.CostUSD,
-		&m.State, &m.Reason, &m.Attempts, &next, &m.BrainKey, &purge, &mc, &mu)
+		&m.State, &m.Reason, &m.Attempts, &next, &m.BrainKey, &ready, &mc, &mu)
 	m.ThreadCreatedAt, m.ArchivedAt, m.DeletedAt = parseTime(created), parseTime(archived), parseTime(deleted)
 	m.Cov.ArchivedAt = m.ArchivedAt
 	m.NextAttempt, m.CreatedAt, m.UpdatedAt = parseTime(next), parseTime(mc), parseTime(mu)
-	m.Progress, m.PurgePending = decodeProgress(progress), purge != 0
+	m.Progress, m.ReadyAt = decodeProgress(progress), parseTime(ready)
 	if media != "" {
 		m.MediaIDs = MediaIDs(media, nil)
 	}
@@ -238,18 +237,6 @@ func (s *Store) SearchMemos(ctx context.Context, principalID, query string, limi
 		out = append(out, m)
 	}
 	return out, rows.Err()
-}
-
-// DeleteMemo deletes one of principalID's memos and returns it (the caller
-// removes its Brain entry). A memo of a thread that still exists only
-// means a new memo is needed before that thread can be deleted.
-func (s *Store) DeleteMemo(ctx context.Context, principalID, id string) (Memo, error) {
-	m, err := s.Memo(ctx, principalID, id)
-	if err != nil {
-		return m, err
-	}
-	_, err = s.db.ExecContext(ctx, `DELETE FROM thread_memos WHERE principal = ? AND id = ?`, principalID, id)
-	return m, err
 }
 
 // MemoSpend returns what principalID's memo calls cost on day

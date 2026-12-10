@@ -12,6 +12,7 @@ import (
 
 	"conduit/internal/ai"
 	"conduit/internal/auth"
+	"conduit/internal/config"
 	"conduit/internal/datadir"
 	"conduit/internal/members"
 	"conduit/internal/principal"
@@ -145,6 +146,15 @@ type memoSession struct {
 
 func memoDay(t time.Time) string { return t.UTC().Format("2006-01-02") }
 
+// today is the memo spend day by the trusted clock (a wall clock set
+// ahead or back cannot open a fresh day's cap).
+func (s *memoSession) today() string {
+	if c := s.g.threadsSvc.clock; c != nil {
+		return memoDay(c.Now())
+	}
+	return memoDay(time.Now())
+}
+
 // checkBudget refuses (reason budget) once the owner's daily cap or the
 // member's budget is reached. Spend is recorded after every call, so
 // nothing is running.
@@ -155,7 +165,7 @@ func (s *memoSession) checkBudget(ctx context.Context) error {
 		}
 		return nil
 	}
-	spent, err := s.g.threadsSvc.store.MemoSpend(ctx, principal.OwnerID, memoDay(time.Now()))
+	spent, err := s.g.threadsSvc.store.MemoSpend(ctx, principal.OwnerID, s.today())
 	if err != nil {
 		return refuse(threads.ReasonStoreError, err)
 	}
@@ -176,7 +186,7 @@ func (s *memoSession) charge(ctx context.Context, usd float64) {
 		gatewayTurnMembers{s.g}.MemberTurnCost(s.p, usd)
 		return
 	}
-	if err := s.g.threadsSvc.store.AddMemoSpend(context.WithoutCancel(ctx), principal.OwnerID, memoDay(time.Now()), usd); err != nil {
+	if err := s.g.threadsSvc.store.AddMemoSpend(context.WithoutCancel(ctx), principal.OwnerID, s.today(), usd); err != nil {
 		s.g.logger.Warn("threads: memo spend not recorded", "error", err)
 	}
 }
@@ -195,12 +205,19 @@ func (s *memoSession) Call(ctx context.Context, prompt string) (threads.Answer, 
 		Model:     s.model,
 		MaxTokens: memoMaxTokens,
 	})
-	if resp != nil {
+	switch {
+	case resp != nil && (err == nil || resp.Usage.PromptTokens+resp.Usage.CompletionTokens > 0):
 		usd := resp.Usage.CostUSD
 		if err != nil {
 			// A failed call that still reports usage is charged too.
 			usd, _ = g.ai.TurnCost(s.provider, s.model, resp.Usage)
 		}
+		s.charge(ctx, usd)
+	case err != nil && (ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)):
+		// Cancelled with no usage reported: the provider may still have
+		// done the work. Charge an estimate from the request size (about
+		// four characters a token) and a full answer.
+		usd, _ := g.ai.TurnCost(s.provider, s.model, memoEstimate(prompt))
 		s.charge(ctx, usd)
 	}
 	if err != nil {
@@ -214,6 +231,13 @@ func (s *memoSession) Call(ctx context.Context, prompt string) (threads.Answer, 
 		stop = resp.FinishReason
 	}
 	return threads.Answer{Text: resp.Content, Stop: stop, Partial: resp.Partial}, nil
+}
+
+// memoEstimate is the usage charged for a cancelled call that reported
+// none: the prompt at about four characters a token and a full answer.
+func memoEstimate(prompt string) ai.Usage {
+	in := len(prompt)/4 + 1
+	return ai.Usage{PromptTokens: in, CompletionTokens: memoMaxTokens, TotalTokens: in + memoMaxTokens}
 }
 
 func (s *memoSession) Model() string  { return s.model }
@@ -251,7 +275,7 @@ func (g *Gateway) purgeThreadSearch(ctx context.Context, key string) error {
 
 // auditThreadEvent appends ev to <data_dir>/logs/threads.jsonl (the file
 // the CLI writes too).
-func (g *Gateway) auditThreadEvent(ev map[string]any) {
+func (g *Gateway) auditThreadEvent(ev map[string]any) error {
 	dataDir := ""
 	if g.config != nil {
 		dataDir = g.config.DataDir
@@ -263,6 +287,46 @@ func (g *Gateway) auditThreadEvent(ev map[string]any) {
 	if err != nil && g.logger != nil {
 		g.logger.Warn("threads: audit line not written", "error", err)
 	}
+	return err
+}
+
+// drainThreadOutbox does the work deletions queued (search purge, Brain
+// copy and its removal, audit lines); what fails stays queued for the
+// next run.
+func (g *Gateway) drainThreadOutbox(ctx context.Context) {
+	b := memoBrain{g}
+	res, err := g.threadSvc().store.DrainOutbox(ctx, threads.OutboxHandlers{
+		Purge: g.purgeThreadSearch,
+		BrainWrite: func(ctx context.Context, m threads.Memo) error {
+			return b.WriteMemo(ctx, m.Principal, threads.MemoBrainKey(m.ID), m)
+		},
+		BrainDelete: b.DeleteMemo,
+		Audit:       g.auditThreadEvent,
+	})
+	if err != nil || res.Failed > 0 {
+		g.logger.Warn("threads: queued work not finished (retried next run)", "failed", res.Failed, "error", err)
+	}
+}
+
+// sweepThreadSearch removes search.db message rows whose session no
+// longer exists (rows a purge missed); it fails closed like the purge.
+func (g *Gateway) sweepThreadSearch(ctx context.Context) (int, error) {
+	if g.search == nil || g.search.SearchDB == nil {
+		if err := g.purgeThreadSearch(ctx, ""); err != nil {
+			return 0, err
+		}
+		return 0, nil
+	}
+	return searchdb.PurgeOrphanMessages(ctx, g.sessions.DB(), g.search.SearchDB.DB())
+}
+
+// threadSummaryReview is threads.summary_review_days.
+func (g *Gateway) threadSummaryReview() time.Duration {
+	days := config.DefaultSummaryReviewDays
+	if g.config != nil {
+		days = g.config.Threads.EffectiveSummaryReviewDays()
+	}
+	return time.Duration(days) * 24 * time.Hour
 }
 
 // threadPruner builds the bounded retention routine.
@@ -283,9 +347,11 @@ func (g *Gateway) threadPruner(dryRun bool) *threads.Pruner {
 			defer svc.mu.Unlock()
 			fn()
 		},
-		Deleted: g.threadDeletedByRetention,
-		Purge:   g.purgeThreadSearch,
-		Audit:   g.auditThreadEvent,
+		Deleted:       g.threadDeletedByRetention,
+		Purge:         g.purgeThreadSearch,
+		Sweep:         g.sweepThreadSearch,
+		Audit:         g.auditThreadEvent,
+		SummaryReview: g.threadSummaryReview(),
 		Logf: func(format string, args ...any) {
 			g.logger.Warn(fmt.Sprintf(format, args...))
 		},
@@ -323,9 +389,15 @@ func (g *Gateway) threadRetentionRun(ctx context.Context) threads.Report {
 	for _, it := range rep.Items {
 		g.logger.Debug("threads: retention", "thread", it.ThreadID, "principal", it.Principal, "action", it.Action, "reason", it.Reason)
 	}
-	if rep.Due > 0 || rep.Clock != "" {
+	if rep.Clock != "" {
+		// Once per run, until the owner runs accept-clock.
+		g.logger.Warn("threads: retention clock anomaly: nothing is deleted until the owner checks the clock and runs `conduit thread retention accept-clock`",
+			"clock_anomaly", rep.Clock, "trusted_time", rep.Trusted)
+	}
+	if rep.Due > 0 || rep.Clock != "" || rep.Purged > 0 || rep.OutboxLeft > 0 || rep.Orphans > 0 {
 		g.logger.Info("threads: retention run", "due", rep.Due, "deleted", rep.Deleted, "memos_written", rep.MemosWritten,
-			"model_calls", rep.ModelCalls, "clock_anomaly", rep.Clock, "deletion", rep.Mode)
+			"model_calls", rep.ModelCalls, "clock_anomaly", rep.Clock, "deletion", rep.Mode, "purged", rep.Purged,
+			"outbox_left", rep.OutboxLeft, "search_orphans_purged", rep.Orphans)
 	}
 	return rep
 }

@@ -261,37 +261,37 @@ running); clients delete their own memos with thread_memo_delete.`,
 			if !threads.ValidMemoID(args[0]) {
 				return fmt.Errorf("not a memo id: %q", args[0])
 			}
-			db, cfg, err := openMemoStore()
+			db, _, err := openMemoStore()
 			if err != nil {
 				return err
 			}
 			defer db.Close()
 			store := threads.NewStore(db)
-			if m, err := store.Memo(cmd.Context(), p.ID, args[0]); err == nil && m.PurgePending {
-				if env, err := loadMaintenanceEnv(); err == nil {
-					if sdb := openSearchIndex(env); sdb != nil {
-						_, _ = searchdb.PurgeSessionMessages(cmd.Context(), sdb, []string{m.SessionKey})
-						sdb.Close()
-					}
-				}
-			}
-			m, err := store.DeleteMemo(cmd.Context(), p.ID, args[0])
+			// One transaction: the row goes, the removal of its Brain copy
+			// (by its deterministic key: also a copy whose key was never
+			// recorded) and the audit line are queued; a pending search
+			// purge of its session stays queued on its own.
+			m, err := store.DeleteMemo(cmd.Context(), p.ID, args[0], map[string]any{"event": "memo_deleted", "by": "cli"})
 			if err != nil {
 				return fmt.Errorf("memo %s of %s: %w", args[0], p.ID, err)
 			}
-			if err := auditThread(cfg, map[string]any{"event": "memo_deleted", "by": "cli", "principal": m.Principal,
-				"memo": m.ID, "thread": m.ThreadID}); err != nil {
-				fmt.Fprintf(cmd.ErrOrStderr(), "Warning: not audited: %v\n", err)
-			}
 			out := cmd.OutOrStdout()
 			fmt.Fprintf(out, "Deleted memo %s of %s.\n", m.ID, p.ID)
-			// By its deterministic key: also a copy whose key was never
-			// recorded. A missing Brain file means there is no copy.
-			key := threads.MemoBrainKey(m.ID)
-			if err := deleteMemoBrainCLI(cfg, p, key); err == nil {
+			env, err := loadMaintenanceEnv()
+			if err != nil {
+				fmt.Fprintf(out, "Its Brain copy and audit line are queued for the gateway's next run: %v\n", err)
+				return nil
+			}
+			var sdb *sql.DB
+			if sdb = openSearchIndex(env); sdb != nil {
+				defer sdb.Close()
+			}
+			res, err := store.DrainOutbox(cmd.Context(), cliOutbox(env, sdb, cmd.ErrOrStderr()))
+			switch {
+			case err != nil || res.Failed+res.Left > 0:
+				fmt.Fprintf(out, "%d queued step(s) (Brain copy, search rows, audit) stay queued for the gateway's next run.\n", res.Failed+res.Left)
+			default:
 				fmt.Fprintln(out, "Its Brain copy, if any, was deleted.")
-			} else if !os.IsNotExist(err) {
-				fmt.Fprintf(out, "Its Brain copy (%s) was not deleted: %v\n", key, err)
 			}
 			return nil
 		},

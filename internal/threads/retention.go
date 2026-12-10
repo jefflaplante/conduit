@@ -44,6 +44,9 @@ type RetentionPolicy struct {
 	// MemberMaxDays bounds members' retention (0 = no bound: forever
 	// allowed).
 	MemberMaxDays int
+	// SummaryReview is threads.summary_review_days (for showing the
+	// earliest deletion; 0 = DefaultSummaryReview).
+	SummaryReview time.Duration
 }
 
 // longer reports whether a keeps longer than b (Forever is longest).

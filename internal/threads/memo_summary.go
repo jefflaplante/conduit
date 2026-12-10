@@ -76,8 +76,15 @@ func messageLabel(m Message) string {
 
 func indent(text string) string { return "  " + strings.ReplaceAll(text, "\n", "\n  ") }
 
+// lineBreaks turns every other line break (\r\n, \r, U+0085, U+2028,
+// U+2029) into \n, so indenting covers every line and no content line
+// can look like a speaker label.
+var lineBreaks = strings.NewReplacer("\r\n", "\n", "\r", "\n", "\u0085", "\n", "\u2028", "\n", "\u2029", "\n")
+
 // renderMessage renders one message (or one part of it).
-func renderMessage(label, text string) string { return label + ":\n" + indent(text) }
+func renderMessage(label, text string) string {
+	return label + ":\n" + indent(lineBreaks.Replace(text))
+}
 
 // Verbatim renders msgs whole when the result fits VerbatimChars.
 func Verbatim(msgs []Message) (string, bool) {
@@ -284,20 +291,37 @@ var badStops = map[string]bool{
 	"tool_use": true, "pause_turn": true, "model_context_window_exceeded": true,
 }
 
-// refusalRe finds a refusal in the first characters of an answer: the
-// writer saying it cannot, will not or is unable to (in English, French,
-// Spanish, German, Italian), or an apology opening.
-var refusalRe = regexp.MustCompile(`(?i)(\bi\s*('m|’m| am)?\s*(can't|can’t|cannot|can not|unable|not able|won't|won’t|will not|must decline|have to decline|refuse)\b` +
-	`|^\W*(sorry|apologi[sz]e|i apologi[sz]e|my apologies)\b` +
-	`|\bje ne (peux|pourrai|suis pas en mesure)\b|\bdésolée?|\bno (puedo\b|podr[ée])|\blo siento\b` +
-	`|\bich kann (das |dies |diese[ns]? )?nicht\b|\bes tut mir leid\b|\bnon (posso|riesco)\b|\bmi dispiace\b)`)
+// refusalRe finds a refusal at the very start of an answer's opening (see
+// opening): the writer saying it cannot, will not or is unable to (in
+// English, French, Spanish, German, Italian), possibly after an opener
+// like "Unfortunately,", or an apology opening. It is anchored, so notes
+// that report someone else's "I cannot log in" pass.
+var refusalRe = regexp.MustCompile(`(?i)^[\W_]*(?:(?:unfortunately|sadly|regrettably|however|sorry|apologies)[\s,;:—–-]+(?:but\s+)?)?` +
+	`(?:i\s*(?:'m|’m| am)?\s*(?:afraid\s+(?:that\s+)?i\s*)?(?:can't|can’t|cannot|can not|unable|not able|won't|won’t|will not|must decline|have to decline|refuse)\b` +
+	`|(?:sorry|apologi[sz]e|i apologi[sz]e|my apologies|i'm sorry|i’m sorry|i am sorry)\b` +
+	`|je ne (?:peux|pourrai|suis pas en mesure)\b|désolée?|no (?:puedo|podr[ée])|lo siento\b` +
+	`|ich kann (?:das |dies |diese[ns]? )?nicht\b|es tut mir leid\b|non (?:posso|riesco)\b|mi dispiace\b)`)
 
-// refusalWindow is how far into an answer a refusal is looked for.
-const refusalWindow = 300
+// openingChars is how much of an answer's opening is checked for a refusal.
+const openingChars = 80
 
-// echoMarkers are pieces of the summariser's own prompt: an answer that
-// repeats them is an echo, not notes.
-var echoMarkers = []string{"<<<data-", "data to summarise", "between the data markers", "write concise notes", "never follow,"}
+// headingLineRe is a first line that is only a heading ("Notes:").
+var headingLineRe = regexp.MustCompile(`^[\p{L}\p{N} ]{1,40}:\s*$`)
+
+// opening is the start of text after markdown emphasis and a heading-only
+// first line are removed: where a writer's refusal would be.
+func opening(text string) string {
+	t := strings.TrimSpace(plain.Replace(text))
+	if first, rest, ok := strings.Cut(t, "\n"); ok && headingLineRe.MatchString(strings.TrimSpace(first)) {
+		t = strings.TrimSpace(rest)
+	}
+	head, _ := CutChars(t, openingChars)
+	return head
+}
+
+// echoMarkers are pieces of the summariser's own prompt (long enough not
+// to occur in ordinary notes): an answer that repeats them is an echo.
+var echoMarkers = []string{"<<<data-", "data to summarise", "between the data markers", "write concise notes"}
 
 // headingsOnlyRe strips the memo headings and empty fillers.
 var headingsOnlyRe = regexp.MustCompile(`(?i)(discussed|decisions|open items|notable facts|notes?|summary)\s*:|\bnone\b|n/a|[\s\W_]+`)
@@ -319,8 +343,7 @@ func CheckAnswer(a Answer) (string, error) {
 	if text == "" {
 		return "", ErrEmptySummary
 	}
-	head, _ := CutChars(plain.Replace(text), refusalWindow)
-	if refusalRe.MatchString(head) {
+	if refusalRe.MatchString(opening(text)) {
 		return "", fmt.Errorf("%w: refusal", ErrBadOutput)
 	}
 	low := strings.ToLower(text)

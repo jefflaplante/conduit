@@ -40,7 +40,7 @@ func (p *Pruner) writeMemo(ctx context.Context, t Thread, cov Coverage, prev Mem
 				media = appendMedia(media, m.Media)
 			}
 			memo, err := p.Store.SaveMemo(wctx, t, cov, MemoResult{Summary: text, Kind: MemoKindVerbatim,
-				CharsRead: total, TotalChars: total, MediaIDs: media})
+				CharsRead: total, TotalChars: total, MediaIDs: media, At: now})
 			if err != nil {
 				p.logf("threads: memo of %s/%s not saved: %v", t.Principal, t.ID, err)
 				return Memo{}, "", ReasonStoreError
@@ -128,7 +128,7 @@ func (p *Pruner) writeMemo(ctx context.Context, t Thread, cov Coverage, prev Mem
 		return Memo{}, "", r
 	}
 	memo, err := p.Store.SaveMemo(wctx, t, cov, MemoResult{Summary: summary, Kind: MemoKindSummary, Model: sess.Model(), CostUSD: cost,
-		ChunksRead: prog.ChunksRead, CharsRead: prog.CharsRead, TotalChars: prog.TotalChars, Notes: prog.EvidenceText(), MediaIDs: media})
+		ChunksRead: prog.ChunksRead, CharsRead: prog.CharsRead, TotalChars: prog.TotalChars, Notes: prog.EvidenceText(), MediaIDs: media, At: now})
 	if err != nil {
 		p.logf("threads: memo of %s/%s not saved: %v", t.Principal, t.ID, err)
 		return Memo{}, "", ReasonStoreError

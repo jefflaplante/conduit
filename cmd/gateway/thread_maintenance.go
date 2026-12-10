@@ -29,8 +29,9 @@ import (
 //
 // It then writes verbatim memos only (never a summary: no model calls from
 // the CLI), deletes due threads whose memo covers them past the grace
-// recorded by the gateway, retries pending search purges and sweeps
-// search.db rows of sessions that no longer exist. The delete
+// recorded by the gateway, does the queued work it can (search purges and
+// audit lines; Brain copies wait for the gateway) and sweeps search.db
+// rows of sessions that no longer exist. The delete
 // transaction's own checks are its safety; a running turn cannot be seen.
 type threadRetentionTask struct {
 	db       *sql.DB
@@ -45,7 +46,7 @@ type threadRetentionTask struct {
 	offline        bool
 	running        func() bool
 	agent          func() string // why this looks like the agent's shell ("" if not)
-	audit          func(ev map[string]any)
+	audit          func(ev map[string]any) error
 }
 
 func (t *threadRetentionTask) Name() string { return "thread_retention" }
@@ -59,9 +60,8 @@ func (t *threadRetentionTask) IsDestructive() bool { return t.offline && !t.dryR
 // ThreadRetentionReport is the task's Details.
 type ThreadRetentionReport struct {
 	threads.Report
-	DryRun        bool   `json:"dry_run"`
-	Note          string `json:"note,omitempty"`
-	OrphansPurged int    `json:"orphan_sessions_purged"`
+	DryRun bool   `json:"dry_run"`
+	Note   string `json:"note,omitempty"`
 }
 
 func (t *threadRetentionTask) Execute(ctx context.Context) maintenance.TaskResult {
@@ -119,18 +119,19 @@ func (t *threadRetentionTask) Execute(ctx context.Context) maintenance.TaskResul
 			_, err := searchdb.PurgeSessionMessages(ctx, sdb, []string{key})
 			return err
 		},
+		Sweep: func(ctx context.Context) (int, error) {
+			sdb := search()
+			if sdb == nil && t.searchExpected != nil && t.searchExpected() {
+				return 0, errors.New("the search index is configured but could not be opened")
+			}
+			return searchdb.PurgeOrphanMessages(ctx, t.db, sdb)
+		},
 		Audit: t.audit,
 	}
 	r, err := p.Run(ctx)
 	rep.Report = r
 	if err != nil {
 		return maintenance.TaskResult{Success: false, Error: err, Details: rep, Message: "Retention run failed."}
-	}
-	if !rep.DryRun {
-		rep.OrphansPurged, err = purgeSearchOrphans(ctx, t.db, search())
-		if err != nil {
-			return maintenance.TaskResult{Success: false, Error: err, Details: rep, Message: "Search orphan sweep failed."}
-		}
 	}
 	msg := fmt.Sprintf("%d archived thread(s) past retention, %d deleted.", r.Due, r.Deleted)
 	if rep.DryRun {
@@ -142,40 +143,14 @@ func (t *threadRetentionTask) Execute(ctx context.Context) maintenance.TaskResul
 	return maintenance.TaskResult{Success: true, Details: rep, Message: msg}
 }
 
-// purgeSearchOrphans removes search.db message rows whose session no
-// longer exists in gateway.db (a purge that never ran or was lost).
-func purgeSearchOrphans(ctx context.Context, db, searchDB *sql.DB) (int, error) {
-	keys, err := searchdb.SessionKeys(ctx, searchDB)
-	if err != nil || len(keys) == 0 {
-		return 0, err
-	}
-	var gone []string
-	for _, k := range keys {
-		var n int
-		if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sessions WHERE key = ?`, k).Scan(&n); err != nil {
-			return 0, err
-		}
-		if n == 0 {
-			gone = append(gone, k)
-		}
-	}
-	if len(gone) == 0 {
-		return 0, nil
-	}
-	if _, err := searchdb.PurgeSessionMessages(ctx, searchDB, gone); err != nil {
-		return 0, err
-	}
-	return len(gone), nil
-}
-
 // printThreadRetention prints the plan or the run, one line per due
 // thread (principal/id, what happened and why; never titles).
 func printThreadRetention(out io.Writer, rep *ThreadRetentionReport) {
 	if rep.Note != "" {
 		fmt.Fprintf(out, "Note: %s.\n", rep.Note)
 	}
-	if rep.OrphansPurged > 0 {
-		fmt.Fprintf(out, "Search rows of %d session(s) that no longer exist were purged.\n", rep.OrphansPurged)
+	if rep.Orphans > 0 {
+		fmt.Fprintf(out, "Search rows of %d session(s) that no longer exist were purged.\n", rep.Orphans)
 	}
 	for _, it := range rep.Items {
 		line := fmt.Sprintf("  %s/%s: %s", it.Principal, it.ThreadID, it.Action)

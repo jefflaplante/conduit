@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"errors"
+	"time"
 
 	"conduit/internal/media"
 	"conduit/internal/principal"
@@ -207,9 +208,14 @@ func (g *Gateway) threadSettingsFrame(ctx context.Context, principalID, requestI
 	if p.IsMember() {
 		out.MaxDays = svc.policy.MemberMaxDays
 	}
-	if out.Deletion != threads.DeletionOff {
-		if _, _, _, enabled, err := svc.store.ClockStatus(ctx); err == nil {
-			out.DeletionEnabledAt = rfc3339(enabled)
+	out.SummaryReviewDays = int(g.threadSummaryReview() / (24 * time.Hour))
+	if st, err := svc.store.RetentionStatus(ctx); err == nil {
+		out.ClockAnomaly = st.Anomaly
+		if out.Deletion != threads.DeletionOff {
+			out.DeletionEnabledAt = rfc3339(st.EnabledAt)
+		}
+		if out.Deletion == threads.DeletionOn {
+			out.SummariesEnabledAt = rfc3339(st.SummariesEnabledAt)
 		}
 	}
 	return out

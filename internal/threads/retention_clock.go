@@ -24,11 +24,16 @@ import (
 //
 // A run whose wall clock is behind the trusted time (minus ClockSkew), or
 // ahead of it by more than MaxClockJump, is an anomaly: deletion is
-// suspended (memos may still be prepared), every thread_due record is
-// cleared so the grace is measured again, and the wall time is not
-// recorded. A gateway down for a month therefore lags: deletion waits
-// until restarts or accept-clock bring the trusted time within
-// MaxClockJump of the wall clock.
+// suspended (verbatim memos may still be prepared, no model calls), every
+// thread_due record is cleared so the grace is measured again, and the
+// wall time is not recorded. A ClockJump is remembered (clock_anomaly in
+// thread_retention_meta): until the owner's accept-clock, restarts earn
+// no credit and every reading reports it, so the trusted time never
+// converges onto a wall clock that is wrong (it still advances with the
+// monotonic clock within a process). A gateway down for longer than
+// MaxClockJump therefore needs accept-clock before anything is deleted.
+// ClockBehind clears by itself once the wall clock passes the trusted
+// time again (a slow clock cannot make anything deletable sooner).
 
 // Clock bounds.
 const (
@@ -36,8 +41,14 @@ const (
 	ClockSkew     = 5 * time.Minute
 	RestartCredit = 36 * time.Hour
 	// EnableGrace: nothing is deleted until this long after deletion was
-	// enabled (threads.deletion changed from off).
+	// enabled (threads.deletion changed from off), and no thread with a
+	// summary memo until this long after summaries were enabled
+	// (threads.deletion changed to on).
 	EnableGrace = 14 * 24 * time.Hour
+	// Summary review (threads.summary_review_days): a summary memo is
+	// ready this long before its thread may be deleted.
+	DefaultSummaryReview = 7 * 24 * time.Hour
+	MinSummaryReview     = 24 * time.Hour
 )
 
 // Clock anomalies.
@@ -54,6 +65,11 @@ const (
 	metaCredit    = "restart_credit_at"
 	metaMode      = "deletion_mode"
 	metaEnabledAt = "deletion_enabled_at"
+	// summaries_enabled_at: when threads.deletion became on (summary
+	// memos, which lose detail, may lead to deletion).
+	metaSummaryEnabledAt = "summaries_enabled_at"
+	// clock_anomaly: a ClockJump seen and not yet accepted.
+	metaAnomaly = "clock_anomaly"
 )
 
 func metaString(ctx context.Context, q querier, name string) (string, error) {
@@ -115,9 +131,15 @@ func (c *TrustedClock) Read(ctx context.Context) (ClockReading, error) {
 	if err != nil {
 		return r, err
 	}
+	persisted, err := metaString(ctx, db, metaAnomaly)
+	if err != nil {
+		return r, err
+	}
 	if c.ReadOnly {
 		r.Trusted = stored
 		switch {
+		case persisted != "" && !stored.IsZero():
+			r.Anomaly = persisted
 		case stored.IsZero():
 			r.Trusted, r.Anomaly = wall, ClockUntrusted
 		case wall.Before(stored.Add(-ClockSkew)):
@@ -136,9 +158,13 @@ func (c *TrustedClock) Read(ctx context.Context) (ClockReading, error) {
 	}
 	cand := stored
 	credit := time.Time{}
-	if c.have {
+	switch {
+	case c.have:
 		cand = c.lastTrusted.Add(mono - c.lastMono)
-	} else {
+	case persisted != "":
+		// An unaccepted jump: no restart credit (the wall clock is not
+		// trusted for elapsed time).
+	default:
 		lastWall, err := metaTime(ctx, db, metaWall)
 		if err != nil {
 			return r, err
@@ -160,19 +186,46 @@ func (c *TrustedClock) Read(ctx context.Context) (ClockReading, error) {
 	}
 	r.Trusted = cand
 	switch {
+	case persisted != "":
+		r.Anomaly = persisted
 	case wall.Before(stored.Add(-ClockSkew)):
 		r.Anomaly = ClockBehind
 	case wall.Sub(cand) > MaxClockJump:
 		r.Anomaly = ClockJump
 	}
 	if r.Anomaly != "" {
-		// Suspend: forget every due record, keep the wall time unrecorded.
+		// Suspend: forget every due record, keep the wall time unrecorded,
+		// and remember a jump until accept-clock.
 		if err := clearAllDue(ctx, db); err != nil {
 			return r, err
+		}
+		if r.Anomaly == ClockJump && persisted == "" {
+			if err := setMeta(ctx, db, metaAnomaly, ClockJump); err != nil {
+				return r, err
+			}
 		}
 		return r, c.record(ctx, cand, time.Time{}, credit, mono)
 	}
 	return r, c.record(ctx, cand, wall, credit, mono)
+}
+
+// Now is the trusted time without reading or recording anything: this
+// process's last reading advanced by the monotonic time since, else the
+// stored trusted time, else the wall clock (nothing trusted yet). For
+// display and for the memo spend day.
+func (c *TrustedClock) Now() time.Time {
+	c.mu.Lock()
+	have, lastMono, lastTrusted := c.have, c.lastMono, c.lastTrusted
+	c.mu.Unlock()
+	if have && c.Mono != nil {
+		return lastTrusted.Add(c.Mono() - lastMono)
+	}
+	if c.Store != nil {
+		if t, err := metaTime(context.Background(), c.Store.db, metaTrusted); err == nil && !t.IsZero() {
+			return t
+		}
+	}
+	return c.Wall()
 }
 
 // record persists the trusted time (and the wall time and restart credit
@@ -200,7 +253,7 @@ func (c *TrustedClock) record(ctx context.Context, trusted, wall, credit time.Ti
 // `conduit thread retention accept-clock`) and clears every due record,
 // so the grace is measured again from now.
 func (s *Store) AcceptClock(ctx context.Context, wall time.Time) error {
-	for _, kv := range [][2]string{{metaTrusted, formatTime(wall)}, {metaWall, formatTime(wall)}, {metaCredit, formatTime(wall)}} {
+	for _, kv := range [][2]string{{metaTrusted, formatTime(wall)}, {metaWall, formatTime(wall)}, {metaCredit, formatTime(wall)}, {metaAnomaly, ""}} {
 		if err := setMeta(ctx, s.db, kv[0], kv[1]); err != nil {
 			return err
 		}
@@ -208,20 +261,33 @@ func (s *Store) AcceptClock(ctx context.Context, wall time.Time) error {
 	return clearAllDue(ctx, s.db)
 }
 
-// ClockStatus returns the stored trusted time, the wall time it was
-// recorded with, and the deletion mode and when it was enabled.
-func (s *Store) ClockStatus(ctx context.Context) (trusted, wall time.Time, mode string, enabled time.Time, err error) {
-	if trusted, err = metaTime(ctx, s.db, metaTrusted); err != nil {
-		return
+// RetentionStatus is what the CLI and thread_settings show of retention.
+type RetentionStatus struct {
+	Trusted            time.Time // the stored trusted time
+	Wall               time.Time // the wall time it was recorded with
+	Mode               string    // the deletion mode last applied
+	EnabledAt          time.Time // when deletion was enabled
+	SummariesEnabledAt time.Time // when deletion with summaries was enabled
+	Anomaly            string    // an unaccepted ClockJump, else ""
+}
+
+// RetentionStatus returns the stored retention state.
+func (s *Store) RetentionStatus(ctx context.Context) (RetentionStatus, error) {
+	var st RetentionStatus
+	var err error
+	for _, f := range []struct {
+		name string
+		t    *time.Time
+	}{{metaTrusted, &st.Trusted}, {metaWall, &st.Wall}, {metaEnabledAt, &st.EnabledAt}, {metaSummaryEnabledAt, &st.SummariesEnabledAt}} {
+		if *f.t, err = metaTime(ctx, s.db, f.name); err != nil {
+			return st, err
+		}
 	}
-	if wall, err = metaTime(ctx, s.db, metaWall); err != nil {
-		return
+	if st.Mode, err = metaString(ctx, s.db, metaMode); err != nil {
+		return st, err
 	}
-	if mode, err = metaString(ctx, s.db, metaMode); err != nil {
-		return
-	}
-	enabled, err = metaTime(ctx, s.db, metaEnabledAt)
-	return
+	st.Anomaly, err = metaString(ctx, s.db, metaAnomaly)
+	return st, err
 }
 
 func clearAllDue(ctx context.Context, x execer) error {
@@ -233,7 +299,9 @@ func clearAllDue(ctx context.Context, x execer) error {
 // now and returns when deletion was enabled (zero while it is off). A
 // change from off (or the first start with deletion enabled) records now
 // as the enable time and clears every due record, so nothing is deleted
-// before now + EnableGrace and the two-phase grace starts again.
+// before now + EnableGrace and the two-phase grace starts again. A change
+// to on from anything else also records now as the time summaries were
+// enabled: a thread whose memo is a summary waits EnableGrace from then.
 func (s *Store) ApplyDeletionMode(ctx context.Context, mode string, now time.Time) (time.Time, error) {
 	prev, err := metaString(ctx, s.db, metaMode)
 	if err != nil {
@@ -251,6 +319,11 @@ func (s *Store) ApplyDeletionMode(ctx context.Context, mode string, now time.Tim
 				return time.Time{}, err
 			}
 			if err := clearAllDue(ctx, s.db); err != nil {
+				return time.Time{}, err
+			}
+		}
+		if mode == DeletionOn {
+			if err := setMeta(ctx, s.db, metaSummaryEnabledAt, formatTime(now)); err != nil {
 				return time.Time{}, err
 			}
 		}

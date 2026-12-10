@@ -79,23 +79,19 @@ func (b memoBrain) WriteMemo(ctx context.Context, principalID, key string, m thr
 }
 
 // DeleteMemo removes a memo's Brain copy (threads.BrainWriter).
-func (b memoBrain) DeleteMemo(ctx context.Context, principalID, key string) {
-	b.g.deleteMemoBrainKey(ctx, principalID, key)
+func (b memoBrain) DeleteMemo(ctx context.Context, principalID, key string) error {
+	return b.g.deleteMemoBrainKey(ctx, principalID, key)
 }
 
-// deleteMemoBrain removes a memo's Brain copy from its principal's Brain,
+// deleteMemoBrainKey removes a memo's Brain copy from its principal's Brain,
 // by its deterministic key (also when the key was never recorded: a memo
 // deleted between the copy and recording the key). The Brain drops memo
 // keys without archiving them (brain.Delete), so no copy of the text is
 // kept.
-func (g *Gateway) deleteMemoBrain(ctx context.Context, m threads.Memo) {
-	g.deleteMemoBrainKey(ctx, m.Principal, threads.MemoBrainKey(m.ID))
-}
-
-func (g *Gateway) deleteMemoBrainKey(ctx context.Context, principalID, key string) {
+func (g *Gateway) deleteMemoBrainKey(ctx context.Context, principalID, key string) error {
 	p, err := principal.Parse(principalID)
 	if err != nil {
-		return
+		return nil // not a principal: nothing to delete
 	}
 	var derr error
 	switch {
@@ -107,6 +103,7 @@ func (g *Gateway) deleteMemoBrainKey(ctx context.Context, principalID, key strin
 		}
 	}
 	if derr != nil {
-		g.logger.Warn("threads: memo's Brain copy not deleted", "principal", principalID, "error", derr)
+		g.logger.Warn("threads: memo's Brain copy not deleted (retried next run)", "principal", principalID, "error", derr)
 	}
+	return derr
 }

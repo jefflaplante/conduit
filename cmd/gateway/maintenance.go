@@ -319,11 +319,12 @@ func newMaintenanceScheduler(env *maintenanceEnv) (*maintenance.Scheduler, func(
 			}
 			return threadSearch
 		},
-		audit: func(ev map[string]any) {
-			ev["by_process"] = "cli"
-			if err := auditThread(env.cfg, ev); err != nil {
+		audit: func(ev map[string]any) error {
+			err := auditThread(env.cfg, ev)
+			if err != nil {
 				fmt.Fprintf(os.Stderr, "Warning: thread event not audited: %v\n", err)
 			}
+			return err
 		},
 	}
 	if err := scheduler.RegisterTask(threadTask); err != nil {

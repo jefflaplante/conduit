@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -35,6 +36,8 @@ func parseTime(v string) time.Time {
 type Store struct {
 	db  *sql.DB
 	now func() time.Time
+
+	drainMu sync.Mutex // one DrainOutbox at a time (outbox.go)
 }
 
 // NewStore returns a store over db (the gateway DB, migrated).

@@ -113,9 +113,12 @@ func DueKey(principalID, sessionKey string) string { return principalID + "\x00"
 // DeleteAfter is the earliest time archived thread t can be deleted under
 // days at trusted time now and deletion mode: DueGrace after it was (or
 // will be) first seen due, and not before the enable grace ends (with
-// deletion off: as if it were enabled now). Zero when it never is (Main,
-// open, kept, archived automatically, forever).
-func (s *Store) DeleteAfter(ctx context.Context, t Thread, days int, now time.Time, mode string) time.Time {
+// deletion off: as if it were enabled now). A thread whose memo is (or
+// will be, by its size) a summary also waits EnableGrace after summaries
+// were enabled and review after the summary is ready. memo is t's memo,
+// nil when it has none. Zero when it never is (Main, open, kept, archived
+// automatically, forever, a summary under deletion verbatim).
+func (s *Store) DeleteAfter(ctx context.Context, t Thread, days int, now time.Time, mode string, review time.Duration, memo *Memo) time.Time {
 	exp, st := Expiry(t, days, now)
 	if st != StateScheduled && st != StateWaiting {
 		return time.Time{}
@@ -128,14 +131,44 @@ func (s *Store) DeleteAfter(ctx context.Context, t Thread, days int, now time.Ti
 	if seen, ok, err := s.DueSeen(ctx, t, days); err == nil && ok {
 		at = seen.Add(DueGrace)
 	}
-	enabled := now
+	enabled, summaries := now, now
 	if mode != DeletionOff {
 		if e, err := metaTime(ctx, s.db, metaEnabledAt); err == nil && !e.IsZero() {
 			enabled = e
 		}
 	}
-	if e := enabled.Add(EnableGrace); e.After(at) {
-		at = e
+	if mode == DeletionOn {
+		if e, err := metaTime(ctx, s.db, metaSummaryEnabledAt); err == nil && !e.IsZero() {
+			summaries = e
+		}
 	}
-	return at
+	at = later(at, enabled.Add(EnableGrace))
+	var summary bool
+	switch {
+	case memo != nil && memo.Kind == MemoKindVerbatim && memo.State == MemoReady:
+	case memo != nil && memo.Kind == MemoKindSummary:
+		summary = true
+	default:
+		_, chars, err := s.TranscriptSize(ctx, t.SessionKey)
+		summary = err == nil && chars > VerbatimChars
+	}
+	if !summary {
+		return at
+	}
+	if mode == DeletionVerbatim {
+		return time.Time{}
+	}
+	at = later(at, summaries.Add(EnableGrace))
+	review = max(review, MinSummaryReview)
+	if memo != nil && memo.Kind == MemoKindSummary && memo.State == MemoReady && !memo.ReadyAt.IsZero() {
+		return later(at, memo.ReadyAt.Add(review))
+	}
+	return later(at, now).Add(review)
+}
+
+func later(a, b time.Time) time.Time {
+	if b.After(a) {
+		return b
+	}
+	return a
 }

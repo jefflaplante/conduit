@@ -1,6 +1,7 @@
 package threads
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -20,15 +21,16 @@ type MemoResult struct {
 	ChunksRead int
 	CharsRead  int
 	TotalChars int
-	Notes      string   // first-level notes (evidence), summaries only
-	MediaIDs   []string // media the thread referenced
+	Notes      string    // first-level notes (evidence), summaries only
+	MediaIDs   []string  // media the thread referenced
+	At         time.Time // when it is ready (the trusted time); zero: the store's clock
 }
 
 const memoUpsert = `INSERT INTO thread_memos (id, principal, thread_id, session_key, title, thread_created_at,
 	archived_at, message_count, epoch, cov_messages, last_rowid, cov_chars, kind, coverage, chunks_read, chars_read,
 	total_chars, progress, summary, notes, media_ids, model, cost_usd, state, reason, attempts, next_attempt_at,
-	brain_key, purge_pending, created_at, updated_at)
-	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', 0, ?, ?)
+	brain_key, ready_at, created_at, updated_at)
+	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?)
 	ON CONFLICT(id) DO UPDATE SET title = excluded.title, thread_created_at = excluded.thread_created_at,
 		archived_at = excluded.archived_at, message_count = excluded.message_count, epoch = excluded.epoch,
 		cov_messages = excluded.cov_messages, last_rowid = excluded.last_rowid, cov_chars = excluded.cov_chars,
@@ -36,7 +38,8 @@ const memoUpsert = `INSERT INTO thread_memos (id, principal, thread_id, session_
 		chars_read = excluded.chars_read, total_chars = excluded.total_chars, progress = excluded.progress,
 		summary = excluded.summary, notes = excluded.notes, media_ids = excluded.media_ids, model = excluded.model,
 		cost_usd = thread_memos.cost_usd + excluded.cost_usd, state = excluded.state, reason = excluded.reason,
-		attempts = excluded.attempts, next_attempt_at = excluded.next_attempt_at, updated_at = excluded.updated_at
+		attempts = excluded.attempts, next_attempt_at = excluded.next_attempt_at, ready_at = excluded.ready_at,
+		updated_at = excluded.updated_at
 	WHERE thread_memos.state != 'deleted'`
 
 type memoRow struct {
@@ -44,7 +47,7 @@ type memoRow struct {
 	media                                                          []string
 	chunks, chars, total, attempts                                 int
 	cost                                                           float64
-	next                                                           time.Time
+	next, ready                                                    time.Time
 }
 
 func (s *Store) upsertMemo(ctx context.Context, t Thread, cov Coverage, r memoRow) (Memo, error) {
@@ -53,7 +56,7 @@ func (s *Store) upsertMemo(ctx context.Context, t Thread, cov Coverage, r memoRo
 	_, err := s.db.ExecContext(ctx, memoUpsert, id, t.Principal, t.ID, t.SessionKey, t.Title, nullTime(t.CreatedAt),
 		nullTime(t.ArchivedAt), t.MessageCount, cov.Epoch, cov.Messages, cov.LastRowID, cov.Chars, r.kind, r.coverage,
 		r.chunks, r.chars, r.total, r.progress, r.summary, r.notes, strings.Join(r.media, ","), r.model, r.cost, r.state,
-		r.reason, r.attempts, nullTime(r.next), formatTime(now), formatTime(now))
+		r.reason, r.attempts, nullTime(r.next), nullTime(r.ready), formatTime(now), formatTime(now))
 	if err != nil {
 		return Memo{}, err
 	}
@@ -70,7 +73,7 @@ func (s *Store) upsertMemo(ctx context.Context, t Thread, cov Coverage, r memoRo
 func (s *Store) SaveMemo(ctx context.Context, t Thread, cov Coverage, res MemoResult) (Memo, error) {
 	return s.upsertMemo(ctx, t, cov, memoRow{kind: res.Kind, coverage: CoverageFull, summary: res.Summary, model: res.Model,
 		state: MemoReady, chunks: res.ChunksRead, chars: res.CharsRead, total: res.TotalChars, cost: res.CostUSD,
-		notes: res.Notes, media: res.MediaIDs})
+		notes: res.Notes, media: res.MediaIDs, ready: cmp.Or(res.At, s.now())})
 }
 
 // SaveProgress records a summary in the making (state in_progress, no
@@ -124,6 +127,12 @@ type DeleteCheck struct {
 	Grace time.Duration                             // since the thread was first seen due (thread_due)
 	// Mode is the deletion mode (DeletionOff, DeletionVerbatim, DeletionOn).
 	Mode string
+	// SummaryReview: a summary memo must have been ready this long
+	// (threads.summary_review_days); verbatim memos are exempt.
+	SummaryReview time.Duration
+	// Audit is the thread_deleted audit line, written to the outbox in
+	// the delete transaction (nil: none).
+	Audit map[string]any
 }
 
 // Deletion modes (config threads.deletion).
@@ -134,20 +143,23 @@ const (
 )
 
 // DeleteWithMemo deletes archived thread t, its session (deleteSession)
-// and marks its memo deleted with a search purge pending, in one
-// transaction, after checking inside it, on the rows as they are now:
+// and marks its memo deleted, in one transaction, after checking inside
+// it, on the rows as they are now:
 //   - deletion is enabled for the memo's kind (Mode) and the enable grace
-//     (EnableGrace after it was enabled) has passed;
+//     (EnableGrace after it was enabled; for a summary, after summaries
+//     were enabled) has passed;
+//   - a summary memo has been ready for SummaryReview;
 //   - the thread is still archived by its user, not Main, not kept, its
-//     session exists, and it is due under the principal's CURRENT
-//     retention at the trusted time;
+//     session exists and is no Main's home session, and it is due under
+//     the principal's CURRENT retention at the trusted time;
 //   - it was first seen due at least Grace ago for this archive and
 //     setting;
 //   - memo id is a ready, fully covering memo of exactly its current
 //     message rows (Coverage).
 //
-// Otherwise nothing is deleted (ErrChanged). It returns the new list
-// revision.
+// The same transaction queues the search purge, the Brain copy and the
+// audit line in thread_outbox (DrainOutbox). Otherwise nothing is
+// deleted (ErrChanged). It returns the new list revision.
 func (s *Store) DeleteWithMemo(ctx context.Context, t Thread, memoID string, chk DeleteCheck, deleteSession SessionDeleter) (int64, error) {
 	rev, _, err := s.change(ctx, t.Principal, func(tx *sql.Tx, now time.Time) (bool, error) {
 		cur, err := getThread(ctx, tx, t.Principal, t.ID)
@@ -161,18 +173,8 @@ func (s *Store) DeleteWithMemo(ctx context.Context, t Thread, memoID string, chk
 		if err != nil {
 			return false, ErrChanged
 		}
-		switch {
-		case chk.Mode == DeletionOn:
-		case chk.Mode == DeletionVerbatim && memo.Kind == MemoKindVerbatim:
-		default:
-			return false, ErrChanged
-		}
-		enabled, err := metaTime(ctx, tx, metaEnabledAt)
-		if err != nil {
+		if err := deletionAllowed(ctx, tx, memo, chk); err != nil {
 			return false, err
-		}
-		if enabled.IsZero() || chk.Now.Before(enabled.Add(EnableGrace)) {
-			return false, ErrChanged
 		}
 		var chosen sql.NullInt64
 		if err := tx.QueryRowContext(ctx, `SELECT retention_days FROM threads_meta WHERE principal = ?`, t.Principal).Scan(&chosen); err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -186,6 +188,13 @@ func (s *Store) DeleteWithMemo(ctx context.Context, t Thread, memoID string, chk
 		days := chk.Days(t.Principal, cp)
 		if cur.Main || !cur.UserArchived() || cur.Keep || cur.SessionGone || !Due(cur, days, chk.Now) {
 			return false, ErrChanged
+		}
+		var homes int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM threads WHERE main = 1 AND home_session_key = ?`, cur.SessionKey).Scan(&homes); err != nil {
+			return false, err
+		}
+		if homes > 0 {
+			return false, ErrChanged // a Main's home session is never deleted
 		}
 		cov, err := coverageIn(ctx, tx, cur)
 		if err != nil {
@@ -210,35 +219,51 @@ func (s *Store) DeleteWithMemo(ctx context.Context, t Thread, memoID string, chk
 		if err := clearDue(ctx, tx, t.Principal, cur.SessionKey); err != nil {
 			return false, err
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE thread_memos SET state = ?, deleted_at = ?, purge_pending = 1, progress = '',
-			updated_at = ? WHERE principal = ? AND id = ?`, MemoDeleted, formatTime(now), formatTime(now), t.Principal, memoID)
-		return err == nil, err
+		if _, err = tx.ExecContext(ctx, `UPDATE thread_memos SET state = ?, deleted_at = ?, progress = '',
+			updated_at = ? WHERE principal = ? AND id = ?`, MemoDeleted, formatTime(now), formatTime(now), t.Principal, memoID); err != nil {
+			return false, err
+		}
+		if chk.Audit != nil {
+			if err := enqueueAudit(ctx, tx, t.Principal, chk.Audit, now); err != nil {
+				return false, err
+			}
+		}
+		if err := enqueue(ctx, tx, OutboxPurge, t.Principal, cur.SessionKey, "", now); err != nil {
+			return false, err
+		}
+		return true, enqueue(ctx, tx, OutboxBrainWrite, t.Principal, memoID, "", now)
 	})
 	return rev, err
 }
 
-// PendingPurges returns the memos whose deleted session still has search
-// rows to purge.
-func (s *Store) PendingPurges(ctx context.Context) ([]Memo, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+memoCols+` FROM thread_memos WHERE purge_pending = 1`)
+// deletionAllowed checks, in a transaction, that the deletion mode, the
+// enable graces and the summary review allow deleting on memo.
+func deletionAllowed(ctx context.Context, tx *sql.Tx, memo Memo, chk DeleteCheck) error {
+	switch {
+	case chk.Mode == DeletionOn:
+	case chk.Mode == DeletionVerbatim && memo.Kind == MemoKindVerbatim:
+	default:
+		return ErrChanged
+	}
+	enabled, err := metaTime(ctx, tx, metaEnabledAt)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	defer rows.Close()
-	var out []Memo
-	for rows.Next() {
-		m, err := scanMemo(rows)
-		if err != nil {
-			return nil, err
-		}
-		m.Summary, m.Progress, m.Notes = "", nil, ""
-		out = append(out, m)
+	if enabled.IsZero() || chk.Now.Before(enabled.Add(EnableGrace)) {
+		return ErrChanged
 	}
-	return out, rows.Err()
-}
-
-// PurgeDone clears a memo's pending search purge.
-func (s *Store) PurgeDone(ctx context.Context, principalID, id string) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE thread_memos SET purge_pending = 0 WHERE principal = ? AND id = ?`, principalID, id)
-	return err
+	if memo.Kind == MemoKindVerbatim {
+		return nil
+	}
+	summaries, err := metaTime(ctx, tx, metaSummaryEnabledAt)
+	if err != nil {
+		return err
+	}
+	if summaries.IsZero() || chk.Now.Before(summaries.Add(EnableGrace)) {
+		return ErrChanged
+	}
+	if memo.ReadyAt.IsZero() || chk.Now.Before(memo.ReadyAt.Add(max(chk.SummaryReview, MinSummaryReview))) {
+		return ErrChanged
+	}
+	return nil
 }

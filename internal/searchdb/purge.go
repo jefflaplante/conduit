@@ -80,3 +80,33 @@ func SessionKeys(ctx context.Context, db *sql.DB) ([]string, error) {
 	}
 	return out, rows.Err()
 }
+
+// PurgeOrphanMessages removes search.db message rows whose session no
+// longer exists in gateway.db (gatewayDB): a purge that never ran or was
+// lost. Returns how many sessions' rows went.
+func PurgeOrphanMessages(ctx context.Context, gatewayDB, db *sql.DB) (int, error) {
+	if gatewayDB == nil || db == nil {
+		return 0, nil
+	}
+	keys, err := SessionKeys(ctx, db)
+	if err != nil || len(keys) == 0 {
+		return 0, err
+	}
+	var gone []string
+	for _, k := range keys {
+		var n int
+		if err := gatewayDB.QueryRowContext(ctx, `SELECT COUNT(*) FROM sessions WHERE key = ?`, k).Scan(&n); err != nil {
+			return 0, err
+		}
+		if n == 0 {
+			gone = append(gone, k)
+		}
+	}
+	if len(gone) == 0 {
+		return 0, nil
+	}
+	if _, err := PurgeSessionMessages(ctx, db, gone); err != nil {
+		return 0, err
+	}
+	return len(gone), nil
+}

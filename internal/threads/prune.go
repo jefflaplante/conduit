@@ -1,6 +1,7 @@
 package threads
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"sort"
@@ -10,7 +11,8 @@ import (
 // Retention pruning (owner decisions 1 and 8, reviews of PR #68). An
 // archived thread past its retention is deleted only when, in order:
 //   - deletion is enabled (threads.deletion verbatim or on) and has been
-//     for EnableGrace;
+//     for EnableGrace (for a summary memo: on, and summaries enabled for
+//     EnableGrace, and the summary ready for the review time);
 //   - the trusted clock shows no anomaly (retention_clock.go);
 //   - a user archived it (never one the gateway archived itself);
 //   - it was first seen due at least DueGrace ago (two-phase, thread_due);
@@ -21,7 +23,9 @@ import (
 //     summarised from every message) and its kind is allowed by the mode;
 //   - Blocker again, inside the caller's lock;
 //   - and DeleteWithMemo's transaction re-checks all of the row-level
-//     conditions.
+//     conditions, and queues the search purge, the Brain copy and the
+//     audit line in the outbox (outbox.go), which every run drains first,
+//     whatever the clock says.
 //
 // Due-ness and every grace are measured on the trusted time. One bounded
 // routine serves the gateway's runs and `conduit maintenance run-task
@@ -97,7 +101,7 @@ type Summarizer interface {
 // (ErrNoBrain otherwise), and removes it.
 type BrainWriter interface {
 	WriteMemo(ctx context.Context, principalID, key string, m Memo) error
-	DeleteMemo(ctx context.Context, principalID, key string)
+	DeleteMemo(ctx context.Context, principalID, key string) error
 }
 
 // ErrNoBrain: the principal has no Brain to write to.
@@ -128,10 +132,11 @@ const (
 	ReasonTooLarge     = "too_large"
 	ReasonStoreError   = "store_error"
 	ReasonUnsupported  = "unsupported_provider"
-	ReasonDeletionOff  = "deletion_off"  // threads.deletion is off
-	ReasonVerbatimOnly = "verbatim_only" // threads.deletion is verbatim and this thread needs a summary
-	ReasonEnableGrace  = "enable_grace"  // deletion was enabled less than EnableGrace ago
-	ReasonClock        = "clock_anomaly" // the trusted clock shows an anomaly: deletion suspended
+	ReasonDeletionOff  = "deletion_off"   // threads.deletion is off
+	ReasonVerbatimOnly = "verbatim_only"  // threads.deletion is verbatim and this thread needs a summary
+	ReasonEnableGrace  = "enable_grace"   // deletion was enabled less than EnableGrace ago
+	ReasonClock        = "clock_anomaly"  // the trusted clock shows an anomaly: deletion suspended
+	ReasonReview       = "summary_review" // a summary memo is ready but its review time has not passed
 )
 
 // Reason names why err stopped a memo (for clients and the CLI).
@@ -186,6 +191,8 @@ type Report struct {
 	MemosWritten int       `json:"memos_written"`
 	ModelCalls   int       `json:"model_calls"`
 	Purged       int       `json:"purged"`
+	OutboxLeft   int       `json:"outbox_left"`
+	Orphans      int       `json:"search_orphans_purged"`
 	Items        []Outcome `json:"threads,omitempty"`
 }
 
@@ -208,11 +215,17 @@ type Pruner struct {
 	Locked func(fn func())
 	// Deleted runs after a deletion committed, inside Locked.
 	Deleted func(t Thread, rev int64)
-	// Purge removes a deleted session's search.db rows; retried at every
-	// run until it succeeds.
+	// Purge removes a deleted session's search.db rows; queued in the
+	// outbox and retried at every run until it succeeds.
 	Purge func(ctx context.Context, sessionKey string) error
+	// Sweep removes search.db rows of sessions that no longer exist (the
+	// orphan sweep); nil: none.
+	Sweep func(ctx context.Context) (int, error)
 	// Audit records memo and deletion events (ids and counts only).
-	Audit func(event map[string]any)
+	Audit func(event map[string]any) error
+	// SummaryReview is threads.summary_review_days (at least
+	// MinSummaryReview).
+	SummaryReview time.Duration
 	// Logf reports problems without titles or memo text.
 	Logf   func(format string, args ...any)
 	DryRun bool
@@ -224,7 +237,9 @@ type Pruner struct {
 type runState struct {
 	now         time.Time
 	canDelete   string // "" when deletion may happen this run, else the reason
+	canSummary  string // "" when a summary memo may lead to deletion this run (beyond canDelete), else the reason
 	enabled     time.Time
+	summaries   time.Time // when summaries were enabled
 	perThread   int
 	perPrinc    int
 	princCalls  map[string]int
@@ -239,9 +254,13 @@ func (p *Pruner) logf(format string, args ...any) {
 
 func (p *Pruner) audit(ev map[string]any) {
 	if p.Audit != nil {
-		p.Audit(ev)
+		if err := p.Audit(ev); err != nil {
+			p.logf("threads: audit line not written: %v", err)
+		}
 	}
 }
+
+func (p *Pruner) review() time.Duration { return max(p.SummaryReview, MinSummaryReview) }
 
 func (p *Pruner) facts(key string) Facts {
 	if p.Gate == nil {
@@ -260,8 +279,17 @@ func (p *Pruner) Run(ctx context.Context) (Report, error) {
 	}
 	now := rd.Trusted
 	rep.Clock, rep.Trusted, rep.Mode = rd.Anomaly, now, p.Mode
-	if rd.Anomaly != "" {
-		p.logf("threads: retention clock anomaly %s: deletion suspended", rd.Anomaly)
+	if !p.DryRun {
+		// The outbox and the orphan sweep only finish what deletions
+		// already decided: they run whatever the clock says.
+		p.drain(ctx, &rep)
+		if p.Sweep != nil {
+			n, err := p.Sweep(ctx)
+			if err != nil {
+				p.logf("threads: search orphan sweep failed (retried next run): %v", err)
+			}
+			rep.Orphans = n
+		}
 	}
 	var enabled time.Time
 	if p.DryRun || p.Clock.ReadOnly && rd.Anomaly != "" {
@@ -275,7 +303,11 @@ func (p *Pruner) Run(ctx context.Context) (Report, error) {
 	if err != nil {
 		return rep, err
 	}
-	p.run = runState{now: now, enabled: enabled, princCalls: map[string]int{}}
+	summaries, err := metaTime(ctx, p.Store.db, metaSummaryEnabledAt)
+	if err != nil {
+		return rep, err
+	}
+	p.run = runState{now: now, enabled: enabled, summaries: summaries, princCalls: map[string]int{}}
 	switch {
 	case p.Mode != DeletionVerbatim && p.Mode != DeletionOn:
 		p.run.canDelete = ReasonDeletionOff
@@ -284,8 +316,11 @@ func (p *Pruner) Run(ctx context.Context) (Report, error) {
 	case enabled.IsZero() || now.Before(enabled.Add(EnableGrace)):
 		p.run.canDelete = ReasonEnableGrace
 	}
-	if !p.DryRun && rd.Anomaly == "" {
-		rep.Purged = p.retryPurges(ctx)
+	switch {
+	case p.Mode != DeletionOn:
+		p.run.canSummary = ReasonVerbatimOnly
+	case summaries.IsZero() || now.Before(summaries.Add(EnableGrace)):
+		p.run.canSummary = ReasonEnableGrace
 	}
 	plan, err := p.Store.RetentionPlan(ctx, now, p.Days)
 	if err != nil {
@@ -343,54 +378,55 @@ func (p *Pruner) Run(ctx context.Context) (Report, error) {
 			break
 		}
 	}
+	if !p.DryRun && rep.Deleted > 0 {
+		p.drain(ctx, &rep)
+	}
 	return rep, nil
 }
 
-// retryPurges purges the search rows of deleted sessions still pending.
-func (p *Pruner) retryPurges(ctx context.Context) int {
-	if p.Purge == nil {
-		return 0
-	}
-	list, err := p.Store.PendingPurges(ctx)
-	if err != nil {
-		p.logf("threads: pending purges unavailable: %v", err)
-		return 0
-	}
-	n := 0
-	for _, m := range list {
-		if p.purge(ctx, m) {
-			n++
+// drain does the outbox's queued work (outbox.go).
+func (p *Pruner) drain(ctx context.Context, rep *Report) {
+	h := OutboxHandlers{Purge: p.Purge, Audit: p.Audit}
+	if p.Brain != nil {
+		h.BrainWrite = func(ctx context.Context, m Memo) error {
+			return p.Brain.WriteMemo(ctx, m.Principal, MemoBrainKey(m.ID), m)
 		}
+		h.BrainDelete = p.Brain.DeleteMemo
 	}
-	return n
-}
-
-func (p *Pruner) purge(ctx context.Context, m Memo) bool {
-	if p.Purge == nil {
-		return false
+	res, err := p.Store.DrainOutbox(ctx, h)
+	if err != nil {
+		p.logf("threads: outbox unavailable: %v", err)
 	}
-	if err := p.Purge(ctx, m.SessionKey); err != nil {
-		p.logf("threads: search rows of %s/%s not purged (retried next run): %v", m.Principal, m.ThreadID, err)
-		return false
+	if res.Failed > 0 {
+		p.logf("threads: %d outbox items failed (retried next run)", res.Failed)
 	}
-	if err := p.Store.PurgeDone(context.WithoutCancel(ctx), m.Principal, m.ID); err != nil {
-		p.logf("threads: purge of %s/%s not recorded: %v", m.Principal, m.ThreadID, err)
-	}
-	return true
+	rep.Purged += res.Purged
+	rep.OutboxLeft = res.Failed + res.Left
 }
 
 // deleteAfter is the earliest deletion time shown for a thread first seen
-// due at seen.
+// due at seen (before its memo is known).
 func (p *Pruner) deleteAfter(seen time.Time) time.Time {
 	at := seen.Add(DueGrace)
 	enabled := p.run.enabled
 	if enabled.IsZero() {
 		enabled = p.run.now
 	}
-	if e := enabled.Add(EnableGrace); e.After(at) {
-		at = e
+	return later(at, enabled.Add(EnableGrace))
+}
+
+// summaryAfter is the earliest deletion time of a thread whose memo is a
+// summary ready at ready (zero: not yet), given at for any memo.
+func (p *Pruner) summaryAfter(at, ready time.Time) time.Time {
+	summaries := p.run.summaries
+	if p.Mode != DeletionOn || summaries.IsZero() {
+		summaries = p.run.now
 	}
-	return at
+	at = later(at, summaries.Add(EnableGrace))
+	if ready.IsZero() {
+		ready = later(at, p.run.now)
+	}
+	return later(at, ready.Add(p.review()))
 }
 
 func (p *Pruner) one(ctx context.Context, c Candidate, cov Coverage, seen time.Time, rep *Report) Outcome {
@@ -408,8 +444,9 @@ func (p *Pruner) one(ctx context.Context, c Candidate, cov Coverage, seen time.T
 	}
 	if err != nil || !memo.Covers(t, cov) {
 		var reason, action string
-		// Model calls only when this thread could then be deleted.
-		mayCall := p.run.canDelete
+		// Model calls only when this thread could then be deleted (after
+		// the summary review).
+		mayCall := cmp.Or(p.run.canDelete, p.run.canSummary)
 		if mayCall == "" && now.Before(seen.Add(DueGrace)) {
 			mayCall = ReasonGrace
 		}
@@ -422,12 +459,22 @@ func (p *Pruner) one(ctx context.Context, c Candidate, cov Coverage, seen time.T
 			return out
 		}
 	}
+	summary := memo.Kind != MemoKindVerbatim
+	if summary {
+		out.DeleteAfter = p.summaryAfter(out.DeleteAfter, memo.ReadyAt)
+		if p.Mode == DeletionVerbatim {
+			out.DeleteAfter = time.Time{}
+		}
+	}
 	switch {
 	case p.run.canDelete != "":
 		out.Reason = p.run.canDelete
 		return out
-	case p.Mode == DeletionVerbatim && memo.Kind != MemoKindVerbatim:
-		out.Reason = ReasonVerbatimOnly
+	case summary && p.run.canSummary != "":
+		out.Reason = p.run.canSummary
+		return out
+	case summary && (memo.ReadyAt.IsZero() || now.Before(memo.ReadyAt.Add(p.review()))):
+		out.Reason = ReasonReview
 		return out
 	case now.Before(seen.Add(DueGrace)):
 		out.Reason = ReasonGrace
@@ -453,7 +500,10 @@ func (p *Pruner) deleteThread(ctx context.Context, c Candidate, memo Memo, out O
 			return
 		}
 		var rev int64
-		rev, err = p.Store.DeleteWithMemo(ctx, t, memo.ID, DeleteCheck{Days: p.Days, Now: now, Grace: DueGrace, Mode: p.Mode}, p.DeleteSession)
+		ev := map[string]any{"event": "thread_deleted", "by": "retention", "principal": t.Principal, "thread": t.ID,
+			"session_key": t.SessionKey, "memo": memo.ID, "messages": t.MessageCount, "kind": memo.Kind, "coverage": memo.Coverage}
+		rev, err = p.Store.DeleteWithMemo(ctx, t, memo.ID, DeleteCheck{Days: p.Days, Now: now, Grace: DueGrace, Mode: p.Mode,
+			SummaryReview: p.review(), Audit: ev}, p.DeleteSession)
 		if err == nil && p.Deleted != nil {
 			p.Deleted(t, rev)
 		}
@@ -477,33 +527,5 @@ func (p *Pruner) deleteThread(ctx context.Context, c Candidate, memo Memo, out O
 	}
 	out.Action, out.Reason = ActDeleted, ""
 	rep.Deleted++
-	ctx = context.WithoutCancel(ctx)
-	p.audit(map[string]any{"event": "thread_deleted", "by": "retention", "principal": t.Principal, "thread": t.ID,
-		"session_key": t.SessionKey, "memo": memo.ID, "messages": t.MessageCount, "kind": memo.Kind, "coverage": memo.Coverage})
-	p.purge(ctx, memo)
-	p.copyToBrain(ctx, memo)
 	return out
-}
-
-// copyToBrain writes the memo's Brain copy (only after its thread was
-// deleted) and records its key; a memo deleted meanwhile takes the copy
-// with it.
-func (p *Pruner) copyToBrain(ctx context.Context, memo Memo) {
-	if p.Brain == nil {
-		return
-	}
-	key := MemoBrainKey(memo.ID)
-	switch err := p.Brain.WriteMemo(ctx, memo.Principal, key, memo); {
-	case errors.Is(err, ErrNoBrain):
-		return
-	case err != nil:
-		p.logf("threads: memo of %s/%s not copied to the Brain: %v", memo.Principal, memo.ThreadID, err)
-		return
-	}
-	if err := p.Store.SetMemoBrainKey(ctx, memo.Principal, memo.ID, key); err != nil {
-		p.logf("threads: memo brain key of %s/%s not recorded: %v", memo.Principal, memo.ThreadID, err)
-	}
-	if _, err := p.Store.Memo(ctx, memo.Principal, memo.ID); errors.Is(err, ErrNotFound) {
-		p.Brain.DeleteMemo(ctx, memo.Principal, key) // deleted between the copy and the key
-	}
 }

@@ -69,8 +69,8 @@ func KeyRisk(path []string) string {
 		}
 		return "home device safety policy (what may be switched without asking; the owner edits it in the config file)"
 	}
-	if len(path) > 1 && strings.EqualFold(path[0], "threads") && strings.EqualFold(path[1], "deletion") {
-		return "whether archived conversations may be deleted for good"
+	if IsThreadDeletionKey(path) {
+		return "whether and when archived conversations may be deleted for good (the owner edits it in the config file)"
 	}
 	if r, ok := riskSections[strings.ToLower(path[0])]; ok {
 		return r

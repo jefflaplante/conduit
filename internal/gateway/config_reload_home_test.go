@@ -51,3 +51,28 @@ func TestConfigUpdate_HomeMappingsAreSensitive(t *testing.T) {
 		t.Fatalf("changes = %+v", plan.Changes)
 	}
 }
+
+// Thread deletion settings are the owner's alone (PR #68 review, M5): the
+// mode and the summary review are refused in any form, a shorter default
+// retention too; a longer one is allowed.
+func TestConfigUpdate_RefusesThreadDeletion(t *testing.T) {
+	f := newReloadFixture(t)
+	for _, patch := range []map[string]interface{}{
+		{"threads.deletion": "on"},
+		{"Threads.Deletion": "verbatim"},
+		{"threads.summary_review_days": 1.0},
+		{"threads": map[string]interface{}{"deletion": "on"}},
+		{"threads.archive_retention_days": 7.0},
+		{"threads": map[string]interface{}{"archive_retention_days": 30.0}},
+	} {
+		if _, err := f.gw.PlanConfigUpdate(context.Background(), patch); err == nil || !strings.Contains(err.Error(), "conduit config accept") {
+			t.Errorf("plan %v: err = %v, want the thread deletion refusal", patch, err)
+		}
+	}
+	if f.file(t) != f.orig {
+		t.Fatal("config file changed")
+	}
+	if _, err := f.gw.PlanConfigUpdate(context.Background(), map[string]interface{}{"threads.archive_retention_days": 365.0}); err != nil {
+		t.Fatalf("a longer retention refused: %v", err)
+	}
+}

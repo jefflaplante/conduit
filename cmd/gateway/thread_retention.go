@@ -38,17 +38,17 @@ func threadRetentionStatusCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			_, lastWall, mode, enabled, err := store.ClockStatus(cmd.Context())
+			st, err := store.RetentionStatus(cmd.Context())
 			if err != nil {
 				return err
 			}
-			printRetentionStatus(cmd.OutOrStdout(), r, lastWall, threadDeletionMode(cfg), mode, enabled)
+			printRetentionStatus(cmd.OutOrStdout(), r, st, threadDeletionMode(cfg))
 			return nil
 		},
 	}
 }
 
-func printRetentionStatus(out io.Writer, r threads.ClockReading, lastWall time.Time, configured, recorded string, enabled time.Time) {
+func printRetentionStatus(out io.Writer, r threads.ClockReading, st threads.RetentionStatus, configured string) {
 	f := func(t time.Time) string {
 		if t.IsZero() {
 			return "-"
@@ -56,13 +56,19 @@ func printRetentionStatus(out io.Writer, r threads.ClockReading, lastWall time.T
 		return t.UTC().Format(time.RFC3339)
 	}
 	fmt.Fprintf(out, "Wall clock:      %s\n", f(r.Wall))
-	fmt.Fprintf(out, "Trusted time:    %s (recorded with wall %s)\n", f(r.Trusted), f(lastWall))
-	if r.Anomaly != "" {
+	fmt.Fprintf(out, "Trusted time:    %s (recorded with wall %s)\n", f(r.Trusted), f(st.Wall))
+	switch {
+	case st.Anomaly != "":
+		fmt.Fprintf(out, "Clock anomaly:   %s: deletion is suspended until the owner checks the system clock and runs `conduit thread retention accept-clock`\n", st.Anomaly)
+	case r.Anomaly != "":
 		fmt.Fprintf(out, "Clock anomaly:   %s: deletion is suspended until it clears (or `conduit thread retention accept-clock`)\n", r.Anomaly)
 	}
-	fmt.Fprintf(out, "Deletion mode:   %s (config); last applied by the gateway: %s\n", configured, dash(recorded))
-	if !enabled.IsZero() {
-		fmt.Fprintf(out, "Enabled at:      %s (nothing is deleted before %s)\n", f(enabled), f(enabled.Add(threads.EnableGrace)))
+	fmt.Fprintf(out, "Deletion mode:   %s (config); last applied by the gateway: %s\n", configured, dash(st.Mode))
+	if !st.EnabledAt.IsZero() {
+		fmt.Fprintf(out, "Enabled at:      %s (nothing is deleted before %s)\n", f(st.EnabledAt), f(st.EnabledAt.Add(threads.EnableGrace)))
+	}
+	if !st.SummariesEnabledAt.IsZero() && st.Mode == threads.DeletionOn {
+		fmt.Fprintf(out, "Summaries since: %s (no summarised thread is deleted before %s)\n", f(st.SummariesEnabledAt), f(st.SummariesEnabledAt.Add(threads.EnableGrace)))
 	}
 }
 
@@ -73,8 +79,10 @@ func threadRetentionAcceptClockCmd() *cobra.Command {
 		Short: "Make the wall clock retention's trusted time (after checking it is right)",
 		Long: `Retention measures due-ness and its grace periods on a trusted time that
 advances only with the gateway's own monotonic clock, plus at most 36 hours
-across a restart. After a long downtime, or a wall clock that was wrong and
-is now fixed, this makes the current wall clock the trusted time. Every
+across a restart. A wall clock found more than 48 hours ahead of it (a
+clock set wrong, or a long downtime) suspends deletion until this command:
+after checking the system clock, this makes the current wall clock the
+trusted time. Every
 "first seen due" record is cleared, so nothing is deleted for at least 24
 hours after this. Check the system clock first.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
