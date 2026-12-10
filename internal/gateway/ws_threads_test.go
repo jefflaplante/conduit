@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"testing"
-	"time"
 
 	"conduit/internal/principal"
 	"conduit/internal/protocol"
@@ -329,7 +328,7 @@ func TestThreads_SettingsAndMemberBound(t *testing.T) {
 	drainAll(t, b)
 	gw.handleThreadSettings(a, &protocol.ThreadSettingsRequest{RequestID: "g"})
 	got := thFrames(t, a, string(protocol.TypeThreadSettings))
-	if len(got) != 1 || got[0]["retention_days"] != float64(90) || got[0]["chosen"] != false || got[0]["pruning"] != threads.StateWaiting {
+	if len(got) != 1 || got[0]["retention_days"] != float64(90) || got[0]["chosen"] != false || got[0]["pruning"] != threads.PruningMemoFirst {
 		t.Fatalf("get = %v", got)
 	}
 	days := 7
@@ -349,31 +348,6 @@ func TestThreads_SettingsAndMemberBound(t *testing.T) {
 	gw.handleThreadSettings(ana, &protocol.ThreadSettingsRequest{RequestID: "g2"})
 	if got := thFrames(t, ana, string(protocol.TypeThreadSettings)); len(got) != 1 || got[0]["retention_days"] != float64(30) || got[0]["max_days"] != float64(30) {
 		t.Fatalf("member settings = %v", got)
-	}
-}
-
-// Retention never deletes anything until memos exist: a thread archived
-// 91 days ago is reported as waiting for its summary and kept.
-func TestThreads_RetentionRunDeletesNothing(t *testing.T) {
-	gw, store := newTestGatewayWithSessions(t)
-	a := threadClient(t, gw, "a", "aegis-mac")
-	update(gw, a, "c", "create", &protocol.ThreadSpec{ID: "t-old", Title: "Old"})
-	update(gw, a, "r", "archive", &protocol.ThreadSpec{ID: "t-old"})
-	drainAll(t, a)
-	old := time.Now().Add(-91 * 24 * time.Hour).UTC().Format(threads.StoredTimeLayout)
-	if _, err := store.DB().Exec(`UPDATE threads SET archived_at = ? WHERE id = 't-old'`, old); err != nil {
-		t.Fatal(err)
-	}
-	gw.threadRetentionRun(context.Background())
-	st, err := gw.threadSvc().store.Get(context.Background(), principal.OwnerID, "t-old")
-	if err != nil || st.SessionGone {
-		t.Fatalf("retention deleted a thread: %v gone=%v", err, st.SessionGone)
-	}
-	gw.handleThreadArchived(a, &protocol.ThreadArchivedRequest{RequestID: "x"})
-	got := thFrames(t, a, string(protocol.TypeThreadArchived))
-	entry := got[0]["threads"].([]interface{})[0].(map[string]interface{})
-	if entry["retention_state"] != threads.StateWaiting || entry["expires_at"] == "" {
-		t.Fatalf("archived entry = %v", entry)
 	}
 }
 

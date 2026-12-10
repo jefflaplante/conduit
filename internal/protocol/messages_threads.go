@@ -15,6 +15,12 @@ import "encoding/json"
 // list.
 const CapabilityThreadsV1 = "threads.v1"
 
+// CapabilityThreadMemosV1 is advertised in gateway_info.supports next to
+// threads.v1 when the gateway serves the memo frames (thread_memos,
+// thread_memo_get, thread_memo_delete) to that connection; no hello
+// declares it.
+const CapabilityThreadMemosV1 = "threads.memos.v1"
+
 const (
 	// client -> gateway: ask for a snapshot (after a rev gap)
 	TypeThreadSync MessageType = "thread_sync"
@@ -32,6 +38,12 @@ const (
 	TypeThreadArchived MessageType = "thread_archived"
 	// both: the principal's thread settings (get or set; answer and push)
 	TypeThreadSettings MessageType = "thread_settings"
+	// both: memos, paged or searched (request and answer)
+	TypeThreadMemos MessageType = "thread_memos"
+	// both: one memo whole (request and answer)
+	TypeThreadMemoGet MessageType = "thread_memo_get"
+	// both: delete one memo (request and answer)
+	TypeThreadMemoDelete MessageType = "thread_memo_delete"
 )
 
 // Thread ops.
@@ -246,6 +258,18 @@ type ThreadArchivedEntry struct {
 	ThreadInfo
 	Snippet   string `json:"snippet,omitempty"`
 	MessageID string `json:"message_id,omitempty"`
+	// A thread with a memo row: its id, state (waiting, in_progress,
+	// ready), coverage (none, partial, full) and why it is not ready.
+	MemoID       string `json:"memo_id,omitempty"`
+	MemoState    string `json:"memo_state,omitempty"`
+	MemoReason   string `json:"memo_reason,omitempty"`
+	MemoCoverage string `json:"memo_coverage,omitempty"`
+	// DeleteAfter is the earliest time retention may delete the thread
+	// (absent when it never will: kept, archived automatically, forever).
+	DeleteAfter string `json:"delete_after,omitempty"`
+	// Deletion is the deletion mode when it is not "on" (off, verbatim):
+	// with off, DeleteAfter is what would happen if it were enabled now.
+	Deletion string `json:"deletion,omitempty"`
 }
 
 // ThreadArchived answers thread_archived. Threads is never null.
@@ -266,8 +290,8 @@ type ThreadSettingsRequest struct {
 }
 
 // ThreadSettings is the principal's thread settings. RetentionDays 0 is
-// forever. Pruning says whether due threads are deleted yet: "waiting_for_summary"
-// while deletion waits for memo support.
+// forever. Pruning is "memo_first": a due thread is deleted only after its
+// memo is written.
 type ThreadSettings struct {
 	BaseMessage
 	RequestID        string `json:"request_id,omitempty"`
@@ -277,8 +301,24 @@ type ThreadSettings struct {
 	MaxDays          int    `json:"max_days,omitempty"`
 	RetentionChoices []int  `json:"retention_choices"`
 	Pruning          string `json:"pruning"`
-	MaxOpen          int    `json:"max_open"`
-	MaxKept          int    `json:"max_kept"`
+	// Deletion is the owner's threads.deletion mode: off (nothing is ever
+	// deleted), verbatim or on. Not settable from a client.
+	Deletion string `json:"deletion"`
+	// DeletionEnabledAt is when deletion was enabled (nothing is deleted
+	// for 14 days after it); absent while it is off.
+	DeletionEnabledAt string `json:"deletion_enabled_at,omitempty"`
+	// SummariesEnabledAt is when deletion became on (a thread whose memo
+	// is a summary waits 14 days after it); absent unless deletion is on.
+	SummariesEnabledAt string `json:"summaries_enabled_at,omitempty"`
+	// SummaryReviewDays is how long a summary memo is ready before its
+	// thread may be deleted (threads.summary_review_days).
+	SummaryReviewDays int `json:"summary_review_days"`
+	// ClockAnomaly is set while the retention clock is suspended
+	// ("clock_jump": until the owner runs `conduit thread retention
+	// accept-clock`): nothing is deleted.
+	ClockAnomaly string `json:"clock_anomaly,omitempty"`
+	MaxOpen      int    `json:"max_open"`
+	MaxKept      int    `json:"max_kept"`
 }
 
 // parseThreadFrame decodes the client -> gateway thread frames; ok is false
@@ -298,6 +338,12 @@ func parseThreadFrame(t MessageType, data []byte) (interface{}, bool, error) {
 		msg = &ThreadArchivedRequest{}
 	case TypeThreadSettings:
 		msg = &ThreadSettingsRequest{}
+	case TypeThreadMemos:
+		msg = &ThreadMemosRequest{}
+	case TypeThreadMemoGet:
+		msg = &ThreadMemoGet{}
+	case TypeThreadMemoDelete:
+		msg = &ThreadMemoDelete{}
 	default:
 		return nil, false, nil
 	}
@@ -305,4 +351,70 @@ func parseThreadFrame(t MessageType, data []byte) (interface{}, bool, error) {
 		return nil, true, err
 	}
 	return msg, true, nil
+}
+
+// ThreadMemoInfo is a memo as clients see it. Summary is whole in
+// thread_memo_get; the list carries Snippet instead.
+type ThreadMemoInfo struct {
+	ID       string `json:"id"`
+	ThreadID string `json:"thread_id"`
+	Title    string `json:"title"`
+	State    string `json:"state"`
+	Reason   string `json:"reason,omitempty"`
+	// Kind is "verbatim" (the conversation's own messages) or "summary"
+	// (written by a model from all of them); clients label a summary as
+	// such. Coverage is none, partial or full; a ready memo is full.
+	Kind       string `json:"kind,omitempty"`
+	Coverage   string `json:"coverage"`
+	ChunksRead int    `json:"chunks_read"`
+	CharsRead  int    `json:"chars_read"`
+	TotalChars int    `json:"total_chars"`
+	Summary    string `json:"summary,omitempty"`
+	Snippet    string `json:"snippet,omitempty"`
+	// MediaIDs (thread_memo_get only) are the images the thread's messages
+	// referenced, kept while the memo exists; only those the reader may
+	// fetch are listed.
+	MediaIDs        []string `json:"media_ids,omitempty"`
+	MessageCount    int      `json:"message_count"`
+	Model           string   `json:"model,omitempty"`
+	ThreadCreatedAt string   `json:"thread_created_at,omitempty"`
+	ArchivedAt      string   `json:"archived_at,omitempty"`
+	DeletedAt       string   `json:"deleted_at,omitempty"`
+	NextAttemptAt   string   `json:"next_attempt_at,omitempty"`
+	CreatedAt       string   `json:"created_at"`
+	UpdatedAt       string   `json:"updated_at"`
+}
+
+// ThreadMemosRequest asks for a page of memos (Cursor) or searches them.
+type ThreadMemosRequest struct {
+	BaseMessage
+	RequestID string `json:"request_id"`
+	Cursor    string `json:"cursor,omitempty"`
+	Limit     int    `json:"limit,omitempty"`
+	Query     string `json:"query,omitempty"`
+}
+
+// ThreadMemos answers thread_memos. Memos is never null.
+type ThreadMemos struct {
+	BaseMessage
+	RequestID string           `json:"request_id"`
+	Query     string           `json:"query,omitempty"`
+	Memos     []ThreadMemoInfo `json:"memos"`
+	Next      string           `json:"next,omitempty"`
+}
+
+// ThreadMemoGet asks for (and answers with) one memo.
+type ThreadMemoGet struct {
+	BaseMessage
+	RequestID string          `json:"request_id"`
+	MemoID    string          `json:"memo_id"`
+	Memo      *ThreadMemoInfo `json:"memo,omitempty"`
+}
+
+// ThreadMemoDelete deletes one memo; the answer has Deleted true.
+type ThreadMemoDelete struct {
+	BaseMessage
+	RequestID string `json:"request_id"`
+	MemoID    string `json:"memo_id"`
+	Deleted   bool   `json:"deleted,omitempty"`
 }

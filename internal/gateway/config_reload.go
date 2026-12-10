@@ -324,6 +324,8 @@ func (g *Gateway) log() *slog.Logger {
 
 // homeSafetyRefusal is update_config's answer to a change of home.enabled,
 // home.control or home.home_assistant.
+const threadDeletionRefusal = "threads.deletion, threads.summary_review_days and a shorter threads.archive_retention_days cannot be changed through update_config; the owner edits them in the config file and runs `conduit config accept`"
+
 const homeSafetyRefusal = "home.enabled, home.control and home.home_assistant cannot be changed through update_config; the owner edits them in the config file"
 
 // planConfigUpdate builds a validated plan. Caller holds g.reload.mu.
@@ -372,6 +374,11 @@ func (g *Gateway) planConfigUpdate(patch map[string]interface{}) (*configPlan, e
 		if config.IsHomeSafetyKey(op.Path) {
 			return nil, rejectInvalid(errors.New(homeSafetyRefusal))
 		}
+		// And for thread deletion (PR #68 review): whether, and how soon,
+		// archived conversations are deleted for good.
+		if config.IsThreadDeletionKey(op.Path) {
+			return nil, rejectInvalid(errors.New(threadDeletionRefusal))
+		}
 		canonical, changed, err := doc.Set(op.Path, op.Value, op.Delete)
 		if err != nil {
 			return nil, rejectInvalid(err)
@@ -409,6 +416,9 @@ func (g *Gateway) planConfigUpdate(patch map[string]interface{}) (*configPlan, e
 		// way is refused too.
 		if config.HomeSafetyChanged(base, candidate) {
 			return nil, rejectInvalid(errors.New(homeSafetyRefusal))
+		}
+		if config.ThreadDeletionChanged(base, candidate) {
+			return nil, rejectInvalid(errors.New(threadDeletionRefusal))
 		}
 		res.Warnings = config.ApprovalWeakenings(base, candidate)
 	}

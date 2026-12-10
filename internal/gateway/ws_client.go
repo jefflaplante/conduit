@@ -559,6 +559,12 @@ func (g *Gateway) handleClientRead(ctx context.Context, client *Client) {
 			g.runControl("thread_archived", client, func() { g.handleThreadArchived(client, msg) })
 		case *protocol.ThreadSettingsRequest:
 			g.runSafe("thread_settings", client, func() { g.handleThreadSettings(client, msg) })
+		case *protocol.ThreadMemosRequest:
+			g.runControl("thread_memos", client, func() { g.handleThreadMemos(client, msg) })
+		case *protocol.ThreadMemoGet:
+			g.runControl("thread_memo_get", client, func() { g.handleThreadMemoGet(client, msg) })
+		case *protocol.ThreadMemoDelete:
+			g.runSafe("thread_memo_delete", client, func() { g.handleThreadMemoDelete(client, msg) })
 		case *protocol.HealthCheck:
 			g.sendToClient(client, &protocol.HealthCheck{
 				BaseMessage: protocol.BaseMessage{

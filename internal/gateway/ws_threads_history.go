@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"errors"
+	"time"
 
 	"conduit/internal/media"
 	"conduit/internal/principal"
@@ -10,7 +11,8 @@ import (
 	"conduit/internal/threads"
 )
 
-// thread_history, thread_message_get, thread_archived, thread_settings.
+// thread_history, thread_message_get, thread_archived, thread_settings
+// (memo frames: ws_threads_memos.go).
 // Every lookup is by (principal, thread id) in SQL, so an id of another
 // principal is "not_found" exactly like an unknown one.
 
@@ -162,11 +164,14 @@ func (g *Gateway) handleThreadArchived(client *Client, msg *protocol.ThreadArchi
 			return
 		}
 		out.Query = msg.Query
+		list := make([]threads.Thread, 0, len(hits))
 		for _, h := range hits {
 			out.Threads = append(out.Threads, protocol.ThreadArchivedEntry{
 				ThreadInfo: g.threadInfo(h.Thread, days), Snippet: h.Snippet, MessageID: h.Message,
 			})
+			list = append(list, h.Thread)
 		}
+		g.withMemoStates(ctx, p.ID, days, out.Threads, list)
 		g.sendThreadFrame(client, out, msg.RequestID)
 		return
 	}
@@ -179,6 +184,7 @@ func (g *Gateway) handleThreadArchived(client *Client, msg *protocol.ThreadArchi
 		out.Threads = append(out.Threads, protocol.ThreadArchivedEntry{ThreadInfo: g.threadInfo(t, days)})
 	}
 	out.Next = next
+	g.withMemoStates(ctx, p.ID, days, out.Threads, list)
 	g.sendThreadFrame(client, out, msg.RequestID)
 }
 
@@ -194,12 +200,23 @@ func (g *Gateway) threadSettingsFrame(ctx context.Context, principalID, requestI
 		Chosen:           chosen != nil,
 		DefaultDays:      svc.policy.Effective(p.IsMember(), nil),
 		RetentionChoices: append([]int(nil), threads.RetentionChoices...),
-		Pruning:          threads.StateWaiting,
+		Pruning:          threads.PruningMemoFirst,
+		Deletion:         g.threadDeletionMode(),
 		MaxOpen:          threads.MaxOpen,
 		MaxKept:          threads.MaxKept,
 	}
 	if p.IsMember() {
 		out.MaxDays = svc.policy.MemberMaxDays
+	}
+	out.SummaryReviewDays = int(g.threadSummaryReview() / (24 * time.Hour))
+	if st, err := svc.store.RetentionStatus(ctx); err == nil {
+		out.ClockAnomaly = st.Anomaly
+		if out.Deletion != threads.DeletionOff {
+			out.DeletionEnabledAt = rfc3339(st.EnabledAt)
+		}
+		if out.Deletion == threads.DeletionOn {
+			out.SummariesEnabledAt = rfc3339(st.SummariesEnabledAt)
+		}
 	}
 	return out
 }

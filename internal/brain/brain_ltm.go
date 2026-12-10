@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"strings"
 	"time"
 
 	"conduit/internal/database"
@@ -460,6 +461,18 @@ func (b *Brain) getLTM(key string) (*Entry, error) {
 	return entry, nil
 }
 
+// MemoKeyPrefix starts the Brain keys of thread memo copies (the
+// gateway's retention). Their text is untrusted and private: Delete
+// removes them without keeping history (and purges any REM archive copy),
+// and REM never merges them.
+const MemoKeyPrefix = "thread_memo:"
+
+// IsMemoKey reports whether key is a thread memo copy.
+func IsMemoKey(key string) bool { return strings.HasPrefix(key, MemoKeyPrefix) }
+
+// Delete removes key from working memory and LTM, keeping the LTM entry in
+// brain_history unless it is a thread memo copy, whose text is purged
+// from brain_history and brain_archive instead.
 func (b *Brain) Delete(ctx context.Context, key string) error {
 	userID := userIDFromCtx(ctx)
 	b.mu.Lock()
@@ -472,9 +485,17 @@ func (b *Brain) Delete(ctx context.Context, key string) error {
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(archiveDeletedSQL, key); err != nil {
-			tx.Rollback()
-			return err
+		archive := []string{archiveDeletedSQL}
+		if IsMemoKey(key) {
+			// No copy of a memo's text survives its deletion: not in the
+			// history, not in REM's archive.
+			archive = []string{"DELETE FROM brain_history WHERE key = ?", "DELETE FROM brain_archive WHERE key = ?"}
+		}
+		for _, q := range archive {
+			if _, err := tx.Exec(q, key); err != nil {
+				tx.Rollback()
+				return err
+			}
 		}
 		if _, err := tx.Exec("DELETE FROM brain_ltm WHERE key = ?", key); err != nil {
 			tx.Rollback()

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -33,10 +34,11 @@ func ThreadRootCmd() *cobra.Command {
 		Long: `Synced threads are the conversations rich clients (the app) show in their
 thread list. 'list' shows them with their retention state; 'delete' removes
 one archived thread with its session, messages, search rows and session
-surface now, without waiting for retention. Titles are shown only by
+surface now, without waiting for retention; 'memo' lists, shows and deletes
+the memos retention writes before it deletes a thread. Titles are shown only by
 'list'; nothing here is logged with a title.`,
 	}
-	cmd.AddCommand(threadListCmd(), threadDeleteCmd())
+	cmd.AddCommand(threadListCmd(), threadDeleteCmd(), threadMemoCmd(), threadRetentionCmd())
 	return cmd
 }
 
@@ -76,6 +78,7 @@ func threadPolicy(cfg *config.Config) threads.RetentionPolicy {
 	return threads.RetentionPolicy{
 		DefaultDays:   cfg.Threads.EffectiveArchiveRetentionDays(),
 		MemberMaxDays: cfg.Threads.MemberMaxRetentionDays,
+		SummaryReview: time.Duration(cfg.Threads.EffectiveSummaryReviewDays()) * 24 * time.Hour,
 	}
 }
 
@@ -102,6 +105,10 @@ type threadRow struct {
 	ArchivedAt     string `json:"archived_at,omitempty"`
 	ExpiresAt      string `json:"expires_at,omitempty"`
 	RetentionState string `json:"retention_state,omitempty"`
+	MemoState      string `json:"memo_state,omitempty"`
+	MemoReason     string `json:"memo_reason,omitempty"`
+	MemoCoverage   string `json:"memo_coverage,omitempty"`
+	DeleteAfter    string `json:"delete_after,omitempty"`
 }
 
 func threadList(ctx context.Context, out io.Writer, db *sql.DB, policy threads.RetentionPolicy, who string, titles, asJSON bool, now time.Time) error {
@@ -134,6 +141,19 @@ func threadList(ctx context.Context, out io.Writer, db *sql.DB, policy threads.R
 	}
 	days := map[string]int{}
 	rows := make([]threadRow, 0, len(list))
+	// The deletion mode the gateway last applied, and its trusted time.
+	st, err := store.RetentionStatus(ctx)
+	if err != nil {
+		return err
+	}
+	mode := st.Mode
+	if mode == "" {
+		mode = threads.DeletionOff
+	}
+	if !st.Trusted.IsZero() {
+		now = st.Trusted
+	}
+	review := cmp.Or(policy.SummaryReview, threads.DefaultSummaryReview)
 	for _, t := range list {
 		d, ok := days[t.Principal]
 		if !ok {
@@ -152,6 +172,17 @@ func threadList(ctx context.Context, out io.Writer, db *sql.DB, policy threads.R
 				r.ExpiresAt = exp.UTC().Format(time.RFC3339)
 			}
 			r.RetentionState = st
+			var memo *threads.Memo
+			if m, err := store.MemoFor(ctx, t.Principal, t.SessionKey); err == nil {
+				memo = &m
+				r.MemoState, r.MemoCoverage = m.State, m.Coverage
+				if m.State == threads.MemoWaiting || m.State == threads.MemoInProgress {
+					r.MemoReason = m.Reason
+				}
+			}
+			if da := store.DeleteAfter(ctx, t, d, now, mode, review, memo); !da.IsZero() {
+				r.DeleteAfter = da.UTC().Format(time.RFC3339)
+			}
 		} else if t.Keep {
 			r.RetentionState = threads.StateKept
 		}
@@ -178,10 +209,17 @@ func threadList(ctx context.Context, out io.Writer, db *sql.DB, policy threads.R
 		return nil
 	}
 	w := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(w, "PRINCIPAL\tID\tSTATE\tMESSAGES\tARCHIVED\tEXPIRES\tRETENTION\tTITLE")
+	fmt.Fprintln(w, "PRINCIPAL\tID\tSTATE\tMESSAGES\tARCHIVED\tEXPIRES\tNOT BEFORE\tRETENTION\tMEMO\tTITLE")
 	for _, r := range rows {
-		fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%s\t%s\t%s\t%s\n", r.Principal, r.ID, r.State, r.Messages,
-			dash(r.ArchivedAt), dash(r.ExpiresAt), dash(threadStateText(r.RetentionState)), r.Title)
+		memo := r.MemoState
+		if r.MemoCoverage != "" && r.MemoState != "" {
+			memo += " " + r.MemoCoverage
+		}
+		if r.MemoReason != "" {
+			memo += " (" + r.MemoReason + ")"
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%s\t%s\t%s\t%s\t%s\t%s\n", r.Principal, r.ID, r.State, r.Messages,
+			dash(r.ArchivedAt), dash(r.ExpiresAt), dash(r.DeleteAfter), dash(threadStateText(r.RetentionState)), dash(memo), r.Title)
 	}
 	return w.Flush()
 }
@@ -203,8 +241,11 @@ func dash(s string) string {
 }
 
 func threadStateText(s string) string {
-	if s == threads.StateWaiting {
-		return "waiting for summary"
+	switch s {
+	case threads.StateWaiting:
+		return "due (deleted after its memo)"
+	case threads.StateAutoArchived:
+		return "kept (archived automatically)"
 	}
 	return s
 }
@@ -216,18 +257,24 @@ func threadDeleteCmd() *cobra.Command {
 		Use:   "delete <thread id>",
 		Short: "Delete one archived thread with its session and messages now",
 		Long: `Delete one archived thread now: its row, its session, the session's messages
-(and their gateway.db search rows), the session surface and dead letters go in
-one transaction, then its search.db rows. Open threads are refused: archive
+(and their gateway.db search rows), the session surface and dead letters, its
+memo (text, evidence notes, media ids) and its due record go in one
+transaction, which also queues the purge of its search.db rows, the removal
+of the memo's Brain copy and the audit line; this command then does them
+(anything that fails stays queued for the gateway's next run). Open threads are refused: archive
 the thread in the app first, which also stops any work running in it. Main is
 never deleted, nor a thread active in the last 10 minutes.
 
 The gateway keeps running turns and pending approvals in memory, so this
 command refuses to run while the gateway is running (its pidfile names a live
 process): stop it first, or pass --offline if you know it is not running.
-The deletion is recorded by id in <data_dir>/logs/threads.jsonl before the
-search index is purged. Clients learn of it at their next sync.`,
+The deletion is recorded by id in <data_dir>/logs/threads.jsonl. Clients
+learn of it at their next sync.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if why := agentShellReason(); why != "" {
+				return fmt.Errorf("refused (%s): deleting threads is the owner's step, never the agent's", why)
+			}
 			if !yes {
 				return errors.New("this deletes the thread's messages for good; pass --yes to confirm")
 			}
@@ -248,16 +295,19 @@ search index is purged. Clients learn of it at their next sync.`,
 				searchDB = sdb
 				defer sdb.Close()
 			}
-			res, err := threadDelete(cmd.Context(), db, searchDB, who, args[0], time.Now(), func(d threadDeletion) {
-				if err := auditThreadDeletion(env.cfg, who, d); err != nil {
-					fmt.Fprintf(cmd.ErrOrStderr(), "Warning: the deletion was not recorded in the audit log: %v\n", err)
-				}
-			})
+			res, err := threadDelete(cmd.Context(), db, who, args[0], time.Now(), cliOutbox(env, searchDB, cmd.ErrOrStderr()))
 			if err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Deleted thread %s (%s): session and messages removed; search index rows: %d.\n",
-				res.ID, res.Principal, res.Indexed)
+			memo := "no memo"
+			if res.Memos > 0 {
+				memo = "its memo removed too"
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "Deleted thread %s (%s): session and messages removed, %s; search index rows: %d.\n",
+				res.ID, res.Principal, memo, res.Indexed)
+			if res.Left > 0 {
+				fmt.Fprintf(cmd.OutOrStdout(), "%d queued step(s) could not be done now and stay queued for the gateway's next retention run.\n", res.Left)
+			}
 			return nil
 		},
 	}
@@ -270,7 +320,9 @@ search index is purged. Clients learn of it at their next sync.`,
 // threadDeletion is what threadDelete removed.
 type threadDeletion struct {
 	ID, Principal, SessionKey string
-	Indexed                   int
+	Memos                     int // memo rows removed with the thread
+	Indexed                   int // search.db rows purged now
+	Left                      int // queued steps not done now
 }
 
 // threadRecentActivity is how recently active a thread may not be deleted.
@@ -283,10 +335,11 @@ var gatewayRunning = func() bool {
 	return err == nil && pid > 0 && processAlive(pid)
 }
 
-// threadDelete deletes one archived thread and its session in one
-// gateway.db transaction (threads.Store.Delete with the same session
-// deletion member purge uses), calls audit, then drops its search.db rows.
-func threadDelete(ctx context.Context, db, searchDB *sql.DB, who, id string, now time.Time, audit func(threadDeletion)) (threadDeletion, error) {
+// threadDelete deletes one archived thread, its session and its memo in
+// one gateway.db transaction (threads.Store.Delete with the same session
+// deletion member purge uses), which queues the search purge, the Brain
+// removal and the audit line; then it drains that queue with h.
+func threadDelete(ctx context.Context, db *sql.DB, who, id string, now time.Time, h threads.OutboxHandlers) (threadDeletion, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -309,42 +362,83 @@ func threadDelete(ctx context.Context, db, searchDB *sql.DB, who, id string, now
 	if err != nil {
 		return res, err
 	}
-	gone, _, err := store.Delete(ctx, who, id, func(ctx context.Context, tx *sql.Tx, key string) error {
+	gone, _, memos, err := store.Delete(ctx, who, id, func(ctx context.Context, tx *sql.Tx, key string) error {
 		return sessions.DeleteSessionWithSurfaceTx(ctx, tx, key, tables)
-	})
+	}, map[string]any{"event": "thread_deleted", "by": "cli"})
 	if err != nil {
 		return res, err
 	}
-	res = threadDeletion{ID: gone.ID, Principal: gone.Principal, SessionKey: gone.SessionKey}
-	if audit != nil {
-		audit(res)
+	res = threadDeletion{ID: gone.ID, Principal: gone.Principal, SessionKey: gone.SessionKey, Memos: memos}
+	purge := h.Purge
+	h.Purge = func(ctx context.Context, key string) error {
+		if purge == nil {
+			return nil
+		}
+		err := purge(ctx, key)
+		if err == nil && key == gone.SessionKey {
+			res.Indexed++
+		}
+		return err
 	}
-	res.Indexed, err = searchdb.PurgeSessionMessages(ctx, searchDB, []string{gone.SessionKey})
+	dr, err := store.DrainOutbox(ctx, h)
+	res.Left = dr.Failed + dr.Left
 	return res, err
 }
 
-// auditThreadDeletion appends one line (ids only) to
-// <data_dir>/logs/threads.jsonl.
-func auditThreadDeletion(cfg *config.Config, by string, d threadDeletion) error {
+// cliOutbox does the outbox work a CLI command can do: search purges (a
+// configured index that cannot be opened fails, so the row stays), Brain
+// removals in the principal's own brain.db, and audit lines. Brain copies
+// are left for the gateway.
+func cliOutbox(env *maintenanceEnv, searchDB *sql.DB, warn io.Writer) threads.OutboxHandlers {
+	return threads.OutboxHandlers{
+		Purge: func(ctx context.Context, key string) error {
+			if searchDB == nil {
+				if searchExpected(env) {
+					return errors.New("the search index exists but could not be opened")
+				}
+				return nil
+			}
+			_, err := searchdb.PurgeSessionMessages(ctx, searchDB, []string{key})
+			return err
+		},
+		BrainDelete: func(_ context.Context, principalID, key string) error {
+			p, err := principal.Parse(principalID)
+			if err != nil {
+				return nil
+			}
+			if err := deleteMemoBrainCLI(env.cfg, p, key); err != nil && !os.IsNotExist(err) {
+				return err
+			}
+			return nil
+		},
+		Audit: func(ev map[string]any) error {
+			err := auditThread(env.cfg, ev)
+			if err != nil {
+				fmt.Fprintf(warn, "Warning: not audited yet (kept queued): %v\n", err)
+			}
+			return err
+		},
+	}
+}
+
+// threadLogsDir is <data_dir>/logs.
+func threadLogsDir(cfg *config.Config) (string, error) {
 	dataDir := ""
 	if cfg != nil {
 		dataDir = cfg.DataDir
 	}
 	dd, err := datadir.New(dataDir)
 	if err != nil {
-		return err
+		return "", err
 	}
-	dir := filepath.Join(dd.Root(), "logs")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	f, err := os.OpenFile(filepath.Join(dir, "threads.jsonl"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	return filepath.Join(dd.Root(), "logs"), nil
+}
+
+// auditThread appends one line (ids only) to <data_dir>/logs/threads.jsonl.
+func auditThread(cfg *config.Config, ev map[string]any) error {
+	dir, err := threadLogsDir(cfg)
 	if err != nil {
 		return err
 	}
-	defer f.Close()
-	return json.NewEncoder(f).Encode(map[string]string{
-		"time": time.Now().UTC().Format(time.RFC3339), "event": "thread_deleted", "by": "cli",
-		"principal": d.Principal, "thread": d.ID, "session_key": d.SessionKey, "requested_for": by,
-	})
+	return threads.AppendAudit(dir, ev)
 }

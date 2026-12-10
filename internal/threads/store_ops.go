@@ -166,9 +166,10 @@ func (s *Store) Rename(ctx context.Context, principalID, id, title string, auto 
 	})
 }
 
-// Archive closes a thread: it leaves the open list and starts its
-// retention clock. Main cannot be archived.
-func (s *Store) Archive(ctx context.Context, principalID, id string) (Thread, int64, bool, error) {
+// Archive closes a thread: it leaves the open list and, archived by the
+// user (by = ArchivedByUser), starts its retention clock; archived by the
+// gateway (ArchivedBySystem), it is kept. Main cannot be archived.
+func (s *Store) Archive(ctx context.Context, principalID, id, by string) (Thread, int64, bool, error) {
 	return s.update(ctx, principalID, id, func(tx *sql.Tx, cur Thread, now time.Time) (bool, error) {
 		if cur.Main {
 			return false, ErrMain
@@ -176,8 +177,11 @@ func (s *Store) Archive(ctx context.Context, principalID, id string) (Thread, in
 		if cur.Archived() {
 			return false, nil
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE threads SET archived_at = ?, updated_at = ? WHERE principal = ? AND id = ?`,
-			formatTime(now), formatTime(now), principalID, id); err != nil {
+		if by != ArchivedByUser {
+			by = ArchivedBySystem
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE threads SET archived_at = ?, archived_by = ?, updated_at = ? WHERE principal = ? AND id = ?`,
+			formatTime(now), by, formatTime(now), principalID, id); err != nil {
 			return false, err
 		}
 		return true, renumber(ctx, tx, principalID)
@@ -231,8 +235,11 @@ func (s *Store) Unarchive(ctx context.Context, principalID, id string) (Thread, 
 		if err != nil {
 			return false, err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE threads SET archived_at = NULL, position = ?, updated_at = ? WHERE principal = ? AND id = ?`,
+		if _, err := tx.ExecContext(ctx, `UPDATE threads SET archived_at = NULL, archived_by = NULL, position = ?, updated_at = ? WHERE principal = ? AND id = ?`,
 			pos, formatTime(now), principalID, id); err != nil {
+			return false, err
+		}
+		if err := clearDue(ctx, tx, principalID, cur.SessionKey); err != nil {
 			return false, err
 		}
 		return true, renumber(ctx, tx, principalID)
@@ -246,6 +253,16 @@ func (s *Store) SetKeep(ctx context.Context, principalID, id string, keep bool) 
 		if cur.Main {
 			return false, ErrMain
 		}
+		if !keep && cur.Archived() && !cur.UserArchived() {
+			// unkeep of a thread the gateway archived opts it in to
+			// retention, as if the user had archived it now: its
+			// retention counts from now, like a re-archive.
+			if err := clearDue(ctx, tx, principalID, cur.SessionKey); err != nil {
+				return false, err
+			}
+			return exec(ctx, tx, `UPDATE threads SET keep = 0, archived_by = ?, archived_at = ?, updated_at = ? WHERE principal = ? AND id = ?`,
+				ArchivedByUser, formatTime(now), formatTime(now), principalID, id)
+		}
 		if cur.Keep == keep {
 			return false, nil
 		}
@@ -257,6 +274,9 @@ func (s *Store) SetKeep(ctx context.Context, principalID, id string, keep bool) 
 			if n >= MaxKept {
 				return false, ErrKeepCap
 			}
+		}
+		if err := clearDue(ctx, tx, principalID, cur.SessionKey); err != nil {
+			return false, err
 		}
 		return exec(ctx, tx, `UPDATE threads SET keep = ?, updated_at = ? WHERE principal = ? AND id = ?`,
 			boolInt(keep), formatTime(now), principalID, id)
@@ -367,12 +387,17 @@ func (s *Store) Remove(ctx context.Context, principalID, id string) (int64, erro
 // (sessions.DeleteSessionTx plus the session surface and dead letters).
 type SessionDeleter func(ctx context.Context, tx *sql.Tx, sessionKey string) error
 
-// Delete deletes a thread and its session in one transaction. It is the
-// owner's explicit `conduit thread delete`; retention never calls it
-// without a memo (decision 8). Main is refused.
-func (s *Store) Delete(ctx context.Context, principalID, id string, deleteSession SessionDeleter) (Thread, int64, error) {
+// Delete removes one of the principal's threads (never Main) with its
+// session (deleteSession, in the same transaction) and everything kept
+// of it: its memo row (text, evidence notes, progress, media ids) and its
+// thread_due record. The same transaction queues in thread_outbox the
+// search.db purge of the session, the removal of the memo's Brain copy
+// and audit (nil: none), so a crash loses none of them (DrainOutbox). It
+// returns the removed thread, the new revision and how many memos went.
+func (s *Store) Delete(ctx context.Context, principalID, id string, deleteSession SessionDeleter, audit map[string]any) (Thread, int64, int, error) {
 	var gone Thread
-	rev, _, err := s.change(ctx, principalID, func(tx *sql.Tx, _ time.Time) (bool, error) {
+	memos := 0
+	rev, _, err := s.change(ctx, principalID, func(tx *sql.Tx, now time.Time) (bool, error) {
 		cur, err := getThread(ctx, tx, principalID, id)
 		if err != nil {
 			return false, err
@@ -389,9 +414,32 @@ func (s *Store) Delete(ctx context.Context, principalID, id string, deleteSessio
 				return false, err
 			}
 		}
-		return true, nil
+		memoID := MemoID(principalID, cur.SessionKey)
+		res, err := tx.ExecContext(ctx, `DELETE FROM thread_memos WHERE principal = ? AND session_key = ?`, principalID, cur.SessionKey)
+		if err != nil {
+			return false, err
+		}
+		n, _ := res.RowsAffected()
+		memos = int(n)
+		if err := clearDue(ctx, tx, principalID, cur.SessionKey); err != nil {
+			return false, err
+		}
+		if audit != nil {
+			audit["principal"], audit["thread"], audit["session_key"], audit["memos"] = principalID, cur.ID, cur.SessionKey, memos
+			if err := enqueueAudit(ctx, tx, principalID, audit, now); err != nil {
+				return false, err
+			}
+		}
+		if err := enqueue(ctx, tx, OutboxPurge, principalID, cur.SessionKey, "", now); err != nil {
+			return false, err
+		}
+		if memos == 0 {
+			return true, nil
+		}
+		// By the deterministic key: also a copy whose key was never recorded.
+		return true, enqueue(ctx, tx, OutboxBrainDelete, principalID, memoID, "", now)
 	})
-	return gone, rev, err
+	return gone, rev, memos, err
 }
 
 func boolInt(b bool) int {

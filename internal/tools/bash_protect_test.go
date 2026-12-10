@@ -201,6 +201,11 @@ func TestProtectedPathDenial_ConfigAccept(t *testing.T) {
 	sandbox.ResetProtected() // refused even with nothing protected
 	cwd := t.TempDir()
 	for _, cmd := range []string{
+		"conduit thread delete t-x --yes --offline",
+		"./bin/conduit thread memo delete memo-0123456789abcdef0123 --yes",
+		`conduit "thread" 'delete' t-x --yes`,
+		"conduit maintenance run-task thread_retention",
+		"conduit thread retention accept-clock --yes",
 		"conduit config accept",
 		"./bin/conduit --config ~/app/config.json config accept --yes",
 		"go run ./cmd/gateway config  accept --yes",
@@ -215,7 +220,8 @@ func TestProtectedPathDenial_ConfigAccept(t *testing.T) {
 			t.Errorf("not refused: %s", cmd)
 		}
 	}
-	for _, cmd := range []string{"conduit version", "conduit config --help", "grep -rn accept internal/config"} {
+	for _, cmd := range []string{"conduit version", "conduit config --help", "grep -rn accept internal/config",
+		"conduit maintenance run-task thread_retention --dry-run", "conduit thread list"} {
 		if why := protectedPathDenial(cmd, cwd); why != "" {
 			t.Errorf("refused %q: %s", cmd, why)
 		}
