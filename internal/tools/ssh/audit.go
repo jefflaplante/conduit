@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"conduit/internal/config"
+	"conduit/internal/logrotate"
 )
 
 // AuditEntry represents a single audit log entry
@@ -34,6 +35,35 @@ type AuditEntry struct {
 	Stderr       string `json:"stderr,omitempty"`
 	Error        string `json:"error,omitempty"`
 	TimedOut     bool   `json:"timed_out,omitempty"`
+}
+
+// The SSH audit log rotates at AuditMaxBytes and keeps AuditGenerations
+// rotated files (<path>.1 newest).
+const (
+	AuditMaxBytes    = 10 << 20
+	AuditGenerations = 5
+)
+
+// rotateLocked closes the log, shifts the generations and reopens a fresh
+// file. Called with mu held.
+func (l *AuditLogger) rotateLocked() error {
+	if err := l.file.Close(); err != nil {
+		return err
+	}
+	if err := logrotate.Shift(l.config.LogPath, AuditGenerations); err != nil {
+		// Keep logging to the old file rather than not at all.
+		f, oerr := os.OpenFile(l.config.LogPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+		if oerr == nil {
+			l.file = f
+		}
+		return err
+	}
+	f, err := os.OpenFile(l.config.LogPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	l.file = f
+	return nil
 }
 
 // AuditLogger handles audit logging for SSH operations
@@ -115,6 +145,14 @@ func (l *AuditLogger) LogExecution(entry *AuditEntry) error {
 
 	// Append newline for JSONL format
 	data = append(data, '\n')
+
+	// Bounded: rotate at AuditMaxBytes, keeping AuditGenerations rotated
+	// files. This logger is the file's only writer and rotates under mu.
+	if st, err := l.file.Stat(); err == nil && st.Size() > 0 && st.Size()+int64(len(data)) > AuditMaxBytes {
+		if err := l.rotateLocked(); err != nil {
+			return fmt.Errorf("failed to rotate audit log: %w", err)
+		}
+	}
 
 	// Write to file
 	if _, err := l.file.Write(data); err != nil {
