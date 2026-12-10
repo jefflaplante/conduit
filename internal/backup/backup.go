@@ -220,9 +220,22 @@ func CreateBackup(ctx context.Context, opts BackupOptions) (*BackupResult, error
 	}
 	result.Components = components
 
+	// Never write the archive into a tree it includes whole.
+	trees, err := resolveTrees(cfg, opts.ConfigPath, false)
+	if err != nil {
+		return nil, err
+	}
+	trees.Skills = nil
+	for _, d := range skillsDirs {
+		trees.Skills = append(trees.Skills, statedir.Resolve(d))
+	}
+	if err := trees.CheckOutput(outPath, false); err != nil {
+		return nil, err
+	}
+
 	gw := gzip.NewWriter(outFile)
 	aw := &archiveWriter{
-		tw:          tar.NewWriter(gw),
+		tw:          newHashingTar(tar.NewWriter(gw)),
 		result:      result,
 		credentials: credentials,
 		noSecrets:   opts.NoSecrets,
@@ -300,6 +313,8 @@ func CreateBackup(ctx context.Context, opts BackupOptions) (*BackupResult, error
 	manifest.External = external
 	manifest.Excluded = result.Excluded
 	manifest.Warnings = result.Warnings
+	manifest.EntrySHA256 = aw.tw.Sums()
+	manifest.FormatMinor = ManifestFormatMinor
 	manifestData, err := MarshalManifest(manifest)
 	if err != nil {
 		return nil, fmt.Errorf("marshal manifest: %w", err)
@@ -377,8 +392,15 @@ func snapshotDatabase(ctx context.Context, srcPath, dstPath string) (DatabaseInf
 	return info, nil
 }
 
+// tarSink is the part of a tar writer the entry helpers use (the archive's
+// hashingTar, or a plain *tar.Writer).
+type tarSink interface {
+	WriteHeader(*tar.Header) error
+	Write([]byte) (int, error)
+}
+
 // writeTarBytes writes in-memory data as a 0600 tar entry.
-func writeTarBytes(tw *tar.Writer, name string, data []byte) error {
+func writeTarBytes(tw tarSink, name string, data []byte) error {
 	hdr := &tar.Header{
 		Name:    name,
 		Mode:    0600,
@@ -412,7 +434,7 @@ func (e *skipError) Unwrap() error { return e.err }
 // size is taken from the open file and exactly that many bytes are copied,
 // so a file appended to meanwhile still yields a well-formed entry. Errors
 // before the header is written are *skipError.
-func writeTarFileMode(tw *tar.Writer, archivePath, diskPath string, mode os.FileMode, want fs.FileInfo) error {
+func writeTarFileMode(tw tarSink, archivePath, diskPath string, mode os.FileMode, want fs.FileInfo) error {
 	f, err := os.OpenFile(diskPath, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
 	if err != nil {
 		return &skipError{err}
@@ -448,7 +470,7 @@ func writeTarFileMode(tw *tar.Writer, archivePath, diskPath string, mode os.File
 }
 
 // writeTarDirHeader adds a directory entry, so restore recreates its mode.
-func writeTarDirHeader(tw *tar.Writer, archivePath string, mode os.FileMode, modTime time.Time) error {
+func writeTarDirHeader(tw tarSink, archivePath string, mode os.FileMode, modTime time.Time) error {
 	return tw.WriteHeader(&tar.Header{
 		Name:     strings.TrimSuffix(archivePath, "/") + "/",
 		Typeflag: tar.TypeDir,

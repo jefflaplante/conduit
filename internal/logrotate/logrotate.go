@@ -83,18 +83,19 @@ func (w *Writer) Append(p []byte) error {
 	if err := os.MkdirAll(filepath.Dir(w.Path), 0o700); err != nil {
 		return err
 	}
+	// A failed shift still appends (to the live file: the entry is kept)
+	// and reports the shift error.
+	var shiftErr error
 	if st, err := os.Stat(w.Path); err == nil && st.Size() > 0 && w.MaxBytes > 0 && st.Size()+int64(len(p)) > w.MaxBytes {
-		if err := Shift(w.Path, w.Generations); err != nil {
-			return err
-		}
+		shiftErr = Shift(w.Path, w.Generations)
 	}
 	f, err := os.OpenFile(w.Path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
-		return err
+		return errors.Join(shiftErr, err)
 	}
 	if _, err := f.Write(p); err != nil {
 		f.Close()
-		return err
+		return errors.Join(shiftErr, err)
 	}
-	return f.Close()
+	return errors.Join(shiftErr, f.Close())
 }

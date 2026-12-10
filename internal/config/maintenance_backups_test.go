@@ -55,3 +55,41 @@ func TestMaintenanceBackups_DefaultsAndValidation(t *testing.T) {
 		t.Fatalf("backup_rotate override refused: %v", err)
 	}
 }
+
+func TestBackupTargetKeysAndValidation(t *testing.T) {
+	for _, p := range [][]string{{"maintenance", "backups", "dir"}, {"Maintenance", "Backups", "NO_SECRETS"}, {"maintenance", "backups"}} {
+		if !IsBackupTargetKey(p) {
+			t.Errorf("%v not a backup target key", p)
+		}
+	}
+	if IsBackupTargetKey([]string{"maintenance", "backups", "keep_daily"}) || IsBackupTargetKey([]string{"maintenance"}) {
+		t.Error("keep_daily or the section root flagged")
+	}
+	a, b := Default(), Default()
+	b.Maintenance.Backups.NoSecrets = true
+	if !BackupTargetChanged(a, b) || BackupTargetChanged(a, Default()) {
+		t.Error("BackupTargetChanged")
+	}
+	if r := KeyRisk([]string{"maintenance", "backups", "keep_daily"}); !strings.Contains(r, "archives containing secrets") {
+		t.Errorf("KeyRisk = %q", r)
+	}
+	var me multiError
+	c := Default()
+	c.Workspace.ContextDir = "/srv/conduit/workspace"
+	c.Maintenance.Backups.Dir = "/srv/conduit/workspace/backups"
+	validateBackupsDir(&me, c)
+	if me.toError() == nil {
+		t.Fatal("backups dir inside the workspace accepted")
+	}
+	me = multiError{}
+	c.Maintenance.Backups.Dir = "/srv/conduit/backups"
+	validateBackupsDir(&me, c)
+	if err := me.toError(); err != nil {
+		t.Fatalf("outside: %v", err)
+	}
+	me = multiError{}
+	validateMaintenance(&me, MaintenanceConfig{Backups: MaintenanceBackupsConfig{Dir: "/srv/b", MaxTotalGB: 1e12}})
+	if me.toError() == nil {
+		t.Fatal("overflowing max_total_gb accepted")
+	}
+}

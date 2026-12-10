@@ -164,3 +164,54 @@ func TestRunner_NamedRequestWaitsForBusyRunner(t *testing.T) {
 	}
 	<-done
 }
+
+// An own-budget task runs after the shared run budget is spent; the
+// tasks that share the budget are not run.
+func TestRunner_OwnBudget(t *testing.T) {
+	slow, after, own := newTestTask("slow_task", time.Hour), newTestTask("after_task", time.Hour), newTestTask("own_task", time.Hour)
+	slow.fn = func(ctx context.Context) Result {
+		<-ctx.Done()
+		return Result{OK: true, Summary: "slow"}
+	}
+	own.spec.OwnBudget = true
+	var ownCtxErr error
+	own.fn = func(ctx context.Context) Result {
+		ownCtxErr = ctx.Err()
+		return Result{OK: true, Summary: "own"}
+	}
+	r, _, _, _ := newRunner(t, slow, after, own)
+	r.Budget = 30 * time.Millisecond
+	rep, err := r.Run(context.Background(), Request{Trigger: TriggerCLI})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if own.count() != 1 || ownCtxErr != nil || after.count() != 0 {
+		t.Fatalf("own ran %d (ctx %v), after ran %d", own.count(), ownCtxErr, after.count())
+	}
+	if rep.Stopped != "run budget exhausted" || strings.Join(rep.NotRun, ",") != "after_task" {
+		t.Fatalf("stopped %q, not run %v", rep.Stopped, rep.NotRun)
+	}
+}
+
+func TestJudgeBackupRuns(t *testing.T) {
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	spec := Spec{Name: "backup_create", Every: 24 * time.Hour, Policy: PolicyOn}
+	if w := judgeBackupRuns([]TaskStatus{{Spec: spec}}, now); len(w) != 1 || w[0].Code != "backup_not_running" {
+		t.Fatalf("never ran: %v", w)
+	}
+	ok := &Run{Finished: now.Add(-30 * time.Hour)}
+	if w := judgeBackupRuns([]TaskStatus{{Spec: spec, LastSuccess: ok}}, now); len(w) != 0 {
+		t.Fatalf("fresh: %v", w)
+	}
+	if w := judgeBackupRuns([]TaskStatus{{Spec: spec, LastSuccess: ok, FailStreak: 3}}, now); len(w) != 1 {
+		t.Fatalf("streak: %v", w)
+	}
+	old := &Run{Finished: now.Add(-50 * time.Hour)}
+	if w := judgeBackupRuns([]TaskStatus{{Spec: spec, LastSuccess: old}}, now); len(w) != 1 {
+		t.Fatalf("old: %v", w)
+	}
+	spec.Policy = PolicyOff
+	if w := judgeBackupRuns([]TaskStatus{{Spec: spec}}, now); len(w) != 0 {
+		t.Fatalf("off: %v", w)
+	}
+}

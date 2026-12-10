@@ -320,14 +320,19 @@ func (r *Runner) Run(ctx context.Context, req Request) (*RunReport, error) {
 		if req.Gate != nil {
 			stop = req.Gate(r.now())
 		}
+		own := p.task.Spec().OwnBudget
 		switch {
 		case stop != "":
 		case leaseCtx.Err() != nil:
 			stop = "lease lost"
 		case ctx.Err() != nil:
 			stop = "cancelled"
-		case budgetCtx.Err() != nil:
-			stop = "run budget exhausted"
+		case budgetCtx.Err() != nil && !own:
+			// The shared budget is spent: this task is not run, but an
+			// own-budget task later in the run still is.
+			rep.Stopped = "run budget exhausted"
+			rep.NotRun = append(rep.NotRun, p.task.Spec().Name)
+			continue
 		}
 		if stop != "" {
 			rep.Stopped = stop
@@ -336,7 +341,11 @@ func (r *Runner) Run(ctx context.Context, req Request) (*RunReport, error) {
 			}
 			break
 		}
-		r.record(rep, r.runPlanned(budgetCtx, leaseCtx, p, req), req)
+		runCtx := budgetCtx
+		if own {
+			runCtx = ctx
+		}
+		r.record(rep, r.runPlanned(runCtx, leaseCtx, p, req), req)
 	}
 	rep.Finished = r.now()
 	return rep, nil

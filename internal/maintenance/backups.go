@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"conduit/internal/backup"
@@ -29,25 +28,8 @@ type BackupTasks struct {
 	// loads it again, as `conduit backup create` does).
 	ConfigPath string
 	Cfg        config.MaintenanceBackupsConfig
-	// Workspace is the workspace directory: the archives may not live in
-	// it, since the workspace is archived whole.
-	Workspace string
 	// Now is the clock (tests); nil = time.Now.
 	Now func() time.Time
-}
-
-// insideDir reports whether path is dir or below it.
-func insideDir(path, dir string) bool {
-	if dir == "" {
-		return false
-	}
-	ap, err1 := filepath.Abs(path)
-	ad, err2 := filepath.Abs(dir)
-	if err1 != nil || err2 != nil {
-		return false
-	}
-	rel, err := filepath.Rel(ad, ap)
-	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 func (b *BackupTasks) now() time.Time {
@@ -76,9 +58,9 @@ func (b *BackupTasks) Tasks() []housekeeping.Task {
 	create := &housekeeping.FuncTask{
 		S: housekeeping.Spec{
 			Name:        "backup_create",
-			Description: "Write a backup archive (secrets included unless maintenance.backups.no_secrets), verify it by planning a restore into a temporary directory, then record its SHA-256 next to it",
+			Description: "Write a backup archive (secrets included unless maintenance.backups.no_secrets), verify it (full gzip/tar read, per-entry SHA-256, gateway DB quick_check, restore plan), then record its SHA-256 next to it; a failed archive is quarantined",
 			Touches:     touches, DryRun: true, Every: every, Policy: createPolicy, Timeout: BackupCreateTimeout,
-			Host: housekeeping.HostCLI,
+			Host: housekeeping.HostCLI, OwnBudget: true,
 		},
 		F: b.runCreate,
 	}
@@ -106,21 +88,40 @@ func (b *BackupTasks) runCreate(ctx context.Context, dryRun bool) housekeeping.R
 	if b.Cfg.NoSecrets {
 		secrets = "secrets left out"
 	}
-	path := filepath.Join(b.Cfg.Dir, housekeeping.ArchiveName(b.now()))
-	if dryRun {
-		return housekeeping.Result{OK: true, Summary: fmt.Sprintf("would write and verify %s (%s)", path, secrets)}
-	}
+	now := b.now()
+	path := filepath.Join(b.Cfg.Dir, housekeeping.ArchiveName(now))
 	if b.ConfigPath == "" {
 		return housekeeping.Result{OK: false, Summary: "no config file path: backup_create needs the config the gateway or CLI loaded"}
 	}
-	if insideDir(b.Cfg.Dir, b.Workspace) {
-		return housekeeping.Result{OK: false, Summary: "maintenance.backups.dir is inside the workspace, which every archive includes; choose a directory outside it"}
+	// The archive must not land in a tree it includes, resolved exactly as
+	// CreateBackup resolves them (relative to the config, ~, symlinks).
+	trees, err := backup.ResolveTrees(b.ConfigPath)
+	if err != nil {
+		return fail(err)
+	}
+	if err := trees.CheckOutput(path, true); err != nil {
+		return fail(err)
+	}
+	list, err := housekeeping.ListArchives(b.Cfg.Dir)
+	if err != nil {
+		return fail(err)
+	}
+	if len(list) > 0 && list[0].Time.After(now) {
+		return housekeeping.Result{OK: false, Summary: fmt.Sprintf(
+			"clock: the newest archive %s is dated after now (%s); fix the system clock (or move that archive away) before backing up",
+			filepath.Base(list[0].Path), now.Format(time.RFC3339))}
+	}
+	if dryRun {
+		return housekeeping.Result{OK: true, Summary: fmt.Sprintf("would write and verify %s (%s)", path, secrets)}
 	}
 	var warnings []string
 	if err := ensurePrivateDir(b.Cfg.Dir); err != nil {
-		return housekeeping.Result{OK: false, Summary: err.Error(), Err: err}
+		return fail(err)
 	} else if w := dirModeWarning(b.Cfg.Dir); w != "" {
 		warnings = append(warnings, w)
+	}
+	if err := freeSpaceCheck(b.Cfg.Dir, list); err != nil {
+		return housekeeping.Result{OK: false, Summary: err.Error(), Err: err, Warnings: warnings}
 	}
 	if _, err := os.Lstat(path); err == nil {
 		return housekeeping.Result{OK: false, Summary: fmt.Sprintf("%s already exists", filepath.Base(path))}
@@ -132,13 +133,13 @@ func (b *BackupTasks) runCreate(ctx context.Context, dryRun bool) housekeeping.R
 	if err := os.Chmod(path, 0o600); err != nil {
 		warnings = append(warnings, "chmod 0600: "+err.Error())
 	}
-	sum, plan, err := VerifyArchive(path)
+	vr, plan, err := VerifyArchive(ctx, path)
 	if err != nil {
-		// The archive stays without a verification file: rotation keeps it
-		// and the report warns about it.
-		return housekeeping.Result{OK: false, Summary: "verify " + filepath.Base(path) + ": " + err.Error(), Err: err, Warnings: warnings}
+		out := housekeeping.Result{OK: false, Summary: "verify " + filepath.Base(path) + ": " + err.Error(), Err: err, Warnings: warnings}
+		b.quarantine(path, &out)
+		return out
 	}
-	if err := housekeeping.MarkVerified(path, sum); err != nil {
+	if err := housekeeping.MarkVerified(path, vr.SHA256); err != nil {
 		return housekeeping.Result{OK: false, Summary: "write verification file: " + err.Error(), Err: err, Warnings: warnings}
 	}
 	warnings = append(warnings, res.Warnings...)
@@ -146,19 +147,75 @@ func (b *BackupTasks) runCreate(ctx context.Context, dryRun bool) housekeeping.R
 		OK: true, Warnings: warnings,
 		Summary: fmt.Sprintf("wrote and verified %s: %d files, %s (%s)", filepath.Base(path), res.FileCount, housekeeping.HumanBytes(res.TotalSize), secrets),
 		Details: map[string]any{"archive": filepath.Base(path), "files": res.FileCount, "bytes": res.TotalSize,
-			"sha256": sum, "plan_writes": plan.Writes, "plan_skipped": plan.Skipped, "no_secrets": b.Cfg.NoSecrets},
+			"sha256": vr.SHA256, "entries_hashed": vr.Hashed, "plan_writes": plan.Writes, "plan_skipped": plan.Skipped,
+			"no_secrets": b.Cfg.NoSecrets},
 	}
 }
 
-// VerifyArchive checks an archive the way a restore would read it: the
-// whole gzip/tar stream and the manifest are read and a restore is planned
-// with every destination in a fresh temporary directory (nothing is
-// written there; it is removed afterwards). The plan must write something
-// and reject nothing. It returns the archive's SHA-256.
-func VerifyArchive(path string) (string, *backup.RestorePlan, error) {
-	tmp, err := os.MkdirTemp("", "conduit-backup-verify-*")
+// quarantine renames an archive that failed verification to
+// <name>.failed (never listed as an archive, never rotated), keeps the
+// newest KeepFailed quarantines and deletes older ones (audited).
+func (b *BackupTasks) quarantine(path string, res *housekeeping.Result) {
+	if err := os.Rename(path, path+housekeeping.FailedSuffix); err != nil {
+		res.Warnings = append(res.Warnings, "quarantine: "+err.Error())
+		return
+	}
+	res.Summary += "; quarantined as " + filepath.Base(path) + housekeeping.FailedSuffix
+	failed, err := housekeeping.ListFailed(b.Cfg.Dir)
+	if err != nil || len(failed) <= housekeeping.KeepFailed {
+		return
+	}
+	var gone []string
+	for _, f := range failed[housekeeping.KeepFailed:] {
+		if err := os.Remove(f.Path); err != nil {
+			res.Warnings = append(res.Warnings, err.Error())
+			continue
+		}
+		gone = append(gone, filepath.Base(f.Path))
+	}
+	if len(gone) > 0 {
+		res.Deleted = append(res.Deleted, housekeeping.Deletion{Kind: "backup_quarantine", IDs: gone})
+	}
+}
+
+// freeSpaceCheck needs 1.5x the newest verified archive free in dir (no
+// archive yet: no check). CreateBackup's VACUUM INTO snapshots go to
+// $TMPDIR, which needs room for the databases too.
+func freeSpaceCheck(dir string, list []housekeeping.Archive) error {
+	var last int64
+	for _, a := range list {
+		if a.Verified {
+			last = a.Size
+			break
+		}
+	}
+	if last == 0 {
+		return nil
+	}
+	d := housekeeping.DiskOf(dir)
+	need := last + last/2
+	if d.TotalBytes > 0 && int64(d.FreeBytes) < need {
+		return fmt.Errorf("not enough free space in %s: %s free, need about %s (1.5x the last archive)",
+			dir, housekeeping.HumanBytes(int64(d.FreeBytes)), housekeeping.HumanBytes(need))
+	}
+	return nil
+}
+
+// VerifyArchive checks an archive (backup.VerifyArchive: the whole gzip
+// stream and its CRC/length trailer, every tar member read in full,
+// per-entry SHA-256 against the manifest when it records them, the gateway
+// database present and passing quick_check, the brain database present
+// when listed), then plans a restore with every destination in a fresh
+// temporary directory (nothing written; removed afterwards): the plan must
+// write something and reject nothing.
+func VerifyArchive(ctx context.Context, path string) (*backup.VerifyResult, *backup.RestorePlan, error) {
+	vr, err := backup.VerifyArchive(ctx, path, "")
 	if err != nil {
-		return "", nil, err
+		return nil, nil, err
+	}
+	tmp, err := os.MkdirTemp("", "conduit-backup-plan-*")
+	if err != nil {
+		return nil, nil, err
 	}
 	defer os.RemoveAll(tmp)
 	plan, err := backup.PlanRestore(backup.RestoreOptions{
@@ -170,101 +227,19 @@ func VerifyArchive(path string) (string, *backup.RestorePlan, error) {
 		DataDirPath:   filepath.Join(tmp, "data"),
 	})
 	if err != nil {
-		return "", nil, err
+		return nil, nil, err
 	}
 	if plan.Rejected > 0 {
-		return "", plan, fmt.Errorf("a restore would reject %d entries", plan.Rejected)
+		return nil, plan, fmt.Errorf("a restore would reject %d entries", plan.Rejected)
 	}
 	if plan.Writes == 0 {
-		return "", plan, errors.New("a restore would write nothing")
+		return nil, plan, errors.New("a restore would write nothing")
 	}
-	sum, err := housekeeping.FileSHA256(path)
-	if err != nil {
-		return "", plan, err
-	}
-	return sum, plan, nil
+	return vr, plan, nil
 }
 
-func (b *BackupTasks) runRotate(ctx context.Context, dryRun bool) housekeeping.Result {
-	if !b.Cfg.Enabled() {
-		return b.notConfigured()
-	}
-	list, err := housekeeping.ListArchives(b.Cfg.Dir)
-	if err != nil {
-		return housekeeping.Result{OK: false, Summary: "list archives: " + err.Error(), Err: err}
-	}
-	if len(list) == 0 {
-		return housekeeping.Result{OK: true, Summary: "no archives"}
-	}
-	// Rotation follows a verified create: the newest archive must be
-	// verified and still match its checksum, else nothing is deleted.
-	newest := list[0]
-	if !newest.Verified {
-		return housekeeping.Result{OK: true, Summary: "nothing deleted: the newest archive " + filepath.Base(newest.Path) + " is not verified",
-			Warnings: []string{"rotation skipped: the newest archive has no verification file (backup_create failed or was interrupted)"}}
-	}
-	if err := housekeeping.CheckVerified(newest.Path); err != nil {
-		return housekeeping.Result{OK: false, Summary: "nothing deleted: " + err.Error(), Err: err}
-	}
-	kept, removed := housekeeping.PlanArchiveRotation(list, b.Cfg.RotationPolicy())
-	var bytes int64
-	names := make([]string, 0, len(removed))
-	for _, a := range removed {
-		bytes += a.Size
-		names = append(names, filepath.Base(a.Path))
-	}
-	details := map[string]any{"kept": len(kept), "delete": names}
-	if dryRun {
-		return housekeeping.Result{OK: true, Details: details,
-			Summary: fmt.Sprintf("would delete %d of %d archives (%s); keeping %d", len(removed), len(list), housekeeping.HumanBytes(bytes), len(kept))}
-	}
-	var (
-		deleted  []string
-		freed    int64
-		warnings []string
-	)
-	for _, a := range removed {
-		if err := ctx.Err(); err != nil {
-			warnings = append(warnings, "stopped: "+err.Error())
-			break
-		}
-		if err := removeArchive(a); err != nil {
-			warnings = append(warnings, err.Error())
-			continue
-		}
-		deleted = append(deleted, filepath.Base(a.Path))
-		freed += a.Size
-	}
-	res := housekeeping.Result{OK: len(warnings) == 0, Reclaimed: freed, Warnings: warnings, Details: details,
-		Summary: fmt.Sprintf("deleted %d of %d archives (%s); keeping %d", len(deleted), len(list), housekeeping.HumanBytes(freed), len(kept))}
-	if len(deleted) > 0 {
-		res.Deleted = []housekeeping.Deletion{{Kind: "backup_archive", IDs: deleted}}
-	}
-	return res
-}
-
-// removeArchive deletes one archive and its verification file, checking
-// again that the name is exactly an archive name and the file is a regular
-// file (not a link placed since the listing).
-func removeArchive(a housekeeping.Archive) error {
-	base := filepath.Base(a.Path)
-	if _, ok := housekeeping.ParseArchiveName(base); !ok {
-		return fmt.Errorf("%s: not an archive name, kept", base)
-	}
-	st, err := os.Lstat(a.Path)
-	if err != nil {
-		return fmt.Errorf("%s: %v", base, err)
-	}
-	if !st.Mode().IsRegular() {
-		return fmt.Errorf("%s: not a regular file, kept", base)
-	}
-	if err := os.Remove(a.Path); err != nil {
-		return fmt.Errorf("%s: %v", base, err)
-	}
-	if err := os.Remove(a.Path + housekeeping.VerifiedSuffix); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("%s: archive deleted, verification file kept: %v", base, err)
-	}
-	return nil
+func fail(err error) housekeeping.Result {
+	return housekeeping.Result{OK: false, Summary: err.Error(), Err: err}
 }
 
 // ensurePrivateDir creates dir 0700 when missing; an existing directory is

@@ -184,7 +184,8 @@ func runHousekeeping(env *maintenanceEnv, names []string) (*maintenanceOutcome, 
 	// The gateway's own tasks, listed (they run only in the gateway).
 	pre = append(pre, maintenance.GatewayTaskStubs()...)
 	wait := leaseWait(env)
-	ctx, cancel := context.WithTimeout(context.Background(), cliRunTimeout+wait+time.Minute)
+	// Own-budget tasks (backup_create) run past the shared budget.
+	ctx, cancel := context.WithTimeout(context.Background(), cliRunTimeout+maintenance.BackupCreateTimeout+wait+time.Minute)
 	defer cancel()
 	hk := env.housekeeping(db)
 	hk.Logf = func(format string, args ...any) { fmt.Fprintf(os.Stderr, "Warning: "+format+"\n", args...) }
@@ -347,6 +348,12 @@ func maintenancePlans(ctx context.Context, env *maintenanceEnv, db *sql.DB) map[
 	}
 	if fts, err := maintenance.PlanFTSRepair(ctx, db); err == nil && fts != nil {
 		plans["fts_rebuild"] = map[string]any{"in_sync": fts.InSync(), "summary": fts.Summary()}
+	}
+	if env.cfg != nil && env.cfg.Maintenance.Backups.Enabled() {
+		// What backup_rotate would delete now (a dry run: reads only).
+		bt := &maintenance.BackupTasks{ConfigPath: env.configPath, Cfg: env.cfg.Maintenance.Backups}
+		res := bt.Tasks()[1].Run(ctx, true)
+		plans["backup_rotate"] = map[string]any{"ok": res.OK, "summary": res.Summary, "details": res.Details, "warnings": res.Warnings}
 	}
 	return plans
 }

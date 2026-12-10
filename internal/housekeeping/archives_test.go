@@ -3,6 +3,7 @@ package housekeeping
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -75,19 +76,29 @@ func TestPlanArchiveRotation_NeverUnverifiedNeverNewestVerified(t *testing.T) {
 		if !a.Verified {
 			t.Fatalf("unverified archive removed: %s", a.Path)
 		}
-		if a.Path == all[1].Path {
-			t.Fatalf("newest verified archive removed")
-		}
 	}
 	has := map[string]bool{}
 	for _, a := range kept {
 		has[a.Path] = true
 	}
 	if !has[all[0].Path] || !has[all[29].Path] || !has[all[1].Path] {
-		t.Fatalf("kept = %v", kept)
+		t.Fatalf("newest verified or an unverified archive removed: %v", kept)
+	}
+}
+
+// Unverified junk never counts toward max_total_gb: its bytes are kept and
+// reported, and good archives are not deleted to make room for it.
+func TestPlanArchiveRotation_JunkDoesNotCount(t *testing.T) {
+	now := time.Date(2026, 12, 10, 3, 0, 0, 0, time.UTC)
+	all := mkArchives(3, now, 24*time.Hour) // 100 bytes each, verified
+	junk := Archive{Path: ArchiveName(now.Add(-time.Hour)), Time: now.Add(-time.Hour), Size: 1 << 40}
+	all = append(all, junk)
+	kept, removed := PlanArchiveRotation(all, RotationPolicy{KeepDaily: 7, MaxTotalBytes: 250})
+	if len(removed) != 1 || removed[0].Path != all[2].Path {
+		t.Fatalf("removed %v (only the oldest verified should go to fit 250 bytes)", removed)
 	}
 	if len(kept) != 3 {
-		t.Fatalf("max total should drop everything else, kept %d", len(kept))
+		t.Fatalf("kept %v", kept)
 	}
 }
 
@@ -157,9 +168,32 @@ func TestInspectArchives_Modes(t *testing.T) {
 	if err := os.Chmod(p, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	info := InspectArchives(dir, 24*time.Hour)
+	info := InspectArchives(dir, 24*time.Hour, now)
 	if info.Count != 1 || info.Unverified != 1 || len(info.ModeProblems) != 2 || info.NewestVerified != nil {
 		t.Fatalf("info = %+v", info)
+	}
+	// A future-dated archive is flagged and never the "newest verified".
+	future := filepath.Join(dir, ArchiveName(now.Add(48*time.Hour)))
+	if err := os.WriteFile(future, []byte("y"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sum, _ := FileSHA256(future)
+	if err := MarkVerified(future, sum); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ArchiveName(now.Add(-time.Hour))+FailedSuffix), []byte("z"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	info = InspectArchives(dir, 24*time.Hour, now)
+	if info.Future != 1 || info.NewestVerified != nil || info.Failed != 1 {
+		t.Fatalf("future/failed: %+v", info)
+	}
+	codes := map[string]bool{}
+	for _, w := range judgeArchives(info, now) {
+		codes[w.Code] = true
+	}
+	if !codes["backup_clock"] || !codes["backup_failed"] {
+		t.Fatalf("warnings %v", codes)
 	}
 }
 
@@ -190,5 +224,36 @@ func TestJudgeArchives_Age(t *testing.T) {
 	}
 	if got := codes(&ArchiveInfo{Every: 24 * time.Hour, NewestVerified: at(1), Unverified: 1, ModeProblems: []string{"d"}}); got["backup_unverified"] == "" || got["backup_mode"] == "" {
 		t.Fatalf("unverified/mode: %v", got)
+	}
+}
+
+func TestAuditFiles_RetentionWarning(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	path := filepath.Join(dir, "policy-decisions.jsonl")
+	line := func(at time.Time) []byte {
+		return []byte(`{"time":"` + at.Format(time.RFC3339) + `","tool":"x"}` + "\n")
+	}
+	// At the cap (2 generations) with the oldest entry 10 days old.
+	for i, age := range []int{10, 5, 1} {
+		p := path
+		if i < 2 {
+			p = path + "." + strconv.Itoa(2-i)
+		}
+		if err := os.WriteFile(p, line(now.Add(-time.Duration(age)*24*time.Hour)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files := InspectAuditFiles([]AuditFileSpec{{Name: "policy-decisions", Path: path, Generations: 2}}, now)
+	if len(files) != 1 || !files[0].AtCap || files[0].OldestAgeDays != 10 || files[0].Files != 3 {
+		t.Fatalf("files = %+v", files)
+	}
+	if w := judgeAuditFiles(files, now); len(w) != 1 || w[0].Code != "audit_retention_short" {
+		t.Fatalf("warnings = %v", w)
+	}
+	// Below the cap: no warning, whatever the age.
+	files = InspectAuditFiles([]AuditFileSpec{{Name: "policy-decisions", Path: path, Generations: 5}}, now)
+	if w := judgeAuditFiles(files, now); len(w) != 0 {
+		t.Fatalf("below cap warned: %v", w)
 	}
 }

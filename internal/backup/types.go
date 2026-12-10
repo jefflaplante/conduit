@@ -91,6 +91,13 @@ type BackupManifest struct {
 	AccessEntries []string `json:"access_entries,omitempty"`
 	// Warnings are files that could not be archived. Version 2.0.
 	Warnings []string `json:"warnings,omitempty"`
+	// FormatMinor is the 2.x revision: 1 adds EntrySHA256. Readers that do
+	// not know it ignore both fields, so Version stays "2.0" and older
+	// binaries still restore the archive.
+	FormatMinor int `json:"format_minor,omitempty"`
+	// EntrySHA256 maps every regular entry except manifest.json to the
+	// SHA-256 of its content, written at create time (VerifyArchive).
+	EntrySHA256 map[string]string `json:"entry_sha256,omitempty"`
 }
 
 // ExternalPath is one external/<Name> entry of an archive.

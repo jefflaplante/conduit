@@ -26,7 +26,67 @@ const (
 	archiveSuffix  = ".tar.gz"
 	archiveLayout  = "20060102T150405Z"
 	VerifiedSuffix = ".sha256"
+	// FailedSuffix marks an archive that failed verification
+	// (quarantined): never listed as an archive, never rotated; the newest
+	// KeepFailed are kept for inspection.
+	FailedSuffix = ".failed"
+	KeepFailed   = 2
+	// FutureSlack is how far ahead of now an archive's time may be before
+	// it counts as future-dated (a clock that went back).
+	FutureSlack = 5 * time.Minute
 )
+
+// ListFailed returns the quarantined archives in dir, newest first.
+func ListFailed(dir string) ([]Archive, error) {
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var out []Archive
+	for _, e := range entries {
+		name := e.Name()
+		if !e.Type().IsRegular() || !strings.HasSuffix(name, FailedSuffix) {
+			continue
+		}
+		t, ok := ParseArchiveName(strings.TrimSuffix(name, FailedSuffix))
+		if !ok {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil {
+			continue
+		}
+		out = append(out, Archive{Path: filepath.Join(dir, name), Time: t, Size: info.Size(), Mode: info.Mode().Perm()})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Time.After(out[j].Time) })
+	return out, nil
+}
+
+// OrphanSidecars lists verification files in dir whose archive is gone.
+func OrphanSidecars(dir string) []string {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, e := range entries {
+		name := e.Name()
+		base := strings.TrimSuffix(name, VerifiedSuffix)
+		if base == name || !e.Type().IsRegular() {
+			continue
+		}
+		if _, ok := ParseArchiveName(base); !ok {
+			continue
+		}
+		if _, err := os.Lstat(filepath.Join(dir, base)); errors.Is(err, fs.ErrNotExist) {
+			out = append(out, filepath.Join(dir, name))
+		}
+	}
+	return out
+}
 
 // ArchiveName is the file name of an archive made at t.
 func ArchiveName(t time.Time) string {
@@ -179,9 +239,11 @@ func PlanArchiveRotation(archives []Archive, p RotationPolicy) (kept, removed []
 		}
 	}
 	if p.MaxTotalBytes > 0 {
+		// Only verified archives count: unverified bytes are kept and
+		// reported, never a reason to delete a good archive.
 		var total int64
 		for _, a := range sorted {
-			if keep[a.Path] || !a.Verified {
+			if keep[a.Path] {
 				total += a.Size
 			}
 		}
@@ -210,16 +272,28 @@ type ArchiveInfo struct {
 	Count          int           `json:"count"`
 	Bytes          int64         `json:"bytes"`
 	NewestVerified *time.Time    `json:"newest_verified,omitempty"`
-	Unverified     int           `json:"unverified"`
+	// NewestVerifiedBytes is that archive's size (compared with
+	// MaxTotalBytes).
+	NewestVerifiedBytes int64 `json:"newest_verified_bytes,omitempty"`
+	MaxTotalBytes       int64 `json:"max_total_bytes,omitempty"`
+	Unverified          int   `json:"unverified"`
+	// Failed counts quarantined archives (failed verification).
+	Failed int `json:"failed,omitempty"`
+	// Future counts archives dated after now (the clock went back).
+	Future int `json:"future,omitempty"`
 	// ModeProblems names the directory or archives readable or writable
 	// by anyone but the owner.
 	ModeProblems []string `json:"mode_problems,omitempty"`
 	Error        string   `json:"error,omitempty"`
 }
 
-// InspectArchives fills ArchiveInfo for dir.
-func InspectArchives(dir string, every time.Duration) *ArchiveInfo {
+// InspectArchives fills ArchiveInfo for dir at now. The newest verified
+// archive is the newest one not dated in the future.
+func InspectArchives(dir string, every time.Duration, now time.Time) *ArchiveInfo {
 	info := &ArchiveInfo{Dir: dir, Every: every}
+	if failed, err := ListFailed(dir); err == nil {
+		info.Failed = len(failed)
+	}
 	if st, err := os.Stat(dir); err == nil {
 		if st.Mode().Perm()&0o077 != 0 {
 			info.ModeProblems = append(info.ModeProblems, fmt.Sprintf("directory %s is %v (want 0700)", dir, st.Mode().Perm()))
@@ -238,6 +312,10 @@ func InspectArchives(dir string, every time.Duration) *ArchiveInfo {
 		if a.Mode&0o077 != 0 {
 			info.ModeProblems = append(info.ModeProblems, fmt.Sprintf("%s is %v (want 0600)", filepath.Base(a.Path), a.Mode))
 		}
+		if a.Time.After(now.Add(FutureSlack)) {
+			info.Future++
+			continue
+		}
 		if !a.Verified {
 			info.Unverified++
 			continue
@@ -245,6 +323,7 @@ func InspectArchives(dir string, every time.Duration) *ArchiveInfo {
 		if info.NewestVerified == nil {
 			t := a.Time
 			info.NewestVerified = &t
+			info.NewestVerifiedBytes = a.Size
 		}
 	}
 	return info
