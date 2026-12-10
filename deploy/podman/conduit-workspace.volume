@@ -1,0 +1,3 @@
+# /workspace: agent workspace and tool sandbox root.
+[Volume]
+VolumeName=conduit-workspace

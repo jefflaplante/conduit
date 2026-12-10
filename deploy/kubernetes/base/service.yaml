@@ -1,0 +1,26 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: conduit
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: conduit
+    app.kubernetes.io/component: gateway
+  ports:
+    # HTTP + WebSocket API and /health.
+    - name: http
+      port: 18789
+      targetPort: http
+    # Optional listeners; uncomment together with the containerPort in
+    # statefulset.yaml and the matching config section.
+    # HTTPS listener (config "tls"). With TLS on, the plain listener binds
+    # loopback only unless tls.keep_plain is set, so "http" stops answering
+    # from outside the pod.
+    # - name: https
+    #   port: 18790
+    #   targetPort: https
+    # SSH/TUI server (config "ssh", "listen_addr": ":2222").
+    # - name: ssh
+    #   port: 2222
+    #   targetPort: ssh

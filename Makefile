@@ -3,7 +3,8 @@
 .PHONY: build build-prod build-full build-prod-full build-sre build-iot build-custom \
         run test test-full test-coverage clean deps format lint \
         install-deps install init dev health help \
-        container-core container-full container-sre container-iot \
+        container-core container-full container-sre container-iot container-toolbox \
+        container-run container-stop deploy-validate \
         vet vet-full test-race test-race-full staticcheck staticcheck-report fmt-check ci hooks leak-check
 
 # Build configuration
@@ -296,48 +297,75 @@ dev:
 	fi
 
 # =============================================================================
-# Container Build Targets (podman)
+# Container Build Targets (podman by default; CONTAINER_ENGINE=docker works)
 # =============================================================================
 CONTAINER_IMAGE ?= conduit
+CONTAINER_ENGINE ?= podman
+# podman builds OCI images by default, which drop the HEALTHCHECK; the
+# docker format keeps it.
+CONTAINER_FORMAT_FLAG := $(if $(filter podman,$(notdir $(CONTAINER_ENGINE))),--format docker,)
+CONTAINER_BUILD = $(CONTAINER_ENGINE) build $(CONTAINER_FORMAT_FLAG) -f Containerfile \
+		--build-arg VERSION=$(VERSION) \
+		--build-arg GIT_COMMIT=$(GIT_COMMIT) \
+		--build-arg GIT_TAG=$(GIT_TAG) \
+		--build-arg BUILD_DATE=$(BUILD_DATE)
+# container-run: which tag to run, the host port, and an env file with the
+# config's secrets (deploy/conduit.env.example).
+CONTAINER_TAG ?= core
+CONTAINER_PORT ?= 18789
+CONTAINER_ENV_FILE ?= deploy/conduit.env
 
 container-core:
 	@echo "Building core container image..."
-	podman build -f Containerfile \
-		--build-arg VERSION=$(VERSION) \
-		--build-arg GIT_COMMIT=$(GIT_COMMIT) \
-		--build-arg GIT_TAG=$(GIT_TAG) \
-		--build-arg BUILD_DATE=$(BUILD_DATE) \
-		-t $(CONTAINER_IMAGE):core .
+	$(CONTAINER_BUILD) -t $(CONTAINER_IMAGE):core .
 
 container-full:
 	@echo "Building full container image (all optional tools)..."
-	podman build -f Containerfile \
-		--build-arg VERSION=$(VERSION) \
-		--build-arg GIT_COMMIT=$(GIT_COMMIT) \
-		--build-arg GIT_TAG=$(GIT_TAG) \
-		--build-arg BUILD_DATE=$(BUILD_DATE) \
-		--build-arg BUILD_TAGS="$(call tags_for,$(OPTIONAL_TOOLS))" \
+	$(CONTAINER_BUILD) --build-arg BUILD_TAGS="$(call tags_for,$(OPTIONAL_TOOLS))" \
 		-t $(CONTAINER_IMAGE):full .
 
 container-sre:
 	@echo "Building SRE container image (Datadog+PagerDuty+SRE)..."
-	podman build -f Containerfile \
-		--build-arg VERSION=$(VERSION) \
-		--build-arg GIT_COMMIT=$(GIT_COMMIT) \
-		--build-arg GIT_TAG=$(GIT_TAG) \
-		--build-arg BUILD_DATE=$(BUILD_DATE) \
-		--build-arg BUILD_TAGS="$(call tags_for,$(SRE_TOOLS))" \
+	$(CONTAINER_BUILD) --build-arg BUILD_TAGS="$(call tags_for,$(SRE_TOOLS))" \
 		-t $(CONTAINER_IMAGE):sre .
 
 container-iot:
 	@echo "Building IoT container image (MQTT+UniFi)..."
-	podman build -f Containerfile \
-		--build-arg VERSION=$(VERSION) \
-		--build-arg GIT_COMMIT=$(GIT_COMMIT) \
-		--build-arg GIT_TAG=$(GIT_TAG) \
-		--build-arg BUILD_DATE=$(BUILD_DATE) \
-		--build-arg BUILD_TAGS="$(call tags_for,$(IOT_TOOLS))" \
+	$(CONTAINER_BUILD) --build-arg BUILD_TAGS="$(call tags_for,$(IOT_TOOLS))" \
 		-t $(CONTAINER_IMAGE):iot .
+
+container-toolbox:
+	@echo "Building toolbox container image (all optional tools + bash, git, ssh, python3, ...)..."
+	$(CONTAINER_BUILD) --target toolbox --build-arg BUILD_TAGS="$(call tags_for,$(OPTIONAL_TOOLS))" \
+		-t $(CONTAINER_IMAGE):toolbox .
+
+# Run a locally built image the way deploy/compose.yaml does (named volumes,
+# loopback port, read-only root). Stop with `make container-stop`.
+container-run:
+	@test -f $(CONTAINER_ENV_FILE) || { echo "$(CONTAINER_ENV_FILE) missing: cp deploy/conduit.env.example $(CONTAINER_ENV_FILE)"; exit 1; }
+	$(CONTAINER_ENGINE) run -d --name conduit-local \
+		--env-file $(CONTAINER_ENV_FILE) \
+		-p 127.0.0.1:$(CONTAINER_PORT):18789 \
+		-v conduit-local-data:/data -v conduit-local-workspace:/workspace \
+		--read-only --tmpfs /tmp:mode=1777 \
+		--cap-drop ALL --security-opt no-new-privileges \
+		--stop-timeout 30 \
+		$(CONTAINER_IMAGE):$(CONTAINER_TAG)
+	@echo "Waiting for /health on 127.0.0.1:$(CONTAINER_PORT)..."
+	@for i in $$(seq 1 30); do curl -fsS http://127.0.0.1:$(CONTAINER_PORT)/health && echo && exit 0; sleep 1; done; \
+		$(CONTAINER_ENGINE) logs conduit-local | tail -30; exit 1
+
+container-stop:
+	-$(CONTAINER_ENGINE) stop conduit-local
+	-$(CONTAINER_ENGINE) rm conduit-local
+
+# Offline checks of the deployment manifests: kustomize renders, the Compose
+# file parses. CI (container.yml) also runs kubeconform and Quadlet.
+deploy-validate:
+	kubectl kustomize deploy/kubernetes/base > /dev/null
+	kubectl kustomize deploy/kubernetes/overlays/example > /dev/null
+	@tmp=$$(mktemp -d) && cp deploy/compose.yaml "$$tmp/" && cp deploy/conduit.env.example "$$tmp/conduit.env" && \
+		docker compose -f "$$tmp/compose.yaml" config -q && rm -rf "$$tmp" && echo "deploy manifests OK"
 
 # Quick health check
 health:
@@ -381,11 +409,15 @@ help:
 	@echo "  make format          Format Go code"
 	@echo "  make lint            Lint Go code"
 	@echo ""
-	@echo "Container Builds (podman):"
-	@echo "  make container-core  Build core container image"
-	@echo "  make container-full  Build container with all optional tools"
-	@echo "  make container-sre   Build container with SRE tools"
-	@echo "  make container-iot   Build container with IoT tools"
+	@echo "Container Builds (CONTAINER_ENGINE=podman|docker, default podman):"
+	@echo "  make container-core     Build core container image"
+	@echo "  make container-full     Build container with all optional tools"
+	@echo "  make container-sre      Build container with SRE tools"
+	@echo "  make container-iot      Build container with IoT tools"
+	@echo "  make container-toolbox  Build full tools + shell toolbox (bash, git, ssh, python3)"
+	@echo "  make container-run      Run CONTAINER_TAG (default core) like deploy/compose.yaml"
+	@echo "  make container-stop     Stop and remove the container-run container"
+	@echo "  make deploy-validate    Render the Kubernetes base and parse the Compose file"
 	@echo ""
 	@echo "Optional Tools (build tags):"
 	@echo "  datadog, k8s, pagerduty, sre, mqtt, ssh, unifi"

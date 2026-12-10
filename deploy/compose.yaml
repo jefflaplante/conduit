@@ -6,9 +6,13 @@
 #   docker compose -f deploy/compose.yaml ps            # STATUS shows (healthy)
 #
 # State lives in two named volumes: conduit-data (/data: gateway.db and the
-# derived search/brain DBs, auth/token_secret, MCP token, .env, conduit.pid)
-# and conduit-workspace (/workspace). Back up conduit-data.
-# See DEPLOYMENT.md, "Container".
+# derived search/brain DBs, auth/token_secret, auth.json, MCP token, tls/,
+# config/ (approved-config record), .env, conduit.pid) and conduit-workspace
+# (/workspace). Back up both. See DEPLOYMENT.md, "Container", and
+# deploy/MIGRATION.md for moving a systemd install here.
+#
+# CLI commands: `docker compose -f deploy/compose.yaml exec conduit conduit
+# token list` (the image's CONDUIT_CONFIG points them at the same config).
 name: conduit
 
 services:
@@ -28,10 +32,21 @@ services:
     env_file:
       - ./conduit.env
 
+    # Set to your zone for quiet hours, cron schedules and log times.
+    environment:
+      TZ: UTC
+
     # Loopback only; put a TLS reverse proxy in front for remote clients, or
     # change to "18789:18789" to listen on all interfaces.
     ports:
       - "127.0.0.1:18789:18789"
+      # HTTPS listener (config "tls", docs/rich-client.md). With TLS on, the
+      # plain listener binds loopback inside the container unless
+      # tls.keep_plain is set, so 18789 stops answering from the host; the
+      # health check still works.
+      # - "18790:18790"
+      # SSH/TUI server (config "ssh" with "listen_addr": ":2222").
+      # - "2222:2222"
 
     volumes:
       - conduit-data:/data
@@ -52,11 +67,43 @@ services:
     stop_signal: SIGTERM
     stop_grace_period: 30s
 
-    # Runs as uid 1000 (image USER) and binds an unprivileged port.
+    # Runs as uid 1000 (image USER) and binds unprivileged ports. tini in
+    # the image is PID 1 (signal forwarding, zombie reaping), so `init:` is
+    # not needed.
     cap_drop:
       - ALL
     security_opt:
       - no-new-privileges:true
+    # Read-only root filesystem: /data and /workspace are volumes, /tmp and
+    # $HOME are tmpfs (the agent's ssh known_hosts and git config in $HOME
+    # do not survive a restart).
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777
+      - /home/conduit:uid=1000,gid=1000,mode=0700
+
+  # Nightly database maintenance (session cleanup, FTS repair, optimize),
+  # the container form of deploy/conduit-maintenance.timer. Not started by
+  # `up`; run it from a host timer or cron while the gateway runs (SQLite
+  # WAL with a busy timeout handles the second process):
+  #   docker compose -f deploy/compose.yaml run --rm maintenance
+  # deploy/podman/ has a systemd timer that does this for Quadlet.
+  maintenance:
+    image: ghcr.io/jefflaplante/conduit:latest
+    profiles: ["maintenance"]
+    command: ["maintenance", "run"]
+    env_file:
+      - ./conduit.env
+    volumes:
+      - conduit-data:/data
+      # - ./config.json:/etc/conduit/config.json:ro   # same as the gateway
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777
 
 volumes:
   conduit-data:

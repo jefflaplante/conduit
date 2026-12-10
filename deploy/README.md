@@ -92,4 +92,9 @@ Write access is limited to:
 
 ## Container
 
-`compose.yaml` runs the published image with `/data` and `/workspace` volumes, an env file (`conduit.env`, from `conduit.env.example`) and the health check. See DEPLOYMENT.md, "Container".
+- `compose.yaml`: Docker/Podman Compose with `/data` and `/workspace` volumes, an env file (`conduit.env`, from `conduit.env.example`), the health check, a read-only root and a `maintenance` profile service.
+- `podman/`: Podman Quadlet units, so systemd keeps managing the gateway (see `podman/README.md`).
+- `kubernetes/`: kustomize base, maintenance CronJob component, example overlay and admin pod (see `kubernetes/README.md`).
+- `MIGRATION.md`: moving this systemd install into a container, with rollback.
+
+See DEPLOYMENT.md, "Container".

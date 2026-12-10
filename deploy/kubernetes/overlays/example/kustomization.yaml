@@ -1,0 +1,44 @@
+# Example overlay: copy this directory outside the repo (or keep it in a
+# private repo) and adjust. It pins the image, sets the time zone and the
+# storage class, replaces the config with your own and enables the nightly
+# maintenance CronJob.
+#
+#   kubectl apply -k deploy/kubernetes/overlays/example
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: conduit
+
+resources:
+  - ../../base
+
+components:
+  - ../../components/maintenance
+
+images:
+  - name: ghcr.io/jefflaplante/conduit
+    # A variant (full, sre, iot, toolbox) and/or a sha-<commit> tag.
+    newTag: full
+
+configMapGenerator:
+  - name: conduit-config
+    behavior: replace
+    files:
+      - config.json
+    options:
+      disableNameSuffixHash: true
+
+patches:
+  - target:
+      kind: StatefulSet
+      name: conduit
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/env/0/value
+        value: Etc/UTC
+      - op: add
+        path: /spec/volumeClaimTemplates/0/spec/storageClassName
+        value: local-path
+      - op: add
+        path: /spec/volumeClaimTemplates/1/spec/storageClassName
+        value: local-path
