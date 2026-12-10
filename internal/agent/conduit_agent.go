@@ -159,6 +159,11 @@ func (a *ConduitAgentWithIntegration) BuildSystemPrompt(ctx context.Context, ses
 
 	// Build cache key from factors that affect prompt content
 	cacheKey := a.buildPromptCacheKey(session, isOAuth)
+	// A member's prompt is a different prompt: never serve one from the
+	// other's cache entry (multi-user phase 1).
+	if m := memberFor(ctx, session); m.IsMember() {
+		cacheKey += ":p=" + m.ID
+	}
 
 	a.mu.RLock()
 	pb := a.promptBuilder

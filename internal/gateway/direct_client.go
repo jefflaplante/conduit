@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"strings"
@@ -177,6 +178,13 @@ func (c *DirectClient) SendChatWithID(sessionKey, text, requestID string) error 
 	var err error
 	if sessionKey != "" {
 		session, err = c.sessions.GetSession(sessionKey)
+		if err == nil && sessions.IsMemberSession(session) {
+			// The owner's TUI does not read or write a member's
+			// conversation (multi-user design AUTO-1).
+			err = errMemberSession
+			c.send(tui.ErrorMsg{SessionKey: sessionKey, RequestID: requestID, Code: "forbidden", Message: err.Error()})
+			return err
+		}
 	}
 	if session == nil {
 		channelID := fmt.Sprintf("tui_%s", c.userID)
@@ -192,6 +200,7 @@ func (c *DirectClient) SendChatWithID(sessionKey, text, requestID string) error 
 	if c.config.Approvals.HandleReply(c.ctx, approval.Inbound{
 		ChannelID: session.ChannelID, UserID: c.userID, SessionKey: session.Key,
 		Text: text, Notify: c.directApprovalNotifier(session.Key),
+		Principal: principal.Owner, // the TUI is the owner (multi-user phase 1)
 	}) {
 		return nil
 	}
@@ -355,6 +364,14 @@ func (c *DirectClient) handleCommand(sessionKey, text string) {
 			Command:    strings.Fields(text)[0],
 			Response:   response,
 		})
+	}
+
+	// /reset, /status, /model ... never act on a member's session.
+	if sessionKey != "" {
+		if s, err := c.sessions.GetSession(sessionKey); err == nil && sessions.IsMemberSession(s) {
+			sendResponse(errMemberSession.Error())
+			return
+		}
 	}
 
 	switch {
@@ -645,9 +662,15 @@ func (c *DirectClient) CreateSessionWithID(requestID string) error {
 	return nil
 }
 
+// errMemberSession refuses the owner's TUI a member's session.
+var errMemberSession = errors.New("that conversation belongs to a household member")
+
 // SwitchSession switches to a session and sends its history.
 func (c *DirectClient) SwitchSession(key string) error {
 	session, err := c.sessions.GetSession(key)
+	if err == nil && sessions.IsMemberSession(session) {
+		err = errMemberSession
+	}
 	if err != nil {
 		c.send(tui.ErrorMsg{SessionKey: key, Code: "session_error", Message: fmt.Sprintf("Session not found: %v", err)})
 		return err
@@ -682,6 +705,9 @@ func (c *DirectClient) ListSessions() error {
 
 	var infos []protocol.SessionInfo
 	for _, s := range userSessions {
+		if sessions.IsMemberSession(&s) {
+			continue
+		}
 		origin := "SSH"
 		if strings.HasPrefix(s.ChannelID, "telegram") {
 			origin = "TG"

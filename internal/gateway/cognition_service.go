@@ -153,7 +153,12 @@ func (c *CognitionService) initReflection(cfg *config.Config, executionEngine *t
 	// AfterExecutionFunc to the reflection middleware's hook.
 	reflMW := reflection.NewReflectionMiddleware(c.ReflectionStore, reflCfg)
 	hook := reflMW.Hook()
+	// Multi-user phase 1: reflections live in the owner's Brain, so a
+	// member's tool calls are never captured (memberTurn below).
 	executionEngine.SetAfterExecutionHook(func(ctx context.Context, toolName string, result *tools.ExecutionResult) {
+		if memberTurn(ctx) {
+			return
+		}
 		info := reflection.ToolOutcomeInfo{
 			ToolName:   toolName,
 			SessionKey: types.RequestSessionKey(ctx),
@@ -175,9 +180,15 @@ func (c *CognitionService) initReflection(cfg *config.Config, executionEngine *t
 	// conduit-2ngi) so cross-session learning flows through the store rather
 	// than through prompt injection into other sessions.
 	executionEngine.SetPivotHook(func(ctx context.Context, toolName string, failCount int, lastError string) {
+		if memberTurn(ctx) {
+			return
+		}
 		reflMW.RecordConsecutiveFailure(types.RequestSessionKey(ctx), toolName, failCount, lastError)
 	})
 	executionEngine.SetCircularHook(func(ctx context.Context, pattern, signatureHash string) {
+		if memberTurn(ctx) {
+			return
+		}
 		reflMW.RecordCircularPattern(types.RequestSessionKey(ctx), pattern, signatureHash)
 	})
 

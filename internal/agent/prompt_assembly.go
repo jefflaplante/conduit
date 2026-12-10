@@ -102,6 +102,11 @@ func (pb *PromptBuilder) BuildDebug(ctx context.Context, session *sessions.Sessi
 
 // buildSectionListWithParams returns all prompt sections using the provided params.
 func (pb *PromptBuilder) buildSectionListWithParams(ctx context.Context, session *sessions.Session, isOAuth, isCron bool, params *SectionParams) []promptSection {
+	// Multi-user phase 1: a member's work gets the member allowlist of
+	// sections (prompt_member.go); everything below is the owner's prompt.
+	if m := memberFor(ctx, session); m.IsMember() {
+		return pb.buildMemberSectionList(ctx, session, isOAuth, params, m)
+	}
 
 	// Define all sections with priorities.
 	// P1=critical (never dropped), P2=grounding data and reference, P3=behavioral rules, P4=cosmetic/optional.

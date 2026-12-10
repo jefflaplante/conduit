@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"conduit/internal/httpsafe"
+	"conduit/internal/principal"
 	toolargs "conduit/internal/tools/args"
 	"conduit/internal/tools/types"
 	"conduit/internal/version"
@@ -20,8 +21,11 @@ import (
 
 // WebFetchTool fetches and extracts readable content from URLs
 type WebFetchTool struct {
-	services     *types.ToolServices
-	httpClient   *http.Client
+	services   *types.ToolServices
+	httpClient *http.Client
+	// memberClient serves members' turns: private, loopback and tailnet
+	// ranges blocked whatever tools.web says (MemberSSRFPolicy).
+	memberClient *http.Client
 	maxBodyBytes int64 // conduit-31jg.7: cap on raw response bytes read
 }
 
@@ -36,6 +40,7 @@ func NewWebFetchTool(services *types.ToolServices) *WebFetchTool {
 	// It builds its own client whose dialer checks the resolved IP of every
 	// connection, redirects included. Only the timeout is inherited.
 	tool.httpClient = NewSafeClient(services, 30*time.Second)
+	tool.memberClient = httpsafe.NewClient(MemberSSRFPolicy(services), clientTimeout(services, 30*time.Second), nil)
 
 	return tool
 }
@@ -46,11 +51,30 @@ func NewWebFetchTool(services *types.ToolServices) *WebFetchTool {
 // defaultTimeout applies when it has none. Shared by WebFetch and Image.
 // conduit-31jg.62
 func NewSafeClient(services *types.ToolServices, defaultTimeout time.Duration) *http.Client {
-	timeout := defaultTimeout
+	return httpsafe.NewClient(SSRFPolicy(services), clientTimeout(services, defaultTimeout), nil)
+}
+
+// clientTimeout is the shared WebClient's timeout, else defaultTimeout.
+func clientTimeout(services *types.ToolServices, defaultTimeout time.Duration) time.Duration {
 	if services != nil && services.WebClient != nil && services.WebClient.Timeout > 0 {
-		timeout = services.WebClient.Timeout
+		return services.WebClient.Timeout
 	}
-	return httpsafe.NewClient(SSRFPolicy(services), timeout, nil)
+	return defaultTimeout
+}
+
+// MemberSSRFPolicy is the outbound-fetch policy for a member's turn
+// (multi-user design 5.3): private ranges blocked and no allowed hosts, so
+// a member's fetch never reaches the owner's LAN, tailnet or loopback
+// services, whatever tools.web allows the owner; plus every network of
+// this host's own interfaces (its global IPv6 /64s and public addresses
+// included) and tools.web.member_deny. Hairpin NAT through the home's
+// public IPv4 cannot be detected: list that address in member_deny.
+func MemberSSRFPolicy(services *types.ToolServices) httpsafe.Policy {
+	p := httpsafe.Policy{BlockPrivate: true, LocalPrefixes: httpsafe.HostPrefixes}
+	if services != nil && services.ConfigMgr != nil {
+		p.DenyPrefixes, p.DenyHosts, _ = httpsafe.ParseDenyList(services.ConfigMgr.Tools.Web.MemberDeny)
+	}
+	return p
 }
 
 // SSRFPolicy builds the outbound-fetch policy from tools.web config.
@@ -167,8 +191,15 @@ func (t *WebFetchTool) fetchAndExtract(ctx context.Context, urlStr, extractMode 
 	// bytes and the size limit applied to compressed data. Letting the
 	// transport negotiate gzip means the limit below bounds decoded bytes.
 
-	// Perform request
-	resp, err := t.httpClient.Do(req)
+	// Perform request. A member's turn never uses the owner's policy.
+	client := t.httpClient
+	if p, _ := principal.From(ctx); p.IsMember() {
+		if t.memberClient == nil {
+			return "", false, errors.New("web fetch is not available in this conversation")
+		}
+		client = t.memberClient
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return "", false, fmt.Errorf("request failed: %w", err)
 	}

@@ -19,6 +19,7 @@ var (
 	errWSTokenExpired     = errors.New("token expired")
 	errWSTokenRoleChanged = errors.New("token role changed")
 	errWSTokenUnchecked   = errors.New("token check failed")
+	errWSMemberDisabled   = errors.New("member access revoked")
 )
 
 // wsTokenCheck reports whether client's token still grants the connection
@@ -43,6 +44,15 @@ func (g *Gateway) wsTokenCheck(client *Client) error {
 	role, _ := auth.TokenRole(info.Metadata)
 	if (role == auth.RoleOwner) != client.Owner {
 		return errWSTokenRoleChanged
+	}
+	// Multi-user phase 1: the token's principal must still be the
+	// connection's, and a member must still be enabled (`conduit member
+	// disable` runs in another process).
+	if p := auth.TokenPrincipal(info.Metadata); p != client.TurnPrincipal() {
+		return errWSTokenRoleChanged
+	}
+	if err := g.memberRefusal(client.TurnPrincipal()); err != nil {
+		return errWSMemberDisabled
 	}
 	return nil
 }

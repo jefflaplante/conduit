@@ -192,6 +192,12 @@ func (p *PairingManager) ApprovePairing(code string) error {
 	if rowsAffected == 0 {
 		return fmt.Errorf("pairing code not found or already used")
 	}
+	// An owner approval supersedes the user's member pairings (pairing_principal.go).
+	if rec, verr := NewPairingStorage(p.db).GetPairingByCode(code); verr == nil {
+		if err := supersedeOtherPrincipals(p.db, rec.UserID, code, ""); err != nil {
+			return err
+		}
+	}
 
 	log.Printf("[Pairing] Approved pairing for code %s", code[:8]+"...")
 	return nil

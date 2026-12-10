@@ -85,9 +85,21 @@ func (g *Gateway) handleWebSocketCommandFromChat(ctx context.Context, client *Cl
 		})
 	}
 
+	if client.TurnPrincipal().IsMember() {
+		if !memberCommandAllowed(text) {
+			sendResponse(memberCommandRefusal)
+			return
+		}
+		if memberHelp(text) {
+			sendResponse(memberHelpText)
+			return
+		}
+	}
+
 	// Commands read and change session state (/stop, /reset, /model ...):
-	// a non-owner token may only target its own sessions (conduit-31jg.67).
-	if !client.Owner && sessionKey != "" {
+	// a non-owner token may only target its own sessions (conduit-31jg.67),
+	// and nobody but the member a member's session (multi-user phase 1).
+	if sessionKey != "" {
 		if s, err := g.sessions.GetSession(sessionKey); err == nil && !wsCanAccessSession(client, s) {
 			g.logger.Warn("websocket command denied: session not owned by token", "client", client.Role, "session_key", sessionKey, "command", command)
 			g.sendErrorToClient(client, sessionKey, "forbidden", "This token cannot access that session")

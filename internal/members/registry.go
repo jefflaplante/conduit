@@ -1,0 +1,363 @@
+// Package members is the household member registry of the multi-user
+// design (phase 1): who the members are, whether they are enabled, and the
+// limits the gateway applies to their turns. It is stdlib only.
+//
+// The registry is one file, <data_dir>/members/members.json (mode 0600 in a
+// 0700 directory), written only by the `conduit member` CLI. It does not
+// exist until the first `conduit member add`, and nothing in this package
+// creates it on read, so an install without members is unchanged (NULL-1).
+// It lives outside the workspace, so no indexer, search or file tool sees
+// it, and the agent has no tool that writes it.
+//
+// The gateway reads it through Store, which re-reads the file when its
+// modification time or size changes. A `conduit member disable` in another
+// process therefore takes effect on the next ingress check without a
+// restart.
+package members
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"conduit/internal/principal"
+)
+
+// DirName is the members directory under the data directory, and FileName
+// the registry file inside it.
+const (
+	DirName  = "members"
+	FileName = "members.json"
+)
+
+// Kinds of member. A guest is a member with an expiry (design 6.4).
+const (
+	KindMember = "member"
+	KindGuest  = "guest"
+)
+
+// Limits caps what a member's turns may spend (design 5.7). Zero values
+// mean the defaults below; there is no "unlimited".
+type Limits struct {
+	DailyUSD        float64  `json:"daily_usd,omitempty"`
+	MonthlyUSD      float64  `json:"monthly_usd,omitempty"`
+	Models          []string `json:"models,omitempty"`
+	MaxTurnsPerHour int      `json:"max_turns_per_hour,omitempty"`
+	MaxToolRounds   int      `json:"max_tool_rounds,omitempty"`
+	WebSearchPerDay int      `json:"web_search_per_day,omitempty"`
+	// TurnReserveUSD is set aside for each turn at admission: a turn is
+	// refused when recorded spend plus this reserve exceeds a cap.
+	TurnReserveUSD float64 `json:"turn_reserve_usd,omitempty"`
+}
+
+// Default limits, applied to every zero field (design 5.7 proposal).
+const (
+	DefaultDailyUSD        = 2.00
+	DefaultMonthlyUSD      = 30.00
+	DefaultMaxTurnsPerHour = 60
+	DefaultMaxToolRounds   = 12
+	DefaultWebSearchPerDay = 100
+	DefaultTurnReserveUSD  = 0.10
+)
+
+// Effective returns l with defaults filled in.
+func (l Limits) Effective() Limits {
+	if l.DailyUSD <= 0 {
+		l.DailyUSD = DefaultDailyUSD
+	}
+	if l.MonthlyUSD <= 0 {
+		l.MonthlyUSD = DefaultMonthlyUSD
+	}
+	if l.MaxTurnsPerHour <= 0 {
+		l.MaxTurnsPerHour = DefaultMaxTurnsPerHour
+	}
+	if l.MaxToolRounds <= 0 {
+		l.MaxToolRounds = DefaultMaxToolRounds
+	}
+	if l.WebSearchPerDay <= 0 {
+		l.WebSearchPerDay = DefaultWebSearchPerDay
+	}
+	if l.TurnReserveUSD <= 0 {
+		l.TurnReserveUSD = DefaultTurnReserveUSD
+	}
+	return l
+}
+
+// ModelAllowed reports whether model may serve a member's turn. An empty
+// Models list allows any priced model; otherwise an entry must equal the
+// model or be a case-insensitive substring of it ("sonnet" allows
+// "claude-sonnet-4-6").
+func (l Limits) ModelAllowed(model string) bool {
+	if len(l.Models) == 0 {
+		return true
+	}
+	m := strings.ToLower(strings.TrimSpace(model))
+	if m == "" {
+		return false
+	}
+	for _, e := range l.Models {
+		e = strings.ToLower(strings.TrimSpace(e))
+		if e != "" && strings.Contains(m, e) {
+			return true
+		}
+	}
+	return false
+}
+
+// Member is one registry entry.
+type Member struct {
+	ID          string     `json:"id"`
+	DisplayName string     `json:"display_name"`
+	Kind        string     `json:"kind"`
+	CreatedAt   time.Time  `json:"created_at"`
+	DisabledAt  *time.Time `json:"disabled_at,omitempty"`
+	ExpiresAt   *time.Time `json:"expires_at,omitempty"`
+	Limits      Limits     `json:"limits,omitempty"`
+}
+
+// Active reports whether m may act at now: not disabled, not expired.
+func (m Member) Active(now time.Time) bool {
+	if m.DisabledAt != nil {
+		return false
+	}
+	return m.ExpiresAt == nil || now.Before(*m.ExpiresAt)
+}
+
+// Principal returns m's principal.
+func (m Member) Principal() principal.Principal {
+	p, err := principal.Member(m.ID)
+	if err != nil {
+		return principal.System
+	}
+	return p
+}
+
+// Tombstone records a removed member. Its ID is never given to anyone
+// again, so a later member can never reach the removed member's sessions
+// (which stay stamped with that ID).
+type Tombstone struct {
+	ID        string    `json:"id"`
+	RemovedAt time.Time `json:"removed_at"`
+}
+
+// File is the on-disk registry.
+type File struct {
+	Version int         `json:"version"`
+	Members []Member    `json:"members"`
+	Removed []Tombstone `json:"removed,omitempty"`
+}
+
+const fileVersion = 1
+
+// maxDisplayName bounds a display name (it is shown in the member prompt).
+const maxDisplayName = 64
+
+// Errors.
+var (
+	ErrNotFound = errors.New("no such member")
+	ErrExists   = errors.New("member already exists")
+	ErrRemoved  = errors.New("member id was used by a removed member and is never reused; pick another name")
+)
+
+// Dir returns the members directory under dataRoot.
+func Dir(dataRoot string) string { return filepath.Join(dataRoot, DirName) }
+
+// Path returns the registry path under dataRoot.
+func Path(dataRoot string) string { return filepath.Join(Dir(dataRoot), FileName) }
+
+// IDFromSlug turns a CLI name ("ana") into a member ID ("m_ana"). A name
+// already carrying the prefix is kept.
+func IDFromSlug(name string) (string, error) {
+	name = strings.TrimSpace(name)
+	if !strings.HasPrefix(name, principal.MemberPrefix) {
+		name = principal.MemberPrefix + name
+	}
+	if _, err := principal.Member(name); err != nil {
+		return "", err
+	}
+	return name, nil
+}
+
+// cleanDisplayName refuses control characters (the name is rendered into
+// the member's system prompt) and bounds its length.
+func cleanDisplayName(s string) (string, error) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return "", errors.New("display name is required")
+	}
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) || r == ' ' || r == ' ' {
+			return "", errors.New("display name must not contain control characters")
+		}
+	}
+	if len([]rune(s)) > maxDisplayName {
+		return "", fmt.Errorf("display name is longer than %d characters", maxDisplayName)
+	}
+	return s, nil
+}
+
+// Load reads the registry at path. A missing file is an empty registry and
+// is not created.
+func Load(path string) (*File, error) {
+	raw, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return &File{Version: fileVersion}, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read members registry: %w", err)
+	}
+	return parse(raw)
+}
+
+func parse(raw []byte) (*File, error) {
+	var f File
+	if err := json.Unmarshal(raw, &f); err != nil {
+		return nil, fmt.Errorf("members registry is not valid JSON: %w", err)
+	}
+	seen := make(map[string]bool, len(f.Members))
+	for _, m := range f.Members {
+		if _, err := principal.Member(m.ID); err != nil {
+			return nil, fmt.Errorf("members registry: %w", err)
+		}
+		if seen[m.ID] {
+			return nil, fmt.Errorf("members registry: duplicate member %s", m.ID)
+		}
+		seen[m.ID] = true
+		if _, err := cleanDisplayName(m.DisplayName); err != nil {
+			return nil, fmt.Errorf("members registry: member %s: %w", m.ID, err)
+		}
+		if m.Kind != KindMember && m.Kind != KindGuest {
+			return nil, fmt.Errorf("members registry: member %s: kind %q (want %q or %q)", m.ID, m.Kind, KindMember, KindGuest)
+		}
+	}
+	for _, r := range f.Removed {
+		if seen[r.ID] {
+			return nil, fmt.Errorf("members registry: removed member %s is also listed as a member", r.ID)
+		}
+	}
+	if f.Version == 0 {
+		f.Version = fileVersion
+	}
+	return &f, nil
+}
+
+// Save writes f to path atomically (temp file, fsync, rename) with mode
+// 0600, creating the directory with mode 0700.
+func Save(path string, f *File) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return fmt.Errorf("create members directory: %w", err)
+	}
+	sort.Slice(f.Members, func(i, j int) bool { return f.Members[i].ID < f.Members[j].ID })
+	f.Version = fileVersion
+	raw, err := json.MarshalIndent(f, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".members-*.json")
+	if err != nil {
+		return fmt.Errorf("write members registry: %w", err)
+	}
+	defer os.Remove(tmp.Name())
+	if err := tmp.Chmod(0o600); err != nil {
+		tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(append(raw, '\n')); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
+}
+
+// Get returns the member with id.
+func (f *File) Get(id string) (Member, bool) {
+	for _, m := range f.Members {
+		if m.ID == id {
+			return m, true
+		}
+	}
+	return Member{}, false
+}
+
+// Add appends a new member.
+func (f *File) Add(id, displayName, kind string, now time.Time, expires *time.Time) (Member, error) {
+	if _, err := principal.Member(id); err != nil {
+		return Member{}, err
+	}
+	if _, ok := f.Get(id); ok {
+		return Member{}, fmt.Errorf("%w: %s", ErrExists, id)
+	}
+	if f.WasRemoved(id) {
+		return Member{}, fmt.Errorf("%w: %s", ErrRemoved, id)
+	}
+	name, err := cleanDisplayName(displayName)
+	if err != nil {
+		return Member{}, err
+	}
+	if kind == "" {
+		kind = KindMember
+	}
+	if kind != KindMember && kind != KindGuest {
+		return Member{}, fmt.Errorf("kind %q (want %q or %q)", kind, KindMember, KindGuest)
+	}
+	if kind == KindGuest && expires == nil {
+		return Member{}, errors.New("a guest needs an expiry")
+	}
+	m := Member{ID: id, DisplayName: name, Kind: kind, CreatedAt: now.UTC(), ExpiresAt: expires}
+	f.Members = append(f.Members, m)
+	return m, nil
+}
+
+// SetDisabled disables (at now) or re-enables the member with id.
+func (f *File) SetDisabled(id string, disabled bool, now time.Time) error {
+	for i := range f.Members {
+		if f.Members[i].ID != id {
+			continue
+		}
+		if disabled {
+			if f.Members[i].DisabledAt == nil {
+				t := now.UTC()
+				f.Members[i].DisabledAt = &t
+			}
+		} else {
+			f.Members[i].DisabledAt = nil
+		}
+		return nil
+	}
+	return fmt.Errorf("%w: %s", ErrNotFound, id)
+}
+
+// WasRemoved reports whether id belongs to a removed member.
+func (f *File) WasRemoved(id string) bool {
+	for _, r := range f.Removed {
+		if r.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+// Remove deletes the member with id from the registry and leaves a
+// tombstone, so the id is never reused.
+func (f *File) Remove(id string, now time.Time) error {
+	for i := range f.Members {
+		if f.Members[i].ID == id {
+			f.Members = append(f.Members[:i], f.Members[i+1:]...)
+			f.Removed = append(f.Removed, Tombstone{ID: id, RemovedAt: now.UTC()})
+			return nil
+		}
+	}
+	return fmt.Errorf("%w: %s", ErrNotFound, id)
+}

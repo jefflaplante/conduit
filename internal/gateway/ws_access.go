@@ -1,6 +1,8 @@
 package gateway
 
 import (
+	"strings"
+
 	"conduit/internal/approval"
 	"conduit/internal/principal"
 	"conduit/internal/sessions"
@@ -35,15 +37,34 @@ func wsUserID(client *Client, requested string) (userID string, ok bool) {
 	if requested == "" || requested == own {
 		return own, true
 	}
+	// A member's identity ("principal:m_x") is that member's alone: not
+	// even the owner acts as, lists or creates sessions for it.
+	if strings.HasPrefix(requested, memberUserPrefix) {
+		return "", false
+	}
 	if client.Owner {
 		return requested, true
 	}
 	return "", false
 }
 
-// wsCanAccessSession reports whether client may read or act on s.
+// wsCanAccessSession reports whether client may read or act on s. A
+// member's session is open only to that member's connections, the owner's
+// included out (multi-user design AUTO-1); a member's connection opens only
+// its own sessions.
 func wsCanAccessSession(client *Client, s *sessions.Session) bool {
-	return client.Owner || (s != nil && s.UserID == wsIdentity(client))
+	if s == nil {
+		return client.Owner
+	}
+	cp := client.TurnPrincipal()
+	sp, rec := sessionPrincipal(s)
+	if rec && sp.IsMember() && sp != cp {
+		return false
+	}
+	if cp.IsMember() {
+		return s.UserID == wsIdentity(client) && (!rec || sp == cp)
+	}
+	return client.Owner || s.UserID == wsIdentity(client)
 }
 
 // wsTurnOrigin returns how a turn started by client is marked for
@@ -51,7 +72,10 @@ func wsCanAccessSession(client *Client, s *sessions.Session) bool {
 // owners, non-interactive for everyone else so owner-account actions fail
 // closed instead of prompting a script.
 func (g *Gateway) wsTurnOrigin(client *Client, session *sessions.Session, userID string) (*approval.Origin, string) {
-	if !client.Owner {
+	// A member is a live human too: their turns are interactive, prompts go
+	// to their own connection, and only they can answer them (approval
+	// tickets are bound to the requesting principal).
+	if !client.Owner && !client.TurnPrincipal().IsMember() {
 		return nil, wsAutomationSource
 	}
 	return &approval.Origin{
@@ -62,9 +86,12 @@ func (g *Gateway) wsTurnOrigin(client *Client, session *sessions.Session, userID
 
 // TurnPrincipal is who a turn started by client acts for, resolved from the
 // token at connect and never from a frame: the owner for owner-role (and
-// untagged) tokens, the system for every other token. Member tokens are
-// phase 1.
+// untagged) tokens, the token's member for member tokens, the system for
+// every other token.
 func (c *Client) TurnPrincipal() principal.Principal {
+	if c.principal.IsMember() {
+		return c.principal
+	}
 	if c.Owner {
 		return principal.Owner
 	}

@@ -11,6 +11,7 @@ import (
 
 	"conduit/internal/ai"
 	"conduit/internal/approval"
+	"conduit/internal/principal"
 	"conduit/internal/protocol"
 	"conduit/internal/scheduler"
 	"conduit/internal/sessions"
@@ -92,6 +93,9 @@ func pendingOwnerSend(t *testing.T, gw *Gateway, sess *sessions.Session, userID 
 	ctx := approval.WithInteractiveOrigin(context.Background(), approval.Origin{
 		Source: "telegram", ChannelID: sess.ChannelID, UserID: userID, SessionKey: sess.Key, Notify: rec.notify,
 	})
+	// The owner's turn asked (phase 1: a reply approves only a ticket of
+	// its own principal, and every real turn carries one).
+	ctx = principal.With(ctx, principal.Owner)
 	ran := make(chan struct{})
 	var once sync.Once
 	tk, err := gw.approvals.Request(ctx, approval.Action{

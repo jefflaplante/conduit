@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"conduit/internal/surface"
 	"conduit/internal/tools/types"
 )
 
@@ -80,5 +81,30 @@ func TestDisplayPromptTravelsOnTheTurnContext(t *testing.T) {
 	g := &Gateway{}
 	if g.displayPromptFor(nil) != "" || g.displaysFor("s").count != 0 {
 		t.Error("a gateway with no surface reports a display")
+	}
+}
+
+// M1: a member's Display note never carries the client tool and node
+// declarations an owner's client registered under the same client name, nor
+// the home screen or home devices.
+func TestMemberDisplayPrompt_NoOwnerDeclarations(t *testing.T) {
+	const name = "aegis-shared-name"
+	surface.DeclareClientTools(name, []surface.ClientTool{{Name: "notify", Summary: "CANARY-OWNER-CLIENT-TOOL notify the owner", Deliver: "all"}})
+	t.Cleanup(func() { surface.DeclareClientTools(name, nil) })
+	d := attachedDisplays{names: []string{name}, count: 1, home: true, entities: true, homeTool: true,
+		tools: surface.ClientToolLines([]string{name})}
+	if owner := renderDisplayPrompt(d); !strings.Contains(owner, "CANARY-OWNER-CLIENT-TOOL") {
+		t.Fatalf("owner note lost its client tools (test setup): %q", owner)
+	}
+	got := renderDisplayPrompt(memberDisplays(d))
+	want := "A rich client (" + name + ") is showing this conversation right now, so the user can see what you draw:\n" +
+		"- Canvas: available. The Canvas tool draws on it and the result is seen immediately.\n" +
+		"- Home screen: not available to this client. The Widget tool still pins widgets to this conversation.\n"
+	if !strings.HasPrefix(got, want) || strings.Contains(got, "CANARY") || strings.Contains(got, "Home devices") ||
+		strings.Contains(got, "Device") {
+		t.Fatalf("member note = %q", got)
+	}
+	if memberDisplays(attachedDisplays{}).count != 0 || renderDisplayPrompt(memberDisplays(attachedDisplays{})) != "" {
+		t.Fatal("no client attached must give no note")
 	}
 }

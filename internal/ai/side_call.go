@@ -119,3 +119,25 @@ func (r *Router) GenerateSideCall(ctx context.Context, providerName string, req 
 	}
 	return resp, err
 }
+
+type callLedgerKey struct{}
+
+// WithCallLedger returns a ctx carrying a fresh ledger of EVERY provider
+// call metered under it (meterCall): each model round of a turn, retries,
+// continuations and side calls, as each call completes. Unlike a turn's
+// summed Usage it survives a turn that errors, is cancelled or panics, so a
+// member's spend is charged whatever way the turn ends (multi-user phase
+// 1). An inner ledger shadows the outer one.
+func WithCallLedger(ctx context.Context) (context.Context, *SideCallLedger) {
+	l := &SideCallLedger{}
+	return context.WithValue(ctx, callLedgerKey{}, l), l
+}
+
+// CallLedgerFrom returns the call ledger on ctx, or nil.
+func CallLedgerFrom(ctx context.Context) *SideCallLedger {
+	if ctx == nil {
+		return nil
+	}
+	l, _ := ctx.Value(callLedgerKey{}).(*SideCallLedger)
+	return l
+}

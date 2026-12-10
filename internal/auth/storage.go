@@ -147,6 +147,9 @@ func (ts *TokenStorage) storeToken(req CreateTokenRequest, rawToken string) (*Cr
 	if strings.TrimSpace(req.ClientName) == "" {
 		return nil, fmt.Errorf("client_name is required")
 	}
+	if err := checkClientName(req.ClientName); err != nil {
+		return nil, err
+	}
 
 	if rawToken == "" {
 		return nil, fmt.Errorf("token is required")

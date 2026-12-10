@@ -130,6 +130,7 @@ func init() {
 	rootCmd.AddCommand(PolicyRootCmd()) // conduit-25lt.2
 	rootCmd.AddCommand(ConfigRootCmd())
 	rootCmd.AddCommand(TLSRootCmd())
+	rootCmd.AddCommand(MemberRootCmd()) // multi-user phase 1
 
 	// If no command is specified, default to server
 	rootCmd.RunE = func(cmd *cobra.Command, args []string) error {
@@ -332,6 +333,7 @@ func main() {
 		// old filename-derived path passed via CONDUIT_DB_PATH.
 		pairingCLIConfig.ConfigPath = cfgFile
 		pairingCLIConfig.Verbose = verbose
+		pairingCLIConfig.CheckMember = checkActiveMember
 		if rootCmd.PersistentFlags().Changed("database") {
 			pairingCLIConfig.DatabasePath = dbPath
 		}

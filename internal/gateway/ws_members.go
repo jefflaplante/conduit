@@ -1,0 +1,85 @@
+package gateway
+
+import (
+	"conduit/internal/auth"
+	"conduit/internal/members"
+	"conduit/internal/middleware"
+	"conduit/internal/principal"
+	"conduit/internal/protocol"
+)
+
+// WebSocket side of household members (multi-user design, phase 1).
+
+// memberUserPrefix prefixes a member's session user ID on WebSocket
+// ("principal:m_ana"), so every device of one member shares an identity and
+// no other token's free-form client name can equal it (design 5.1).
+const memberUserPrefix = "principal:"
+
+// wsConnectPrincipal resolves a connecting token's principal and decides
+// whether it may connect: a member token needs a valid member principal
+// whose member is registered and enabled. Refusals are audited.
+func (g *Gateway) wsConnectPrincipal(clientName, tokenID string, md map[string]string) (principal.Principal, bool) {
+	p := auth.TokenPrincipal(md)
+	role, _ := auth.TokenRole(md)
+	if role == auth.RoleMember && !p.IsMember() {
+		g.logger.Warn("websocket refused: member token without a valid member principal", "client", clientName, "token_id", tokenID)
+		return p, true
+	}
+	if err := g.memberRefusal(p); err != nil {
+		g.logger.Warn("websocket refused: member may not connect", "principal", p.ID, "token_id", tokenID, "error", err)
+		g.auditMember(members.Event{Event: members.EventIngressRefused, Principal: p.ID, Channel: "websocket", Reason: err.Error()})
+		return p, true
+	}
+	return p, false
+}
+
+// wsConnectUserID is a new connection's user identity: the token's client
+// name, or principal:<id> for a member.
+func wsConnectUserID(p principal.Principal, clientName string) string {
+	if p.IsMember() {
+		return memberUserPrefix + p.ID
+	}
+	return clientName
+}
+
+// wsMemberGone closes a member's connection when the member was disabled,
+// removed or expired since it connected, and reports whether it did. The
+// periodic token re-check (wsTokenCheck) catches the same between frames.
+func (g *Gateway) wsMemberGone(client *Client) bool {
+	p := client.TurnPrincipal()
+	if !p.IsMember() {
+		return false
+	}
+	err := g.memberRefusal(p)
+	if err == nil {
+		return false
+	}
+	g.logger.Info("closing member connection", "client_id", client.ID, "principal", p.ID, "reason", err)
+	g.auditMember(members.Event{Event: members.EventIngressRefused, Principal: p.ID, Channel: "websocket", Reason: err.Error()})
+	closeClient(client, middleware.CloseForbidden, "member access revoked")
+	return true
+}
+
+// describePrincipal adds who the connection acts for to gateway_info, so a
+// client can show a member what they can use instead of inferring it from
+// refusals (design 5.9). An install without members sends the frame
+// exactly as before.
+func (g *Gateway) describePrincipal(client *Client, info *protocol.GatewayInfo) {
+	p := client.TurnPrincipal()
+	if !p.IsMember() {
+		if g.hasMembers() {
+			info.Principal = &protocol.PrincipalInfo{ID: p.ID, Kind: string(p.Kind)}
+		}
+		return
+	}
+	pi := &protocol.PrincipalInfo{ID: p.ID, Kind: string(p.Kind)}
+	if m, err := g.members.Lookup(p.ID); err == nil {
+		pi.DisplayName = m.DisplayName
+	}
+	info.Principal = pi
+	// Phase 1 members have none of these; the client hides them.
+	info.Features = &protocol.GatewayFeatures{}
+	// Counts describe what this connection can use, not the owner's setup.
+	info.ToolCount = len(principal.MemberTools())
+	info.SkillCount = 0
+}

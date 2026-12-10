@@ -75,9 +75,15 @@ type TurnRunner struct {
 	// displayPrompt, when set, says which display surfaces (canvas, home
 	// screen) are attached to a session right now ("" when none).
 	displayPrompt func(*sessions.Session) string
+	// memberDisplayPrompt is displayPrompt for a member's turn: canvas
+	// lines only (multi-user phase 1). Unset, a member's turn gets none.
+	memberDisplayPrompt func(*sessions.Session) string
 	// topicProfile, when set, returns the session a turn builds its prompt
 	// from with the topic's prompt profile applied (conduit-331g).
 	topicProfile func(*sessions.Session) *sessions.Session
+	// members, when set, admits and accounts member turns
+	// (turn_runner_members.go). Unset, every member turn is refused.
+	members turnMembers
 
 	mu     sync.Mutex
 	queued map[string][]*queuedTurn
@@ -397,7 +403,10 @@ func (r *TurnRunner) Run(ctx context.Context, req TurnRequest, sink TurnSink) *T
 	var steer *steerEntry
 	r.mu.Lock()
 	busy := r.busyLocked(key)
-	if busy {
+	// A member's message folded into the running turn counts against the
+	// member's turn rate like a turn of its own; over the rate it is not
+	// offered and queues, and its own admission refuses it.
+	if busy && (!req.Principal.IsMember() || r.admitSteer(req.Principal)) {
 		if steer = r.offerSteerLocked(key, req); steer != nil {
 			steer.wake = wake
 		}

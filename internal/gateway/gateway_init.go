@@ -140,9 +140,9 @@ func (g *Gateway) buildToolServices(
 		SessionStore:  sessionStore,
 		ConfigMgr:     cfg,
 		WebClient:     &http.Client{Timeout: 30 * time.Second},
-		ChannelSender: g, // Gateway implements ChannelSender interface
-		Gateway:       g, // Gateway implements GatewayService interface
-		Searcher:      g.search.FTSSearcher,
+		ChannelSender: g,                                        // Gateway implements ChannelSender interface
+		Gateway:       g,                                        // Gateway implements GatewayService interface
+		Searcher:      g.newOwnerSearcher(g.search.FTSSearcher), // members' messages left out (search_members.go)
 		VectorSearch:  vectorSearch,
 		VectorIndexer: g.search.VectorIndexer,
 		MQTTService:   mqttSvc,

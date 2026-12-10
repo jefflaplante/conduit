@@ -73,18 +73,25 @@ func (g *Gateway) CanAccessSession(ctx context.Context, sessionKey string) bool 
 	if g == nil || g.sessions == nil || sessionKey == "" {
 		return false
 	}
-	if isOwnerTurn(ctx) {
-		return true
-	}
 	target, err := g.sessions.GetSession(sessionKey)
+	if isOwnerTurn(ctx) {
+		// The owner reaches every session but a member's (an unknown key
+		// stays reachable, as before).
+		return err != nil || target == nil || !foreignMemberSession(ctx, target)
+	}
 	if err != nil || target == nil {
 		return false
 	}
 	return g.authorizeSessionAccess(ctx, target) == nil
 }
 
-// authorizeSessionAccess applies the rules above to target.
+// authorizeSessionAccess applies the rules above to target. A member's
+// session is reachable only from that member's own turns, never from the
+// owner's or anyone else's (multi-user design AUTO-1).
 func (g *Gateway) authorizeSessionAccess(ctx context.Context, target *sessions.Session) error {
+	if foreignMemberSession(ctx, target) {
+		return fmt.Errorf("permission denied: session %s belongs to a household member", target.Key)
+	}
 	if isOwnerTurn(ctx) {
 		return nil
 	}

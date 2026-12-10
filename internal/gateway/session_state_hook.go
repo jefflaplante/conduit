@@ -85,6 +85,11 @@ func (g *Gateway) stateHookFor(sessionKey string) *sessionStateHook {
 	if path == "" {
 		return nil
 	}
+	// The state file is the owner's: a member's conversation never
+	// writes it (multi-user phase 1).
+	if g.isMemberSession(sessionKey) {
+		return nil
+	}
 	if v, ok := sessionStateHookPaths.Load(path); ok {
 		return v.(*sessionStateHook)
 	}

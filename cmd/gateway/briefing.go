@@ -143,7 +143,7 @@ func runBriefingGenerate(sessionID string, outputJSON bool, limit int) error {
 		}
 	} else {
 		// Get the most recent session across all users/channels.
-		activeSessions, err := store.ListActiveSessions(1)
+		activeSessions, err := store.ListOwnerSessions(1) // never a household member's session
 		if err != nil {
 			return fmt.Errorf("failed to list sessions: %w", err)
 		}

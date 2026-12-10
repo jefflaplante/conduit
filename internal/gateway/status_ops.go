@@ -17,6 +17,11 @@ func (g *Gateway) GetSessionStatus(ctx context.Context, sessionKey string) (map[
 	if err != nil {
 		return nil, err
 	}
+	// A member's session is not described to anyone else (multi-user
+	// design AUTO-1); one answer for "missing" and "not yours".
+	if foreignMemberSession(ctx, session) {
+		return nil, fmt.Errorf("session not found: %s", sessionKey)
+	}
 
 	return map[string]interface{}{
 		"session_key":    session.Key,

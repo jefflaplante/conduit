@@ -153,3 +153,20 @@ func IsOwner(ctx context.Context) bool {
 	p, _ := From(ctx)
 	return p.IsOwner()
 }
+
+type displayNameKey struct{}
+
+// WithDisplayName attaches the display name of the turn's principal (a
+// member's name from the members registry), for the member prompt.
+func WithDisplayName(ctx context.Context, name string) context.Context {
+	return context.WithValue(ctx, displayNameKey{}, name)
+}
+
+// DisplayName returns the name WithDisplayName attached, or "".
+func DisplayName(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	s, _ := ctx.Value(displayNameKey{}).(string)
+	return s
+}

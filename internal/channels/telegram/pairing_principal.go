@@ -15,9 +15,9 @@ import (
 // JSON under MetadataKeyPrincipal (multi-user design, phase 0). Approval
 // alone no longer makes a chat the owner: the principal does. A pairing
 // without one is the owner, which is every pairing approved so far, so the
-// existing owner keeps working with no data change. Phase 0 has no command
-// that sets a principal; `pairing telegram list` shows which chats hold
-// owner power.
+// existing owner keeps working with no data change. `pairing telegram
+// approve <code> --principal m_<name>` pairs a household member instead
+// (phase 1); `pairing telegram list` shows which chats hold owner power.
 const MetadataKeyPrincipal = "principal"
 
 // PairingPrincipal returns the principal userID's chat acts for: the one
@@ -26,6 +26,17 @@ const MetadataKeyPrincipal = "principal"
 // stored value that is not a valid owner or member principal is an error,
 // never the owner.
 func (p *PairingManager) PairingPrincipal(userID string) (principal.Principal, error) {
+	// Approved rows that name different principals (a chat converted
+	// without superseding, or a hand edit) cannot be resolved: refuse
+	// rather than pick one (multi-user phase 1).
+	var distinct int
+	if err := p.db.QueryRow(`SELECT COUNT(DISTINCT `+rowPrincipalSQL+`) FROM telegram_pairings
+		WHERE user_id = ? AND status = 'approved'`, userID).Scan(&distinct); err != nil {
+		return principal.Principal{}, fmt.Errorf("read pairing principal: %w", err)
+	}
+	if distinct > 1 {
+		return principal.Principal{}, fmt.Errorf("user %s has approved pairings for different principals; revoke and pair again", userID)
+	}
 	var md sql.NullString
 	err := p.db.QueryRow(`
 		SELECT metadata
@@ -109,4 +120,88 @@ func (a *Adapter) pairedPrincipal(userID string) (id string, ok bool) {
 		return "", false
 	}
 	return pr.ID, true
+}
+
+// ApprovePairingAs approves code for a household member: the pairing's
+// chat acts for principalID, which must be a member principal (multi-user
+// phase 1). The caller checks the members registry; an approval with no
+// principal (ApprovePairing) stays the owner, as before.
+func (ps *PairingStorage) ApprovePairingAs(code, principalID string) error {
+	pr, err := principal.Member(principalID)
+	if err != nil {
+		return fmt.Errorf("pairing principal: %w", err)
+	}
+	return ps.approvePairing(code, pr.ID)
+}
+
+// rowPrincipalSQL is a pairing row's principal in SQL: "owner" when the
+// metadata names none, "" when it is not JSON.
+const rowPrincipalSQL = `(CASE WHEN metadata IS NULL OR metadata = '' THEN 'owner'
+	WHEN json_valid(metadata) THEN COALESCE(json_extract(metadata, '$.` + MetadataKeyPrincipal + `'), 'owner')
+	ELSE '' END)`
+
+// sqlExecer is *sql.DB or *sql.Tx.
+type sqlExecer interface {
+	Exec(query string, args ...any) (sql.Result, error)
+}
+
+// supersedeOtherPrincipals supersedes userID's approved pairings, other
+// than keepCode, that act for a principal other than principalID ("" =
+// the owner).
+func supersedeOtherPrincipals(db sqlExecer, userID, keepCode, principalID string) error {
+	if principalID == "" {
+		principalID = principal.OwnerID
+	}
+	if _, err := db.Exec(`
+		UPDATE telegram_pairings
+		SET status = 'superseded', is_active = 0
+		WHERE user_id = ? AND status = 'approved' AND code != ? AND `+rowPrincipalSQL+` != ?
+	`, userID, keepCode, principalID); err != nil {
+		return fmt.Errorf("supersede earlier pairings: %w", err)
+	}
+	return nil
+}
+
+// SupersedePrincipalPairings unpairs every chat paired for principalID:
+// it supersedes ALL approved pairings of those users, older owner rows
+// included, so no earlier pairing takes over (`conduit member disable`).
+// It returns how many rows it changed.
+func SupersedePrincipalPairings(db *sql.DB, principalID string) (int, error) {
+	if _, err := principal.Member(principalID); err != nil {
+		return 0, err
+	}
+	res, err := db.Exec(`
+		UPDATE telegram_pairings
+		SET status = 'superseded', is_active = 0
+		WHERE status = 'approved' AND user_id IN (
+			SELECT user_id FROM telegram_pairings WHERE status = 'approved' AND `+rowPrincipalSQL+` = ?)
+	`, principalID)
+	if err != nil {
+		return 0, fmt.Errorf("supersede pairings: %w", err)
+	}
+	n, err := res.RowsAffected()
+	return int(n), err
+}
+
+// SupersedeMemberPairings opens the configured database and supersedes
+// principalID's pairings (for `conduit member disable`).
+func SupersedeMemberPairings(c *PairingCLIConfig, principalID string) (int, error) {
+	db, err := c.openConfiguredDatabase()
+	if err != nil {
+		return 0, err
+	}
+	defer db.Close()
+	return SupersedePrincipalPairings(db, principalID)
+}
+
+// RevokeUserPairings unpairs userID: every approved pairing of the user is
+// superseded. It returns how many rows it changed.
+func RevokeUserPairings(db *sql.DB, userID string) (int, error) {
+	res, err := db.Exec(`UPDATE telegram_pairings SET status = 'superseded', is_active = 0
+		WHERE user_id = ? AND status = 'approved'`, userID)
+	if err != nil {
+		return 0, fmt.Errorf("revoke pairings: %w", err)
+	}
+	n, err := res.RowsAffected()
+	return int(n), err
 }

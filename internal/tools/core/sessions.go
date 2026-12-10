@@ -58,7 +58,7 @@ func (t *SessionsListTool) Execute(ctx context.Context, args map[string]interfac
 	}
 
 	// Get active sessions
-	activeSessions, err := t.services.SessionStore.ListActiveSessions(limit)
+	activeSessions, err := t.services.SessionStore.ListOwnerSessions(limit)
 	if err != nil {
 		return &types.ToolResult{
 			Success: false,

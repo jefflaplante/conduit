@@ -87,7 +87,7 @@ func (e *ExecutionEngine) HandleToolCallFlow(
 	// conduit-31jg.15: the router's first round trip (with its own guard
 	// retries / auto-continues folded in) opens the turn's usage.
 	tb.usage.Add(initialResp.Usage)
-	e.recordLLMResponse(provider, initialReq.Model, "initial", 0, initialResp, nil, 0) // conduit-3kgo
+	e.recordLLMResponse(ctx, provider, initialReq.Model, "initial", 0, initialResp, nil, 0) // conduit-3kgo
 
 	// The caller's slice is copied once, with room to grow, so appends
 	// never write into the caller's backing array.
@@ -124,8 +124,12 @@ func (e *ExecutionEngine) runToolLoop(ctx context.Context, ts *turnState) (*Conv
 		}
 
 		// Prevent infinite tool chains
-		if depth >= e.maxChains {
-			return e.chainLimitResponse(ts), nil
+		if limit := e.maxChainsFor(ctx); depth >= limit {
+			return e.chainLimitResponse(ts, limit), nil
+		}
+		// A member whose spend reached a cap during this turn stops here.
+		if msg := roundGuardStop(ctx); msg != "" {
+			return &ConversationResponse{Content: msg, Usage: ts.budget.usageSnapshot(), Steps: depth + 1, ChainDepth: depth}, nil
 		}
 
 		e.logChainDepth(depth, tb) // conduit-8ba7 sunset: log-only telemetry
@@ -214,12 +218,12 @@ func (e *ExecutionEngine) runToolLoop(ctx context.Context, ts *turnState) (*Conv
 // each return the sum of the calls they made).
 func (e *ExecutionEngine) roundTrip(ctx context.Context, provider ai.Provider, req *ai.GenerateRequest, depth int, tb *turnBudget) (*ai.GenerateResponse, error) {
 	stopThinking := startThinkingIndicator(ctx, depth)
-	e.recordLLMRequest(provider, req, depth) // conduit-3kgo
+	e.recordLLMRequest(ctx, provider, req, depth) // conduit-3kgo
 	rtStart := time.Now()
 	resp, err := provider.GenerateResponse(ctx, req)
 	stopThinking()
 	if err != nil {
-		e.recordLLMResponse(provider, req.Model, "post_tools", depth, nil, err, time.Since(rtStart))
+		e.recordLLMResponse(ctx, provider, req.Model, "post_tools", depth, nil, err, time.Since(rtStart))
 		return nil, fmt.Errorf("AI response after tool execution failed: %w", err)
 	}
 
@@ -228,7 +232,7 @@ func (e *ExecutionEngine) roundTrip(ctx context.Context, provider ai.Provider, r
 	label := fmt.Sprintf("depth%d", depth)
 	resp, err = ai.GuardEmptyResponse(ctx, provider, req, resp, err, label)
 	if err != nil {
-		e.recordLLMResponse(provider, req.Model, "post_tools", depth, nil, err, time.Since(rtStart))
+		e.recordLLMResponse(ctx, provider, req.Model, "post_tools", depth, nil, err, time.Since(rtStart))
 		return nil, fmt.Errorf("AI response after tool execution failed: %w", err)
 	}
 
@@ -247,15 +251,15 @@ func (e *ExecutionEngine) roundTrip(ctx context.Context, provider ai.Provider, r
 	// already in req.Messages, which becomes the next round's history. The
 	// helper folds every continuation's usage into resp.Usage.
 	resp = ai.ContinueLengthTruncated(ctx, provider, req, resp, label)
-	tb.usage.Add(resp.Usage)                                                                      // conduit-31jg.15: this round's calls, exactly once
-	e.recordLLMResponse(provider, req.Model, "post_tools", depth, resp, nil, time.Since(rtStart)) // conduit-3kgo
+	tb.usage.Add(resp.Usage)                                                                           // conduit-31jg.15: this round's calls, exactly once
+	e.recordLLMResponse(ctx, provider, req.Model, "post_tools", depth, resp, nil, time.Since(rtStart)) // conduit-3kgo
 	return resp, nil
 }
 
 // chainLimitResponse is the reply when the chain reaches maxChains.
-func (e *ExecutionEngine) chainLimitResponse(ts *turnState) *ConversationResponse {
+func (e *ExecutionEngine) chainLimitResponse(ts *turnState, limit int) *ConversationResponse {
 	depth := ts.depth
-	log.Printf("Tool chain depth limit reached: %d/%d", depth, e.maxChains)
+	log.Printf("Tool chain depth limit reached: %d/%d", depth, limit)
 	limitMessage := fmt.Sprintf(
 		"%s\n\n**Tool chain limit reached (%d steps).** "+
 			"I've completed %d tool operations but reached the maximum allowed chain length. "+
@@ -264,7 +268,7 @@ func (e *ExecutionEngine) chainLimitResponse(ts *turnState) *ConversationRespons
 			"- Ask me to pick up where I left off with a more focused approach\n"+
 			"- Break the task into smaller steps\n"+
 			"- Increase the `max_tool_chains` setting in config.json if this limit is too restrictive",
-		ts.resp.Content, e.maxChains, depth,
+		ts.resp.Content, limit, depth,
 	)
 	return &ConversationResponse{
 		Content:    limitMessage,

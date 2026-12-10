@@ -114,6 +114,24 @@ func (g *Gateway) displayPromptFor(session *sessions.Session) string {
 	return renderDisplayPrompt(g.displaysFor(session.Key))
 }
 
+// memberDisplayPromptFor is the note for a member's turn: the canvas only.
+// Client tool and node declarations live in one registry keyed by client
+// name, which the owner's clients fill; a member's client with the same name
+// must not bring the owner's declarations into a member's prompt, and
+// members can neither declare nor call client tools. The home screen and
+// home devices are the owner's.
+func (g *Gateway) memberDisplayPromptFor(session *sessions.Session) string {
+	if session == nil {
+		return ""
+	}
+	return renderDisplayPrompt(memberDisplays(g.displaysFor(session.Key)))
+}
+
+// memberDisplays keeps only what a member may see of d.
+func memberDisplays(d attachedDisplays) attachedDisplays {
+	return attachedDisplays{names: d.names, count: d.count}
+}
+
 func renderDisplayPrompt(d attachedDisplays) string {
 	if d.count == 0 {
 		return ""

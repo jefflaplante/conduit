@@ -282,6 +282,31 @@ type GatewayInfo struct {
 	ModelAliases  map[string]string `json:"model_aliases,omitempty"`
 	ToolCount     int               `json:"tool_count,omitempty"`
 	SkillCount    int               `json:"skill_count,omitempty"`
+	// Principal says who this connection acts for (multi-user design 5.9).
+	// Sent to every connection once the install has members, always to a
+	// member's; absent otherwise, which means the owner.
+	Principal *PrincipalInfo `json:"principal,omitempty"`
+	// Features lists what a member's connection may use; sent to members
+	// only. A false or missing feature is not available.
+	Features *GatewayFeatures `json:"features,omitempty"`
+}
+
+// PrincipalInfo is gateway_info.principal.
+type PrincipalInfo struct {
+	ID          string `json:"id"`
+	Kind        string `json:"kind"` // owner, member or system
+	DisplayName string `json:"display_name,omitempty"`
+}
+
+// GatewayFeatures is gateway_info.features: the owner-side features a
+// member's client must hide when false.
+type GatewayFeatures struct {
+	HomeScreen  bool `json:"home_screen"`
+	Entities    bool `json:"entities"`
+	Voice       bool `json:"voice"`
+	MediaUpload bool `json:"media_upload"`
+	SharedSpace bool `json:"shared_space"`
+	Relay       bool `json:"relay"`
 }
 
 // ParseMessage parses a JSON message into the appropriate struct

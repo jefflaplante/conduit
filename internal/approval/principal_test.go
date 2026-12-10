@@ -31,7 +31,9 @@ func TestTicketAndAuditCarryPrincipal(t *testing.T) {
 	if tk.Principal != "owner" {
 		t.Fatalf("ticket principal = %q, want owner", tk.Principal)
 	}
-	m.HandleReply(context.Background(), inbound(ch, "NO "+tk.Code))
+	// The reply comes from the owner (phase 1: a reply answers only a
+	// ticket of the same principal).
+	m.HandleReply(principal.With(context.Background(), principal.Owner), inbound(ch, "NO "+tk.Code))
 	for _, ev := range []string{"approval.requested", "approval.denied"} {
 		line := lineWith(out(), ev)
 		if !strings.Contains(line, "principal=owner") {
@@ -74,4 +76,60 @@ func lineWith(s, sub string) string {
 		}
 	}
 	return ""
+}
+
+// Multi-user phase 1: a reply approves only a ticket requested by the same
+// principal, even from the same session, user and channel.
+func TestReplyMustComeFromTheTicketsPrincipal(t *testing.T) {
+	member, _ := principal.Member("m_rex")
+	for _, tc := range []struct {
+		name      string
+		requester principal.Principal
+		replier   principal.Principal
+		viaField  bool
+	}{
+		{"member approves owner action", principal.Owner, member, false},
+		{"owner approves member action", member, principal.Owner, false},
+		{"system approves owner action", principal.Owner, principal.System, true},
+		{"member via Inbound field", principal.Owner, member, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := newTestManager(t, Config{})
+			ch := &fakeChannel{}
+			c := newCounter()
+			tk, err := m.Request(principal.With(interactiveCtx(ch), tc.requester), testAction("a@x"), c.exec("A"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			in := inbound(ch, "YES "+tk.Code)
+			ctx := context.Background()
+			if tc.viaField {
+				in.Principal = tc.replier
+			} else {
+				ctx = principal.With(ctx, tc.replier)
+			}
+			if !m.HandleReply(ctx, in) {
+				t.Fatal("reply was not consumed")
+			}
+			m.Close()
+			if len(c.get()) != 0 {
+				t.Fatalf("%s: the action ran", tc.name)
+			}
+		})
+	}
+	// The same principal still approves.
+	m := newTestManager(t, Config{})
+	ch := &fakeChannel{}
+	c := newCounter()
+	tk, err := m.Request(principal.With(interactiveCtx(ch), member), testAction("a@x"), c.exec("A"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := inbound(ch, "YES "+tk.Code)
+	in.Principal = member
+	m.HandleReply(context.Background(), in)
+	m.Close()
+	if len(c.get()) != 1 {
+		t.Fatalf("the member's own approval did not run (%d)", len(c.get()))
+	}
 }
