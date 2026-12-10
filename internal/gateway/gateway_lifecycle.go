@@ -406,6 +406,11 @@ func (g *Gateway) Start(ctx context.Context) error {
 		}
 	}
 
+	// Thread sync: restore stop-on-disconnect policies, reconcile rows
+	// whose session is gone, and plan retention at start and daily
+	// (threads_service.go). Nothing runs before a thread row exists.
+	g.startThreads(g.lifecycleCtx())
+
 	// Home tiles own their refresh jobs: restore any the scheduler's file
 	// lost (after Start, so existing jobs are loaded first).
 	if g.surface != nil {

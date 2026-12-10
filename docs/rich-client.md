@@ -1588,7 +1588,7 @@ All frames share the existing envelope (`type`, `id`, `timestamp`).
 | Frame | Direction | Purpose |
 |---|---|---|
 | `chat_message` | client → gateway | The existing chat frame; rich clients may add `attachments: [media id, ...]` (see Images from the user). |
-| `client_hello` | client → gateway | `{client, version, capabilities:["surface.v1"], session_key?, templates?, nodes?, tools?}`. Capabilities: `surface.v1` (the surface), `surface.home.v1` (the home screen), `surface.home.pages.v1` (the home screen as pages; see Pages), `surface.views.v1` (saved views; see Saved views), `session.info.v1` (`session_info`), `entities` (home device state and commands; owner connections, and a member's with home on, home devices running and at least one grant: see Member home screen and devices), `shared.v1` (the household space and Relay: see Household space and Relay). Clients that never send it get the plain chat protocol. |
+| `client_hello` | client → gateway | `{client, version, capabilities:["surface.v1"], session_key?, templates?, nodes?, tools?}`. Capabilities: `surface.v1` (the surface), `surface.home.v1` (the home screen), `surface.home.pages.v1` (the home screen as pages; see Pages), `surface.views.v1` (saved views; see Saved views), `session.info.v1` (`session_info`), `entities` (home device state and commands; owner connections, and a member's with home on, home devices running and at least one grant: see Member home screen and devices), `shared.v1` (the household space and Relay: see Household space and Relay), `threads.v1` (the synced thread list: see Threads). Clients that never send it get the plain chat protocol. |
 | `surface_op` | gateway → client | `{session_key, scope?, op, rev, ...}`; `op` is `canvas.set`, `canvas.patch`, `canvas.clear`, `widget.put`, `widget.patch`, `widget.remove`, `widget.clear` or `snapshot`, and on the home scope `home.pages` (clients with `surface.home.pages.v1` only). |
 | `surface_sync` | client → gateway | Ask for a `snapshot` (`scope: "home"` for the home screen). Send it after learning the session key and whenever `rev` skips. |
 | `surface_event` | client → gateway | `{action_id, widget_id?, request_id?}`: the user activated an `action` node. |
@@ -1602,6 +1602,7 @@ All frames share the existing envelope (`type`, `id`, `timestamp`).
 | `entity_state`, `entity_command`, `entity_result` | both | Home device state and commands, for clients that declare `entities` and may use it (owner connections; members as above). See Home devices. |
 | `shared_items`, `shared_item`, `shared_result`, `shared_changed`, `relay_notice`, `relay_mutes`, `shared_list`, `shared_get`, `shared_delete`, `relay_mute` | both | The household space and Relay, for clients that declare `shared.v1`. See Frames (`shared.v1`). |
 | `client_call`, `client_result` | gateway → client, client → gateway | The agent's `Device` tool calling a tool the client declared. See Tools a client adds. |
+| `thread_op`, `thread_ack`, `thread_sync`, `thread_update`, `thread_history`, `thread_message_get`, `thread_archived`, `thread_settings` | both | The synced thread list, paged history, archived threads (recall) and retention settings, for connections that declare `threads.v1` (owner and enabled members). See Threads. |
 | `session_info` | gateway → client | For clients declaring `session.info.v1`: `{session_key?, model, model_is_default, provider, context_window, context_tokens, message_count, session_cost, busy, models:[{alias, model, provider, current, unavailable}], commands:[{name, args, description, confirm}]}`. Sent after `client_hello` and after every slash command. |
 
 An op with `scope: "home"` belongs to the home screen: it has no session
@@ -1652,7 +1653,8 @@ key), and a `chat_message` that names a `session_key` runs in that session.
 Turns in different sessions run in parallel; only turns in the same session
 queue behind each other. Every frame the gateway sends for a turn carries
 its `session_key`, so the client sorts them. A session the connection has
-used stays open on it (the last 16): its canvas ops and its `session_info`
+used stays open on it (the last 16; 40 for a `threads.v1` connection): its
+canvas ops and its `session_info`
 keep arriving while the client shows another one, and the Display section
 of its turns still says a canvas is attached.
 
@@ -1703,7 +1705,9 @@ session inside the grace period keeps the work. `session_info` reports
 first info after such a stop, `disconnect_stopped_at`. The setting is held
 in memory: state it again after a gateway restart. It applies only to
 sessions started from a WebSocket or TUI client; a Telegram chat, a cron
-job or a sub-agent cannot be tied to a client this way.
+job or a sub-agent cannot be tied to a client this way. For a synced
+thread (see Threads) the policy is stored on the thread and survives a
+restart.
 
 While a turn runs:
 
@@ -1715,6 +1719,423 @@ While a turn runs:
   `queued` and the request id; then either `steered` (folded into the
   running turn, whose reply answers it) or an ordinary `stream_start` once
   the running turn has finished.
+
+### Threads
+
+A rich client that keeps several conversations ("threads") can let the
+gateway keep the list, so every device of the same person shows the same
+threads and can pick any of them up with its history. It declares
+`threads.v1`. The exact frames are below; this section is the contract
+clients are built from.
+
+**Storage.** Gateway DB migration 22: `threads` (primary key (principal,
+id), `session_key` unique, so a session belongs to at most one thread),
+`threads_meta` (per principal: the list revision, bumped in the same
+transaction as every change, and the chosen retention) and the index
+`idx_messages_session_ts` on `messages(session_key, timestamp)` that serves
+paged history (building it reads every message once; the migration logs
+how many). Nothing is written until a `threads.v1` client connects. Titles
+are never logged above debug level and never reach a system prompt.
+**Rolling back** past migration 22: an older binary ignores both tables
+and the index, so it runs unchanged; nothing it writes conflicts with them.
+To remove them, drop `threads`, `threads_meta` and `idx_messages_session_ts`
+and delete the row `version = 22` from `schema_migrations`.
+
+**Cost.** Until a thread row exists or a `threads.v1` client says hello,
+every hook stops at one atomic load. After that, which sessions are threads
+is kept in memory (reloaded after each list change), so a turn of a session
+that is not a thread costs one map lookup at its gate, start and end; a
+turn of a thread costs, at start and end, one indexed SELECT and a
+`thread.busy` frame while a `threads.v1` connection is open; a chat from a
+`threads.v1` connection costs map lookups, plus one indexed SELECT and a
+session read when sent in Main; chats from other connections cost nothing
+more; a `/reset` or compaction of a thread's session costs one UPDATE. The
+list's `last_activity_at` is the session's `updated_at` (no scan of
+messages).
+
+**Main** follows its chat: a `threads.v1` connection's chat or command in
+Main acts on Main's chat whatever token sent it, so `/topic` and `/home`
+from any device move Main (a `thread.put` with the new `session_key`) for
+every device.
+
+**Encoding.** Every thread frame (`thread_op`, `thread_ack`,
+`thread_history`, `thread_message_get`, `thread_archived`,
+`thread_settings`) is JSON with HTML escaping off (`<`, `>`, `&` appear
+literally). All size limits below are sizes of the encoded frame. No thread
+frame is ever larger than 2 MiB (a frame that would be is replaced by an
+`error_response` `unavailable`). `error_response` frames are encoded as
+before.
+
+#### Capability and who gets it
+
+```json
+{"type":"client_hello","client":"aegis-ios","version":"0.7.0",
+ "capabilities":["surface.v1","session.info.v1","threads.v1"]}
+```
+
+- Accepted for the **owner** and for an **enabled household member**.
+  Automation tokens: not accepted (no snapshot follows). A thread frame
+  from a connection without the capability is answered `error_response`
+  `forbidden`; from a member who has since been disabled, `not_allowed`.
+- Scope is the **principal**, not the token or client name: every
+  `threads.v1` connection of the same principal (any token) sees the same
+  list. Never across principals.
+- Detecting support: right after the hello the gateway sends the
+  `thread_op` `snapshot` (before `session_info` and the home snapshot). No
+  thread op or `thread.busy` ever reaches the connection before that
+  snapshot. A gateway without `threads.v1` never sends one: wait ~5 s, then
+  keep the local behavior.
+- A connection without `threads.v1` gets byte-identical frames to before;
+  `session_switch` keeps working alongside.
+
+##### What a `threads.v1` connection receives for threads it has not opened
+Only `thread_op` frames (`thread.put`, `thread.remove`, `thread.order`,
+`thread.busy`). `session_info`, canvas ops (`surface_op`) and stream frames
+follow only the sessions the connection opened itself (`session_switch`
+`switch`/`watch`, or a `chat_message` with that `session_key`), as for any
+client; the live mirror of another device's turn is Phase 3. A `threads.v1`
+connection may keep up to 40 sessions open (16 + the 24 open threads), so
+opening every thread never closes one it shows.
+
+#### Thread object (`ThreadInfo`)
+
+```json
+{"id":"t-beta","title":"Rollout notes","title_auto":false,
+ "session_key":"tui_aegis-ios_1767261600000000000_aegis-ios_0a0b0c0d",
+ "position":2,"busy":false,"keep":false,"stop_on_disconnect":true,"grace_seconds":60,
+ "epoch":0,"message_count":12,
+ "created_at":"2026-01-01T10:00:00Z","updated_at":"2026-01-01T10:05:00Z",
+ "last_activity_at":"2026-01-01T10:04:59Z"}
+```
+
+| Field | Rule |
+|---|---|
+| `id` | `main` for Main, else `t-` + 1..64 of `[A-Za-z0-9_-]`. Unique per principal. Former home sessions registered at upgrade get `t-home-<16 hex>`. |
+| `main` | only on Main (`true`). Main is always first, never renamed, archived, kept or deleted; title `Main`. |
+| `title` | ≤ 80 characters, one line (the gateway trims and folds whitespace and control characters). |
+| `title_auto` | true while the title is a placeholder or an automatic name. |
+| `session_key` | the session to chat in. **Can change for Main** (`/topic`, `/home`): route by the latest put. |
+| `position` | 0 for Main, then **1..n, contiguous**, in list order (renumbered on archive/unarchive). |
+| `busy` | a turn is running or queued in the thread (open threads). |
+| `keep` | exempt from retention pruning. |
+| `stop_on_disconnect`, `grace_seconds` | the stored policy. `grace_seconds` is present only when on, as stored: 60 when 0 or less was asked, at most 3600. Survives restarts. |
+| `epoch` | transcript epoch; +1 on `/reset`, `/new`, `/goodbye` and every compaction. |
+| `message_count` | from the session (includes tool/system rows, which history never sends). |
+| `last_activity_at` | the session's last activity (a message or a turn), omitted when unknown. |
+| `archived_at`, `expires_at`, `retention_state` | archived entries only (§5). |
+
+#### Gateway → client: `thread_op`
+
+Every op except `thread.busy` carries `rev`: the principal's list revision
+after it, +1 per change, persisted (survives restarts).
+
+##### snapshot
+```json
+{"type":"thread_op","op":"snapshot","rev":42,"max_open":24,"threads":[
+  {"id":"main","main":true,"title":"Main","title_auto":false,"session_key":"tui_aegis-ios_aegis-ios_1a2b3c4d",
+   "position":0,"busy":false,"keep":false,"stop_on_disconnect":false,"epoch":3,"message_count":40,
+   "created_at":"2026-01-01T09:00:00Z","updated_at":"2026-01-01T10:00:00Z","last_activity_at":"2026-01-01T09:58:00Z"},
+  {"id":"t-alpha","title":"Thread alpha","title_auto":true,"session_key":"tui_aegis-ios_1767261600000000000_aegis-ios_9f8e7d6c",
+   "position":1,"busy":true,"keep":false,"stop_on_disconnect":false,"epoch":0,"message_count":4,
+   "created_at":"2026-01-01T10:00:00Z","updated_at":"2026-01-01T10:01:00Z","last_activity_at":"2026-01-01T10:01:00Z"}]}
+```
+Open threads only, already in list order. `rev`, `max_open` and `threads`
+are always present (`threads` is `[]` when empty; in practice Main is
+always there). Replace the local list and set `rev`. Sent after
+`client_hello` and in answer to `thread_sync`.
+
+##### thread.put
+```json
+{"type":"thread_op","op":"thread.put","rev":43,"thread":{ ...ThreadInfo... }}
+```
+Insert or replace by `id` (an open thread): create, adopt, rename,
+keep/unkeep of an open thread, policy, epoch bump, unarchive (also an
+automatic one, §3), Main moving.
+
+##### thread.remove
+```json
+{"type":"thread_op","op":"thread.remove","rev":45,"id":"t-alpha","reason":"archived"}
+```
+`reason`: `archived` (moved to the archive, still readable) or `deleted`
+(its session no longer exists: a member purge or a maintenance prune done
+while the gateway runs; the gateway notices at its next sync, read or daily
+check). Unknown ids: apply `rev` only. `keep`/`unkeep` of an **archived**
+thread also sends `thread.remove` `archived` (open list unchanged; rev
+moves). A deletion with `conduit thread delete` happens only while the
+gateway is stopped: devices see it as a rev gap at their next connection.
+
+##### thread.order
+```json
+{"type":"thread_op","op":"thread.order","rev":46,"order":["main","t-b","t-a"]}
+```
+The whole open list in its new order; positions are 0..n in that order.
+
+##### thread.busy (no `rev`)
+```json
+{"type":"thread_op","op":"thread.busy","id":"t-alpha","busy":true,"message_count":5,"last_activity_at":"2026-01-01T10:02:00Z"}
+```
+At every turn start and end of an open thread, to every `threads.v1`
+connection of the principal. Apply without rev checks; ignore unknown ids.
+On `busy:false`, fetch new messages with `thread_history` `after`.
+
+##### Ordering guarantees
+- Ops of a principal are produced under one lock: each connection sees
+  revisions in increasing order, and a snapshot is never older than an op
+  already sent to it. The first thread frame a connection gets is its
+  snapshot.
+- **`thread_update`, `thread_settings` and `thread_sync` from one
+  connection are applied in the order they arrive** (handled one at a time
+  on the connection's reader). `thread_history`, `thread_message_get` and
+  `thread_archived` are reads, handled concurrently: their answers may come
+  in any order; match them by `request_id`.
+- For the sender of a `thread_update`, the ops it caused come before its
+  `thread_ack`.
+- A connection whose send buffer overflows is closed (code 1013) rather
+  than left with a hole: reconnect and resync.
+
+##### Rev gap (client MUST)
+Keep `rev`. For an op with `rev`: `== local+1` apply; `<= local` ignore;
+`> local+1` send `{"type":"thread_sync","rev":<local>}` and replace the list
+from the snapshot.
+
+#### Client → gateway
+
+##### thread_sync
+```json
+{"type":"thread_sync","rev":41}
+```
+Answer: a full `snapshot` (always).
+
+##### thread_update
+Answered exactly once to the sender: `thread_ack` or `error_response` with
+the same `request_id`.
+
+```json
+{"type":"thread_update","request_id":"r1","action":"create","thread":{"id":"t-beta","title":"Thread 3","title_auto":true}}
+{"type":"thread_update","request_id":"r2","action":"rename","thread":{"id":"t-beta","title":"Rollout notes"}}
+{"type":"thread_update","request_id":"r3","action":"rename","thread":{"id":"t-beta","title":"Named from first message","title_auto":true}}
+{"type":"thread_update","request_id":"r4","action":"archive","thread":{"id":"t-alpha"}}
+{"type":"thread_update","request_id":"r5","action":"unarchive","thread":{"id":"t-alpha"}}
+{"type":"thread_update","request_id":"r6","action":"keep","thread":{"id":"t-alpha"}}
+{"type":"thread_update","request_id":"r7","action":"unkeep","thread":{"id":"t-alpha"}}
+{"type":"thread_update","request_id":"r8","action":"reorder","order":["t-beta","t-alpha"]}
+{"type":"thread_update","request_id":"r9","action":"policy","thread":{"id":"t-beta","stop_on_disconnect":true,"grace_seconds":60}}
+{"type":"thread_update","request_id":"r10","action":"adopt","threads":[
+  {"id":"main","session_key":"tui_aegis-ios_aegis-ios_11223344"},
+  {"id":"t-old","title":"Release draft","session_key":"tui_aegis-ios_1767000000000000000_aegis-ios_55667788"}]}
+```
+
+| Action | Rules |
+|---|---|
+| `create` | `thread.id` client-made. The gateway makes the session (channel `tui_<user>_<nanos>`) and puts the thread last. `title_auto` defaults to true; empty title → `Thread`. **Idempotent by id**: an open thread with that id acks `changed:false` (no new session); an **archived** one is `archived` (unarchive it instead). Past 24 open: `thread_limit`. |
+| `rename` | `title_auto:true` = automatic title, applied only while the title is still automatic; otherwise manual, always applied, makes it manual. Same title: `changed:false`. Main: `invalid_request`. |
+| `archive` | Leaves the open list on every device (`thread.remove` `archived`), **stops a running turn and its sub-agents**, starts the retention clock. Already archived: `changed:false`. Main: `invalid_request`. |
+| `unarchive` | Back at the end of the open list (`thread.put`), within the cap (`thread_limit`). Then load its history (§4). |
+| `keep` / `unkeep` | Open or archived. ≤ 200 kept per principal (`keep_limit`). Main: `invalid_request`. |
+| `reorder` | `order`: open thread ids in the wanted order; Main stays first; unknown, archived and repeated ids ignored; others keep their relative order after the named ones. Answer op `thread.order` (none when nothing moved). |
+| `policy` | Stop-on-disconnect, stored on the row (normalized grace, see §1), applied at once, restored after a restart. `session_switch` `policy` on a thread's session updates the row too. |
+| `adopt` | One-time import of local threads (1–24 per frame). Per entry, the session must exist, be one this connection may open, be a WebSocket/TUI (`tui_`) session that is not a topic's, and not be recorded for another principal: otherwise refused `forbidden` (one code for every such case, also "does not exist"). A session already registered maps to its thread (**first title wins**), or is refused `archived` when that thread is archived. Main's session (current or home) maps to `main`. A local id `main` is **mapped, not refused**: to `main` when it is the principal's Main, else to that session's thread (a former home registered at upgrade, `t-home-…`, or a new one). A local id already used for another session gets a fresh `t-` id. Concurrent adopts from two devices converge (a session belongs to one thread). |
+
+##### thread_ack
+```json
+{"type":"thread_ack","request_id":"r1","action":"create","rev":43,"changed":true,"id":"t-beta"}
+{"type":"thread_ack","request_id":"r10","action":"adopt","rev":47,"changed":true,
+ "adopted":[{"local_id":"main","id":"main"},{"local_id":"t-old","id":"t-old"}],
+ "refused":[{"local_id":"t-gone","code":"forbidden","message":"This connection cannot use that session"}]}
+```
+`changed:false`: nothing changed, no op sent. `adopted` maps local ids;
+`refused` entries are not known to the gateway (`forbidden`, `archived`,
+`thread_limit`, `invalid_request`).
+
+##### Errors (`error_response`, `request_id` echoed)
+```json
+{"type":"error_response","code":"thread_limit","message":"At most 24 threads can be open; archive one first","request_id":"r1"}
+```
+
+| Code | When |
+|---|---|
+| `invalid_request` | malformed frame, bad id or title, unknown action, Main where not allowed, `before`+`after` together, a `thread_settings` value outside the set |
+| `forbidden` | the connection did not declare `threads.v1` / may not keep threads; adopt entry not usable |
+| `not_allowed` | a member who is disabled or expired now; a `thread_settings` value above the member bound |
+| `not_found` | unknown thread id, **or another principal's** (same answer), or a message id not in the thread |
+| `archived` | `create` of an archived id; `chat_message` into an archived thread from a `threads.v1` connection (carries `session_key`, no `request_id`) |
+| `thread_limit` | create/adopt/unarchive past 24 open threads |
+| `keep_limit` | keep past 200 kept threads |
+| `unavailable` | storage error, or an answer that would exceed the frame limit; retry later |
+
+##### Archived threads and older clients
+An archived thread is read-only for `threads.v1` connections (`archived`
+above). Any other turn into its session (an app without `threads.v1`, the
+TUI, a wake) first **unarchives** it (every device gets the `thread.put`),
+or fails with "archived and 24 threads are open" when the list is full, so
+nothing is ever written to an archived thread unseen.
+
+##### Unanswered requests (client MUST)
+Every request gets exactly one answer while the connection lives. If it
+drops first: reconnect (the snapshot is the truth), resend `create` with the
+same id if the thread is not in the snapshot, resend other updates only if
+the snapshot (or archive) does not show them yet, re-request reads.
+
+#### Paged history (Phase 2)
+
+##### Request
+```json
+{"type":"thread_history","request_id":"h1","thread_id":"t-beta","limit":50}
+{"type":"thread_history","request_id":"h2","thread_id":"t-beta","before":"<oldest id you show>","epoch":3,"limit":50}
+{"type":"thread_history","request_id":"h3","thread_id":"t-beta","after":"<after_cursor>","epoch":3,"max_bytes":262144}
+```
+- No cursor: newest page. `before`: older (scroll up), anchored at the
+  oldest message you show. `after`: what was written since, anchored at the
+  **`after_cursor` of your last answer**.
+- `limit` default 50, max 100. `max_bytes` default 262144, max 1048576:
+  the encoded size of the whole answer frame stays under it.
+- Open **and archived** threads (hydration and read-only open).
+
+##### Answer
+```json
+{"type":"thread_history","request_id":"h3","thread_id":"t-beta",
+ "session_key":"tui_aegis-ios_1767261600000000000_aegis-ios_0a0b0c0d",
+ "epoch":3,"reset":false,"has_more":false,"archived":false,"after_cursor":"77aa…","messages":[
+  {"id":"0c0d…","role":"assistant","kind":"summary","content":"[Context Summary …]","timestamp":"2026-01-01T09:00:00Z","truncated":true,"length":90210},
+  {"id":"4f1c…","role":"user","content":"<b>Summarize</b> job A","timestamp":"2026-01-01T10:02:00Z","media":[{"id":"9a8b7c6d5e4f30211203"}]},
+  {"id":"77aa…","role":"assistant","content":"Job A ran twice …","timestamp":"2026-01-01T10:02:09Z"}]}
+```
+- `messages` always present, in **display order** (stored timestamp, then
+  insertion), oldest first, in every direction. Only `user` and `assistant`
+  rows.
+- **Two orders.** `before` and the newest page walk display order. `after`
+  walks **insertion order**: some messages are written outside a turn
+  (deliveries from other sessions, approval notes, restart notices) and may
+  carry a timestamp earlier than one written before them; `after` still
+  returns them (shown at their timestamp). So: anchor `before` at the
+  oldest message you show, anchor `after` at `after_cursor`.
+- `after_cursor`: id to send as `after` next. For an `after` answer, the
+  last message the page took in insertion order (more may follow:
+  `has_more`); for other answers, the thread's last written message at read
+  time. `""` for an empty thread.
+- `has_more`: more beyond this page in the direction read (older for
+  newest/`before`, newer for `after`), also when `max_bytes` cut the page.
+- `kind:"summary"`: a compaction summary standing for older, deleted
+  messages ("earlier messages were summarized").
+- `truncated:true` + `length`: the content was cut at 64 KiB **encoded**;
+  `length` is the full content length in bytes (UTF-8, as you decode it).
+  Fetch the rest with `thread_message_get`.
+- `media`: ids of images the user sent, **only ids this reader may fetch**
+  (`GET /api/media/<id>`). Older messages have none (text keeps `[Photo] …`).
+- `reset:true`: your cursor's message is gone (compacted, cleared) or your
+  `epoch` is old: this is the newest page; **replace**, do not merge, and
+  keep the new `epoch`.
+- A page always has at least one message when any exist.
+- Content is valid UTF-8 (an invalid byte in storage arrives as U+FFFD);
+  byte offsets and `length` count that text.
+
+##### thread_message_get (ranged)
+```json
+{"type":"thread_message_get","request_id":"g1","thread_id":"t-beta","message_id":"0c0d…"}
+{"type":"thread_message_get","request_id":"g2","thread_id":"t-beta","message_id":"0c0d…","offset":1044000,"max_bytes":1048576}
+{"type":"thread_message_get","request_id":"g1","thread_id":"t-beta","message_id":"0c0d…",
+ "message":{"id":"0c0d…","role":"assistant","kind":"summary","content":"…first part…","timestamp":"2026-01-01T09:00:00Z",
+            "truncated":true,"length":3145728}}
+```
+- Returns the content from `offset` (bytes; moved forward to a character
+  boundary; echoed as `offset` when not 0) whose encoded answer fits
+  `max_bytes` (default and max 1 MiB).
+- `truncated:true` while more follows: send the next request with
+  `offset` = the answer's `offset` + the byte length of its `content`.
+  `length` (full bytes) is present when truncated or when `offset` > 0.
+
+##### Epoch
+Moves on `/reset`, `/new`, `/goodbye` and every compaction; each bump is a
+`thread.put`. On a put whose `epoch` differs from yours, refetch the newest
+page (or send your cursor with the old epoch and accept `reset`).
+
+##### Reconnect recipe
+1. hello → snapshot (list + epochs).
+2. Each open thread you show: `thread_history` `after:<after_cursor>`,
+   `epoch:<held>`; on `reset` replace. Others: fetch on open.
+3. To follow a thread's `session_info` and canvas, open it as before
+   (`session_switch` `watch`); the list itself needs nothing per thread.
+
+#### Archived threads (recall)
+
+```json
+{"type":"thread_archived","request_id":"a1","limit":20}
+{"type":"thread_archived","request_id":"a2","cursor":"<next>","limit":20}
+{"type":"thread_archived","request_id":"a3","query":"job a","limit":20}
+```
+`limit` default 20, max 50 (search: max 20 **distinct threads**). `query`
+≤ 200 characters, matched against titles and user/assistant message text of
+this principal's archived threads only; FTS syntax is matched as text.
+
+```json
+{"type":"thread_archived","request_id":"a1","next":"2026-01-01 10:00:00.000000000|t-alpha","threads":[
+  {"id":"t-alpha","title":"Thread alpha","title_auto":false,"session_key":"…","position":0,"busy":false,"keep":false,
+   "stop_on_disconnect":false,"epoch":0,"message_count":4,"created_at":"…","updated_at":"…","last_activity_at":"…",
+   "archived_at":"2026-01-01T10:00:00Z","expires_at":"2026-04-01T10:00:00Z","retention_state":"scheduled"}]}
+```
+- Newest archived first; `next` absent on the last page (opaque).
+- Search answers carry `query`, no `next`, and per entry `snippet` (≤ 160
+  characters, from the title or the best-matching message) and `message_id`
+  (absent for a title match).
+- `retention_state`: `scheduled` (due at `expires_at`), `kept` (no
+  `expires_at`), `forever` (no `expires_at`), `waiting_for_summary` (past
+  `expires_at`; kept until a summary memo exists: in this version always).
+- Archived entries carry the position they had when archived; ignore it.
+- Open read-only with `thread_history` (`archived:true`); no send.
+
+#### Settings
+
+```json
+{"type":"thread_settings","request_id":"s1"}
+{"type":"thread_settings","request_id":"s2","retention_days":30}
+{"type":"thread_settings","request_id":"s2","retention_days":30,"chosen":true,"default_days":90,
+ "retention_choices":[7,30,90,180,365,0],"pruning":"waiting_for_summary","max_open":24,"max_kept":200}
+```
+- The answer goes to the requester (with `request_id`). A **change** is
+  also pushed to every other `threads.v1` device of the principal (without
+  `request_id`); setting the value it already has is answered, not pushed.
+- `retention_days`: 7, 30, 90, 180, 365 or 0 (forever); others
+  `invalid_request`. Members: `max_days` present when the household bounds
+  them; above it (forever included) `not_allowed`; their effective value is
+  clamped to it.
+- `chosen:false`: the configured default applies
+  (`threads.archive_retention_days`, default 90).
+- `pruning:"waiting_for_summary"`: due threads are not deleted (decision 8
+  follow-up).
+- Expiry is always `archived_at` + the current value: after a change,
+  re-read `thread_archived` if you show it.
+
+#### Main on upgrade
+
+When a principal first syncs, Main is that principal's most recently
+active home chat session (channel `tui_<client name>` of any of its tokens,
+sessions with messages first; never a Telegram chat or a `create` session),
+whichever device connects first. Every other home session of the principal
+with messages becomes a thread `Main (<client name>)` (`title_auto:false`,
+id `t-home-<16 hex>`), open while there is room, archived beyond it. Once
+chosen, Main only follows its chat's topic pointer. A device's local Main
+therefore appears either as `main` or as one of those threads; `adopt` with
+local id `main` tells you which.
+
+#### Not in this version
+Live mirror, cross-device steering, interrupt (Phase 3); memo before
+deletion (decision 8): no automatic deletion happens; synced read state;
+drafts.
+
+#### Owner CLI
+
+`conduit thread list` lists the owner's threads and only counts each
+member's (`--principal m_<name> --titles` prints a member's titles, marked
+as their private data). `conduit thread delete <id> [--principal P] --yes`
+deletes one archived thread (row, session, messages and their gateway.db
+search rows, saved surface, dead letters in one transaction; recorded by id
+in `<data_dir>/logs/threads.jsonl`; then its search.db rows). It refuses an
+open thread, Main, a thread active in the last 10 minutes, and runs only
+while the gateway is stopped (pidfile check; `--offline` to skip it), since
+running turns and pending approvals live in the gateway's memory. `conduit
+maintenance run-task thread_retention` reports archived threads past
+retention and deletes nothing. A member purge deletes the member's threads
+with their sessions.
 
 ## Connecting a client
 

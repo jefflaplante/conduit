@@ -38,6 +38,10 @@ type Store struct {
 	// member-session filter only then (store_principal.go). Unset means
 	// always filter (CLI tools that cannot tell).
 	hasMembers atomic.Pointer[func() bool]
+
+	// transcriptReset, when set, is told a session's stored transcript was
+	// cleared or compacted (store_transcript_hook.go).
+	transcriptReset atomic.Pointer[func(sessionKey string)]
 }
 
 // Session represents a conversation session

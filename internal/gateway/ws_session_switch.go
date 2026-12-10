@@ -167,6 +167,9 @@ func (g *Gateway) handleWebSocketSessionSwitch(client *Client, msg *protocol.Ses
 		}
 		if msg.StopOnDisconnect != nil {
 			g.ws.disconnect.set(session.Key, *msg.StopOnDisconnect, msg.GraceSeconds)
+			// A synced thread keeps its policy on its row (no frame
+			// changes for this connection).
+			g.persistThreadPolicy(session.Key, *msg.StopOnDisconnect, msg.GraceSeconds)
 		}
 		g.sendSessionInfo(client, session.Key)
 
