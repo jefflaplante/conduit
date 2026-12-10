@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"conduit/internal/approval"
+	"conduit/internal/principal"
 	"conduit/internal/tools/types"
 )
 
@@ -85,7 +86,7 @@ func TestCanvasViewsNeedTheOwner(t *testing.T) {
 	if ok, out := execTool(t, canvas, ownerCtx(), map[string]interface{}{"action": "save", "name": "energy"}); !ok {
 		t.Fatal(out)
 	}
-	cron := approval.WithNonInteractive(sessionCtx(), "cron")
+	cron := principal.With(approval.WithNonInteractive(sessionCtx(), "cron"), principal.Owner)
 	for _, tc := range []struct {
 		ctx    context.Context
 		action string
@@ -151,5 +152,50 @@ func TestWidgetViewsAndFields(t *testing.T) {
 	}
 	if ok, _ := execTool(t, widget, approval.WithNonInteractive(sessionCtx(), "view_refresh"), map[string]interface{}{"action": "show", "name": "water"}); ok {
 		t.Fatal("a view refresh turn changed the home screen")
+	}
+}
+
+// Views need the owner principal: a live turn with no principal, or one
+// acting for a member, is refused every view action, on both tools.
+func TestViewActionsNeedTheOwnerPrincipal(t *testing.T) {
+	canvas, widget, hub := newTools(t)
+	execTool(t, canvas, ownerCtx(), map[string]interface{}{"action": "set", "root": energyRoot()})
+	if ok, out := execTool(t, canvas, ownerCtx(), map[string]interface{}{"action": "save", "name": "energy"}); !ok {
+		t.Fatal(out)
+	}
+	member, err := principal.Member("m_rex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	live := approval.WithInteractiveOrigin(sessionCtx(), approval.Origin{Source: "test"})
+	for name, ctx := range map[string]context.Context{
+		"live, no principal": live,
+		"live member":        principal.With(live, member),
+		"cron as a member":   principal.With(approval.WithNonInteractive(sessionCtx(), "cron"), member),
+	} {
+		for _, args := range []map[string]interface{}{
+			{"action": "views"},
+			{"action": "show", "name": "energy"},
+			{"action": "save", "name": "other"},
+			{"action": "forget", "name": "energy"},
+		} {
+			if ok, _ := execTool(t, canvas, ctx, args); ok {
+				t.Errorf("%s: Canvas %s was allowed", name, args["action"])
+			}
+		}
+		for _, args := range []map[string]interface{}{
+			{"action": "save", "id": "x", "name": "x"},
+			{"action": "show", "name": "energy"},
+			{"action": "save_page", "page": "1", "name": "p"},
+			{"action": "show_page", "name": "energy"},
+			{"action": "patch", "slot": "home", "id": "x", "data": map[string]interface{}{"v": map[string]interface{}{}}},
+		} {
+			if ok, _ := execTool(t, widget, ctx, args); ok {
+				t.Errorf("%s: Widget %s was allowed", name, args["action"])
+			}
+		}
+	}
+	if list, _ := hub.ViewSummaries(); len(list) != 1 || list[0].Name != "energy" {
+		t.Fatalf("views after refused calls = %v", list)
 	}
 }
