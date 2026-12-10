@@ -46,7 +46,7 @@ var (
 // view it was checked against.
 type householdCaller struct {
 	p      principal.Principal
-	view   members.HouseholdView
+	hh     members.HouseholdView
 	member members.Member // zero for the owner
 }
 
@@ -97,7 +97,7 @@ func (h *household) caller(p principal.Principal) (householdCaller, error) {
 	if err != nil {
 		return householdCaller{}, errNoSharing
 	}
-	c := householdCaller{p: p, view: view}
+	c := householdCaller{p: p, hh: view}
 	if p.IsOwner() {
 		return c, nil
 	}
@@ -127,7 +127,7 @@ func (c householdCaller) caps() shared.Caps {
 // sharer returns the registry entry of member id when they take part in
 // the household space now (registered, active, sharing on).
 func (c householdCaller) sharer(id string, now time.Time) (members.Member, bool) {
-	for _, m := range c.view.Members {
+	for _, m := range c.hh.Members {
 		if m.ID == id {
 			return m, m.Active(now) && m.Limits.Sharing
 		}
@@ -137,7 +137,7 @@ func (c householdCaller) sharer(id string, now time.Time) (members.Member, bool)
 
 // seesNames reports whether the caller may see other members' names.
 func (c householdCaller) seesNames() bool {
-	return c.p.IsOwner() || c.view.Settings.MemberNamesVisible
+	return c.p.IsOwner() || c.hh.Settings.MemberNamesVisible
 }
 
 // hiddenMember is how an unnamed member appears.
@@ -147,7 +147,7 @@ const hiddenMember = "member"
 func (c householdCaller) nameOf(id string) string {
 	switch {
 	case id == principal.OwnerID:
-		return c.view.Settings.OwnerName
+		return c.hh.Settings.OwnerName
 	case id == shared.AudienceAll:
 		return "everyone"
 	case id == c.p.ID:
@@ -157,7 +157,7 @@ func (c householdCaller) nameOf(id string) string {
 	case !c.seesNames():
 		return "a household member"
 	}
-	for _, m := range c.view.Members {
+	for _, m := range c.hh.Members {
 		if m.ID == id {
 			return m.DisplayName
 		}
@@ -224,10 +224,10 @@ func (c householdCaller) checkAudience(aud []string, now time.Time) error {
 
 // people lists whom the caller can name (and reach) now.
 func (c householdCaller) people(now time.Time) []types.SharedPerson {
-	s := c.view.Settings
+	s := c.hh.Settings
 	out := []types.SharedPerson{{ID: principal.OwnerID, DisplayName: s.OwnerName, You: c.p.IsOwner(),
 		Relay: c.p.IsMember() && s.RelayToOwner}}
-	for _, m := range c.view.Members {
+	for _, m := range c.hh.Members {
 		if !m.Active(now) || !m.Limits.Sharing {
 			continue
 		}

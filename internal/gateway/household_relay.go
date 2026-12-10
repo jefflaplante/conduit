@@ -219,7 +219,7 @@ func (r *relayView) Send(ctx context.Context, rawTo, rawText string) (types.Rela
 		r.auditRelay(ctx, "relay.refused", to.ID, len(text), false, "not interactive")
 		return types.RelayResult{}, errRelayConfirm
 	}
-	if !r.h.allowRelay(r.p.ID, c.view.Settings.RelayPerHour, r.h.now()) {
+	if !r.h.allowRelay(r.p.ID, c.hh.Settings.RelayPerHour, r.h.now()) {
 		r.auditRelay(ctx, "relay.refused", to.ID, len(text), false, "rate")
 		return types.RelayResult{}, errRelayRate
 	}
