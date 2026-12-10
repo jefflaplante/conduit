@@ -570,7 +570,9 @@ func (r *TurnRunner) Run(ctx context.Context, req TurnRequest, sink TurnSink) *T
 			r.mu.Unlock()
 			r.updateActiveMetric(n)
 			// A stopped turn's approvals end before the next turn can start.
-			if r.turnStopped != nil && rec.res != nil && rec.res.Cancelled {
+			// Stopped: cancelled (/stop, interrupt, disconnect policy, the
+			// drain), even when its last call finished regardless.
+			if r.turnStopped != nil && ((rec.res != nil && rec.res.Cancelled) || reqCtx.Err() != nil) {
 				r.turnStopped(key, ts.id)
 			}
 			release()

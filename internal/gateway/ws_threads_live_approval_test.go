@@ -88,6 +88,7 @@ func newApprovalTurnGateway(t *testing.T, block bool) (*Gateway, *sessions.Store
 	}
 	router.SetSessionStore(store)
 	p := newTurnProvider()
+	p.honorCancel = true
 	p.toolCalls = func(n int) []ai.ToolCall {
 		if n == 1 {
 			return []ai.ToolCall{{ID: "c1", Name: "Probe", Args: map[string]interface{}{}}}

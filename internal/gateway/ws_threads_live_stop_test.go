@@ -26,6 +26,7 @@ func TestLiveStop_MemberInterrupt(t *testing.T) {
 	root := enableTestMembers(t, gw, "m_ana")
 	setTestMemberLimits(t, root, "m_ana", members.Limits{DailyUSD: 0.25, MonthlyUSD: 10, TurnReserveUSD: 0.1})
 	p.usage = ai.Usage{PromptTokens: tenCents}
+	p.honorCancel = true
 	p.toolCalls = func(n int) []ai.ToolCall { // every call asks for a tool round
 		return []ai.ToolCall{{ID: "c", Name: "Probe", Args: map[string]interface{}{}}}
 	}
