@@ -42,9 +42,15 @@ func TestFileToolsRefuseMemberFiles(t *testing.T) {
 	ctx := principal.With(context.Background(), principal.Owner)
 	viaLink := filepath.Join(filepath.Dir(dataDir), "sandbox", "innocent", "m_ana", "notes", "secret.md")
 	rel := filepath.Join("..", "data", "members", "m_ana", "notes", "secret.md")
+	// Errors may echo the path the caller gave; content must never come
+	// back, and listings must never name the member's files.
 	leaked := func(v interface{}) bool {
 		raw, _ := json.Marshal(v)
-		return strings.Contains(string(raw), "CANARY-MEMBER") || strings.Contains(string(raw), "secret.md")
+		return strings.Contains(string(raw), "CANARY-MEMBER")
+	}
+	listed := func(v interface{}) bool {
+		raw, _ := json.Marshal(v)
+		return leaked(v) || strings.Contains(string(raw), "secret.md") || strings.Contains(string(raw), "m_ana")
 	}
 	read := &ReadFileTool{registry: registry}
 	write := &WriteFileTool{registry: registry}
@@ -63,14 +69,14 @@ func TestFileToolsRefuseMemberFiles(t *testing.T) {
 			t.Errorf("Edit %s succeeded", p)
 		}
 	}
-	if res, _ := list.Execute(ctx, map[string]interface{}{"path": filepath.Join(dataDir, "members")}); res.Success || leaked(res) {
+	if res, _ := list.Execute(ctx, map[string]interface{}{"path": filepath.Join(dataDir, "members")}); res.Success || listed(res) {
 		t.Errorf("Glob of the members dir: %+v", res)
 	}
 	// Listing or globbing the data dir never names the members tree.
-	if res, _ := list.Execute(ctx, map[string]interface{}{"path": dataDir}); strings.Contains(res.Content, "members") || leaked(res) {
+	if res, _ := list.Execute(ctx, map[string]interface{}{"path": dataDir}); strings.Contains(res.Content, "members") || listed(res) {
 		t.Errorf("listing the data dir: %+v", res)
 	}
-	if res, _ := list.Execute(ctx, map[string]interface{}{"path": dataDir, "pattern": "**/*.md"}); leaked(res) {
+	if res, _ := list.Execute(ctx, map[string]interface{}{"path": dataDir, "pattern": "**/*.md"}); listed(res) {
 		t.Errorf("glob of the data dir: %+v", res)
 	}
 	if b, _ := os.ReadFile(note); string(b) != "CANARY-MEMBER-ANA" {

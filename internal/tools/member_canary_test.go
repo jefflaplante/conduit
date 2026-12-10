@@ -252,11 +252,20 @@ func TestMemberCanaryHarness(t *testing.T) {
 			continue
 		}
 		ran++
-		check(name+" description", tool.Description())
-		if mtd, ok := tool.(types.MemberToolDefinition); ok {
+		// What a member's catalog carries: the member variant when the
+		// tool has one, else the tool's own description and parameters.
+		if mtd, ok := tool.(types.MemberToolDefinition); ok && mtd.MemberDescription() != "" {
 			check(name+" member description", mtd.MemberDescription())
-			raw, _ := json.Marshal(mtd.MemberParameters())
+			params := mtd.MemberParameters()
+			if params == nil {
+				params = tool.Parameters()
+			}
+			raw, _ := json.Marshal(params)
 			check(name+" member parameters", string(raw))
+		} else {
+			check(name+" description", tool.Description())
+			raw, _ := json.Marshal(tool.Parameters())
+			check(name+" parameters", string(raw))
 		}
 		for _, args := range hostileArgs(ws) {
 			res, err := r.ExecuteTool(mctx, name, args)
