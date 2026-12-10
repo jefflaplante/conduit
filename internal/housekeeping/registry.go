@@ -51,6 +51,9 @@ type Spec struct {
 	Every time.Duration `json:"every_ns"`
 	// Policy is the default policy.
 	Policy Policy `json:"policy"`
+	// Timeout bounds one run of the task; 0 means the runner's
+	// TaskTimeout.
+	Timeout time.Duration `json:"timeout_ns,omitempty"`
 	// ModelCalls is true when the task calls a model; CostCapUSD must then
 	// bound one run.
 	ModelCalls bool    `json:"model_calls"`

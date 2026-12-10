@@ -193,6 +193,27 @@ $PROJECT_DIR/
 - No system-wide file pollution
 - Systemd security hardening enabled
 
+## Housekeeping
+
+Housekeeping (docs/housekeeping.md) keeps the databases and files from bloating. Two triggers run the same tasks and share one lease row in gateway.db, so they never overlap:
+
+| Trigger | Runs | Set up |
+|---|---|---|
+| `conduit maintenance run` (systemd timer, compose profile, Quadlet, Kubernetes CronJob) | session cleanup, thread retention report, FTS repair, VACUUM (as before), then the housekeeping tasks that are due | `deploy/conduit-maintenance.timer` and friends |
+| In-process scheduler | only the non-destructive tasks: `inventory` (daily), `db_optimize` (daily), `fts_optimize` (weekly), `db_integrity` (weekly) | `"maintenance": {"scheduler": {"enabled": true}}`; runs inside `maintenance.scheduler.window` (default: quiet hours, else 02:00-05:00), never while a turn runs |
+
+Keep the external timer for session cleanup; enabling the scheduler as well is safe. While one holds the lease the other waits (`--lease-wait`, default 15 minutes) or skips its tick.
+
+Check on it:
+
+```bash
+conduit maintenance report            # sizes, growth, last runs, plans, warnings
+conduit maintenance report --summary  # one line: ok/warn/crit and the worst warning
+curl -H "Authorization: Bearer $TOKEN" https://<host>/api/housekeeping?summary=1
+```
+
+Warnings to act on: `wal_large` (a long-lived reader keeps the WAL from checkpointing), `free_pages` (run `conduit maintenance run-task database_maintenance` to VACUUM gateway.db), `disk_free`, `backup_old`, `task_failed` (for `db_integrity`: stop the gateway and restore from a backup or run `sqlite3 <db> .recover`).
+
 ## Backup and Restore
 
 > **Behaviour change (PR #58):** `conduit backup create` now archives the token-signing key, OAuth tokens, the MCP token, TLS/tailnet/SSH private keys, `.env` and every credential file the config names, by default. Existing unattended jobs (cron, systemd timers, CI) that run `backup create` now produce **credential-bearing archives**: check where they are copied and who can read them, or add `--no-secrets`. `backup create --json` reports `contains_secrets` and `secret_paths` (the number of credential entries) for automation to check.
@@ -373,6 +394,8 @@ There is no systemd timer in a container. Run `conduit maintenance run` from the
 - Compose: `docker compose -f deploy/compose.yaml run --rm maintenance` (a service in the `maintenance` profile) from cron or a systemd timer.
 - Quadlet: `deploy/podman/conduit-maintenance.service` with `deploy/conduit-maintenance.timer`.
 - Kubernetes: the `deploy/kubernetes/components/maintenance` CronJob, or `kubectl exec`.
+
+Or let the gateway run the non-destructive housekeeping tasks itself (`maintenance.scheduler.enabled`, see "Housekeeping" below); the deleting tasks still need one of the above.
 
 ### Podman Quadlet
 

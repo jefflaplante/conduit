@@ -35,9 +35,14 @@ journalctl -u conduit -f  # Follow logs
 
 ### 4. Nightly maintenance (optional)
 
-The gateway has no built-in maintenance schedule. `conduit-maintenance.timer`
-runs `conduit maintenance run` (prune automated sessions, repair the search
-index, optimize the database) every night at 03:30:
+`conduit-maintenance.timer` runs `conduit maintenance run` (prune automated
+sessions, repair the search index, optimize the database, then the
+housekeeping tasks that are due) every night at 03:30. The gateway can also
+run the non-destructive housekeeping tasks itself
+(`maintenance.scheduler.enabled`, docs/housekeeping.md); the deleting tasks
+run only from this timer. Both take the same lease in gateway.db, so they
+never overlap: the timer's run waits up to 15 minutes (`--lease-wait`) for
+the gateway's run to finish.
 
 ```bash
 sudo cp conduit-maintenance.service conduit-maintenance.timer /etc/systemd/system/

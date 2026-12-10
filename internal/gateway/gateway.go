@@ -188,6 +188,10 @@ type Gateway struct {
 	threadsOnce sync.Once
 	threadsSvc  *threadsService
 
+	// Housekeeping report and optional in-process scheduler
+	// (housekeeping.go); nil until Start.
+	housekeepingSvc *housekeepingService
+
 	// Graceful shutdown
 	shutdownMgr *ShutdownManager
 

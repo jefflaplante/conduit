@@ -272,7 +272,10 @@ func (r *Runner) renew(ctx context.Context, cancel context.CancelFunc) (stop fun
 // runOne runs t with its timeout and turns the result into a Run.
 func (r *Runner) runOne(ctx context.Context, t Task, req Request) TaskRun {
 	s := r.Spec(t)
-	timeout := r.TaskTimeout
+	timeout := s.Timeout
+	if timeout <= 0 {
+		timeout = r.TaskTimeout
+	}
 	if timeout <= 0 {
 		timeout = DefaultTaskTimeout
 	}

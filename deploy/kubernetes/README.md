@@ -132,7 +132,9 @@ Service on 18790), not a terminating Ingress.
 
 ## Maintenance
 
-The gateway has no maintenance schedule of its own. Options:
+The gateway runs the non-destructive housekeeping tasks itself when
+`maintenance.scheduler.enabled` is set in its config (docs/housekeeping.md).
+Session cleanup and VACUUM run only from `conduit maintenance run`. Options:
 
 1. `components/maintenance`: a CronJob at 03:30 (`timeZone`, Kubernetes 1.27+)
    that mounts `data-conduit-0` while the gateway runs, as the systemd timer
@@ -142,6 +144,11 @@ The gateway has no maintenance schedule of its own. Options:
    stays Pending.
 2. From any scheduler with cluster access:
    `kubectl -n conduit exec conduit-0 -- conduit maintenance run`.
+
+Both take the same lease in gateway.db as the in-process scheduler: the job
+waits up to 15 minutes (`--lease-wait`) while the gateway's run holds it,
+then fails. `kubectl -n conduit exec conduit-0 -- conduit maintenance report`
+shows sizes, last runs and warnings.
 
 ## Backup and restore
 

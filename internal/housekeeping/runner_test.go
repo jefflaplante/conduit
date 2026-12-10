@@ -319,3 +319,20 @@ func TestAcquireWait(t *testing.T) {
 		t.Fatalf("cancelled wait: %v", err)
 	}
 }
+
+func TestRunner_SpecTimeoutWinsOverRunnerDefault(t *testing.T) {
+	slow := newTestTask("slow_task", time.Hour)
+	slow.spec.Timeout = 5 * time.Millisecond
+	slow.fn = func(ctx context.Context) Result {
+		<-ctx.Done()
+		return Result{OK: false, Summary: "interrupted"}
+	}
+	r, h, _, _ := newRunner(t, slow)
+	r.TaskTimeout = time.Hour
+	if _, err := r.Run(context.Background(), Request{Trigger: TriggerCLI}); err != nil {
+		t.Fatal(err)
+	}
+	if runs := h.all(); len(runs) != 1 || !strings.HasPrefix(runs[0].Summary, "timeout after 5ms") {
+		t.Fatalf("history = %+v", runs)
+	}
+}

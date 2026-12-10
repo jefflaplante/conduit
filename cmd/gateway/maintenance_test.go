@@ -52,9 +52,13 @@ type maintenanceFixture struct {
 func newMaintenanceFixture(t *testing.T, mc config.MaintenanceConfig) maintenanceFixture {
 	t.Helper()
 	dir := t.TempDir()
+	// Housekeeping measures the data directory and the workspace: keep
+	// them inside the test's own directory.
+	t.Setenv("CONDUIT_DATA_DIR", filepath.Join(dir, "data"))
 	f := maintenanceFixture{cfgPath: filepath.Join(dir, "config.json"), dbPath: filepath.Join(dir, "gateway.db")}
 	cfg := config.Default()
 	cfg.Database.Path = f.dbPath
+	cfg.Workspace.ContextDir = filepath.Join(dir, "workspace")
 	cfg.Maintenance = mc
 	if err := cfg.Save(f.cfgPath); err != nil {
 		t.Fatal(err)

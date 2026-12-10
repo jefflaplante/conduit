@@ -73,6 +73,9 @@ type DBCare struct {
 	// WALTruncateBytes: a WAL larger than this is truncated after the
 	// passive checkpoint (0 = DefaultWALTruncateBytes).
 	WALTruncateBytes int64
+	// FullIntegrity makes db_integrity run integrity_check instead of
+	// quick_check (`run-task db_integrity --full`).
+	FullIntegrity bool
 }
 
 // DefaultWALTruncateBytes is the WAL size above which db_optimize runs a
@@ -208,7 +211,7 @@ const maxIntegrityErrors = 20
 
 func (t *IntegrityTask) Run(ctx context.Context, _ bool) Result {
 	pragma := "quick_check"
-	if t.Full {
+	if t.Full || t.Care.FullIntegrity {
 		pragma = "integrity_check"
 	}
 	res := t.Care.eachTarget(ctx, "checked", func(ctx context.Context, _ DBTarget, db *sql.DB) (string, error) {
