@@ -2467,9 +2467,228 @@ chosen, Main only follows its chat's topic pointer. A device's local Main
 therefore appears either as `main` or as one of those threads; `adopt` with
 local id `main` tells you which.
 
+#### Live mirror, steering, interrupt (Phase 3, `threads.live.v1`)
+
+STATUS: draft (the gateway branch `feat/threads-live` is being built against it)
+
+Everything here is behind `threads.live.v1`, except three optional id
+fields that every connection gets (Message ids, below). A connection that
+does not negotiate `threads.live.v1` receives exactly the frames it
+receives today.
+
+##### Negotiation
+
+- `gateway_info.supports` adds `"threads.live.v1"` under the same gate as
+  `threads.v1` (owner, or a member who may chat now; never an automation
+  token): `["threads.v1","threads.memos.v1","threads.live.v1"]`.
+- The client asks for it in `client_hello.capabilities` next to
+  `threads.v1`: `["threads.v1","threads.live.v1", …]`. It is honoured only
+  when `threads.v1` is honoured on the same connection; no frame confirms
+  it (the `supports` list said it would be).
+- "Live connection" below means a connection that negotiated it. "Same
+  principal" means the owner's connections, or one member's connections;
+  nothing in this section ever crosses principals. "Has the session open"
+  means the connection opened it with `session_switch` `switch`/`watch` or
+  sent a `chat_message` into it (the existing `Watches` rule; Main counts
+  like any other thread).
+- `by` everywhere is the `client` name another connection sent in its
+  `client_hello` (sanitized, at most 64 characters); absent when that
+  connection sent none.
+
+##### Message ids (every connection; optional fields, old clients ignore them)
+
+- `stream_start.user_message_id` (string): the stored row of the turn's
+  user message (the `id` thread history uses). Absent when the message
+  could not be stored.
+- `stream_end.message_id` (string): the stored row of the reply. Absent
+  when nothing was stored: silent or empty reply, error, cancelled turn.
+- `command_response` `command:"steered"` gains `message_id` (string): the
+  stored row of the folded message. Absent when it could not be stored.
+
+##### Sequence numbers (live connections)
+
+Every frame of a turn sent to a live connection carries `seq` (int, from
+1, strictly increasing over the turn's frames; the same frame has the same
+`seq` on every connection): `stream_start`, `stream_delta`, `tool_event`,
+`stream_end`, the turn's `error_response`, and `command_response`
+`command:"approval"`. A turn is identified by its `request_id` (the
+starting connection's). Client rule: per `request_id`, drop any frame
+whose `seq` is not above the highest one already applied; that is all a
+client needs for "no gap, no duplicate" with catch-up below. Frames to
+connections that are not live carry no `seq`.
+
+##### Live mirror
+
+A turn started by one connection is mirrored to every other live
+connection of the same principal that has the session open. Mirrored
+frames are the same frames the starter gets (same `type`, `session_key`,
+`request_id`, `seq`, content) plus:
+
+| field | type | meaning |
+|---|---|---|
+| `mirror` | bool, always `true` | this connection did not start the turn |
+| `by` | string | the starting connection's client name (absent: none) |
+
+and `stream_start` (mirrored) also carries `user_message`, the stored user
+message the turn answers, in the thread history message shape:
+`{"id","role":"user","content","timestamp","media_ids"?}` (absent when
+it could not be stored).
+
+```json
+{"type":"stream_start","session_key":"tui_acme_1","request_id":"req_9","seq":1,"mirror":true,"by":"aegis-mac",
+ "user_message_id":"m-0046","user_message":{"id":"m-0046","role":"user","content":"Now compare with job B","timestamp":"2026-01-01T10:05:00Z"}}
+{"type":"stream_delta","session_key":"tui_acme_1","request_id":"req_9","seq":2,"mirror":true,"by":"aegis-mac","delta":"Job B "}
+{"type":"tool_event","session_key":"tui_acme_1","request_id":"req_9","seq":3,"mirror":true,"by":"aegis-mac","tool_name":"WebSearch","event_type":"start"}
+{"type":"stream_end","session_key":"tui_acme_1","request_id":"req_9","seq":9,"mirror":true,"by":"aegis-mac","content":"Job B …","message_id":"m-0047"}
+```
+
+- Not mirrored: `command_response` `queued`/`steered`/`dropped` (they
+  answer one connection's own request), `session_info` (sent to every
+  connection that has the session open, as today), thread ops.
+- A mirror connection's frames are a client's business only; nothing a
+  mirror connection sends changes the turn except the chat frames below.
+- Slow clients: as today, a mirrored `stream_delta` is dropped for a full
+  send buffer and any other frame closes the connection (1013). A client
+  that saw a gap in `seq` among deltas may ignore it: `stream_end.content`
+  is the whole reply.
+- When the starting connection is gone, its frames go to the connections
+  that have the session open (as today); live ones receive them as mirror
+  frames.
+
+##### Catch-up (late join)
+
+A live connection that opens the session while a turn of the same
+principal is running (or is first found watching it when the next frame
+of the turn is sent) is first sent a catch-up of the turn so far, then the
+live frames, with no gap and no duplicate:
+
+1. `stream_start` (mirror, its original `seq`, `catchup:true`, with
+   `user_message`; `truncated:true` when the beginning of the turn was
+   dropped from the buffer).
+2. The turn's buffered frames in order, each with `catchup:true` and its
+   original `seq`. Consecutive deltas are merged into one `stream_delta`
+   whose `seq` is the last merged one's.
+3. Then the turn's next frames, live.
+
+The buffer is bounded: at most 256 KiB of delta text and 64 tool events
+per turn; past that the oldest go and the catch-up's `stream_start` says
+`truncated:true` (the text so far is incomplete; `stream_end.content` is
+whole). The buffer is freed when the turn ends. A connection that is
+caught up once is not caught up again for the same turn.
+
+##### Cross-device steering
+
+A message sent from a live connection into a session whose running turn
+was started by a live connection of the same principal is offered to that
+turn exactly as steering works for one connection today (folded at the
+next round boundary; otherwise it queues and runs next). The sender gets
+`command_response` `queued` (with the steer text) and, once folded,
+`command_response` `steered` with `message_id`; it sees the running turn's
+frames as mirror frames. Every other live connection of the principal that
+has the session open (the starter included) gets the folded message:
+
+```json
+{"type":"thread_message","session_key":"tui_acme_1","request_id":"req_12","into_request_id":"req_9",
+ "steered":true,"by":"aegis-iphone","message":{"id":"m-0048","role":"user","content":"Also check job C","timestamp":"2026-01-01T10:05:20Z"}}
+```
+
+`request_id` is the folded message's own request, `into_request_id` the
+running turn's. Sent once, when the message is stored (before any frame
+of the turn produced after it). Never across principals; automation
+tokens are never live. A message from a connection that is not live, or
+into a turn started by one, keeps today's per-connection scope.
+
+##### Interrupt and stop
+
+`chat_message` gains `mode` (string): `""` or absent = a normal message;
+`"interrupt"` = stop the session's running turn and every turn queued
+behind it (exactly `/stop`), then run this message as the next turn.
+Honoured only on live connections (others: `mode` is ignored, as today);
+any other value is refused `invalid_request` (`request_id` echoed). It
+works on any session the connection may write in, whichever device of the
+principal started the running turn. A member's interrupting message is a
+turn like any other (turn rate, budget, one running turn: it starts once
+the stopped turn has ended and been charged).
+
+`/stop` from any connection of the principal stops the turn whichever
+device started it (as today for the session); the stopper gets today's
+`command_response` `stop`.
+
+The stopped turn: its partial reply is NOT stored (unchanged `/stop`
+behaviour: nothing of a cancelled turn's reply is kept). Live
+connections that were receiving it (starter and mirrors) get:
+
+```json
+{"type":"stream_end","session_key":"tui_acme_1","request_id":"req_9","seq":7,"content":"","cancelled":true,"by":"aegis-iphone"}
+```
+
+`cancelled` (bool, only `true`, only on live connections); `by` the
+stopping connection's client name (absent: unknown, the shutdown drain or
+a stop from a non-rich client). Connections that are not live get nothing
+for a cancelled turn, as today. A live connection whose queued message
+was dropped by the stop gets `command_response` `command:"dropped"` with
+its `request_id` (no `stream_start` ever came for it).
+
+##### Approvals
+
+- A turn's approval prompt (`command_response` `command:"approval"`) goes
+  to the starting connection (as today) and to every other live
+  connection of the same principal that has the session open (a mirror
+  frame: `mirror:true`, `by`, `seq`). On live connections it also carries
+  `approval_code` (string, the code to answer with).
+- Any of them answers with the usual chat reply (`yes <code>` / `no
+  <code>`) in that session. The ticket is single use: the first answer
+  wins.
+- Then every live connection of the principal that has the session open
+  gets:
+
+```json
+{"type":"approval_resolved","session_key":"tui_acme_1","approval_code":"K7Q2","decision":"approved","by":"aegis-iphone"}
+```
+
+  `decision`: `approved`, `denied` or `expired`; `by`: the answering
+  connection's client name (absent for `expired` or an answer from a
+  non-rich client). The result notice ("Approved (K7Q2) and done: …")
+  still goes to the connections that got the prompt.
+- A second answer to a code already resolved (within 10 minutes) from a
+  live connection of the same principal is answered with the same
+  `approval_resolved` frame and never counts as a wrong code.
+- Members never see or answer the owner's approvals, nor the owner a
+  member's; automation tokens never approve (unchanged).
+
+##### History-less open
+
+`session_switch` `switch` and `watch` from a `threads.v1` connection may
+carry `"history": false`; the answer (`switched`/`watched`) then omits
+`history`. Default (absent, or any other value) unchanged. Threads clients
+read history with `thread_history` instead.
+
+##### Errors
+
+| code | when |
+|---|---|
+| `invalid_request` | `chat_message.mode` other than `""`/`"interrupt"` (live connections) |
+| `forbidden` | interrupting or stopping a session the connection may not write in (unchanged access rules) |
+
+##### Ordering guarantees (per connection)
+
+- A turn's frames arrive in `seq` order: `stream_start` first,
+  `stream_end` (or the cancelled `stream_end`) last; catch-up frames before
+  any live frame of the same turn.
+- A folded `thread_message` arrives before any frame of the running turn
+  produced after the fold.
+- `approval_resolved` arrives after the `approval` prompt it resolves.
+- Nothing is guaranteed across connections, nor between a mirror and the
+  starter.
+
+##### Watch
+
+The Watch relay targets Main; Main is a thread like the others here (its
+turns are mirrored to the principal's other live connections). Nothing in
+this section changes what a connection without `threads.live.v1` gets.
+
 #### Not in this version
-Live mirror, cross-device steering, interrupt (Phase 3); synced read
-state; drafts; pushing memo changes to other devices.
+Synced read state; drafts; pushing memo changes to other devices.
 
 #### Owner CLI
 
