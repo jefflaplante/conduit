@@ -132,6 +132,13 @@ func (g *Gateway) handleWebSocketChat(ctx context.Context, client *Client, msg *
 		g.sendChatRefusal(client, session.Key, msg.RequestID, "invalid_request", "mode must be empty or \"interrupt\"")
 		return
 	}
+	// An interrupt carries the message that replaces the turn; to stop
+	// without one, clients send /stop.
+	interrupt := live && msg.Mode == protocol.ChatModeInterrupt
+	if interrupt && strings.TrimSpace(msg.Text) == "" && len(msg.Attachments) == 0 {
+		g.sendChatRefusal(client, session.Key, msg.RequestID, "invalid_request", "an interrupt needs a message; send /stop to stop")
+		return
+	}
 	if notice != "" {
 		g.sendWSNotice(client, session.Key, notice)
 	}
@@ -150,14 +157,16 @@ func (g *Gateway) handleWebSocketChat(ctx context.Context, client *Client, msg *
 			Principal: client.TurnPrincipal(),
 		}
 		// A live connection may answer a prompt another device of the
-		// principal was shown (ws_threads_live_approval.go).
-		in, handled := g.liveApprovalReply(client, session, in)
-		if handled || g.approvals.HandleReply(ctx, in) {
+		// principal was shown (ws_threads_live_approval.go). An
+		// interrupt that is an approval reply is that reply: it stops
+		// nothing.
+		if g.approvals.HandleReply(ctx, g.approvalReplyInbound(client, session, in)) {
 			return
 		}
 	}
 
-	// Check for commands
+	// Check for commands (an interrupt that is a command is that command
+	// and stops nothing, except /stop itself)
 	text := strings.TrimSpace(msg.Text)
 	if strings.HasPrefix(text, "/") {
 		g.handleWebSocketCommandFromChat(ctx, client, channelID, userID, session.Key, text)
@@ -167,11 +176,6 @@ func (g *Gateway) handleWebSocketChat(ctx context.Context, client *Client, msg *
 	if g.ai == nil {
 		g.sendErrorToClient(client, session.Key, "ai_error", "AI is not available")
 		return
-	}
-	if live && msg.Mode == protocol.ChatModeInterrupt {
-		// Stop whatever runs or waits in the session (as /stop), then this
-		// message runs as the next turn.
-		g.liveStop(client, session.Key)
 	}
 	if text == "" && len(msg.Attachments) == 0 {
 		return // nothing to answer
@@ -203,6 +207,13 @@ func (g *Gateway) handleWebSocketChat(ctx context.Context, client *Client, msg *
 			g.sendErrorToClient(client, session.Key, "invalid_request", attErr.Error())
 			return
 		}
+	}
+	if interrupt {
+		// The message is acceptable: stop whatever runs or waits in the
+		// session (as /stop), then this message runs as the next turn.
+		g.liveStop(client, session.Key)
+	}
+	if len(attachments) > 0 {
 		turnText, attachments, ingestUsage = g.preparePhotoAttachments(ctx, session, turnText, attachments)
 		// The ids go with the stored message, so thread history can show
 		// the pictures (threads.MetadataMediaIDs).

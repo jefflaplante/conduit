@@ -49,6 +49,10 @@ type ThreadLiveMessage struct {
 	Steered       bool          `json:"steered"`
 	By            string        `json:"by,omitempty"`
 	Message       ThreadMessage `json:"message"`
+	// Seq and Catchup: the folded message is a frame of the running turn
+	// (its sequence; replayed in a late joiner's catch-up).
+	Seq     int  `json:"seq,omitempty"`
+	Catchup bool `json:"catchup,omitempty"`
 }
 
 // ApprovalResolved says an approval prompt was answered or expired.
@@ -58,6 +62,13 @@ type ApprovalResolved struct {
 	ApprovalCode string `json:"approval_code"`
 	Decision     string `json:"decision"` // approved, denied, expired
 	By           string `json:"by,omitempty"`
+	// Reason: why it was denied without a human "no" (turn_stopped,
+	// too_many_bad_replies); omitted otherwise.
+	Reason string `json:"reason,omitempty"`
+	// Resolving (only true, only in the answer to a second reply): the
+	// approved action is still being carried out; the final
+	// approval_resolved follows when it ends.
+	Resolving bool `json:"resolving,omitempty"`
 }
 
 // Approval decisions in ApprovalResolved.
@@ -69,7 +80,8 @@ const (
 
 // MessageList is session_switch's history. As a request field it also
 // takes false ("history": false on switch/watch: answer without history),
-// which decodes to an empty, non-nil list; HistoryOff reports it.
+// which decodes to an empty, non-nil list; HistoryOff reports it. Only
+// false does: true, null and an empty list decode to nil (unchanged).
 type MessageList []MessageInfo
 
 // UnmarshalJSON accepts a list of messages, null, true or false.
@@ -85,6 +97,10 @@ func (l *MessageList) UnmarshalJSON(b []byte) error {
 	var list []MessageInfo
 	if err := json.Unmarshal(b, &list); err != nil {
 		return err
+	}
+	if len(list) == 0 {
+		*l = nil // "[]" is not false: history as usual
+		return nil
 	}
 	*l = list
 	return nil

@@ -99,9 +99,8 @@ func (s *wsTurnSink) Begin(ctx context.Context) ai.StreamCallback {
 	now := time.Now()
 	userID := ai.CurrentUserMessageID(ctx)
 	if s.client != nil && s.g != nil {
-		s.lt = &wsLiveTurn{g: s.g, key: s.sessionKey, principal: s.client.TurnPrincipal(), starter: s.client,
-			requestID: s.requestID, by: s.client.ClientName(),
-			userMsg: liveMessage(userID, "user", s.userText, s.media, now)}
+		s.lt = newLiveTurn(s.g, s.client, s.sessionKey, s.requestID, turnIDFrom(ctx),
+			liveMessage(userID, "user", s.userText, s.media, now))
 		s.g.liveTurns().put(s.lt)
 	}
 	s.send(&protocol.StreamStart{
@@ -239,7 +238,7 @@ func (s *wsTurnSink) Finish(_ context.Context, res *TurnResult) {
 	case res.Cancelled:
 		log.Printf("WS request cancelled for session: %s", s.sessionKey)
 		if s.lt != nil {
-			s.lt.cancelled(s.sessionKey, s.requestID)
+			s.lt.cancelled()
 		}
 		return
 	case res.Err != nil:

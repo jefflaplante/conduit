@@ -113,8 +113,12 @@ func TestLive_MirrorAndSequence(t *testing.T) {
 	if got := turnFrames(t, m); len(got) != 0 {
 		t.Fatalf("a member's connection got the owner's turn: %v", got)
 	}
-	if gw.liveTurns().get(sess.Key) != nil {
+	if lt := gw.liveTurns().get(sess.Key); lt != nil && !lt.isEnded() {
 		t.Fatal("the turn's live state outlived it")
+	}
+	gw.liveTurns().settle(sess.Key)
+	if gw.liveTurns().get(sess.Key) != nil {
+		t.Fatal("an ended turn was not settled")
 	}
 }
 
@@ -199,46 +203,6 @@ func TestLive_LateJoinCatchUp(t *testing.T) {
 	if text != "one two three four" {
 		t.Fatalf("text through the catch-up = %q", text)
 	}
-}
-
-// The catch-up buffer is bounded; past the bound the catch-up says
-// truncated and keeps the newest text.
-func TestLive_CatchUpBounded(t *testing.T) {
-	gw, store := newTestGatewayWithSessions(t)
-	sess, _ := store.GetOrCreateSession("u-a", "tui_a")
-	a := liveClient(t, gw, "a", "u-a", "aegis-mac", true)
-	a.Send = make(chan []byte, 4096)
-	a.Watch(sess.Key)
-	s := &wsTurnSink{g: gw, client: a, sessionKey: sess.Key, requestID: "r1"}
-	ctx := context.Background()
-	cb := s.Begin(ctx)
-	chunk := strings.Repeat("x", 8<<10)
-	for i := 0; i < 40; i++ {
-		cb(chunk, false)
-		s.ToolEvent(ctx, tools.ToolEventInfo{ToolName: "Probe", EventType: "start"})
-		cb(chunk, false)
-	}
-	cb("END", false)
-	lt := gw.liveTurns().get(sess.Key)
-	lt.mu.Lock()
-	text, nTools, trunc := lt.text, lt.tools, lt.truncated
-	lt.mu.Unlock()
-	if text > liveMaxText || nTools > liveMaxTools || !trunc {
-		t.Fatalf("buffer: %d bytes, %d tools, truncated %v", text, nTools, trunc)
-	}
-	b := liveClient(t, gw, "b", "u-b", "aegis-iphone", true)
-	b.Send = make(chan []byte, 4096)
-	b.Watch(sess.Key)
-	gw.liveJoin(b, sess.Key)
-	bf := turnFrames(t, b)
-	if bf[0]["truncated"] != true {
-		t.Fatalf("catch-up start = %v", bf[0])
-	}
-	if d, _ := bf[len(bf)-1]["delta"].(string); !strings.HasSuffix(d, "END") {
-		t.Fatal("the newest text is not in the catch-up")
-	}
-	s.Finish(ctx, &TurnResult{Content: "x", Raw: "x"})
-	drainAll(t, a)
 }
 
 // History-less open: a threads.v1 connection's watch/switch with

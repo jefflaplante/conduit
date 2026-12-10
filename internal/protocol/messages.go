@@ -254,6 +254,9 @@ type ToolEvent struct {
 	Mirror  bool   `json:"mirror,omitempty"`
 	By      string `json:"by,omitempty"`
 	Catchup bool   `json:"catchup,omitempty"`
+	// Truncated (catch-up copies only): args or result were cut to 2 KiB
+	// each; the stored history has the whole result.
+	Truncated bool `json:"truncated,omitempty"`
 }
 
 // SessionSwitch represents a session management request/response

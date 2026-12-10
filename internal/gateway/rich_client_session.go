@@ -83,7 +83,9 @@ func (g *Gateway) sendSessionInfoState(client *Client, sessionKey string, turnEn
 	if session != nil {
 		info.SessionKey = session.Key
 		if g.ws != nil {
-			if turnEnding {
+			// A turn whose stream_end went out is over for clients, though
+			// the runner still holds the session for a moment.
+			if turnEnding || g.liveTurnEnding(session.Key) {
 				info.Busy = g.turns().HasQueued(session.Key)
 			} else {
 				info.Busy = g.turns().Busy(session.Key)

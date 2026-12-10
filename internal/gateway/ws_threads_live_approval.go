@@ -15,108 +15,180 @@ import (
 
 // Approval fan-out (thread sync Phase 3): a turn's approval prompt is shown
 // on every live connection of the same principal that has the session open;
-// any of them may answer (the ticket is single use, so the first answer
-// wins), and all of them are told it was answered and by whom. Nothing here
-// crosses principals: the approval manager binds a reply to the ticket's
-// principal, and every frame goes only to connections of that principal.
+// any of them may answer (the approval manager binds exactly one reply and
+// tells the others how the ticket stands), all of them are told how it
+// ended and by whom, and the result notice goes to every connection that
+// was shown the prompt. Nothing here crosses principals: the manager binds
+// a reply to the ticket's principal, and every frame goes only to
+// connections of that principal.
 
-// liveApprovalMemory is how long a resolved code is remembered, so a late
-// second answer from another device is answered instead of counted as a
-// wrong code.
-const liveApprovalMemory = 10 * time.Minute
+// approvalAudienceMax bounds how long a prompt's audience is kept when no
+// resolution ever comes (a prompt that failed to register).
+const approvalAudienceMax = approval.MaxTTL + approval.DefaultExecTimeout + approval.RecentMemory
 
-// liveApprovals remembers who is answering a code and how recent codes
-// were resolved.
-type liveApprovals struct {
-	mu       sync.Mutex
-	by       map[string]string           // code -> answering client name
-	resolved map[string]resolvedApproval // code -> outcome
+// approvalAudience records which connections were shown each pending
+// prompt, so its result notice reaches them all.
+type approvalAudience struct {
+	mu     sync.Mutex
+	byCode map[string]*promptAudience
 }
 
-type resolvedApproval struct {
-	session   string
-	principal string
-	decision  string
-	by        string
-	at        time.Time
+type promptAudience struct {
+	clients map[*Client]bool
+	at      time.Time
 }
 
-func (a *liveApprovals) setBy(code, by string) {
+func (g *Gateway) approvalAudience() *approvalAudience { return &g.liveAppr }
+
+func (a *approvalAudience) add(code string, c *Client) {
+	if code == "" || c == nil {
+		return
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.by == nil {
-		a.by = map[string]string{}
+	if a.byCode == nil {
+		a.byCode = map[string]*promptAudience{}
 	}
-	a.by[code] = by
-}
-
-// settle records a resolution and returns who answered.
-func (a *liveApprovals) settle(code, session, principalID, decision string, now time.Time) string {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	by := a.by[code]
-	delete(a.by, code)
-	if a.resolved == nil {
-		a.resolved = map[string]resolvedApproval{}
-	}
-	for c, r := range a.resolved {
-		if now.Sub(r.at) > liveApprovalMemory {
-			delete(a.resolved, c)
+	pa := a.byCode[code]
+	if pa == nil {
+		now := time.Now()
+		for k, v := range a.byCode {
+			if now.Sub(v.at) > approvalAudienceMax {
+				delete(a.byCode, k)
+			}
 		}
+		pa = &promptAudience{clients: map[*Client]bool{}, at: now}
+		a.byCode[code] = pa
 	}
-	a.resolved[code] = resolvedApproval{session: session, principal: principalID, decision: decision, by: by, at: now}
-	return by
+	pa.clients[c] = true
 }
 
-func (a *liveApprovals) recent(code string, now time.Time) (resolvedApproval, bool) {
+// get returns the connections still open that were shown code's prompt.
+func (a *approvalAudience) get(code string) []*Client {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	r, ok := a.resolved[code]
-	if !ok || now.Sub(r.at) > liveApprovalMemory {
-		return resolvedApproval{}, false
+	pa := a.byCode[code]
+	if pa == nil {
+		return nil
 	}
-	return r, true
+	var out []*Client
+	for c := range pa.clients {
+		if c.Gone() {
+			delete(pa.clients, c)
+			continue
+		}
+		out = append(out, c)
+	}
+	return out
 }
 
-// wsApprovalNotifier reaches a WebSocket chat client: the connection that
-// started the turn and, for a prompt, the principal's other live
-// connections that have the session open.
+func (a *approvalAudience) drop(code string) {
+	a.mu.Lock()
+	delete(a.byCode, code)
+	a.mu.Unlock()
+}
+
+// wsApprovalNotifier reaches a WebSocket chat client. For a turn's origin
+// client is the connection that started it; for a reply's notices, the
+// replier.
 func (g *Gateway) wsApprovalNotifier(client *Client, sessionKey string) approval.Notifier {
 	return func(ctx context.Context, n approval.Notice) error {
 		if client == nil {
 			return errors.New("no websocket client")
 		}
+		now := time.Now()
 		msg := &protocol.CommandResponse{
-			BaseMessage: protocol.BaseMessage{
-				Type:      protocol.TypeCommandResponse,
-				ID:        fmt.Sprintf("approval_%d", time.Now().UnixNano()),
-				Timestamp: time.Now(),
-			},
-			SessionKey: sessionKey,
-			Command:    "approval",
-			Response:   n.Text,
+			BaseMessage: protocol.BaseMessage{Type: protocol.TypeCommandResponse, ID: fmt.Sprintf("approval_%d", now.UnixNano()), Timestamp: now},
+			SessionKey:  sessionKey,
+			Command:     "approval",
+			Response:    n.Text,
 		}
-		if n.Code == "" {
-			g.sendToClient(client, msg) // a result or a refusal: for this connection
-			return nil
-		}
-		msg.ApprovalCode = n.Code
-		if lt := g.liveTurns().get(sessionKey); lt != nil && lt.starter == client {
-			lt.deliver(msg) // numbered with the turn, mirrored and kept for catch-up
-			return nil
-		}
-		if client.LiveCapable() {
-			g.sendToClient(client, msg)
-		} else {
-			g.sendToClient(client, plain(msg))
-		}
-		for _, c := range g.liveWatchers(client.TurnPrincipal(), sessionKey, client) {
-			cp := *msg
-			cp.Mirror, cp.By = true, client.ClientName()
-			g.sendToClient(c, &cp)
+		switch {
+		case n.Kind == approval.NoticePrompt && n.Code != "":
+			msg.ApprovalCode = n.Code
+			if lt := g.liveTurns().get(sessionKey); lt != nil && lt.starter == client && lt.deliver(msg) {
+				return nil // numbered with the turn, mirrored and kept for catch-up
+			}
+			g.sendPromptOutsideTurn(client, sessionKey, msg)
+		case n.Kind == approval.NoticeResult && n.Code != "":
+			msg.ApprovalCode = n.Code
+			g.sendApprovalResult(client, sessionKey, msg)
+		case n.Kind == approval.NoticeAnswered && n.Code != "" && client.LiveCapable():
+			g.sendToClient(client, approvalResolvedFrame(sessionKey, n.Code, resolvedDecision(n.Decision), n.By, n.Reason, n.Resolving))
+		default:
+			g.sendToClient(client, msg) // a refusal, or a notice for one connection
 		}
 		return nil
 	}
+}
+
+// sendPromptOutsideTurn shows a prompt raised outside a live turn's
+// delivery: to the starter (or, when it has gone, to heirs that may answer
+// it) and to the principal's live connections that have the session open.
+func (g *Gateway) sendPromptOutsideTurn(client *Client, key string, msg *protocol.CommandResponse) {
+	p := client.TurnPrincipal()
+	aud := g.approvalAudience()
+	var to []*Client
+	if !client.Gone() {
+		to = append(to, client)
+	} else {
+		for _, c := range g.turnHeirs(client, key) {
+			if approvalHeir(c, p) && !(c.LiveCapable()) {
+				to = append(to, c)
+			}
+		}
+	}
+	for _, c := range to {
+		if c.LiveCapable() {
+			g.sendToClient(c, msg)
+		} else {
+			g.sendToClient(c, plain(msg))
+		}
+		aud.add(msg.ApprovalCode, c)
+	}
+	for _, c := range g.liveWatchers(p, key, client) {
+		cp := *msg
+		cp.Mirror, cp.By = true, client.ClientName()
+		g.sendToClient(c, &cp)
+		aud.add(msg.ApprovalCode, c)
+	}
+}
+
+// sendApprovalResult sends a ticket's result notice ("Approved (K7Q2) and
+// done: ...", denied, expired, cancelled) to every connection that was
+// shown its prompt and is still open and, when the starter has gone, to
+// the heirs that may answer it. Live connections get the approval code.
+func (g *Gateway) sendApprovalResult(client *Client, key string, msg *protocol.CommandResponse) {
+	to := g.approvalAudience().get(msg.ApprovalCode)
+	if client.Gone() {
+		to = append(to, g.approvalHeirs(client, key)...)
+	} else {
+		to = append(to, client)
+	}
+	sent := map[*Client]bool{}
+	for _, c := range to {
+		if sent[c] {
+			continue
+		}
+		sent[c] = true
+		if c.LiveCapable() {
+			g.sendToClient(c, msg)
+		} else {
+			g.sendToClient(c, plain(msg))
+		}
+	}
+}
+
+// approvalHeirs are the open connections that have the session open and
+// may answer starter's approvals.
+func (g *Gateway) approvalHeirs(starter *Client, key string) []*Client {
+	var out []*Client
+	for _, c := range g.turnHeirs(starter, key) {
+		if approvalHeir(c, starter.TurnPrincipal()) {
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 // liveWatchers returns the live connections of p that have the session
@@ -136,62 +208,77 @@ func (g *Gateway) liveWatchers(p principal.Principal, key string, except *Client
 	return out
 }
 
-// liveApprovalReply prepares a live connection's approval reply: a code
-// already resolved is answered with approval_resolved (handled: true); a
-// pending ticket of the same principal in this session binds the reply to
-// the ticket's chat and user, so any device of the principal can answer.
-// It returns the inbound to hand to the manager.
-func (g *Gateway) liveApprovalReply(client *Client, session *sessions.Session, in approval.Inbound) (approval.Inbound, bool) {
+// approvalReplyInbound prepares a WebSocket approval reply: it names the
+// answering client (By, from its hello) and, for a live connection, binds
+// the reply to the chat and user of a pending ticket of the same principal
+// in this session, so any device of the principal can answer it.
+func (g *Gateway) approvalReplyInbound(client *Client, session *sessions.Session, in approval.Inbound) approval.Inbound {
+	in.By = client.ClientName()
 	if !client.LiveCapable() || g.approvals == nil {
-		return in, false
+		return in
 	}
 	_, code, ok := approval.ParseReply(in.Text)
 	if !ok {
-		return in, false
+		return in
 	}
 	p := client.TurnPrincipal()
-	if r, ok := g.liveAppr.recent(code, time.Now()); ok && r.session == session.Key && r.principal == p.ID {
-		g.sendToClient(client, approvalResolvedFrame(session.Key, code, r.decision, r.by))
-		return in, true
-	}
 	for _, t := range g.approvals.Pending(session.Key) {
 		if t.Code == code && t.Principal == p.ID {
 			in.ChannelID, in.UserID = t.ChannelID, t.UserID
-			g.liveAppr.setBy(code, client.ClientName())
 			break
 		}
 	}
-	return in, false
+	return in
 }
 
 // liveApprovalResolved tells the principal's live connections that have
-// the session open how an approval ended (OnResolved).
+// the session open how an approval ended (OnResolved): through the
+// session's live turn while it runs, so the prompt leaves its catch-up
+// buffer and the frame keeps the turn's order, else directly.
 func (g *Gateway) liveApprovalResolved(r approval.Resolution) {
 	t := r.Ticket
-	if t.SessionKey == "" || t.Code == "" {
+	if t.Code == "" {
 		return
 	}
-	decision := protocol.ApprovalExpired
-	switch r.Decision {
-	case approval.DecisionApproved:
-		decision = protocol.ApprovalApproved
-	case approval.DecisionDenied:
-		decision = protocol.ApprovalDenied
+	defer g.approvalAudience().drop(t.Code)
+	if t.SessionKey == "" {
+		return
 	}
-	by := g.liveAppr.settle(t.Code, t.SessionKey, t.Principal, decision, time.Now())
-	if decision == protocol.ApprovalExpired {
+	decision := resolvedDecision(r.Decision)
+	by := r.By
+	if decision == protocol.ApprovalExpired || r.Reason != "" {
 		by = ""
 	}
 	p, err := principal.Parse(t.Principal)
 	if err != nil {
 		return
 	}
+	frame := approvalResolvedFrame(t.SessionKey, t.Code, decision, by, r.Reason, false)
+	if lt := g.liveTurns().get(t.SessionKey); lt != nil && lt.principal == p {
+		lt.mu.Lock()
+		if !lt.ended {
+			lt.approvalResolvedLocked(t.Code, frame)
+			lt.unlockAndFlush()
+			return
+		}
+		lt.mu.Unlock()
+	}
 	for _, c := range g.liveWatchers(p, t.SessionKey, nil) {
-		g.sendToClient(c, approvalResolvedFrame(t.SessionKey, t.Code, decision, by))
+		g.sendToClient(c, frame)
 	}
 }
 
-func approvalResolvedFrame(key, code, decision, by string) *protocol.ApprovalResolved {
+func resolvedDecision(d approval.Decision) string {
+	switch d {
+	case approval.DecisionApproved:
+		return protocol.ApprovalApproved
+	case approval.DecisionDenied:
+		return protocol.ApprovalDenied
+	}
+	return protocol.ApprovalExpired
+}
+
+func approvalResolvedFrame(key, code, decision, by, reason string, resolving bool) *protocol.ApprovalResolved {
 	now := time.Now()
 	return &protocol.ApprovalResolved{
 		BaseMessage:  protocol.BaseMessage{Type: protocol.TypeApprovalResolved, ID: fmt.Sprintf("ar_%d", now.UnixNano()), Timestamp: now},
@@ -199,5 +286,7 @@ func approvalResolvedFrame(key, code, decision, by string) *protocol.ApprovalRes
 		ApprovalCode: code,
 		Decision:     decision,
 		By:           by,
+		Reason:       reason,
+		Resolving:    resolving,
 	}
 }

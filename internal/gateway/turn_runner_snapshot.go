@@ -63,7 +63,12 @@ type TurnSnapshot struct {
 func (s TurnSnapshot) Interactive() bool { return s.Kind == TurnKindInteractive }
 
 // turnState is the runner's mutable record of one turn; guarded by r.mu.
-type turnState struct{ snap TurnSnapshot }
+type turnState struct {
+	snap TurnSnapshot
+	// id names the turn for the stop record and its approvals
+	// (turn_runner_turnid.go).
+	id string
+}
 
 const turnPreviewMax = 120
 
@@ -112,7 +117,7 @@ func newTurnState(req TurnRequest) *turnState {
 	default:
 		snap.Kind = TurnKindOther
 	}
-	return &turnState{snap: snap}
+	return &turnState{snap: snap, id: newTurnID()}
 }
 
 // Snapshot returns every queued and running turn (Running tells which),

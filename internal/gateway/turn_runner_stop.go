@@ -13,6 +13,11 @@ import (
 func (r *TurnRunner) Stop(sessionKey string) (stoppedRunning bool, droppedQueued int) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	return r.stopLocked(sessionKey)
+}
+
+// stopLocked is Stop for a caller holding r.mu.
+func (r *TurnRunner) stopLocked(sessionKey string) (stoppedRunning bool, droppedQueued int) {
 	// Nothing more is folded into the turn being stopped: a message sent
 	// with or right after the stop (an interrupt) runs as its own turn.
 	// Offers still pending belong to queued turns, which are dropped
@@ -67,8 +72,20 @@ type StopResult struct {
 // sub-agent sessionKey spawned, recursively (conduit-31jg.84). Cascaded
 // cancels are quiet: the parent is not woken (the human just said stop).
 func (r *TurnRunner) StopTree(sessionKey string) StopResult {
+	return r.StopTreeAs(sessionKey, "")
+}
+
+// StopTreeAs is StopTree that records stopper as who stopped the
+// session's running turn, by that turn's id and under the same lock as
+// the cancel, so the stopped turn's sink names it (turn_runner_turnid.go).
+func (r *TurnRunner) StopTreeAs(sessionKey, stopper string) StopResult {
 	var res StopResult
-	res.StoppedRunning, res.DroppedQueued = r.Stop(sessionKey)
+	r.mu.Lock()
+	if id := r.running[sessionKey]; id != "" && stopper != "" {
+		r.stoppers[id] = stopper
+	}
+	res.StoppedRunning, res.DroppedQueued = r.stopLocked(sessionKey)
+	r.mu.Unlock()
 	keys, cancels := r.subagents.markTree(sessionKey, false, "/stop", true)
 	r.cancelTree(keys, cancels)
 	res.SubAgents = len(keys)
