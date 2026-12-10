@@ -150,6 +150,20 @@ type Inbound struct {
 	Text       string
 	// Notify replies to this human (used for "no such code" feedback).
 	Notify Notifier
+	// Principal is who sent the reply, resolved at ingress like a turn's
+	// (multi-user design 5.5). Zero means the principal on the HandleReply
+	// context, else the system. A reply approves only a ticket requested
+	// by the same principal: a member cannot approve an owner's action and
+	// the owner cannot approve a member's.
+	Principal principal.Principal
+}
+
+// replyPrincipal is the principal ID a reply acts for.
+func replyPrincipal(ctx context.Context, in Inbound) string {
+	if in.Principal.Valid() {
+		return in.Principal.ID
+	}
+	return ctxPrincipal(ctx)
 }
 
 // Config tunes a Manager. Zero values pick the defaults.
@@ -343,7 +357,8 @@ func (m *Manager) HandleReply(ctx context.Context, in Inbound) bool {
 	bound := p != nil &&
 		p.ticket.SessionKey == in.SessionKey &&
 		p.ticket.UserID == in.UserID &&
-		p.ticket.ChannelID == in.ChannelID
+		p.ticket.ChannelID == in.ChannelID &&
+		p.ticket.Principal == replyPrincipal(ctx, in)
 	if !bound {
 		// Wrong/unknown code, or a code bound to another session/user.
 		m.bad[in.SessionKey]++

@@ -55,6 +55,7 @@ type Registry struct {
 	services     *types.ToolServices
 	resultChars  int            // tools.max_tool_result_chars (conduit-31jg.39)
 	policy       *policy.Engine // tool action policy, shadow mode (conduit-25lt.2); guarded by mu
+	memberGate   MemberToolGate // member quotas and audit (registry_principal.go); guarded by mu
 }
 
 // Type aliases for backward compatibility

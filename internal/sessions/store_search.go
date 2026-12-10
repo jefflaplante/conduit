@@ -15,6 +15,12 @@ type SearchMessagesResult struct {
 	MatchScore float64 `json:"match_score"`
 }
 
+// memberSessionSQL excludes members' sessions (alias s) from these
+// searches: they serve the owner's tools, which never see a member's
+// conversation (multi-user design AUTO-1). With no members it excludes
+// nothing.
+var memberSessionSQL = memberContextCond("s.context")
+
 // SearchMessages searches for messages across all sessions containing the query keywords.
 // Uses FTS5 full-text search for efficient querying with BM25 ranking.
 func (s *Store) SearchMessages(query string, limit int) ([]SearchMessagesResult, error) {
@@ -34,7 +40,7 @@ func (s *Store) SearchMessages(query string, limit int) ([]SearchMessagesResult,
 		FROM messages_fts fts
 		JOIN messages m ON fts.message_id = m.id
 		JOIN sessions s ON m.session_key = s.key
-		WHERE messages_fts MATCH ?
+		WHERE messages_fts MATCH ? AND NOT `+memberSessionSQL+`
 		ORDER BY fts.rank
 		LIMIT ?
 	`, ftsquery.Column("content", ftsQuery), limit) // conduit-31jg.31: scope every OR'd phrase
@@ -114,7 +120,7 @@ func (s *Store) searchMessagesLIKE(query string, limit int) ([]SearchMessagesRes
 		SELECT m.id, m.session_key, m.role, m.content, m.timestamp, m.metadata, s.key
 		FROM messages m
 		JOIN sessions s ON m.session_key = s.key
-		WHERE LOWER(m.content) LIKE LOWER(?) ESCAPE '\'
+		WHERE LOWER(m.content) LIKE LOWER(?) ESCAPE '\' AND NOT `+memberSessionSQL+`
 		ORDER BY m.timestamp DESC, m.rowid DESC
 		LIMIT ?
 	`, "%"+likeEscaper.Replace(query)+"%", limit)

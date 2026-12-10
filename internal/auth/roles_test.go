@@ -110,3 +110,58 @@ func TestRolePrincipal(t *testing.T) {
 		}
 	}
 }
+
+// A member token acts for its principal only when both the role and a
+// well-formed member principal are present; anything else is the system,
+// never the owner (multi-user phase 1).
+func TestTokenPrincipal(t *testing.T) {
+	ana, _ := principal.Member("m_ana")
+	cases := []struct {
+		md   map[string]string
+		want principal.Principal
+	}{
+		{nil, principal.Owner},
+		{map[string]string{"role": "owner"}, principal.Owner},
+		{map[string]string{"role": "owner", "principal": "m_ana"}, principal.Owner},
+		{map[string]string{"role": "automation", "principal": "m_ana"}, principal.System},
+		{map[string]string{"role": "member", "principal": "m_ana"}, ana},
+		{map[string]string{"role": "member"}, principal.System},
+		{map[string]string{"role": "member", "principal": "owner"}, principal.System},
+		{map[string]string{"role": "member", "principal": "system"}, principal.System},
+		{map[string]string{"role": "member", "principal": "m_BAD"}, principal.System},
+	}
+	for i, c := range cases {
+		if got := TokenPrincipal(c.md); got != c.want {
+			t.Errorf("case %d: TokenPrincipal(%v) = %v, want %v", i, c.md, got, c.want)
+		}
+	}
+	if _, err := MemberTokenMetadata("owner"); err == nil {
+		t.Error("MemberTokenMetadata accepted the owner")
+	}
+}
+
+func TestSetTokenRole_NeverMakesOrUnmakesMembers(t *testing.T) {
+	db := setupTestDB(t)
+	defer db.Close()
+	ts := NewTokenStorage(db, "test-secret")
+
+	plain, err := ts.CreateToken(CreateTokenRequest{ClientName: "bot", Metadata: map[string]string{"role": "automation"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ts.SetTokenRole(plain.TokenInfo.TokenID, RoleMember); err == nil {
+		t.Fatal("set-role made a member token")
+	}
+	md, _ := MemberTokenMetadata("m_ana")
+	member, err := ts.CreateToken(CreateTokenRequest{ClientName: "m_ana", Metadata: md})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ts.SetTokenRole(member.TokenInfo.TokenID, RoleOwner); err == nil {
+		t.Fatal("set-role promoted a member token to owner")
+	}
+	info, _ := ts.GetTokenInfo(member.TokenInfo.TokenID)
+	if TokenPrincipal(info.Metadata).ID != "m_ana" {
+		t.Fatalf("member token metadata changed: %v", info.Metadata)
+	}
+}

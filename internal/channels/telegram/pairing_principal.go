@@ -15,9 +15,9 @@ import (
 // JSON under MetadataKeyPrincipal (multi-user design, phase 0). Approval
 // alone no longer makes a chat the owner: the principal does. A pairing
 // without one is the owner, which is every pairing approved so far, so the
-// existing owner keeps working with no data change. Phase 0 has no command
-// that sets a principal; `pairing telegram list` shows which chats hold
-// owner power.
+// existing owner keeps working with no data change. `pairing telegram
+// approve <code> --principal m_<name>` pairs a household member instead
+// (phase 1); `pairing telegram list` shows which chats hold owner power.
 const MetadataKeyPrincipal = "principal"
 
 // PairingPrincipal returns the principal userID's chat acts for: the one
@@ -109,4 +109,47 @@ func (a *Adapter) pairedPrincipal(userID string) (id string, ok bool) {
 		return "", false
 	}
 	return pr.ID, true
+}
+
+// ApprovePairingAs approves code for a household member: the pairing's
+// chat acts for principalID, which must be a member principal (multi-user
+// phase 1). The caller checks the members registry; an approval with no
+// principal (ApprovePairing) stays the owner, as before.
+func (ps *PairingStorage) ApprovePairingAs(code, principalID string) error {
+	pr, err := principal.Member(principalID)
+	if err != nil {
+		return fmt.Errorf("pairing principal: %w", err)
+	}
+	return ps.approvePairing(code, pr.ID)
+}
+
+// SupersedePrincipalPairings marks every approved pairing of principalID
+// superseded, so those chats are unpaired at once (`conduit member
+// disable`). It returns how many it changed.
+func SupersedePrincipalPairings(db *sql.DB, principalID string) (int, error) {
+	if _, err := principal.Member(principalID); err != nil {
+		return 0, err
+	}
+	res, err := db.Exec(`
+		UPDATE telegram_pairings
+		SET status = 'superseded', is_active = 0
+		WHERE status = 'approved'
+		  AND CASE WHEN json_valid(metadata) THEN json_extract(metadata, '$.`+MetadataKeyPrincipal+`') ELSE NULL END = ?
+	`, principalID)
+	if err != nil {
+		return 0, fmt.Errorf("supersede pairings: %w", err)
+	}
+	n, err := res.RowsAffected()
+	return int(n), err
+}
+
+// SupersedeMemberPairings opens the configured database and supersedes
+// principalID's pairings (for `conduit member disable`).
+func SupersedeMemberPairings(c *PairingCLIConfig, principalID string) (int, error) {
+	db, err := c.openConfiguredDatabase()
+	if err != nil {
+		return 0, err
+	}
+	defer db.Close()
+	return SupersedePrincipalPairings(db, principalID)
 }

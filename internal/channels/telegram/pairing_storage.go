@@ -152,6 +152,12 @@ func (ps *PairingStorage) GetPairingByCode(code string) (*PairingInfo, error) {
 
 // ApprovePairing marks a pending pairing approved, which pairs its user
 func (ps *PairingStorage) ApprovePairing(code string) error {
+	return ps.approvePairing(code, "")
+}
+
+// approvePairing approves code; a non-empty principalID is recorded in the
+// row's metadata in the same statement (pairing_principal.go).
+func (ps *PairingStorage) approvePairing(code, principalID string) error {
 	// First check if pairing exists and is active
 	pairing, err := ps.GetPairingByCode(code)
 	if err != nil {
@@ -173,8 +179,20 @@ func (ps *PairingStorage) ApprovePairing(code string) error {
 		SET is_active = 0, status = 'approved'
 		WHERE code = ? AND is_active = 1 AND status = 'pending'
 	`
+	args := []interface{}{code}
+	if principalID != "" {
+		// json_set fails on metadata that is not JSON, so a row whose
+		// principal cannot be recorded is not approved at all.
+		query = `
+		UPDATE telegram_pairings
+		SET is_active = 0, status = 'approved',
+		    metadata = json_set(COALESCE(NULLIF(metadata, ''), '{}'), '$.` + MetadataKeyPrincipal + `', ?)
+		WHERE code = ? AND is_active = 1 AND status = 'pending'
+	`
+		args = []interface{}{principalID, code}
+	}
 
-	result, err := ps.db.Exec(query, code)
+	result, err := ps.db.Exec(query, args...)
 	if err != nil {
 		return fmt.Errorf("failed to approve pairing: %w", err)
 	}

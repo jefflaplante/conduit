@@ -16,8 +16,10 @@ import (
 	"conduit/internal/datadir"
 	"conduit/internal/httpsafe"
 	"conduit/internal/media"
+	"conduit/internal/principal"
 	"conduit/internal/sandbox"
 	"conduit/internal/surface"
+	"conduit/internal/tools/web"
 )
 
 // Images for rich clients (docs/rich-client.md, "Images"):
@@ -131,10 +133,15 @@ func (m mediaImporter) Lookup(id string) (*surface.ImageRef, bool) {
 // same sandbox as the Read tool: relative paths resolve from the
 // workspace, symlinks are followed before the check, and anything outside
 // the allowed roots is refused.
-func (m mediaImporter) ImportPath(_ context.Context, path string) (*surface.ImageRef, error) {
+func (m mediaImporter) ImportPath(ctx context.Context, path string) (*surface.ImageRef, error) {
 	g := m.g
 	if g.media == nil {
 		return nil, errors.New("the media store is not available")
+	}
+	// A member's turn may not name a file: the sandbox is the owner's
+	// workspace (multi-user design 5.3).
+	if p, _ := principal.From(ctx); p.IsMember() {
+		return nil, errors.New("images from files are not available in this conversation; give a url")
 	}
 	resolved := path
 	if !filepath.IsAbs(resolved) {
@@ -182,6 +189,11 @@ func (m mediaImporter) ImportURL(ctx context.Context, rawURL string) (*surface.I
 		AllowedHosts: append([]string(nil), g.config.Tools.Web.AllowedHosts...),
 	}
 	client := g.mediaHTTPClient
+	// A member's image fetch never reaches private or loopback addresses,
+	// whatever tools.web allows the owner (and never uses a test client).
+	if p, _ := principal.From(ctx); p.IsMember() {
+		policy, client = web.MemberSSRFPolicy(), nil
+	}
 	if client == nil {
 		client = httpsafe.NewClient(policy, mediaFetchTimeout, nil)
 	}

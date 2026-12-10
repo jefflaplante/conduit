@@ -1569,6 +1569,39 @@ While a turn runs:
    first connection it shows the certificate's fingerprint; compare it with
    step 3 and trust it.
 
+### Household members
+
+A household member (multi-user design, phase 1) connects with a member
+token from `conduit member invite <name>` (`role: member`, client name and
+`principal` `m_<name>`). Such a connection:
+
+- acts for the member: its session user is `principal:m_<name>`, so every
+  device of one member shares its sessions; it opens only its own sessions,
+  and nobody else (the owner included) opens a member's session;
+- gets the member tool set only (WebSearch, WebFetch with private addresses
+  blocked, StatusUpdate, Canvas, Widget for its own conversation) and a
+  prompt without any of the owner's context;
+- never receives the home screen, home devices, client node or tool
+  declarations, or MQTT action bindings, and cannot upload media or use
+  voice;
+- may answer only its own approval prompts;
+- is closed (code 4403) as soon as the member is disabled, removed or
+  expires, or its token is revoked.
+
+`gateway_info` says who the connection acts for once the install has
+members (absent otherwise, which means the owner):
+
+```json
+"principal": { "id": "m_ana", "kind": "member", "display_name": "Ana" },
+"features":  { "home_screen": false, "entities": false, "voice": false,
+               "media_upload": false, "shared_space": false, "relay": false }
+```
+
+`features` is sent to members only; a client hides every feature that is
+false. A member's `tool_count` is the member tool set and `skill_count` 0.
+Slash commands for members are limited to `/reset`, `/new`, `/stop`,
+`/help`, `/commands`, `/context`, `/goodbye` and `/end`.
+
 Ports: `port` (default 18789) is the plain HTTP and WebSocket listener;
 `tls.port` (default 18790) is HTTPS and secure WebSocket. A client on the
 same machine can use `http://localhost:18789` with no TLS at all.

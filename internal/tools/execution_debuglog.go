@@ -1,13 +1,26 @@
 package tools
 
 import (
+	"context"
 	"strconv"
 	"strings"
 	"time"
 
 	"conduit/internal/ai"
+	"conduit/internal/principal"
 	"conduit/internal/tools/debuglog"
 )
+
+// debugBufferFor returns the ring buffer for the turn in ctx, or nil for a
+// member's turn: the buffer backs the owner's DebugLog tool, and a member's
+// tool calls, arguments and replies must not reach the owner's agent
+// (multi-user design AUTO-1).
+func (e *ExecutionEngine) debugBufferFor(ctx context.Context) *debuglog.RingBuffer {
+	if p, _ := principal.From(ctx); p.IsMember() {
+		return nil
+	}
+	return e.debugBuffer
+}
 
 // Debug ring buffer LLM entries (conduit-3kgo). The tool loop records one
 // llm_request / llm_response pair per post-tool provider round trip, plus an
@@ -33,8 +46,9 @@ func llmModelLabel(provider ai.Provider, model string) string {
 }
 
 // recordLLMRequest records an outbound post-tool round trip.
-func (e *ExecutionEngine) recordLLMRequest(provider ai.Provider, req *ai.GenerateRequest, depth int) {
-	if e.debugBuffer == nil || req == nil {
+func (e *ExecutionEngine) recordLLMRequest(ctx context.Context, provider ai.Provider, req *ai.GenerateRequest, depth int) {
+	buf := e.debugBufferFor(ctx)
+	if buf == nil || req == nil {
 		return
 	}
 	meta := map[string]string{
@@ -50,14 +64,15 @@ func (e *ExecutionEngine) recordLLMRequest(provider ai.Provider, req *ai.Generat
 		meta["last_role"] = last.Role
 		meta["last_preview"] = debuglog.Preview(last.Content, debuglog.PreviewLen)
 	}
-	e.debugBuffer.Add(debuglog.LLMRequest(llmModelLabel(provider, req.Model), meta))
+	buf.Add(debuglog.LLMRequest(llmModelLabel(provider, req.Model), meta))
 }
 
 // recordLLMResponse records a provider reply (resp) or failure (err).
 // phase is "initial" for the router's first reply, "post_tools" otherwise.
 // d is the round trip's duration (0 when unknown).
-func (e *ExecutionEngine) recordLLMResponse(provider ai.Provider, model, phase string, depth int, resp *ai.GenerateResponse, err error, d time.Duration) {
-	if e.debugBuffer == nil {
+func (e *ExecutionEngine) recordLLMResponse(ctx context.Context, provider ai.Provider, model, phase string, depth int, resp *ai.GenerateResponse, err error, d time.Duration) {
+	buf := e.debugBufferFor(ctx)
+	if buf == nil {
 		return
 	}
 	meta := map[string]string{
@@ -101,5 +116,5 @@ func (e *ExecutionEngine) recordLLMResponse(provider ai.Provider, model, phase s
 	if err != nil {
 		entry.Error = debuglog.Preview(err.Error(), 500)
 	}
-	e.debugBuffer.Add(entry)
+	buf.Add(entry)
 }

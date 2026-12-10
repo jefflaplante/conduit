@@ -56,8 +56,9 @@ func (e *ExecutionEngine) executeSingle(ctx context.Context, call ai.ToolCall) (
 	log.Printf("[ExecutionEngine] > Tool: %s", call.Name)
 
 	// Capture full details in ring buffer (private, in-memory only)
-	if e.debugBuffer != nil {
-		e.debugBuffer.Add(debuglog.ToolStart(call.Name, call.Args))
+	dbg := e.debugBufferFor(ctx)
+	if dbg != nil {
+		dbg.Add(debuglog.ToolStart(call.Name, call.Args))
 	}
 
 	// Verbose mode: also log args to journal (opt-in)
@@ -115,8 +116,8 @@ func (e *ExecutionEngine) executeSingle(ctx context.Context, call ai.ToolCall) (
 		log.Printf("[ExecutionEngine] < Tool: %s (%s) ERROR", call.Name, execResult.Duration)
 		log.Printf("Tool execution failed: tool=%s error=%v", call.Name, err)
 		// Record error in ring buffer
-		if e.debugBuffer != nil {
-			e.debugBuffer.Add(debuglog.ToolError(call.Name, execResult.Duration, err.Error()))
+		if dbg != nil {
+			dbg.Add(debuglog.ToolError(call.Name, execResult.Duration, err.Error()))
 		}
 		// Track consecutive failures for pivot detection (per-turn, conduit-31jg.13)
 		chainStateFrom(ctx).recordOutcome(call, result, err)
@@ -140,7 +141,7 @@ func (e *ExecutionEngine) executeSingle(ctx context.Context, call ai.ToolCall) (
 	} else {
 		log.Printf("[ExecutionEngine] < Tool: %s (%s)", call.Name, execResult.Duration)
 		// Record completion in ring buffer (truncated result)
-		if e.debugBuffer != nil {
+		if dbg != nil {
 			summary := ""
 			if result != nil {
 				summary = result.Content
@@ -148,7 +149,7 @@ func (e *ExecutionEngine) executeSingle(ctx context.Context, call ai.ToolCall) (
 					summary = summary[:500] + "…"
 				}
 			}
-			e.debugBuffer.Add(debuglog.ToolComplete(call.Name, execResult.Duration, summary))
+			dbg.Add(debuglog.ToolComplete(call.Name, execResult.Duration, summary))
 		}
 		// Notify callback of completion
 		if cb := getToolEventCallback(ctx); cb != nil {

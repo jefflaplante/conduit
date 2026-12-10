@@ -20,6 +20,12 @@ import (
 func (g *Gateway) handleCommand(ctx context.Context, msg *protocol.IncomingMessage, session *sessions.Session) bool {
 	text := strings.TrimSpace(msg.Text)
 
+	// Multi-user phase 1: a member's chat gets only the member commands.
+	if p, _ := principal.From(ctx); p.IsMember() && strings.HasPrefix(text, "/") && !memberCommandAllowed(text) {
+		g.sendCommandResponse(msg, memberCommandRefusal)
+		return true
+	}
+
 	// Check for /goodbye or /end commands (SPAR reflection + session end)
 	if text == "/goodbye" || text == "/end" {
 		log.Printf("Processing %s command for session: %s", text, session.Key)

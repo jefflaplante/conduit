@@ -78,6 +78,9 @@ type TurnRunner struct {
 	// topicProfile, when set, returns the session a turn builds its prompt
 	// from with the topic's prompt profile applied (conduit-331g).
 	topicProfile func(*sessions.Session) *sessions.Session
+	// members, when set, admits and accounts member turns
+	// (turn_runner_members.go). Unset, every member turn is refused.
+	members turnMembers
 
 	mu     sync.Mutex
 	queued map[string][]*queuedTurn

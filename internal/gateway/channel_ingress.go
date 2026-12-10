@@ -9,6 +9,7 @@ import (
 	"conduit/internal/approval"
 	"conduit/internal/channels"
 	"conduit/internal/logging"
+	"conduit/internal/members"
 	"conduit/internal/principal"
 	"conduit/internal/protocol"
 )
@@ -98,6 +99,13 @@ func (g *Gateway) handleIncomingMessage(ctx context.Context, msg *protocol.Incom
 		return
 	}
 	ctx = principal.With(ctx, p)
+	// Multi-user phase 1: a member's chat is answered only while the member
+	// is registered and enabled; nothing else about it is processed.
+	if err := g.memberRefusal(p); err != nil {
+		logging.Warn(ctx, "dropping channel message: member may not act", "principal", p.ID, "error", err)
+		g.auditMember(members.Event{Event: members.EventIngressRefused, Principal: p.ID, Channel: msg.ChannelID, Reason: err.Error()})
+		return
+	}
 
 	// conduit-43vk: the chat's topic pointer picks the session (home when
 	// unset — exactly GetOrCreateSession).

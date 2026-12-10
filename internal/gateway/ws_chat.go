@@ -120,10 +120,12 @@ func (g *Gateway) handleWebSocketChat(ctx context.Context, client *Client, msg *
 
 	// conduit-31jg.43: consume approval replies before the transcript and the
 	// per-session turn lock (see approval_wiring.go). Only owner tokens may
-	// approve (conduit-31jg.55).
-	if client.Owner && g.approvals.HandleReply(ctx, approval.Inbound{
+	// approve (conduit-31jg.55), and members their own prompts: a reply
+	// answers only a ticket of the same principal (multi-user phase 1).
+	if (client.Owner || client.TurnPrincipal().IsMember()) && g.approvals.HandleReply(ctx, approval.Inbound{
 		ChannelID: session.ChannelID, UserID: userID, SessionKey: session.Key,
 		Text: msg.Text, Notify: g.wsApprovalNotifier(client, session.Key),
+		Principal: client.TurnPrincipal(),
 	}) {
 		return
 	}

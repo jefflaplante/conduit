@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"conduit/internal/auth"
+	"conduit/internal/principal"
 	"conduit/internal/protocol"
 	"conduit/internal/ratelimit"
 	"conduit/internal/surface"
@@ -28,8 +29,11 @@ type Client struct {
 	// are confined to their own sessions and cannot approve. TurnPrincipal
 	// derives the connection's principal from it.
 	Owner bool
-	Conn  *websocket.Conn
-	Send  chan []byte
+	// principal is the connection's principal from its token
+	// (auth.TokenPrincipal), set once at connect; read via TurnPrincipal.
+	principal principal.Principal
+	Conn      *websocket.Conn
+	Send      chan []byte
 
 	// CloseFrame carries an out-of-band signal from off-goroutine callers
 	// (e.g. RevokeClientByToken running on the auth-revoke hook) asking the
@@ -257,6 +261,15 @@ func (g *Gateway) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Multi-user phase 1: a member token connects only while its member is
+	// registered and enabled; a member-role token without a valid member
+	// principal never connects (it must not fall back to another role).
+	connPrincipal, refused := g.wsConnectPrincipal(authResult.AuthInfo.ClientName, authResult.AuthInfo.TokenID, authResult.AuthInfo.Metadata)
+	if refused {
+		http.Error(w, "Forbidden", http.StatusForbidden)
+		return
+	}
+
 	// Build response header for protocol negotiation
 	var responseHeader http.Header
 	if authResult.ResponseProtocol != "" {
@@ -291,10 +304,11 @@ func (g *Gateway) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 
 	client := &Client{
 		ID:           fmt.Sprintf("client_%d", time.Now().UnixNano()),
-		Role:         authResult.AuthInfo.ClientName, // Store authenticated client name
-		UserID:       authResult.AuthInfo.ClientName, // Default user identity from auth
-		TokenID:      authResult.AuthInfo.TokenID,    // Track token for revocation
-		Owner:        auth.RolePrincipal(role).IsOwner(),
+		Role:         authResult.AuthInfo.ClientName,                                 // Store authenticated client name
+		UserID:       wsConnectUserID(connPrincipal, authResult.AuthInfo.ClientName), // Default user identity from auth
+		TokenID:      authResult.AuthInfo.TokenID,                                    // Track token for revocation
+		Owner:        connPrincipal.IsOwner(),
+		principal:    connPrincipal,
 		roleUntagged: !explicitRole,
 		Conn:         conn,
 		Send:         make(chan []byte, 256),
@@ -322,7 +336,7 @@ func (g *Gateway) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 			skillCount = len(skills)
 		}
 	}
-	g.sendToClient(client, &protocol.GatewayInfo{
+	info := &protocol.GatewayInfo{
 		BaseMessage: protocol.BaseMessage{
 			Type:      protocol.TypeGatewayInfo,
 			ID:        fmt.Sprintf("gi_%d", time.Now().UnixNano()),
@@ -335,7 +349,9 @@ func (g *Gateway) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 		ModelAliases:  g.getModelAliases(),
 		ToolCount:     toolCount,
 		SkillCount:    skillCount,
-	})
+	}
+	g.describePrincipal(client, info) // multi-user phase 1
+	g.sendToClient(client, info)
 
 	// Handle client in separate goroutines.
 	// Use g.lifecycleCtx() (gateway lifecycle) instead of r.Context() because the HTTP request
@@ -443,6 +459,11 @@ func (g *Gateway) handleClientRead(ctx context.Context, client *Client) {
 		if err != nil {
 			g.logger.Warn("failed to parse message", "client_id", client.ID, "error", err)
 			continue
+		}
+		// A member disabled since the last frame loses the connection now,
+		// before the frame is handled (multi-user phase 1).
+		if g.wsMemberGone(client) {
+			break
 		}
 
 		switch msg := parsed.(type) {

@@ -50,12 +50,39 @@ func httpTestUserID(info *middleware.AuthInfo, requested string) (userID string,
 }
 
 // httpPrincipal is who a turn started over HTTP (/api/test/message) acts
-// for: the token's role principal, or the owner on a path the auth
-// middleware skips (no auth info), matching httpTestUserID.
+// for: the token's principal, or the owner on a path the auth middleware
+// skips (no auth info), matching httpTestUserID.
 func httpPrincipal(info *middleware.AuthInfo) principal.Principal {
 	if info == nil {
 		return principal.Owner
 	}
-	role, _ := auth.TokenRole(info.Metadata)
-	return auth.RolePrincipal(role)
+	return auth.TokenPrincipal(info.Metadata)
+}
+
+// ownerWhenMembers requires an owner-role token once the install has
+// members (or an unreadable registry), and changes nothing before that
+// (multi-user phase 1).
+func (g *Gateway) ownerWhenMembers(next http.Handler) http.Handler {
+	owner := g.requireOwnerRole(next)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if g.hasMembers() {
+			owner.ServeHTTP(w, r)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// refuseMemberTokens refuses member-role tokens (multi-user phase 1).
+func (g *Gateway) refuseMemberTokens(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if info := middleware.GetAuthInfo(r.Context()); info != nil {
+			if role, _ := auth.TokenRole(info.Metadata); role == auth.RoleMember {
+				g.logger.Warn("endpoint denied to a member token", "path", r.URL.Path, "client", info.ClientName)
+				writeJSONError(w, http.StatusForbidden, "this endpoint is not available to member tokens")
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
 }

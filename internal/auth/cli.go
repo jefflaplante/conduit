@@ -59,7 +59,7 @@ func CreateTokenCmd(config *CLIConfig) *cobra.Command {
 
 	cmd.Flags().StringVar(&clientName, "client-name", "", "Name of the client (required)")
 	cmd.Flags().StringVar(&expiresIn, "expires-in", "", "Expiration duration (e.g., '1y', '30d', '24h') - optional")
-	cmd.Flags().StringVar(&role, "role", "", "Token role: owner or automation (required)")
+	cmd.Flags().StringVar(&role, "role", "", "Token role: owner or automation (required; member tokens come from `conduit member invite`)")
 	cmd.MarkFlagRequired("client-name")
 	cmd.MarkFlagRequired("role")
 
@@ -166,6 +166,11 @@ func createToken(config *CLIConfig, clientName, expiresIn, role string) error {
 	role, err := ParseRole(role)
 	if err != nil {
 		return err
+	}
+	if role == RoleMember {
+		// A member token is bound to a registered member's principal;
+		// `conduit member invite` checks the registry and mints it.
+		return fmt.Errorf("member tokens are created with `conduit member invite <name>`")
 	}
 
 	// Parse expiration if provided

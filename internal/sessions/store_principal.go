@@ -53,3 +53,39 @@ func (s *Store) StampSessionPrincipal(sessionKey, id string) (string, error) {
 	}
 	return stored.String, nil
 }
+
+// memberContextCond is an SQL condition, true when the session context
+// column col records a member principal ("m_..."). A context that is not
+// valid JSON is not a member's.
+func memberContextCond(col string) string {
+	return `(CASE WHEN json_valid(` + col + `) THEN COALESCE(json_extract(` + col + `, '$.principal'), '') ELSE '' END LIKE 'm\_%' ESCAPE '\')`
+}
+
+// MemberSessionKeys returns the keys of every session recorded as a
+// household member's (multi-user phase 1). The owner's search and session
+// tools leave these out; with no members it is empty.
+func (s *Store) MemberSessionKeys() (map[string]bool, error) {
+	rows, err := s.db.Query(`SELECT key FROM sessions WHERE ` + memberContextCond("context"))
+	if err != nil {
+		return nil, fmt.Errorf("list member sessions: %w", err)
+	}
+	defer rows.Close()
+	out := make(map[string]bool)
+	for rows.Next() {
+		var k string
+		if err := rows.Scan(&k); err != nil {
+			return nil, err
+		}
+		out[k] = true
+	}
+	return out, rows.Err()
+}
+
+// IsMemberSession reports whether session is recorded as a member's.
+func IsMemberSession(session *Session) bool {
+	if session == nil {
+		return false
+	}
+	p, err := principal.Parse(session.Context[ContextPrincipal])
+	return err == nil && p.IsMember()
+}

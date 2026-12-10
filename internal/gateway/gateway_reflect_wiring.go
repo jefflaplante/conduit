@@ -70,6 +70,12 @@ func (g *Gateway) reflectOnSessionEnd(ctx context.Context, sessionKey string) {
 		return
 	}
 
+	// Reflections go to the owner's Brain: never from a member's session
+	// (multi-user phase 1).
+	if sessionIsMembers(session) {
+		return
+	}
+
 	// Substantive check: >5 messages (spec threshold)
 	if session.MessageCount <= 5 {
 		g.logger.Debug("reflection: skipping non-substantive session",
@@ -121,7 +127,7 @@ func (g *Gateway) reflectHighConfidencePre() string {
 // reflectHighConfidencePost computes metrics and writes the session summary
 // after the model has responded to the reflection prompt.
 func (g *Gateway) reflectHighConfidencePost(ctx context.Context, session *sessions.Session) {
-	if !g.cognition.ReflectionEnabled() {
+	if !g.cognition.ReflectionEnabled() || sessionIsMembers(session) {
 		return
 	}
 

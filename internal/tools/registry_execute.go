@@ -26,6 +26,18 @@ func (r *Registry) ExecuteTool(ctx context.Context, name string, args map[string
 		}
 	}()
 
+	// Multi-user phase 1: a member's turn may call only the member
+	// allowlist, whatever the model named (registry_principal.go).
+	refusal, caller, gate := r.memberRefusal(ctx, name)
+	if refusal != nil {
+		return refusal, nil
+	}
+	if gate != nil {
+		defer func() {
+			gate.RecordMemberTool(ctx, caller, name, err == nil && result != nil && result.Success, "")
+		}()
+	}
+
 	// Look up enablement and tool under the read lock, then release it
 	// before executing (the tool may itself call RefreshSkillTools).
 	r.mu.RLock()

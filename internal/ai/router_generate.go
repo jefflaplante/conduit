@@ -54,7 +54,7 @@ func (r *Router) generateResponse(ctx context.Context, session *sessions.Session
 	// Include tool definitions from agent system
 	var tools []Tool
 	if r.agentSystem != nil && withTools {
-		tools = r.agentSystem.GetToolDefinitions(session)
+		tools = memberCatalog(ctx, session, r.agentSystem.GetToolDefinitions(session))
 	}
 
 	req := &GenerateRequest{
@@ -166,7 +166,7 @@ func (r *Router) generateResponseWithToolsLocked(ctx context.Context, session *s
 	// Include tool definitions from agent system
 	var tools []Tool
 	if r.agentSystem != nil {
-		tools = r.agentSystem.GetToolDefinitions(session)
+		tools = memberCatalog(ctx, session, r.agentSystem.GetToolDefinitions(session))
 	}
 
 	req := &GenerateRequest{

@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"conduit/internal/principal"
 	"conduit/internal/surface"
 	"conduit/internal/tools/types"
 )
@@ -48,6 +49,11 @@ func (t *WidgetTool) pageFailure(errType, msg string) *types.ToolResult {
 }
 
 func (t *WidgetTool) pageAction(ctx context.Context, action string, args map[string]interface{}) *types.ToolResult {
+	// Pages belong to the owner's home screen: a member's turn neither
+	// reads nor changes them (multi-user design 5.3).
+	if p, _ := principal.From(ctx); p.IsMember() {
+		return homeForbidden()
+	}
 	if action == "pages" {
 		return t.pagesResult()
 	}

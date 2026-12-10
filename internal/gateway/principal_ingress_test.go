@@ -82,6 +82,7 @@ func recordedPrincipal(t *testing.T, store *sessions.Store, key string) string {
 
 func TestPrincipalIngress_Channel(t *testing.T) {
 	gw, store, p := newPrincipalGateway(t)
+	enableTestMembers(t, gw, "m_rex") // phase 1: a member must be registered to act
 	cases := []struct {
 		user, adapterPrincipal string
 		want                   principal.Principal
@@ -203,6 +204,7 @@ func TestPrincipalIngress_DirectClientIsOwner(t *testing.T) {
 // session with none is the system's.
 func TestPrincipalIngress_WakeUsesSessionPrincipal(t *testing.T) {
 	gw, store, p := newPrincipalGateway(t)
+	enableTestMembers(t, gw, "m_rex") // phase 1: a member must be registered to act
 
 	member, _ := store.GetOrCreateSessionByKey("telegram_member", "103", "telegram")
 	if _, err := store.StampSessionPrincipal(member.Key, "m_rex"); err != nil {
@@ -301,7 +303,14 @@ func TestPrincipalIngress_SubAgentInheritsParent(t *testing.T) {
 				got = &s
 			}
 		}
-		if got == nil || got.p != c.want || got.ownerTurn {
+		// Phase 1: a member's sub-agent carries the member's principal and
+		// is refused like any member turn of an unregistered member (and
+		// members have no SessionsSpawn); its session still records it.
+		if c.want.IsMember() {
+			if got != nil {
+				t.Errorf("%s: an unregistered member's sub-agent reached the model: %+v", c.name, got)
+			}
+		} else if got == nil || got.p != c.want || got.ownerTurn {
 			t.Errorf("%s: sub-agent turn = %+v, want %v (never an owner live turn)", c.name, got, c.want)
 		}
 		if rec := recordedPrincipal(t, store, key); rec != c.want.ID {

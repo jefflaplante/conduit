@@ -70,9 +70,11 @@ func (g *Gateway) buildHTTPServer() *http.Server {
 	// on config. Default: /health is public (for load balancers), others
 	// require auth.
 	mux.Handle("/health", protect(http.HandlerFunc(g.handleHealthEnhanced)))
-	mux.Handle("/metrics", protect(http.HandlerFunc(g.handleMetrics)))
+	// Counters and channel names go to owner tokens only once the install
+	// has members (multi-user phase 1); before that, as before.
+	mux.Handle("/metrics", protect(g.ownerWhenMembers(http.HandlerFunc(g.handleMetrics))))
 	mux.Handle("/diagnostics", ownerOnly(http.HandlerFunc(g.handleDiagnostics)))
-	mux.Handle("/prometheus", protect(http.HandlerFunc(g.handlePrometheusMetrics)))
+	mux.Handle("/prometheus", protect(g.ownerWhenMembers(http.HandlerFunc(g.handlePrometheusMetrics))))
 
 	// WebSocket endpoint with custom authentication and rate limiting.
 	// conduit-31jg.73: pre-auth IP limiter too, so /ws auth failures (401/403
@@ -89,12 +91,13 @@ func (g *Gateway) buildHTTPServer() *http.Server {
 	// per-client rate limiting (uses context), handler. POST endpoints also get request body size
 	// limiting to prevent OOM attacks.
 	mux.Handle("/debug/prompt", ownerOnly(http.HandlerFunc(g.handleDebugPrompt)))
-	mux.Handle("/api/channels/status", protect(http.HandlerFunc(g.handleChannelStatus)))
+	mux.Handle("/api/channels/status", protect(g.ownerWhenMembers(http.HandlerFunc(g.handleChannelStatus))))
 	// Build, host and activity in one document for rich clients (owner
 	// tokens: it names the host).
 	mux.Handle("/api/status", ownerOnly(http.HandlerFunc(g.handleStatus)))
-	mux.Handle("/api/test/message", protect(
-		limitRequestBody(http.HandlerFunc(g.handleTestMessage), MaxRequestBodySize)))
+	// Member tokens never run test turns (multi-user design 2.2 row 53).
+	mux.Handle("/api/test/message", protect(g.refuseMemberTokens(
+		limitRequestBody(http.HandlerFunc(g.handleTestMessage), MaxRequestBodySize))))
 
 	// Vector API endpoints (registered unconditionally; handlers return 503
 	// when disabled).

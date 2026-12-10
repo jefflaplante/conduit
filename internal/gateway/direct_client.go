@@ -192,6 +192,7 @@ func (c *DirectClient) SendChatWithID(sessionKey, text, requestID string) error 
 	if c.config.Approvals.HandleReply(c.ctx, approval.Inbound{
 		ChannelID: session.ChannelID, UserID: c.userID, SessionKey: session.Key,
 		Text: text, Notify: c.directApprovalNotifier(session.Key),
+		Principal: principal.Owner, // the TUI is the owner (multi-user phase 1)
 	}) {
 		return nil
 	}

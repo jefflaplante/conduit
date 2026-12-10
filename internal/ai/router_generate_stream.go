@@ -68,7 +68,7 @@ func (r *Router) GenerateResponseStreaming(ctx context.Context, session *session
 	// Get tools
 	var tools []Tool
 	if r.agentSystem != nil {
-		tools = r.agentSystem.GetToolDefinitions(session)
+		tools = memberCatalog(ctx, session, r.agentSystem.GetToolDefinitions(session))
 	}
 
 	req := &GenerateRequest{

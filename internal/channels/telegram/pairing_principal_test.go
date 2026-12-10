@@ -137,3 +137,43 @@ func TestAdapterPairedPrincipal(t *testing.T) {
 		t.Fatalf("approved legacy pairing: %q, %v; want owner", id, ok)
 	}
 }
+
+// Multi-user phase 1: a pairing approved for a member acts for that member,
+// and disabling the member unpairs the chat.
+func TestApprovePairingAsMemberAndSupersede(t *testing.T) {
+	pm, db := setupTestPairingManager(t)
+	ps := NewPairingStorage(db)
+	const user = "123456789"
+	code, err := pm.GeneratePairingCode(user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ps.ApprovePairingAs(code, "owner"); err == nil {
+		t.Fatal("ApprovePairingAs accepted the owner")
+	}
+	if err := ps.ApprovePairingAs(code, "m_ana"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := pm.PairingPrincipal(user)
+	if err != nil || got.ID != "m_ana" {
+		t.Fatalf("member pairing = %+v, %v", got, err)
+	}
+	// An owner pairing of another user is untouched by the supersede.
+	other, _ := pm.GeneratePairingCode("987654321")
+	if err := pm.ApprovePairing(other); err != nil {
+		t.Fatal(err)
+	}
+	n, err := SupersedePrincipalPairings(db, "m_ana")
+	if err != nil || n != 1 {
+		t.Fatalf("supersede = %d, %v", n, err)
+	}
+	if paired, _ := pm.IsUserPaired(user); paired {
+		t.Fatal("a disabled member's chat is still paired")
+	}
+	if paired, _ := pm.IsUserPaired("987654321"); !paired {
+		t.Fatal("the owner's pairing was superseded")
+	}
+	if _, err := SupersedePrincipalPairings(db, "owner"); err == nil {
+		t.Fatal("supersede accepted the owner")
+	}
+}

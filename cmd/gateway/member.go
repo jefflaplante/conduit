@@ -1,0 +1,360 @@
+package main
+
+import (
+	"bufio"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	"conduit/internal/auth"
+	telegram "conduit/internal/channels/telegram"
+	"conduit/internal/config"
+	"conduit/internal/datadir"
+	"conduit/internal/members"
+
+	"github.com/spf13/cobra"
+)
+
+// `conduit member` manages household members (multi-user design, phase 1).
+// It is the only writer of <data_dir>/members/members.json; the agent has
+// no tool that touches it. The running gateway re-reads the registry when
+// it changes, so add/disable/enable/remove take effect without a restart.
+
+// memberDataRoot resolves the data directory the server uses: the loaded
+// config's data_dir (a config that exists must load), else the default.
+func memberDataRoot() (string, error) {
+	dataDir := ""
+	if cfgFile != "" {
+		if _, err := os.Stat(cfgFile); err == nil {
+			cfg, err := config.Load(cfgFile)
+			if err != nil {
+				return "", fmt.Errorf("load gateway config %q: %w", cfgFile, err)
+			}
+			dataDir = cfg.DataDir
+		}
+	}
+	dd, err := datadir.New(dataDir)
+	if err != nil {
+		return "", fmt.Errorf("resolve data dir: %w", err)
+	}
+	return dd.Root(), nil
+}
+
+// memberRegistry loads the registry and returns it with its path.
+func memberRegistry() (*members.File, string, error) {
+	root, err := memberDataRoot()
+	if err != nil {
+		return nil, "", err
+	}
+	path := members.Path(root)
+	f, err := members.Load(path)
+	return f, path, err
+}
+
+// checkActiveMember is the pairing CLI's member check.
+func checkActiveMember(id string) error {
+	f, _, err := memberRegistry()
+	if err != nil {
+		return err
+	}
+	m, ok := f.Get(id)
+	if !ok {
+		return fmt.Errorf("no member %s (add one with `conduit member add`)", id)
+	}
+	if !m.Active(time.Now()) {
+		return fmt.Errorf("member %s is disabled or expired", id)
+	}
+	return nil
+}
+
+// MemberRootCmd is `conduit member`.
+func MemberRootCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "member",
+		Short: "Manage household members (people other than the owner)",
+		Long: `Manage household members: people who may talk to the assistant without
+any of the owner's access. A member sees none of the owner's messages,
+memory, files, accounts or devices, and gets a small fixed tool set
+(web search and fetch, status updates, their own canvas and widgets).
+
+Members are kept in <data_dir>/members/members.json. Before adding the
+first member, review SOUL.md: it is shown to members.`,
+	}
+	cmd.AddCommand(memberAddCmd(), memberListCmd(), memberSetDisabledCmd(true), memberSetDisabledCmd(false),
+		memberRemoveCmd(), memberInviteCmd(), memberAuditCmd())
+	return cmd
+}
+
+func memberAddCmd() *cobra.Command {
+	var name, kind, expiresIn string
+	cmd := &cobra.Command{
+		Use:     "add <name>",
+		Short:   "Register a member (id m_<name>)",
+		Example: `  conduit member add ana --name "Ana"`,
+		Args:    cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			id, err := members.IDFromSlug(args[0])
+			if err != nil {
+				return err
+			}
+			var expires *time.Time
+			if expiresIn != "" {
+				d, err := time.ParseDuration(expiresIn)
+				if err != nil || d <= 0 {
+					return fmt.Errorf("invalid --expires-in %q (e.g. 72h)", expiresIn)
+				}
+				t := time.Now().Add(d).UTC()
+				expires = &t
+			}
+			if name == "" {
+				name = strings.TrimPrefix(id, "m_")
+			}
+			f, path, err := memberRegistry()
+			if err != nil {
+				return err
+			}
+			m, err := f.Add(id, name, kind, time.Now(), expires)
+			if err != nil {
+				return err
+			}
+			if err := members.Save(path, f); err != nil {
+				return err
+			}
+			out := cmd.OutOrStdout()
+			fmt.Fprintf(out, "Added member %s (%s).\n", m.ID, m.DisplayName)
+			fmt.Fprintf(out, "Next: `conduit member invite %s` for an app token, or\n", strings.TrimPrefix(m.ID, "m_"))
+			fmt.Fprintf(out, "      `conduit pairing telegram approve <code> --principal %s` for Telegram.\n", m.ID)
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&name, "name", "", "Display name shown to the assistant (default: the name)")
+	cmd.Flags().StringVar(&kind, "kind", members.KindMember, "member or guest (a guest needs --expires-in)")
+	cmd.Flags().StringVar(&expiresIn, "expires-in", "", "Expire the member after this long (e.g. 72h)")
+	return cmd
+}
+
+func memberListCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "list",
+		Short: "List members",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			f, path, err := memberRegistry()
+			if err != nil {
+				return err
+			}
+			out := cmd.OutOrStdout()
+			if len(f.Members) == 0 {
+				fmt.Fprintf(out, "No members (%s does not list any).\n", path)
+				return nil
+			}
+			w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+			fmt.Fprintln(w, "ID\tNAME\tKIND\tSTATUS\tCREATED")
+			now := time.Now()
+			for _, m := range f.Members {
+				status := "enabled"
+				switch {
+				case m.DisabledAt != nil:
+					status = "disabled"
+				case !m.Active(now):
+					status = "expired"
+				}
+				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", m.ID, m.DisplayName, m.Kind, status, m.CreatedAt.Format("2006-01-02"))
+			}
+			return w.Flush()
+		},
+	}
+}
+
+// memberSetDisabledCmd is `member disable` (disabled=true) or `member enable`.
+func memberSetDisabledCmd(disabled bool) *cobra.Command {
+	use, short := "enable <name>", "Re-enable a disabled member (tokens and pairings must be issued again)"
+	if disabled {
+		use, short = "disable <name>", "Disable a member now: refuse their turns, revoke their tokens, unpair their chats"
+	}
+	return &cobra.Command{
+		Use:   use,
+		Short: short,
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			id, err := members.IDFromSlug(args[0])
+			if err != nil {
+				return err
+			}
+			f, path, err := memberRegistry()
+			if err != nil {
+				return err
+			}
+			if err := f.SetDisabled(id, disabled, time.Now()); err != nil {
+				return err
+			}
+			if err := members.Save(path, f); err != nil {
+				return err
+			}
+			out := cmd.OutOrStdout()
+			if !disabled {
+				fmt.Fprintf(out, "Member %s enabled.\n", id)
+				return nil
+			}
+			fmt.Fprintf(out, "Member %s disabled: the gateway refuses their turns from now on.\n", id)
+			return revokeMemberAccess(cmd.OutOrStdout(), id)
+		},
+	}
+}
+
+// revokeMemberAccess revokes a member's tokens (live connections close at
+// the gateway's next token re-check) and supersedes their pairings.
+func revokeMemberAccess(out io.Writer, id string) error {
+	var errs []error
+	if n, err := auth.RevokePrincipalTokens(tokenCLIConfig, id); err != nil {
+		errs = append(errs, fmt.Errorf("revoke tokens: %w", err))
+	} else {
+		fmt.Fprintf(out, "Revoked %d token(s).\n", n)
+	}
+	if n, err := telegram.SupersedeMemberPairings(pairingCLIConfig, id); err != nil {
+		errs = append(errs, fmt.Errorf("unpair telegram chats: %w", err))
+	} else {
+		fmt.Fprintf(out, "Unpaired %d Telegram chat(s).\n", n)
+	}
+	return errors.Join(errs...)
+}
+
+func memberRemoveCmd() *cobra.Command {
+	var purge, yes bool
+	cmd := &cobra.Command{
+		Use:   "remove <name>",
+		Short: "Remove a member: revoke their access and delete their registry entry",
+		Long: `Remove a member: revoke their tokens, unpair their chats and delete the
+registry entry. With --purge, also delete <data_dir>/members/<id>/ (their
+usage ledger) after you type the member id to confirm.
+
+Their conversations stay in the gateway database, still marked as theirs
+and still hidden from the owner's tools.`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			id, err := members.IDFromSlug(args[0])
+			if err != nil {
+				return err
+			}
+			f, path, err := memberRegistry()
+			if err != nil {
+				return err
+			}
+			if _, ok := f.Get(id); !ok {
+				return fmt.Errorf("no member %s", id)
+			}
+			out := cmd.OutOrStdout()
+			if purge && !yes {
+				fmt.Fprintf(out, "This deletes %s permanently. Type %s to confirm: ", filepath.Join(filepath.Dir(path), id), id)
+				line, _ := bufio.NewReader(cmd.InOrStdin()).ReadString('\n')
+				if strings.TrimSpace(line) != id {
+					return errors.New("not confirmed; nothing was changed")
+				}
+			}
+			if err := revokeMemberAccess(out, id); err != nil {
+				return fmt.Errorf("%w; the registry entry was kept", err)
+			}
+			if err := f.Remove(id); err != nil {
+				return err
+			}
+			if err := members.Save(path, f); err != nil {
+				return err
+			}
+			fmt.Fprintf(out, "Member %s removed.\n", id)
+			if purge {
+				dir := filepath.Join(filepath.Dir(path), id)
+				if err := os.RemoveAll(dir); err != nil {
+					return fmt.Errorf("purge %s: %w", dir, err)
+				}
+				fmt.Fprintf(out, "Deleted %s.\n", dir)
+			}
+			return nil
+		},
+	}
+	cmd.Flags().BoolVar(&purge, "purge", false, "Also delete the member's directory")
+	cmd.Flags().BoolVar(&yes, "yes", false, "Do not ask for confirmation")
+	return cmd
+}
+
+func memberInviteCmd() *cobra.Command {
+	var expiresIn string
+	cmd := &cobra.Command{
+		Use:   "invite <name>",
+		Short: "Create an app token for a member (shown once)",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			id, err := members.IDFromSlug(args[0])
+			if err != nil {
+				return err
+			}
+			if err := checkActiveMember(id); err != nil {
+				return err
+			}
+			tok, err := auth.CreateMemberToken(tokenCLIConfig, id, expiresIn)
+			if err != nil {
+				return err
+			}
+			out := cmd.OutOrStdout()
+			fmt.Fprintf(out, "Member token for %s (shown once; it cannot be retrieved again):\n\n%s\n\n", id, tok.Token)
+			fmt.Fprintf(out, "Token ID: %s\n", tok.TokenID)
+			if tok.ExpiresAt != nil {
+				fmt.Fprintf(out, "Expires: %s\n", tok.ExpiresAt.Format(time.RFC3339))
+			}
+			fmt.Fprintf(out, "Give the member the gateway URL, this token and, with TLS on, the certificate pin from `conduit tls show`.\n")
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&expiresIn, "expires-in", "", "Token lifetime (e.g. 30d, 1y); default never")
+	return cmd
+}
+
+func memberAuditCmd() *cobra.Command {
+	var since time.Duration
+	cmd := &cobra.Command{
+		Use:   "audit [name]",
+		Short: "Show member activity (metadata only: turns, tools, refusals, spend)",
+		Args:  cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			id := ""
+			if len(args) == 1 {
+				var err error
+				if id, err = members.IDFromSlug(args[0]); err != nil {
+					return err
+				}
+			}
+			root, err := memberDataRoot()
+			if err != nil {
+				return err
+			}
+			evs, err := members.ReadAudit(filepath.Join(root, "logs", members.AuditFile), id)
+			if err != nil {
+				return err
+			}
+			from := time.Now().Add(-since)
+			w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
+			fmt.Fprintln(w, "TIME\tPRINCIPAL\tEVENT\tTOOL\tOK\tCOST\tREASON")
+			for _, e := range evs {
+				if since > 0 && e.Time.Before(from) {
+					continue
+				}
+				ok := ""
+				if e.OK != nil {
+					ok = fmt.Sprint(*e.OK)
+				}
+				cost := ""
+				if e.CostUSD > 0 {
+					cost = fmt.Sprintf("$%.4f", e.CostUSD)
+				}
+				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", e.Time.Local().Format("2006-01-02 15:04:05"),
+					e.Principal, e.Event, e.Tool, ok, cost, e.Reason)
+			}
+			return w.Flush()
+		},
+	}
+	cmd.Flags().DurationVar(&since, "since", 7*24*time.Hour, "How far back (0 = everything)")
+	return cmd
+}

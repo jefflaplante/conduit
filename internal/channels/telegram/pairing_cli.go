@@ -29,6 +29,10 @@ type PairingCLIConfig struct {
 	// DatabasePath, when non-empty, is an explicit --database override.
 	DatabasePath string
 	Verbose      bool
+	// CheckMember, set by the CLI entry point, returns an error unless id
+	// names a registered, enabled household member (multi-user phase 1).
+	// Without it, approving for a member is refused.
+	CheckMember func(id string) error
 }
 
 // resolveDatabasePath returns the database the pairing commands operate on.
@@ -95,17 +99,30 @@ PRINCIPAL is who an approved pairing's chat acts for. "owner" means the chat has
 
 // ApprovePairingCmd creates the pairing approve command for Telegram
 func ApprovePairingCmd(config *PairingCLIConfig) *cobra.Command {
+	var memberID string
 	cmd := &cobra.Command{
 		Use:   "approve <CODE>",
 		Short: "Approve a Telegram pairing code",
-		Long:  `Approve a Telegram pairing code by marking it approved, which pairs its user. The code will no longer be available for pairing.`,
+		Long: `Approve a Telegram pairing code by marking it approved, which pairs its user. The code will no longer be available for pairing.
+
+Without --principal the chat acts for the OWNER (full access). With
+--principal m_<name> it acts for that household member (see conduit member).`,
 		Example: `  conduit pairing telegram approve 550e8400-e29b-41d4-a716-446655440000
-  conduit pairing telegram approve 550e8400`,
+  conduit pairing telegram approve 550e8400 --principal m_ana`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return approvePairing(config, args[0])
+			if memberID != "" {
+				if config.CheckMember == nil {
+					return fmt.Errorf("member checks are not available; cannot pair a member")
+				}
+				if err := config.CheckMember(memberID); err != nil {
+					return err
+				}
+			}
+			return approvePairingFor(config, args[0], memberID)
 		},
 	}
+	cmd.Flags().StringVar(&memberID, "principal", "", "Pair the chat for this household member (m_<name>) instead of the owner")
 
 	return cmd
 }
@@ -190,6 +207,12 @@ func listPairings(config *PairingCLIConfig, includeExpired bool) error {
 
 // approvePairing handles approving a pairing code
 func approvePairing(config *PairingCLIConfig, codeInput string) error {
+	return approvePairingFor(config, codeInput, "")
+}
+
+// approvePairingFor approves a code for the owner (memberID "") or for a
+// household member.
+func approvePairingFor(config *PairingCLIConfig, codeInput, memberID string) error {
 	db, err := config.openConfiguredDatabase()
 	if err != nil {
 		return err
@@ -247,13 +270,22 @@ func approvePairing(config *PairingCLIConfig, codeInput string) error {
 		return fmt.Errorf("pairing code has expired: %s", actualCode)
 	}
 
-	// Approve the pairing
-	err = storage.ApprovePairing(actualCode)
+	// Approve the pairing, for a member when one was named.
+	if memberID != "" {
+		err = storage.ApprovePairingAs(actualCode, memberID)
+	} else {
+		err = storage.ApprovePairing(actualCode)
+	}
 	if err != nil {
 		return fmt.Errorf("failed to approve pairing: %w", err)
 	}
 
 	fmt.Printf("\n✅ Pairing code approved successfully!\n")
+	if memberID != "" {
+		fmt.Printf("This chat acts for household member %s.\n", memberID)
+	} else {
+		fmt.Printf("This chat acts for the OWNER.\n")
+	}
 	fmt.Printf("Approved at: %s\n", time.Now().Format(time.RFC3339))
 	fmt.Printf("\nThe pairing code can no longer be used for new connections.\n")
 

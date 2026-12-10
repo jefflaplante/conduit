@@ -52,7 +52,17 @@ func (r *TurnRunner) runLocked(ctx, parentCtx context.Context, req TurnRequest, 
 		session = fresh
 	}
 	// Multi-user phase 0: who this turn acts for, recorded on the session.
-	ctx = principal.With(ctx, r.turnPrincipal(session, req))
+	turnP := r.turnPrincipal(session, req)
+	ctx = principal.With(ctx, turnP)
+	// Phase 1: a member's turn is checked against the registry and its
+	// limits before anything is stored or sent to a model, and no turn
+	// crosses between a member's session and anyone else's.
+	ctx, sink, admitErr := r.admitPrincipal(ctx, session, req, sink)
+	if admitErr != nil {
+		sink.Finish(parentCtx, &TurnResult{Err: admitErr})
+		return nil
+	}
+	isMember := turnP.IsMember()
 
 	// conduit-43vk: render the topic prefix before the user message bumps
 	// updated_at, so "last activity" is the topic's previous exchange.
@@ -88,7 +98,9 @@ func (r *TurnRunner) runLocked(ctx, parentCtx context.Context, req TurnRequest, 
 	// 5a. SPAR reflection injection (interactive turns only).
 	messageForAI := req.Text
 	isFarewell, isBudgetReflect := false, false
-	if req.Origin != nil && r.hooks != nil && !req.SkipReflection {
+	// Members: no SPAR reflection and no state distillation, which write
+	// into the owner's Brain and state file (design 5.2, phase 1).
+	if req.Origin != nil && r.hooks != nil && !req.SkipReflection && !isMember {
 		if r.hooks.IsFarewell(req.Text) {
 			isFarewell = true
 			if p := r.hooks.ReflectionPrompt(); p != "" {
@@ -218,7 +230,7 @@ func (r *TurnRunner) runLocked(ctx, parentCtx context.Context, req TurnRequest, 
 				content += w.Text
 				batch[w.Key] = "true"
 				// SPAR: trigger reflection on next message when context budget >= 80%
-				if w.Key == "context_warned_80" && r.hooks != nil && r.hooks.ReflectionEnabled() {
+				if w.Key == "context_warned_80" && r.hooks != nil && r.hooks.ReflectionEnabled() && !isMember {
 					batch["reflection_context_budget_triggered"] = "true"
 				}
 			}
@@ -245,7 +257,11 @@ func (r *TurnRunner) runLocked(ctx, parentCtx context.Context, req TurnRequest, 
 		}
 		_ = r.sessions.SetSessionContextBatch(key, batch)
 
-		r.maybeCompact(session, u.Context(), modelUsed)
+		// Members: no compaction summaries in phase 1 (the summary call
+		// would be built from the owner's prompt).
+		if !isMember {
+			r.maybeCompact(session, u.Context(), modelUsed)
+		}
 	}
 
 	// 4c. Persist the reply inside the lock (conduit-31jg.22).

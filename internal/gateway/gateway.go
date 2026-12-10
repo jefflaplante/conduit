@@ -22,6 +22,7 @@ import (
 	"conduit/internal/logging"
 	"conduit/internal/mcp"
 	"conduit/internal/media"
+	"conduit/internal/members"
 	"conduit/internal/middleware"
 	"conduit/internal/mqtt"
 	"conduit/internal/mqttevents"
@@ -66,6 +67,12 @@ const (
 
 // Gateway represents the core Conduit gateway
 type Gateway struct {
+	// members is the household members registry and memberAudit the
+	// member audit log (multi-user phase 1, gateway_members.go); nil in
+	// struct-literal test gateways, which then refuse every member.
+	members     *members.Store
+	memberAudit *members.Auditor
+
 	config           *config.Config
 	logger           *slog.Logger
 	sessions         *sessions.Store
@@ -452,6 +459,9 @@ func New(cfg *config.Config) (*Gateway, error) {
 	// service as the tool (an adapter over gw.mqttService: one broker
 	// connection).
 	gw.actionMQTT.audit = initToolPolicy(cfg, toolsRegistry, logger)
+	// Multi-user phase 1: member tool quotas and audit at ExecuteTool.
+	gw.members, gw.memberAudit = initMembers(cfg, logger)
+	toolsRegistry.SetMemberToolGate(gatewayMemberGate{gw})
 	if gw.mqttService != nil {
 		gw.actionMQTT.svc = mqtt.NewServiceAdapter(gw.mqttService)
 	}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"conduit/internal/principal"
 	"conduit/internal/surface"
 	"conduit/internal/tools/types"
 )
@@ -233,16 +234,19 @@ func (t *WidgetTool) Execute(ctx context.Context, args map[string]interface{}) (
 		if widgets == nil {
 			widgets = []*surface.Widget{}
 		}
-		home, pages, err := t.homeList()
-		if err != nil {
-			return failure("internal", err.Error()), nil
+		listing := map[string]interface{}{"rev": snap.Rev, "widgets": widgets}
+		// The home screen is the owner's: a member's turn lists only its
+		// own conversation's widgets (multi-user design 5.3).
+		if p, _ := principal.From(ctx); !p.IsMember() {
+			home, pages, err := t.homeList()
+			if err != nil {
+				return failure("internal", err.Error()), nil
+			}
+			listing["home"] = home
+			listing["home_pages"] = pages
+			listing["home_built_ins"] = HomeTileIDs
 		}
-		raw, err := json.Marshal(map[string]interface{}{
-			"rev": snap.Rev, "widgets": widgets,
-			"home":           home,
-			"home_pages":     pages,
-			"home_built_ins": HomeTileIDs,
-		})
+		raw, err := json.Marshal(listing)
 		if err != nil {
 			return failure("internal", "could not encode the widget list: "+err.Error()), nil
 		}
@@ -269,6 +273,10 @@ func (t *WidgetTool) onHome(ctx context.Context, slot, id string) bool {
 		if w.ID == id {
 			return false
 		}
+	}
+	// A member's turn never probes the owner's home screen for an id.
+	if p, _ := principal.From(ctx); p.IsMember() {
+		return false
 	}
 	_, ok := t.hub.HomeWidget(id)
 	return ok
