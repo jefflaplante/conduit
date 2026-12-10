@@ -161,6 +161,28 @@ func (c *Client) Watch(key string) {
 	c.mu.Unlock()
 }
 
+// watchIfRoom opens a session on the connection like Watch, except that it
+// refuses (false) instead of forgetting the oldest session when the
+// connection already has maxWatchedSessions open: a saved view opened by
+// the user must not silently close a conversation the client is showing.
+func (c *Client) watchIfRoom(key string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if key == c.sessionKey {
+		return true
+	}
+	for _, k := range c.watched {
+		if k == key {
+			return true
+		}
+	}
+	if len(c.watched) >= maxWatchedSessions {
+		return false
+	}
+	c.watched = append(c.watched, key)
+	return true
+}
+
 // maxWatchedSessions bounds how many sessions one connection keeps open.
 const maxWatchedSessions = 16
 

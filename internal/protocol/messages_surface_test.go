@@ -74,12 +74,20 @@ func TestParseRichClientMessages(t *testing.T) {
 		t.Fatalf("place = %#v", place)
 	}
 
-	show, err := ParseMessage([]byte(`{"type":"surface_view_show","name":"energy","session_key":"s"}`))
+	show, err := ParseMessage([]byte(`{"type":"surface_view_show","request_id":"vs_1","name":"energy","session_key":"s"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v, ok := show.(*SurfaceViewShow); !ok || v.Name != "energy" || v.SessionKey != "s" {
+	if v, ok := show.(*SurfaceViewShow); !ok || v.Name != "energy" || v.SessionKey != "s" || v.RequestID != "vs_1" {
 		t.Fatalf("view show = %#v", show)
+	}
+	shown, err := json.Marshal(&SurfaceViewShown{BaseMessage: BaseMessage{Type: TypeSurfaceViewShown, ID: "vsd_1"},
+		RequestID: "vs_1", Name: "energy", SessionKey: "s"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `{"type":"surface_view_shown","id":"vsd_1","timestamp":"0001-01-01T00:00:00Z","request_id":"vs_1","name":"energy","session_key":"s"}`; string(shown) != want {
+		t.Fatalf("surface_view_shown = %s, want %s", shown, want)
 	}
 
 	views, err := json.Marshal(&SurfaceViews{BaseMessage: BaseMessage{Type: TypeSurfaceViews, ID: "sv_1"},

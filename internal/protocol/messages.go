@@ -266,6 +266,10 @@ type ErrorResponse struct {
 	SessionKey string `json:"session_key,omitempty"`
 	Code       string `json:"code"`
 	Message    string `json:"message"`
+	// RequestID echoes the request id of the frame refused, for frames
+	// that carry one (surface_view_show). Omitted when empty, so every
+	// other error frame is unchanged.
+	RequestID string `json:"request_id,omitempty"`
 }
 
 // GatewayInfo delivers server metadata to the client on connect
