@@ -323,9 +323,9 @@ func (g *Gateway) threadRetentionRun(ctx context.Context) threads.Report {
 	for _, it := range rep.Items {
 		g.logger.Debug("threads: retention", "thread", it.ThreadID, "principal", it.Principal, "action", it.Action, "reason", it.Reason)
 	}
-	if rep.Due > 0 || rep.Skipped != "" {
+	if rep.Due > 0 || rep.Clock != "" {
 		g.logger.Info("threads: retention run", "due", rep.Due, "deleted", rep.Deleted, "memos_written", rep.MemosWritten,
-			"model_calls", rep.ModelCalls, "skipped", rep.Skipped)
+			"model_calls", rep.ModelCalls, "clock_anomaly", rep.Clock, "deletion", rep.Mode)
 	}
 	return rep
 }
