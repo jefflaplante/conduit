@@ -9,6 +9,7 @@ import (
 
 	"conduit/internal/ai"
 	"conduit/internal/channels"
+	"conduit/internal/principal"
 	"conduit/internal/protocol"
 	"conduit/internal/sessions"
 	"conduit/internal/tools"
@@ -53,6 +54,9 @@ func (g *Gateway) spawnSubAgent(ctx context.Context, task, agentId, model, label
 
 	// Capture the parent session key now (before the goroutine), so we can wake it when done.
 	parentSessionKey := types.RequestSessionKey(ctx)
+	// The sub-agent acts for its parent turn's principal (system when the
+	// spawner's context has none, e.g. an MQTT event rule).
+	parentPrincipal, _ := principal.From(ctx)
 
 	// Resolve model (explicit model wins; empty uses configured sub-agent
 	// default, falling back to the gateway default). no-anthropic-routing:
@@ -149,6 +153,7 @@ func (g *Gateway) spawnSubAgent(ctx context.Context, task, agentId, model, label
 			Text:                 task,
 			NonInteractiveSource: "subagent",
 			ParentSessionKey:     parentSessionKey,
+			Principal:            parentPrincipal,
 		}, sink)
 		g.finishSubAgent(session.Key, spawn, sink.outcome)
 	}()

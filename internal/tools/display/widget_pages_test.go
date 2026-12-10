@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"conduit/internal/approval"
+	"conduit/internal/principal"
 	"conduit/internal/surface"
 )
 
@@ -176,7 +177,7 @@ func TestWidgetHomePagesNeedTheOwner(t *testing.T) {
 	if _, ok := hub.HomeWidget("weather"); ok {
 		t.Fatal("a refused place was recorded")
 	}
-	cron := approval.WithNonInteractive(sessionCtx(), "cron")
+	cron := principal.With(approval.WithNonInteractive(sessionCtx(), "cron"), principal.Owner)
 	if res, _ := widget.Execute(cron, map[string]interface{}{"action": "page_set", "name": "Energy"}); !res.Success {
 		t.Fatalf("a scheduled turn was refused: %+v", res)
 	}

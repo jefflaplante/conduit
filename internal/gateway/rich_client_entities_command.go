@@ -239,7 +239,7 @@ func (g *Gateway) auditEntityEvent(ev entities.AuditEvent) {
 func (g *Gateway) auditEntity(client *Client, entity, action, tier, result, detail string) {
 	attrs := []any{
 		"component", "home", "entity", entity, "action", action, "tier", tier, "result", result,
-		"client", client.ClientName(), "client_id", client.ID,
+		"client", client.ClientName(), "client_id", client.ID, "principal", client.TurnPrincipal().ID,
 	}
 	if detail != "" {
 		attrs = append(attrs, "detail", detail)

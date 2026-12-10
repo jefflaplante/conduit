@@ -1,0 +1,112 @@
+package telegram
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"strings"
+
+	"conduit/internal/principal"
+)
+
+// A pairing names the principal its chat acts for in the row's metadata
+// JSON under MetadataKeyPrincipal (multi-user design, phase 0). Approval
+// alone no longer makes a chat the owner: the principal does. A pairing
+// without one is the owner, which is every pairing approved so far, so the
+// existing owner keeps working with no data change. Phase 0 has no command
+// that sets a principal; `pairing telegram list` shows which chats hold
+// owner power.
+const MetadataKeyPrincipal = "principal"
+
+// PairingPrincipal returns the principal userID's chat acts for: the one
+// recorded on its newest approved pairing, or the owner when that pairing
+// records none. A user with no approved pairing, unreadable metadata or a
+// stored value that is not a valid owner or member principal is an error,
+// never the owner.
+func (p *PairingManager) PairingPrincipal(userID string) (principal.Principal, error) {
+	var md sql.NullString
+	err := p.db.QueryRow(`
+		SELECT metadata
+		FROM telegram_pairings
+		WHERE user_id = ? AND status = 'approved'
+		ORDER BY created_at DESC, rowid DESC
+		LIMIT 1
+	`, userID).Scan(&md)
+	if errors.Is(err, sql.ErrNoRows) {
+		return principal.Principal{}, fmt.Errorf("user %s has no approved pairing", userID)
+	}
+	if err != nil {
+		return principal.Principal{}, fmt.Errorf("read pairing principal: %w", err)
+	}
+	return pairingPrincipalFromMetadata(md.String)
+}
+
+// pairingPrincipalFromMetadata reads the principal from a pairing row's
+// metadata JSON. No metadata, or no principal key, is the owner.
+func pairingPrincipalFromMetadata(raw string) (principal.Principal, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return principal.Owner, nil
+	}
+	var md map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(raw), &md); err != nil {
+		return principal.Principal{}, fmt.Errorf("pairing metadata is not a JSON object: %w", err)
+	}
+	v, ok := md[MetadataKeyPrincipal]
+	if !ok {
+		return principal.Owner, nil
+	}
+	var id string
+	if err := json.Unmarshal(v, &id); err != nil {
+		return principal.Principal{}, fmt.Errorf("pairing principal is not a string: %w", err)
+	}
+	pr, err := principal.Parse(id)
+	if err != nil {
+		return principal.Principal{}, fmt.Errorf("pairing principal: %w", err)
+	}
+	if !pr.IsOwner() && !pr.IsMember() {
+		return principal.Principal{}, fmt.Errorf("pairing principal %q: a chat is the owner or a member", id)
+	}
+	return pr, nil
+}
+
+// PrincipalLabel is the PRINCIPAL column of `pairing telegram list`: the
+// principal an approved pairing acts for ("owner" when it records none),
+// "invalid" when its metadata cannot be read (such a chat's messages are
+// dropped), and "-" for a pairing that is not approved.
+func (p PairingInfo) PrincipalLabel() string {
+	if p.Status != PairingStatusApproved {
+		return "-"
+	}
+	id, ok := p.Metadata[MetadataKeyPrincipal]
+	if !ok {
+		if p.metadataInvalid {
+			return "invalid"
+		}
+		return principal.OwnerID
+	}
+	pr, err := principal.Parse(id)
+	if err != nil || (!pr.IsOwner() && !pr.IsMember()) {
+		return "invalid"
+	}
+	return pr.ID
+}
+
+// pairedPrincipal returns the principal ID for a message from userID, who
+// passed the pairing check: "" when pairing is off (the gateway treats an
+// adapter without a principal model as the owner, as before), else the
+// pairing's principal. ok is false when it cannot be resolved; the message
+// is then dropped rather than delivered as the owner's.
+func (a *Adapter) pairedPrincipal(userID string) (id string, ok bool) {
+	if a.pairingMgr == nil {
+		return "", true
+	}
+	pr, err := a.pairingMgr.PairingPrincipal(userID)
+	if err != nil {
+		log.Printf("[Telegram] Dropping message from user %s: %v", userID, err)
+		return "", false
+	}
+	return pr.ID, true
+}

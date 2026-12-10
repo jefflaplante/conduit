@@ -12,6 +12,7 @@ import (
 	"conduit/internal/ai"
 	"conduit/internal/approval"
 	"conduit/internal/monitoring"
+	"conduit/internal/principal"
 	"conduit/internal/sessions"
 	"conduit/internal/tools"
 )
@@ -211,6 +212,13 @@ type TurnRequest struct {
 	// turn's reply reaches the client that sent the folded message. "" = not
 	// steerable.
 	SteerScope string
+
+	// Principal is who the turn acts for, resolved at ingress (token role,
+	// Telegram pairing, TUI, scheduler, sub-agent parent), never from model
+	// output or client fields. Zero means the entry point has no ingress of
+	// its own (a wake): the session's recorded principal applies, and with
+	// none recorded the turn is the system's. See turnPrincipal.
+	Principal principal.Principal
 }
 
 // TurnResult is what the runner hands to TurnSink.Finish.

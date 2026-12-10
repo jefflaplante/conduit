@@ -2,6 +2,7 @@ package telegram
 
 import (
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"os"
 	"text/tabwriter"
@@ -77,7 +78,9 @@ func ListPairingsCmd(config *PairingCLIConfig) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "list",
 		Short: "List pending Telegram pairing codes",
-		Long:  `List all active (non-expired) Telegram pairing codes. Use --include-expired to show expired codes as well.`,
+		Long: `List all active (non-expired) Telegram pairing codes. Use --include-expired to show every pairing, including approved ones.
+
+PRINCIPAL is who an approved pairing's chat acts for. "owner" means the chat has the owner's full authority (it can approve owner actions); review that list.`,
 		Example: `  conduit pairing telegram list
   conduit pairing telegram list --include-expired`,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -159,8 +162,8 @@ func listPairings(config *PairingCLIConfig, includeExpired bool) error {
 
 	// Display pairings in table format
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "CODE\tUSER ID\tCREATED\tEXPIRES\tSTATUS")
-	fmt.Fprintln(w, "----\t-------\t-------\t-------\t------")
+	fmt.Fprintln(w, "CODE\tUSER ID\tCREATED\tEXPIRES\tSTATUS\tPRINCIPAL")
+	fmt.Fprintln(w, "----\t-------\t-------\t-------\t------\t---------")
 
 	for _, pairing := range pairings {
 		// Show first 8 characters of UUID for readability
@@ -171,12 +174,13 @@ func listPairings(config *PairingCLIConfig, includeExpired bool) error {
 
 		status := pairingStatusLabel(pairing)
 
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n",
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n",
 			codePrefix,
 			pairing.UserID,
 			pairing.CreatedAt.Format("2006-01-02 15:04"),
 			pairing.ExpiresAt.Format("2006-01-02 15:04"),
 			status,
+			pairing.PrincipalLabel(),
 		)
 	}
 
@@ -331,8 +335,15 @@ func (ps *PairingStorage) getAllPairings() ([]PairingInfo, error) {
 			return nil, fmt.Errorf("failed to parse expires_at: %w", err)
 		}
 
-		// Parse metadata (skip errors for simplicity in listing)
+		// Parse metadata for the PRINCIPAL column; a bad row is listed,
+		// marked invalid, rather than failing the whole listing.
 		p.Metadata = make(map[string]string)
+		if metadataJSON != "" {
+			if err := json.Unmarshal([]byte(metadataJSON), &p.Metadata); err != nil {
+				p.Metadata = make(map[string]string)
+				p.metadataInvalid = true
+			}
+		}
 
 		pairings = append(pairings, p)
 	}

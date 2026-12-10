@@ -10,6 +10,7 @@ import (
 	"conduit/internal/ai"
 	"conduit/internal/approval"
 	"conduit/internal/config"
+	"conduit/internal/principal"
 	"conduit/internal/sessions"
 	"conduit/internal/tools/core"
 	"conduit/internal/tools/types"
@@ -175,8 +176,8 @@ func TestSessionsCancel_NonParentRefused_OwnerAllowed(t *testing.T) {
 		t.Fatalf("refused cancel must leave the child running: %+v", info)
 	}
 
-	// The owner (a live human turn) may cancel any sub-agent.
-	owner := approval.WithInteractiveOrigin(sessionCtx(other.Key), approval.Origin{Source: "telegram"})
+	// The owner (a live turn of the owner principal) may cancel any sub-agent.
+	owner := principal.With(approval.WithInteractiveOrigin(sessionCtx(other.Key), approval.Origin{Source: "telegram"}), principal.Owner)
 	if _, n, err := gw.CancelSubAgent(owner, child, "", ""); err != nil || n != 1 {
 		t.Fatalf("owner cancel = %d,%v", n, err)
 	}

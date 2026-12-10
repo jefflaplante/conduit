@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"conduit/internal/approval"
+	"conduit/internal/principal"
 	"conduit/internal/tools/types"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -136,6 +137,9 @@ func (s *Server) makeToolHandler(toolName string) sdkmcp.ToolHandler {
 		// conduit-31jg.8: never interactive — approval-gated actions (owner
 		// email sends) fail closed instead of prompting a Telegram human.
 		ctx = approval.WithNonInteractive(ctx, approvalSource)
+		// Multi-user phase 0: MCP is the system principal (one bearer
+		// token, never a person), whatever the caller's context held.
+		ctx = principal.With(ctx, principal.System)
 
 		// conduit-31jg.8: same single-call pipeline as the agent loop.
 		if s.executor != nil {

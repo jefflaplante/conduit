@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"conduit/internal/config"
+	"conduit/internal/principal"
 	"conduit/internal/protocol"
 	"conduit/internal/sessions"
 	"conduit/internal/tools/debuglog"
@@ -76,9 +77,14 @@ func (g *Gateway) handleCommand(ctx context.Context, msg *protocol.IncomingMessa
 		return true
 	}
 
-	// conduit-43vk: /topic and /home move this chat's topic pointer. Channel
-	// ingress is the owner's human side (its turns are interactive), H1.
-	if reply, ok := g.topicCommand(withTopicOwnerAccess(ctx), msg.ChannelID, msg.UserID, text); ok {
+	// conduit-43vk: /topic and /home move this chat's topic pointer. Only
+	// the owner principal's chat (handleIncomingMessage put it on ctx) gets
+	// owner scope; any other chat acts on its own topics only (H1).
+	topicCtx := ctx
+	if principal.IsOwner(ctx) {
+		topicCtx = withTopicOwnerAccess(ctx)
+	}
+	if reply, ok := g.topicCommand(topicCtx, msg.ChannelID, msg.UserID, text); ok {
 		g.sendCommandResponse(msg, reply)
 		return true
 	}

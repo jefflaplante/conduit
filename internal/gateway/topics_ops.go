@@ -9,7 +9,6 @@ import (
 
 	"github.com/google/uuid"
 
-	"conduit/internal/approval"
 	"conduit/internal/sessions"
 	"conduit/internal/tools/types"
 	"conduit/internal/topics"
@@ -64,10 +63,10 @@ func commandTopicScope(ctx context.Context, channelID, userID string) topicScope
 }
 
 // toolTopicScope is the scope of a topic_* tool call: the request chat, as
-// the owner only in an interactive turn (an unknown origin is not one).
+// the owner only in a live turn of the owner principal (isOwnerTurn; an
+// unknown origin or principal is not one).
 func toolTopicScope(ctx context.Context) topicScope {
-	o, ok := approval.OriginFrom(ctx)
-	return topicScope{owner: ok && o.Interactive, channelID: types.RequestChannelID(ctx), userID: types.RequestUserID(ctx)}
+	return topicScope{owner: isOwnerTurn(ctx), channelID: types.RequestChannelID(ctx), userID: types.RequestUserID(ctx)}
 }
 
 func (sc topicScope) chat() string { return topicChatKey(sc.channelID, sc.userID) }

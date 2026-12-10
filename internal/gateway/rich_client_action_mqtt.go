@@ -9,6 +9,7 @@ import (
 
 	"conduit/internal/approval"
 	"conduit/internal/policy"
+	"conduit/internal/principal"
 	"conduit/internal/protocol"
 	"conduit/internal/ratelimit"
 	"conduit/internal/surface"
@@ -184,11 +185,13 @@ func directPublishExempt(st types.MQTTServiceStatus, topic string) bool {
 	return st.PublishAllowed && !st.PublishNeedsApproval(topic)
 }
 
-// tapContext marks a tap as an interactive, human action for the policy.
+// tapContext marks a tap as an interactive, human action of the client's
+// principal for the policy record.
 func tapContext(client *Client, sessionKey string) context.Context {
-	return approval.WithInteractiveOrigin(context.Background(), approval.Origin{
+	ctx := approval.WithInteractiveOrigin(context.Background(), approval.Origin{
 		Source: directPublishOrigin, UserID: client.UserID, SessionKey: sessionKey,
 	})
+	return principal.With(ctx, client.TurnPrincipal())
 }
 
 // directPolicy is the tool policy table's answer for a direct publish to

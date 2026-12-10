@@ -9,6 +9,7 @@ import (
 	"conduit/internal/approval"
 	"conduit/internal/channels"
 	"conduit/internal/logging"
+	"conduit/internal/principal"
 	"conduit/internal/protocol"
 )
 
@@ -87,6 +88,16 @@ func (g *Gateway) handleIncomingMessage(ctx context.Context, msg *protocol.Incom
 	if g.monitoring != nil && g.monitoring.MetricsCollector != nil {
 		g.monitoring.MetricsCollector.MarkActivity()
 	}
+
+	// Who this chat acts for, from the adapter's own identity check (phase
+	// 0 of the multi-user design). Commands and the turn read it from ctx.
+	p, err := channelPrincipal(msg)
+	if err != nil {
+		logging.Warn(ctx, "dropping channel message: principal not resolved",
+			"channel_id", msg.ChannelID, "error", err)
+		return
+	}
+	ctx = principal.With(ctx, p)
 
 	// conduit-43vk: the chat's topic pointer picks the session (home when
 	// unset — exactly GetOrCreateSession).
@@ -173,5 +184,26 @@ func (g *Gateway) handleIncomingMessage(ctx context.Context, msg *protocol.Incom
 			SessionKey: session.Key, Notify: notify,
 		},
 		SteerScope: "channel:" + msg.ChannelID + ":" + msg.UserID, // conduit-5uw3
+		Principal:  p,
 	}, newChannelTurnSink(g, msg, session))
+}
+
+// channelPrincipal is who a channel message acts for. A channel adapter
+// with a principal model (Telegram pairing) sets msg.Principal from its own
+// identity check; "" means the adapter has none (pairing off, TUI adapter),
+// which is the owner, as every channel message was before. A set value must
+// name the owner or a member: anything else drops the message rather than
+// guessing.
+func channelPrincipal(msg *protocol.IncomingMessage) (principal.Principal, error) {
+	if msg.Principal == "" {
+		return principal.Owner, nil
+	}
+	p, err := principal.Parse(msg.Principal)
+	if err != nil {
+		return principal.Principal{}, err
+	}
+	if !p.IsOwner() && !p.IsMember() {
+		return principal.Principal{}, fmt.Errorf("channel principal %q is neither the owner nor a member", msg.Principal)
+	}
+	return p, nil
 }

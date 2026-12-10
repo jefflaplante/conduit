@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"conduit/internal/approval"
+	"conduit/internal/principal"
 	"conduit/internal/sessions"
 )
 
@@ -57,4 +58,15 @@ func (g *Gateway) wsTurnOrigin(client *Client, session *sessions.Session, userID
 		Source: "websocket", ChannelID: session.ChannelID, UserID: userID,
 		SessionKey: session.Key, Notify: g.wsApprovalNotifier(client, session.Key),
 	}, ""
+}
+
+// TurnPrincipal is who a turn started by client acts for, resolved from the
+// token at connect and never from a frame: the owner for owner-role (and
+// untagged) tokens, the system for every other token. Member tokens are
+// phase 1.
+func (c *Client) TurnPrincipal() principal.Principal {
+	if c.Owner {
+		return principal.Owner
+	}
+	return principal.System
 }
