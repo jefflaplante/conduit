@@ -5,7 +5,6 @@ import (
 	"errors"
 
 	"conduit/internal/principal"
-	"conduit/internal/protocol"
 	"conduit/internal/sessions"
 	"conduit/internal/threads"
 )
@@ -52,8 +51,9 @@ func (g *Gateway) resolveMainSessions(p principal.Principal, channelID, userID s
 
 // ensureMainLocked makes sure the connection's principal has a Main on a
 // live session: it chooses one the first time, re-resolves it after that.
-// svc.mu is held. A move is delivered to every other connection (the
-// caller sends this one a snapshot).
+// svc.mu is held. A move is delivered to every synced connection of the
+// principal, this one included, with this connection's client name as by
+// (the caller then sends this one a snapshot).
 func (g *Gateway) ensureMainLocked(ctx context.Context, client *Client) error {
 	svc := g.threadsSvc
 	p := client.TurnPrincipal()
@@ -68,7 +68,7 @@ func (g *Gateway) ensureMainLocked(ctx context.Context, client *Client) error {
 	if !ok {
 		channelID, userID = mainChatFor(client)
 	}
-	return g.moveMainLocked(ctx, p, channelID, userID, client)
+	return g.moveMainLocked(ctx, p, channelID, userID, threadCause{by: client.ClientName()})
 }
 
 // createMainLocked chooses the principal's Main and registers its other
@@ -123,9 +123,9 @@ func (g *Gateway) mainChat(t threads.Thread) (channelID, userID string, ok bool)
 }
 
 // moveMainLocked points p's Main at what the chat resolves to now and
-// delivers the put when it moved (to every connection but except, which
-// may be nil). svc.mu is held.
-func (g *Gateway) moveMainLocked(ctx context.Context, p principal.Principal, channelID, userID string, except *Client) error {
+// delivers the put, stamped with cause, to every connection of p when it
+// moved. svc.mu is held.
+func (g *Gateway) moveMainLocked(ctx context.Context, p principal.Principal, channelID, userID string, cause threadCause) error {
 	current, home, err := g.resolveMainSessions(p, channelID, userID)
 	if err != nil {
 		return err
@@ -135,14 +135,13 @@ func (g *Gateway) moveMainLocked(ctx context.Context, p principal.Principal, cha
 		return err
 	}
 	if changed {
-		info := g.threadInfo(t, 0)
-		g.deliverThreadOpExceptLocked(p.ID, &protocol.ThreadOp{Op: protocol.ThreadOpPut, Rev: rev, Thread: &info}, except)
+		g.deliverThreadPutByLocked(t, rev, cause)
 	}
 	return nil
 }
 
 // refreshMain re-resolves one Main row (its session is gone, or its chat's
-// topic pointer moved).
+// topic pointer moved). A move is stamped with ctx's cause (withThreadCause).
 func (g *Gateway) refreshMain(ctx context.Context, t threads.Thread) {
 	p, err := principal.Parse(t.Principal)
 	if err != nil {
@@ -155,19 +154,20 @@ func (g *Gateway) refreshMain(ctx context.Context, t threads.Thread) {
 	svc := g.threadsSvc
 	svc.mu.Lock()
 	defer svc.mu.Unlock()
-	if err := g.moveMainLocked(ctx, p, channelID, userID, nil); err != nil {
+	if err := g.moveMainLocked(ctx, p, channelID, userID, threadCauseFrom(ctx)); err != nil {
 		g.logger.Warn("threads: Main not moved", "principal", t.Principal, "error", err)
 	}
 }
 
 // threadsPointerMoved is called after a topic pointer changed (/topic,
-// /home, park, close, the topic tools): every Main follows its chat.
-func (g *Gateway) threadsPointerMoved() {
+// /home, park, close, the topic tools): every Main follows its chat. ctx
+// carries the causing connection for a command from a WebSocket client.
+func (g *Gateway) threadsPointerMoved(ctx context.Context) {
 	svc := g.threadsActive()
 	if svc == nil {
 		return
 	}
-	ctx := context.Background()
+	ctx = context.WithoutCancel(ctx)
 	mains, err := svc.store.Mains(ctx)
 	if err != nil {
 		g.logger.Warn("threads: Main threads not refreshed", "error", err)

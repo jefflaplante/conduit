@@ -60,7 +60,7 @@ func (g *Gateway) recordApprovalOutcome(r approval.Resolution) {
 	default:
 		note = fmt.Sprintf("[System note: request %s (%s) EXPIRED without approval; nothing was done.]", r.Ticket.Code, r.Action.Title)
 	}
-	if _, err := g.sessions.AddMessage(r.Ticket.SessionKey, "assistant", note, nil); err != nil {
+	if _, err := g.addOutOfTurnMessage(r.Ticket.SessionKey, "assistant", note, nil); err != nil {
 		g.logger.Warn("approval: failed to record outcome in session", "session_key", r.Ticket.SessionKey, "error", err)
 	}
 }

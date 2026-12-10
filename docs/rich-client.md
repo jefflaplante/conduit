@@ -1756,7 +1756,7 @@ messages).
 **Main** follows its chat: a `threads.v1` connection's chat or command in
 Main acts on Main's chat whatever token sent it, so `/topic` and `/home`
 from any device move Main (a `thread.put` with the new `session_key`) for
-every device.
+every device, the one that sent the command included.
 
 **Encoding.** Every thread frame (`thread_op`, `thread_ack`,
 `thread_history`, `thread_message_get`, `thread_archived`,
@@ -1780,11 +1780,19 @@ before.
 - Scope is the **principal**, not the token or client name: every
   `threads.v1` connection of the same principal (any token) sees the same
   list. Never across principals.
-- Detecting support: right after the hello the gateway sends the
-  `thread_op` `snapshot` (before `session_info` and the home snapshot). No
-  thread op or `thread.busy` ever reaches the connection before that
-  snapshot. A gateway without `threads.v1` never sends one: wait ~5 s, then
-  keep the local behavior.
+- Detecting support: `gateway_info`, the first frame on every connection
+  (before any hello), carries `"supports":["threads.v1"]` exactly when a
+  hello declaring `threads.v1` from this connection would be honoured
+  (the owner, or a member who may chat now; never an automation token).
+  It is the one change to an existing frame: `supports` is omitted when
+  empty, older clients ignore it, and a `gateway_info` sent again (a
+  member's features changed) carries it too. A client that sees it MUST
+  NOT fall back to local mode on a timer: after its hello comes the
+  `thread_op` `snapshot` (before `session_info` and the home snapshot) or
+  the `unavailable` op below. A client that does not see it (an older
+  gateway, or this principal may not keep threads) keeps its local
+  behavior at once. No thread op or `thread.busy` ever reaches the
+  connection before its snapshot.
 - A connection without `threads.v1` gets byte-identical frames to before;
   `session_switch` keeps working alongside.
 
@@ -1840,17 +1848,28 @@ after it, +1 per change, persisted (survives restarts).
    "created_at":"2026-01-01T10:00:00Z","updated_at":"2026-01-01T10:01:00Z","last_activity_at":"2026-01-01T10:01:00Z"}]}
 ```
 Open threads only, already in list order. `rev`, `max_open` and `threads`
-are always present (`threads` is `[]` when empty; in practice Main is
-always there). Replace the local list and set `rev`. Sent after
-`client_hello` and in answer to `thread_sync`.
+are always present. **A snapshot always contains Main** (first): the
+gateway chooses or repairs Main under the list lock before building it,
+and a list without Main counts as a failed build. Replace the local list
+and set `rev`. Sent after `client_hello` and in answer to `thread_sync`.
+
+##### unavailable (no `rev`)
+```json
+{"type":"thread_op","op":"unavailable","retry_after_ms":2000}
+```
+Sent instead of a snapshot the gateway could not build (it has already
+tried twice). The connection is not synced: no other thread op reaches it.
+Send `thread_sync` again after `retry_after_ms`, backing off on repeats;
+keep showing the last list you had. Never a partial snapshot.
 
 ##### thread.put
 ```json
-{"type":"thread_op","op":"thread.put","rev":43,"thread":{ ...ThreadInfo... }}
+{"type":"thread_op","op":"thread.put","rev":43,"thread":{ ...ThreadInfo... },"request_id":"r1","by":"aegis-macos"}
 ```
 Insert or replace by `id` (an open thread): create, adopt, rename,
 keep/unkeep of an open thread, policy, epoch bump, unarchive (also an
-automatic one, §3), Main moving.
+automatic one, §3), Main moving. A Main move goes to **every** device of
+the principal, the one that caused it included.
 
 ##### thread.remove
 ```json
@@ -1875,8 +1894,23 @@ The whole open list in its new order; positions are 0..n in that order.
 {"type":"thread_op","op":"thread.busy","id":"t-alpha","busy":true,"message_count":5,"last_activity_at":"2026-01-01T10:02:00Z"}
 ```
 At every turn start and end of an open thread, to every `threads.v1`
-connection of the principal. Apply without rev checks; ignore unknown ids.
-On `busy:false`, fetch new messages with `thread_history` `after`.
+connection of the principal. Also whenever a message is written to an
+open thread's session **outside a turn** (a message from another session,
+an approval outcome note, a restart notice): `busy` is then whether a turn
+is running, `message_count` and `last_activity_at` include the new
+message. Apply without rev checks; ignore unknown ids. On `busy:false`,
+fetch new messages with `thread_history` `after`.
+
+##### Cause (`request_id`, `by`)
+Every op caused by a `thread_update` carries that update's `request_id`;
+ops with other causes have none. `by` is the client name (`client_hello`
+`client`, as the gateway accepted it: 1..40 of `[A-Za-z0-9._-]`, else
+absent) of the connection that caused the op: a `thread_update`, a Main
+move found while building that connection's snapshot, or `/topic` /
+`/home` sent from it. It is never a token name or another principal's id;
+ops caused by a turn, a timer or another channel carry no `by`. Both are
+informational (a device can skip a toast for its own change); rev rules
+are unchanged.
 
 ##### Ordering guarantees
 - Ops of a principal are produced under one lock: each connection sees
@@ -1904,7 +1938,8 @@ from the snapshot.
 ```json
 {"type":"thread_sync","rev":41}
 ```
-Answer: a full `snapshot` (always).
+Answer: a full `snapshot`, or the `unavailable` op when the gateway could
+not build one.
 
 ##### thread_update
 Answered exactly once to the sender: `thread_ack` or `error_response` with
@@ -1934,18 +1969,41 @@ the same `request_id`.
 | `keep` / `unkeep` | Open or archived. ≤ 200 kept per principal (`keep_limit`). Main: `invalid_request`. |
 | `reorder` | `order`: open thread ids in the wanted order; Main stays first; unknown, archived and repeated ids ignored; others keep their relative order after the named ones. Answer op `thread.order` (none when nothing moved). |
 | `policy` | Stop-on-disconnect, stored on the row (normalized grace, see §1), applied at once, restored after a restart. `session_switch` `policy` on a thread's session updates the row too. |
-| `adopt` | One-time import of local threads (1–24 per frame). Per entry, the session must exist, be one this connection may open, be a WebSocket/TUI (`tui_`) session that is not a topic's, and not be recorded for another principal: otherwise refused `forbidden` (one code for every such case, also "does not exist"). A session already registered maps to its thread (**first title wins**), or is refused `archived` when that thread is archived. Main's session (current or home) maps to `main`. A local id `main` is **mapped, not refused**: to `main` when it is the principal's Main, else to that session's thread (a former home registered at upgrade, `t-home-…`, or a new one). A local id already used for another session gets a fresh `t-` id. Concurrent adopts from two devices converge (a session belongs to one thread). |
+| `adopt` | One-time import of local threads (1–24 per frame). Per entry, the session must exist, be one this connection may open and not be recorded for another principal; Main's session (current, a topic's included, or home) then maps to `main`; any other must be a WebSocket/TUI (`tui_`) session that is not a topic's. Otherwise refused `forbidden` (one code for every such case, also "does not exist"). A session already registered maps to its thread (**first title wins**), or is refused `archived` when that thread is archived. A local id `main` is **mapped, not refused**: to `main` when it is the principal's Main, else to that session's thread (a former home registered at upgrade, `t-home-…`, or a new one). A local id already used for another session gets a fresh `t-` id. Concurrent adopts from two devices converge (a session belongs to one thread). |
 
 ##### thread_ack
 ```json
 {"type":"thread_ack","request_id":"r1","action":"create","rev":43,"changed":true,"id":"t-beta"}
+{"type":"thread_ack","request_id":"r5","action":"unarchive","rev":44,"changed":true,"id":"t-alpha",
+ "thread":{"id":"t-alpha","title":"Thread alpha", ...ThreadInfo...}}
 {"type":"thread_ack","request_id":"r10","action":"adopt","rev":47,"changed":true,
- "adopted":[{"local_id":"main","id":"main"},{"local_id":"t-old","id":"t-old"}],
+ "adopted":[{"local_id":"main","id":"main","mapped_to":"main","thread":{"id":"main","main":true, ...}},
+            {"local_id":"t-old","id":"t-old","thread":{"id":"t-old","title":"Release draft", ...}}],
  "refused":[{"local_id":"t-gone","code":"forbidden","message":"This connection cannot use that session"}]}
 ```
-`changed:false`: nothing changed, no op sent. `adopted` maps local ids;
-`refused` entries are not known to the gateway (`forbidden`, `archived`,
-`thread_limit`, `invalid_request`).
+`changed:false`: nothing changed, no op sent. Adopt and unarchive acks
+carry the **full resulting thread** (`thread`, a `ThreadInfo`), so the
+sender needs no op to show it:
+- `unarchive`: `thread` is the thread now open (also when it was open
+  already, `changed:false`).
+- `adopt`: every `adopted` entry carries `thread`. An entry that named a
+  thread the gateway already had (Main's session, a session registered
+  before, by this or another device) also carries `mapped_to` (= `id`); no
+  op is broadcast for it. An entry without `mapped_to` created the thread
+  (a `thread.put` went to every device).
+- `refused` entries are not known to the gateway (`forbidden`, `archived`,
+  `thread_limit`, `invalid_request`). For the local Main entry (`local_id`
+  `main`) whose session this connection may use, the refusal also says
+  what the gateway knows: `reason` `registered_archived` with
+  `registered_as` (that session is the archived thread named: unarchive
+  it, or drop the local entry), `topic_session` (a topic's session that is
+  not Main's), `not_chat_session` (not a WebSocket/TUI session). Sessions
+  the connection may not use get `forbidden` alone.
+
+```json
+{"local_id":"main","code":"archived","message":"That thread is archived; unarchive it first",
+ "reason":"registered_archived","registered_as":"t-home-0123456789abcdef"}
+```
 
 ##### Errors (`error_response`, `request_id` echoed)
 ```json
@@ -1958,14 +2016,19 @@ the same `request_id`.
 | `forbidden` | the connection did not declare `threads.v1` / may not keep threads; adopt entry not usable |
 | `not_allowed` | a member who is disabled or expired now; a `thread_settings` value above the member bound |
 | `not_found` | unknown thread id, **or another principal's** (same answer), or a message id not in the thread |
-| `archived` | `create` of an archived id; `chat_message` into an archived thread from a `threads.v1` connection (carries `session_key`, no `request_id`) |
+| `archived` | `create` of an archived id; `chat_message` into an archived thread from a `threads.v1` connection (carries `session_key`, the chat's `request_id` when it had one, and `thread_id`) |
 | `thread_limit` | create/adopt/unarchive past 24 open threads |
 | `keep_limit` | keep past 200 kept threads |
-| `unavailable` | storage error, or an answer that would exceed the frame limit; retry later |
+| `unavailable` | storage error, or an answer that would exceed the frame limit; retry later (a failed snapshot is the `unavailable` op instead) |
 
 ##### Archived threads and older clients
 An archived thread is read-only for `threads.v1` connections (`archived`
-above). Any other turn into its session (an app without `threads.v1`, the
+above):
+
+```json
+{"type":"error_response","session_key":"tui_aegis-ios_1767261600000000000_aegis-ios_9f8e7d6c","code":"archived",
+ "message":"This thread is archived; unarchive it to continue","request_id":"c9","thread_id":"t-alpha"}
+``` Any other turn into its session (an app without `threads.v1`, the
 TUI, a wake) first **unarchives** it (every device gets the `thread.put`),
 or fails with "archived and 24 threads are open" when the list is full, so
 nothing is ever written to an archived thread unseen.
@@ -2050,7 +2113,8 @@ Moves on `/reset`, `/new`, `/goodbye` and every compaction; each bump is a
 page (or send your cursor with the old epoch and accept `reset`).
 
 ##### Reconnect recipe
-1. hello → snapshot (list + epochs).
+1. `gateway_info` (`supports` has `threads.v1`) → hello → snapshot (list
+   + epochs), or `unavailable`: retry `thread_sync` with backoff.
 2. Each open thread you show: `thread_history` `after:<after_cursor>`,
    `epoch:<held>`; on `reset` replace. Others: fetch on open.
 3. To follow a thread's `session_info` and canvas, open it as before

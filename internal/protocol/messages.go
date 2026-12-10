@@ -273,6 +273,9 @@ type ErrorResponse struct {
 	// WidgetID names the home tile a read_only refusal is about. Omitted
 	// when empty, so every other error frame is unchanged.
 	WidgetID string `json:"widget_id,omitempty"`
+	// ThreadID names the thread a chat_message was refused for (code
+	// archived, threads.v1 connections). Omitted when empty.
+	ThreadID string `json:"thread_id,omitempty"`
 }
 
 // GatewayInfo delivers server metadata to the client on connect, and again
@@ -294,6 +297,10 @@ type GatewayInfo struct {
 	// Features lists what a member's connection may use; sent to members
 	// only. A false or missing feature is not available.
 	Features *GatewayFeatures `json:"features,omitempty"`
+	// Supports names the optional protocols the gateway honours for this
+	// connection's principal (today only "threads.v1"), so a client knows
+	// before its hello whether to wait for them. Omitted when empty.
+	Supports []string `json:"supports,omitempty"`
 }
 
 // PrincipalInfo is gateway_info.principal.
