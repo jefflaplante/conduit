@@ -226,10 +226,18 @@ func (g *Gateway) handleThreadSync(client *Client, _ *protocol.ThreadSync) {
 // deliverThreadOpLocked sends op to every threads.v1 connection of
 // principalID and keeps their thread watch sets in step. svc.mu is held.
 func (g *Gateway) deliverThreadOpLocked(principalID string, op *protocol.ThreadOp) {
+	g.deliverThreadOpExceptLocked(principalID, op, nil)
+}
+
+// deliverThreadOpExceptLocked is deliverThreadOpLocked skipping except.
+func (g *Gateway) deliverThreadOpExceptLocked(principalID string, op *protocol.ThreadOp, except *Client) {
 	if op.Type == "" {
 		op.BaseMessage = threadBase(protocol.TypeThreadOp)
 	}
 	for _, c := range g.threadClients(principalID) {
+		if c == except {
+			continue
+		}
 		switch op.Op {
 		case protocol.ThreadOpPut:
 			if op.Thread.ArchivedAt != "" {

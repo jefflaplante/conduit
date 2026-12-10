@@ -197,6 +197,7 @@ func TestThreads_MemberScoping(t *testing.T) {
 	drainAll(t, ana)
 
 	update(gw, owner, "o1", "create", &protocol.ThreadSpec{ID: "t-secret", Title: "CANARY-OWNER-TITLE"})
+	drainAll(t, owner)
 	if got := thFrames(t, ana, ""); len(got) != 0 {
 		t.Fatalf("member got owner frames: %v", got)
 	}
@@ -405,5 +406,31 @@ func TestThreads_PolicyPersistsAndReorder(t *testing.T) {
 	order := ops[0]["order"].([]interface{})
 	if fmt.Sprint(order) != "[main t-2 t-1]" {
 		t.Fatalf("order = %v", order)
+	}
+}
+
+// Main is shared: /topic and /home sent in Main from any device (even with
+// another token's user name) move Main for every device.
+func TestThreads_MainFollowsTopicFromAnyDevice(t *testing.T) {
+	gw, _ := newTestGatewayWithSessions(t)
+	a := threadClient(t, gw, "a", "u1")
+	b := threadClient(t, gw, "b", "aegis-ios")
+	drainAll(t, a)
+	drainAll(t, b)
+	main0, _ := gw.threadSvc().store.Get(context.Background(), principal.OwnerID, threads.MainID)
+	gw.handleWebSocketChat(context.Background(), b, &protocol.ChatMessage{SessionKey: main0.SessionKey, Text: "/topic alpha"})
+	puts := thFrames(t, a, string(protocol.TypeThreadOp))
+	if len(puts) != 1 || puts[0]["op"] != protocol.ThreadOpPut {
+		t.Fatalf("after /topic on the other device = %v", puts)
+	}
+	moved := puts[0]["thread"].(map[string]interface{})["session_key"].(string)
+	if moved == main0.SessionKey || !isTopicSessionKey(moved) {
+		t.Fatalf("Main did not move to the topic: %s", moved)
+	}
+	drainAll(t, b)
+	gw.handleWebSocketChat(context.Background(), a, &protocol.ChatMessage{SessionKey: moved, Text: "/home"})
+	puts = thFrames(t, b, string(protocol.TypeThreadOp))
+	if len(puts) != 1 || puts[0]["thread"].(map[string]interface{})["session_key"] != main0.SessionKey {
+		t.Fatalf("after /home = %v", puts)
 	}
 }

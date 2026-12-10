@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"conduit/internal/principal"
+	"conduit/internal/protocol"
 	"conduit/internal/sessions"
 	"conduit/internal/threads"
 )
@@ -59,7 +60,8 @@ func (g *Gateway) ensureMainLocked(ctx context.Context, client *Client) error {
 			channelID, userID = mainChatFor(client)
 		}
 	}
-	return g.moveMainLocked(ctx, p, channelID, userID)
+	// The connection gets the snapshot that follows instead of a put.
+	return g.moveMainLocked(ctx, p, channelID, userID, client)
 }
 
 // mainChat returns the chat Main follows, from its home session (or its
@@ -77,8 +79,9 @@ func (g *Gateway) mainChat(t threads.Thread) (channelID, userID string, ok bool)
 }
 
 // moveMainLocked points p's Main at what the chat resolves to now and
-// delivers the put when it moved. svc.mu is held.
-func (g *Gateway) moveMainLocked(ctx context.Context, p principal.Principal, channelID, userID string) error {
+// delivers the put when it moved (to every connection but except, which
+// may be nil). svc.mu is held.
+func (g *Gateway) moveMainLocked(ctx context.Context, p principal.Principal, channelID, userID string, except *Client) error {
 	current, home, err := g.resolveMainSessions(p, channelID, userID)
 	if err != nil {
 		return err
@@ -88,7 +91,8 @@ func (g *Gateway) moveMainLocked(ctx context.Context, p principal.Principal, cha
 		return err
 	}
 	if changed {
-		g.deliverThreadPutLocked(t, rev)
+		info := g.threadInfo(t, 0)
+		g.deliverThreadOpExceptLocked(p.ID, &protocol.ThreadOp{Op: protocol.ThreadOpPut, Rev: rev, Thread: &info}, except)
 	}
 	return nil
 }
@@ -107,7 +111,7 @@ func (g *Gateway) refreshMain(ctx context.Context, t threads.Thread) {
 	svc := g.threadsSvc
 	svc.mu.Lock()
 	defer svc.mu.Unlock()
-	if err := g.moveMainLocked(ctx, p, channelID, userID); err != nil {
+	if err := g.moveMainLocked(ctx, p, channelID, userID, nil); err != nil {
 		g.logger.Warn("threads: Main not moved", "principal", t.Principal, "error", err)
 	}
 }
