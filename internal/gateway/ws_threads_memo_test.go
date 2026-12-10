@@ -187,8 +187,17 @@ func TestThreadMemos_RetentionAndFrames(t *testing.T) {
 	}
 	gw.handleThreadSettings(a, &protocol.ThreadSettingsRequest{RequestID: "s"})
 	if s := thFrames(t, a, string(protocol.TypeThreadSettings)); s[0]["pruning"] != threads.PruningMemoFirst ||
-		s[0]["deletion"] != "on" || s[0]["deletion_enabled_at"] == "" {
+		s[0]["deletion"] != "on" || s[0]["deletion_enabled_at"] == "" || s[0]["summaries_enabled_at"] == "" ||
+		s[0]["summary_review_days"] != float64(7) || s[0]["clock_anomaly"] != nil {
 		t.Fatalf("settings = %v", s)
+	}
+	// An unaccepted clock jump is shown to clients.
+	if _, err := store.DB().Exec(`INSERT INTO thread_retention_meta (name, value) VALUES ('clock_anomaly', 'clock_jump')`); err != nil {
+		t.Fatal(err)
+	}
+	gw.handleThreadSettings(a, &protocol.ThreadSettingsRequest{RequestID: "s2"})
+	if s := thFrames(t, a, string(protocol.TypeThreadSettings)); s[0]["clock_anomaly"] != threads.ClockJump {
+		t.Fatalf("settings with an anomaly = %v", s)
 	}
 
 	// Every memo creation and deletion and every thread deletion is in
@@ -260,9 +269,11 @@ func TestThreadMemos_OwnerCapAndMemberLedger(t *testing.T) {
 
 	rep := gw.threadRetentionRun(context.Background())
 	// $0.10 a call: t-1 makes 3 calls (the third admitted at $0.20, below
-	// the cap) and is deleted; t-2 meets the cap ($0.30) and is kept.
-	if threadExists(gw, principal.OwnerID, "t-1") || !threadExists(gw, principal.OwnerID, "t-2") {
-		t.Fatalf("owner cap not applied: %+v", rep)
+	// the cap) and gets its summary (deleted after the review time); t-2
+	// meets the cap ($0.30) and has none.
+	m1, _ := gw.threadSvc().store.MemoFor(context.Background(), principal.OwnerID, mustThread(t, gw, principal.OwnerID, "t-1").SessionKey)
+	if m1.State != threads.MemoReady || m1.Kind != threads.MemoKindSummary || !threadExists(gw, principal.OwnerID, "t-2") {
+		t.Fatalf("owner cap not applied: %+v memo %+v", rep, m1)
 	}
 	m2, _ := gw.threadSvc().store.MemoFor(context.Background(), principal.OwnerID, mustThread(t, gw, principal.OwnerID, "t-2").SessionKey)
 	if m2.State != threads.MemoWaiting || m2.Reason != threads.ReasonBudget || !m2.NextAttempt.After(time.Now()) {
@@ -274,8 +285,9 @@ func TestThreadMemos_OwnerCapAndMemberLedger(t *testing.T) {
 	}
 	// The member's memo: written while their turn slot was held, charged
 	// to their ledger, not to the owner's cap.
-	if threadExists(gw, "m_ana", "t-m") || !near(memberDaySpend(t, gw, "m_ana"), 0.30) {
-		t.Fatalf("member memo: exists=%v spend=%v (%+v)", threadExists(gw, "m_ana", "t-m"), memberDaySpend(t, gw, "m_ana"), rep)
+	mm1, _ := gw.threadSvc().store.MemoFor(context.Background(), "m_ana", mustThread(t, gw, "m_ana", "t-m").SessionKey)
+	if mm1.State != threads.MemoReady || !near(memberDaySpend(t, gw, "m_ana"), 0.30) {
+		t.Fatalf("member memo: %+v spend=%v (%+v)", mm1, memberDaySpend(t, gw, "m_ana"), rep)
 	}
 
 	// Over budget: refused before any call, nothing deleted.

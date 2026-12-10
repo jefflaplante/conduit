@@ -32,6 +32,13 @@ func TestThreadCLI_RefusedInAgentShell(t *testing.T) {
 			c.SetErr(&bytes.Buffer{})
 			return c.Execute()
 		}},
+		{"thread retention accept-clock", func() error {
+			c := threadRetentionAcceptClockCmd()
+			c.SetArgs([]string{"--yes", "--offline"})
+			c.SetOut(&bytes.Buffer{})
+			c.SetErr(&bytes.Buffer{})
+			return c.Execute()
+		}},
 	} {
 		if err := cmd.run(); err == nil || !strings.Contains(err.Error(), "owner's step") {
 			t.Fatalf("%s in the agent's shell: %v", cmd.name, err)
@@ -120,7 +127,7 @@ func TestThreadRetentionTask(t *testing.T) {
 	}
 	task.running = func() bool { return false }
 	var events []string
-	task.audit = func(ev map[string]any) { events = append(events, ev["event"].(string)) }
+	task.audit = func(ev map[string]any) error { events = append(events, ev["event"].(string)); return nil }
 	res = task.Execute(ctx)
 	if rep := res.Details.(*ThreadRetentionReport); rep.Deleted != 1 {
 		t.Fatalf("real run: %+v (%s)", rep, res.Message)

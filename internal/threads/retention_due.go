@@ -159,7 +159,7 @@ func (s *Store) DeleteAfter(ctx context.Context, t Thread, days int, now time.Ti
 		return time.Time{}
 	}
 	at = later(at, summaries.Add(EnableGrace))
-	review = max(review, MinSummaryReview)
+	review = SummaryReviewOf(review)
 	if memo != nil && memo.Kind == MemoKindSummary && memo.State == MemoReady && !memo.ReadyAt.IsZero() {
 		return later(at, memo.ReadyAt.Add(review))
 	}

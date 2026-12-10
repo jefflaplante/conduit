@@ -223,8 +223,8 @@ type Pruner struct {
 	Sweep func(ctx context.Context) (int, error)
 	// Audit records memo and deletion events (ids and counts only).
 	Audit func(event map[string]any) error
-	// SummaryReview is threads.summary_review_days (at least
-	// MinSummaryReview).
+	// SummaryReview is threads.summary_review_days (0: the default 7
+	// days; at least MinSummaryReview).
 	SummaryReview time.Duration
 	// Logf reports problems without titles or memo text.
 	Logf   func(format string, args ...any)
@@ -260,7 +260,16 @@ func (p *Pruner) audit(ev map[string]any) {
 	}
 }
 
-func (p *Pruner) review() time.Duration { return max(p.SummaryReview, MinSummaryReview) }
+func (p *Pruner) review() time.Duration { return SummaryReviewOf(p.SummaryReview) }
+
+// SummaryReviewOf is the summary review for a configured d: the default
+// when d is 0, at least MinSummaryReview.
+func SummaryReviewOf(d time.Duration) time.Duration {
+	if d <= 0 {
+		return DefaultSummaryReview
+	}
+	return max(d, MinSummaryReview)
+}
 
 func (p *Pruner) facts(key string) Facts {
 	if p.Gate == nil {

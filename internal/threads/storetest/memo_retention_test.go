@@ -25,7 +25,7 @@ func TestPrunerVerbatimTwoPhase(t *testing.T) {
 	p := pruner(st, sum, fakeGate{}, c)
 	p.Brain = brain
 	p.Purge = func(_ context.Context, k string) error { purged = append(purged, k); return nil }
-	p.Audit = func(ev map[string]any) { events = append(events, ev["event"].(string)) }
+	p.Audit = func(ev map[string]any) error { events = append(events, ev["event"].(string)); return nil }
 
 	dry := pruner(st, sum, fakeGate{}, c)
 	dry.DryRun = true
@@ -50,7 +50,7 @@ func TestPrunerVerbatimTwoPhase(t *testing.T) {
 	}
 	m, err := st.MemoFor(ctx, "owner", key)
 	if err != nil || m.State != threads.MemoDeleted || m.Kind != threads.MemoKindVerbatim || m.Coverage != threads.CoverageFull ||
-		m.CharsRead != m.TotalChars || !strings.Contains(m.Summary, "  <t-short-0002> ") || m.PurgePending {
+		m.CharsRead != m.TotalChars || !strings.Contains(m.Summary, "  <t-short-0002> ") || count(t, ss.DB(), `SELECT COUNT(*) FROM thread_outbox`) != 0 {
 		t.Fatalf("memo = %+v %v", m, err)
 	}
 	if len(purged) != 1 || purged[0] != key || len(brain.got["owner"]) != 1 || m.BrainKey != threads.MemoBrainKey(m.ID) {
@@ -115,8 +115,17 @@ func TestDeletionModes(t *testing.T) {
 	if exists(t, st, "owner", "t-short") || !exists(t, st, "owner", "t-long") || reason(rep, "t-long") != threads.ReasonVerbatimOnly || len(sum.opens) != 0 {
 		t.Fatalf("verbatim: %+v opens %v", rep, sum.opens)
 	}
-	if _, _, mode, enabled, _ := st.ClockStatus(ctx); mode != threads.DeletionVerbatim || enabled.IsZero() {
-		t.Fatalf("mode %q enabled %v", mode, enabled)
+	if rs, _ := st.RetentionStatus(ctx); rs.Mode != threads.DeletionVerbatim || rs.EnabledAt.IsZero() || !rs.SummariesEnabledAt.IsZero() {
+		t.Fatalf("status %+v", rs)
+	}
+	// verbatim -> on: summaries are a new, lossy class: a fresh 14-day
+	// grace for the long thread only (review round 4, M4).
+	c.pass(day)
+	if rep := run(t, pruner(st, sum, fakeGate{}, c)); reason(rep, "t-long") != threads.ReasonEnableGrace || len(sum.opens) != 0 {
+		t.Fatalf("right after verbatim -> on: %+v", rep)
+	}
+	if rs, _ := st.RetentionStatus(ctx); rs.SummariesEnabledAt.IsZero() || rs.EnabledAt.After(rs.SummariesEnabledAt.Add(-14*day)) {
+		t.Fatalf("status after on %+v", rs)
 	}
 }
 
@@ -145,10 +154,19 @@ func TestSystemArchivedNeverDeleted(t *testing.T) {
 	if _, st := threads.Expiry(th, 90, c.wall); st != threads.StateAutoArchived {
 		t.Fatalf("state = %q", st)
 	}
-	// Opt in: unkeep makes it a user's archive.
+	// Opt in: unkeep makes it a user's archive, archived now (review
+	// round 4, L3): not due for its whole retention.
 	if _, _, changed, err := st.SetKeep(ctx, "owner", "t-sys", false); err != nil || !changed {
 		t.Fatalf("opt in: %v %v", changed, err)
 	}
+	if rep := run(t, pruner(st, &fakeSummarizer{}, fakeGate{}, c)); rep.Due != 0 {
+		t.Fatalf("due right after opt-in: %+v", rep)
+	}
+	c.pass(day + time.Minute)
+	if rep := run(t, pruner(st, &fakeSummarizer{}, fakeGate{}, c)); rep.Due != 0 || !exists(t, st, "owner", "t-sys") {
+		t.Fatalf("a day after opt-in: %+v", rep)
+	}
+	setArchivedAt(t, ss.DB(), "owner", "t-sys", time.Now().Add(-91*day))
 	run(t, pruner(st, &fakeSummarizer{}, fakeGate{}, c))
 	c.pass(day + time.Minute)
 	if rep := run(t, pruner(st, &fakeSummarizer{}, fakeGate{}, c)); rep.Deleted != 1 || exists(t, st, "owner", "t-sys") || !exists(t, st, "owner", "t-null") {
@@ -204,8 +222,17 @@ func TestPrunerNoDeletionWithoutMemo(t *testing.T) {
 	}
 	resume := &fakeSummarizer{}
 	rep = run(t, pruner(st, resume, fakeGate{}, c))
-	if rep.Deleted != 1 || strings.Contains(strings.Join(resume.prompts, ""), "<t-long-0000>") {
+	if rep.Deleted != 0 || reason(rep, "t-long") != threads.ReasonReview || strings.Contains(strings.Join(resume.prompts, ""), "<t-long-0000>") {
 		t.Fatalf("resume = %+v", rep)
+	}
+	// A summary waits its review time (default 7 days) once ready.
+	c.pass(6 * day)
+	if rep = run(t, pruner(st, &fakeSummarizer{}, fakeGate{}, c)); rep.Deleted != 0 || reason(rep, "t-long") != threads.ReasonReview {
+		t.Fatalf("6 days into the review: %+v", rep)
+	}
+	c.pass(day + time.Minute)
+	if rep = run(t, pruner(st, &fakeSummarizer{}, fakeGate{}, c)); rep.Deleted != 1 {
+		t.Fatalf("after the review: %+v", rep)
 	}
 	m, _ = st.MemoFor(ctx, "m_ana", key)
 	if m.Kind != threads.MemoKindSummary || !strings.Contains(m.Notes, "Part 1: The parties discussed Acme") {

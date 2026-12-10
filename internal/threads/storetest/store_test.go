@@ -417,9 +417,9 @@ func TestEpochHookAndDelete(t *testing.T) {
 	}
 	st.Archive(ctx, "owner", "t-a", threads.ArchivedByUser)
 	tables, _ := sessions.DetectDependentTables(ctx, ss.DB())
-	gone, _, err := st.Delete(ctx, "owner", "t-a", func(ctx context.Context, tx *sql.Tx, k string) error {
+	gone, _, _, err := st.Delete(ctx, "owner", "t-a", func(ctx context.Context, tx *sql.Tx, k string) error {
 		return sessions.DeleteSessionWithSurfaceTx(ctx, tx, k, tables)
-	})
+	}, nil)
 	if err != nil || gone.SessionKey != key {
 		t.Fatalf("delete: %+v %v", gone, err)
 	}
@@ -436,7 +436,7 @@ func TestEpochHookAndDelete(t *testing.T) {
 			t.Errorf("%s = %d %v", q, n, err)
 		}
 	}
-	if _, _, err := st.Delete(ctx, "owner", threads.MainID, nil); !errors.Is(err, threads.ErrNotFound) && !errors.Is(err, threads.ErrMain) {
+	if _, _, _, err := st.Delete(ctx, "owner", threads.MainID, nil, nil); !errors.Is(err, threads.ErrNotFound) && !errors.Is(err, threads.ErrMain) {
 		t.Fatalf("delete main: %v", err)
 	}
 }

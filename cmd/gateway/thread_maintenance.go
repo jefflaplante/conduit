@@ -126,7 +126,8 @@ func (t *threadRetentionTask) Execute(ctx context.Context) maintenance.TaskResul
 			}
 			return searchdb.PurgeOrphanMessages(ctx, t.db, sdb)
 		},
-		Audit: t.audit,
+		Audit:         t.audit,
+		SummaryReview: t.policy.SummaryReview,
 	}
 	r, err := p.Run(ctx)
 	rep.Report = r

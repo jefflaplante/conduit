@@ -128,7 +128,8 @@ type DeleteCheck struct {
 	// Mode is the deletion mode (DeletionOff, DeletionVerbatim, DeletionOn).
 	Mode string
 	// SummaryReview: a summary memo must have been ready this long
-	// (threads.summary_review_days); verbatim memos are exempt.
+	// (threads.summary_review_days; 0: the default); verbatim memos are
+	// exempt.
 	SummaryReview time.Duration
 	// Audit is the thread_deleted audit line, written to the outbox in
 	// the delete transaction (nil: none).
@@ -262,7 +263,7 @@ func deletionAllowed(ctx context.Context, tx *sql.Tx, memo Memo, chk DeleteCheck
 	if summaries.IsZero() || chk.Now.Before(summaries.Add(EnableGrace)) {
 		return ErrChanged
 	}
-	if memo.ReadyAt.IsZero() || chk.Now.Before(memo.ReadyAt.Add(max(chk.SummaryReview, MinSummaryReview))) {
+	if memo.ReadyAt.IsZero() || chk.Now.Before(memo.ReadyAt.Add(SummaryReviewOf(chk.SummaryReview))) {
 		return ErrChanged
 	}
 	return nil

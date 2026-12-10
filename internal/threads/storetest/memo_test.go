@@ -95,11 +95,18 @@ func (b *fakeBrain) WriteMemo(_ context.Context, principalID, key string, _ thre
 	return nil
 }
 
-func (b *fakeBrain) DeleteMemo(_ context.Context, principalID, key string) {
+func (b *fakeBrain) DeleteMemo(_ context.Context, principalID, key string) error {
 	if b.deleted == nil {
 		b.deleted = map[string][]string{}
 	}
 	b.deleted[principalID] = append(b.deleted[principalID], key)
+	return nil
+}
+
+// outbox counts the queued outbox rows of kind.
+func outbox(t *testing.T, db *sql.DB, kind string) int {
+	t.Helper()
+	return count(t, db, `SELECT COUNT(*) FROM thread_outbox WHERE kind = ?`, kind)
 }
 
 func deleteSession(ctx context.Context, tx *sql.Tx, key string) error {

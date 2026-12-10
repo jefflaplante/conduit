@@ -73,26 +73,30 @@ func TestThreadDelete_RefusalsAndAuditOrder(t *testing.T) {
 	if _, err := ss.AddMessage(key, "user", "hello", nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := threadDelete(ctx, ss.DB(), nil, "owner", "t-open", time.Now(), nil); err == nil {
+	if _, err := threadDelete(ctx, ss.DB(), "owner", "t-open", time.Now(), threads.OutboxHandlers{}); err == nil {
 		t.Fatal("an open thread was deleted")
 	}
 	// Active a minute ago: refused.
-	if _, err := threadDelete(ctx, ss.DB(), nil, "owner", "t-old", time.Now(), nil); err == nil || !strings.Contains(err.Error(), "active") {
+	if _, err := threadDelete(ctx, ss.DB(), "owner", "t-old", time.Now(), threads.OutboxHandlers{}); err == nil || !strings.Contains(err.Error(), "active") {
 		t.Fatalf("recent thread: %v", err)
 	}
-	var audited []string
-	res, err := threadDelete(ctx, ss.DB(), nil, "owner", "t-old", time.Now().Add(time.Hour), func(d threadDeletion) {
-		// The rows are gone when the audit line is written, the search
-		// purge comes after it.
-		if _, gErr := ss.GetSession(d.SessionKey); gErr == nil {
-			t.Error("audit before the database deletion")
-		}
-		audited = append(audited, d.ID)
+	// The audit line is queued in the delete transaction and written
+	// after it; the purge too.
+	var audited, purged []string
+	res, err := threadDelete(ctx, ss.DB(), "owner", "t-old", time.Now().Add(time.Hour), threads.OutboxHandlers{
+		Audit: func(ev map[string]any) error {
+			if _, gErr := ss.GetSession(key); gErr == nil {
+				t.Error("audit before the database deletion")
+			}
+			audited = append(audited, ev["thread"].(string))
+			return nil
+		},
+		Purge: func(_ context.Context, k string) error { purged = append(purged, k); return nil },
 	})
-	if err != nil || res.ID != "t-old" || len(audited) != 1 {
-		t.Fatalf("delete: %+v %v audited=%v", res, err, audited)
+	if err != nil || res.ID != "t-old" || len(audited) != 1 || audited[0] != "t-old" || len(purged) != 1 || purged[0] != key || res.Indexed != 1 || res.Left != 0 {
+		t.Fatalf("delete: %+v %v audited=%v purged=%v", res, err, audited, purged)
 	}
-	if _, err := threadDelete(ctx, ss.DB(), nil, "owner", threads.MainID, time.Now(), nil); err == nil {
+	if _, err := threadDelete(ctx, ss.DB(), "owner", threads.MainID, time.Now(), threads.OutboxHandlers{}); err == nil {
 		t.Fatal("main deleted")
 	}
 }

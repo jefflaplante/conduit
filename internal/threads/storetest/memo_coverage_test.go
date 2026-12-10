@@ -75,7 +75,7 @@ func TestPrunerFullCoverageAcrossRuns(t *testing.T) {
 func TestPrunerFairness(t *testing.T) {
 	ss, st := newStores(t)
 	dueThread(t, ss, st, "owner", "t-huge", 200, 2000, 92*day)
-	dueThread(t, ss, st, "m_ana", "t-mid", 4, 6000, 91*day)
+	mid := dueThread(t, ss, st, "m_ana", "t-mid", 4, 6000, 91*day)
 	dueThread(t, ss, st, "owner", "t-small", 2, 50, 91*day)
 	c := newClk()
 	enableLongAgo(t, st, c, threads.DeletionOn)
@@ -88,7 +88,8 @@ func TestPrunerFairness(t *testing.T) {
 	}
 	c.pass(day + time.Minute)
 	rep = run(t, p)
-	if exists(t, st, "m_ana", "t-mid") || reason(rep, "t-huge") != threads.ReasonRunLimit || rep.ModelCalls > 12 {
+	if m, _ := st.MemoFor(context.Background(), "m_ana", mid); m.State != threads.MemoReady || reason(rep, "t-mid") != threads.ReasonReview ||
+		reason(rep, "t-huge") != threads.ReasonRunLimit || rep.ModelCalls > 12 {
 		t.Fatalf("second run: %+v", rep)
 	}
 	if sum.opens["m_ana"] != 1 {
@@ -195,7 +196,7 @@ func TestDeleteWithMemoRechecks(t *testing.T) {
 	try("a message since the memo", chk)
 	cov, _ = st.CoverageOf(ctx, th)
 	m, _ = st.SaveMemo(ctx, th, cov, threads.MemoResult{Summary: "x", Kind: threads.MemoKindVerbatim})
-	if _, err := st.DeleteMemo(ctx, "owner", m.ID); err != nil {
+	if _, err := st.DeleteMemo(ctx, "owner", m.ID, nil); err != nil {
 		t.Fatal(err)
 	}
 	try("deleted memo", chk)
@@ -208,6 +209,57 @@ func TestDeleteWithMemoRechecks(t *testing.T) {
 	if count(t, ss.DB(), `SELECT COUNT(*) FROM thread_due`) != 0 {
 		t.Fatal("unarchive kept the due record")
 	}
+	// Each other in-transaction re-check, on a thread otherwise deletable
+	// (review round 4): kept meanwhile, archived by the gateway, a Main's
+	// home session, a summary under deletion verbatim or within its
+	// review, and the session gone.
+	bkey := dueThread(t, ss, st, "owner", "t-b", 2, 50, 91*day)
+	tb, _ := st.Get(ctx, "owner", "t-b")
+	bcov, _ := st.CoverageOf(ctx, tb)
+	st.ObserveDue(ctx, tb, 90, now.Add(-day-time.Minute))
+	mb, _ := st.SaveMemo(ctx, tb, bcov, threads.MemoResult{Summary: "x", Kind: threads.MemoKindVerbatim})
+	tryB := func(name string, c threads.DeleteCheck) {
+		t.Helper()
+		if _, err := st.DeleteWithMemo(ctx, tb, mb.ID, c, deleteSession); !errors.Is(err, threads.ErrChanged) || !exists(t, st, "owner", "t-b") {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := ss.DB().Exec(q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`UPDATE threads SET keep = 1 WHERE id = 't-b'`)
+	tryB("kept meanwhile", chk)
+	exec(`UPDATE threads SET keep = 0, archived_by = 'system' WHERE id = 't-b'`)
+	tryB("archived by the gateway", chk)
+	exec(`UPDATE threads SET archived_by = 'user' WHERE id = 't-b'`)
+	exec(`INSERT INTO threads (id, principal, session_key, home_session_key, main, created_at, updated_at)
+		VALUES ('t-main-x', 'm_zed', 'k-main-x', ?, 1, '2026-01-01 00:00:00.000000000', '2026-01-01 00:00:00.000000000')`, bkey)
+	tryB("a Main's home session", chk)
+	exec(`DELETE FROM threads WHERE id = 't-main-x'`)
+	sm, _ := st.SaveMemo(ctx, tb, bcov, threads.MemoResult{Summary: "x", Kind: threads.MemoKindSummary, At: now.Add(-2 * day)})
+	verb := chk
+	verb.Mode = threads.DeletionVerbatim
+	tryB("a summary under deletion verbatim", verb)
+	tryB("a summary within its review", chk)
+	quick := chk
+	quick.SummaryReview = day
+	if _, err := st.DeleteWithMemo(ctx, tb, sm.ID, quick, deleteSession); err != nil || exists(t, st, "owner", "t-b") {
+		t.Fatalf("a reviewed summary: %v", err)
+	}
+	// The session gone (a thread without messages, so its coverage stays).
+	ckey := dueThread(t, ss, st, "owner", "t-c", 0, 0, 91*day)
+	tc, _ := st.Get(ctx, "owner", "t-c")
+	ccov, _ := st.CoverageOf(ctx, tc)
+	st.ObserveDue(ctx, tc, 90, now.Add(-day-time.Minute))
+	mc, _ := st.SaveMemo(ctx, tc, ccov, threads.MemoResult{Summary: "x", Kind: threads.MemoKindVerbatim})
+	exec(`DELETE FROM sessions WHERE key = ?`, ckey)
+	if _, err := st.DeleteWithMemo(ctx, tc, mc.ID, chk, deleteSession); !errors.Is(err, threads.ErrChanged) || !exists(t, st, "owner", "t-c") {
+		t.Fatalf("session gone: %v", err)
+	}
+
 	// Unreadable due_seen_at is "not seen".
 	st.Archive(ctx, "owner", "t-a", threads.ArchivedByUser)
 	setArchivedAt(t, ss.DB(), "owner", "t-a", time.Now().Add(-91*day))
@@ -257,22 +309,23 @@ func TestMemoScopingPurgeAndMemberPurge(t *testing.T) {
 	if ids, _ := st.MemoMediaIDs(ctx); strings.Join(ids, ",") != "img1,img2" {
 		t.Fatalf("memo media = %v", ids)
 	}
-	if pend, _ := st.PendingPurges(ctx); len(pend) != 2 {
-		t.Fatalf("pending purges = %d", len(pend))
+	if n := outbox(t, ss.DB(), threads.OutboxPurge); n != 2 {
+		t.Fatalf("pending purges = %d", n)
 	}
 	id := threads.MemoID("m_ana", key)
 	for _, who := range []string{"owner", "m_bob"} {
 		if _, err := st.Memo(ctx, who, id); !errors.Is(err, threads.ErrNotFound) {
 			t.Fatalf("%s read m_ana's memo: %v", who, err)
 		}
-		if _, err := st.DeleteMemo(ctx, who, id); !errors.Is(err, threads.ErrNotFound) {
+		if _, err := st.DeleteMemo(ctx, who, id, nil); !errors.Is(err, threads.ErrNotFound) {
 			t.Fatalf("%s deleted m_ana's memo: %v", who, err)
 		}
 	}
 	if hits, _ := st.SearchMemos(ctx, "m_bob", "t-a", 10); len(hits) != 0 {
 		t.Fatalf("m_bob found %d memos", len(hits))
 	}
-	// The member purge returns the still-pending key and removes the rows.
+	// The member purge returns the still-pending key and removes the rows
+	// (the queued purge stays for the gateway: purging twice is harmless).
 	st.AddMemoSpend(ctx, "m_ana", "2026-01-01", 0.5)
 	res, err := sessions.PurgePrincipalSessions(ctx, ss.DB(), "m_ana")
 	if err != nil {
@@ -288,10 +341,7 @@ func TestMemoScopingPurgeAndMemberPurge(t *testing.T) {
 	}
 	fails = false
 	c.pass(day)
-	if rep := run(t, p); rep.Purged != 1 {
+	if rep := run(t, p); rep.Purged != 2 || outbox(t, ss.DB(), threads.OutboxPurge) != 0 {
 		t.Fatalf("purges retried = %+v", rep)
-	}
-	if count(t, ss.DB(), `SELECT COUNT(*) FROM thread_memos WHERE principal = 'owner' AND purge_pending = 0`) != 1 {
-		t.Fatal("the owner's purge was not recorded")
 	}
 }
