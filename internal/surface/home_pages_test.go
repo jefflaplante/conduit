@@ -357,6 +357,9 @@ func TestPlaceHome(t *testing.T) {
 	if got := tilePages(t, hub); got != "a:energy:5,b:energy:6" {
 		t.Fatalf("after place: %q", got)
 	}
+	if put := rec.changes[0].Paged; put.Widget.Root == nil || put.Widget.Root["type"] != "metric" || put.Widget.Title != "T" {
+		t.Fatalf("a placed tile with content went out without it: %+v", put.Widget)
+	}
 	if stamp("b") != before || refresher.sets != sets || len(refresher.cleared) != 0 {
 		t.Fatal("placing changed the content stamp or the refresh jobs")
 	}
@@ -457,8 +460,17 @@ func TestPlaceHome(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec.changes = nil
-	if _, kept, err := hub.DismissHome("calendar"); err != nil || kept {
-		t.Fatalf("dismiss placement: %v %v", kept, err)
+	// A dismiss does not delete a placement: the tile would jump back to
+	// page 1 on every device.
+	if _, _, err := hub.DismissHome("calendar"); err == nil || len(rec.changes) != 0 {
+		t.Fatalf("dismiss placement: %v, %d changes", err, len(rec.changes))
+	}
+	if w, ok := hub.HomeWidget("calendar"); !ok || w.Page != "energy" {
+		t.Fatalf("calendar after dismiss = %+v", w)
+	}
+	// The agent's remove does delete it; older clients get a snapshot.
+	if _, err := hub.ApplyHome(&Op{Op: OpWidgetRemove, WidgetID: "calendar"}); err != nil {
+		t.Fatal(err)
 	}
 	if got := rec.ops(false); !strings.HasPrefix(got, "snapshot@") {
 		t.Fatalf("legacy got %q for removing a placement", got)

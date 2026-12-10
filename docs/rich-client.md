@@ -1315,9 +1315,14 @@ the gateway stores a row with no scene (`root` is JSON `null`) holding only
 the tile's page, order and span, and the client keeps drawing its own
 content there. Such an entry is never validated, refreshed, counted for
 home devices or actions, or shown to a client without pages; `put` with a
-scene replaces it (keeping its page), `remove` or the user's dismiss deletes
-it (the built-in tile goes back to page 1). `place` on any other unknown id
-is an error.
+scene replaces it (keeping its page), and the agent's `remove` deletes it
+(the built-in tile goes back to page 1). A `surface_dismiss` for it is not
+applied: closing a built-in tile stays each device's own choice, so the
+sender gets a home `snapshot` and the placement stays. `place` on any other
+unknown id is an error. Moving a tile that has a scene (any tile the agent
+put, a built-in id included) sends the whole widget, scene and all, with its
+new page, order and span; a put with `"root":null` is only ever sent for a
+built-in id with no stored scene.
 
 The Display note lists the pages in one line, `- Home pages: 1 Home, 2
 Energy, 3 House.`, when a home client is attached and there is more than one
@@ -1412,7 +1417,7 @@ All frames share the existing envelope (`type`, `id`, `timestamp`).
 | `surface_event` | client → gateway | `{action_id, widget_id?, request_id?}`: the user activated an `action` node. |
 | `surface_ack` | gateway → client | `{session_key?, action_id, widget_id?, request_id?, ok: true}`: a tap on an action with `mqtt` was published directly and made no turn (see Actions that publish MQTT directly). Clients that do not know it ignore it. |
 | `surface_check` | client → gateway | `{scope: "home", widget_id, item_id, done}`: the user ticked or unticked an item of a `checklist` on a home tile. Applied at once, without an agent turn: the tile is stored with that flag changed (schedule, width and place kept) and every home client gets the `widget.put`. Owner connections only. An unknown tile or item is answered with a home `snapshot`. |
-| `surface_dismiss` | client → gateway | `{scope: "home", widget_id}`: the user closed a home tile. Applied at once, without an agent turn. A tile with a refresh schedule keeps it and is marked `dismissed` (a `widget.put` with `dismissed: true`): clients hide it until its next change, which clears the flag. A tile without a schedule is removed (`widget.remove`). Owner connections only. An unknown id is answered with a home `snapshot`. |
+| `surface_dismiss` | client → gateway | `{scope: "home", widget_id}`: the user closed a home tile. Applied at once, without an agent turn. A tile with a refresh schedule keeps it and is marked `dismissed` (a `widget.put` with `dismissed: true`): clients hide it until its next change, which clears the flag. A tile without a schedule is removed (`widget.remove`). A placement-only entry (see Pages) is not dismissed: the sender gets a home `snapshot`. Owner connections only. An unknown id is answered with a home `snapshot`. |
 | `surface_place` | client → gateway | `{scope: "home", widget_id, page}`: the user moved a home tile to the page with that id. Applied at once, without an agent turn: the tile goes to the end of that page (see End of a page), its content and content timestamp are kept, and every home client gets the `widget.put` (an older client a snapshot when the tile is placement-only). A built-in tile with no home widget gets a placement-only entry. A tile already on that page changes nothing and the sender gets a home `snapshot`, so every `surface_place` is answered by a put or a snapshot. Owner connections only, bounded like `surface_dismiss`. A malformed tile or page id is refused with an error; an unknown tile or page id (a page name or number is not an id) is answered with a home `snapshot`. |
 | `entity_state`, `entity_command`, `entity_result` | both | Home device state and commands, for owner clients that declare `entities`. See Home devices. |
 | `client_call`, `client_result` | gateway → client, client → gateway | The agent's `Device` tool calling a tool the client declared. See Tools a client adds. |

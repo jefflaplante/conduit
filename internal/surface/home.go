@@ -158,6 +158,11 @@ func (h *Hub) DismissHome(id string) (res *Result, kept bool, err error) {
 	if !ok {
 		return nil, false, fmt.Errorf("surface: no home tile %q", id)
 	}
+	if w.PlacementOnly() {
+		// Closing a built-in tile is each device's own choice; deleting its
+		// placement would move it back to page 1 on every device.
+		return nil, false, fmt.Errorf("surface: home tile %q is a placement of a built-in tile and is not dismissed", id)
+	}
 	if w.Refresh == nil || w.Hidden {
 		res, err = h.ApplyHome(&Op{Op: OpWidgetRemove, WidgetID: id})
 		return res, false, err

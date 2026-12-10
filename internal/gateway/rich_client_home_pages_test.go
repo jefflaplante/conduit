@@ -248,8 +248,10 @@ func TestUserPlacesHomeTile(t *testing.T) {
 		t.Fatalf("b = %+v", w)
 	}
 	for _, c := range []*Client{owner, other, older} {
-		if m := drainClientMessage(t, c); m["op"] != "widget.put" {
-			t.Fatalf("%s got %v", c.ID, m)
+		m := drainClientMessage(t, c)
+		w, _ := m["widget"].(map[string]interface{})
+		if m["op"] != "widget.put" || w["root"] == nil {
+			t.Fatalf("%s got %v, want the whole tile with its scene", c.ID, m)
 		}
 	}
 	// Already on that page: nothing changes, but the client is answered.
@@ -259,6 +261,19 @@ func TestUserPlacesHomeTile(t *testing.T) {
 	}
 	if len(other.Send) != 0 {
 		t.Fatal("a same-page place reached another client")
+	}
+
+	// A dismiss of a placement (an older client build) keeps it: the
+	// sender gets a snapshot, nobody else hears anything.
+	ph.gw.handleSurfaceDismiss(owner, &protocol.SurfaceDismiss{Scope: "home", WidgetID: "weather"})
+	if m := drainClientMessage(t, owner); m["op"] != "snapshot" {
+		t.Fatalf("dismissing a placement answered with %v", m)
+	}
+	if w, ok := ph.hub.HomeWidget("weather"); !ok || w.Page != "energy" || !w.PlacementOnly() {
+		t.Fatalf("weather after a dismiss = %+v", w)
+	}
+	if len(other.Send) != 0 || len(older.Send) != 0 {
+		t.Fatal("a refused dismiss reached other clients")
 	}
 }
 
