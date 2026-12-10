@@ -91,10 +91,10 @@ func tilePages(t *testing.T, hub *Hub) string {
 }
 
 func TestPageNameAndIDRules(t *testing.T) {
-	if got := CleanPageName("  Energy‮\x00 \t use\n"); got != "Energy use" {
+	if got := CleanPageName("  Energy\u202e\x00 \t use\n"); got != "Energy use" {
 		t.Errorf("clean = %q", got)
 	}
-	if _, err := checkPageName(" ​ "); err == nil {
+	if _, err := checkPageName(" \u200b "); err == nil {
 		t.Error("an invisible name was accepted")
 	}
 	if _, err := checkPageName(strings.Repeat("x", MaxPageNameLen+1)); err == nil {
@@ -275,7 +275,7 @@ func TestRemovePageMovesTiles(t *testing.T) {
 	if err != nil || removed.ID != "energy" || moved != 2 || len(res.Warnings) != 0 {
 		t.Fatalf("remove: %+v %d %+v %v", removed, moved, res, err)
 	}
-	if got := tilePages(t, hub); got != "a:main:4,b:main:6,c:main:5" {
+	if got := tilePages(t, hub); got != "a:main:4,b:main:52,c:main:51" {
 		t.Fatalf("after remove: %q", got)
 	}
 	if got := rec.ops(true); got != "widget.put:c/main@6 widget.put:b/main@7 home.pages@8" {
@@ -322,7 +322,9 @@ func TestFirstPageChangeKeepsUnplacedTiles(t *testing.T) {
 	if _, moved, _, err := hub.RemoveHomePage("main"); err != nil || moved != 1 {
 		t.Fatalf("remove: %d %v", moved, err)
 	}
-	if got := tilePages(t, hub); got != "a:energy:1" {
+	// Page 1 holds the client's built-in tiles at 10 to 50, so the end of
+	// it is 51.
+	if got := tilePages(t, hub); got != "a:energy:51" {
 		t.Fatalf("after removing the first page: %q", got)
 	}
 }
@@ -359,7 +361,7 @@ func TestPlaceHome(t *testing.T) {
 		t.Fatal("placing changed the content stamp or the refresh jobs")
 	}
 	// Again to the same page: nothing changes, nothing is sent.
-	if _, err := hub.PlaceHome(Placement{ID: "b", Page: "energy", ByUser: true}); err != nil || len(rec.changes) != 1 {
+	if res, err := hub.PlaceHome(Placement{ID: "b", Page: "energy", ByUser: true}); err != nil || !res.Unchanged || len(rec.changes) != 1 {
 		t.Fatalf("same-page place: %v, %d changes", err, len(rec.changes))
 	}
 	// A user gesture names a page id, not a number or name.
@@ -468,6 +470,52 @@ func TestPlaceHome(t *testing.T) {
 
 // A client without pages sees one revision sequence with no gaps, whatever
 // mix of ops the home screen goes through.
+// The end of a page counts tiles with no stored order where the client
+// sorts them: built-in tiles at 10 to 50, any other at 1000 (the cap).
+func TestEndOfPageUsesClientDefaults(t *testing.T) {
+	hub, _, _ := newPagedHub(t)
+	if _, _, err := hub.SetHomePage("", "Energy", 0); err != nil {
+		t.Fatal(err)
+	}
+	put := func(id, page string, order int) {
+		t.Helper()
+		op := homePut(id, nil)
+		op.Widget.Page, op.Widget.Order = page, order
+		if _, err := hub.ApplyHome(op); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put("x", "energy", 0)
+	put("y", "main", 7)
+	if DefaultHomeOrder("markets") != 30 || DefaultHomeOrder("x") != MaxHomeOrder {
+		t.Fatal("default orders differ from the client's")
+	}
+	// Page 1: the built-in tiles with no widget (10..50) beat y's 7.
+	if _, err := hub.PlaceHome(Placement{ID: "weather", Page: "energy", ByUser: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := hub.PlaceHome(Placement{ID: "system", Page: "main", Order: intPtr(3)}); err != nil {
+		t.Fatal(err)
+	}
+	// weather (moved off page 1) and system (stored 3) no longer count at
+	// their defaults: the highest left on page 1 is news at 40.
+	if _, err := hub.PlaceHome(Placement{ID: "calendar", Page: "energy", ByUser: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := hub.PlaceHome(Placement{ID: "calendar", Page: "main", ByUser: true}); err != nil {
+		t.Fatal(err)
+	}
+	if w, _ := hub.HomeWidget("calendar"); w.Order != 41 {
+		t.Fatalf("calendar back on page 1 at %d, want 41", w.Order)
+	}
+	// Page 2 has x with no stored order (1000): the end is the cap.
+	if w, _ := hub.HomeWidget("weather"); w.Order != MaxHomeOrder {
+		t.Fatalf("weather on page 2 at %d, want %d", w.Order, MaxHomeOrder)
+	}
+}
+
+func intPtr(n int) *int { return &n }
+
 func TestLegacyClientSeesNoRevisionGap(t *testing.T) {
 	hub, _, rec := newPagedHub(t)
 	steps := []func() error{

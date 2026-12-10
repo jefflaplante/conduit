@@ -1279,6 +1279,13 @@ shortcuts select by number. Ids are stable; numbers change when pages move.
   to the gateway and follow the first page.
 - `order` sorts tiles within their page. Hidden and dismissed tiles keep
   their page.
+- **End of a page** (where `surface_place`, `place` without `order`, and a
+  page removal put a tile) is the highest order on that page + 1, counting
+  a tile with no stored order where clients sort it: the built-in tiles at
+  10, 20, 30, 40, 50 (`weather`, `calendar`, `markets`, `news`, `system`),
+  any other tile at 1000. On the first page the built-in tiles with no home
+  widget count too. Orders are capped at 1000, so behind a non-built-in tile
+  with no stored order a moved tile ties with it at 1000.
 - Removing a page moves its tiles to the end of the first remaining page,
   in their order. The last page cannot be removed.
 
@@ -1406,7 +1413,7 @@ All frames share the existing envelope (`type`, `id`, `timestamp`).
 | `surface_ack` | gateway → client | `{session_key?, action_id, widget_id?, request_id?, ok: true}`: a tap on an action with `mqtt` was published directly and made no turn (see Actions that publish MQTT directly). Clients that do not know it ignore it. |
 | `surface_check` | client → gateway | `{scope: "home", widget_id, item_id, done}`: the user ticked or unticked an item of a `checklist` on a home tile. Applied at once, without an agent turn: the tile is stored with that flag changed (schedule, width and place kept) and every home client gets the `widget.put`. Owner connections only. An unknown tile or item is answered with a home `snapshot`. |
 | `surface_dismiss` | client → gateway | `{scope: "home", widget_id}`: the user closed a home tile. Applied at once, without an agent turn. A tile with a refresh schedule keeps it and is marked `dismissed` (a `widget.put` with `dismissed: true`): clients hide it until its next change, which clears the flag. A tile without a schedule is removed (`widget.remove`). Owner connections only. An unknown id is answered with a home `snapshot`. |
-| `surface_place` | client → gateway | `{scope: "home", widget_id, page}`: the user moved a home tile to the page with that id. Applied at once, without an agent turn: the tile goes to the end of that page (order = highest saved order there + 1), its content and content timestamp are kept, and every home client gets the `widget.put` (an older client a snapshot when the tile is placement-only). A built-in tile with no home widget gets a placement-only entry. Moving a tile to the page it is on changes nothing and sends nothing. Owner connections only, bounded like `surface_dismiss`. A malformed tile or page id is refused with an error; an unknown tile or page id (a page name or number is not an id) is answered with a home `snapshot`. |
+| `surface_place` | client → gateway | `{scope: "home", widget_id, page}`: the user moved a home tile to the page with that id. Applied at once, without an agent turn: the tile goes to the end of that page (see End of a page), its content and content timestamp are kept, and every home client gets the `widget.put` (an older client a snapshot when the tile is placement-only). A built-in tile with no home widget gets a placement-only entry. A tile already on that page changes nothing and the sender gets a home `snapshot`, so every `surface_place` is answered by a put or a snapshot. Owner connections only, bounded like `surface_dismiss`. A malformed tile or page id is refused with an error; an unknown tile or page id (a page name or number is not an id) is answered with a home `snapshot`. |
 | `entity_state`, `entity_command`, `entity_result` | both | Home device state and commands, for owner clients that declare `entities`. See Home devices. |
 | `client_call`, `client_result` | gateway → client, client → gateway | The agent's `Device` tool calling a tool the client declared. See Tools a client adds. |
 | `session_info` | gateway → client | For clients declaring `session.info.v1`: `{session_key?, model, model_is_default, provider, context_window, context_tokens, message_count, session_cost, busy, models:[{alias, model, provider, current, unavailable}], commands:[{name, args, description, confirm}]}`. Sent after `client_hello` and after every slash command. |

@@ -46,18 +46,58 @@ func effectivePage(w *Widget, pages []Page) string {
 	return pages[0].ID
 }
 
-// endOfPageLocked is the order that puts a tile after every saved tile on
-// pageID (the tiles in except are left out). The client's built-in tiles
-// that were never placed are not known here and do not count.
-func (h *Hub) endOfPageLocked(pageID string, except map[string]bool, pages []Page) int {
-	highest := 0
-	for _, w := range h.home.store.Snapshot(homeKey).Widgets {
-		if !except[w.ID] && effectivePage(w, pages) == pageID && w.Order > highest {
-			highest = w.Order
+// DefaultHomeOrder is where a client sorts a home tile that has no stored
+// order (Order 0): the built-in tiles at 10, 20, 30, 40 and 50 in the order
+// of HomeBuiltInTiles, any other tile at MaxHomeOrder.
+func DefaultHomeOrder(id string) int {
+	for i, b := range HomeBuiltInTiles {
+		if b == id {
+			return (i + 1) * 10
 		}
 	}
-	if highest >= 1000 {
-		return 1000
+	return MaxHomeOrder
+}
+
+// MaxHomeOrder is the highest order a home tile may have.
+const MaxHomeOrder = 1000
+
+// effectiveOrder is the order a client sorts w by.
+func effectiveOrder(w *Widget) int {
+	if w.Order != 0 {
+		return w.Order
+	}
+	return DefaultHomeOrder(w.ID)
+}
+
+// endOfPageLocked is the order that puts a tile after every tile on pageID
+// (the tiles in except are left out), counting a tile with no stored order
+// at the position the client gives it (DefaultHomeOrder). On the first page
+// the client's built-in tiles that have no home widget count too, since
+// that is where the client draws them. The result is capped at
+// MaxHomeOrder, so behind a tile with no stored order (other than a
+// built-in one) a moved tile ties with it at MaxHomeOrder.
+func (h *Hub) endOfPageLocked(pageID string, except map[string]bool, pages []Page) int {
+	highest := 0
+	saved := map[string]bool{}
+	for _, w := range h.home.store.Snapshot(homeKey).Widgets {
+		saved[w.ID] = true
+		if !except[w.ID] && effectivePage(w, pages) == pageID {
+			if o := effectiveOrder(w); o > highest {
+				highest = o
+			}
+		}
+	}
+	if pageID == pages[0].ID {
+		for _, id := range HomeBuiltInTiles {
+			if !saved[id] && !except[id] {
+				if o := DefaultHomeOrder(id); o > highest {
+					highest = o
+				}
+			}
+		}
+	}
+	if highest >= MaxHomeOrder {
+		return MaxHomeOrder
 	}
 	return highest + 1
 }
@@ -83,7 +123,7 @@ type Placement struct {
 // tile id that has no home widget gets a placement-only entry, which tells
 // clients that understand pages where to draw their own tile. Any other
 // unknown id is an error, as is an unknown page. Placing a tile where it
-// already is changes nothing and sends nothing.
+// already is changes nothing and sends nothing (Result.Unchanged).
 func (h *Hub) PlaceHome(p Placement) (*Result, error) {
 	if !ValidID(p.ID) {
 		return nil, verr("id", "must match [A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
@@ -141,12 +181,12 @@ func (h *Hub) PlaceHome(p Placement) (*Result, error) {
 		next.Span = p.Span
 	}
 	if exists && next.Page == cur.Page && next.Order == cur.Order && next.Span == cur.Span {
-		return &Result{Rev: h.home.store.Snapshot(homeKey).Rev}, nil
+		return &Result{Rev: h.home.store.Snapshot(homeKey).Rev, Unchanged: true}, nil
 	}
 	if !exists && to == from && next.Order == 0 && next.Span == 0 {
 		// Nothing to record: a built-in tile with no placement is already
 		// on the first page at the client's own position and width.
-		return &Result{Rev: h.home.store.Snapshot(homeKey).Rev}, nil
+		return &Result{Rev: h.home.store.Snapshot(homeKey).Rev, Unchanged: true}, nil
 	}
 
 	before := h.homeWidgetsLocked()
@@ -318,7 +358,7 @@ func (h *Hub) commitPagesLocked(old, next []Page, removed string) *Result {
 		for _, w := range movers {
 			w.Page = newFirst
 			w.Order = order
-			if order < 1000 {
+			if order < MaxHomeOrder {
 				order++
 			}
 			op, err := h.home.store.place(homeKey, w, true)

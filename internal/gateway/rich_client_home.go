@@ -188,8 +188,9 @@ func (g *Gateway) handleSurfaceCheck(client *Client, msg *protocol.SurfaceCheck)
 // did so in the client. No agent turn is involved: the tile goes to the end
 // of the target page, the change is saved, and every client showing the
 // home screen gets it. A built-in tile with no home widget gets a
-// placement-only entry. An unknown tile or page is answered with a home
-// snapshot, which puts the client's tile back where the gateway has it.
+// placement-only entry. An unknown tile or page, or a tile already on that
+// page, is answered with a home snapshot, which shows the client where the
+// gateway has the tile.
 func (g *Gateway) handleSurfacePlace(client *Client, msg *protocol.SurfacePlace) {
 	if g.surface == nil {
 		return
@@ -207,7 +208,11 @@ func (g *Gateway) handleSurfacePlace(client *Client, msg *protocol.SurfacePlace)
 		return
 	}
 	res, err := g.surface.PlaceHome(surface.Placement{ID: msg.WidgetID, Page: msg.Page, ByUser: true})
-	if err != nil {
+	if err != nil || res.Unchanged {
+		// Every surface_place is answered: the client rolls its move back
+		// when neither a put for the tile nor a snapshot arrives. A tile
+		// already on that page changes nothing, so the snapshot confirms
+		// where the gateway has it.
 		g.sendHomeSnapshot(client)
 		return
 	}

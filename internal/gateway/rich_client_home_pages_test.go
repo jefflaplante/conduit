@@ -241,10 +241,24 @@ func TestUserPlacesHomeTile(t *testing.T) {
 		root != "null" || page.String != "energy" {
 		t.Fatalf("stored placement = %q %+v %v", root, page, err)
 	}
-	// A saved tile back to page 1, at its end (no other tile there).
+	// A saved tile back to page 1, after the client's built-in tiles there
+	// (calendar to system, at 20 to 50; weather is on page 2 now).
 	place(owner, "home", "b", "main")
-	if w, _ := ph.hub.HomeWidget("b"); w.Page != "main" || w.Order != 1 {
+	if w, _ := ph.hub.HomeWidget("b"); w.Page != "main" || w.Order != 51 {
 		t.Fatalf("b = %+v", w)
+	}
+	for _, c := range []*Client{owner, other, older} {
+		if m := drainClientMessage(t, c); m["op"] != "widget.put" {
+			t.Fatalf("%s got %v", c.ID, m)
+		}
+	}
+	// Already on that page: nothing changes, but the client is answered.
+	place(owner, "home", "b", "main")
+	if m := drainClientMessage(t, owner); m["op"] != "snapshot" || m["pages"] == nil {
+		t.Fatalf("same-page place answered with %v", m)
+	}
+	if len(other.Send) != 0 {
+		t.Fatal("a same-page place reached another client")
 	}
 }
 

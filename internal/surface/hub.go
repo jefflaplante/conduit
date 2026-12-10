@@ -16,6 +16,9 @@ type Result struct {
 	// Warnings are problems that did not stop the op (home scope only):
 	// the tile changed but could not be saved, or its refresh job failed.
 	Warnings []string
+	// Unchanged is set by PlaceHome when the tile already was where it was
+	// asked to go: nothing was stored or sent.
+	Unchanged bool
 }
 
 // Hub is the entry point tools use: validate, store, deliver.
