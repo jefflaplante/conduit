@@ -2543,7 +2543,10 @@ Client-visible changes, in the order of the subsections below:
    only an owner-role connection for an owner ticket or the member's own
    connection for a member's, never an automation token. This applies only
    to tickets raised by a WebSocket turn; a ticket asked on Telegram or the
-   TUI is answered there.
+   TUI is answered there. A connection that was not shown a prompt answers
+   as itself even in Main (where a threads.v1 connection otherwise acts on
+   Main's chat), so its reply is a wrong code unless it is the ticket's own
+   user.
 3. A stop closes its turn's pending approvals at the moment of the stop,
    before the stopper is answered; an answer sent after that executes
    nothing. The `approval_resolved` for them may arrive before or after
