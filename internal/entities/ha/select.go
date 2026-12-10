@@ -219,6 +219,7 @@ func (s *Source) entity(id, ident string) entities.Entity {
 	}
 	return entities.Entity{
 		ID: id, Name: displayName(id, v.friendly, e, dev.name), Area: area, AreaID: areaID, Device: dev.name, State: v.state,
+		DeviceClass: v.class, OnSecurityDevice: hasE && e.DeviceID != "" && s.securityDevices[e.DeviceID],
 		Attributes: attrs, Capabilities: append([]string(nil), v.caps...), Available: s.live && v.ok,
 		Controllable: s.caller != nil && v.spec.settable && s.wsUp && !s.pendingLocked(id), Identity: ident,
 	}

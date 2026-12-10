@@ -22,32 +22,45 @@ import (
 // scenes and scripts are refused (members.ErrNotGrantable).
 
 func memberGrantCmd() *cobra.Command {
-	var ents, areas []string
+	var ents, areas, deny []string
 	var maxTier string
 	cmd := &cobra.Command{
 		Use:   "grant <name>",
-		Short: "Grant a member home devices (--entity ID, --area NAME, --max-tier direct|confirm)",
+		Short: "Grant a member home devices (--entity ID, --area NAME, --max-tier direct|confirm, --deny-entity ID)",
 		Long: `Grant a member home devices: entity ids (--entity, repeatable) and areas
-(--area, repeatable). An area grant covers only the lights and fans in
-that area, now and later; every other device (switches, covers,
-thermostats, valves, media players, sensors and anything else) must be
-granted by entity id, whatever --max-tier says. An area is stored by its
-stable id (Home Assistant's area_id): give the id or the area's exact
-current name; an area without a stable id cannot be granted. Locks, alarm
-panels, scenes and scripts can never be granted. --max-tier caps what the
-member may control: direct (the default) or confirm (each command
-confirmed by the member). The member needs --home on (member set) to see
-anything. Names are resolved and ids checked against the device index
-the running gateway writes (<data_dir>/members/home-index.json).`,
-		Example: "  conduit member grant ana --entity light.guest_room --area \"Guest room\"\n  conduit member grant ana --max-tier confirm",
+(--area, repeatable).
+
+An area grant covers every device in that area, now and later, EXCEPT
+security devices: cameras, sirens, trackers, covers that are garage doors,
+gates or doors (or of unknown kind), door, window, opening, lock, motion,
+occupancy, presence, tamper, safety and vibration sensors (or binary
+sensors of unknown kind), and the parts of a lock or alarm device. A
+security device can only be granted by its own id (--entity), with
+--max-tier confirm where its tier is confirm. Locks, alarm panels, scenes
+and scripts can never be granted.
+
+A switch or light relay wired to a door opener or a gate cannot be
+recognised as a security device: grant such an area with care, or keep the
+device out with --deny-entity, which always wins over area and entity
+grants (--undeny-entity on ungrant takes it off the list).
+
+--max-tier caps what the member may control: direct (the default) or
+confirm (covers, thermostats, valves; each command confirmed by the
+member); with direct, confirm-tier devices in a granted area are not
+covered. An area is stored by its stable id (Home Assistant's area_id):
+give the id or the area's exact current name; an area without a stable id
+cannot be granted. The member needs --home on (member set) to see
+anything. Names are resolved and ids checked against the device index the
+running gateway writes (<data_dir>/members/home-index.json).`,
+		Example: "  conduit member grant ana --area \"Guest room\" --deny-entity switch.guest_door_relay\n  conduit member grant ana --entity cover.garage_door --max-tier confirm",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id, err := members.IDFromSlug(args[0])
 			if err != nil {
 				return err
 			}
-			if len(ents) == 0 && len(areas) == 0 && maxTier == "" {
-				return errors.New("give --entity, --area and/or --max-tier")
+			if len(ents) == 0 && len(areas) == 0 && maxTier == "" && len(deny) == 0 {
+				return errors.New("give --entity, --area, --max-tier and/or --deny-entity")
 			}
 			f, path, err := memberRegistry()
 			if err != nil {
@@ -81,6 +94,11 @@ the running gateway writes (<data_dir>/members/home-index.json).`,
 					return err
 				}
 			}
+			if len(deny) > 0 {
+				if err := f.DenyEntities(id, deny, false); err != nil {
+					return err
+				}
+			}
 			if err := members.Save(path, f); err != nil {
 				return err
 			}
@@ -88,17 +106,18 @@ the running gateway writes (<data_dir>/members/home-index.json).`,
 		},
 	}
 	cmd.Flags().StringArrayVar(&ents, "entity", nil, "Entity id to grant (repeatable)")
-	cmd.Flags().StringArrayVar(&areas, "area", nil, "Area id or exact current name to grant; covers its lights and fans only (repeatable)")
+	cmd.Flags().StringArrayVar(&areas, "area", nil, "Area id or exact current name to grant; covers every device in it but security devices (repeatable)")
 	cmd.Flags().StringVar(&maxTier, "max-tier", "", "direct or confirm")
+	cmd.Flags().StringArrayVar(&deny, "deny-entity", nil, "Entity id this member never gets, whatever the grants (repeatable)")
 	return cmd
 }
 
 func memberUngrantCmd() *cobra.Command {
-	var ents, areas []string
+	var ents, areas, undeny []string
 	var all bool
 	cmd := &cobra.Command{
 		Use:     "ungrant <name>",
-		Short:   "Take home devices back from a member (--entity, --area, --all)",
+		Short:   "Take home devices back from a member (--entity, --area, --all; --undeny-entity)",
 		Example: "  conduit member ungrant ana --entity light.guest_room\n  conduit member ungrant ana --all",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -106,8 +125,8 @@ func memberUngrantCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if len(ents) == 0 && len(areas) == 0 && !all {
-				return errors.New("give --entity, --area or --all")
+			if len(ents) == 0 && len(areas) == 0 && !all && len(undeny) == 0 {
+				return errors.New("give --entity, --area, --all or --undeny-entity")
 			}
 			f, path, err := memberRegistry()
 			if err != nil {
@@ -115,6 +134,11 @@ func memberUngrantCmd() *cobra.Command {
 			}
 			if err := f.Ungrant(id, ents, areas, all); err != nil {
 				return err
+			}
+			if len(undeny) > 0 {
+				if err := f.DenyEntities(id, undeny, true); err != nil {
+					return err
+				}
 			}
 			if err := members.Save(path, f); err != nil {
 				return err
@@ -124,7 +148,8 @@ func memberUngrantCmd() *cobra.Command {
 	}
 	cmd.Flags().StringArrayVar(&ents, "entity", nil, "Entity id to take back (repeatable)")
 	cmd.Flags().StringArrayVar(&areas, "area", nil, "Area to take back (repeatable)")
-	cmd.Flags().BoolVar(&all, "all", false, "Take back every grant")
+	cmd.Flags().BoolVar(&all, "all", false, "Take back every grant (the deny list stays)")
+	cmd.Flags().StringArrayVar(&undeny, "undeny-entity", nil, "Take an entity id off the deny list (repeatable)")
 	return cmd
 }
 
@@ -153,6 +178,9 @@ func printGrants(out io.Writer, f *members.File, id string) error {
 		return fmt.Errorf("no member %s", id)
 	}
 	fmt.Fprintf(out, "%s: home %s\n", id, onOff(m.HomeOn()))
+	if m.HomeGrants != nil && len(m.HomeGrants.Deny) > 0 {
+		fmt.Fprintf(out, "  denied:   %s (always wins)\n", strings.Join(m.HomeGrants.Deny, ", "))
+	}
 	g := m.Grants()
 	if g == nil {
 		fmt.Fprintln(out, "  no devices granted")
@@ -164,7 +192,7 @@ func printGrants(out io.Writer, f *members.File, id string) error {
 	}
 	fmt.Fprintf(out, "  max tier: %s\n", tier)
 	fmt.Fprintf(out, "  entities: %s\n", listOrNone(g.Entities))
-	fmt.Fprintf(out, "  areas:    %s (lights and fans only)\n", listOrNone(g.Areas))
+	fmt.Fprintf(out, "  areas:    %s (every device but security devices)\n", listOrNone(g.Areas))
 	root, err := memberDataRoot()
 	if err != nil {
 		return err
@@ -173,13 +201,13 @@ func printGrants(out io.Writer, f *members.File, id string) error {
 	if err != nil {
 		fmt.Fprintf(out, "  devices covered now: unknown (%v)\n", err)
 	} else {
-		covered, unmatched := idx.Resolve(g)
-		fmt.Fprintf(out, "  devices covered now (device index of %s):\n", idx.WrittenAt.Format("2006-01-02 15:04:05Z"))
-		if len(covered) == 0 {
+		concerned, unmatched := idx.Resolve(g)
+		fmt.Fprintf(out, "  devices granted or in a granted area now (device index of %s):\n", idx.WrittenAt.Format("2006-01-02 15:04:05Z"))
+		if len(concerned) == 0 {
 			fmt.Fprintln(out, "    none")
 		}
-		for _, c := range covered {
-			fmt.Fprintf(out, "    %s\t%s\t%s\t%s\n", c.ID, c.Domain, c.Tier, c.Why)
+		for _, c := range concerned {
+			fmt.Fprintf(out, "    %s\t%s\t%s\t%s\n", c.ID, c.Domain, c.Tier, grantReason(c))
 		}
 		for _, u := range unmatched {
 			fmt.Fprintf(out, "  warning: the grant of %s matches no current device (or one whose tier is not allowed)\n", u)
@@ -189,6 +217,26 @@ func printGrants(out io.Writer, f *members.File, id string) error {
 		fmt.Fprintf(out, "  (home is off: nothing is shown until `conduit member set %s --home on`)\n", strings.TrimPrefix(id, "m_"))
 	}
 	return nil
+}
+
+// grantReason is the last column of `member grants`: covered (and how),
+// or why a device granted by id or in a granted area is not.
+func grantReason(c members.ResolvedGrant) string {
+	switch c.Decision {
+	case members.DecisionEntity:
+		return "covered (entity)"
+	case members.DecisionArea:
+		return "covered (area " + c.AreaID + ")"
+	case members.DecisionSecurity:
+		return "not covered: security (grant it by --entity to give it)"
+	case members.DecisionTier:
+		return "not covered: tier (above --max-tier)"
+	case members.DecisionDenied:
+		return "not covered: denied"
+	case members.DecisionNever:
+		return "not covered: never grantable"
+	}
+	return string(c.Decision)
 }
 
 // resolveAreas turns the --area arguments into stable area ids through the

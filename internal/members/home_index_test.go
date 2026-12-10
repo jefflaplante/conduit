@@ -20,6 +20,7 @@ func testIndex() []entities.Entity {
 		{ID: "binary_sensor.guest_motion", Domain: "binary_sensor", Tier: entities.TierDirect, AreaID: "guest_room", Area: "Guest room"},
 		{ID: "light.kitchen", Domain: "light", Tier: entities.TierDirect, AreaID: "kitchen", Area: "Kitchen"},
 		{ID: "light.k", Domain: "light", Tier: entities.TierDirect, AreaID: "kelvin", Area: "KitchenK"},
+		{ID: "climate.guest", Domain: "climate", Tier: entities.TierConfirm, AreaID: "guest_room", Area: "Guest room"},
 	}
 }
 
@@ -50,17 +51,18 @@ func TestHomeIndexRoundTripAndResolve(t *testing.T) {
 			t.Errorf("ResolveArea(%q) = %q", bad, got)
 		}
 	}
-	// What an area grant covers now: lights and fans of that area only;
-	// the switch, cover and motion sensor need an entity grant.
-	g := &HomeGrants{Entities: []string{"cover.guest_blind", "light.gone"}, Areas: []string{"guest_room", "attic"}, MaxTier: "confirm"}
-	covered, unmatched := idx.Resolve(g)
+	// What an area grant concerns now, with the reason: everything in the
+	// area but security devices and devices above max_tier.
+	g := &HomeGrants{Entities: []string{"cover.guest_blind", "light.gone"}, Areas: []string{"guest_room", "attic"},
+		Deny: []string{"fan.guest"}}
+	concerned, unmatched := idx.Resolve(g)
 	var got []string
-	for _, c := range covered {
-		got = append(got, c.ID+"="+c.Why)
+	for _, c := range concerned {
+		got = append(got, c.ID+"="+string(c.Decision))
 	}
-	want := "cover.guest_blind=entity,fan.guest=area:guest_room,light.guest_lamp=area:guest_room"
+	want := "binary_sensor.guest_motion=security,climate.guest=tier,cover.guest_blind=tier,fan.guest=denied,light.guest_lamp=area,switch.guest_heater=area"
 	if strings.Join(got, ",") != want {
-		t.Fatalf("covered = %v, want %s", got, want)
+		t.Fatalf("concerned = %v, want %s", got, want)
 	}
 	if strings.Join(unmatched, ",") != "entity light.gone,area attic" {
 		t.Fatalf("unmatched = %v", unmatched)

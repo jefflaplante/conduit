@@ -71,8 +71,13 @@ type Source struct {
 
 	// mu serializes every update, including the registry Apply it ends
 	// with, so updates reach the registry in arrival order.
-	mu                sync.Mutex
-	entries           map[string]RegistryEntry
+	mu      sync.Mutex
+	entries map[string]RegistryEntry
+	// securityDevices are the devices that have a lock or alarm panel
+	// entity in the entity registry (any entry, taken or not), so their
+	// other parts (a battery sensor, a keypad button) count as security
+	// devices (entities.Entity.OnSecurityDevice).
+	securityDevices   map[string]bool
 	entriesIncomplete bool
 	devicesIncomplete bool
 	devices           map[string]deviceInfo
@@ -310,6 +315,15 @@ func (s *Source) SetRegistries(r Registries) error {
 	defer s.mu.Unlock()
 	s.entries = make(map[string]RegistryEntry, min(len(r.Entries), maxEntries))
 	s.entriesIncomplete = r.EntriesIncomplete || len(r.Entries) > maxEntries
+	s.securityDevices = map[string]bool{}
+	for i, e := range r.Entries {
+		if i == maxEntries {
+			break
+		}
+		if d := entities.DomainOf(e.EntityID); e.DeviceID != "" && (d == entities.DomainLock || d == entities.DomainAlarm) {
+			s.securityDevices[e.DeviceID] = true
+		}
+	}
 	for _, e := range s.sortedEntries(r.Entries) {
 		if len(s.entries) == maxEntries {
 			break

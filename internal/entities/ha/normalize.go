@@ -25,6 +25,9 @@ type view struct {
 	caps     []string
 	friendly string
 	spec     spec
+	// class is the state's device_class, whatever the domain (covers
+	// included), for entities.Entity.DeviceClass; never an attribute.
+	class string
 }
 
 // spec is what Execute needs to know about the device beyond its
@@ -117,7 +120,7 @@ func normalize(domain string, ev StateEvent, prev *view) view {
 	if b, ok := number(a, "battery_level"); ok && b >= 0 && b <= 100 && domain != entities.DomainScene && domain != entities.DomainScript {
 		attrs["battery"] = math.Round(b)
 	}
-	v := view{state: state, ok: true, attrs: attrs, friendly: friendly}
+	v := view{state: state, ok: true, attrs: attrs, friendly: friendly, class: cleanClip(str(a, "device_class"), maxClassRunes)}
 	v.spec, v.caps = specOf(domain, a)
 	if domain == entities.DomainClimate && len(v.spec.modes) > 0 {
 		attrs["hvac_modes"] = v.spec.modes

@@ -86,8 +86,9 @@ type entityPusher struct {
 	pending map[string]entities.Entity
 	resync  bool
 	clients map[string]*entityClient
-	// grantView is each entity's tier and area id as last dispatched;
-	// a change to either can change what a member is granted, so it
+	// grantView is each entity's tier, area id, device class and
+	// security-device mark as last dispatched; a change to any can change
+	// what a member is granted (entities.IsSecurity), so it
 	// makes every member client recheck on the next tick (memberCheck),
 	// not only at its once-a-second recheck.
 	grantView   map[string]string
@@ -207,7 +208,7 @@ func (p *entityPusher) noteGrantViewLocked(ch entities.Change) {
 		p.memberCheck = true
 	}
 	for _, e := range ch.Entities {
-		v := string(e.Tier) + "|" + e.AreaID
+		v := fmt.Sprintf("%s|%s|%s|%t", e.Tier, e.AreaID, e.DeviceClass, e.OnSecurityDevice)
 		old, known := p.grantView[e.ID]
 		if known && old != v {
 			p.memberCheck = true

@@ -15,13 +15,16 @@ import (
 // no grants has a home screen of their own and sees no device at all.
 //
 // A grant names entity ids and areas. An area is its stable id (Home
-// Assistant's area_id), never a display name, and covers only lights and
-// fans (AreaDomains); every other device is granted by id. Locks, alarm
-// panels, scenes and scripts are never grantable (entities.NeverGrantable): an entry naming
-// one is refused when it is written (Grant) and when the registry is
-// loaded, and Allows refuses such an entity whatever an area grant says.
-// MaxTier caps the tier of what is granted: direct (the default) or
-// confirm; the locked tier is never available to a member.
+// Assistant's area_id), never a display name, and covers every device in
+// it except security devices (entities.IsSecurity: cameras, sirens,
+// trackers, door/gate/garage covers, door/window/motion sensors, and
+// anything whose class is unknown), which are granted by id only. Locks,
+// alarm panels, scenes and scripts are never grantable
+// (entities.NeverGrantable): an entry naming one is refused when it is
+// written (Grant) and when the registry is loaded, and Decide refuses such
+// an entity whatever a grant says. A deny list (Deny) always wins. MaxTier
+// caps the tier of what is granted: direct (the default) or confirm; the
+// locked tier is never available to a member.
 
 // Bounds on a member's grants.
 const (
@@ -36,9 +39,13 @@ type HomeGrants struct {
 	Areas    []string `json:"areas,omitempty"`
 	// MaxTier is "direct" (default when empty) or "confirm".
 	MaxTier string `json:"max_tier,omitempty"`
+	// Deny are entity ids this member never gets, whatever an area or
+	// entity grant says (a relay that opens a door looks like any switch).
+	Deny []string `json:"deny,omitempty"`
 }
 
-// Empty reports whether g grants nothing.
+// Empty reports whether g grants nothing (a deny list alone grants
+// nothing).
 func (g *HomeGrants) Empty() bool {
 	return g == nil || (len(g.Entities) == 0 && len(g.Areas) == 0)
 }
@@ -51,52 +58,83 @@ func (g *HomeGrants) maxTier() entities.Tier {
 	return entities.Tier(g.MaxTier)
 }
 
-// AreaDomains are the only domains an area grant covers: lights and fans.
-// A switch can power anything, a cover is a door or a gate, a sensor
-// reports presence; those are granted by entity id only, whatever
-// max_tier says.
-var AreaDomains = map[string]bool{entities.DomainLight: true, entities.DomainFan: true}
+// Decision is what a member's grants say about one device.
+type Decision string
 
-// Allows reports whether the entity id, in the area with the stable id
-// areaID ("" when the source has none) and at tier (the registry's tier
-// now), is granted. See Match.
-func (g *HomeGrants) Allows(id, areaID string, tier entities.Tier) bool {
-	ok, _ := g.Match(id, areaID, tier)
-	return ok
+// Decisions. Covered: DecisionEntity, DecisionArea. Not covered although
+// the device is granted by id or is in a granted area: the other reasons.
+const (
+	DecisionNone     Decision = ""         // neither granted by id nor in a granted area
+	DecisionEntity   Decision = "entity"   // granted by its id
+	DecisionArea     Decision = "area"     // in a granted area
+	DecisionDenied   Decision = "denied"   // on the member's deny list
+	DecisionNever    Decision = "never"    // a lock, alarm panel, scene or script
+	DecisionTier     Decision = "tier"     // its tier is above max_tier (or locked)
+	DecisionSecurity Decision = "security" // in a granted area, but a security device (entities.IsSecurity)
+)
+
+// Covered reports whether d grants the device.
+func (d Decision) Covered() bool { return d == DecisionEntity || d == DecisionArea }
+
+// Decide says whether e (as the registry has it now) is granted, and why
+// or why not. An area grant covers every device in that area (matched by
+// its stable area id, exactly) except security devices
+// (entities.IsSecurity), which are granted only by their own id. In every
+// case: the deny list wins, a lock, alarm panel, scene or script is never
+// granted, and the tier must be direct, or confirm with max_tier confirm.
+func (g *HomeGrants) Decide(e entities.Entity) Decision {
+	return g.DecideFor(e.ID, e.AreaID, e.Tier, entities.IsSecurity(e))
 }
 
-// Match is Allows that also says whether the grant came from an area: never
-// for a never-grantable domain or the locked tier, a confirm-tier entity
-// only when MaxTier is confirm, and otherwise when the id is listed or, for
-// a light or a fan only, its area id is (compared exactly: area grants
-// store ids, never display names). A nil g matches nothing.
-func (g *HomeGrants) Match(id, areaID string, tier entities.Tier) (ok, byArea bool) {
-	if g.Empty() || !entities.ValidID(id) || entities.NeverGrantable(entities.DomainOf(id)) {
-		return false, false
+// DecideFor is Decide from the facts alone (security: entities.IsSecurity
+// of the device), for a caller that only has those (the device index).
+func (g *HomeGrants) DecideFor(id, areaID string, tier entities.Tier, security bool) Decision {
+	if g.Empty() || !entities.ValidID(id) {
+		return DecisionNone
+	}
+	listed, inArea := contains(g.Entities, id), areaID != "" && contains(g.Areas, areaID)
+	switch {
+	case !listed && !inArea:
+		return DecisionNone
+	case contains(g.Deny, id):
+		return DecisionDenied
+	case entities.NeverGrantable(entities.DomainOf(id)):
+		return DecisionNever
 	}
 	switch tier {
 	case entities.TierDirect:
 	case entities.TierConfirm:
 		if g.maxTier() != entities.TierConfirm {
-			return false, false
+			return DecisionTier
 		}
 	default:
-		return false, false
+		return DecisionTier
 	}
-	for _, e := range g.Entities {
-		if e == id {
-			return true, false
+	if listed {
+		return DecisionEntity
+	}
+	if security {
+		return DecisionSecurity
+	}
+	return DecisionArea
+}
+
+// Match reports whether e is granted and whether by an area.
+func (g *HomeGrants) Match(e entities.Entity) (ok, byArea bool) {
+	d := g.Decide(e)
+	return d.Covered(), d == DecisionArea
+}
+
+// Allows reports whether e is granted.
+func (g *HomeGrants) Allows(e entities.Entity) bool { return g.Decide(e).Covered() }
+
+func contains(list []string, s string) bool {
+	for _, x := range list {
+		if x == s {
+			return true
 		}
 	}
-	if areaID == "" || !AreaDomains[entities.DomainOf(id)] {
-		return false, false
-	}
-	for _, a := range g.Areas {
-		if a == areaID {
-			return true, true
-		}
-	}
-	return false, false
+	return false
 }
 
 // validate checks g as stored in the registry.
@@ -123,6 +161,14 @@ func (g *HomeGrants) validate() error {
 	for _, a := range g.Areas {
 		if err := validArea(a); err != nil {
 			return err
+		}
+	}
+	if len(g.Deny) > maxGrantEntities {
+		return fmt.Errorf("more than %d denied entities", maxGrantEntities)
+	}
+	for _, id := range g.Deny {
+		if !entities.ValidID(id) {
+			return fmt.Errorf("deny: %q is not an entity id", id)
 		}
 	}
 	return nil
@@ -164,6 +210,7 @@ func (m Member) Grants() *HomeGrants {
 	g := *m.HomeGrants
 	g.Entities = append([]string(nil), g.Entities...)
 	g.Areas = append([]string(nil), g.Areas...)
+	g.Deny = append([]string(nil), g.Deny...)
 	return &g
 }
 
@@ -214,18 +261,48 @@ func (f *File) Ungrant(id string, ids, areas []string, all bool) error {
 	if err != nil {
 		return err
 	}
-	if all || m.HomeGrants == nil {
-		m.HomeGrants = nil
+	if m.HomeGrants == nil {
 		return nil
 	}
 	g := *m.HomeGrants
+	if all {
+		// Every grant goes; the deny list stays.
+		g.Entities, g.Areas, g.MaxTier = nil, nil, ""
+	}
 	g.Entities = without(g.Entities, ids, false)
 	g.Areas = without(g.Areas, areas, false)
-	if g.Empty() && g.MaxTier == "" {
+	if g.Empty() && g.MaxTier == "" && len(g.Deny) == 0 {
 		m.HomeGrants = nil
 		return nil
 	}
 	m.HomeGrants = &g
+	return nil
+}
+
+// DenyEntities adds entity ids to member id's deny list (they always win
+// over area and entity grants), or removes them when undeny.
+func (f *File) DenyEntities(id string, ids []string, undeny bool) error {
+	m, err := f.member(id)
+	if err != nil {
+		return err
+	}
+	next := HomeGrants{}
+	if m.HomeGrants != nil {
+		next = *m.HomeGrants
+	}
+	if undeny {
+		next.Deny = without(next.Deny, ids, false)
+	} else {
+		next.Deny = mergeSorted(next.Deny, ids)
+	}
+	if err := next.validate(); err != nil {
+		return err
+	}
+	if next.Empty() && next.MaxTier == "" && len(next.Deny) == 0 {
+		m.HomeGrants = nil
+		return nil
+	}
+	m.HomeGrants = &next
 	return nil
 }
 

@@ -81,3 +81,40 @@ func TestAreaIDIsStableAcrossRename(t *testing.T) {
 		t.Fatalf("after rename: %q %q", e.AreaID, e.Area)
 	}
 }
+
+// Covers carry their device class (internal, not an attribute), and the
+// parts of a lock or alarm device are marked as such.
+func TestDeviceClassAndSecurityDevice(t *testing.T) {
+	s, reg, _ := newSource(t, nil)
+	entries := []RegistryEntry{
+		{EntityID: "cover.garage", UniqueID: "u-1", AreaID: "garage"},
+		{EntityID: "cover.blind", UniqueID: "u-2", AreaID: "garage"},
+		{EntityID: "lock.front", UniqueID: "u-3", DeviceID: "d-lock"},
+		{EntityID: "sensor.front_battery", UniqueID: "u-4", DeviceID: "d-lock"},
+		{EntityID: "sensor.hall_temp", UniqueID: "u-5", DeviceID: "d-other"},
+	}
+	areas := []Area{{ID: "garage", Name: "Garage"}}
+	must(t, setRegs(s, entries, []Device{{ID: "d-lock", Name: "Lock"}, {ID: "d-other", Name: "Thermo"}}, areas))
+	must(t, s.SetStates([]StateEvent{
+		st("cover.garage", "closed", map[string]any{"device_class": "garage"}),
+		st("cover.blind", "open", map[string]any{"device_class": "blind"}),
+		st("lock.front", "locked", nil),
+		st("sensor.front_battery", "80", map[string]any{"device_class": "battery"}),
+		st("sensor.hall_temp", "21", nil),
+	}))
+	if e := get(t, reg, "cover.garage"); e.DeviceClass != "garage" || !entities.IsSecurity(e) {
+		t.Fatalf("garage cover: %+v", e)
+	}
+	if e := get(t, reg, "cover.blind"); e.DeviceClass != "blind" || entities.IsSecurity(e) {
+		t.Fatalf("blind: %+v", e)
+	}
+	if _, has := get(t, reg, "cover.garage").Attributes["device_class"]; has {
+		t.Fatal("a cover's class became a client attribute")
+	}
+	if e := get(t, reg, "sensor.front_battery"); !e.OnSecurityDevice || !entities.IsSecurity(e) {
+		t.Fatalf("lock battery: %+v", e)
+	}
+	if e := get(t, reg, "sensor.hall_temp"); e.OnSecurityDevice || entities.IsSecurity(e) {
+		t.Fatalf("thermometer: %+v", e)
+	}
+}

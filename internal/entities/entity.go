@@ -83,8 +83,19 @@ type Entity struct {
 	// the display name (which anyone with access to the source can
 	// rename). Only ValidAreaID values are kept.
 	AreaID string
-	Device string
-	State  string
+	// DeviceClass is the source's device class ("garage", "door",
+	// "moisture"...), lower case, "" when unknown. Never sent to clients
+	// (a class a client needs is in Attributes); IsSecurity reads it.
+	// When a source sets only the "device_class" attribute, sanitize
+	// copies it from there.
+	DeviceClass string
+	// OnSecurityDevice says the source knows the entity belongs to a
+	// device that also has a lock or alarm panel entity (a lock's battery
+	// sensor, an alarm panel's keypad button). Never sent; IsSecurity
+	// reads it.
+	OnSecurityDevice bool
+	Device           string
+	State            string
 	// Attributes hold strings, bools, float64 numbers and short string
 	// lists ([]string, e.g. hvac_modes) only (see sanitize).
 	Attributes   map[string]any
@@ -239,6 +250,7 @@ func (e Entity) clone() Entity {
 // UpdatedAt is deliberately not compared.
 func sameView(a, b Entity) bool {
 	if a.ID != b.ID || a.Domain != b.Domain || a.Name != b.Name || a.Area != b.Area || a.AreaID != b.AreaID ||
+		a.DeviceClass != b.DeviceClass || a.OnSecurityDevice != b.OnSecurityDevice ||
 		a.Device != b.Device || a.Identity != b.Identity || a.State != b.State || a.Available != b.Available ||
 		a.Controllable != b.Controllable || a.Tier != b.Tier ||
 		len(a.Attributes) != len(b.Attributes) || len(a.Capabilities) != len(b.Capabilities) {
@@ -306,6 +318,10 @@ func sanitize(e Entity) (Entity, bool) {
 	if !ValidAreaID(e.AreaID) {
 		e.AreaID = ""
 	}
+	if e.DeviceClass == "" {
+		e.DeviceClass, _ = e.Attributes["device_class"].(string)
+	}
+	e.DeviceClass = cleanDeviceClass(e.DeviceClass)
 	e.Device = cleanText(e.Device, maxNameRunes)
 	if len(e.Identity) > maxIdentityLen {
 		e.Identity = e.Identity[:maxIdentityLen]

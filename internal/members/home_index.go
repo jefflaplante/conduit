@@ -43,6 +43,9 @@ type HomeIndexEntity struct {
 	Domain string        `json:"domain"`
 	Tier   entities.Tier `json:"tier"`
 	AreaID string        `json:"area_id,omitempty"`
+	// Security: entities.IsSecurity of the device (an area grant never
+	// covers it).
+	Security bool `json:"security,omitempty"`
 }
 
 // BuildHomeIndex makes the index of list (the registry's entities).
@@ -50,7 +53,8 @@ func BuildHomeIndex(list []entities.Entity, now time.Time) *HomeIndex {
 	idx := &HomeIndex{WrittenAt: now.UTC(), Areas: []HomeIndexArea{}, Entities: []HomeIndexEntity{}}
 	areas := map[string]string{}
 	for _, e := range list {
-		idx.Entities = append(idx.Entities, HomeIndexEntity{ID: e.ID, Domain: e.Domain, Tier: e.Tier, AreaID: e.AreaID})
+		idx.Entities = append(idx.Entities, HomeIndexEntity{ID: e.ID, Domain: e.Domain, Tier: e.Tier, AreaID: e.AreaID,
+			Security: entities.IsSecurity(e)})
 		if e.AreaID != "" {
 			areas[e.AreaID] = e.Area
 		}
@@ -158,44 +162,42 @@ func (idx *HomeIndex) HasEntity(id string) bool {
 	return false
 }
 
-// ResolvedGrant is one device a member's grants cover now.
+// ResolvedGrant is one device a member's grants concern now: covered, or
+// granted by id or in a granted area and still not covered.
 type ResolvedGrant struct {
 	HomeIndexEntity
-	// Why is "entity" (granted by id) or "area:<id>".
-	Why string
+	// Decision says why it is or is not covered (members.Decision).
+	Decision Decision
 }
 
-// Resolve lists what g covers in idx now, and the stored grants that
-// match nothing (entity ids that are no device, areas with no device; an
-// id granted but refused by its tier counts as matching nothing too).
-func (idx *HomeIndex) Resolve(g *HomeGrants) (covered []ResolvedGrant, unmatched []string) {
+// Resolve lists every device g concerns in idx now (covered or not, with
+// the reason), and the stored grants that match no device (entity ids that
+// are no device, areas with no device).
+func (idx *HomeIndex) Resolve(g *HomeGrants) (concerned []ResolvedGrant, unmatched []string) {
 	if g.Empty() {
 		return nil, nil
 	}
-	usedEntity, usedArea := map[string]bool{}, map[string]bool{}
+	seenEntity, seenArea := map[string]bool{}, map[string]bool{}
 	for _, e := range idx.Entities {
-		ok, byArea := g.Match(e.ID, e.AreaID, e.Tier)
-		if !ok {
+		d := g.DecideFor(e.ID, e.AreaID, e.Tier, e.Security)
+		if d == DecisionNone {
 			continue
 		}
-		why := "entity"
-		if byArea {
-			why = "area:" + e.AreaID
-			usedArea[e.AreaID] = true
-		} else {
-			usedEntity[e.ID] = true
+		seenEntity[e.ID] = true
+		if e.AreaID != "" {
+			seenArea[e.AreaID] = true
 		}
-		covered = append(covered, ResolvedGrant{HomeIndexEntity: e, Why: why})
+		concerned = append(concerned, ResolvedGrant{HomeIndexEntity: e, Decision: d})
 	}
 	for _, id := range g.Entities {
-		if !usedEntity[id] {
+		if !seenEntity[id] {
 			unmatched = append(unmatched, "entity "+id)
 		}
 	}
 	for _, a := range g.Areas {
-		if !usedArea[a] {
+		if !seenArea[a] {
 			unmatched = append(unmatched, "area "+a)
 		}
 	}
-	return covered, unmatched
+	return concerned, unmatched
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"sort"
 	"strings"
 	"testing"
 
@@ -50,9 +51,10 @@ func guestRoom() []entities.Entity {
 	}
 }
 
-// M1: an area grant covers the lights and fans of that area id only, by
-// exact id; a rename keeps the grant; a device moved into the area is
-// covered at once and reported to the owner once.
+// An area grant covers everything in that area id (exactly) except
+// security devices (here a blind and a motion sensor with no class, which
+// fail closed); a rename keeps the grant; a device moved into the area is
+// covered at once and reported to the owner once; the deny list wins.
 func TestMemberEntities_AreaGrants(t *testing.T) {
 	eh, root := memberEntityHarness(t, &members.HomeGrants{Areas: []string{"guest_room"}, MaxTier: "confirm"})
 	if err := eh.h.reg.Register(areaSource{}, 0); err != nil {
@@ -64,8 +66,8 @@ func TestMemberEntities_AreaGrants(t *testing.T) {
 	c := memberHomeClient(eh.gw, "ana", "m_ana", true)
 	c.SetSessionKey(memberSession)
 	eh.gw.helloEntities(c, true)
-	if got := frameIDs(eh.entityFrame(t, c)); !reflect.DeepEqual(got, []string{"light.guest_lamp"}) {
-		t.Fatalf("area grant covers %v, want only the lamp", got)
+	if got := frameIDs(eh.entityFrame(t, c)); !reflect.DeepEqual(got, []string{"light.guest_lamp", "switch.guest_heater"}) {
+		t.Fatalf("area grant covers %v, want the lamp and the heater", got)
 	}
 	areaLines := func() []string {
 		var out []string
@@ -76,7 +78,7 @@ func TestMemberEntities_AreaGrants(t *testing.T) {
 		}
 		return out
 	}
-	if got := areaLines(); !reflect.DeepEqual(got, []string{"light.guest_lamp@guest_room"}) {
+	if got := areaLines(); !reflect.DeepEqual(sorted(got), []string{"light.guest_lamp@guest_room", "switch.guest_heater@guest_room"}) {
 		t.Fatalf("area audit = %v", got)
 	}
 	// The area is renamed in HA: same id, still covered, no new line.
@@ -87,7 +89,7 @@ func TestMemberEntities_AreaGrants(t *testing.T) {
 		}
 	}
 	applyAreaEntities(t, eh, renamed...)
-	if got := frameIDs(eh.entityFrame(t, c)); !reflect.DeepEqual(got, []string{"light.guest_lamp"}) {
+	if got := frameIDs(eh.entityFrame(t, c)); !reflect.DeepEqual(got, []string{"light.guest_lamp", "switch.guest_heater"}) {
 		t.Fatalf("after rename: %v", got)
 	}
 	// The hall light is moved into the guest room: covered at the next
@@ -106,22 +108,61 @@ func TestMemberEntities_AreaGrants(t *testing.T) {
 	for _, f := range frames(c) {
 		var m map[string]interface{}
 		_ = json.Unmarshal([]byte(f), &m)
-		if m["type"] == "entity_state" && reflect.DeepEqual(frameIDs(m), []string{"light.guest_lamp", "light.hall"}) {
+		if m["type"] == "entity_state" && reflect.DeepEqual(frameIDs(m), []string{"light.guest_lamp", "light.hall", "switch.guest_heater"}) {
 			found = true
 		}
 	}
 	if !found {
 		t.Fatal("a device moved into a granted area was not shown at the next tick")
 	}
-	if got := areaLines(); !reflect.DeepEqual(got, []string{"light.guest_lamp@guest_room", "light.hall@guest_room"}) {
+	if got := areaLines(); !reflect.DeepEqual(sorted(got), []string{"light.guest_lamp@guest_room", "light.hall@guest_room", "switch.guest_heater@guest_room"}) {
 		t.Fatalf("area audit after the move = %v", got)
 	}
 	if !strings.Contains(eh.logs.String(), "an area grant now covers a device") {
 		t.Fatal("no warning for the moved device")
 	}
-	// The look-alike area id (case variant) is never covered.
-	if eh.gw.commandableEntities(c).has("light.look_alike") {
-		t.Fatal("a case variant of the area id matched")
+	// The look-alike area id (case variant) is never covered; security
+	// devices in the area are not commandable.
+	set := eh.gw.commandableEntities(c)
+	if set.has("light.look_alike") || set.has("cover.guest_blind") || set.has("binary_sensor.guest_motion") {
+		t.Fatalf("commandable = %v", set.ids)
+	}
+	// A deny entry wins over the area grant at once.
+	setMemberHome(t, root, "m_ana", true, &members.HomeGrants{Areas: []string{"guest_room"}, MaxTier: "confirm", Deny: []string{"switch.guest_heater"}})
+	if got := frameIDs(eh.entityFrame(t, c)); !reflect.DeepEqual(got, []string{"light.guest_lamp", "light.hall"}) {
+		t.Fatalf("after deny: %v", got)
+	}
+	wantEntityResult(t, eh.command(t, c, entityCmd("d", "switch.guest_heater", "turn_on", "", "", "")), "d", "switch.guest_heater", entities.CodeNotShown)
+}
+
+func sorted(in []string) []string {
+	out := append([]string(nil), in...)
+	sort.Strings(out)
+	return out
+}
+
+// A garage door can be granted by its id with max_tier confirm (never by
+// the area), and then asks the member to confirm.
+func TestMemberEntities_GarageByIDWithConfirm(t *testing.T) {
+	eh, root := memberEntityHarness(t, &members.HomeGrants{Areas: []string{"garage"}, MaxTier: "confirm"})
+	if err := eh.h.reg.Register(areaSource{}, 0); err != nil {
+		t.Fatal(err)
+	}
+	applyAreaEntities(t, eh, entities.Entity{ID: "cover.big_door", Name: "Door", AreaID: "garage", Area: "Garage",
+		DeviceClass: "garage", Capabilities: []string{entities.CapPosition}})
+	eh.setCanvas(t, memberSession, "cover.big_door")
+	c := memberHomeClient(eh.gw, "ana", "m_ana", true)
+	c.SetSessionKey(memberSession)
+	eh.gw.helloEntities(c, true)
+	if got := frameIDs(eh.entityFrame(t, c)); len(got) != 0 {
+		t.Fatalf("an area grant covered a garage door: %v", got)
+	}
+	setMemberHome(t, root, "m_ana", true, &members.HomeGrants{Entities: []string{"cover.big_door"}, MaxTier: "confirm"})
+	if got := frameIDs(eh.entityFrame(t, c)); !reflect.DeepEqual(got, []string{"cover.big_door"}) {
+		t.Fatalf("by id: %v", got)
+	}
+	if r := eh.command(t, c, entityCmd("g", "cover.big_door", "open", "", "", "")); r["needs"] != entities.NeedsConfirm {
+		t.Fatalf("garage door tap: %v", r)
 	}
 }
 
