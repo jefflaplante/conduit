@@ -670,6 +670,29 @@ Pin small persistent tiles (`put`, `patch`, `remove`, `clear`, `list`,
 tile can carry `refresh_every` (an interval or cron expression) to be
 refreshed by an agent turn. A tile of `entity` nodes needs no refresh.
 
+The home screen has 1 to 9 pages (see Pages in
+[docs/rich-client.md](../docs/rich-client.md)). A page is named by its id,
+its number or its name, tried in that order.
+
+| Action | Parameters | Effect |
+|--------|------------|--------|
+| `pages` | | Lists `[{number, id, name, tiles}]` |
+| `page_set` | `name`, `number?` | Adds a page (at `number`, else last; at most 9) |
+| `page_set` | `page`, `name?`, `number?` | Renames the page and/or moves it to `number` |
+| `page_remove` | `page` | Removes the page; its tiles go to page 1; the last page stays |
+| `put` | `page?` | Puts a home tile on a page; without it a tile keeps its page |
+| `place` | `id`, `page?`, `order?`, `span?` | Moves a home tile without restating it; a built-in tile id gets a placement-only entry |
+
+```json
+{"action": "page_set", "name": "Energy"}
+{"action": "place", "id": "weather", "page": "Energy"}
+```
+
+Page names cannot be a number or another page's id. A `put` without
+`page` or `order` keeps the tile's page and order. Page changes need the same authority as other home changes (a live owner
+turn or a scheduled one); `pages` needs none. `list` shows each home tile's
+page number and name.
+
 ### Device
 
 Run tools that connected owner clients declare (for example a

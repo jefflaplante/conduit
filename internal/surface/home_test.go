@@ -59,7 +59,7 @@ func TestHomePersistsAndSurvivesRestart(t *testing.T) {
 	hub := NewHub(NewStore(DefaultLimits(), 0))
 	hub.SetHomePersister(p)
 	delivered := 0
-	hub.SetHomeDeliverer(func(op *Op) int { delivered++; return 2 })
+	hub.SetHomeDeliverer(func(HomeChange) int { delivered++; return 2 })
 
 	res, err := hub.ApplyHome(homePut("weather", nil))
 	if err != nil {

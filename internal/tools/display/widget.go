@@ -24,7 +24,7 @@ func NewWidgetTool(services *types.ToolServices) types.Tool {
 	return &WidgetTool{hub: services.Surface}
 }
 
-var widgetActions = []string{"put", "patch", "remove", "clear", "list", "describe"}
+var widgetActions = []string{"put", "patch", "remove", "clear", "list", "describe", "place", "pages", "page_set", "page_remove"}
 
 func (t *WidgetTool) Name() string { return "Widget" }
 
@@ -41,23 +41,24 @@ func (t *WidgetTool) Description() string {
 		"Home tiles belong to the gateway, not to this conversation: they are saved, survive restarts and show on all of the owner's devices. " +
 		"The client starts with built-in tiles whose ids are " + strings.Join(HomeTileIDs, ", ") + "; put a widget with one of those ids to fill or redesign that tile, put any other id to add a tile, set `order` to arrange tiles (lowest first), set `span` to make a tile 2, 3 or 4 columns wide when its content needs the room (a table with several columns, a list of long lines; a tile is one column, roughly 40 characters, by default), and put with `hidden` true to take a tile off the home screen (remove the widget to bring a built-in tile back). " +
 		"To keep a home tile current, pass `refresh_every` (5m, 10m, 15m, 20m, 30m, 1h, 2h, 3h, 4h, 6h, 8h, 12h, 1d, or a five-field cron expression) with `refresh_instructions` saying what to fetch and how to show it; the gateway then re-runs you on that schedule to update the tile. " +
-		"Each refresh is a full turn, so choose the slowest interval that keeps the tile useful. `refresh_every` \"off\" stops it; a put without it leaves the schedule as it is."
+		"Each refresh is a full turn, so choose the slowest interval that keeps the tile useful. `refresh_every` \"off\" stops it; a put without it leaves the schedule as it is. " +
+		"The home screen has 1 to 9 pages: `pages` lists them, `page_set` adds, renames or moves one, `page_remove` removes one; `put` with `page` puts a tile on a page (without `page` or `order` it keeps them) and `place` moves a tile (built-in ones too) without restating it. A page is named by id, number or name."
 }
 
 // HomeTileIDs are the built-in home-screen tiles a rich client starts with.
 // A home-slot widget with one of these ids takes that tile over.
-var HomeTileIDs = []string{"weather", "calendar", "markets", "news", "system"}
+var HomeTileIDs = surface.HomeBuiltInTiles
 
 func (t *WidgetTool) Parameters() map[string]interface{} {
 	props := map[string]interface{}{
 		"action": map[string]interface{}{
 			"type":        "string",
 			"enum":        widgetActions,
-			"description": "put: create or replace widget `id` with `root`. patch: replace node `node_id` inside widget `id` with `node`. remove: unpin widget `id`. clear: unpin all. list: return pinned widgets. describe: return the properties of the node types in `nodes` and the guide in `guide`.",
+			"description": "put: create or replace widget `id` with `root`. patch: replace node `node_id` inside widget `id` with `node`. remove: unpin widget `id`. clear: unpin all. list: return pinned widgets. describe: return the properties of the node types in `nodes` and the guide in `guide`. Home only: place: move tile `id` to `page`/`order`/`span`. pages: list pages. page_set: add page `name` (at `number`), or with `page` rename/move it. page_remove: remove `page` (tiles go to page 1).",
 		},
 		"id": map[string]interface{}{
 			"type":        "string",
-			"description": "Stable widget id, e.g. \"deploy-status\" (put, patch, remove).",
+			"description": "Stable widget id, e.g. \"deploy-status\" (put, patch, remove, place).",
 		},
 		"title": map[string]interface{}{
 			"type":        "string",
@@ -70,13 +71,13 @@ func (t *WidgetTool) Parameters() map[string]interface{} {
 		},
 		"order": map[string]interface{}{
 			"type":        "integer",
-			"description": "Position among tiles in the same slot, lowest first (put only).",
+			"description": "Position among tiles in the same slot (home: on the same page), lowest first (put, place). A home put without it keeps the tile's order.",
 		},
 		"span": map[string]interface{}{
 			"type":        "integer",
 			"minimum":     1,
 			"maximum":     surface.MaxHomeSpan,
-			"description": "Home tiles only (put): width in columns of the home grid, 1 (default) to 4. A put without it keeps the tile's width. A narrow screen shows a wide tile at full width.",
+			"description": "Home tiles only (put, place): width in columns of the home grid, 1 (default) to 4. A put without it keeps the tile's width. A narrow screen shows a wide tile at full width.",
 		},
 		"hidden": map[string]interface{}{
 			"type":        "boolean",
@@ -93,6 +94,20 @@ func (t *WidgetTool) Parameters() map[string]interface{} {
 		"root": map[string]interface{}{
 			"type":        "object",
 			"description": "Root node of the widget scene (put only).",
+		},
+		"page": map[string]interface{}{
+			"type":        "string",
+			"description": "Home page: its id, number (\"2\") or name (put, place, page_set, page_remove). A put without it keeps the tile's page; a new tile goes on page 1.",
+		},
+		"name": map[string]interface{}{
+			"type":        "string",
+			"description": "Page name, up to 24 characters (page_set).",
+		},
+		"number": map[string]interface{}{
+			"type":        "integer",
+			"minimum":     1,
+			"maximum":     surface.MaxHomePages,
+			"description": "Page position, 1 = first (page_set).",
 		},
 		"node_id": map[string]interface{}{
 			"type":        "string",
@@ -148,6 +163,9 @@ func (t *WidgetTool) Execute(ctx context.Context, args map[string]interface{}) (
 			if every != "" || stringArg(args, "refresh_instructions") != "" {
 				return failure("invalid_parameter", "refresh_every and refresh_instructions apply only to home tiles (slot \"home\")"), nil
 			}
+			if pageArg(args) != "" {
+				return failure("invalid_parameter", "page applies only to home tiles (slot \"home\")"), nil
+			}
 			return apply(ctx, t.hub, what, &surface.Op{Op: surface.OpWidgetPut, Widget: widget}), nil
 		}
 		if every != "" {
@@ -159,6 +177,7 @@ func (t *WidgetTool) Execute(ctx context.Context, args map[string]interface{}) (
 			return failure("invalid_parameter", fmt.Sprintf("span must be 1 to %d columns", surface.MaxHomeSpan)), nil
 		}
 		widget.Span = span
+		widget.Page = pageArg(args)
 		if !hidden {
 			what = "Home tile " + id + " saved"
 		}
@@ -201,6 +220,9 @@ func (t *WidgetTool) Execute(ctx context.Context, args map[string]interface{}) (
 	case "describe":
 		return describeResult(args), nil
 
+	case "place", "pages", "page_set", "page_remove":
+		return t.pageAction(ctx, action, args), nil
+
 	case "list":
 		sessionKey := types.RequestSessionKey(ctx)
 		if sessionKey == "" {
@@ -211,15 +233,14 @@ func (t *WidgetTool) Execute(ctx context.Context, args map[string]interface{}) (
 		if widgets == nil {
 			widgets = []*surface.Widget{}
 		}
-		home := []*surface.Widget{}
-		if homeSnap, err := t.hub.HomeSnapshot(); err != nil {
+		home, pages, err := t.homeList()
+		if err != nil {
 			return failure("internal", err.Error()), nil
-		} else if homeSnap.Widgets != nil {
-			home = homeSnap.Widgets
 		}
 		raw, err := json.Marshal(map[string]interface{}{
 			"rev": snap.Rev, "widgets": widgets,
 			"home":           home,
+			"home_pages":     pages,
 			"home_built_ins": HomeTileIDs,
 		})
 		if err != nil {

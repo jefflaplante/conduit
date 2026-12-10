@@ -1241,7 +1241,9 @@ asking:
 
 - `put` with `slot: "home"` and a built-in id fills or redesigns that tile.
 - `put` with `slot: "home"` and any other id adds a tile.
-- `order` sorts tiles, lowest first.
+- `order` sorts tiles, lowest first. A `put` without it keeps the tile's
+  order (so a refresh does not undo the user's move); a tile that never had
+  one sorts where the client puts it by default.
 - `span` makes a tile 1 to 4 columns of the client's home grid wide
   (default 1). A `put` without it keeps the width. A client with fewer
   columns than the span shows the tile at full width.
@@ -1249,7 +1251,7 @@ asking:
   built-in tile back to its default.
 
 **The home screen belongs to the gateway, not to a session.** Home tiles
-are stored in `surface_home_widgets` (gateway DB, migrations 15 and 16), so they
+are stored in `surface_home_widgets` (gateway DB, migrations 15, 16, 18 and 19), so they
 survive a restart and a session change; every owner connection that declares
 `surface.home.v1` is shown them, whatever session it is on; and any turn can
 update them, including a scheduled one. A session's own widgets (any other
@@ -1258,6 +1260,133 @@ slot) are saved with the session's surface.
 Who may change it: a live owner turn, or one of the gateway's own scheduled
 turns (`cron`, `heartbeat`). A non-owner token's turn, or a turn of unknown
 origin, is refused. Non-owner connections are never sent the home screen.
+
+#### Pages
+
+The home screen is an ordered list of 1 to 9 **pages**, laid out side by
+side in the client. A page has an `id` (lowercase letters, digits, `_`, `-`,
+up to 32) and a `name` (up to 24 characters, cleaned of control and
+invisible characters; unique, ignoring case; never another page's id, nor a
+number, since a reference would then always mean that page or that
+position). Its **number** is its 1-based
+position: people and the agent say "page 2", and the client's keyboard
+shortcuts select by number. Ids are stable; numbers change when pages move.
+
+- An install that never made a page has exactly one, `{id: "main", name:
+  "Home"}`, and nothing is written for it until the list changes, so it
+  behaves exactly as before pages existed.
+- Every home tile is on one page. A tile with no page recorded (every tile
+  from before pages, and a client's built-in tiles that were never placed)
+  is on the first page. When another page becomes the first (added or moved
+  to position 1), every tile stays where it was: saved tiles get the old
+  first page recorded (nothing is sent, their page did not change), and each
+  built-in tile with no home widget gets a placement-only entry on the old
+  first page at its default order, sent before `home.pages`.
+- `order` sorts tiles within their page. Hidden and dismissed tiles keep
+  their page.
+- **End of a page** (where `surface_place`, `place` without `order`, and a
+  page removal put a tile) is the highest order on that page + 1, counting
+  a tile with no stored order where clients sort it: the built-in tiles at
+  10, 20, 30, 40, 50 (`weather`, `calendar`, `markets`, `news`, `system`),
+  any other tile at 1000. On the first page the built-in tiles with no home
+  widget count too. When that would pass 1000 (a non-built-in tile with no
+  stored order sorts at 1000), the page's tiles are first renumbered 10, 20,
+  30, ... in their current order (their `widget.put`s go out first) and the
+  moved tiles follow them, so a move never makes two tiles share an order.
+- Removing a page moves its tiles to the end of the first remaining page,
+  in the order clients draw them (stored order, else the default below,
+  then id). Removing the first page moves the built-in tiles with no home
+  widget too. The last page cannot be removed.
+
+A page is named, in the tool and in a `put`, by a **reference** tried in
+this order: its id (exact), its number, its name (exact, any case). So `"2"`
+is page number 2 even when another page is named "2"; ids made by the
+gateway never consist of digits alone (a page named "2" gets the id
+`page-2`), so an id and a number do not collide.
+
+The `Widget` tool (same authority as any home change; `pages` needs none):
+
+| Call | Effect |
+|---|---|
+| `{action: "pages"}` | `[{number, id, name, tiles}]`, tiles being the ids of the saved tiles on each page, in order |
+| `{action: "page_set", name: "Energy"}` | Adds a page (id `energy`, made unique with `-2`, `-3`, ...) at the end; with `number: 1` at the front. A tenth page is refused |
+| `{action: "page_set", page: "2", name: "Power", number: 1}` | Renames page 2 and moves it to the front (either part alone works) |
+| `{action: "page_remove", page: "Energy"}` | Removes the page; its tiles go to page 1 |
+| `{action: "put", slot: "home", id: "water", page: "Energy", root: ...}` | Puts the tile on that page. Without `page` an existing tile keeps its page and a new tile goes to page 1 |
+| `{action: "place", id: "weather", page: "2", order: 3, span: 2}` | Moves a tile without restating its scene. Without `order`, a tile that changes page goes to the end of it. A tile already there is reported as such and nothing is sent |
+| `{action: "list"}` | Each home tile carries `page`, `page_number` and `page_name`; `home_pages` lists the pages |
+
+Errors name the pages (`pages are 1 Home (main), 2 Energy (energy)`).
+
+**Placement-only entries.** `place` also works for a built-in tile id
+(`weather`, `calendar`, `markets`, `news`, `system`) that has no home widget:
+the gateway stores a row with no scene (`root` is JSON `null`) holding only
+the tile's page, order and span, and the client keeps drawing its own
+content there. Such an entry is never validated, refreshed, counted for
+home devices or actions, or shown to a client without pages; `put` with a
+scene replaces it (keeping its page), and the agent's `remove` deletes it
+(the built-in tile goes back to page 1). A `surface_dismiss` for it is not
+applied: closing a built-in tile stays each device's own choice, so the
+sender gets a home `snapshot` and the placement stays. `place` on any other
+unknown id is an error. Moving a tile that has a scene (any tile the agent
+put, a built-in id included) sends the whole widget, scene and all, with its
+new page, order and span; a put with `"root":null` is only ever sent for a
+built-in id with no stored scene.
+
+The Display note lists the pages in one line, `- Home pages: 1 Home, 2
+Energy, 3 House.`, when a home client is attached and there is more than one
+page. With one page the note is unchanged.
+
+Home device state is pushed for tiles on every page (swiping is instant);
+hidden and dismissed tiles still do not count.
+
+**Wire.** A client that shows pages declares `surface.home.pages.v1` beside
+`surface.home.v1`. To it:
+
+- The home `snapshot` carries `pages`, in order, never empty, and every
+  widget carries `page`:
+
+  ```json
+  {"type":"surface_op","id":"so_1","timestamp":"2026-01-01T00:00:00Z","session_key":"","scope":"home",
+   "op":"snapshot","rev":4,
+   "widgets":[
+     {"id":"water","title":"Water","slot":"home","order":1,"page":"energy","updated_at":"2026-01-01T00:00:00Z","root":{"type":"metric","label":"Flow","value":"3"}},
+     {"id":"weather","slot":"home","order":2,"page":"energy","span":2,"root":null}],
+   "pages":[{"id":"main","name":"Home"},{"id":"energy","name":"Energy"}]}
+  ```
+
+- Every `widget.put` carries `page`. A placement-only entry is a
+  `widget.put` whose widget has `"root":null`:
+
+  ```json
+  {"type":"surface_op","id":"so_2","timestamp":"2026-01-01T00:00:00Z","session_key":"","scope":"home",
+   "op":"widget.put","rev":5,"widget":{"id":"calendar","slot":"home","order":1,"page":"main","root":null}}
+  ```
+
+- `{"op":"home.pages","rev":N,"pages":[...]}` (scope home) is sent when the
+  list changes. When a removal moved tiles, their `widget.put` ops come
+  first, so the client never holds a tile whose page it does not know.
+- `surface_place` `{scope: "home", widget_id, page: "<page id>"}` moves a
+  tile (see Wire protocol).
+
+**What an older client sees.** It shows every tile on one screen, sorted by
+`order` (and its own default for tiles without one), so tiles from
+different pages interleave by their orders. A home client without the capability gets
+the frames it always got, byte for byte: no `pages`, no `page`, no
+placement-only entries, never `home.pages`. Both kinds of client share one
+home `rev` sequence. Where an older client must not see an op (`home.pages`,
+or a placement-only entry being added, moved or removed) it is sent a home
+`snapshot` at that op's `rev` instead, so it never sees a gap and never
+resyncs in a loop. A tile moved between pages reaches it as an ordinary
+`widget.put` (possibly with a new `order`); it keeps showing every tile on
+one screen.
+
+Pages are stored in `surface_home_pages` and each tile's page in
+`surface_home_widgets.page` (NULL = the first page), migration 19. A page
+change saves the list and the tiles in one transaction. A saved tile whose
+page no longer exists loads on the first page. A saved row with no scene
+whose id is not a built-in tile's is dropped at load (the gateway logs the
+ids once), so it never reaches a client as a tile nothing can draw.
 
 #### Refresh
 
@@ -1295,13 +1424,14 @@ All frames share the existing envelope (`type`, `id`, `timestamp`).
 | Frame | Direction | Purpose |
 |---|---|---|
 | `chat_message` | client → gateway | The existing chat frame; rich clients may add `attachments: [media id, ...]` (see Images from the user). |
-| `client_hello` | client → gateway | `{client, version, capabilities:["surface.v1"], session_key?, templates?, nodes?, tools?}`. Capabilities: `surface.v1` (the surface), `surface.home.v1` (the home screen), `session.info.v1` (`session_info`), `entities` (home device state and commands; owner connections only). Clients that never send it get the plain chat protocol. |
-| `surface_op` | gateway → client | `{session_key, scope?, op, rev, ...}`; `op` is `canvas.set`, `canvas.patch`, `canvas.clear`, `widget.put`, `widget.patch`, `widget.remove`, `widget.clear` or `snapshot`. |
+| `client_hello` | client → gateway | `{client, version, capabilities:["surface.v1"], session_key?, templates?, nodes?, tools?}`. Capabilities: `surface.v1` (the surface), `surface.home.v1` (the home screen), `surface.home.pages.v1` (the home screen as pages; see Pages), `session.info.v1` (`session_info`), `entities` (home device state and commands; owner connections only). Clients that never send it get the plain chat protocol. |
+| `surface_op` | gateway → client | `{session_key, scope?, op, rev, ...}`; `op` is `canvas.set`, `canvas.patch`, `canvas.clear`, `widget.put`, `widget.patch`, `widget.remove`, `widget.clear` or `snapshot`, and on the home scope `home.pages` (clients with `surface.home.pages.v1` only). |
 | `surface_sync` | client → gateway | Ask for a `snapshot` (`scope: "home"` for the home screen). Send it after learning the session key and whenever `rev` skips. |
 | `surface_event` | client → gateway | `{action_id, widget_id?, request_id?}`: the user activated an `action` node. |
 | `surface_ack` | gateway → client | `{session_key?, action_id, widget_id?, request_id?, ok: true}`: a tap on an action with `mqtt` was published directly and made no turn (see Actions that publish MQTT directly). Clients that do not know it ignore it. |
 | `surface_check` | client → gateway | `{scope: "home", widget_id, item_id, done}`: the user ticked or unticked an item of a `checklist` on a home tile. Applied at once, without an agent turn: the tile is stored with that flag changed (schedule, width and place kept) and every home client gets the `widget.put`. Owner connections only. An unknown tile or item is answered with a home `snapshot`. |
-| `surface_dismiss` | client → gateway | `{scope: "home", widget_id}`: the user closed a home tile. Applied at once, without an agent turn. A tile with a refresh schedule keeps it and is marked `dismissed` (a `widget.put` with `dismissed: true`): clients hide it until its next change, which clears the flag. A tile without a schedule is removed (`widget.remove`). Owner connections only. An unknown id is answered with a home `snapshot`. |
+| `surface_dismiss` | client → gateway | `{scope: "home", widget_id}`: the user closed a home tile. Applied at once, without an agent turn. A tile with a refresh schedule keeps it and is marked `dismissed` (a `widget.put` with `dismissed: true`): clients hide it until its next change, which clears the flag. A tile without a schedule is removed (`widget.remove`). A placement-only entry (see Pages) is not dismissed: the sender gets a home `snapshot`. Owner connections only. An unknown id is answered with a home `snapshot`. |
+| `surface_place` | client → gateway | `{scope: "home", widget_id, page}`: the user moved a home tile to the page with that id. Applied at once, without an agent turn: the tile goes to the end of that page (see End of a page), its content and content timestamp are kept, and every home client gets the `widget.put` (an older client a snapshot when the tile is placement-only). A built-in tile with no home widget gets a placement-only entry. A tile already on that page changes nothing and the sender gets a home `snapshot`, so every `surface_place` is answered by a put or a snapshot. Owner connections only, bounded like `surface_dismiss`. A malformed tile or page id is refused with an error; an unknown tile or page id (a page name or number is not an id) is answered with a home `snapshot`. |
 | `entity_state`, `entity_command`, `entity_result` | both | Home device state and commands, for owner clients that declare `entities`. See Home devices. |
 | `client_call`, `client_result` | gateway → client, client → gateway | The agent's `Device` tool calling a tool the client declared. See Tools a client adds. |
 | `session_info` | gateway → client | For clients declaring `session.info.v1`: `{session_key?, model, model_is_default, provider, context_window, context_tokens, message_count, session_cost, busy, models:[{alias, model, provider, current, unavailable}], commands:[{name, args, description, confirm}]}`. Sent after `client_hello` and after every slash command. |

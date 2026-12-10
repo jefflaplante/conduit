@@ -55,6 +55,8 @@ type attachedDisplays struct {
 	names []string // distinct client names, sorted; may be empty
 	count int      // clients attached with a canvas
 	home  bool     // at least one of them is shown the home screen
+	// homePages: the home screen's pages, read only when home is true.
+	homePages []surface.Page
 	// entities: home devices are on and at least one of them declared the
 	// "entities" capability (EntitiesCapable).
 	entities bool
@@ -91,6 +93,10 @@ func (g *Gateway) displaysFor(sessionKey string) attachedDisplays {
 	}
 	g.ws.ClientMu.RUnlock()
 	out.homeTool = out.entities && g.tools != nil && g.tools.IsToolEnabled("Home")
+	if out.home {
+		// A load error leaves the default single page: no line.
+		out.homePages, _ = g.surface.HomePages()
+	}
 	sort.Strings(out.names)
 	if len(out.names) > 0 {
 		out.nodes = surface.ClientNodeLines(out.names)
@@ -122,6 +128,11 @@ func renderDisplayPrompt(d attachedDisplays) string {
 	b.WriteString("- Canvas: available. The Canvas tool draws on it and the result is seen immediately.\n")
 	if d.home {
 		b.WriteString("- Home screen: available. The Widget tool with slot \"home\" arranges its tiles.\n")
+		// Only with more than one page, so an unpaged home changes nothing.
+		// Page names are cleaned text (surface.CleanPageName).
+		if line := surface.HomePagesLine(d.homePages); line != "" {
+			b.WriteString("- Home pages: " + line + ".\n")
+		}
 	} else {
 		b.WriteString("- Home screen: not available to this client. The Widget tool still pins widgets to this conversation.\n")
 	}

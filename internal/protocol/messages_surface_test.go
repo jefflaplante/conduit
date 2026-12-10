@@ -66,6 +66,14 @@ func TestParseRichClientMessages(t *testing.T) {
 		t.Fatalf("event = %#v", ev)
 	}
 
+	place, err := ParseMessage([]byte(`{"type":"surface_place","scope":"home","widget_id":"weather","page":"energy"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, ok := place.(*SurfacePlace); !ok || p.Scope != "home" || p.WidgetID != "weather" || p.Page != "energy" {
+		t.Fatalf("place = %#v", place)
+	}
+
 	sync, err := ParseMessage([]byte(`{"type":"surface_sync","session_key":"s"}`))
 	if err != nil {
 		t.Fatal(err)

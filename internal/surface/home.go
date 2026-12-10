@@ -3,9 +3,6 @@ package surface
 import (
 	"encoding/json"
 	"fmt"
-	"hash/fnv"
-	"regexp"
-	"strconv"
 	"strings"
 	"sync"
 )
@@ -46,8 +43,10 @@ type HomePersister interface {
 }
 
 // HomeDeliverer pushes a home op to every client entitled to the home
-// screen and returns how many received it.
-type HomeDeliverer func(op *Op) int
+// screen, in the form each client takes (home_forms.go), and returns how
+// many received it. It is called with the hub's home lock held, so it must
+// not call back into the hub's home methods.
+type HomeDeliverer func(ch HomeChange) int
 
 // RefreshScheduler creates and removes the recurring job behind a tile's
 // Refresh. The gateway provides it on top of its scheduler.
@@ -63,6 +62,19 @@ type homeState struct {
 	persister HomePersister
 	deliver   HomeDeliverer
 	refresher RefreshScheduler
+	// pages is the page list (home_pages.go); nil until one was saved or
+	// made, which means DefaultHomePage alone.
+	pages       []Page // warnDropped is told the ids of saved tiles the load left out.
+	warnDropped func(ids []string)
+}
+
+// SetHomeLoadWarner installs fn, told once, when the saved home screen is
+// loaded, the ids of the saved tiles that were left out: a scene that no
+// longer validates, or a tile with no scene whose id is not a built-in one.
+func (h *Hub) SetHomeLoadWarner(fn func(ids []string)) {
+	h.home.mu.Lock()
+	h.home.warnDropped = fn
+	h.home.mu.Unlock()
 }
 
 // SetHomePersister installs the storage behind the home screen.
@@ -97,11 +109,41 @@ func (h *Hub) loadLocked() error {
 		h.home.loaded = true
 		return nil
 	}
+	var pages []Page
+	if pp, ok := h.home.persister.(HomePagesPersister); ok {
+		saved, err := pp.LoadHomePages()
+		if err != nil {
+			return fmt.Errorf("surface: could not load the home pages: %w", err)
+		}
+		if saved != nil {
+			pages = sanitizePages(saved)
+		}
+	}
 	widgets, err := h.home.persister.LoadHome()
 	if err != nil {
 		return fmt.Errorf("surface: could not load the home screen: %w", err)
 	}
-	h.home.store.restore(homeKey, widgets)
+	// A tile whose page is not in the list (removed by an older gateway, or
+	// the list could not be read) is on the first page.
+	known := pages
+	if known == nil {
+		known = []Page{DefaultHomePage}
+	}
+	restored := make([]*Widget, 0, len(widgets))
+	for _, w := range widgets {
+		if w == nil {
+			continue
+		}
+		c := *w
+		if c.Page != "" && pageIndex(known, c.Page) < 0 {
+			c.Page = ""
+		}
+		restored = append(restored, &c)
+	}
+	if dropped := h.home.store.restore(homeKey, restored); len(dropped) > 0 && h.home.warnDropped != nil {
+		h.home.warnDropped(dropped)
+	}
+	h.home.pages = pages
 	h.home.loaded = true
 	return nil
 }
@@ -124,6 +166,11 @@ func (h *Hub) DismissHome(id string) (res *Result, kept bool, err error) {
 	w, ok := h.HomeWidget(id)
 	if !ok {
 		return nil, false, fmt.Errorf("surface: no home tile %q", id)
+	}
+	if w.PlacementOnly() {
+		// Closing a built-in tile is each device's own choice; deleting its
+		// placement would move it back to page 1 on every device.
+		return nil, false, fmt.Errorf("surface: home tile %q is a placement of a built-in tile and is not dismissed", id)
 	}
 	if w.Refresh == nil || w.Hidden {
 		res, err = h.ApplyHome(&Op{Op: OpWidgetRemove, WidgetID: id})
@@ -247,6 +294,22 @@ func (h *Hub) applyHome(op *Op, dismissed bool) (*Result, error) {
 		w.UpdatedAt = ""
 		w.Dismissed = dismissed
 		prev := before[w.ID]
+		if w.Page != "" {
+			// A page reference (id, number or name) becomes the page's id.
+			pages := h.pagesLocked()
+			i, err := resolvePage(pages, w.Page)
+			if err != nil {
+				return nil, err
+			}
+			w.Page = pages[i].ID
+		} else if prev != nil {
+			w.Page = prev.Page // a plain update keeps the page
+		}
+		if w.Order == 0 && prev != nil {
+			// A put without an order keeps the tile's place, so a refresh
+			// does not undo where the user moved it.
+			w.Order = prev.Order
+		}
 		if w.Span < 0 || w.Span > MaxHomeSpan {
 			return nil, verr("widget.span", "is %d: a home tile is 1 to %d columns wide", w.Span, MaxHomeSpan)
 		}
@@ -309,9 +372,7 @@ func (h *Hub) applyHome(op *Op, dismissed bool) (*Result, error) {
 	}
 	res.Warnings = append(res.Warnings, h.syncRefreshLocked(op, before, after, cron)...)
 
-	if h.home.deliver != nil {
-		res.Delivered = h.home.deliver(op)
-	}
+	res.Delivered = h.emitLocked(op, before)
 	return res, nil
 }
 
@@ -412,93 +473,4 @@ func (h *Hub) HomeHasAction(actionID string) bool {
 		return false
 	}
 	return h.home.store.HasAction(homeKey, actionID)
-}
-
-var (
-	intervalPattern = regexp.MustCompile(`^([0-9]{1,2})([mhd])$`)
-	cronFieldChars  = regexp.MustCompile(`^[0-9*/,\-]+$`)
-	everyMinutes    = regexp.MustCompile(`^\*/([0-9]+)$`)
-)
-
-// Intervals a refresh may use. Five minutes is the floor: every refresh is
-// an agent turn.
-var (
-	refreshMinutes = []int{5, 10, 15, 20, 30}
-	refreshHours   = []int{1, 2, 3, 4, 6, 8, 12}
-)
-
-// RefreshSchedule turns a Refresh.Every into a five-field cron expression.
-// Interval forms are spread over the hour by a hash of the tile id, so
-// tiles on the same interval do not all fire in the same minute.
-func RefreshSchedule(every, id string) (string, error) {
-	every = strings.ToLower(strings.TrimSpace(every))
-	bad := func(msg string) (string, error) {
-		return "", verr("widget.refresh.every", "%s (use 5m, 10m, 15m, 20m, 30m, 1h, 2h, 3h, 4h, 6h, 8h, 12h, 1d, a five-field cron expression, or off)", msg)
-	}
-	if every == "" {
-		return bad("is required")
-	}
-	hash := fnv.New32a()
-	_, _ = hash.Write([]byte(id))
-	seed := int(hash.Sum32() % 3600)
-
-	if m := intervalPattern.FindStringSubmatch(every); m != nil {
-		n, _ := strconv.Atoi(m[1])
-		switch m[2] {
-		case "m":
-			if !containsInt(refreshMinutes, n) {
-				return bad("unsupported minute interval")
-			}
-			var minutes []string
-			for at := seed % n; at < 60; at += n {
-				minutes = append(minutes, strconv.Itoa(at))
-			}
-			return strings.Join(minutes, ",") + " * * * *", nil
-		case "h":
-			if !containsInt(refreshHours, n) {
-				return bad("unsupported hour interval")
-			}
-			if n == 1 {
-				return fmt.Sprintf("%d * * * *", seed%60), nil
-			}
-			return fmt.Sprintf("%d */%d * * *", seed%60, n), nil
-		default:
-			if n != 1 {
-				return bad("only 1d is supported for days")
-			}
-			return fmt.Sprintf("%d 6 * * *", seed%60), nil
-		}
-	}
-
-	fields := strings.Fields(every)
-	if len(fields) != 5 {
-		return bad("is not an interval or a five-field cron expression")
-	}
-	for _, f := range fields {
-		if !cronFieldChars.MatchString(f) {
-			return bad("cron fields may use only digits and * / , -")
-		}
-	}
-	minute := fields[0]
-	if minute == "*" {
-		return bad("runs every minute; the floor is every 5 minutes")
-	}
-	if m := everyMinutes.FindStringSubmatch(minute); m != nil {
-		if n, _ := strconv.Atoi(m[1]); n < 5 {
-			return bad("runs more often than every 5 minutes")
-		}
-	}
-	if strings.Count(minute, ",") >= 12 {
-		return bad("runs more often than every 5 minutes")
-	}
-	return strings.Join(fields, " "), nil
-}
-
-func containsInt(list []int, n int) bool {
-	for _, x := range list {
-		if x == n {
-			return true
-		}
-	}
-	return false
 }
