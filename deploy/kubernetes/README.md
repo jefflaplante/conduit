@@ -145,22 +145,23 @@ The gateway has no maintenance schedule of its own. Options:
 
 ## Backup and restore
 
-`conduit backup create` writes a consistent snapshot of `gateway.db` and
-`brain.db`, the config and the workspace, but not the rest of `/data`
-(`auth/token_secret`, `auth.json`, `tls/`, `config/`, `media/`, `tailnet/`).
-Back up the volumes too: CSI volume snapshots of both claims, or a tar stream:
+`conduit backup create` archives everything needed to restore the gateway:
+consistent snapshots of the databases, the config and its approved snapshot,
+`/workspace` and `/data` (token-signing key, `auth.json`, `tls/`, `config/`,
+`media/`, `tailnet/`, ...), safely while the pod runs. It leaves out logs,
+the pidfile and the derived search/vector indexes (DEPLOYMENT.md, "Backup and
+Restore"). The archive contains credentials and is created 0600:
 
 ```bash
-kubectl -n conduit exec conduit-0 -- conduit backup create --include-ssh-keys -o /data/backup.tar.gz
+umask 077   # the local copy is created owner-only
+kubectl -n conduit exec conduit-0 -- conduit backup create -o /data/backup.tar.gz
 kubectl -n conduit cp conduit-0:/data/backup.tar.gz ./conduit-backup.tar.gz
-kubectl -n conduit exec conduit-0 -- tar czf - -C /data --exclude ./backup.tar.gz . > conduit-data.tgz
 kubectl -n conduit exec conduit-0 -- rm /data/backup.tar.gz
 ```
 
-A tar of `/data` taken while the gateway runs can catch a database mid-write;
-the `backup create` archive is the consistent copy of the databases. Restore
-with the gateway scaled to 0, from the admin pod (`kubectl cp` the archive in,
-then `conduit backup restore`); `backup restore` refuses while a gateway
+CSI volume snapshots of both claims are an alternative. Restore with the
+gateway scaled to 0, from the admin pod (`kubectl cp` the archive in, then
+`conduit backup restore <archive>`); `backup restore` refuses while a gateway
 answers.
 
 ## AI provider authentication

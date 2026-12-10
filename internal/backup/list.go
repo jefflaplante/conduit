@@ -8,6 +8,8 @@ import (
 	"io"
 	"os"
 	"text/tabwriter"
+
+	"conduit/internal/backup/statedir"
 )
 
 // ListBackup inspects a backup archive and returns its contents.
@@ -39,9 +41,15 @@ func ListBackup(opts ListOptions) (*ListResult, error) {
 		}
 
 		if hdr.Name == "manifest.json" {
-			data, err := io.ReadAll(tr)
+			if manifestFound {
+				return nil, fmt.Errorf("archive has more than one manifest.json")
+			}
+			data, err := io.ReadAll(io.LimitReader(tr, maxManifestSize+1))
 			if err != nil {
 				return nil, fmt.Errorf("read manifest: %w", err)
+			}
+			if len(data) > maxManifestSize {
+				return nil, fmt.Errorf("manifest.json is larger than %d bytes", maxManifestSize)
 			}
 			m, err := UnmarshalManifest(data)
 			if err != nil {
@@ -81,6 +89,40 @@ func PrintListResult(result *ListResult, opts ListOptions) error {
 	fmt.Printf("Database size: %s\n", formatBytes(m.DatabaseInfo.Size))
 	fmt.Printf("Tables: %d\n", m.DatabaseInfo.TableCount)
 	fmt.Printf("Files: %d\n", len(result.Files))
+	if m.OriginalPaths.DataDir != "" {
+		fmt.Printf("Data directory: %s\n", m.OriginalPaths.DataDir)
+	}
+	for _, e := range m.External {
+		fmt.Printf("External: %s -> %s\n", e.Name, e.Path)
+	}
+	if m.ContainsSecrets {
+		fmt.Printf("Contains credentials: yes, %d entries (token-signing key, OAuth tokens and/or private keys; keep the archive private)\n", len(m.SecretEntries))
+	} else if m.Version != ManifestVersionV1 {
+		fmt.Println("Contains credentials: no (created with --no-secrets, or none present)")
+	}
+	if m.Version == ManifestVersionV1 {
+		fmt.Println("Format 1.0: databases, config, workspace and optional SSH keys/skills only; the data directory (token secret, OAuth, TLS, media) is not in this archive.")
+	}
+	if len(m.External) > 0 {
+		fmt.Println("External credentials are restored only with `backup restore --restore-external`.")
+	}
+	for _, w := range m.Warnings {
+		fmt.Printf("Warning: %s\n", w)
+	}
+	if len(m.Excluded) > 0 {
+		fmt.Println("\nLeft out:")
+		w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+		for _, x := range m.Excluded {
+			fmt.Fprintf(w, "  %s\t%s\n", x.Path, x.Reason)
+		}
+		w.Flush()
+	}
+	if m.Version != ManifestVersionV1 && opts.Verbose {
+		fmt.Println("\nData-directory exclusion rules:")
+		for _, r := range statedir.Rules {
+			fmt.Printf("  %s\n", r)
+		}
+	}
 
 	if opts.Verbose {
 		fmt.Println()
