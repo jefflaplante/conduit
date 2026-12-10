@@ -60,7 +60,7 @@ func TestHistory_RecordStatesTrim(t *testing.T) {
 	ctx := context.Background()
 	h := housekeeping.NewSQLHistory(db)
 	t0 := time.Date(2026, 3, 1, 3, 0, 0, 123456789, time.UTC)
-	for i := 0; i < housekeeping.KeepRunsPerTask+5; i++ {
+	for i := 0; i < housekeeping.KeepRunsPerTask+6; i++ {
 		out := housekeeping.OutcomeOK
 		if i%2 == 1 {
 			out = housekeeping.OutcomeFailed
@@ -88,7 +88,7 @@ func TestHistory_RecordStatesTrim(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := st["a_task"]
-	last := housekeeping.KeepRunsPerTask + 4 // odd: failed
+	last := housekeeping.KeepRunsPerTask + 5 // odd: failed
 	if a.LastRun == nil || a.LastRun.Summary != fmt.Sprintf("run %d", last) || a.FailStreak != 1 ||
 		a.LastSuccess == nil || a.LastSuccess.Summary != fmt.Sprintf("run %d", last-1) {
 		t.Fatalf("state = %+v / %+v / %d", a.LastRun, a.LastSuccess, a.FailStreak)
