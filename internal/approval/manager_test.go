@@ -228,8 +228,10 @@ func TestRequest_PromptsAndApproveRunsOnce(t *testing.T) {
 	if got := c.get(); len(got) != 1 {
 		t.Fatalf("reuse ran the action again: %v", got)
 	}
-	if !strings.Contains(ch.last().Text, "No pending approval") {
-		t.Fatalf("reuse should be rejected, got %q", ch.last().Text)
+	// The same human answering again is told how it ended, not that the
+	// code is wrong (thread sync Phase 3, M1).
+	if n := ch.last(); n.Kind != NoticeAnswered || n.Decision != DecisionApproved || n.Resolving {
+		t.Fatalf("reuse should be answered as already approved, got %+v", n)
 	}
 	rmu.Lock()
 	defer rmu.Unlock()

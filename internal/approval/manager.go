@@ -40,6 +40,10 @@ var ErrNonInteractive = errors.New("human approval required, but this turn has n
 // the approval prompt. The action is denied (fail closed).
 var ErrCannotPrompt = errors.New("human approval required, but the originating channel cannot be prompted")
 
+// ErrTurnStopped is returned when the turn asking for an approval was
+// stopped (or its context is done). Nothing is registered.
+var ErrTurnStopped = errors.New("human approval not requested: the turn that asked was stopped")
+
 // NonInteractiveError carries the non-interactive source (heartbeat, cron,
 // subagent, wake, unknown) for the model-facing error and the audit log.
 type NonInteractiveError struct{ Source string }
@@ -116,6 +120,8 @@ type Ticket struct {
 	// Principal is who the requesting turn acted for (principal.From on
 	// the request context), recorded for the audit.
 	Principal string
+	// TurnID is the requesting turn (Origin.TurnID; "" for none).
+	TurnID    string
 	CreatedAt time.Time
 	ExpiresAt time.Time
 }
@@ -140,6 +146,13 @@ type Resolution struct {
 	Decision Decision
 	Result   string // ExecuteFunc result on approve
 	Err      error  // ExecuteFunc error on approve
+	// By is the answering client's name (Inbound.By of the reply that
+	// bound the ticket); "" for an expiry, a revocation or an answer from
+	// a client without a name.
+	By string
+	// Reason is why a ticket was denied without a human "no"
+	// (ReasonTurnStopped, ReasonTooManyBadReplies); "" otherwise.
+	Reason string
 }
 
 // Inbound is a human message offered to HandleReply by a channel inbound path.
@@ -156,6 +169,9 @@ type Inbound struct {
 	// by the same principal: a member cannot approve an owner's action and
 	// the owner cannot approve a member's.
 	Principal principal.Principal
+	// By names the answering client (a rich client's hello name), for
+	// the record of who resolved the ticket. Never used for binding.
+	By string
 }
 
 // replyPrincipal is the principal ID a reply acts for.
@@ -186,6 +202,7 @@ type pending struct {
 	origin Origin
 	exec   ExecuteFunc
 	timer  *time.Timer
+	by     string // the answering client, set when a reply binds
 }
 
 // Manager tracks pending approvals. It is safe for concurrent use.
@@ -199,6 +216,11 @@ type Manager struct {
 	mu      sync.Mutex
 	pending map[string]*pending // by code
 	bad     map[string]int      // wrong-code replies per session
+	// recent: codes being carried out or resolved within RecentMemory
+	// (manager_reply.go); stopped: turns whose approvals were revoked
+	// (RevokeTurn), kept MaxTTL so a late request of theirs is refused.
+	recent  map[string]*recentCode
+	stopped map[string]time.Time
 	closed  bool
 
 	wg sync.WaitGroup
@@ -232,6 +254,8 @@ func NewManager(cfg Config) *Manager {
 		cancel:  cancel,
 		pending: make(map[string]*pending),
 		bad:     make(map[string]int),
+		recent:  make(map[string]*recentCode),
+		stopped: make(map[string]time.Time),
 	}
 }
 
@@ -270,6 +294,7 @@ func (m *Manager) Request(ctx context.Context, action Action, exec ExecuteFunc) 
 		ChannelID:   origin.ChannelID,
 		UserID:      origin.UserID,
 		Principal:   ctxPrincipal(ctx),
+		TurnID:      origin.TurnID,
 		CreatedAt:   now,
 		ExpiresAt:   now.Add(ttl),
 	}
@@ -280,9 +305,18 @@ func (m *Manager) Request(ctx context.Context, action Action, exec ExecuteFunc) 
 		m.mu.Unlock()
 		return nil, errors.New("approval: manager closed")
 	}
+	// A stopped turn asks no one: its approvals were revoked when it was
+	// stopped, and a tool that was still finishing must not add one.
+	if _, stopped := m.stopped[t.TurnID]; (t.TurnID != "" && stopped) || ctx.Err() != nil {
+		m.mu.Unlock()
+		m.audit("approval.refused_turn_stopped", &t, action, "source", origin.Source)
+		return nil, ErrTurnStopped
+	}
 	for {
 		t.Code = randomCode()
-		if _, dup := m.pending[t.Code]; !dup {
+		_, dup := m.pending[t.Code]
+		_, recent := m.recent[t.Code]
+		if !dup && !recent {
 			break
 		}
 	}
@@ -336,132 +370,6 @@ func isCodeShaped(s string) bool {
 		}
 	}
 	return letter && digit
-}
-
-// HandleReply must be called by every human inbound path BEFORE the message
-// is stored or queued for the model (i.e. before the per-session turn lock).
-// It returns true when the message was an approval reply and has been fully
-// consumed; the caller must then drop it. It never blocks on the model: an
-// approved action runs in its own goroutine.
-func (m *Manager) HandleReply(ctx context.Context, in Inbound) bool {
-	if m == nil {
-		return false
-	}
-	approve, code, ok := ParseReply(in.Text)
-	if !ok {
-		return false
-	}
-
-	m.mu.Lock()
-	p := m.pending[code]
-	bound := p != nil &&
-		p.ticket.SessionKey == in.SessionKey &&
-		p.ticket.UserID == in.UserID &&
-		p.ticket.ChannelID == in.ChannelID &&
-		p.ticket.Principal == replyPrincipal(ctx, in)
-	if !bound {
-		// Wrong/unknown code, or a code bound to another session/user.
-		m.bad[in.SessionKey]++
-		var revoked []*pending
-		if m.bad[in.SessionKey] >= m.cfg.MaxBadReplies {
-			for c, q := range m.pending {
-				if q.ticket.SessionKey == in.SessionKey {
-					q.timer.Stop()
-					delete(m.pending, c)
-					revoked = append(revoked, q)
-				}
-			}
-			delete(m.bad, in.SessionKey)
-		}
-		m.mu.Unlock()
-
-		m.log.Warn("approval reply rejected", "event", "approval.reply_rejected",
-			"code", code, "session_key", in.SessionKey, "channel_id", in.ChannelID,
-			"user_id", in.UserID, "reason", "no pending approval bound to this code/session")
-		msg := fmt.Sprintf("No pending approval matches code %s here (it may have expired or already been used). Nothing was approved.", code)
-		if len(revoked) > 0 {
-			msg += " Too many unmatched codes: all pending approvals in this session were cancelled."
-		}
-		m.notify(ctx, in.Notify, Notice{Text: msg})
-		for _, q := range revoked {
-			m.audit("approval.denied", &q.ticket, q.action, "reason", "too_many_bad_replies")
-			m.resolved(Resolution{Ticket: q.ticket, Action: q.action, Decision: DecisionDenied})
-		}
-		return true
-	}
-
-	// Single use: remove before acting so a second reply can never re-run it.
-	delete(m.pending, code)
-	p.timer.Stop()
-	delete(m.bad, in.SessionKey)
-	expired := !m.now().Before(p.ticket.ExpiresAt)
-	if approve && !expired {
-		m.wg.Add(1) // under mu so Close cannot race Wait with this Add
-	}
-	m.mu.Unlock()
-
-	switch {
-	case expired:
-		m.audit("approval.timeout", &p.ticket, p.action, "reason", "reply_after_expiry")
-		m.notify(ctx, p.origin.Notify, Notice{Text: fmt.Sprintf("Approval %s had expired. Nothing was done; ask the agent again if you still want this.", code)})
-		m.resolved(Resolution{Ticket: p.ticket, Action: p.action, Decision: DecisionExpired})
-	case !approve:
-		m.audit("approval.denied", &p.ticket, p.action, "reason", "human_denied")
-		m.notify(ctx, p.origin.Notify, Notice{Text: fmt.Sprintf("Denied (%s): %s. Nothing was done.", code, p.action.Title)})
-		m.resolved(Resolution{Ticket: p.ticket, Action: p.action, Decision: DecisionDenied})
-	default:
-		m.audit("approval.approved", &p.ticket, p.action)
-		go m.run(p)
-	}
-	return true
-}
-
-func (m *Manager) run(p *pending) {
-	defer m.wg.Done()
-	ctx, cancel := context.WithTimeout(m.base, m.cfg.ExecTimeout)
-	defer cancel()
-
-	var (
-		result string
-		err    error
-	)
-	func() {
-		defer func() {
-			if r := recover(); r != nil {
-				err = fmt.Errorf("approved action panicked: %v", r)
-			}
-		}()
-		result, err = p.exec(ctx, p.ticket)
-	}()
-
-	var text string
-	if err != nil {
-		m.audit("approval.execute_failed", &p.ticket, p.action, "error", err.Error())
-		text = fmt.Sprintf("Approved (%s), but the action failed: %v", p.ticket.Code, err)
-	} else {
-		m.audit("approval.executed", &p.ticket, p.action)
-		text = fmt.Sprintf("Approved (%s) and done: %s", p.ticket.Code, p.action.Title)
-		if result != "" {
-			text += "\n" + truncate(result, 500)
-		}
-	}
-	m.notify(ctx, p.origin.Notify, Notice{Text: text})
-	m.resolved(Resolution{Ticket: p.ticket, Action: p.action, Decision: DecisionApproved, Result: result, Err: err})
-}
-
-func (m *Manager) expire(code, id string) {
-	m.mu.Lock()
-	p := m.pending[code]
-	if p == nil || p.ticket.ID != id {
-		m.mu.Unlock()
-		return
-	}
-	delete(m.pending, code)
-	m.mu.Unlock()
-
-	m.audit("approval.timeout", &p.ticket, p.action, "reason", "ttl_elapsed")
-	m.notify(m.base, p.origin.Notify, Notice{Text: fmt.Sprintf("Approval %s expired without an answer. Nothing was done.", code)})
-	m.resolved(Resolution{Ticket: p.ticket, Action: p.action, Decision: DecisionExpired})
 }
 
 func (m *Manager) remove(code, id string) {
@@ -579,6 +487,7 @@ func promptNotice(t Ticket, a Action, ttl time.Duration, requestText string) Not
 	b.WriteString("\nOnly you can approve this; the agent cannot.")
 	return Notice{
 		Text: b.String(),
+		Kind: NoticePrompt,
 		Code: t.Code,
 		Choices: []Choice{
 			{Label: "Approve", Reply: "YES " + t.Code},
