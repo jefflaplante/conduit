@@ -291,34 +291,35 @@ func TestMemberCommandsAreLimited(t *testing.T) {
 	}
 }
 
-func TestOwnerWhenMembersAndRefuseMemberTokens(t *testing.T) {
+// Low(1): member tokens are refused on counters and test turns; owner and
+// automation tokens keep their access whether or not members exist.
+func TestRefuseMemberTokens(t *testing.T) {
 	gw, _ := newTestGatewayWithSessions(t)
 	ok := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
-	call := func(h http.Handler, md map[string]string) int {
+	call := func(md map[string]string) int {
 		req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
 		req = req.WithContext(context.WithValue(req.Context(), middleware.AuthContextKey, &middleware.AuthInfo{ClientName: "c", Metadata: md}))
 		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, req)
+		gw.refuseMemberTokens(ok).ServeHTTP(rec, req)
 		return rec.Code
 	}
-	automation := map[string]string{"role": "automation"}
 	member := map[string]string{"role": "member", "principal": "m_ana"}
-	// No members: unchanged.
-	if code := call(gw.ownerWhenMembers(ok), automation); code != http.StatusOK {
-		t.Fatalf("no members: automation got %d", code)
-	}
-	enableTestMembers(t, gw, "m_ana")
-	if code := call(gw.ownerWhenMembers(ok), automation); code != http.StatusForbidden {
-		t.Fatalf("with members: automation got %d", code)
-	}
-	if code := call(gw.ownerWhenMembers(ok), map[string]string{"role": "owner"}); code != http.StatusOK {
-		t.Fatalf("with members: owner got %d", code)
-	}
-	if code := call(gw.refuseMemberTokens(ok), member); code != http.StatusForbidden {
-		t.Fatalf("member token on a refused endpoint got %d", code)
-	}
-	if code := call(gw.refuseMemberTokens(ok), automation); code != http.StatusOK {
-		t.Fatalf("automation token on /api/test/message got %d", code)
+	for _, withMembers := range []bool{false, true} {
+		if withMembers {
+			enableTestMembers(t, gw, "m_ana")
+		}
+		if code := call(map[string]string{"role": "automation"}); code != http.StatusOK {
+			t.Fatalf("members=%v: automation got %d", withMembers, code)
+		}
+		if code := call(map[string]string{"role": "owner"}); code != http.StatusOK {
+			t.Fatalf("members=%v: owner got %d", withMembers, code)
+		}
+		if code := call(member); code != http.StatusForbidden {
+			t.Fatalf("members=%v: member got %d", withMembers, code)
+		}
+		if code := call(map[string]string{"role": "member"}); code != http.StatusForbidden {
+			t.Fatalf("members=%v: member token without principal got %d", withMembers, code)
+		}
 	}
 	if p := httpPrincipal(&middleware.AuthInfo{Metadata: member}); p.ID != "m_ana" {
 		t.Fatalf("httpPrincipal(member) = %v", p)
@@ -424,5 +425,105 @@ func TestMemberToolGateAudit(t *testing.T) {
 	setMemberDisabled(t, root, "m_ana")
 	if err := g.AdmitMemberTool(ctx, ana, "WebSearch"); err == nil {
 		t.Fatal("a disabled member's tool call was admitted")
+	}
+}
+
+// M2: the owner's TUI and WS session management never read, list or
+// clear a member's session.
+func TestOwnerInterfacesSkipMemberSessions(t *testing.T) {
+	c, store := newTestDirectClient(t)
+	ana, err := store.GetOrCreateSessionByKey("ws_ana", c.userID, "tui_"+c.userID) // even under the owner's user id
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.StampSessionPrincipal(ana.Key, "m_ana"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.AddMessage(ana.Key, "user", "member text", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.SwitchSession(ana.Key); err == nil {
+		t.Fatal("TUI switched to a member's session")
+	}
+	if err := c.SendChatWithID(ana.Key, "hello", "r1"); err == nil {
+		t.Fatal("TUI chatted in a member's session")
+	}
+	for _, cmd := range []string{"reset", "status", "context"} {
+		if err := c.SendCommand(ana.Key, cmd, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if msgs, _ := store.GetMessages(ana.Key, 10); len(msgs) != 1 {
+		t.Fatalf("the TUI changed a member's session: %d messages", len(msgs))
+	}
+	if err := c.ListSessions(); err != nil {
+		t.Fatal(err)
+	}
+
+	owner := newTestWSClient("o")
+	if _, ok := wsUserID(owner, "principal:m_ana"); ok {
+		t.Fatal("the owner's WS client may act as a member's identity")
+	}
+}
+
+// M3(d): a chat converted between principals starts a fresh session; the
+// old one keeps its principal and is not reused.
+func TestChannelChatConversionStartsFreshSession(t *testing.T) {
+	gw, store, p := newPrincipalGateway(t)
+	enableTestMembers(t, gw, "m_ana")
+	gw.handleIncomingMessage(context.Background(), &protocol.IncomingMessage{ChannelID: "telegram", UserID: "88", Text: "owner here"})
+	ownerSess := p.last(t).session
+	gw.handleIncomingMessage(context.Background(), &protocol.IncomingMessage{ChannelID: "telegram", UserID: "88", Text: "member now", Principal: "m_ana"})
+	memberSess := p.last(t).session
+	if memberSess == ownerSess {
+		t.Fatal("the member's message ran in the owner's session")
+	}
+	if rec := recordedPrincipal(t, store, ownerSess); rec != "owner" {
+		t.Fatalf("old session principal = %q", rec)
+	}
+	if rec := recordedPrincipal(t, store, memberSess); rec != "m_ana" {
+		t.Fatalf("new session principal = %q", rec)
+	}
+	// /reset from the member acts on the member's session only.
+	gw.handleIncomingMessage(context.Background(), &protocol.IncomingMessage{ChannelID: "telegram", UserID: "88", Text: "/reset", Principal: "m_ana"})
+	if msgs, _ := store.GetMessages(ownerSess, 10); len(msgs) == 0 {
+		t.Fatal("the member's /reset cleared the owner's session")
+	}
+	// Back to the owner: the owner's session again, not the member's.
+	gw.handleIncomingMessage(context.Background(), &protocol.IncomingMessage{ChannelID: "telegram", UserID: "88", Text: "owner again"})
+	if got := p.last(t).session; got != ownerSess {
+		t.Fatalf("owner message ran in %s, want %s", got, ownerSess)
+	}
+}
+
+// Low(5): with no members the owner's queries carry no member filter and
+// never list member sessions; with members they filter in SQL.
+func TestOwnerQueries_NoMemberCostWithoutMembers(t *testing.T) {
+	gw, store := newTestGatewayWithSessions(t)
+	calls := 0
+	o := &ownerSearcher{hasMembers: func() bool { return false }, memberSessions: func() (map[string]bool, error) {
+		calls++
+		return nil, nil
+	}}
+	if keys, ok := o.exclusions(); !ok || keys != nil || calls != 0 {
+		t.Fatalf("no members: keys=%v ok=%v lookups=%d", keys, ok, calls)
+	}
+	store.SetHasMembers(func() bool { return false })
+	ana := mustSession(t, store, "ws_ana", "principal:m_ana", "websocket")
+	_, _ = store.StampSessionPrincipal(ana.Key, "m_ana")
+	all, _ := store.ListOwnerSessions(10)
+	store.SetHasMembers(gw.hasMembers)
+	enableTestMembers(t, gw, "m_ana")
+	filtered, _ := store.ListOwnerSessions(10)
+	if len(all) != 1 || len(filtered) != 0 {
+		t.Fatalf("unfiltered %d, filtered %d", len(all), len(filtered))
+	}
+	// LIMIT applies after the filter: the owner still gets its sessions.
+	for i := 0; i < 3; i++ {
+		mustSession(t, store, "telegram_o"+string(rune('a'+i)), "42", "telegram")
+	}
+	got, _ := store.ListOwnerSessions(2)
+	if len(got) != 2 {
+		t.Fatalf("owner sessions with LIMIT 2 = %d", len(got))
 	}
 }

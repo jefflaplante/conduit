@@ -100,4 +100,9 @@ type SandboxConfig struct {
 type WebToolsConfig struct {
 	BlockPrivateNetworks bool     `json:"block_private_networks,omitempty"`
 	AllowedHosts         []string `json:"allowed_hosts,omitempty"` // "ip:port" or "localhost:port"; port may be "*"
+	// MemberDeny adds networks (CIDRs, IP literals) and host names that a
+	// household member's fetches never reach, on top of private ranges and
+	// this host's own networks; for the home's public address (hairpin
+	// NAT), which the gateway cannot detect.
+	MemberDeny []string `json:"member_deny,omitempty"`
 }

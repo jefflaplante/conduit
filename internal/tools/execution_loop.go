@@ -127,6 +127,10 @@ func (e *ExecutionEngine) runToolLoop(ctx context.Context, ts *turnState) (*Conv
 		if limit := e.maxChainsFor(ctx); depth >= limit {
 			return e.chainLimitResponse(ts, limit), nil
 		}
+		// A member whose spend reached a cap during this turn stops here.
+		if msg := roundGuardStop(ctx); msg != "" {
+			return &ConversationResponse{Content: msg, Usage: ts.budget.usageSnapshot(), Steps: depth + 1, ChainDepth: depth}, nil
+		}
 
 		e.logChainDepth(depth, tb) // conduit-8ba7 sunset: log-only telemetry
 

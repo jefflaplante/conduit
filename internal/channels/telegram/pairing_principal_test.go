@@ -177,3 +177,54 @@ func TestApprovePairingAsMemberAndSupersede(t *testing.T) {
 		t.Fatal("supersede accepted the owner")
 	}
 }
+
+// M3(b): converting a chat supersedes the user's earlier pairings for the
+// other principal; disabling the member then leaves the chat unpaired (no
+// older owner row takes over); disagreeing approved rows fail closed.
+func TestPairingConversionAndRevoke(t *testing.T) {
+	pm, db := setupTestPairingManager(t)
+	ps := NewPairingStorage(db)
+	const user = "555000111"
+	code1, _ := pm.GeneratePairingCode(user)
+	if err := pm.ApprovePairing(code1); err != nil {
+		t.Fatal(err)
+	}
+	code2, err := pm.GeneratePairingCode(user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ps.ApprovePairingAs(code2, "m_ana"); err != nil {
+		t.Fatal(err)
+	}
+	var approved int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM telegram_pairings WHERE user_id = ? AND status = 'approved'`, user).Scan(&approved); err != nil {
+		t.Fatal(err)
+	}
+	if approved != 1 {
+		t.Fatalf("%d approved rows after conversion, want 1", approved)
+	}
+	if got, err := pm.PairingPrincipal(user); err != nil || got.ID != "m_ana" {
+		t.Fatalf("converted chat = %+v, %v", got, err)
+	}
+	if _, err := SupersedePrincipalPairings(db, "m_ana"); err != nil {
+		t.Fatal(err)
+	}
+	if paired, _ := pm.IsUserPaired(user); paired {
+		t.Fatal("an older owner pairing took over after the member was disabled")
+	}
+
+	// Rows that disagree (written by hand) are refused, not guessed.
+	if _, err := db.Exec(`UPDATE telegram_pairings SET status = 'approved' WHERE user_id = ?`, user); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pm.PairingPrincipal(user); err == nil {
+		t.Fatal("disagreeing approved pairings resolved to a principal")
+	}
+	n, err := RevokeUserPairings(db, user)
+	if err != nil || n != 2 {
+		t.Fatalf("revoke = %d, %v", n, err)
+	}
+	if paired, _ := pm.IsUserPaired(user); paired {
+		t.Fatal("revoked user still paired")
+	}
+}

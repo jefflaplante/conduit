@@ -37,6 +37,15 @@ type Policy struct {
 	// "host:port" where host is an IP literal or "localhost" (any loopback
 	// address) and port is a number or "*".
 	AllowedHosts []string
+	// DenyPrefixes are blocked always; AllowedHosts cannot re-open them.
+	DenyPrefixes []netip.Prefix
+	// DenyHosts are host names blocked always (exact, case-insensitive, or
+	// any subdomain of an entry written ".example.net").
+	DenyHosts []string
+	// LocalPrefixes, when set, returns prefixes blocked always: the host's
+	// own interface networks (HostPrefixes), so a fetch cannot reach this
+	// machine or its LAN segments by a public or global address.
+	LocalPrefixes func() []netip.Prefix
 }
 
 type allowEntry struct {
@@ -181,6 +190,10 @@ func (p Policy) Check(ip netip.Addr, port int) error {
 		return fmt.Errorf("%w: %s is link-local/unspecified/multicast", ErrBlockedAddress, ip)
 	}
 
+	if err := p.checkDenied(ip); err != nil {
+		return err
+	}
+
 	loopback := ip.IsLoopback()
 	private := ip.IsPrivate() || cgnat.Contains(ip)
 	if !loopback && !(private && p.BlockPrivate) {
@@ -234,6 +247,9 @@ func (d *Dialer) DialContext(ctx context.Context, network, addr string) (net.Con
 		return nil, fmt.Errorf("invalid port %q: %w", portStr, err)
 	}
 
+	if err := d.Policy.checkHost(host); err != nil {
+		return nil, err
+	}
 	var ips []netip.Addr
 	if ip, err := netip.ParseAddr(strings.Trim(host, "[]")); err == nil {
 		ips = []netip.Addr{ip}

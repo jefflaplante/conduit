@@ -180,6 +180,11 @@ func (g *Gateway) handleWebSocketSessionSwitch(client *Client, msg *protocol.Ses
 
 		var sessionInfos []protocol.SessionInfo
 		for _, s := range sessions {
+			// Only the member lists a member's sessions (a Telegram
+			// member's sessions carry the chat's user ID).
+			if !wsCanAccessSession(client, &s) {
+				continue
+			}
 			// Determine origin tag from channel ID
 			origin := "TUI"
 			if strings.HasPrefix(s.ChannelID, "telegram") {

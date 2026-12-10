@@ -20,10 +20,22 @@ import (
 func (g *Gateway) handleCommand(ctx context.Context, msg *protocol.IncomingMessage, session *sessions.Session) bool {
 	text := strings.TrimSpace(msg.Text)
 
-	// Multi-user phase 1: a member's chat gets only the member commands.
-	if p, _ := principal.From(ctx); p.IsMember() && strings.HasPrefix(text, "/") && !memberCommandAllowed(text) {
-		g.sendCommandResponse(msg, memberCommandRefusal)
-		return true
+	// Multi-user phase 1: a member's chat gets only the member commands,
+	// and no command acts on a session of another principal when either
+	// side is a member (/reset, /goodbye, /context ...).
+	if p, _ := principal.From(ctx); strings.HasPrefix(text, "/") {
+		if p.IsMember() && !memberCommandAllowed(text) {
+			g.sendCommandResponse(msg, memberCommandRefusal)
+			return true
+		}
+		if p.IsMember() && memberHelp(text) {
+			g.sendCommandResponse(msg, memberHelpText)
+			return true
+		}
+		if sp, rec := sessionPrincipal(session); rec && sp != p && (sp.IsMember() || p.IsMember()) {
+			g.sendCommandResponse(msg, errForeignSession.Error())
+			return true
+		}
 	}
 
 	// Check for /goodbye or /end commands (SPAR reflection + session end)

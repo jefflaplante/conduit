@@ -16,6 +16,9 @@ func (e *ExecutionEngine) ExecuteToolCalls(ctx context.Context, calls []ai.ToolC
 	if len(calls) == 0 {
 		return nil, nil
 	}
+	if refused := memberFetchOverflow(ctx, calls); refused != nil {
+		return e.executeWithRefusals(ctx, calls, refused)
+	}
 
 	// conduit-31jg.39: each call gets its own deadline in executeSingle
 	// (callTimeout) instead of one e.timeout shared by the whole batch.

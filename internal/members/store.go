@@ -97,9 +97,9 @@ func (s *Store) currentLocked() (*File, error) {
 	return f, nil
 }
 
-// Any reports whether the install has members, or might: an unreadable
-// registry counts as having members, so owner-only-when-members gates fail
-// closed.
+// Any reports whether the install has or had members (a removed member's
+// sessions still exist), or might: an unreadable registry counts as yes,
+// so member-session filters fail closed.
 func (s *Store) Any() bool {
 	if s == nil {
 		return false
@@ -110,7 +110,7 @@ func (s *Store) Any() bool {
 	if err != nil {
 		return true
 	}
-	return len(f.Members) > 0
+	return len(f.Members) > 0 || len(f.Removed) > 0
 }
 
 // Lookup returns member id from the current registry.

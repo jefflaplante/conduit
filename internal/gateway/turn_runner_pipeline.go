@@ -57,7 +57,11 @@ func (r *TurnRunner) runLocked(ctx, parentCtx context.Context, req TurnRequest, 
 	// Phase 1: a member's turn is checked against the registry and its
 	// limits before anything is stored or sent to a model, and no turn
 	// crosses between a member's session and anyone else's.
-	ctx, sink, admitErr := r.admitPrincipal(ctx, session, req, sink)
+	ctx, sink, settle, admitErr := r.admitPrincipal(ctx, session, req, sink)
+	if settle != nil {
+		// Charges a member turn however it ends, panics included.
+		defer settle()
+	}
 	if admitErr != nil {
 		sink.Finish(parentCtx, &TurnResult{Err: admitErr})
 		return nil
@@ -135,7 +139,11 @@ func (r *TurnRunner) runLocked(ctx, parentCtx context.Context, req TurnRequest, 
 	// Turn context.
 	ctx = types.WithRequestContext(ctx, req.ChannelID, req.UserID, key)
 	ctx = types.WithTopicPrompt(ctx, topicPrompt)
-	if r.displayPrompt != nil {
+	switch {
+	case isMember && r.memberDisplayPrompt != nil:
+		// No owner-declared client tools or node types, no home screen.
+		ctx = types.WithDisplayPrompt(ctx, r.memberDisplayPrompt(session))
+	case !isMember && r.displayPrompt != nil:
 		ctx = types.WithDisplayPrompt(ctx, r.displayPrompt(session))
 	}
 	// conduit-31jg.88: tools cap their timeout once a drain begins.

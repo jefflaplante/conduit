@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -208,5 +209,81 @@ func TestDebugBufferSkipsMembers(t *testing.T) {
 	}
 	if e.debugBufferFor(principal.With(context.Background(), principal.Owner)) == nil {
 		t.Fatal("owner turn lost the debug buffer")
+	}
+}
+
+// H1: a round guard that reports a spent budget ends the loop before the
+// next round; the rounds already run stay counted.
+func TestHandleToolCallFlow_RoundGuardStopsLoop(t *testing.T) {
+	registry := NewMockRegistry()
+	var ran int64
+	registry.AddTool(&MockTool{name: "ok_a", parameters: map[string]interface{}{"type": "object"},
+		executeFunc: func(ctx context.Context, args map[string]interface{}) (*ToolResult, error) {
+			atomic.AddInt64(&ran, 1)
+			return &ToolResult{Success: true, Content: "a"}, nil
+		}})
+	engine := NewExecutionEngine(registry, 1, 30*time.Second, 25)
+	p := ai.NewMockProvider("m")
+	call := []ai.ToolCall{{ID: "x", Name: "ok_a", Args: map[string]interface{}{}}}
+	p.SetResponses([]ai.MockResponse{{ToolCalls: call}, {ToolCalls: call}, {ToolCalls: call}, {Content: "done"}})
+	rounds := 0
+	ctx := WithRoundGuard(context.Background(), func() string {
+		rounds++
+		if rounds > 2 {
+			return "limit reached"
+		}
+		return ""
+	})
+	resp, err := engine.HandleToolCallFlow(ctx, p, chainReq("go"), &ai.GenerateResponse{ToolCalls: call})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.Content != "limit reached" {
+		t.Fatalf("content = %q", resp.Content)
+	}
+	if got := atomic.LoadInt64(&ran); got != 2 {
+		t.Fatalf("tool ran %d times, want 2", got)
+	}
+}
+
+// H1(e): a member's round runs at most memberMaxFetchesPerRound WebFetch
+// calls; the rest are refused in place, other tools are untouched.
+func TestExecuteToolCalls_MemberFetchCap(t *testing.T) {
+	registry := NewMockRegistry()
+	var fetches int64
+	registry.AddTool(&MockTool{name: "WebFetch", executeFunc: func(ctx context.Context, args map[string]interface{}) (*ToolResult, error) {
+		atomic.AddInt64(&fetches, 1)
+		return &ToolResult{Success: true}, nil
+	}})
+	registry.AddTool(&MockTool{name: "WebSearch"})
+	engine := NewExecutionEngine(registry, 8, 30*time.Second, 25)
+	var calls []ai.ToolCall
+	for i := 0; i < 6; i++ {
+		calls = append(calls, ai.ToolCall{ID: fmt.Sprint(i), Name: "WebFetch"})
+	}
+	calls = append(calls, ai.ToolCall{ID: "s", Name: "WebSearch"})
+	res, err := engine.ExecuteToolCalls(memberCtx(t), calls)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res) != len(calls) || atomic.LoadInt64(&fetches) != memberMaxFetchesPerRound {
+		t.Fatalf("%d results, %d fetches", len(res), fetches)
+	}
+	for i, r := range res {
+		if r.ToolCall.ID != calls[i].ID {
+			t.Fatalf("result %d is for call %s", i, r.ToolCall.ID)
+		}
+		refused := r.Result != nil && r.Result.ErrorDetails != nil && r.Result.ErrorDetails.Type == "rate_limited"
+		if refused != (i >= memberMaxFetchesPerRound && i < 6) {
+			t.Fatalf("call %d refused=%v", i, refused)
+		}
+	}
+	// The owner is not capped.
+	atomic.StoreInt64(&fetches, 0)
+	if _, err := engine.ExecuteToolCalls(principal.With(context.Background(), principal.Owner), calls); err != nil {
+		t.Fatal(err)
+	}
+	if atomic.LoadInt64(&fetches) != 6 {
+		t.Fatalf("owner fetches = %d", fetches)
 	}
 }

@@ -461,6 +461,11 @@ func New(cfg *config.Config) (*Gateway, error) {
 	gw.actionMQTT.audit = initToolPolicy(cfg, toolsRegistry, logger)
 	// Multi-user phase 1: member tool quotas and audit at ExecuteTool.
 	gw.members, gw.memberAudit = initMembers(cfg, logger)
+	// Owner searches and listings filter members' sessions only once the
+	// install has (or had) members; before that their SQL is unchanged.
+	if gw.sessions != nil {
+		gw.sessions.SetHasMembers(gw.hasMembers)
+	}
 	toolsRegistry.SetMemberToolGate(gatewayMemberGate{gw})
 	if gw.mqttService != nil {
 		gw.actionMQTT.svc = mqtt.NewServiceAdapter(gw.mqttService)

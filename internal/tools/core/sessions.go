@@ -58,7 +58,7 @@ func (t *SessionsListTool) Execute(ctx context.Context, args map[string]interfac
 	}
 
 	// Get active sessions
-	activeSessions, err := t.services.SessionStore.ListActiveSessions(limit)
+	activeSessions, err := t.services.SessionStore.ListOwnerSessions(limit)
 	if err != nil {
 		return &types.ToolResult{
 			Success: false,
@@ -70,11 +70,6 @@ func (t *SessionsListTool) Execute(ctx context.Context, args map[string]interfac
 	cutoffTime := time.Now().Add(-time.Duration(activeMinutes) * time.Minute)
 	var filteredSessions []sessions.Session
 	for _, session := range activeSessions {
-		// Members' conversations are not listed to anyone else
-		// (multi-user design AUTO-1; members have no SessionsList).
-		if sessions.IsMemberSession(&session) {
-			continue
-		}
 		if session.UpdatedAt.After(cutoffTime) {
 			filteredSessions = append(filteredSessions, session)
 		}

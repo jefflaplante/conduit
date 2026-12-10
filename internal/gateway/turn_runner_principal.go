@@ -34,8 +34,19 @@ func (r *TurnRunner) turnPrincipal(session *sessions.Session, req TurnRequest) p
 	}
 	switch {
 	case !recorded:
-		if _, err := r.sessions.StampSessionPrincipal(session.Key, req.Principal.ID); err != nil {
+		got, err := r.sessions.StampSessionPrincipal(session.Key, req.Principal.ID)
+		if err != nil {
 			r.logger.Warn("turn: could not record the session principal", "session_key", session.Key, "error", err)
+			break
+		}
+		// The stored value decides who the session belongs to: another
+		// turn may have recorded a different principal first. Keep it on
+		// the session the rest of this turn reads (admitPrincipal refuses
+		// a turn that crosses principals when a member is involved).
+		session.Context = withContextValue(session.Context, sessions.ContextPrincipal, got)
+		if got != req.Principal.ID {
+			r.logger.Warn("turn: session already recorded for another principal", "session_key", session.Key,
+				"principal", req.Principal.ID, "session_principal", got)
 		}
 	case stored != req.Principal:
 		r.logger.Info("turn: principal differs from the session's", "session_key", session.Key,
@@ -59,4 +70,15 @@ func sessionPrincipal(session *sessions.Session) (p principal.Principal, recorde
 		return principal.System, true
 	}
 	return p, true
+}
+
+// withContextValue returns a copy of ctx with key set (the session's map
+// may be shared with a cache).
+func withContextValue(ctx map[string]string, key, value string) map[string]string {
+	out := make(map[string]string, len(ctx)+1)
+	for k, v := range ctx {
+		out[k] = v
+	}
+	out[key] = value
+	return out
 }

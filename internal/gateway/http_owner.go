@@ -59,20 +59,6 @@ func httpPrincipal(info *middleware.AuthInfo) principal.Principal {
 	return auth.TokenPrincipal(info.Metadata)
 }
 
-// ownerWhenMembers requires an owner-role token once the install has
-// members (or an unreadable registry), and changes nothing before that
-// (multi-user phase 1).
-func (g *Gateway) ownerWhenMembers(next http.Handler) http.Handler {
-	owner := g.requireOwnerRole(next)
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if g.hasMembers() {
-			owner.ServeHTTP(w, r)
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
-}
-
 // refuseMemberTokens refuses member-role tokens (multi-user phase 1).
 func (g *Gateway) refuseMemberTokens(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

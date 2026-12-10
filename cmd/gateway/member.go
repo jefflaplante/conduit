@@ -233,7 +233,9 @@ registry entry. With --purge, also delete <data_dir>/members/<id>/ (their
 usage ledger) after you type the member id to confirm.
 
 Their conversations stay in the gateway database, still marked as theirs
-and still hidden from the owner's tools.`,
+and still hidden from the owner's tools. The registry keeps a tombstone:
+the id is never given to another member, so no later member can reach
+those conversations.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id, err := members.IDFromSlug(args[0])
@@ -258,7 +260,7 @@ and still hidden from the owner's tools.`,
 			if err := revokeMemberAccess(out, id); err != nil {
 				return fmt.Errorf("%w; the registry entry was kept", err)
 			}
-			if err := f.Remove(id); err != nil {
+			if err := f.Remove(id, time.Now()); err != nil {
 				return err
 			}
 			if err := members.Save(path, f); err != nil {

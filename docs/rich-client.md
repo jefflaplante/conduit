@@ -1747,8 +1747,12 @@ token from `conduit member invite <name>` (`role: member`, client name and
   blocked, StatusUpdate, Canvas, Widget for its own conversation) and a
   prompt without any of the owner's context;
 - never receives the home screen, home devices, client node or tool
-  declarations, or MQTT action bindings, and cannot upload media or use
-  voice;
+  declarations, saved views or MQTT action bindings, and cannot upload
+  media or use voice; `GET /api/media/<id>` answers it only for images on
+  its own conversations' surfaces, and its scenes cannot reuse a stored
+  image id (give the url again);
+- runs one turn at a time across all of the member's sessions (another is
+  refused, not queued) and is told when a spending limit ends a turn;
 - may answer only its own approval prompts;
 - is closed (code 4403) as soon as the member is disabled, removed or
   expires, or its token is revoked.

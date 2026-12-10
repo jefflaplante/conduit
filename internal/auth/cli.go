@@ -172,6 +172,9 @@ func createToken(config *CLIConfig, clientName, expiresIn, role string) error {
 		// `conduit member invite` checks the registry and mints it.
 		return fmt.Errorf("member tokens are created with `conduit member invite <name>`")
 	}
+	if err := checkClientName(clientName); err != nil {
+		return err
+	}
 
 	// Parse expiration if provided
 	var expiresAt *time.Time

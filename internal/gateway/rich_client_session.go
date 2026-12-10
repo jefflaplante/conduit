@@ -71,6 +71,9 @@ func (g *Gateway) sendSessionInfoState(client *Client, sessionKey string, turnEn
 		}
 	}
 	info := g.buildSessionInfo(session)
+	if client.TurnPrincipal().IsMember() {
+		info.Commands = memberSessionCommands() // multi-user phase 1
+	}
 	info.BaseMessage = protocol.BaseMessage{
 		Type:      protocol.TypeSessionInfo,
 		ID:        fmt.Sprintf("si_%d", time.Now().UnixNano()),

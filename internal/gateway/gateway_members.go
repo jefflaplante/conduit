@@ -12,6 +12,7 @@ import (
 	"conduit/internal/datadir"
 	"conduit/internal/members"
 	"conduit/internal/principal"
+	"conduit/internal/protocol"
 	"conduit/internal/sessions"
 	"conduit/internal/tools/types"
 )
@@ -127,20 +128,34 @@ func (m gatewayMemberGate) RecordMemberTool(ctx context.Context, p principal.Pri
 // gatewayTurnMembers is the TurnRunner's view of the members registry.
 type gatewayTurnMembers struct{ g *Gateway }
 
-func (m gatewayTurnMembers) AdmitMemberTurn(p principal.Principal, model string) (members.Member, error) {
+func (m gatewayTurnMembers) AdmitMemberTurn(p principal.Principal, model string) (members.Member, func(), error) {
 	mem, err := m.g.memberFor(p)
 	if err != nil {
-		return members.Member{}, err
+		return members.Member{}, nil, err
 	}
-	if err := m.g.members.AdmitTurn(mem, model); err != nil {
-		return mem, err
+	release, err := m.g.members.AdmitTurn(mem, model)
+	if err != nil {
+		return mem, nil, err
 	}
-	return mem, nil
+	return mem, release, nil
+}
+
+func (m gatewayTurnMembers) AdmitMemberSteer(p principal.Principal) error {
+	mem, err := m.g.memberFor(p)
+	if err != nil {
+		return err
+	}
+	return m.g.members.AdmitSteer(mem)
+}
+
+func (m gatewayTurnMembers) MemberOverBudget(mem members.Member, running float64) bool {
+	return m.g.members.OverBudget(mem, running)
 }
 
 func (m gatewayTurnMembers) MemberTurnCost(p principal.Principal, usd float64) {
 	if err := m.g.members.AddCost(p.ID, usd); err != nil && m.g.logger != nil {
-		m.g.logger.Warn("members: could not record spend", "component", "members", "principal", p.ID, "error", err)
+		m.g.logger.Error("members: could not record spend; the member's turns are refused until the ledger can be written",
+			"component", "members", "principal", p.ID, "error", err)
 	}
 }
 
@@ -151,7 +166,8 @@ func (m gatewayTurnMembers) Audit(e members.Event) { m.g.auditMember(e) }
 func memberRefusalText(err error) string {
 	switch {
 	case errors.Is(err, members.ErrDailyBudget), errors.Is(err, members.ErrMonthlyBudget),
-		errors.Is(err, members.ErrTurnRate), errors.Is(err, members.ErrModel), errors.Is(err, errUnpricedModel):
+		errors.Is(err, members.ErrTurnRate), errors.Is(err, members.ErrModel), errors.Is(err, errUnpricedModel),
+		errors.Is(err, members.ErrBusy):
 		return err.Error()
 	}
 	return "this account cannot use the assistant right now"
@@ -191,4 +207,51 @@ const memberCommandRefusal = "That command is not available in this conversation
 func memberTurn(ctx context.Context) bool {
 	p, _ := principal.From(ctx)
 	return p.IsMember()
+}
+
+// resolveChatSessionFor picks the session for a channel message acting for
+// p. An install without members, and the owner's chat whose session is the
+// owner's, resolve exactly as before (resolveSessionForChat, topics
+// included). A member's chat never follows a topic pointer (members have
+// no topics) and always gets a session recorded for that member; a chat
+// moved between principals (a pairing converted) starts a fresh session
+// and the old one, which keeps its stamped principal, is not reused.
+func (g *Gateway) resolveChatSessionFor(p principal.Principal, channelID, userID string) (*sessions.Session, string, error) {
+	if p.IsMember() {
+		s, err := g.sessions.GetOrCreatePrincipalSession(userID, channelID, p.ID, false)
+		return s, "", err
+	}
+	s, notice, err := g.resolveSessionForChat(channelID, userID)
+	if err != nil || !sessionIsMembers(s) {
+		return s, notice, err
+	}
+	// The chat's latest session is a member's: the chat is now the
+	// owner's (or the system's), so it gets its own session.
+	s, err = g.sessions.GetOrCreatePrincipalSession(userID, channelID, p.ID, p.IsOwner())
+	return s, "", err
+}
+
+// memberSessionCommands is the session_info command list for a member:
+// sessionInfoCommands narrowed to memberCommands.
+func memberSessionCommands() []protocol.SessionCommand {
+	var out []protocol.SessionCommand
+	for _, c := range sessionInfoCommands {
+		if memberCommands[strings.Fields(c.Name)[0]] {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// memberHelpText answers /help and /commands for a member.
+const memberHelpText = `Commands:
+/new or /reset - start a fresh conversation (also when this one gets long)
+/stop - stop the reply in progress
+/context - how full this conversation is
+/goodbye or /end - end this conversation`
+
+// memberHelp reports whether text asks for help.
+func memberHelp(text string) bool {
+	f := strings.Fields(text)
+	return len(f) > 0 && (f[0] == "/help" || f[0] == "/commands")
 }

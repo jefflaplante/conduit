@@ -1,6 +1,8 @@
 package gateway
 
 import (
+	"strings"
+
 	"conduit/internal/approval"
 	"conduit/internal/principal"
 	"conduit/internal/sessions"
@@ -34,6 +36,11 @@ func wsUserID(client *Client, requested string) (userID string, ok bool) {
 	own := wsIdentity(client)
 	if requested == "" || requested == own {
 		return own, true
+	}
+	// A member's identity ("principal:m_x") is that member's alone: not
+	// even the owner acts as, lists or creates sessions for it.
+	if strings.HasPrefix(requested, memberUserPrefix) {
+		return "", false
 	}
 	if client.Owner {
 		return requested, true

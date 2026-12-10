@@ -50,6 +50,9 @@ type Limits struct {
 	MaxTurnsPerHour int      `json:"max_turns_per_hour,omitempty"`
 	MaxToolRounds   int      `json:"max_tool_rounds,omitempty"`
 	WebSearchPerDay int      `json:"web_search_per_day,omitempty"`
+	// TurnReserveUSD is set aside for each turn at admission: a turn is
+	// refused when recorded spend plus this reserve exceeds a cap.
+	TurnReserveUSD float64 `json:"turn_reserve_usd,omitempty"`
 }
 
 // Default limits, applied to every zero field (design 5.7 proposal).
@@ -59,6 +62,7 @@ const (
 	DefaultMaxTurnsPerHour = 60
 	DefaultMaxToolRounds   = 12
 	DefaultWebSearchPerDay = 100
+	DefaultTurnReserveUSD  = 0.10
 )
 
 // Effective returns l with defaults filled in.
@@ -77,6 +81,9 @@ func (l Limits) Effective() Limits {
 	}
 	if l.WebSearchPerDay <= 0 {
 		l.WebSearchPerDay = DefaultWebSearchPerDay
+	}
+	if l.TurnReserveUSD <= 0 {
+		l.TurnReserveUSD = DefaultTurnReserveUSD
 	}
 	return l
 }
@@ -130,10 +137,19 @@ func (m Member) Principal() principal.Principal {
 	return p
 }
 
+// Tombstone records a removed member. Its ID is never given to anyone
+// again, so a later member can never reach the removed member's sessions
+// (which stay stamped with that ID).
+type Tombstone struct {
+	ID        string    `json:"id"`
+	RemovedAt time.Time `json:"removed_at"`
+}
+
 // File is the on-disk registry.
 type File struct {
-	Version int      `json:"version"`
-	Members []Member `json:"members"`
+	Version int         `json:"version"`
+	Members []Member    `json:"members"`
+	Removed []Tombstone `json:"removed,omitempty"`
 }
 
 const fileVersion = 1
@@ -145,6 +161,7 @@ const maxDisplayName = 64
 var (
 	ErrNotFound = errors.New("no such member")
 	ErrExists   = errors.New("member already exists")
+	ErrRemoved  = errors.New("member id was used by a removed member and is never reused; pick another name")
 )
 
 // Dir returns the members directory under dataRoot.
@@ -218,6 +235,11 @@ func parse(raw []byte) (*File, error) {
 			return nil, fmt.Errorf("members registry: member %s: kind %q (want %q or %q)", m.ID, m.Kind, KindMember, KindGuest)
 		}
 	}
+	for _, r := range f.Removed {
+		if seen[r.ID] {
+			return nil, fmt.Errorf("members registry: removed member %s is also listed as a member", r.ID)
+		}
+	}
 	if f.Version == 0 {
 		f.Version = fileVersion
 	}
@@ -277,6 +299,9 @@ func (f *File) Add(id, displayName, kind string, now time.Time, expires *time.Ti
 	if _, ok := f.Get(id); ok {
 		return Member{}, fmt.Errorf("%w: %s", ErrExists, id)
 	}
+	if f.WasRemoved(id) {
+		return Member{}, fmt.Errorf("%w: %s", ErrRemoved, id)
+	}
 	name, err := cleanDisplayName(displayName)
 	if err != nil {
 		return Member{}, err
@@ -314,11 +339,23 @@ func (f *File) SetDisabled(id string, disabled bool, now time.Time) error {
 	return fmt.Errorf("%w: %s", ErrNotFound, id)
 }
 
-// Remove deletes the member with id from the registry.
-func (f *File) Remove(id string) error {
+// WasRemoved reports whether id belongs to a removed member.
+func (f *File) WasRemoved(id string) bool {
+	for _, r := range f.Removed {
+		if r.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+// Remove deletes the member with id from the registry and leaves a
+// tombstone, so the id is never reused.
+func (f *File) Remove(id string, now time.Time) error {
 	for i := range f.Members {
 		if f.Members[i].ID == id {
 			f.Members = append(f.Members[:i], f.Members[i+1:]...)
+			f.Removed = append(f.Removed, Tombstone{ID: id, RemovedAt: now.UTC()})
 			return nil
 		}
 	}

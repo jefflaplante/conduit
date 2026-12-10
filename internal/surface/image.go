@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"conduit/internal/principal"
 )
 
 // Images on a surface. A scene is JSON, an image is not, so an `image`
@@ -99,6 +101,13 @@ func resolveImage(ctx context.Context, importer ImageImporter, img Node) error {
 	case url != "":
 		ref, err = importer.ImportURL(ctx, url)
 	case media != "":
+		// A member's turn may not name a stored image by id: ids are
+		// content hashes shared by every user, so reuse could show (and
+		// make readable to the member) an image someone else stored. The
+		// member's own images are fetched again by url (multi-user phase 1).
+		if p, _ := principal.From(ctx); p.IsMember() {
+			return verr(label, "give the image's url again (stored image ids cannot be reused here)")
+		}
 		known, ok := importer.Lookup(media)
 		if !ok {
 			return verr(label, "media %q is not in the store any more; give path or url again", media)

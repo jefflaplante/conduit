@@ -548,6 +548,15 @@ func (r *Router) meterCall(ctx context.Context, providerName, model string, resp
 		if r.usageTracker != nil {
 			r.usageTracker.RecordError(providerName, model)
 		}
+		// A failed or cancelled call that still reports usage (a stream cut
+		// off part way) is charged to the turn's call ledger, so a member
+		// cannot spend without paying by interrupting turns.
+		if l := CallLedgerFrom(ctx); l != nil && resp != nil && resp.Usage.PromptTokens+resp.Usage.CompletionTokens > 0 {
+			u := resp.Usage
+			u.CostUSD, _ = r.PricingResolver().Cost(providerName, model, u)
+			u.PricedCalls, u.UnpricedCalls = 1, 0
+			l.add(u)
+		}
 		return
 	}
 	if resp == nil {
@@ -564,4 +573,5 @@ func (r *Router) meterCall(ctx context.Context, providerName, model string, resp
 	if r.usageTracker != nil {
 		r.usageTracker.RecordUsage(providerName, model, u.PromptTokens, u.CompletionTokens, u.CacheCreationInputTokens, u.CacheReadInputTokens, latencyMs)
 	}
+	CallLedgerFrom(ctx).add(*u)
 }

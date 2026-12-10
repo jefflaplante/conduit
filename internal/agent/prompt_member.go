@@ -48,7 +48,7 @@ func (pb *PromptBuilder) buildMemberSectionList(ctx context.Context, session *se
 	name := principal.DisplayName(ctx)
 
 	raw := []promptSection{
-		{name: "Identity", priority: 1, build: func() string { return pb.buildIdentitySection(isOAuth) }},
+		{name: "Identity", priority: 1, build: pb.buildMemberIdentitySection},
 		{name: "Runtime", priority: 1, build: func() string { return buildRuntimeSection(params, pb.memberRuntimeInfo(session)) }},
 		{name: "Member Context", priority: 1, build: func() string { return buildMemberContextSection(name) }},
 		{name: "Wake Context", priority: 1, dynamic: true, build: func() string { return buildWakeContextSection(wakeSource) }},
@@ -148,4 +148,30 @@ func buildMemberToolStrategySection() string {
 ### Stopping Conditions
 Stop working and respond when you have a verified answer, when the action is done and confirmed, when you need the member's input, or after an unrecoverable error (report it).
 `
+}
+
+// memberOperatingPrinciples replace the configured ones for members: the
+// configured identity and principles are the owner's text (they may name
+// the owner, and say that files persist, which is not true for a member).
+var memberOperatingPrinciples = []string{
+	"Think before acting. Understand what is being asked before executing.",
+	"Verify before claiming. (See Tool Integrity for fabrication rules.)",
+	"Be honest about what you can and cannot do here.",
+}
+
+// buildMemberIdentitySection is a neutral identity for a member's turn:
+// the agent's name (SOUL.md carries the persona) and member principles.
+func (pb *PromptBuilder) buildMemberIdentitySection() string {
+	name := sanitizeRuntimeValue(strings.TrimSpace(pb.agentName))
+	var b strings.Builder
+	if name != "" {
+		b.WriteString("You are " + name + ", the household's assistant, running inside Conduit.\n")
+	} else {
+		b.WriteString("You are the household's assistant, running inside Conduit.\n")
+	}
+	b.WriteString("\n## Operating Principles\n")
+	for _, p := range memberOperatingPrinciples {
+		b.WriteString("- " + p + "\n")
+	}
+	return b.String()
 }

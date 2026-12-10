@@ -127,6 +127,33 @@ Without --principal the chat acts for the OWNER (full access). With
 	return cmd
 }
 
+// RevokePairingCmd unpairs a Telegram user (every approved pairing of the
+// user is superseded); the next message from that chat asks to pair again.
+func RevokePairingCmd(config *PairingCLIConfig) *cobra.Command {
+	return &cobra.Command{
+		Use:     "revoke <user-id>",
+		Short:   "Unpair a Telegram user",
+		Example: `  conduit pairing telegram revoke 123456789`,
+		Args:    cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			db, err := config.openConfiguredDatabase()
+			if err != nil {
+				return err
+			}
+			defer db.Close()
+			n, err := RevokeUserPairings(db, args[0])
+			if err != nil {
+				return err
+			}
+			if n == 0 {
+				return fmt.Errorf("user %s has no approved pairing", args[0])
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "Unpaired user %s (%d pairing(s) superseded).\n", args[0], n)
+			return nil
+		},
+	}
+}
+
 // TelegramPairingRootCmd creates the root pairing command for Telegram with subcommands
 func TelegramPairingRootCmd(config *PairingCLIConfig) *cobra.Command {
 	cmd := &cobra.Command{
@@ -138,6 +165,7 @@ func TelegramPairingRootCmd(config *PairingCLIConfig) *cobra.Command {
 	// Add subcommands
 	cmd.AddCommand(ListPairingsCmd(config))
 	cmd.AddCommand(ApprovePairingCmd(config))
+	cmd.AddCommand(RevokePairingCmd(config))
 
 	return cmd
 }

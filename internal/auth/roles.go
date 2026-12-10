@@ -116,3 +116,16 @@ func (ts *TokenStorage) SetTokenRole(tokenID, role string) error {
 	md[MetadataKeyRole] = r
 	return ts.UpdateTokenMetadata(tokenID, md)
 }
+
+// ReservedClientPrefix starts the WebSocket identity of a household member
+// ("principal:m_ana"). No token's client name may start with it, so no
+// token can name itself after a member.
+const ReservedClientPrefix = "principal:"
+
+// checkClientName refuses client names a token may not have.
+func checkClientName(name string) error {
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(name)), ReservedClientPrefix) {
+		return fmt.Errorf("client name %q is reserved: names starting %q identify household members", name, ReservedClientPrefix)
+	}
+	return nil
+}

@@ -7,7 +7,9 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"conduit/internal/config"
 	"conduit/internal/principal"
+	"conduit/internal/tools/types"
 )
 
 // A member's fetch blocks loopback and private ranges even where the
@@ -36,8 +38,12 @@ func TestWebFetch_MemberIgnoresOwnerAllowlist(t *testing.T) {
 }
 
 func TestMemberSSRFPolicyBlocksPrivate(t *testing.T) {
-	p := MemberSSRFPolicy()
-	if !p.BlockPrivate || len(p.AllowedHosts) != 0 {
+	cfg := &config.Config{Tools: config.ToolsConfig{Web: config.WebToolsConfig{
+		AllowedHosts: []string{"127.0.0.1:*"}, MemberDeny: []string{"198.51.100.0/24", "router.example"},
+	}}}
+	p := MemberSSRFPolicy(&types.ToolServices{ConfigMgr: cfg})
+	if !p.BlockPrivate || len(p.AllowedHosts) != 0 || p.LocalPrefixes == nil ||
+		len(p.DenyPrefixes) != 1 || len(p.DenyHosts) != 1 {
 		t.Fatalf("policy %+v", p)
 	}
 }

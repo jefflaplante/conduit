@@ -165,3 +165,18 @@ func TestSetTokenRole_NeverMakesOrUnmakesMembers(t *testing.T) {
 		t.Fatalf("member token metadata changed: %v", info.Metadata)
 	}
 }
+
+// Low(3): no token may name itself after a member's WS identity.
+func TestCreateToken_RefusesReservedClientNames(t *testing.T) {
+	db := setupTestDB(t)
+	defer db.Close()
+	ts := NewTokenStorage(db, "test-secret")
+	for _, name := range []string{"principal:m_ana", "PRINCIPAL:x", " principal:"} {
+		if _, err := ts.CreateToken(CreateTokenRequest{ClientName: name, Metadata: map[string]string{"role": "automation"}}); err == nil {
+			t.Errorf("client name %q accepted", name)
+		}
+	}
+	if _, err := ts.CreateToken(CreateTokenRequest{ClientName: "m_ana-laptop", Metadata: map[string]string{"role": "owner"}}); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -206,7 +206,10 @@ func (ps *PairingStorage) approvePairing(code, principalID string) error {
 		return fmt.Errorf("no pairing found to approve: %s", code)
 	}
 
-	return nil
+	// The newest approval decides who the chat is: approved rows of this
+	// user for another principal are superseded, so an older pairing can
+	// never take over again (multi-user phase 1).
+	return supersedeOtherPrincipals(ps.db, pairing.UserID, code, principalID)
 }
 
 // findPairingByCodePrefix finds a pairing by matching a code prefix (for partial code matching)

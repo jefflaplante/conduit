@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"conduit/internal/config"
 	"conduit/internal/principal"
 	"conduit/internal/sessions"
 )
@@ -37,4 +38,24 @@ func TestMemberCatalog(t *testing.T) {
 	if got := memberCatalog(context.Background(), nil, all); len(got) != len(all) {
 		t.Fatalf("system catalog changed: %v", names(got))
 	}
+}
+
+// H1: every metered call adds to the turn's call ledger, including a call
+// that failed but reported usage, so an interrupted turn is still charged.
+func TestCallLedgerCollectsEveryCall(t *testing.T) {
+	r, err := NewRouter(config.AIConfig{PricingOverrides: map[string]config.PricingOverride{
+		"m1": {InputPerMToken: 1_000_000, OutputPerMToken: 0},
+	}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, l := WithCallLedger(context.Background())
+	r.meterCall(ctx, "p", "m1", &GenerateResponse{Usage: Usage{PromptTokens: 2}}, nil, 1, nil)
+	r.meterCall(ctx, "p", "m1", &GenerateResponse{Usage: Usage{PromptTokens: 3}}, context.Canceled, 1, nil)
+	r.meterCall(ctx, "p", "m1", nil, context.Canceled, 1, nil)
+	if got := l.Usage().CostUSD; got != 5 {
+		t.Fatalf("ledger cost = %v, want 5", got)
+	}
+	// Without a ledger nothing is collected and nothing breaks.
+	r.meterCall(context.Background(), "p", "m1", &GenerateResponse{Usage: Usage{PromptTokens: 1}}, nil, 1, nil)
 }

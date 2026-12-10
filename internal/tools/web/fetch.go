@@ -40,7 +40,7 @@ func NewWebFetchTool(services *types.ToolServices) *WebFetchTool {
 	// It builds its own client whose dialer checks the resolved IP of every
 	// connection, redirects included. Only the timeout is inherited.
 	tool.httpClient = NewSafeClient(services, 30*time.Second)
-	tool.memberClient = httpsafe.NewClient(MemberSSRFPolicy(), clientTimeout(services, 30*time.Second), nil)
+	tool.memberClient = httpsafe.NewClient(MemberSSRFPolicy(services), clientTimeout(services, 30*time.Second), nil)
 
 	return tool
 }
@@ -65,9 +65,16 @@ func clientTimeout(services *types.ToolServices, defaultTimeout time.Duration) t
 // MemberSSRFPolicy is the outbound-fetch policy for a member's turn
 // (multi-user design 5.3): private ranges blocked and no allowed hosts, so
 // a member's fetch never reaches the owner's LAN, tailnet or loopback
-// services, whatever tools.web allows the owner.
-func MemberSSRFPolicy() httpsafe.Policy {
-	return httpsafe.Policy{BlockPrivate: true}
+// services, whatever tools.web allows the owner; plus every network of
+// this host's own interfaces (its global IPv6 /64s and public addresses
+// included) and tools.web.member_deny. Hairpin NAT through the home's
+// public IPv4 cannot be detected: list that address in member_deny.
+func MemberSSRFPolicy(services *types.ToolServices) httpsafe.Policy {
+	p := httpsafe.Policy{BlockPrivate: true, LocalPrefixes: httpsafe.HostPrefixes}
+	if services != nil && services.ConfigMgr != nil {
+		p.DenyPrefixes, p.DenyHosts, _ = httpsafe.ParseDenyList(services.ConfigMgr.Tools.Web.MemberDeny)
+	}
+	return p
 }
 
 // SSRFPolicy builds the outbound-fetch policy from tools.web config.

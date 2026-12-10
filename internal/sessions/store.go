@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"fmt"
 	"log"
+	"sync/atomic"
 	"time"
 
 	"conduit/internal/database"
@@ -31,6 +32,12 @@ type Store struct {
 	onMessageAdded    MessageAddedCallback
 	onSessionCleared  SessionClearedCallback
 	onMessagesDeleted MessagesDeletedCallback
+
+	// hasMembers, when set, reports whether the install has (or had)
+	// household members; the owner's searches and listings add their
+	// member-session filter only then (store_principal.go). Unset means
+	// always filter (CLI tools that cannot tell).
+	hasMembers atomic.Pointer[func() bool]
 }
 
 // Session represents a conversation session

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strings"
 
 	"conduit/internal/ftsquery"
 )
@@ -92,6 +93,15 @@ func (s *Searcher) SearchDocuments(ctx context.Context, query string, limit int)
 
 // SearchMessages queries messages_fts with BM25 ranking.
 func (s *Searcher) SearchMessages(ctx context.Context, query string, limit int) ([]MessageResult, error) {
+	return s.SearchMessagesExcluding(ctx, query, limit, nil)
+}
+
+// SearchMessagesExcluding is SearchMessages with the messages of the
+// sessions in exclude left out in SQL, before ranking and LIMIT, so a
+// filtered search still returns up to limit hits (multi-user phase 1:
+// the owner's search never sees members' sessions). No exclude is exactly
+// SearchMessages.
+func (s *Searcher) SearchMessagesExcluding(ctx context.Context, query string, limit int, exclude []string) ([]MessageResult, error) {
 	if limit <= 0 {
 		limit = 10
 	}
@@ -101,13 +111,22 @@ func (s *Searcher) SearchMessages(ctx context.Context, query string, limit int) 
 		return nil, nil
 	}
 
+	notIn := ""
+	args := []interface{}{ftsquery.Column("content", ftsQuery)} // conduit-31jg.31: scope every OR'd phrase
+	if len(exclude) > 0 {
+		notIn = " AND session_key NOT IN (?" + strings.Repeat(", ?", len(exclude)-1) + ")"
+		for _, k := range exclude {
+			args = append(args, k)
+		}
+	}
+	args = append(args, limit)
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT message_id, session_key, role, content, rank
 		FROM messages_fts
-		WHERE messages_fts MATCH ?
+		WHERE messages_fts MATCH ?`+notIn+`
 		ORDER BY rank
 		LIMIT ?
-	`, ftsquery.Column("content", ftsQuery), limit) // conduit-31jg.31: scope every OR'd phrase
+	`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("message search failed: %w", err)
 	}
@@ -173,13 +192,19 @@ func (s *Searcher) SearchBeads(ctx context.Context, query string, limit int, sta
 // Search runs both document and message searches and returns unified results
 // ordered by BM25 rank.
 func (s *Searcher) Search(ctx context.Context, query string, limit int) ([]SearchResult, error) {
+	return s.SearchExcluding(ctx, query, limit, nil)
+}
+
+// SearchExcluding is Search with the messages of the sessions in exclude
+// left out in SQL (SearchMessagesExcluding).
+func (s *Searcher) SearchExcluding(ctx context.Context, query string, limit int, exclude []string) ([]SearchResult, error) {
 	if limit <= 0 {
 		limit = 10
 	}
 
 	// Run both searches with double the limit, then merge and trim
 	docResults, docErr := s.SearchDocuments(ctx, query, limit)
-	msgResults, msgErr := s.SearchMessages(ctx, query, limit)
+	msgResults, msgErr := s.SearchMessagesExcluding(ctx, query, limit, exclude)
 
 	if docErr != nil && msgErr != nil {
 		return nil, fmt.Errorf("both searches failed: docs=%v, msgs=%v", docErr, msgErr)

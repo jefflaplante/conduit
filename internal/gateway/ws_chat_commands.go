@@ -85,9 +85,15 @@ func (g *Gateway) handleWebSocketCommandFromChat(ctx context.Context, client *Cl
 		})
 	}
 
-	if client.TurnPrincipal().IsMember() && !memberCommandAllowed(text) {
-		sendResponse(memberCommandRefusal)
-		return
+	if client.TurnPrincipal().IsMember() {
+		if !memberCommandAllowed(text) {
+			sendResponse(memberCommandRefusal)
+			return
+		}
+		if memberHelp(text) {
+			sendResponse(memberHelpText)
+			return
+		}
 	}
 
 	// Commands read and change session state (/stop, /reset, /model ...):

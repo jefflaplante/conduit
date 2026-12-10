@@ -109,7 +109,7 @@ func (g *Gateway) handleIncomingMessage(ctx context.Context, msg *protocol.Incom
 
 	// conduit-43vk: the chat's topic pointer picks the session (home when
 	// unset — exactly GetOrCreateSession).
-	session, notice, err := g.resolveSessionForChat(msg.ChannelID, msg.UserID)
+	session, notice, err := g.resolveChatSessionFor(p, msg.ChannelID, msg.UserID)
 	if err != nil {
 		logging.Error(ctx, "error getting session", "error", err)
 		return
