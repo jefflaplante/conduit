@@ -1,0 +1,3 @@
+# /data: databases, token secret, OAuth tokens, TLS, approved-config record.
+[Volume]
+VolumeName=conduit-data

@@ -15,7 +15,19 @@ import (
 // HEALTHCHECK port, writable /data for the DB and data_dir, /workspace for
 // the sandbox, and it must pass config validation (conduit-utxe).
 func TestContainerDefaultConfigMatchesContainerfile(t *testing.T) {
-	const cfgPath = "../../configs/container/conduit.json"
+	// The Kubernetes base ships its own copy (kustomize cannot read files
+	// outside its directory); it must satisfy the same layout.
+	for _, cfgPath := range []string{
+		"../../configs/container/conduit.json",
+		"../../deploy/kubernetes/base/conduit.json",
+	} {
+		t.Run(filepath.Base(filepath.Dir(cfgPath)), func(t *testing.T) {
+			checkContainerConfig(t, cfgPath)
+		})
+	}
+}
+
+func checkContainerConfig(t *testing.T, cfgPath string) {
 	t.Setenv("ANTHROPIC_API_KEY", "sk-ant-test")
 
 	// config.Load writes a default when the file is missing; guard first.
@@ -64,5 +76,25 @@ func TestContainerDefaultConfigMatchesContainerfile(t *testing.T) {
 	}
 	if cfg.Workspace.ContextDir != "/workspace" {
 		t.Errorf("workspace.context_dir = %q, want /workspace", cfg.Workspace.ContextDir)
+	}
+}
+
+// The image sets CONDUIT_CONFIG so exec'd CLI commands find its config;
+// without it the default stays config.json in the working directory.
+func TestDefaultConfigPath(t *testing.T) {
+	t.Setenv(configEnvVar, "")
+	if got := defaultConfigPath(); got != "config.json" {
+		t.Errorf("unset: got %q, want config.json", got)
+	}
+	t.Setenv(configEnvVar, "/etc/conduit/config.json")
+	if got := defaultConfigPath(); got != "/etc/conduit/config.json" {
+		t.Errorf("set: got %q", got)
+	}
+	cf, err := os.ReadFile("../../Containerfile")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(cf), "CONDUIT_CONFIG=/etc/conduit/config.json") {
+		t.Error("Containerfile does not set CONDUIT_CONFIG to the default config path")
 	}
 }

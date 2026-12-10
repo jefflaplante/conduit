@@ -1,0 +1,45 @@
+# Conduit on Kubernetes: kustomize base (no Helm chart).
+#
+#   kubectl create namespace conduit
+#   kubectl -n conduit create secret generic conduit-env \
+#     --from-env-file=conduit.env            # from deploy/conduit.env.example
+#   kubectl apply -k deploy/kubernetes/base
+#
+# One replica, always: the gateway keeps its state in SQLite on a
+# ReadWriteOnce volume. See deploy/kubernetes/README.md.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: conduit
+
+labels:
+  - pairs:
+      app.kubernetes.io/name: conduit
+      app.kubernetes.io/part-of: conduit
+    includeSelectors: false
+
+resources:
+  - serviceaccount.yaml
+  - service.yaml
+  - statefulset.yaml
+
+# The gateway config, mounted read-only at /etc/conduit/config.json.
+# No name hash: a changed config is not rolled out by itself. The new file
+# appears in the running pod's mount within about a minute; approve it
+# there (`kubectl exec -it conduit-0 -- conduit config accept`), then
+# `kubectl rollout restart statefulset/conduit`. A pod restarted with an
+# unapproved config refuses to start (README, "Changing the config").
+configMapGenerator:
+  - name: conduit-config
+    files:
+      - config.json=conduit.json
+    options:
+      disableNameSuffixHash: true
+
+images:
+  - name: ghcr.io/jefflaplante/conduit
+    newTag: latest
+
+# Optional nightly `conduit maintenance run`: add
+# ../components/maintenance as a component in an overlay
+# (see ../overlays/example).

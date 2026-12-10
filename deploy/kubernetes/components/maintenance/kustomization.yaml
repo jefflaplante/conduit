@@ -1,0 +1,20 @@
+# Nightly `conduit maintenance run` (session cleanup, FTS repair, optimize),
+# the equivalent of deploy/conduit-maintenance.timer.
+#
+# Enable it in an overlay (see ../../overlays/example):
+#   components:
+#     - ../../components/maintenance
+#
+# The job mounts the gateway's own data volume (PVC data-conduit-0) while
+# the gateway runs, which the systemd timer also does: SQLite in WAL mode
+# with a busy timeout handles the second process. A ReadWriteOnce volume
+# can be mounted by several pods only on the same node, so the job is
+# pinned to the gateway's node with pod affinity. It cannot work with
+# ReadWriteOncePod volumes, or with storage that attaches to one pod only;
+# use `kubectl exec conduit-0 -- conduit maintenance run` from a host cron
+# job instead (README, "Maintenance").
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+
+resources:
+  - cronjob.yaml

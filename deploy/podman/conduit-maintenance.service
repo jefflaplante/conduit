@@ -1,0 +1,14 @@
+# Nightly `conduit maintenance run` inside the running Quadlet container
+# (same job as deploy/conduit-maintenance.service). Install next to the
+# Quadlet files' generated unit: ~/.config/systemd/user/ (rootless) or
+# /etc/systemd/system/ (rootful), with ../conduit-maintenance.timer.
+[Unit]
+Description=Conduit database maintenance (container)
+Documentation=https://github.com/jefflaplante/conduit
+Requisite=conduit.service
+After=conduit.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/podman exec conduit conduit maintenance run
+Nice=10

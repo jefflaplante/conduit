@@ -9,6 +9,10 @@ on:
       - Containerfile
       - .dockerignore
       - configs/container/**
+      - deploy/**
+      - Makefile
+      - cmd/gateway/main.go
+      - cmd/gateway/config_accept*.go
       - .github/workflows/container.yml
   workflow_dispatch:
 
@@ -30,15 +34,25 @@ jobs:
           - name: core
             build_tags: ""
             suffix: ""
+            target: core
           - name: full
             build_tags: "with_datadog,with_k8s,with_pagerduty,with_sre,with_mqtt,with_ssh,with_unifi,with_tailnet"
             suffix: "-full"
+            target: core
           - name: sre
             build_tags: "with_datadog,with_pagerduty,with_sre"
             suffix: "-sre"
+            target: core
           - name: iot
             build_tags: "with_mqtt,with_unifi"
             suffix: "-iot"
+            target: core
+          # full build tags plus bash, git, ssh, python3, ... (Containerfile
+          # stage "toolbox").
+          - name: toolbox
+            build_tags: "with_datadog,with_k8s,with_pagerduty,with_sre,with_mqtt,with_ssh,with_unifi,with_tailnet"
+            suffix: "-toolbox"
+            target: toolbox
 
     steps:
       - name: Checkout repository
@@ -92,6 +106,7 @@ jobs:
         with:
           context: .
           file: ./Containerfile
+          target: ${{ matrix.variant.target }}
           load: true
           push: false
           tags: conduit-smoke:${{ matrix.variant.name }}
@@ -109,6 +124,7 @@ jobs:
       - name: Smoke test (${{ matrix.variant.name }})
         env:
           IMAGE: conduit-smoke:${{ matrix.variant.name }}
+          TARGET: ${{ matrix.variant.target }}
         run: |
           set -euo pipefail
           docker run -d --name conduit-smoke -p 18789:18789 \
@@ -125,12 +141,87 @@ jobs:
           docker exec conduit-smoke test -s /data/auth/token_secret
           docker exec conduit-smoke /usr/local/bin/conduit status
           [ "$(docker exec conduit-smoke id -u)" = 1000 ]
+          # tini is PID 1 and the gateway its child (zombie reaping, and the
+          # config-accept ancestor check sees the gateway).
+          [ "$(docker exec conduit-smoke cat /proc/1/comm)" = tini ] || { echo "::error::PID 1 is not tini"; exit 1; }
+          [ "$(docker exec conduit-smoke cat /data/conduit.pid)" != 1 ]
+          # CONDUIT_CONFIG: exec'd CLI commands use the image config and do
+          # not create /data/config.json.
+          docker exec conduit-smoke conduit token list
+          docker exec conduit-smoke test ! -e /data/config.json
+          if [ "$TARGET" = toolbox ]; then
+            docker exec conduit-smoke sh -c 'for b in bash git ssh curl jq python3 rsync sqlite3 dig nc; do command -v "$b" >/dev/null || { echo "missing $b"; exit 1; }; done'
+          fi
+          # SIGTERM through tini reaches the gateway, which drains and exits
+          # before its 27 s hard limit.
+          start=$(date +%s)
+          docker stop -t 30 conduit-smoke
+          took=$(( $(date +%s) - start ))
+          echo "stopped in ${took}s, exit code $(docker inspect -f '{{.State.ExitCode}}' conduit-smoke)"
+          docker logs conduit-smoke 2>&1 | grep -q "Gateway stopped gracefully" || { echo "::error::no graceful stop"; exit 1; }
+          [ "$took" -lt 28 ]
+
+      # The Kubernetes config, a read-only root filesystem and the
+      # config-approval cycle: first start records the approval on /data
+      # (the config mount is read-only), a changed config is refused,
+      # `config accept` in a throwaway container approves it, and the
+      # gateway starts again.
+      - name: Read-only root and config approval (${{ matrix.variant.name }})
+        env:
+          IMAGE: conduit-smoke:${{ matrix.variant.name }}
+        run: |
+          set -euo pipefail
+          cfg=$(mktemp -d)
+          chmod 0755 "$cfg"
+          install -m 0644 deploy/kubernetes/base/conduit.json "$cfg/config.json"
+          crun() {
+            local pre=()
+            while [ "$1" != "--" ]; do pre+=("$1"); shift; done
+            shift
+            docker run "${pre[@]}" --read-only \
+              --tmpfs /tmp:mode=1777 --tmpfs /home/conduit:uid=1000,gid=1000,mode=0700 \
+              --cap-drop ALL --security-opt no-new-privileges \
+              -e ANTHROPIC_API_KEY=sk-ant-smoke-test \
+              -v acc-data:/data -v acc-ws:/workspace -v "$cfg":/etc/conduit:ro \
+              "$IMAGE" "$@"
+          }
+          health() {
+            for _ in $(seq 1 30); do
+              curl -fsS http://localhost:18791/health >/dev/null && return 0
+              sleep 1
+            done
+            echo "::error::/health did not return 200"; return 1
+          }
+          trap 'docker logs conduit-acc 2>&1 | tail -40 || true; docker rm -f conduit-acc >/dev/null 2>&1 || true; docker volume rm -f acc-data acc-ws >/dev/null 2>&1 || true' EXIT
+
+          crun -d --name conduit-acc -p 18791:18789 --
+          health
+          docker exec conduit-acc sh -c 'ls -l /data/config/approved-config-*.json /data/config/approved-config-*.sha256'
+          docker rm -f conduit-acc >/dev/null
+
+          jq '.tools.max_tool_chains = 24' "$cfg/config.json" > "$cfg/next.json"
+          install -m 0644 "$cfg/next.json" "$cfg/config.json"
+          set +e
+          out=$(timeout 60 docker run --rm --read-only --tmpfs /tmp:mode=1777 \
+            -e ANTHROPIC_API_KEY=sk-ant-smoke-test \
+            -v acc-data:/data -v acc-ws:/workspace -v "$cfg":/etc/conduit:ro "$IMAGE" 2>&1)
+          rc=$?
+          set -e
+          echo "$out" | tail -15
+          [ "$rc" -ne 0 ] || { echo "::error::gateway started with an unapproved config"; exit 1; }
+          grep -q "is not the approved config" <<<"$out"
+
+          crun --rm -- config accept --yes
+
+          crun -d --name conduit-acc -p 18791:18789 --
+          health
 
       - name: Build and push container image (${{ matrix.variant.name }})
         uses: docker/build-push-action@v7
         with:
           context: .
           file: ./Containerfile
+          target: ${{ matrix.variant.target }}
           push: ${{ github.event_name != 'pull_request' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
@@ -143,3 +234,59 @@ jobs:
           cache-from: type=gha,scope=${{ matrix.variant.name }}
           cache-to: type=gha,mode=max,scope=${{ matrix.variant.name }}
           platforms: linux/amd64,linux/arm64
+
+  # Offline checks of the deployment files (no cluster, no registry push).
+  manifests:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      KUBECONFORM_VERSION: v0.6.7
+      KUBECONFORM_SHA256: 95f14e87aa28c09d5941f11bd024c1d02fdc0303ccaa23f61cef67bc92619d73
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Render Kubernetes manifests (kustomize)
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/k8s"
+          kubectl kustomize deploy/kubernetes/base > "$RUNNER_TEMP/k8s/base.yaml"
+          kubectl kustomize deploy/kubernetes/overlays/example > "$RUNNER_TEMP/k8s/overlay-example.yaml"
+          # Never more than one gateway on the SQLite volume.
+          grep -q '^  replicas: 1$' "$RUNNER_TEMP/k8s/base.yaml"
+
+      - name: Validate Kubernetes schemas (kubeconform)
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl -fsSL -o kubeconform.tgz \
+            "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz"
+          echo "${KUBECONFORM_SHA256}  kubeconform.tgz" | sha256sum -c -
+          tar xzf kubeconform.tgz kubeconform
+          ./kubeconform -strict -summary -kubernetes-version 1.30.0 \
+            k8s/*.yaml "$GITHUB_WORKSPACE"/deploy/kubernetes/examples/*.yaml
+
+      - name: Parse Compose file
+        run: |
+          set -euo pipefail
+          cp deploy/conduit.env.example deploy/conduit.env
+          docker compose -f deploy/compose.yaml config -q
+          docker compose -f deploy/compose.yaml --profile maintenance config -q
+
+      - name: Generate Quadlet units
+        run: |
+          set -euo pipefail
+          podman --version
+          q=/usr/libexec/podman/quadlet
+          [ -x "$q" ] || q=/usr/lib/podman/quadlet
+          units=$(mktemp -d)
+          cp deploy/podman/conduit.container deploy/podman/*.volume "$units/"
+          QUADLET_UNIT_DIRS="$units" "$q" -dryrun -user > "$RUNNER_TEMP/quadlet.txt" 2>&1 || { cat "$RUNNER_TEMP/quadlet.txt"; exit 1; }
+          cat "$RUNNER_TEMP/quadlet.txt"
+          if grep -qi "unsupported\|error" "$RUNNER_TEMP/quadlet.txt"; then
+            echo "::error::quadlet reported a problem"; exit 1
+          fi
+          for want in '---conduit.service---' '---conduit-data-volume.service---' 'read-only' 'cap-drop' 'health-cmd' 'stop-timeout'; do
+            grep -qF -- "$want" "$RUNNER_TEMP/quadlet.txt" || { echo "::error::generated units lack $want"; exit 1; }
+          done

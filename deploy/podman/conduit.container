@@ -1,0 +1,72 @@
+# Conduit gateway as a Podman Quadlet unit: podman runs the container,
+# systemd supervises it (restart, journal, boot order), as with
+# deploy/conduit.service. See deploy/podman/README.md.
+#
+# Rootless: copy conduit.container and the two .volume files to
+#   ~/.config/containers/systemd/
+# then: systemctl --user daemon-reload && systemctl --user start conduit
+# and `loginctl enable-linger $USER` so it runs without a login session.
+# Rootful: /etc/containers/systemd/ and plain `systemctl`.
+
+[Unit]
+Description=Conduit Gateway (container)
+Documentation=https://github.com/jefflaplante/conduit
+Wants=network-online.target
+After=network-online.target
+
+[Container]
+Image=ghcr.io/jefflaplante/conduit:latest
+ContainerName=conduit
+# `podman auto-update` pulls a newer :latest and restarts the unit.
+# AutoUpdate=registry
+
+# KEY=VALUE secrets for the config's ${VAR} placeholders (chmod 600).
+EnvironmentFile=%h/.config/conduit/conduit.env
+# Set to your zone for quiet hours, cron schedules and log times.
+Environment=TZ=UTC
+
+Volume=conduit-data.volume:/data
+Volume=conduit-workspace.volume:/workspace
+# Your own config instead of the image default. :Z relabels it for SELinux
+# (Fedora/RHEL); the file must be readable by container uid 1000, which in
+# a rootless container is a subordinate uid: keep it world-readable (0644,
+# secrets stay in conduit.env) or use UserNS below.
+# Volume=%h/.config/conduit/config.json:/etc/conduit/config.json:ro,Z
+
+# Bind-mounting host directories for /data or /workspace instead of the
+# named volumes? Map your own uid to the container's uid 1000 so the files
+# stay yours on the host:
+# UserNS=keep-id:uid=1000,gid=1000
+# and mount with :Z (SELinux), e.g. Volume=%h/conduit/data:/data:Z
+
+# Loopback only; a reverse proxy or the HTTPS listener serves remote
+# clients. Optional listeners (enable them in the config first):
+PublishPort=127.0.0.1:18789:18789
+# PublishPort=18790:18790
+# PublishPort=2222:2222
+
+# Hardening, as in deploy/conduit.service. --read-only keeps a tmpfs /tmp.
+ReadOnly=true
+Tmpfs=/home/conduit:rw,mode=0700,uid=1000,gid=1000
+DropCapability=ALL
+NoNewPrivileges=true
+
+HealthCmd=wget --no-verbose --tries=1 --spider http://localhost:18789/health
+HealthInterval=30s
+HealthTimeout=5s
+HealthStartPeriod=10s
+HealthRetries=3
+
+# SIGTERM drains in-flight turns; the gateway force-exits at 27 s.
+PodmanArgs=--stop-timeout=30
+
+[Service]
+Restart=always
+RestartSec=5
+# Covers an image pull on first start.
+TimeoutStartSec=300
+TimeoutStopSec=45
+
+[Install]
+# Rootless: default.target. Rootful: multi-user.target.
+WantedBy=default.target

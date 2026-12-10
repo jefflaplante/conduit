@@ -1,0 +1,22 @@
+# Example NetworkPolicy: only the ingress controller reaches the API.
+# Egress stays open (AI providers, Telegram, MQTT, Home Assistant);
+# restrict it if your CNI supports FQDN policies. Not part of the base.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: conduit
+  namespace: conduit
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: conduit
+      app.kubernetes.io/component: gateway
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
+      ports:
+        - port: 18789
+          protocol: TCP
