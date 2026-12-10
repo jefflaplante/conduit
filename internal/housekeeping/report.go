@@ -113,6 +113,8 @@ type Report struct {
 	Plans      map[string]any  `json:"plans,omitempty"`
 	Disk       Disk            `json:"disk"`
 	Backups    *Backups        `json:"backups,omitempty"`
+	Archives   *ArchiveInfo    `json:"archives,omitempty"`
+	Audit      []AuditFileInfo `json:"audit_files,omitempty"`
 	Scheduler  SchedulerInfo   `json:"scheduler"`
 	Warnings   []Warning       `json:"warnings"`
 	Summary    Summary         `json:"summary"`
@@ -129,14 +131,18 @@ type BuildInput struct {
 	Thresholds Thresholds
 	Disk       Disk
 	Backups    *Backups
-	Scheduler  SchedulerInfo
+	// Archives is the scheduled backups directory, nil when
+	// maintenance.backups has no dir.
+	Archives  *ArchiveInfo
+	Audit     []AuditFileInfo
+	Scheduler SchedulerInfo
 }
 
 // Build assembles a Report and judges its warnings.
 func Build(in BuildInput) *Report {
 	rep := &Report{
 		GeneratedAt: in.Now.UTC(), Inventory: in.Inventory, Disk: in.Disk,
-		Backups: in.Backups, Scheduler: in.Scheduler, Warnings: []Warning{},
+		Backups: in.Backups, Archives: in.Archives, Audit: in.Audit, Scheduler: in.Scheduler, Warnings: []Warning{},
 	}
 	if rep.Inventory == nil {
 		rep.Inventory = &Inventory{Taken: in.Now.UTC()}
@@ -222,6 +228,9 @@ func Judge(rep *Report, th Thresholds, now time.Time) []Warning {
 			add("backup_old", SevWarn, "maintenance backups", "newest backup is %d days old", int(age.Hours()/24))
 		}
 	}
+	w = append(w, judgeArchives(rep.Archives, now)...)
+	w = append(w, judgeBackupRuns(rep.Tasks, now)...)
+	w = append(w, judgeAuditFiles(rep.Audit, now)...)
 	if d := rep.Disk; d.TotalBytes > 0 {
 		switch {
 		case th.DiskFreeCritPct > 0 && d.FreePct < th.DiskFreeCritPct:
@@ -315,4 +324,81 @@ func DecodeInventory(r *Run) (*Inventory, error) {
 		return nil, err
 	}
 	return wrap.Details, nil
+}
+
+// judgeArchives warns about scheduled backup archives: none verified, the
+// newest verified one older than 2x the schedule (crit at 4x), archives
+// that failed verification, and modes wider than 0700/0600.
+func judgeArchives(a *ArchiveInfo, now time.Time) []Warning {
+	if a == nil {
+		return nil
+	}
+	var w []Warning
+	add := func(code, sev, format string, args ...any) {
+		w = append(w, Warning{Code: code, Severity: sev, Subject: "backup archives", Detail: fmt.Sprintf(format, args...)})
+	}
+	if a.Error != "" {
+		add("backup_archives_unreadable", SevWarn, "could not list %s: %s", a.Dir, a.Error)
+	}
+	every := a.Every
+	if every <= 0 {
+		every = 24 * time.Hour
+	}
+	switch {
+	case a.NewestVerified == nil:
+		add("backup_missing", SevWarn, "no verified backup archive in %s yet", a.Dir)
+	case now.Sub(*a.NewestVerified) > 4*every:
+		add("backup_old", SevCrit, "newest verified archive is from %s (over 4x the %s schedule)",
+			a.NewestVerified.UTC().Format(time.RFC3339), every)
+	case now.Sub(*a.NewestVerified) > 2*every:
+		add("backup_old", SevWarn, "newest verified archive is from %s (over 2x the %s schedule)",
+			a.NewestVerified.UTC().Format(time.RFC3339), every)
+	}
+	if a.Future > 0 {
+		add("backup_clock", SevWarn, "%d archive(s) dated after now: the clock went back; backup_create refuses and rotation deletes nothing until the clock is right", a.Future)
+	}
+	if a.Failed > 0 {
+		add("backup_failed", SevWarn, "%d archive(s) failed verification and were quarantined as *%s", a.Failed, FailedSuffix)
+	}
+	if a.MaxTotalBytes > 0 && a.NewestVerifiedBytes > a.MaxTotalBytes {
+		add("backup_max_total", SevWarn, "max_total_gb (%s) is smaller than the newest verified archive (%s); it is kept anyway", HumanBytes(a.MaxTotalBytes), HumanBytes(a.NewestVerifiedBytes))
+	}
+	if a.Unverified > 0 {
+		add("backup_unverified", SevWarn, "%d archive(s) without a verification file (failed or interrupted backup_create); rotation keeps them", a.Unverified)
+	}
+	for _, p := range a.ModeProblems {
+		add("backup_mode", SevWarn, "%s: the archives include secrets", p)
+	}
+	return w
+}
+
+// BackupFailStreakWarn is how many backup_create failures in a row (cut
+// off, verification failed, anything) make backup_not_running fire.
+const BackupFailStreakWarn = 3
+
+// judgeBackupRuns warns backup_not_running when backup_create is enabled
+// and its last success is older than twice its interval (or it never
+// succeeded), or its last BackupFailStreakWarn runs failed.
+func judgeBackupRuns(tasks []TaskStatus, now time.Time) []Warning {
+	for _, t := range tasks {
+		if t.Spec.Name != "backup_create" || t.Spec.Policy == PolicyOff {
+			continue
+		}
+		every := t.Spec.Every
+		if every <= 0 {
+			every = 24 * time.Hour
+		}
+		mk := func(format string, args ...any) []Warning {
+			return []Warning{{Code: "backup_not_running", Severity: SevWarn, Subject: "backup_create", Detail: fmt.Sprintf(format, args...)}}
+		}
+		switch {
+		case t.FailStreak >= BackupFailStreakWarn:
+			return mk("the last %d scheduled backups failed or were cut off", t.FailStreak)
+		case t.LastSuccess == nil:
+			return mk("no scheduled backup has succeeded yet (is the nightly `conduit maintenance run` installed?)")
+		case now.Sub(t.LastSuccess.Finished) > 2*every:
+			return mk("no successful scheduled backup since %s", t.LastSuccess.Finished.UTC().Format(time.RFC3339))
+		}
+	}
+	return nil
 }

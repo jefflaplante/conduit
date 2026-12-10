@@ -12,11 +12,17 @@ import (
 	"sort"
 	"sync"
 	"time"
+
+	"conduit/internal/logrotate"
 )
 
-// DefaultMaxLogBytes is the size at which the decision log rotates to
-// "<path>.1" (one generation is kept).
-const DefaultMaxLogBytes = 10 << 20
+// DefaultMaxLogBytes is the size at which the decision log rotates;
+// DecisionLogGenerations rotated files are kept (<path>.1 newest), so the
+// audit trail holds about 60 MiB, weeks of decisions.
+const (
+	DefaultMaxLogBytes     = 10 << 20
+	DecisionLogGenerations = 5
+)
 
 // FileRecorder appends decision records to a JSONL file, 0600.
 type FileRecorder struct {
@@ -44,7 +50,7 @@ func (r *FileRecorder) Record(rec Record) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if st, err := os.Stat(r.path); err == nil && st.Size()+int64(len(line)) >= r.maxBytes {
-		if err := os.Rename(r.path, r.path+".1"); err != nil {
+		if err := logrotate.Shift(r.path, DecisionLogGenerations); err != nil {
 			log.Printf("[policy] rotate decision log: %v", err)
 		}
 	}
@@ -60,10 +66,10 @@ func (r *FileRecorder) Record(rec Record) {
 }
 
 // ReadRecords returns the records at or after since from path and its
-// rotated generation, oldest first. A missing file is not an error.
+// rotated generations, oldest first. A missing file is not an error.
 func ReadRecords(path string, since time.Time) ([]Record, error) {
 	var out []Record
-	for _, p := range []string{path + ".1", path} {
+	for _, p := range logrotate.Generations(path, DecisionLogGenerations) {
 		f, err := os.Open(p)
 		if errors.Is(err, os.ErrNotExist) {
 			continue

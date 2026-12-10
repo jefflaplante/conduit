@@ -664,3 +664,43 @@ func TestRedactSecretsIntegration(t *testing.T) {
 		t.Error("GitHub token not redacted in stdout")
 	}
 }
+
+// The SSH audit log rotates past AuditMaxBytes and keeps AuditGenerations
+// rotated files; logging continues in the fresh file.
+func TestAuditLogger_Rotates(t *testing.T) {
+	logPath := filepath.Join(t.TempDir(), "audit.jsonl")
+	if err := os.WriteFile(logPath, make([]byte, AuditMaxBytes-10), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	logger, err := NewAuditLogger(config.SSHAuditConfig{Enabled: true, LogPath: logPath, LogCommands: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer logger.Close()
+	entry := func() *AuditEntry { return &AuditEntry{Host: "test-host", Command: "uptime", ExitCode: 0} }
+	if err := logger.LogExecution(entry()); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := os.Stat(logPath + ".1"); err != nil || st.Size() != AuditMaxBytes-10 {
+		t.Fatalf("rotated generation: %v", err)
+	}
+	b, err := os.ReadFile(logPath)
+	if err != nil || !strings.Contains(string(b), `"uptime"`) || strings.Count(string(b), "\n") != 1 {
+		t.Fatalf("fresh log = %q, %v", b, err)
+	}
+	for i := 0; i < AuditGenerations+2; i++ {
+		// Grow the live file past the limit through the logger's handle.
+		big := &AuditEntry{Host: "test-host", Command: strings.Repeat("x", 1<<20)}
+		for j := 0; j < 11; j++ {
+			if err := logger.LogExecution(big); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if _, err := os.Stat(logPath + "." + "6"); !os.IsNotExist(err) {
+		t.Fatal("kept more than AuditGenerations rotated files")
+	}
+	if _, err := os.Stat(logPath + ".5"); err != nil {
+		t.Fatalf("generation 5 missing: %v", err)
+	}
+}

@@ -44,6 +44,9 @@ type Runner struct {
 	Now         func() time.Time
 	// Logf, when set, gets one line per task and every lease problem.
 	Logf func(format string, args ...any)
+	// Audit receives every deletion a task reports (nil: deletions are
+	// logged through Logf only).
+	Audit *DeletionLog
 
 	// leaseTTL and renewEvery override LeaseTTL and LeaseTTL/3 (tests).
 	leaseTTL, renewEvery time.Duration
@@ -70,7 +73,15 @@ type Request struct {
 	// ToolShell is true when the caller runs inside the agent's Bash tool
 	// (CONDUIT_TOOL_SHELL): destructive tasks then never delete.
 	ToolShell bool
-	Gate      Gate
+	// OwnerCommand marks an explicit owner command (`conduit token prune
+	// --yes`): with Apply, a named destructive task may delete whatever
+	// its policy (the policy gates automatic deletion). Never from the
+	// tool shell.
+	OwnerCommand bool
+	// Host is the process asking (HostGateway or HostCLI): due runs skip
+	// tasks bound to the other one, and naming one is refused.
+	Host string
+	Gate Gate
 	// LeaseWait is how long to wait for a held lease (0 = fail at once).
 	LeaseWait time.Duration
 }
@@ -158,6 +169,9 @@ func (r *Runner) plan(ctx context.Context, req Request) (tasks []planned, notDue
 			if !ok {
 				return nil, nil, fmt.Errorf("housekeeping: unknown task %q (tasks: %v)", name, r.Registry.Names())
 			}
+			if h := t.Spec().Host; h != "" && req.Host != "" && h != req.Host {
+				return nil, nil, fmt.Errorf("%w: task %s runs only in the %s", ErrRefused, name, hostName(h))
+			}
 			dry, err := namedDry(r.Spec(t), req)
 			if err != nil {
 				return nil, nil, err
@@ -177,6 +191,9 @@ func (r *Runner) plan(ctx context.Context, req Request) (tasks []planned, notDue
 	for _, t := range r.Registry.Tasks() {
 		s := r.Spec(t)
 		if s.Legacy && !req.IncludeLegacy {
+			continue
+		}
+		if s.Host != "" && req.Host != "" && s.Host != req.Host {
 			continue
 		}
 		if !Due(s, states[s.Name], now) {
@@ -221,13 +238,22 @@ func namedDry(s Spec, req Request) (bool, error) {
 		return s.Policy == PolicyReport, nil
 	case !req.Apply:
 		return true, nil
+	case req.ToolShell:
+		return false, fmt.Errorf("%w: task %s deletes, and destructive housekeeping is never applied from the agent's tool shell (CONDUIT_TOOL_SHELL is set)", ErrRefused, s.Name)
+	case req.OwnerCommand:
+		return false, nil
 	case s.Policy != PolicyOn:
 		return false, fmt.Errorf("%w: task %s deletes and its policy is %q; set maintenance.scheduler.tasks.%s.policy to \"on\" in the config to let it delete",
 			ErrRefused, s.Name, s.Policy, s.Name)
-	case req.ToolShell:
-		return false, fmt.Errorf("%w: task %s deletes, and destructive housekeeping is never applied from the agent's tool shell (CONDUIT_TOOL_SHELL is set)", ErrRefused, s.Name)
 	}
 	return false, nil
+}
+
+func hostName(h string) string {
+	if h == HostGateway {
+		return "gateway (it needs the gateway's in-memory state)"
+	}
+	return "`conduit maintenance` CLI"
 }
 
 // Run runs the request's tasks under the lease. It returns ErrBusy when
@@ -284,14 +310,19 @@ func (r *Runner) Run(ctx context.Context, req Request) (*RunReport, error) {
 		if req.Gate != nil {
 			stop = req.Gate(r.now())
 		}
+		own := p.task.Spec().OwnBudget
 		switch {
 		case stop != "":
 		case leaseCtx.Err() != nil:
 			stop = "lease lost"
 		case ctx.Err() != nil:
 			stop = "cancelled"
-		case budgetCtx.Err() != nil:
-			stop = "run budget exhausted"
+		case budgetCtx.Err() != nil && !own:
+			// The shared budget is spent: this task is not run, but an
+			// own-budget task later in the run still is.
+			rep.Stopped = "run budget exhausted"
+			rep.NotRun = append(rep.NotRun, p.task.Spec().Name)
+			continue
 		}
 		if stop != "" {
 			rep.Stopped = stop
@@ -300,7 +331,11 @@ func (r *Runner) Run(ctx context.Context, req Request) (*RunReport, error) {
 			}
 			break
 		}
-		r.record(rep, r.runPlanned(budgetCtx, leaseCtx, p, req), req)
+		runCtx := budgetCtx
+		if own {
+			runCtx = ctx
+		}
+		r.record(rep, r.runPlanned(runCtx, leaseCtx, p, req), req)
 	}
 	rep.Finished = r.now()
 	return rep, nil
@@ -433,8 +468,26 @@ func (r *Runner) runOne(ctx context.Context, p planned, req Request) TaskRun {
 			run.Summary = res.Err.Error()
 		}
 	}
+	if p.dry {
+		res.Deleted = nil // a dry run deletes nothing, whatever it says
+	}
+	deleted := 0
+	for _, d := range res.Deleted {
+		deleted += len(d.IDs)
+	}
+	if run.Removed == 0 {
+		run.Removed = deleted
+	}
 	if res.Details != nil || len(res.Warnings) > 0 {
 		run.Details = encodeDetails(res)
+	}
+	if deleted > 0 {
+		if r.Audit == nil {
+			r.logf("housekeeping: task=%s deleted %d item(s); no deletion audit configured", s.Name, deleted)
+		} else if err := r.Audit.Write(run, res.Deleted); err != nil {
+			r.logf("housekeeping: task=%s deletion audit: %v", s.Name, err)
+			run.Warnings = append(run.Warnings, "deletion audit not written: "+err.Error())
+		}
 	}
 	r.logf("housekeeping: task=%s outcome=%s dry_run=%v duration=%v %s",
 		s.Name, run.Outcome, p.dry, run.Duration().Round(time.Millisecond), run.Summary)

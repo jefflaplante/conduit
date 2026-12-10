@@ -62,7 +62,22 @@ type Spec struct {
 	// registry: they keep the defaults they had (session_cleanup deletes),
 	// and the in-process scheduler never runs them.
 	Legacy bool `json:"legacy,omitempty"`
+	// Host names the only process that can run the task: HostGateway for
+	// tasks that need the gateway's in-memory state (the media keep-set,
+	// the REM cycle), HostCLI for the CLI's own; "" = either.
+	Host string `json:"host,omitempty"`
+	// OwnBudget tasks run outside the run's shared budget: only their own
+	// Timeout bounds them (backup_create: archiving a large install can
+	// take longer than the whole nightly budget). They still stop when
+	// the lease is lost or the run is cancelled.
+	OwnBudget bool `json:"own_budget,omitempty"`
 }
+
+// Hosts a task can be bound to.
+const (
+	HostGateway = "gateway"
+	HostCLI     = "cli"
+)
 
 // Result is what one run of a task produced.
 type Result struct {
@@ -77,6 +92,16 @@ type Result struct {
 	// content (message text, memories, titles): counts, names and ids.
 	Details any   `json:"details,omitempty"`
 	Err     error `json:"-"`
+	// Deleted lists what the task deleted, by id, for the deletion audit
+	// (never content). The runner writes it to the DeletionLog and keeps
+	// only the counts in the run history. Empty for a dry run.
+	Deleted []Deletion `json:"-"`
+}
+
+// Deletion is one kind of thing a task deleted.
+type Deletion struct {
+	Kind string   `json:"kind"` // "media", "token", "surface_session", ...
+	IDs  []string `json:"ids"`
 }
 
 // Task is one housekeeping task.
@@ -94,6 +119,23 @@ var nameRe = regexp.MustCompile(`^[a-z][a-z0-9_]{1,47}$`)
 // as they always did, never run by the in-process scheduler); any other
 // task goes through the registry's deletion rules.
 var LegacyTaskNames = []string{"session_cleanup", "thread_retention", "fts_rebuild", "database_maintenance"}
+
+// InheritedDestructive are the destructive tasks that deleted before the
+// registry existed (as in-process timers or the REM job). They keep their
+// default policy "on", so an install that changes nothing deletes nothing
+// it did not delete before; every other new destructive task starts as
+// "report" or "off". They obey every other rule (dry run, --apply, policy
+// override, tool shell, audit).
+var InheritedDestructive = []string{"media_sweep", "surface_sessions_prune", "rem_cycle"}
+
+func isInherited(name string) bool {
+	for _, n := range InheritedDestructive {
+		if n == name {
+			return true
+		}
+	}
+	return false
+}
 
 func isLegacyName(name string) bool {
 	for _, n := range LegacyTaskNames {
@@ -132,7 +174,9 @@ func Validate(s Spec) error {
 		return fmt.Errorf("housekeeping: task %s has a negative interval", s.Name)
 	case s.Destructive && !s.DryRun:
 		return fmt.Errorf("housekeeping: destructive task %s must support a dry run", s.Name)
-	case s.Destructive && s.Policy == PolicyOn && !s.Legacy:
+	case s.Host != "" && s.Host != HostGateway && s.Host != HostCLI:
+		return fmt.Errorf("housekeeping: task %s has host %q (gateway, cli or empty)", s.Name, s.Host)
+	case s.Destructive && s.Policy == PolicyOn && !s.Legacy && !isInherited(s.Name):
 		// New destructive tasks start report-only; the owner turns them on.
 		return fmt.Errorf("housekeeping: destructive task %s must default to report or off", s.Name)
 	case s.ModelCalls && s.CostCapUSD <= 0:

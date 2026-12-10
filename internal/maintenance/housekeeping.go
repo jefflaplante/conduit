@@ -33,6 +33,9 @@ type HousekeepingEnv struct {
 	DB *sql.DB
 	// BackupDir is maintenance.backup_dir ("" = next to the database).
 	BackupDir string
+	// ConfigPath is the loaded config file; backup_create archives from
+	// it ("" = backup_create fails when it would run).
+	ConfigPath string
 	// Logf, when set, is told about degraded setups (the lease falling
 	// back to the shared pool).
 	Logf func(format string, args ...any)
@@ -55,6 +58,17 @@ var legacyInfo = map[string]struct {
 	"fts_rebuild":          {"Repair the messages_fts search index: delete stale rows, index missing messages", false, []string{"gateway.db messages_fts"}},
 	"database_maintenance": {"VACUUM gateway.db above the threshold (backup first) and ANALYZE", false, []string{"gateway.db (VACUUM, ANALYZE)", "maintenance backups (rotation)"}},
 }
+
+// Generation caps of the rotated audit files the report checks (kept
+// here, not imported: the SSH tool is build-tagged and the members
+// package's cap is unexported). Each must match its writer:
+// policy.DecisionLogGenerations, members auditGenerations, ssh
+// AuditGenerations.
+const (
+	policyDecisionGenerations = 5
+	memberAuditGenerations    = 5
+	sshAuditGenerations       = 5
+)
 
 // LegacyTaskTimeout bounds each existing task as the one 30-minute context
 // of `conduit maintenance run` always did.
@@ -238,8 +252,16 @@ func NewHousekeepingRunner(ctx context.Context, e HousekeepingEnv, holder string
 		if err := housekeeping.RegisterPhaseA(reg, care, e.Collector()); err != nil {
 			return nil, closeFn, err
 		}
+		for _, t := range e.backupTasks().Tasks() {
+			if err := reg.Register(t); err != nil {
+				return nil, closeFn, err
+			}
+		}
 	}
 	r := &housekeeping.Runner{Registry: reg, Holder: holder}
+	if root := e.dataRoot(); root != "" && record {
+		r.Audit = housekeeping.NewDeletionLog(filepath.Join(root, "logs"))
+	}
 	if e.Cfg != nil {
 		s := e.Cfg.Maintenance.Scheduler
 		r.Overrides = s.Overrides()
@@ -264,6 +286,16 @@ func NewHousekeepingRunner(ctx context.Context, e HousekeepingEnv, holder string
 		r.History = housekeeping.NewSQLHistory(e.DB)
 	}
 	return r, closeFn, nil
+}
+
+// backupTasks returns the scheduled backup tasks for e (policy off when
+// maintenance.backups.dir is not set, or without a config).
+func (e HousekeepingEnv) backupTasks() *BackupTasks {
+	bt := &BackupTasks{ConfigPath: e.ConfigPath}
+	if e.Cfg != nil {
+		bt.Cfg = e.Cfg.Maintenance.Backups
+	}
+	return bt
 }
 
 // openLeaseDB opens the lease's own connection (housekeeping.LeaseDSN).
@@ -351,8 +383,31 @@ func BuildHousekeepingReport(ctx context.Context, e HousekeepingEnv, in ReportIn
 	if e.Cfg != nil {
 		th = e.Cfg.Maintenance.Warnings.Thresholds()
 	}
+	var archives *housekeeping.ArchiveInfo
+	if e.Cfg != nil && e.Cfg.Maintenance.Backups.Enabled() {
+		b := e.Cfg.Maintenance.Backups
+		every := b.EffectiveEvery()
+		if o, ok := e.Cfg.Maintenance.Scheduler.Tasks["backup_create"]; ok && o.Every > 0 {
+			every = o.Every.Duration()
+		}
+		archives = housekeeping.InspectArchives(b.Dir, every, inv.Taken)
+		archives.MaxTotalBytes = b.RotationPolicy().MaxTotalBytes
+	}
+	var audit []housekeeping.AuditFileInfo
+	if root := e.dataRoot(); root != "" {
+		logs := filepath.Join(root, "logs")
+		specs := []housekeeping.AuditFileSpec{
+			{Name: "policy-decisions", Path: filepath.Join(logs, "policy-decisions.jsonl"), Generations: policyDecisionGenerations},
+			{Name: "principals", Path: filepath.Join(logs, "principals.jsonl"), Generations: memberAuditGenerations},
+			{Name: "housekeeping", Path: filepath.Join(logs, housekeeping.DeletionLogFile), Generations: housekeeping.DeletionLogGenerations},
+		}
+		if e.Cfg != nil && e.Cfg.RemoteSSH.Audit.Enabled {
+			specs = append(specs, housekeeping.AuditFileSpec{Name: "ssh-audit", Path: e.Cfg.RemoteSSH.Audit.LogPath, Generations: sshAuditGenerations})
+		}
+		audit = housekeeping.InspectAuditFiles(specs, inv.Taken)
+	}
 	return housekeeping.Build(housekeeping.BuildInput{
 		Now: inv.Taken, Inventory: inv, Previous: prev, Runner: in.Runner, States: states,
-		Thresholds: th, Disk: housekeeping.DiskOf(diskPath), Backups: backups, Scheduler: in.Scheduler,
+		Thresholds: th, Disk: housekeeping.DiskOf(diskPath), Backups: backups, Archives: archives, Audit: audit, Scheduler: in.Scheduler,
 	})
 }

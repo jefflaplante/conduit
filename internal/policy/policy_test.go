@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -134,6 +135,9 @@ func TestFileRecorder_RotateReadSummarize(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if len(all) != 5 {
+		t.Fatalf("read %d records across the generations, want 5", len(all))
+	}
 	recent, _ := ReadRecords(path, base.Add(2*time.Hour))
 	if len(recent) != 3 || !recent[0].Time.Equal(base.Add(2*time.Hour)) {
 		t.Fatalf("since filter: %d records", len(recent))
@@ -159,5 +163,40 @@ func TestParseDecision(t *testing.T) {
 	}
 	if _, err := ParseDecision("maybe"); err == nil {
 		t.Fatal("invalid decision accepted")
+	}
+}
+
+// The decision log keeps DecisionLogGenerations rotated files and reads
+// them all back, oldest first.
+func TestFileRecorder_KeepsFiveGenerations(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "decisions.jsonl")
+	r, err := NewFileRecorder(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.maxBytes = 150 // about one record per file
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for i := 0; i < 12; i++ {
+		r.Record(Record{Time: base.Add(time.Duration(i) * time.Hour), Class: MessageGroup, Decision: Allow, Tool: "Message"})
+	}
+	for i := 1; i <= DecisionLogGenerations; i++ {
+		if _, err := os.Stat(path + "." + strconv.Itoa(i)); err != nil {
+			t.Fatalf("generation %d missing: %v", i, err)
+		}
+	}
+	if _, err := os.Stat(path + "." + strconv.Itoa(DecisionLogGenerations+1)); !os.IsNotExist(err) {
+		t.Fatal("kept too many generations")
+	}
+	recs, err := ReadRecords(path, time.Time{})
+	if err != nil || len(recs) < 2 {
+		t.Fatalf("records = %d, %v", len(recs), err)
+	}
+	for i := 1; i < len(recs); i++ {
+		if recs[i].Time.Before(recs[i-1].Time) {
+			t.Fatal("records not oldest first across generations")
+		}
+	}
+	if !recs[len(recs)-1].Time.Equal(base.Add(11 * time.Hour)) {
+		t.Fatalf("newest = %v", recs[len(recs)-1].Time)
 	}
 }

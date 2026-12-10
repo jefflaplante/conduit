@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"conduit/internal/logrotate"
 )
 
 // conduit-2six: job-failure observability.
@@ -141,6 +143,13 @@ func WithFailureNotifier(n FailureNotifier, threshold int) Option {
 		s.failureThreshold = threshold
 	}
 }
+
+// The failure log rotates at FailureLogMaxBytes and keeps
+// FailureLogGenerations rotated files.
+const (
+	FailureLogMaxBytes    = 5 << 20
+	FailureLogGenerations = 3
+)
 
 // WithFailureLog appends a JSONL record for every failed or interrupted run
 // to path (conduit-2six). Empty disables.
@@ -277,6 +286,13 @@ func (s *Scheduler) appendFailureLog(rec *failureLogRecord) {
 	if err := os.MkdirAll(filepath.Dir(s.failureLog), 0o700); err != nil {
 		log.Printf("[Scheduler] Failure log: %v", err)
 		return
+	}
+	// Bounded: FailureLogMaxBytes × FailureLogGenerations rotated files.
+	// The scheduler is the log's only writer and rotates under logMu.
+	if st, err := os.Stat(s.failureLog); err == nil && st.Size() > 0 && st.Size()+int64(len(line)) > FailureLogMaxBytes {
+		if err := logrotate.Shift(s.failureLog, FailureLogGenerations); err != nil {
+			log.Printf("[Scheduler] Failure log: %v", err)
+		}
 	}
 	f, err := os.OpenFile(s.failureLog, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
