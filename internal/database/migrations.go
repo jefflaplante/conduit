@@ -372,7 +372,39 @@ func GetMigrations() []Migration {
 			Name:    "add_surface_home_pages",
 			Func:    addHomePages,
 		},
+		{
+			// Saved views: one row per view (name unique across kinds; body
+			// is the whole view as JSON, scenes included) and nullable
+			// surface_home_widgets.fields (JSON list of a tile's data
+			// fields; NULL = none). Replay-safe: the table is created if
+			// missing and the column is checked first.
+			Version: 20,
+			Name:    "add_surface_views",
+			Func:    addSurfaceViews,
+		},
 	}
+}
+
+// addSurfaceViews is migration 20.
+func addSurfaceViews(tx *sql.Tx) error {
+	if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS surface_views (
+		name        TEXT PRIMARY KEY,
+		kind        TEXT NOT NULL,
+		description TEXT NOT NULL DEFAULT '',
+		body        TEXT NOT NULL,
+		updated_at  TEXT NOT NULL DEFAULT ''
+	)`); err != nil {
+		return err
+	}
+	var n int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('surface_home_widgets') WHERE name = 'fields'`).Scan(&n); err != nil {
+		return err
+	}
+	if n > 0 {
+		return nil
+	}
+	_, err := tx.Exec(`ALTER TABLE surface_home_widgets ADD COLUMN fields TEXT`)
+	return err
 }
 
 // addHomePages is migration 19.

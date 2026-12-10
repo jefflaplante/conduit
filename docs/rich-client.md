@@ -1251,7 +1251,7 @@ asking:
   built-in tile back to its default.
 
 **The home screen belongs to the gateway, not to a session.** Home tiles
-are stored in `surface_home_widgets` (gateway DB, migrations 15, 16, 18 and 19), so they
+are stored in `surface_home_widgets` (gateway DB, migrations 15, 16, 18, 19 and 20), so they
 survive a restart and a session change; every owner connection that declares
 `surface.home.v1` is shown them, whatever session it is on; and any turn can
 update them, including a scheduled one. A session's own widgets (any other
@@ -1417,6 +1417,111 @@ and `put` the tile again. It has no target, so its reply goes nowhere.
 - Every refresh is a full agent turn with its token cost. Five tiles on
   `30m` is 240 turns a day.
 
+### Saved views
+
+A **view** is a named composition the agent shows again without restating
+its layout: after the first time only the data that changed is sent, which
+costs far fewer tokens than a new `set` or `put`. There are three kinds:
+
+| Kind | Saved by | Holds |
+|---|---|---|
+| `canvas` | `Canvas save` | the canvas of the calling conversation (title and scene) |
+| `tile` | `Widget save {id}` | one home tile: scene, title, `span`, and its refresh schedule and instructions if it has them |
+| `page` | `Widget save_page {page}` | every visible tile of one home page (not hidden, not dismissed, not a placement-only entry): id, order, span, scene, refresh; plus the page's name |
+
+A view has a `name` (lowercase letters, digits, `_`, `-`, starting with a
+letter or digit, up to 40; unique across kinds), a `description` (up to 200
+characters, cleaned like a page name), its scene(s), its **fields**, and for
+a canvas view optional `refresh_instructions` (up to 1500 characters).
+Views are gateway-wide and the owner's, like the home screen: at most 64,
+kept in `surface_views` (gateway DB, migration 20).
+
+**Fields** are the nodes that carry data: `{id, type, note}`, where `id` is a
+node id of the scene (in a page view `<tile id>/<node id>`), `type` the
+node's type when it was saved, and `note` what goes there (up to 200
+characters). Given as `fields: ["power", {"id": "flow", "note": "litres per
+minute"}]`; every id must name a node, else the error lists the node ids
+present. Left out, the fields are every node with an `id` that holds data: a
+leaf node (not `stack`, `grid`, `panel`, `template`, `spacer` or `divider`)
+with at least one of its own properties. A page view takes each tile's own
+fields (below) when it has them, else derives them; at most 128 fields.
+
+**Data.** `show` takes `data: {"<field id>": {<props>}}`. Each prop replaces
+the node's prop of that name and `null` removes it (a shallow merge: an
+object or array value replaces the whole prop); `id` and `type` cannot be
+changed. An unknown field id is refused with the list of fields. The merged
+node is validated on its own (an error names `data.<field>.<prop>`), then
+the whole scene by the ordinary schema, and pictures in it are imported as
+for any scene. A show with data writes the merged scene back into the view,
+so the next show without data starts from it.
+
+| Call | Effect |
+|---|---|
+| `Canvas {action: "save", name, description?, fields?, refresh_instructions?}` | Saves this conversation's canvas; replaces a canvas view of that name, refuses a view of another kind with that name and a 65th view |
+| `Canvas {action: "show", name, data?}` | Sets this conversation's canvas from the view through the ordinary `canvas.set`. The result is one line and the field list, never the scene |
+| `Canvas {action: "views"}` | One line per view: name, kind, description, fields (a page view also its page name) |
+| `Canvas {action: "forget", name}` | Removes the view |
+| `Widget {action: "save", id, name, description?, fields?}` | Saves home tile `id` as a tile view. Without `fields` a tile that has fields keeps them |
+| `Widget {action: "show", name, id?, page?, order?, data?}` | Puts the tile on the home screen with an ordinary home `put` (tile id defaults to the saved one; without `page`/`order` an existing tile keeps them and a new one goes to page 1). A schedule the view holds is set up as for any put |
+| `Widget {action: "save_page", page, name, description?}` | Saves the visible tiles of `page` (id, number or name) |
+| `Widget {action: "show_page", name, page?, data?}` | Puts the view's tiles on `page`, by default the page whose name is the view's saved page name, made (at the end) when missing. The target page's own tiles that the view does not hold are removed first; a built-in tile's placement there stays. Tiles of the view that exist on another page move to the target. The home tile limit is checked before anything changes; then each step is an ordinary home op (`home.pages` if the page is made, `widget.remove`s, `widget.put`s) |
+| `Widget {action: "put", slot: "home", ..., fields}` | Gives a home tile fields (`[]` clears them). A put without `fields` keeps the tile's fields whose node is still in the new scene |
+| `Widget {action: "patch", id, data}` | Merges `data` into the fields of a home tile that has them (refused for a tile without fields); the tile keeps title, page, order, width and schedule, and is sent as a `widget.put` |
+
+Who may use them: the same rule as home changes (a live owner turn or the
+gateway's own scheduled turns). The background turn a client starts by
+opening a canvas view (below) may only `show` and list views.
+
+**Refresh of a tile with fields.** A home tile that has fields (from a view,
+or `put` with `fields`) gets a refresh prompt that names the fields and asks
+for `Widget patch` with `data`, new values only, instead of reading the tile
+and putting it again. A change of fields re-creates the tile's refresh job.
+
+**Validation.** A view is checked when saved, again at every show (the
+schema may have changed), and at load: a saved view whose scene no longer
+validates, whose field names a node that is gone, or whose name or kind is
+not valid is left out and its name logged once. A home tile's field whose
+node is gone is dropped at load.
+
+**Fields never reach a client.** Home frames are byte-identical with or
+without fields.
+
+**Wire.** A client that lists views declares `surface.views.v1` in
+`client_hello`. Only an owner surface connection gets the capability; any
+other client is sent nothing new.
+
+- After `client_hello` (right after the home snapshot) and whenever the list
+  changes (a view added, forgotten, or its description changed; not when a
+  show only changes data), the gateway sends every such client:
+
+  ```json
+  {"type":"surface_views","id":"sv_1","timestamp":"2026-01-01T00:00:00Z",
+   "views":[{"name":"energy","kind":"canvas","description":"Power and flow now"},
+            {"name":"water","kind":"tile","description":""}]}
+  ```
+
+  `views` lists every kind, sorted by name, and is `[]` (never null) when
+  there are none. `description` is always present.
+
+- The client opens a canvas view with:
+
+  ```json
+  {"type":"surface_view_show","name":"energy","session_key":"tui_example"}
+  ```
+
+  `session_key` empty means the client's active session; the session must be
+  one the connection may access. The gateway sets that session's canvas from
+  the view's latest data with no agent turn; the client gets the ordinary
+  `surface_op` `canvas.set`. When the view has `refresh_instructions`, the
+  gateway then starts one background turn in that session (source
+  `view_refresh`, non-interactive, approvals fail closed, its reply goes
+  nowhere; the transcript stores `[view refresh] <name>`) that fetches fresh
+  data and calls `Canvas show` with data; at most one such turn per view and
+  session runs at a time, and none starts while the gateway drains. A
+  malformed name is an error; an unknown view, or one that is not a canvas
+  view, is an `error_response` followed by `surface_views`. Handled like
+  `surface_place` (owner only, bounded per connection).
+
 ### Wire protocol
 
 All frames share the existing envelope (`type`, `id`, `timestamp`).
@@ -1424,7 +1529,7 @@ All frames share the existing envelope (`type`, `id`, `timestamp`).
 | Frame | Direction | Purpose |
 |---|---|---|
 | `chat_message` | client → gateway | The existing chat frame; rich clients may add `attachments: [media id, ...]` (see Images from the user). |
-| `client_hello` | client → gateway | `{client, version, capabilities:["surface.v1"], session_key?, templates?, nodes?, tools?}`. Capabilities: `surface.v1` (the surface), `surface.home.v1` (the home screen), `surface.home.pages.v1` (the home screen as pages; see Pages), `session.info.v1` (`session_info`), `entities` (home device state and commands; owner connections only). Clients that never send it get the plain chat protocol. |
+| `client_hello` | client → gateway | `{client, version, capabilities:["surface.v1"], session_key?, templates?, nodes?, tools?}`. Capabilities: `surface.v1` (the surface), `surface.home.v1` (the home screen), `surface.home.pages.v1` (the home screen as pages; see Pages), `surface.views.v1` (saved views; see Saved views), `session.info.v1` (`session_info`), `entities` (home device state and commands; owner connections only). Clients that never send it get the plain chat protocol. |
 | `surface_op` | gateway → client | `{session_key, scope?, op, rev, ...}`; `op` is `canvas.set`, `canvas.patch`, `canvas.clear`, `widget.put`, `widget.patch`, `widget.remove`, `widget.clear` or `snapshot`, and on the home scope `home.pages` (clients with `surface.home.pages.v1` only). |
 | `surface_sync` | client → gateway | Ask for a `snapshot` (`scope: "home"` for the home screen). Send it after learning the session key and whenever `rev` skips. |
 | `surface_event` | client → gateway | `{action_id, widget_id?, request_id?}`: the user activated an `action` node. |
@@ -1432,6 +1537,8 @@ All frames share the existing envelope (`type`, `id`, `timestamp`).
 | `surface_check` | client → gateway | `{scope: "home", widget_id, item_id, done}`: the user ticked or unticked an item of a `checklist` on a home tile. Applied at once, without an agent turn: the tile is stored with that flag changed (schedule, width and place kept) and every home client gets the `widget.put`. Owner connections only. An unknown tile or item is answered with a home `snapshot`. |
 | `surface_dismiss` | client → gateway | `{scope: "home", widget_id}`: the user closed a home tile. Applied at once, without an agent turn. A tile with a refresh schedule keeps it and is marked `dismissed` (a `widget.put` with `dismissed: true`): clients hide it until its next change, which clears the flag. A tile without a schedule is removed (`widget.remove`). A placement-only entry (see Pages) is not dismissed: the sender gets a home `snapshot`. Owner connections only. An unknown id is answered with a home `snapshot`. |
 | `surface_place` | client → gateway | `{scope: "home", widget_id, page}`: the user moved a home tile to the page with that id. Applied at once, without an agent turn: the tile goes to the end of that page (see End of a page), its content and content timestamp are kept, and every home client gets the `widget.put` (an older client a snapshot when the tile is placement-only). A built-in tile with no home widget gets a placement-only entry. A tile already on that page changes nothing and the sender gets a home `snapshot`, so every `surface_place` is answered by a put or a snapshot. Owner connections only, bounded like `surface_dismiss`. A malformed tile or page id is refused with an error; an unknown tile or page id (a page name or number is not an id) is answered with a home `snapshot`. |
+| `surface_views` | gateway → client | `{views: [{name, kind, description}]}`: the saved views, to owner clients that declare `surface.views.v1`, after `client_hello` and when the list changes. See Saved views. |
+| `surface_view_show` | client → gateway | `{name, session_key?}`: open a canvas view on a session's canvas without a turn (a refresh turn follows when the view has refresh instructions). Owner clients with `surface.views.v1` only. See Saved views. |
 | `entity_state`, `entity_command`, `entity_result` | both | Home device state and commands, for owner clients that declare `entities`. See Home devices. |
 | `client_call`, `client_result` | gateway → client, client → gateway | The agent's `Device` tool calling a tool the client declared. See Tools a client adds. |
 | `session_info` | gateway → client | For clients declaring `session.info.v1`: `{session_key?, model, model_is_default, provider, context_window, context_tokens, message_count, session_cost, busy, models:[{alias, model, provider, current, unavailable}], commands:[{name, args, description, confirm}]}`. Sent after `client_hello` and after every slash command. |

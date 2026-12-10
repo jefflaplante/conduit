@@ -249,3 +249,14 @@ func TestPageViewShowChecksTheTileLimit(t *testing.T) {
 		t.Fatal("a refused show changed the home screen")
 	}
 }
+
+func TestHomeLoadDropsLostFields(t *testing.T) {
+	p := &memPersister{saved: []*Widget{{ID: "water", Root: waterTile(),
+		Fields: []Field{{ID: "now", Type: "metric"}, {ID: "gone", Type: "gauge"}}}}}
+	hub := NewHub(NewStore(DefaultLimits(), 0))
+	hub.SetHomePersister(p)
+	w, ok := hub.HomeWidget("water")
+	if !ok || FieldList(w.Fields) != "now (metric)" {
+		t.Fatalf("fields after load = %+v", w)
+	}
+}

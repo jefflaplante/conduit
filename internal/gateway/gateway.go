@@ -98,6 +98,9 @@ type Gateway struct {
 	// Rich-client subsystems (rich_client.go): the canvas/widget surface
 	// and the voice endpoints. All nil when not configured.
 	surface *surface.Hub
+	// viewRefresh bounds the background refreshes of saved views
+	// (rich_client_views.go).
+	viewRefresh viewRefreshes
 	// media stores images for rich clients (rich_client_media.go); nil
 	// when the store could not be opened. mediaHTTPClient replaces the
 	// SSRF-guarded client for image URLs in tests.

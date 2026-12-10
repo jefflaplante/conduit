@@ -37,6 +37,11 @@ const (
 	MaxViewFields = 128
 )
 
+// ViewRefreshSource is the turn source of the background turn the gateway
+// starts when a client opens a canvas view that has refresh instructions.
+// Such a turn may show views (Canvas show) and nothing else of them.
+const ViewRefreshSource = "view_refresh"
+
 var viewNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,39}$`)
 
 // ValidViewName reports whether s is usable as a view name: lowercase

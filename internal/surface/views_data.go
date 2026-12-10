@@ -56,7 +56,7 @@ func mergeData(scenes map[string]Node, fields []Field, data map[string]interface
 	for _, id := range keys {
 		path := "data." + id
 		if !known[id] {
-			return verr(path, "is not a field of this view; fields are: %s", fieldIDs(fields))
+			return verr(path, "is not a field; fields are: %s", fieldIDs(fields))
 		}
 		props, ok := data[id].(map[string]interface{})
 		if !ok {

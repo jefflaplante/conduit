@@ -139,6 +139,9 @@ func (h *Hub) loadLocked() error {
 		if c.Page != "" && pageIndex(known, c.Page) < 0 {
 			c.Page = ""
 		}
+		// A field whose node is no longer in the scene is dropped, so a
+		// refresh never asks for it.
+		c.Fields, _ = tileFieldsFor(nil, &c, c.Root)
 		restored = append(restored, &c)
 	}
 	if dropped := h.home.store.restore(homeKey, restored); len(dropped) > 0 && h.home.warnDropped != nil {
