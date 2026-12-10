@@ -3,29 +3,18 @@ package display
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
-	"conduit/internal/approval"
 	"conduit/internal/surface"
 	"conduit/internal/tools/types"
 )
 
 // Saved views in the Canvas and Widget tools (surface/views*.go). Views are
 // the owner's, like the home screen: every view action takes the same
-// authority as a home change (homeWriteAllowed). The one exception is the
-// background turn the gateway starts when a client opens a canvas view,
-// which may list and show views and nothing else. Results are short on
+// authority as a home change (homeWriteAllowed). Results are short on
 // purpose: one line and the field list, never a scene.
-
-// viewsAllowed reports whether this turn may use the view action.
-func viewsAllowed(ctx context.Context, action string) bool {
-	if homeWriteAllowed(ctx) {
-		return true
-	}
-	origin, ok := approval.OriginFrom(ctx)
-	return ok && origin.Source == surface.ViewRefreshSource && (action == "show" || action == "views")
-}
 
 func viewsForbidden() *types.ToolResult {
 	return failure("forbidden", "saved views can only be used from the owner's own conversation or a scheduled job")
@@ -33,26 +22,9 @@ func viewsForbidden() *types.ToolResult {
 
 // viewParams adds the arguments the view actions share.
 func viewParams(props map[string]interface{}) {
-	props["description"] = map[string]interface{}{
-		"type":        "string",
-		"description": "What the view shows, up to 200 characters (save, save_page).",
-	}
-	props["fields"] = map[string]interface{}{
-		"type": "array",
-		"items": map[string]interface{}{
-			"type": "object",
-			"properties": map[string]interface{}{
-				"id":   map[string]interface{}{"type": "string"},
-				"note": map[string]interface{}{"type": "string"},
-			},
-			"required": []string{"id"},
-		},
-		"description": "The nodes that carry data, by node id, each with an optional note on what goes there (save; Widget put on a home tile, where [] clears them). Left out on save: every node with an id that holds data.",
-	}
-	props["data"] = map[string]interface{}{
-		"type":        "object",
-		"description": "New values: {\"<field id>\": {<props to change>}}. A prop replaces the node's prop of that name, null removes it; the node keeps its id and type (show, show_page; Widget patch on a home tile with fields).",
-	}
+	props["description"] = map[string]interface{}{"type": "string", "description": "View description (save)."}
+	props["fields"] = map[string]interface{}{"type": "array", "description": "Data nodes: ids or {id, note} (guide views)."}
+	props["data"] = map[string]interface{}{"type": "object", "description": "{field id: {props}} (guide views)."}
 }
 
 // fieldsArg reads `fields`: an array of node ids or {id, note} objects, or
@@ -106,12 +78,7 @@ func viewInput(args map[string]interface{}) (surface.ViewInput, error) {
 	if err != nil {
 		return surface.ViewInput{}, err
 	}
-	return surface.ViewInput{
-		Name:                stringArg(args, "name"),
-		Description:         stringArg(args, "description"),
-		Fields:              fields,
-		RefreshInstructions: stringArg(args, "refresh_instructions"),
-	}, nil
+	return surface.ViewInput{Name: stringArg(args, "name"), Description: stringArg(args, "description"), Fields: fields}, nil
 }
 
 func viewFailure(err error) *types.ToolResult {
@@ -141,7 +108,7 @@ func savedResult(v *surface.View, warning string) *types.ToolResult {
 
 // canvasViewAction answers Canvas save, show, views and forget.
 func (t *CanvasTool) canvasViewAction(ctx context.Context, action string, args map[string]interface{}) *types.ToolResult {
-	if !viewsAllowed(ctx, action) {
+	if !homeWriteAllowed(ctx) {
 		return viewsForbidden()
 	}
 	name := stringArg(args, "name")
@@ -232,9 +199,6 @@ func (t *WidgetTool) widgetViewAction(ctx context.Context, action string, args m
 		if err != nil {
 			return failure("invalid_parameter", err.Error())
 		}
-		if in.RefreshInstructions != "" {
-			return failure("invalid_parameter", "refresh_instructions applies to canvas views; a tile keeps its own refresh_every and refresh_instructions")
-		}
 		var v *surface.View
 		var warning string
 		if action == "save" {
@@ -268,14 +232,26 @@ func (t *WidgetTool) widgetViewAction(ctx context.Context, action string, args m
 			order := intArg(args, "order")
 			target.Order = &order
 		}
+		if every := stringArg(args, "refresh_every"); every != "" {
+			target.Refresh = &surface.Refresh{Every: every, Instructions: stringArg(args, "refresh_instructions")}
+		}
 		res, v, id, err := t.hub.ShowTileView(ctx, name, target, data)
 		if err != nil {
 			return viewFailure(err)
 		}
+		schedule := "No refresh schedule."
+		if w, ok := t.hub.HomeWidget(id); ok && w.Refresh != nil {
+			schedule = "Refresh: " + w.Refresh.Every + "."
+		}
 		return homeOutcome(fmt.Sprintf("View %s shown as home tile %s", v.Name, id), res,
-			t.whereIs(id)+" Fields: "+surface.FieldList(v.Fields)+".")
+			t.whereIs(id)+" "+schedule+" Fields: "+surface.FieldList(v.Fields)+".")
 	}
 	res, page, v, err := t.hub.ShowPageView(ctx, name, pageArg(args), data)
+	var partial *surface.PartialShowError
+	if errors.As(err, &partial) {
+		// Some of it was done: say so, never "nothing was changed".
+		return failure("partial", err.Error(), "Show the view again, or fix the page by hand.")
+	}
 	if err != nil {
 		return viewFailure(err)
 	}
@@ -285,7 +261,10 @@ func (t *WidgetTool) widgetViewAction(ctx context.Context, action string, args m
 
 // patchData answers Widget patch with `data`: new values for the fields
 // of a home tile, nothing else of it restated.
-func (t *WidgetTool) patchData(ctx context.Context, id string, raw interface{}) *types.ToolResult {
+func (t *WidgetTool) patchData(ctx context.Context, slot, id string, raw interface{}) *types.ToolResult {
+	if slot != surface.HomeScope {
+		return failure("invalid_parameter", "data applies only to home tiles: pass slot \"home\" (a conversation widget is patched with node_id and node)")
+	}
 	if !homeWriteAllowed(ctx) {
 		return homeForbidden()
 	}

@@ -33,7 +33,7 @@ func (t *CanvasTool) Description() string {
 		"You decide the layout: arrange and size the nodes however best fits what you are showing. " +
 		"`set` replaces the whole canvas, `patch` swaps one node by id (cheap live updates), `clear` empties it, `get` returns what is shown, `templates` lists optional ready-made layouts the client offers, `describe` returns the properties of the node types you name and the guides (it draws nothing). " +
 		"To show a picture (a chart you rendered, a screenshot, a photo, a diagram, an SVG) put an `image` node on the canvas with `path` to the file in your workspace, or `url`. " +
-		"Saved views: `save` keeps this canvas under a `name` with its data `fields`; `show` puts it back sending only the `data` that changed, far cheaper than a new set; `views` lists every saved view (canvas, tile and page) with its fields; `forget` removes one (guide `views`). " +
+		"`save`/`show`/`views`/`forget`: saved views, shown again with only the changed `data` (guide `views`). " +
 		"The canvas is a view, not a record: keep conclusions in your text reply too. " +
 		"Whether anyone is looking: when a canvas is attached to the conversation you are answering, your instructions contain a Display section saying so. " +
 		"Without that section nobody is watching a canvas right now (a scene you set is kept and shown if a client connects later), so answer in text.\n\n" +
@@ -45,7 +45,7 @@ func (t *CanvasTool) Parameters() map[string]interface{} {
 		"action": map[string]interface{}{
 			"type":        "string",
 			"enum":        canvasActions,
-			"description": "set: replace the canvas with `root`. patch: replace the node `node_id` with `node`. clear: empty the canvas. get: return the current canvas. templates: list the client's optional ready-made layouts. describe: return the properties of the node types in `nodes` and the guide in `guide`. save: keep the current canvas as view `name` (`description`, `fields`, `refresh_instructions`). show: set the canvas from view `name` with `data` merged into its fields. views: list saved views. forget: remove view `name`.",
+			"description": "set: replace the canvas with `root`. patch: replace the node `node_id` with `node`. clear: empty the canvas. get: return the current canvas. templates: list the client's optional ready-made layouts. describe: return the properties of the node types in `nodes` and the guide in `guide`. save, show, views, forget: saved views (guide views).",
 		},
 		"title": map[string]interface{}{
 			"type":        "string",
@@ -63,14 +63,7 @@ func (t *CanvasTool) Parameters() map[string]interface{} {
 			"type":        "object",
 			"description": "Replacement node (patch only). It keeps node_id unless it sets its own id.",
 		},
-		"name": map[string]interface{}{
-			"type":        "string",
-			"description": "View name: lowercase letters, digits, _ and -, up to 40 (save, show, forget).",
-		},
-		"refresh_instructions": map[string]interface{}{
-			"type":        "string",
-			"description": "save only: what to fetch when the user opens the view in the client; the gateway then runs you once in the background to show it with fresh data.",
-		},
+		"name": map[string]interface{}{"type": "string", "description": "View name (save, show, forget)."},
 	}
 	describeParams(props)
 	viewParams(props)

@@ -43,7 +43,7 @@ func (t *WidgetTool) Description() string {
 		"To keep a home tile current, pass `refresh_every` (5m, 10m, 15m, 20m, 30m, 1h, 2h, 3h, 4h, 6h, 8h, 12h, 1d, or a five-field cron expression) with `refresh_instructions` saying what to fetch and how to show it; the gateway then re-runs you on that schedule to update the tile. " +
 		"Each refresh is a full turn, so choose the slowest interval that keeps the tile useful. `refresh_every` \"off\" stops it; a put without it leaves the schedule as it is. " +
 		"The home screen has 1 to 9 pages: `pages` lists them, `page_set` adds, renames or moves one, `page_remove` removes one; `put` with `page` puts a tile on a page (without `page` or `order` it keeps them) and `place` moves a tile (built-in ones too) without restating it. A page is named by id, number or name. " +
-		"Saved views: `save` keeps home tile `id` and `save_page` the tiles of a `page` under a `name`; `show` and `show_page` put them back sending only the `data` that changed. A tile with `fields` (from a view, or `put` with `fields`) is updated with `patch` and `data` instead of a new put (guide `views`; Canvas `views` lists the saved views)."
+		"`save`/`show`/`save_page`/`show_page`: saved views; `patch` with `data` updates a home tile's fields (guide `views`)."
 }
 
 // HomeTileIDs are the built-in home-screen tiles a rich client starts with.
@@ -55,7 +55,7 @@ func (t *WidgetTool) Parameters() map[string]interface{} {
 		"action": map[string]interface{}{
 			"type":        "string",
 			"enum":        widgetActions,
-			"description": "put: create or replace widget `id` with `root`. patch: replace node `node_id` inside widget `id` with `node`, or (a home tile with fields) merge `data` into its fields. remove: unpin widget `id`. clear: unpin all. list: return pinned widgets. describe: return the properties of the node types in `nodes` and the guide in `guide`. Home only: place: move tile `id` to `page`/`order`/`span`. pages: list pages. page_set: add page `name` (at `number`), or with `page` rename/move it. page_remove: remove `page` (tiles go to page 1). save: keep home tile `id` as view `name`. show: put tile view `name` on the home screen (`id`, `page`, `order`, `data`). save_page: keep the tiles of `page` as view `name`. show_page: put page view `name` on `page` (default: the page with the view's saved name, made if missing), replacing that page's own tiles; `data` merged.",
+			"description": "put: create or replace widget `id` with `root`. patch: replace node `node_id` inside widget `id` with `node`, or `data` for a home tile's fields. remove: unpin widget `id`. clear: unpin all. list: return pinned widgets. describe: return the properties of the node types in `nodes` and the guide in `guide`. Home only: place: move tile `id` to `page`/`order`/`span`. pages: list pages. page_set: add page `name` (at `number`), or with `page` rename/move it. page_remove: remove `page` (tiles go to page 1). save, show, save_page, show_page: saved views (guide views).",
 		},
 		"id": map[string]interface{}{
 			"type":        "string",
@@ -86,7 +86,7 @@ func (t *WidgetTool) Parameters() map[string]interface{} {
 		},
 		"refresh_every": map[string]interface{}{
 			"type":        "string",
-			"description": "Home tiles only (put): how often the gateway refreshes the tile. An interval, a five-field cron expression, or \"off\".",
+			"description": "Home tiles only (put, show): how often the gateway refreshes the tile. An interval, a five-field cron expression, or \"off\".",
 		},
 		"refresh_instructions": map[string]interface{}{
 			"type":        "string",
@@ -102,7 +102,7 @@ func (t *WidgetTool) Parameters() map[string]interface{} {
 		},
 		"name": map[string]interface{}{
 			"type":        "string",
-			"description": "Page name, up to 24 characters (page_set); view name, lowercase letters, digits, _ and -, up to 40 (save, show, save_page, show_page).",
+			"description": "Page name, up to 24 characters (page_set); view name (views).",
 		},
 		"number": map[string]interface{}{
 			"type":        "integer",
@@ -201,7 +201,7 @@ func (t *WidgetTool) Execute(ctx context.Context, args map[string]interface{}) (
 			if id == "" {
 				return failure("missing_parameter", "id is required for patch"), nil
 			}
-			return t.patchData(ctx, id, raw), nil
+			return t.patchData(ctx, slot, id, raw), nil
 		}
 		node, err := nodeArg(args, "node")
 		if err != nil {

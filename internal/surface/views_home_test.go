@@ -142,12 +142,28 @@ func TestTileViewSaveAndShow(t *testing.T) {
 		t.Fatalf("show: %v %+v", err, res)
 	}
 	shown, _ := hub.HomeWidget("water-2")
-	if shown.Page != "energy" || shown.Order != 4 || shown.Span != 2 || shown.Title != "Water" || shown.Refresh == nil ||
+	if shown.Page != "energy" || shown.Order != 4 || shown.Span != 2 || shown.Title != "Water" ||
 		findNode(shown.Root, "now")["value"] != "9" || FieldList(shown.Fields) != "now (metric: litres)" {
 		t.Fatalf("shown = %+v", shown)
 	}
-	if _, ok := f.set["water-2"]; !ok {
-		t.Fatal("the shown tile's refresh was not scheduled")
+	// A copy under another id does not start a second recurring job.
+	if _, ok := f.set["water-2"]; ok || shown.Refresh != nil {
+		t.Fatalf("a copy under another id was scheduled: %+v", shown.Refresh)
+	}
+	// Asked for explicitly, it is, with the view's instructions.
+	if _, _, _, err := hub.ShowTileView(context.Background(), "water", TileTarget{ID: "water-3", Refresh: &Refresh{Every: "2h"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if w3, _ := hub.HomeWidget("water-3"); w3.Refresh == nil || w3.Refresh.Instructions != "read the meter" || f.set["water-3"] == "" {
+		t.Fatalf("explicit refresh = %+v", w3.Refresh)
+	}
+	// Under its own id the view's schedule comes back with the tile.
+	hub.ApplyHome(&Op{Op: OpWidgetRemove, WidgetID: "water"})
+	if _, _, _, err := hub.ShowTileView(context.Background(), "water", TileTarget{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := f.set["water"]; !ok {
+		t.Fatal("the tile shown under its own id lost its schedule")
 	}
 	saved, _ := hub.SavedView("water")
 	if findNode(saved.Tiles[0].Root, "now")["value"] != "9" {

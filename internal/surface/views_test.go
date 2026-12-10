@@ -273,6 +273,9 @@ func TestViewsLoadDropsInvalid(t *testing.T) {
 	if strings.Join(dropped, ",") != "BadName,badscene,lostfield,nokind" {
 		t.Fatalf("dropped = %v", dropped)
 	}
+	if len(p.saved) != 1 || p.saved["good"] == nil || len(p.deleted) != 4 {
+		t.Fatalf("dropped rows were not deleted: kept %v, deleted %v", p.saved, p.deleted)
+	}
 }
 
 func TestViewsLoadErrorIsRetried(t *testing.T) {
@@ -298,19 +301,6 @@ func TestViewSaveFailureIsAWarning(t *testing.T) {
 	}
 	if _, ok := hub.SavedView("energy"); !ok {
 		t.Fatal("view not kept in memory")
-	}
-}
-
-func TestRefreshInstructionsOnlyForCanvas(t *testing.T) {
-	hub, _, _ := newViewsHub(t)
-	putTile(t, hub, "water", Node{"type": "metric", "id": "now", "label": "Now", "value": "1"})
-	if _, _, err := hub.SaveTileView("water", ViewInput{Name: "water", RefreshInstructions: "fetch"}); err == nil {
-		t.Fatal("refresh_instructions accepted on a tile view")
-	}
-	drawCanvas(t, hub, "s1", energyScene())
-	v, _, err := hub.SaveCanvasView("s1", ViewInput{Name: "energy", RefreshInstructions: "  read the meter  "})
-	if err != nil || v.RefreshInstructions != "read the meter" {
-		t.Fatalf("v = %+v, %v", v, err)
 	}
 }
 

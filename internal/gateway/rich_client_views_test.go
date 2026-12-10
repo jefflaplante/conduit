@@ -188,27 +188,9 @@ func TestUserOpensCanvasView(t *testing.T) {
 	if snap.Canvas == nil || snap.Canvas.Title != "Energy" {
 		t.Fatalf("canvas after show = %+v", snap.Canvas)
 	}
-}
-
-func TestViewRefreshBoundsAndPrompt(t *testing.T) {
-	var r viewRefreshes
-	if !r.begin("s\x00energy") || r.begin("s\x00energy") {
-		t.Fatal("a second refresh of the same view and session started")
-	}
-	if !r.begin("s\x00water") {
-		t.Fatal("another view was held back")
-	}
-	r.end("s\x00energy")
-	if !r.begin("s\x00energy") {
-		t.Fatal("a finished refresh still blocks")
-	}
-
-	p := viewRefreshPrompt(&surface.View{Name: "energy", RefreshInstructions: "Read the meter.",
-		Fields: []surface.Field{{ID: "power", Type: "metric", Note: "kW now"}}})
-	for _, want := range []string{`"energy"`, "Read the meter.", "power (metric: kW now)", `action "show"`, "Do not draw the canvas with set"} {
-		if !strings.Contains(p, want) {
-			t.Fatalf("prompt lacks %q:\n%s", want, p)
-		}
+	// Opening a view runs no turn: nothing reaches the transcript.
+	if msgs, err := ph.gw.sessions.GetMessages(sess.Key, 10); err != nil || len(msgs) != 0 {
+		t.Fatalf("messages after opening a view: %d, %v", len(msgs), err)
 	}
 }
 
@@ -257,5 +239,26 @@ func TestViewsSurviveRestart(t *testing.T) {
 	}
 	if w, ok := again.HomeWidget("water"); !ok || surface.FieldList(w.Fields) != "now (metric)" {
 		t.Fatalf("tile fields after restart = %+v", w)
+	}
+}
+
+// A view stored by an earlier build with refresh_instructions still loads;
+// the key is ignored, and a row that no longer validates is deleted.
+func TestViewStoreIgnoresOldKeysAndDropsBadRows(t *testing.T) {
+	ph := newViewsHarness(t)
+	db := ph.store.db()
+	body := `{"name":"energy","kind":"canvas","refresh_instructions":"fetch it","canvas":{"root":{"type":"metric","id":"power","label":"P","value":"1"}},"fields":[{"id":"power","type":"metric"}]}`
+	if _, err := db.Exec(`INSERT INTO surface_views (name, kind, body) VALUES ('energy', 'canvas', ?), ('broken', 'canvas', '{not json')`, body); err != nil {
+		t.Fatal(err)
+	}
+	hub := surface.NewHub(surface.NewStore(surface.DefaultLimits(), 0))
+	hub.SetViewPersister(viewStore{db: ph.store.db})
+	list, err := hub.ViewSummaries()
+	if err != nil || len(list) != 1 || list[0].Name != "energy" {
+		t.Fatalf("list = %v, %v", list, err)
+	}
+	var n int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM surface_views WHERE name = 'broken'`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("broken row kept: %d, %v", n, err)
 	}
 }

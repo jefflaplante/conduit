@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
-	"sync"
 	"time"
 
 	"conduit/internal/protocol"
@@ -15,9 +13,11 @@ import (
 
 // Saved views (surface/views*.go). This file gives the hub its storage in
 // the gateway DB (surface_views, migration 20), tells owner clients that
-// declared surface.views.v1 the list, opens a canvas view for such a
-// client (surface_view_show) and starts the one background turn that
-// refreshes it. Clients without the capability are sent nothing new.
+// declared surface.views.v1 the list, and opens a canvas view for such a
+// client (surface_view_show). Opening a view never runs the agent, so it
+// costs no tokens; fresh data comes from asking the agent, which calls
+// Canvas show with data. Clients without the capability are sent nothing
+// new.
 
 func (g *Gateway) initSurfaceViews(hub *surface.Hub) {
 	hub.SetViewPersister(viewStore{db: func() *sql.DB {
@@ -97,11 +97,12 @@ func (g *Gateway) sendViews(client *Client) {
 	g.sendToClient(client, viewsMessage(list))
 }
 
-// handleSurfaceViewShow sets a session's canvas from a saved canvas view
-// because the user opened it in the client. No agent turn is involved in
-// showing it; a view with refresh instructions then gets one background
-// turn that fetches fresh data. An unknown view is answered with an error
-// and the current list.
+// handleSurfaceViewShow sets a session's canvas from a saved canvas view,
+// with the view's latest saved data, because the user opened it in the
+// client. No agent turn is started. The session is resolved and checked
+// exactly as for surface_sync and surface_event (surfaceSessionFor): an
+// owner connection may name any session, another token only its own. An
+// unknown view is answered with an error and the current list.
 func (g *Gateway) handleSurfaceViewShow(client *Client, msg *protocol.SurfaceViewShow) {
 	if g.surface == nil {
 		return
@@ -129,91 +130,7 @@ func (g *Gateway) handleSurfaceViewShow(client *Client, msg *protocol.SurfaceVie
 		g.sendViews(client)
 		return
 	}
-	g.logger.Info("saved view opened by the user", "client_id", client.ID, "view", msg.Name, "session_key", key)
-	g.startViewRefresh(client, key, view)
-}
-
-// viewRefreshes holds the background view refreshes in flight, so a
-// client opening a view again and again starts at most one turn per view
-// and session at a time.
-type viewRefreshes struct {
-	mu      sync.Mutex
-	running map[string]struct{}
-}
-
-func (r *viewRefreshes) begin(key string) bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.running == nil {
-		r.running = map[string]struct{}{}
-	}
-	if _, busy := r.running[key]; busy {
-		return false
-	}
-	r.running[key] = struct{}{}
-	return true
-}
-
-func (r *viewRefreshes) end(key string) {
-	r.mu.Lock()
-	delete(r.running, key)
-	r.mu.Unlock()
-}
-
-// startViewRefresh runs one background turn in the session that fetches
-// fresh data for a canvas view and shows it with Canvas show. The turn is
-// non-interactive (approvals fail closed) and its reply goes nowhere.
-func (g *Gateway) startViewRefresh(client *Client, sessionKey string, v *surface.View) {
-	if v == nil || v.RefreshInstructions == "" || g.ai == nil || g.sessions == nil || g.draining() {
-		return
-	}
-	slot := sessionKey + "\x00" + v.Name
-	if !g.viewRefresh.begin(slot) {
-		return
-	}
-	prompt := viewRefreshPrompt(v)
-	g.goSafe("view_refresh", client, func() {
-		defer g.viewRefresh.end(slot)
-		session, err := g.sessions.GetSession(sessionKey)
-		if err != nil || session == nil {
-			g.logger.Warn("view refresh: session not found", "session_key", sessionKey, "view", v.Name)
-			return
-		}
-		ctx, cancel := wakeTurnBudget(g.lifecycleCtx())
-		defer cancel()
-		res := g.turns().Run(ctx, TurnRequest{
-			Session:              session,
-			ChannelID:            session.ChannelID,
-			UserID:               session.UserID,
-			Text:                 prompt,
-			StoreText:            "[view refresh] " + v.Name,
-			NonInteractiveSource: surface.ViewRefreshSource,
-			SkipReflection:       true,
-		}, discardTurnSink{})
-		if res != nil && res.Err != nil {
-			g.logger.Warn("view refresh failed", "session_key", sessionKey, "view", v.Name, "error", res.Err)
-		}
-	})
-}
-
-// viewRefreshPrompt is what the background turn is asked to do. The
-// instructions and field notes were written by the agent when it saved the
-// view; the user's own text never reaches this prompt.
-func viewRefreshPrompt(v *surface.View) string {
-	return fmt.Sprintf(`Background refresh of the saved canvas view %q, which the user just opened on this conversation's canvas. Nobody is waiting for a reply.
-
-What the view shows:
-%s
-
-Its fields: %s.
-
-Do this:
-1. Get the current data with your tools.
-2. Call Canvas with action "show", name %q and data holding new values for the fields only, e.g. {"<field id>": {"value": "..."}}. Do not draw the canvas with set.
-3. If the data cannot be fetched, leave the view as it is.
-
-Do not message anyone. Finish with one short line saying what changed or why nothing did.`,
-		v.Name, strings.ReplaceAll(v.RefreshInstructions, "\x00", ""), surface.FieldList(v.Fields), v.Name)
+	g.logger.Info("saved view opened by the user", "client_id", client.ID, "view", view.Name, "session_key", key)
 }
 
 // viewStore keeps the saved views in surface_views (migration 20): one row

@@ -77,28 +77,26 @@ func TestCanvasViews(t *testing.T) {
 	}
 }
 
-// Views are the owner's: an automation turn is refused; the gateway's view
-// refresh turn may show and list views and nothing else.
+// Views are the owner's: a turn that is neither a live owner turn nor a
+// scheduled job is refused every view action.
 func TestCanvasViewsNeedTheOwner(t *testing.T) {
 	canvas, _, _ := newTools(t)
 	execTool(t, canvas, ownerCtx(), map[string]interface{}{"action": "set", "root": energyRoot()})
 	if ok, out := execTool(t, canvas, ownerCtx(), map[string]interface{}{"action": "save", "name": "energy"}); !ok {
 		t.Fatal(out)
 	}
-	automation := approval.WithNonInteractive(sessionCtx(), "automation")
-	refresh := approval.WithNonInteractive(sessionCtx(), "view_refresh")
+	cron := approval.WithNonInteractive(sessionCtx(), "cron")
 	for _, tc := range []struct {
 		ctx    context.Context
 		action string
 		ok     bool
 	}{
 		{sessionCtx(), "views", false},
-		{automation, "show", false},
-		{automation, "save", false},
-		{refresh, "show", true},
-		{refresh, "views", true},
-		{refresh, "save", false},
-		{refresh, "forget", false},
+		{approval.WithNonInteractive(sessionCtx(), "automation"), "show", false},
+		{approval.WithNonInteractive(sessionCtx(), "view_refresh"), "show", false},
+		{approval.WithNonInteractive(sessionCtx(), "wake:x"), "save", false},
+		{cron, "show", true},
+		{cron, "views", true},
 	} {
 		ok, out := execTool(t, canvas, tc.ctx, map[string]interface{}{"action": tc.action, "name": "energy"})
 		if ok != tc.ok {
@@ -122,14 +120,16 @@ func TestWidgetViewsAndFields(t *testing.T) {
 		{"fields on a dock widget", map[string]interface{}{"action": "put", "id": "d", "fields": []interface{}{"now"}, "root": tile}, false, "only to home tiles"},
 		{"put with fields", map[string]interface{}{"action": "put", "slot": "home", "id": "water", "title": "Water", "fields": []interface{}{map[string]interface{}{"id": "now", "note": "litres"}}, "root": tile}, true, "Home tile water saved"},
 		{"put unknown field", map[string]interface{}{"action": "put", "slot": "home", "id": "water", "fields": "nope", "root": tile}, false, "node ids present: now"},
-		{"patch data", map[string]interface{}{"action": "patch", "id": "water", "data": map[string]interface{}{"now": map[string]interface{}{"value": "5"}}}, true, "Fields: now (metric: litres)"},
-		{"patch dock widget data", map[string]interface{}{"action": "patch", "id": "d", "data": map[string]interface{}{"now": map[string]interface{}{}}}, false, "no home tile"},
-		{"patch data and node", map[string]interface{}{"action": "patch", "id": "water", "node_id": "now", "data": map[string]interface{}{}}, false, "not both"},
-		{"patch unknown field", map[string]interface{}{"action": "patch", "id": "water", "data": map[string]interface{}{"x": map[string]interface{}{}}}, false, "fields are: now"},
+		{"patch data", map[string]interface{}{"action": "patch", "slot": "home", "id": "water", "data": map[string]interface{}{"now": map[string]interface{}{"value": "5"}}}, true, "Fields: now (metric: litres)"},
+		{"patch data on a session slot", map[string]interface{}{"action": "patch", "id": "water", "data": map[string]interface{}{"now": map[string]interface{}{}}}, false, "only to home tiles"},
+		{"patch data on a dock slot", map[string]interface{}{"action": "patch", "slot": "dock", "id": "water", "data": map[string]interface{}{"now": map[string]interface{}{}}}, false, "only to home tiles"},
+		{"patch data and node", map[string]interface{}{"action": "patch", "slot": "home", "id": "water", "node_id": "now", "data": map[string]interface{}{}}, false, "not both"},
+		{"patch unknown field", map[string]interface{}{"action": "patch", "slot": "home", "id": "water", "data": map[string]interface{}{"x": map[string]interface{}{}}}, false, "fields are: now"},
 		{"save", map[string]interface{}{"action": "save", "id": "water", "name": "water", "description": "Water now"}, true, "View water saved (tile). Fields: now (metric: litres)"},
-		{"save refresh_instructions", map[string]interface{}{"action": "save", "id": "water", "name": "w2", "refresh_instructions": "x"}, false, "canvas views"},
 		{"page", map[string]interface{}{"action": "page_set", "name": "Energy"}, true, "added"},
-		{"show elsewhere", map[string]interface{}{"action": "show", "name": "water", "id": "water-2", "page": "Energy", "data": map[string]interface{}{"now": map[string]interface{}{"value": "8"}}}, true, "View water shown as home tile water-2"},
+		{"show elsewhere", map[string]interface{}{"action": "show", "name": "water", "id": "water-2", "page": "Energy", "data": map[string]interface{}{"now": map[string]interface{}{"value": "8"}}}, true, "No refresh schedule."},
+		{"show with a schedule", map[string]interface{}{"action": "show", "name": "water", "id": "water-3", "refresh_every": "2h", "refresh_instructions": "read the meter"}, true, "Refresh: 2h."},
+		{"forget the copy", map[string]interface{}{"action": "remove", "slot": "home", "id": "water-3"}, true, "removed"},
 		{"save page", map[string]interface{}{"action": "save_page", "page": "2", "name": "energy"}, true, "View energy saved (page). Fields: water-2/now (metric: litres)"},
 		{"show page", map[string]interface{}{"action": "show_page", "name": "energy", "page": "1"}, true, "View energy shown on page Home (1 tiles)"},
 		{"show page unknown field", map[string]interface{}{"action": "show_page", "name": "energy", "data": map[string]interface{}{"now": map[string]interface{}{}}}, false, "fields are: water-2/now"},

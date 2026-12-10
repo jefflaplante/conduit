@@ -1,9 +1,11 @@
 package surface
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"sort"
 	"strings"
 )
@@ -145,4 +147,71 @@ func sameFields(a, b []Field) bool {
 		}
 	}
 	return true
+}
+
+// resolveTouched imports the pictures of the nodes data changed, and only
+// those: an image the data gave a new `path` or `url` (its old source and
+// stored media are dropped first), the entries of an html node whose
+// `images` the data replaced, and any picture under a changed node that
+// has no media yet. A picture that already carries media is left as it
+// is, so a data update never fetches the view's other pictures again and
+// a picture elsewhere that can no longer be fetched cannot fail it.
+func (h *Hub) resolveTouched(ctx context.Context, scenes map[string]Node, data map[string]interface{}, paged bool) error {
+	if len(data) == 0 {
+		return nil
+	}
+	h.mu.RLock()
+	importer := h.images
+	h.mu.RUnlock()
+	keys := make([]string, 0, len(data))
+	for k := range data {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	count := 0
+	for _, id := range keys {
+		node, err := fieldNode(scenes, id, paged)
+		if err != nil {
+			return verr("data."+id, "%v", err)
+		}
+		props, _ := data[id].(map[string]interface{})
+		_, newPath := props["path"]
+		_, newURL := props["url"]
+		_, newImages := props["images"]
+		typ, _ := node["type"].(string)
+		if typ == "image" && (newPath || newURL) {
+			for _, k := range []string{"media", "media_type", "w", "h"} {
+				delete(node, k)
+			}
+			if !newURL {
+				delete(node, "url")
+			}
+			if !newPath {
+				delete(node, "path")
+			}
+		}
+		err = walkImages(node, 0, func(img Node) error {
+			force := (typ == "html" && newImages) || (typ == "image" && (newPath || newURL) && sameNode(img, node))
+			if media, _ := img["media"].(string); media != "" && !force {
+				return nil
+			}
+			count++
+			if count > maxImagesPerScene {
+				return verr("data", "more than %d images to import", maxImagesPerScene)
+			}
+			if importer == nil {
+				return errors.New("images are not available: this gateway has no media store")
+			}
+			return resolveImage(ctx, importer, img)
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// sameNode reports whether a and b are the same map.
+func sameNode(a, b Node) bool {
+	return reflect.ValueOf(a).Pointer() == reflect.ValueOf(b).Pointer()
 }

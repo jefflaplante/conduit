@@ -1431,10 +1431,17 @@ costs far fewer tokens than a new `set` or `put`. There are three kinds:
 
 A view has a `name` (lowercase letters, digits, `_`, `-`, starting with a
 letter or digit, up to 40; unique across kinds), a `description` (up to 200
-characters, cleaned like a page name), its scene(s), its **fields**, and for
-a canvas view optional `refresh_instructions` (up to 1500 characters).
+characters, cleaned like a page name), its scene(s) and its **fields**.
 Views are gateway-wide and the owner's, like the home screen: at most 64,
-kept in `surface_views` (gateway DB, migration 20).
+each at most 1 MiB as stored (its JSON, scenes included), kept in
+`surface_views` (gateway DB, migration 20).
+
+**Opening a view costs no tokens.** Neither the agent nor a client opening a
+view runs a model turn by itself: a view is shown with its latest saved
+data. To get fresh data, ask the agent; it fetches the data and calls
+`Canvas show name=… data=…` (or `Widget show`), which also keeps that data
+in the view. A canvas view has no refresh schedule; a tile or page view
+keeps its tiles' own refresh settings.
 
 **Fields** are the nodes that carry data: `{id, type, note}`, where `id` is a
 node id of the scene (in a page view `<tile id>/<node id>`), `type` the
@@ -1451,36 +1458,47 @@ the node's prop of that name and `null` removes it (a shallow merge: an
 object or array value replaces the whole prop); `id` and `type` cannot be
 changed. An unknown field id is refused with the list of fields. The merged
 node is validated on its own (an error names `data.<field>.<prop>`), then
-the whole scene by the ordinary schema, and pictures in it are imported as
-for any scene. A show with data writes the merged scene back into the view,
-so the next show without data starts from it.
+the whole scene by the ordinary schema. Only the pictures the data names are
+imported: an `image` field given a new `path` or `url` (its old source and
+media are dropped first), the entries of an `html` field whose `images` the
+data replaced, and a picture under a changed node that has no media yet. A
+picture that already has media is never fetched again, so a picture whose
+source is down cannot fail a data update. A show with data writes the merged
+scene back into the view, so the next show without data starts from it,
+unless the view was saved again (or forgotten) while the show ran: then the
+newer view is kept and the result carries a warning.
 
 | Call | Effect |
 |---|---|
-| `Canvas {action: "save", name, description?, fields?, refresh_instructions?}` | Saves this conversation's canvas; replaces a canvas view of that name, refuses a view of another kind with that name and a 65th view |
+| `Canvas {action: "save", name, description?, fields?}` | Saves this conversation's canvas; replaces a canvas view of that name, refuses a view of another kind with that name, a 65th view and a view over 1 MiB |
 | `Canvas {action: "show", name, data?}` | Sets this conversation's canvas from the view through the ordinary `canvas.set`. The result is one line and the field list, never the scene |
 | `Canvas {action: "views"}` | One line per view: name, kind, description, fields (a page view also its page name) |
 | `Canvas {action: "forget", name}` | Removes the view |
 | `Widget {action: "save", id, name, description?, fields?}` | Saves home tile `id` as a tile view. Without `fields` a tile that has fields keeps them |
-| `Widget {action: "show", name, id?, page?, order?, data?}` | Puts the tile on the home screen with an ordinary home `put` (tile id defaults to the saved one; without `page`/`order` an existing tile keeps them and a new one goes to page 1). A schedule the view holds is set up as for any put |
+| `Widget {action: "show", name, id?, page?, order?, data?, refresh_every?, refresh_instructions?}` | Puts the tile on the home screen with an ordinary home `put` (tile id defaults to the saved one; without `page`/`order` an existing tile keeps them and a new one goes to page 1). Under its saved id the view's refresh schedule comes with it; under another id no schedule is set (no second recurring job) unless `refresh_every` is given (instructions default to the view's). An existing tile with that id keeps its own schedule. The result says `Refresh: <every>.` or `No refresh schedule.` |
 | `Widget {action: "save_page", page, name, description?}` | Saves the visible tiles of `page` (id, number or name) |
-| `Widget {action: "show_page", name, page?, data?}` | Puts the view's tiles on `page`, by default the page whose name is the view's saved page name, made (at the end) when missing. The target page's own tiles that the view does not hold are removed first; a built-in tile's placement there stays. Tiles of the view that exist on another page move to the target. The home tile limit is checked before anything changes; then each step is an ordinary home op (`home.pages` if the page is made, `widget.remove`s, `widget.put`s) |
+| `Widget {action: "show_page", name, page?, data?}` | Puts the view's tiles on `page`, by default the page whose name is the view's saved page name, made (at the end) when missing. Everything is checked first under the home lock (each tile's scene, encoded size, order, width and schedule, the page, and the tile limit counting the view's tiles beside the page's own), so a refused show changes nothing. Then the view's tiles are put and, only after all of them are, the page's own tiles that the view does not hold are removed; a built-in tile's placement there stays. Tiles of the view that exist on another page move to the target. Each step is an ordinary home op (`home.pages` if the page is made, `widget.put`s, then `widget.remove`s). Near the tile limit the show is refused with the number of tiles to remove first. A failure after the first change (not expected once the checks passed) is reported as `partial`, saying what was done |
 | `Widget {action: "put", slot: "home", ..., fields}` | Gives a home tile fields (`[]` clears them). A put without `fields` keeps the tile's fields whose node is still in the new scene |
-| `Widget {action: "patch", id, data}` | Merges `data` into the fields of a home tile that has them (refused for a tile without fields); the tile keeps title, page, order, width and schedule, and is sent as a `widget.put` |
+| `Widget {action: "patch", slot: "home", id, data}` | Merges `data` into the fields of a home tile that has them (refused without `slot: "home"`, and for a tile without fields). Pictures are imported first; the merge is then done under the home lock on the tile as it is, so a move, resize or retitle made meanwhile is kept. Sent as a `widget.put` |
 
 Who may use them: the same rule as home changes (a live owner turn or the
-gateway's own scheduled turns). The background turn a client starts by
-opening a canvas view (below) may only `show` and list views.
+gateway's own scheduled turns).
 
 **Refresh of a tile with fields.** A home tile that has fields (from a view,
 or `put` with `fields`) gets a refresh prompt that names the fields and asks
 for `Widget patch` with `data`, new values only, instead of reading the tile
-and putting it again. A change of fields re-creates the tile's refresh job.
+and putting it again. A change of fields re-creates the tile's refresh job,
+including a `node_id` patch that replaces or removes a field's node (the
+field is dropped); fields dropped at load reach the job when the gateway
+re-creates the jobs after start.
 
 **Validation.** A view is checked when saved, again at every show (the
 schema may have changed), and at load: a saved view whose scene no longer
-validates, whose field names a node that is gone, or whose name or kind is
-not valid is left out and its name logged once. A home tile's field whose
+validates, whose field names a node that is gone, whose name or kind is not
+valid, or that is over 1 MiB is left out, its name logged once, and its row
+deleted (as a home tile that no longer validates is gone after the next home
+save), so rows that are never loaded do not pile up beside the 64 that are.
+A stored `refresh_instructions` key from an earlier build is ignored. A home tile's field whose
 node is gone is dropped at load.
 
 **Fields never reach a client.** Home frames are byte-identical with or
@@ -1509,18 +1527,17 @@ other client is sent nothing new.
   {"type":"surface_view_show","name":"energy","session_key":"tui_example"}
   ```
 
-  `session_key` empty means the client's active session; the session must be
-  one the connection may access. The gateway sets that session's canvas from
-  the view's latest data with no agent turn; the client gets the ordinary
-  `surface_op` `canvas.set`. When the view has `refresh_instructions`, the
-  gateway then starts one background turn in that session (source
-  `view_refresh`, non-interactive, approvals fail closed, its reply goes
-  nowhere; the transcript stores `[view refresh] <name>`) that fetches fresh
-  data and calls `Canvas show` with data; at most one such turn per view and
-  session runs at a time, and none starts while the gateway drains. A
-  malformed name is an error; an unknown view, or one that is not a canvas
-  view, is an `error_response` followed by `surface_views`. Handled like
-  `surface_place` (owner only, bounded per connection).
+  `session_key` empty means the client's active session. The session is
+  resolved and checked exactly as for `surface_sync` and `surface_event`
+  (the connection's token must be allowed that session; only owner
+  connections have the capability, and an owner may name any session). The
+  gateway sets that session's canvas from the view's latest saved data and
+  starts no agent turn, so opening a view costs no tokens; the client gets
+  the ordinary `surface_op` `canvas.set` (on connections watching that
+  session). For fresh data the user asks the agent. A malformed name is an
+  error; an unknown view, or one that is not a canvas view, is an
+  `error_response` followed by `surface_views`. Handled like `surface_place`
+  (owner only, bounded per connection).
 
 ### Wire protocol
 
@@ -1538,7 +1555,7 @@ All frames share the existing envelope (`type`, `id`, `timestamp`).
 | `surface_dismiss` | client → gateway | `{scope: "home", widget_id}`: the user closed a home tile. Applied at once, without an agent turn. A tile with a refresh schedule keeps it and is marked `dismissed` (a `widget.put` with `dismissed: true`): clients hide it until its next change, which clears the flag. A tile without a schedule is removed (`widget.remove`). A placement-only entry (see Pages) is not dismissed: the sender gets a home `snapshot`. Owner connections only. An unknown id is answered with a home `snapshot`. |
 | `surface_place` | client → gateway | `{scope: "home", widget_id, page}`: the user moved a home tile to the page with that id. Applied at once, without an agent turn: the tile goes to the end of that page (see End of a page), its content and content timestamp are kept, and every home client gets the `widget.put` (an older client a snapshot when the tile is placement-only). A built-in tile with no home widget gets a placement-only entry. A tile already on that page changes nothing and the sender gets a home `snapshot`, so every `surface_place` is answered by a put or a snapshot. Owner connections only, bounded like `surface_dismiss`. A malformed tile or page id is refused with an error; an unknown tile or page id (a page name or number is not an id) is answered with a home `snapshot`. |
 | `surface_views` | gateway → client | `{views: [{name, kind, description}]}`: the saved views, to owner clients that declare `surface.views.v1`, after `client_hello` and when the list changes. See Saved views. |
-| `surface_view_show` | client → gateway | `{name, session_key?}`: open a canvas view on a session's canvas without a turn (a refresh turn follows when the view has refresh instructions). Owner clients with `surface.views.v1` only. See Saved views. |
+| `surface_view_show` | client → gateway | `{name, session_key?}`: open a canvas view on a session's canvas with its latest saved data; never starts a turn. Owner clients with `surface.views.v1` only. See Saved views. |
 | `entity_state`, `entity_command`, `entity_result` | both | Home device state and commands, for owner clients that declare `entities`. See Home devices. |
 | `client_call`, `client_result` | gateway → client, client → gateway | The agent's `Device` tool calling a tool the client declared. See Tools a client adds. |
 | `session_info` | gateway → client | For clients declaring `session.info.v1`: `{session_key?, model, model_is_default, provider, context_window, context_tokens, message_count, session_cost, busy, models:[{alias, model, provider, current, unavailable}], commands:[{name, args, description, confirm}]}`. Sent after `client_hello` and after every slash command. |

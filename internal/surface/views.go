@@ -35,12 +35,9 @@ const (
 	// MaxViewFields bounds the fields of one view: each is listed in tool
 	// results and in a refresh prompt.
 	MaxViewFields = 128
+	// MaxViewBytes bounds one view as stored (its JSON, scenes included).
+	MaxViewBytes = 1 << 20
 )
-
-// ViewRefreshSource is the turn source of the background turn the gateway
-// starts when a client opens a canvas view that has refresh instructions.
-// Such a turn may show views (Canvas show) and nothing else of them.
-const ViewRefreshSource = "view_refresh"
 
 var viewNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,39}$`)
 
@@ -82,13 +79,13 @@ type View struct {
 	Kind        string  `json:"kind"`
 	Description string  `json:"description,omitempty"`
 	Fields      []Field `json:"fields,omitempty"`
-	// RefreshInstructions (canvas views only) tell a background turn how
-	// to fetch fresh data when a client opens the view (surface_view_show).
-	RefreshInstructions string      `json:"refresh_instructions,omitempty"`
-	Canvas              *Canvas     `json:"canvas,omitempty"`
-	Tiles               []*ViewTile `json:"tiles,omitempty"`
-	PageName            string      `json:"page_name,omitempty"`
-	UpdatedAt           string      `json:"updated_at,omitempty"`
+	// Opening a view never runs the agent: a canvas view carries no
+	// refresh of its own (a stored "refresh_instructions" key from an
+	// earlier build is ignored on load). Tiles keep their own schedule.
+	Canvas    *Canvas     `json:"canvas,omitempty"`
+	Tiles     []*ViewTile `json:"tiles,omitempty"`
+	PageName  string      `json:"page_name,omitempty"`
+	UpdatedAt string      `json:"updated_at,omitempty"`
 }
 
 // ViewSummary is a view as clients are told about it (surface_views).
@@ -109,8 +106,6 @@ type ViewInput struct {
 	Description string
 	// Fields names the data nodes; nil derives them (DefaultFields).
 	Fields []FieldSpec
-	// RefreshInstructions applies to canvas views only.
-	RefreshInstructions string
 }
 
 // cloneView copies v deeply, so a caller cannot reach stored scenes.
@@ -136,22 +131,24 @@ func checkViewText(path, s string) (string, error) {
 }
 
 // checkViewInput validates the parts of a save that do not depend on the
-// scene. It returns the cleaned description and refresh instructions.
-func checkViewInput(in ViewInput, kind string) (desc, refresh string, err error) {
+// scene. It returns the cleaned description.
+func checkViewInput(in ViewInput) (string, error) {
 	if !ValidViewName(in.Name) {
-		return "", "", verr("name", "%q is not a view name: lowercase letters, digits, _ and -, at most %d, e.g. \"energy-today\"", in.Name, MaxViewNameLen)
+		return "", verr("name", "%q is not a view name: lowercase letters, digits, _ and -, at most %d, e.g. \"energy-today\"", in.Name, MaxViewNameLen)
 	}
-	if desc, err = checkViewText("description", in.Description); err != nil {
-		return "", "", err
+	return checkViewText("description", in.Description)
+}
+
+// checkViewSize refuses a view whose stored form is over MaxViewBytes.
+func checkViewSize(v *View) error {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return err
 	}
-	refresh = strings.TrimSpace(in.RefreshInstructions)
-	if refresh != "" && kind != ViewKindCanvas {
-		return "", "", verr("refresh_instructions", "applies to canvas views only; a tile keeps its own refresh schedule")
+	if len(raw) > MaxViewBytes {
+		return fmt.Errorf("surface: view %q is %d bytes, limit is %d (1 MiB); save fewer or smaller tiles", v.Name, len(raw), MaxViewBytes)
 	}
-	if n := len([]rune(refresh)); n > maxRefreshInstructions {
-		return "", "", verr("refresh_instructions", "is %d characters, limit is %d", n, maxRefreshInstructions)
-	}
-	return desc, refresh, nil
+	return nil
 }
 
 // isDataNode reports whether n carries data: a leaf node (not a layout
@@ -321,6 +318,9 @@ func validateView(v *View, lim Limits) error {
 	}
 	if !ValidViewName(v.Name) {
 		return fmt.Errorf("bad name %q", v.Name)
+	}
+	if err := checkViewSize(v); err != nil {
+		return err
 	}
 	scenes, order, err := viewScenes(v)
 	if err != nil {

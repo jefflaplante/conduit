@@ -655,11 +655,11 @@ graph (`set`, `patch`, `clear`, `get`, `templates`, `describe`). The node
 types are listed in the tool description; `describe` returns their
 properties and the guides `home`, `layout`, `links`, `prose`, `views` and `weather`.
 Saved views (see Saved views in [docs/rich-client.md](../docs/rich-client.md)):
-`save {name, description?, fields?, refresh_instructions?}` keeps this
-canvas, `show {name, data?}` sets it again with only the changed data merged
-into its fields (the result is one line and the field list), `views` lists
-every view with its fields, `forget {name}` removes one. Owner turns and
-scheduled turns only; at most 64 views.
+`save {name, description?, fields?}` keeps this canvas, `show {name, data?}`
+sets it again with only the changed data merged into its fields (the result
+is one line and the field list), `views` lists every view with its fields,
+`forget {name}` removes one. Owner turns and scheduled turns only; at most
+64 views of at most 1 MiB each. Opening a view never runs the agent.
 Two node features concern home devices:
 
 - `entity`: a live device control, `{"type": "entity", "entity": "light.kitchen_ceiling"}`,
@@ -689,11 +689,11 @@ its number or its name, tried in that order.
 | `put` | `page?` | Puts a home tile on a page; without it a tile keeps its page |
 | `place` | `id`, `page?`, `order?`, `span?` | Moves a home tile without restating it; a built-in tile id gets a placement-only entry |
 | `save` | `id`, `name`, `description?`, `fields?` | Saves a home tile as a tile view |
-| `show` | `name`, `id?`, `page?`, `order?`, `data?` | Puts a tile view on the home screen with `data` merged into its fields |
+| `show` | `name`, `id?`, `page?`, `order?`, `data?`, `refresh_every?` | Puts a tile view on the home screen with `data` merged into its fields; under another id it gets no schedule unless `refresh_every` is given |
 | `save_page` | `page`, `name`, `description?` | Saves the visible tiles of a page as a page view (fields `<tile id>/<node id>`) |
-| `show_page` | `name`, `page?`, `data?` | Replaces the tiles of `page` (default: the page with the view's saved name, made if missing) with the view's tiles |
+| `show_page` | `name`, `page?`, `data?` | Puts the view's tiles on `page` (default: the page with the view's saved name, made if missing), then removes the page's other tiles; checked first, so a refused show changes nothing |
 | `put` | `fields?` | Gives a home tile data fields (`[]` clears); a put without it keeps them |
-| `patch` | `id`, `data` | Merges new values into the fields of a home tile that has them; its refresh prompt asks for this |
+| `patch` | `slot: "home"`, `id`, `data` | Merges new values into the fields of a home tile that has them; its refresh prompt asks for this |
 
 ```json
 {"action": "page_set", "name": "Energy"}

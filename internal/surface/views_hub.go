@@ -39,6 +39,17 @@ type viewsState struct {
 	// warnDropped is told the names of saved views the load left out.
 	warnDropped func(names []string)
 	views       map[string]*View
+	// revs changes for a view whenever it is stored, so a show that read
+	// one version does not write its data over a newer one.
+	revs    map[string]uint64
+	nextRev uint64
+}
+
+// bumpLocked gives view name a new version and returns it.
+func (h *Hub) bumpLocked(name string) uint64 {
+	h.views.nextRev++
+	h.views.revs[name] = h.views.nextRev
+	return h.views.nextRev
 }
 
 // SetViewPersister installs the storage behind saved views.
@@ -65,12 +76,16 @@ func (h *Hub) SetViewLoadWarner(fn func(names []string)) {
 }
 
 // loadViewsLocked reads the saved views once. A load error is returned and
-// retried on the next call.
+// retried on the next call. A saved view that no longer validates is
+// dropped, reported, and deleted from storage, as a home tile that no
+// longer validates is gone after the next home save; otherwise rows that
+// are never loaded would sit beside the 64 that are.
 func (h *Hub) loadViewsLocked() error {
 	if h.views.loaded {
 		return nil
 	}
 	views := map[string]*View{}
+	h.views.revs = map[string]uint64{}
 	if h.views.persister != nil {
 		saved, err := h.views.persister.LoadViews()
 		if err != nil {
@@ -93,9 +108,21 @@ func (h *Hub) loadViewsLocked() error {
 			}
 			views[c.Name] = c
 		}
-		if len(dropped) > 0 && h.views.warnDropped != nil {
-			h.views.warnDropped(dropped)
+		var failed []string
+		for _, name := range dropped {
+			if _, kept := views[name]; kept {
+				continue // a duplicate of a view that was kept
+			}
+			if err := h.views.persister.DeleteView(name); err != nil {
+				failed = append(failed, name+" (not deleted: "+err.Error()+")")
+			}
 		}
+		if len(dropped) > 0 && h.views.warnDropped != nil {
+			h.views.warnDropped(append(dropped, failed...))
+		}
+	}
+	for name := range views {
+		h.bumpLocked(name)
 	}
 	h.views.views = views
 	h.views.loaded = true
@@ -158,13 +185,13 @@ func (h *Hub) SavedView(name string) (*View, bool) {
 	return c, err == nil
 }
 
-// viewForShow returns a copy of view name of kind, or an error naming the
-// views of that kind.
-func (h *Hub) viewForShow(name, kind string) (*View, error) {
+// viewForShow returns a copy of view name of kind and its version, or an
+// error naming the views of that kind.
+func (h *Hub) viewForShow(name, kind string) (*View, uint64, error) {
 	h.views.mu.Lock()
 	defer h.views.mu.Unlock()
 	if err := h.loadViewsLocked(); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	v, ok := h.views.views[name]
 	if !ok || v.Kind != kind {
@@ -176,11 +203,12 @@ func (h *Hub) viewForShow(name, kind string) (*View, error) {
 		}
 		sort.Strings(names)
 		if ok {
-			return nil, fmt.Errorf("surface: view %q is a %s view, not a %s view", name, v.Kind, kind)
+			return nil, 0, fmt.Errorf("surface: view %q is a %s view, not a %s view", name, v.Kind, kind)
 		}
-		return nil, fmt.Errorf("surface: no %s view %q; %s views: %s", kind, name, kind, listOrNone(names))
+		return nil, 0, fmt.Errorf("surface: no %s view %q; %s views: %s", kind, name, kind, listOrNone(names))
 	}
-	return cloneView(v)
+	c, err := cloneView(v)
+	return c, h.views.revs[name], err
 }
 
 func listOrNone(names []string) string {
@@ -222,6 +250,7 @@ func (h *Hub) storeView(v *View) (string, error) {
 		return "", fmt.Errorf("surface: %d views are saved (the limit); forget one first", MaxViews)
 	}
 	h.views.views[c.Name] = c
+	h.bumpLocked(c.Name)
 	warning := h.persistViewLocked(c)
 	if !exists || prev.Description != c.Description {
 		h.notifyViewsLocked()
@@ -246,21 +275,32 @@ func (h *Hub) notifyViewsLocked() {
 }
 
 // keepViewData writes the scenes a show produced back into the view, so
-// the next show without data starts from them. A view forgotten or
-// replaced by another kind meanwhile is left alone.
-func (h *Hub) keepViewData(name, kind string, update func(v *View)) string {
+// the next show without data starts from them. It writes only when the
+// view is still the version rev the show read: a view saved again,
+// forgotten or replaced meanwhile is left as it now is. A result that
+// would make the view too large is not kept.
+func (h *Hub) keepViewData(name string, rev uint64, update func(v *View)) string {
 	h.views.mu.Lock()
 	defer h.views.mu.Unlock()
 	if h.loadViewsLocked() != nil {
 		return ""
 	}
 	v, ok := h.views.views[name]
-	if !ok || v.Kind != kind {
+	if !ok || h.views.revs[name] != rev {
+		return "the view changed while it was shown, so this data was not kept in it"
+	}
+	next, err := cloneView(v)
+	if err != nil {
 		return ""
 	}
-	update(v)
-	v.UpdatedAt = h.store.stamp()
-	return h.persistViewLocked(v)
+	update(next)
+	if err := validateView(next, h.store.lim); err != nil {
+		return "the data is shown but not kept in the view: " + err.Error()
+	}
+	next.UpdatedAt = h.store.stamp()
+	h.views.views[name] = next
+	h.bumpLocked(name)
+	return h.persistViewLocked(next)
 }
 
 // ForgetView removes a saved view.
@@ -285,13 +325,14 @@ func (h *Hub) ForgetView(name string) (*View, error) {
 		}
 	}
 	delete(h.views.views, name)
+	delete(h.views.revs, name)
 	h.notifyViewsLocked()
 	return v, nil
 }
 
 // SaveCanvasView saves the canvas of sessionKey as a canvas view.
 func (h *Hub) SaveCanvasView(sessionKey string, in ViewInput) (*View, string, error) {
-	desc, refresh, err := checkViewInput(in, ViewKindCanvas)
+	desc, err := checkViewInput(in)
 	if err != nil {
 		return nil, "", err
 	}
@@ -309,8 +350,7 @@ func (h *Hub) SaveCanvasView(sessionKey string, in ViewInput) (*View, string, er
 	}
 	v := &View{
 		Name: in.Name, Kind: ViewKindCanvas, Description: desc, Fields: fields,
-		RefreshInstructions: refresh,
-		Canvas:              &Canvas{Title: snap.Canvas.Title, Root: root},
+		Canvas: &Canvas{Title: snap.Canvas.Title, Root: root},
 	}
 	warning, err := h.storeView(v)
 	return v, warning, err
@@ -329,12 +369,10 @@ func (h *Hub) prepareScenes(ctx context.Context, v *View, data map[string]interf
 	if err := checkMerged(scenes, data, v.Kind == ViewKindPage, h.store.lim); err != nil {
 		return err
 	}
+	if err := h.resolveTouched(ctx, scenes, data, v.Kind == ViewKindPage); err != nil {
+		return err
+	}
 	for _, key := range order {
-		if len(data) > 0 {
-			if _, err := h.ResolveImages(ctx, scenes[key]); err != nil {
-				return err
-			}
-		}
 		if _, err := Validate(scenes[key], h.store.lim); err != nil {
 			if key != "" {
 				return fmt.Errorf("tile %s: %w", key, err)
@@ -352,7 +390,7 @@ func (h *Hub) ShowCanvasView(ctx context.Context, sessionKey, name string, data 
 	if sessionKey == "" {
 		return nil, nil, fmt.Errorf("surface: no session")
 	}
-	v, err := h.viewForShow(name, ViewKindCanvas)
+	v, rev, err := h.viewForShow(name, ViewKindCanvas)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -368,7 +406,7 @@ func (h *Hub) ShowCanvasView(ctx context.Context, sessionKey, name string, data 
 		if err != nil {
 			return res, v, nil
 		}
-		if w := h.keepViewData(name, ViewKindCanvas, func(saved *View) { saved.Canvas.Root = root }); w != "" {
+		if w := h.keepViewData(name, rev, func(saved *View) { saved.Canvas = &Canvas{Title: saved.Canvas.Title, Root: root} }); w != "" {
 			res.Warnings = append(res.Warnings, w)
 		}
 	}

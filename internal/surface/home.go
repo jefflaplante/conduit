@@ -284,7 +284,12 @@ func (h *Hub) applyHome(op *Op, dismissed bool) (*Result, error) {
 	if err := h.loadLocked(); err != nil {
 		return nil, err
 	}
+	return h.applyHomeLocked(op, dismissed)
+}
 
+// applyHomeLocked is applyHome with the home lock held and the home
+// screen loaded.
+func (h *Hub) applyHomeLocked(op *Op, dismissed bool) (*Result, error) {
 	// What the op is about to replace, to see whether a schedule changes.
 	before := map[string]*Widget{}
 	for _, w := range h.home.store.Snapshot(homeKey).Widgets {
@@ -358,6 +363,11 @@ func (h *Hub) applyHome(op *Op, dismissed bool) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
+	if op.Op == OpWidgetPatch {
+		// A patch may replace or drop a field's node: keep only the
+		// fields still there (storage only; the op itself carries none).
+		h.refreshFieldsLocked(op.WidgetID)
+	}
 	res := &Result{Rev: op.Rev}
 	if stats != nil {
 		res.Nodes = stats.Nodes
@@ -409,6 +419,16 @@ func (h *Hub) syncRefreshLocked(op *Op, before map[string]*Widget, after []*Widg
 		if scheduled(prev) && (!still || !scheduled(cur)) {
 			if err := h.home.refresher.ClearRefresh(id); err != nil {
 				warnings = append(warnings, fmt.Sprintf("could not remove the refresh job for %s: %v", id, err))
+			}
+		}
+	}
+	if op.Op == OpWidgetPatch {
+		cur, prev := now[op.WidgetID], before[op.WidgetID]
+		if scheduled(cur) && scheduled(prev) && !sameFields(prev.Fields, cur.Fields) {
+			if c, err := RefreshSchedule(cur.Refresh.Every, cur.ID); err != nil {
+				warnings = append(warnings, fmt.Sprintf("the refresh job of %s could not be updated: %v", cur.ID, err))
+			} else if err := h.home.refresher.SetRefresh(cur, c); err != nil {
+				warnings = append(warnings, fmt.Sprintf("the refresh job of %s could not be updated: %v", cur.ID, err))
 			}
 		}
 	}
@@ -482,4 +502,19 @@ func (h *Hub) HomeHasAction(actionID string) bool {
 		return false
 	}
 	return h.home.store.HasAction(homeKey, actionID)
+}
+
+// refreshFieldsLocked drops the fields of home tile id whose node is no
+// longer in its scene. It changes storage only.
+func (h *Hub) refreshFieldsLocked(id string) {
+	w, ok := h.home.store.widget(homeKey, id)
+	if !ok || len(w.Fields) == 0 {
+		return
+	}
+	kept, _ := tileFieldsFor(nil, w, w.Root)
+	if sameFields(kept, w.Fields) {
+		return
+	}
+	w.Fields = kept
+	_, _ = h.home.store.place(homeKey, w, false)
 }
