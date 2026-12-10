@@ -46,6 +46,14 @@ func (g *Gateway) executeScheduledJob(ctx context.Context, job *scheduler.Job) e
 		return g.monitoring.HeartbeatIntegration.ExecuteHeartbeat(ctx, job)
 	}
 
+	// The REM job runs the rem_cycle housekeeping task directly: the REM
+	// cycle is deterministic, so no model turn (and no model cost).
+	if isREMJob(job) {
+		if handled, err := g.runREMJob(ctx); handled {
+			return err
+		}
+	}
+
 	// Handle regular cron jobs.
 	ctx = approval.WithNonInteractive(ctx, "cron") // conduit-31jg.43
 

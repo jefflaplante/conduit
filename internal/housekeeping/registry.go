@@ -66,6 +66,10 @@ type Spec struct {
 	// tasks that need the gateway's in-memory state (the media keep-set,
 	// the REM cycle), HostCLI for the CLI's own; "" = either.
 	Host string `json:"host,omitempty"`
+	// Manual tasks are never picked by a due run: something else triggers
+	// them by name (rem_cycle: the REM cron job). Every is then only
+	// informational.
+	Manual bool `json:"manual,omitempty"`
 }
 
 // Hosts a task can be bound to.

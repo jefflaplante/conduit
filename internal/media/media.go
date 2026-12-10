@@ -69,6 +69,9 @@ type Store struct {
 
 // NewStore opens (creating if needed) a store in dir. maxBytes <= 0 means
 // DefaultMaxBytes.
+// Dir is the store's directory.
+func (s *Store) Dir() string { return s.dir }
+
 func NewStore(dir string, maxBytes int64) (*Store, error) {
 	if maxBytes <= 0 {
 		maxBytes = DefaultMaxBytes
@@ -172,12 +175,19 @@ func (s *Store) Read(id string) (*Item, []byte, error) {
 // returns how many were deleted. Items the agent showed once and nothing
 // refers to any more would otherwise accumulate for ever.
 func (s *Store) Prune(maxAge time.Duration, keep func(id string) bool) (int, error) {
+	ids, err := s.PruneIDs(maxAge, keep, false)
+	return len(ids), err
+}
+
+// PruneIDs is Prune that names what it removed (housekeeping's deletion
+// audit); with dryRun it removes nothing and names what it would remove.
+func (s *Store) PruneIDs(maxAge time.Duration, keep func(id string) bool, dryRun bool) ([]string, error) {
 	entries, err := os.ReadDir(s.dir)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	cutoff := s.now().Add(-maxAge)
-	removed := 0
+	var removed []string
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, e := range entries {
@@ -192,9 +202,11 @@ func (s *Store) Prune(maxAge time.Duration, keep func(id string) bool) (int, err
 		if err != nil || info.ModTime().After(cutoff) {
 			continue
 		}
-		_ = os.Remove(filepath.Join(s.dir, id))
-		_ = os.Remove(filepath.Join(s.dir, id+".json"))
-		removed++
+		if !dryRun {
+			_ = os.Remove(filepath.Join(s.dir, id))
+			_ = os.Remove(filepath.Join(s.dir, id+".json"))
+		}
+		removed = append(removed, id)
 	}
 	return removed, nil
 }

@@ -68,7 +68,8 @@ func (g *Gateway) initHousekeeping(ctx context.Context, cfg *config.Config) {
 	sc := cfg.Maintenance.Scheduler
 	// The existing CLI tasks are registered as stubs: the report shows
 	// their last runs (from the history); the scheduler never runs them.
-	runner, closeRunner, err := maintenance.NewHousekeepingRunner(ctx, env, housekeeping.HolderID("gateway"), sc.Enabled, maintenance.LegacyStubs()...)
+	runner, closeRunner, err := maintenance.NewHousekeepingRunner(ctx, env, housekeeping.HolderID("gateway"), true,
+		append(maintenance.LegacyStubs(), g.gatewayTasks()...)...)
 	if err != nil {
 		closeRunner()
 		g.logger.Warn("housekeeping disabled", "component", "housekeeping", "error", err)
@@ -135,10 +136,15 @@ func (g *Gateway) housekeepingBusy() string {
 }
 
 // afterRun logs a scheduled run and drops the cached report.
-func (s *housekeepingService) afterRun(g *Gateway, rep *housekeeping.RunReport, err error) {
+// invalidate drops the cached report after a run changed the history.
+func (s *housekeepingService) invalidate() {
 	s.mu.Lock()
 	s.cached, s.cachedAt = nil, time.Time{}
 	s.mu.Unlock()
+}
+
+func (s *housekeepingService) afterRun(g *Gateway, rep *housekeeping.RunReport, err error) {
+	s.invalidate()
 	if err != nil {
 		g.logger.Warn("housekeeping run failed", "component", "housekeeping", "error", err)
 		return

@@ -68,22 +68,14 @@ func (g *Gateway) initMedia(cfg *config.Config) {
 // mediaPruneInterval is how often a running gateway prunes.
 const mediaPruneInterval = 24 * time.Hour
 
-// pruneMedia drops session surfaces nobody has changed for a month, then
-// stored files that are old and that no saved home tile or session surface
-// shows. It runs at start and once a day after that.
-func (g *Gateway) pruneMedia() {
-	if g.media == nil {
-		return
-	}
+// mediaKeepSet is every stored image something still refers to: saved
+// session surfaces, home tiles, members' homes and chat messages (the
+// media_ids a rich client sent with a message; thread history shows them).
+// media_sweep keeps these whatever their age.
+func (g *Gateway) mediaKeepSet(ctx context.Context) (map[string]bool, error) {
 	keep := map[string]bool{}
 	if g.surface != nil {
-		saved := g.surfaceStore()
-		if n, err := saved.prune(); err != nil {
-			g.logger.Warn("saved surfaces not pruned", "error", err)
-		} else if n > 0 {
-			g.logger.Info("saved surfaces pruned", "removed", n)
-		}
-		for _, id := range saved.mediaIDs() {
+		for _, id := range g.surfaceStore().mediaIDs() {
 			keep[id] = true
 		}
 		for _, id := range g.surface.HomeMediaIDs() {
@@ -92,6 +84,39 @@ func (g *Gateway) pruneMedia() {
 		for _, id := range g.memberHomeMediaIDs() {
 			keep[id] = true
 		}
+	}
+	if db := g.gatewayDB(); db != nil {
+		ids, err := messageMediaIDs(ctx, db)
+		if err != nil {
+			return nil, err
+		}
+		for _, id := range ids {
+			keep[id] = true
+		}
+	}
+	return keep, nil
+}
+
+// pruneMedia drops session surfaces nobody has changed for a month, then
+// stored files that are old and that nothing refers to (mediaKeepSet). It
+// runs at start and once a day after that, only when the housekeeping
+// runner is unavailable; otherwise surface_sessions_prune and media_sweep
+// do the same through the runner (housekeeping_sweeps.go).
+func (g *Gateway) pruneMedia() {
+	if g.media == nil {
+		return
+	}
+	if g.surface != nil {
+		if n, err := g.surfaceStore().prune(); err != nil {
+			g.logger.Warn("saved surfaces not pruned", "error", err)
+		} else if n > 0 {
+			g.logger.Info("saved surfaces pruned", "removed", n)
+		}
+	}
+	keep, err := g.mediaKeepSet(context.Background())
+	if err != nil {
+		g.logger.Warn("media prune skipped: keep set incomplete", "error", err)
+		return
 	}
 	n, err := g.media.Prune(mediaPruneAge, func(id string) bool { return keep[id] })
 	if err != nil {

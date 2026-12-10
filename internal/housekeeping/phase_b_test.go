@@ -118,3 +118,21 @@ func TestRunner_DeletionAudit(t *testing.T) {
 		t.Fatal("a dry run wrote the deletion audit")
 	}
 }
+
+// Manual tasks never run in a due run; Only limits a due run.
+func TestRunner_ManualAndOnly(t *testing.T) {
+	m, a, b := newTestTask("rem_cycle", time.Hour), newTestTask("a_task", time.Hour), newTestTask("b_task", time.Hour)
+	m.spec.Manual = true
+	r, _, _, _ := newRunner(t, m, a, b)
+	ctx := context.Background()
+	rep, err := r.Run(ctx, Request{Trigger: TriggerScheduler, Only: []string{"b_task", "rem_cycle"}})
+	if err != nil || len(rep.Runs) != 1 || b.count() != 1 || a.count() != 0 || m.count() != 0 {
+		t.Fatalf("only: %+v, %v", rep, err)
+	}
+	if _, err := r.Run(ctx, Request{Trigger: TriggerScheduler}); err != nil || m.count() != 0 || a.count() != 1 {
+		t.Fatalf("due run ran a manual task (%d) or skipped a due one (%d): %v", m.count(), a.count(), err)
+	}
+	if _, err := r.Run(ctx, Request{Trigger: TriggerScheduler, Tasks: []string{"rem_cycle"}}); err != nil || m.count() != 1 {
+		t.Fatalf("named manual task: %v", err)
+	}
+}

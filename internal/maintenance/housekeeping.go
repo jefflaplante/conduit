@@ -241,6 +241,9 @@ func NewHousekeepingRunner(ctx context.Context, e HousekeepingEnv, holder string
 		if err := housekeeping.RegisterPhaseA(reg, care, e.Collector()); err != nil {
 			return nil, closeFn, err
 		}
+		if err := reg.Register(&housekeeping.BrainExpiredPurgeTask{Care: care}); err != nil {
+			return nil, closeFn, err
+		}
 		tasks := e.backupTasks().Tasks()
 		if e.DB != nil {
 			tasks = append(tasks, (&AuthPrune{DB: e.DB}).Tasks()...)

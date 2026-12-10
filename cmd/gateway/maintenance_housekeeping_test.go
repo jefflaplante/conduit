@@ -167,7 +167,7 @@ func TestMaintenanceReport_ReadOnly(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &rep); err != nil {
 		t.Fatalf("report --json: %v\n%s", err, out)
 	}
-	if len(rep.Tasks) != 12 || rep.Summary.State == "" || rep.Plans["session_cleanup"] == nil {
+	if len(rep.Tasks) != 17 || rep.Summary.State == "" || rep.Plans["session_cleanup"] == nil {
 		t.Fatalf("report = %+v", rep)
 	}
 	maintenanceSummary = true
