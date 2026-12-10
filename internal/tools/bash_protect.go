@@ -362,9 +362,9 @@ func configAcceptDenial(command string) string {
 	}
 	// Destructive thread commands (review of PR #68, M6): deleting threads
 	// and memos is the owner's step.
-	for _, c := range []string{"thread delete", "thread memo delete", "run-task thread_retention"} {
+	for _, c := range []string{"thread delete", "thread memo delete", "run-task thread_retention", "retention accept-clock"} {
 		if strings.Contains(words, " "+c+" ") && !(c == "run-task thread_retention" && strings.Contains(words, " --dry-run ")) {
-			return "`conduit " + c + "` deletes conversations and only the owner may run it"
+			return "`conduit " + c + "` can delete conversations (or lets the retention clock move) and only the owner may run it"
 		}
 	}
 	return ""

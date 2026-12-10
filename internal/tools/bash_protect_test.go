@@ -205,6 +205,7 @@ func TestProtectedPathDenial_ConfigAccept(t *testing.T) {
 		"./bin/conduit thread memo delete memo-0123456789abcdef0123 --yes",
 		`conduit "thread" 'delete' t-x --yes`,
 		"conduit maintenance run-task thread_retention",
+		"conduit thread retention accept-clock --yes",
 		"conduit config accept",
 		"./bin/conduit --config ~/app/config.json config accept --yes",
 		"go run ./cmd/gateway config  accept --yes",
