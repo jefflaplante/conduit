@@ -153,7 +153,8 @@ func buildLegacyTasks(env *maintenanceEnv, db *sql.DB) ([]*legacyTask, func()) {
 }
 
 func (env *maintenanceEnv) housekeeping(db *sql.DB) maintenance.HousekeepingEnv {
-	return maintenance.HousekeepingEnv{Cfg: env.cfg, DBPath: env.dbPath, DB: db, BackupDir: env.mcfg.Sessions.BackupDir}
+	return maintenance.HousekeepingEnv{Cfg: env.cfg, DBPath: env.dbPath, DB: db, BackupDir: env.mcfg.Sessions.BackupDir,
+		ConfigPath: env.configPath}
 }
 
 // maintenanceOutcome is what a `run` or `run-task` did, for the output
@@ -180,8 +181,11 @@ func runHousekeeping(env *maintenanceEnv, names []string) (*maintenanceOutcome, 
 	for i, l := range legacy {
 		pre[i] = l
 	}
+	// The gateway's own tasks, listed (they run only in the gateway).
+	pre = append(pre, maintenance.GatewayTaskStubs()...)
 	wait := leaseWait(env)
-	ctx, cancel := context.WithTimeout(context.Background(), cliRunTimeout+wait+time.Minute)
+	// Own-budget tasks (backup_create) run past the shared budget.
+	ctx, cancel := context.WithTimeout(context.Background(), cliRunTimeout+maintenance.BackupCreateTimeout+wait+time.Minute)
 	defer cancel()
 	hk := env.housekeeping(db)
 	hk.Logf = func(format string, args ...any) { fmt.Fprintf(os.Stderr, "Warning: "+format+"\n", args...) }
@@ -209,6 +213,7 @@ func runHousekeeping(env *maintenanceEnv, names []string) (*maintenanceOutcome, 
 		Trigger: housekeeping.TriggerCLI, Tasks: names, IncludeLegacy: true,
 		DryRun: maintenanceDryRun, LeaseWait: wait,
 		Apply: maintenanceApply, ToolShell: os.Getenv(config.ToolShellEnv) != "",
+		Host: housekeeping.HostCLI,
 	})
 	if err != nil {
 		var held *housekeeping.LeaseHeldError
@@ -291,6 +296,8 @@ func showMaintenanceReport(cmd *cobra.Command, args []string) error {
 	for i, l := range legacy {
 		pre[i] = l
 	}
+	// The gateway's own tasks, listed (they run only in the gateway).
+	pre = append(pre, maintenance.GatewayTaskStubs()...)
 	if env.cfg != nil && !env.cfg.Maintenance.Housekeeping.CLITasksOn() {
 		hk.NoPhaseA = true
 	}
@@ -341,6 +348,12 @@ func maintenancePlans(ctx context.Context, env *maintenanceEnv, db *sql.DB) map[
 	}
 	if fts, err := maintenance.PlanFTSRepair(ctx, db); err == nil && fts != nil {
 		plans["fts_rebuild"] = map[string]any{"in_sync": fts.InSync(), "summary": fts.Summary()}
+	}
+	if env.cfg != nil && env.cfg.Maintenance.Backups.Enabled() {
+		// What backup_rotate would delete now (a dry run: reads only).
+		bt := &maintenance.BackupTasks{ConfigPath: env.configPath, Cfg: env.cfg.Maintenance.Backups}
+		res := bt.Tasks()[1].Run(ctx, true)
+		plans["backup_rotate"] = map[string]any{"ok": res.OK, "summary": res.Summary, "details": res.Details, "warnings": res.Warnings}
 	}
 	return plans
 }

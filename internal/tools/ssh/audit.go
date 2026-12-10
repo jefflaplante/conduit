@@ -5,6 +5,7 @@ package ssh
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"conduit/internal/config"
+	"conduit/internal/logrotate"
 )
 
 // AuditEntry represents a single audit log entry
@@ -36,11 +38,41 @@ type AuditEntry struct {
 	TimedOut     bool   `json:"timed_out,omitempty"`
 }
 
+// The SSH audit log rotates at AuditMaxBytes and keeps AuditGenerations
+// rotated files (<path>.1 newest).
+const (
+	AuditMaxBytes    = 10 << 20
+	AuditGenerations = 5
+)
+
+// rotateLocked closes the log, shifts the generations and reopens a fresh
+// file. Called with mu held.
+func (l *AuditLogger) rotateLocked() error {
+	if err := l.file.Close(); err != nil {
+		l.reopen = true
+		return err
+	}
+	shiftErr := logrotate.Shift(l.config.LogPath, AuditGenerations)
+	// Reopen whether or not the shift worked (on failure: keep logging to
+	// the old file rather than not at all). A failed open is retried on
+	// the next write instead of keeping a closed handle.
+	f, err := os.OpenFile(l.config.LogPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		l.reopen = true
+		return errors.Join(shiftErr, err)
+	}
+	l.file = f
+	return shiftErr
+}
+
 // AuditLogger handles audit logging for SSH operations
 type AuditLogger struct {
 	config config.SSHAuditConfig
 	file   *os.File
 	mu     sync.Mutex
+	// reopen is set when file is closed and could not be reopened after a
+	// rotation; the next write tries again.
+	reopen bool
 }
 
 // NewAuditLogger creates a new audit logger with the given configuration
@@ -116,12 +148,31 @@ func (l *AuditLogger) LogExecution(entry *AuditEntry) error {
 	// Append newline for JSONL format
 	data = append(data, '\n')
 
-	// Write to file
-	if _, err := l.file.Write(data); err != nil {
-		return fmt.Errorf("failed to write audit entry: %w", err)
+	// Bounded: rotate at AuditMaxBytes, keeping AuditGenerations rotated
+	// files. This logger is the file's only writer and rotates under mu.
+	if l.reopen {
+		f, err := os.OpenFile(l.config.LogPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+		if err != nil {
+			return fmt.Errorf("audit log unavailable: %w", err)
+		}
+		l.file, l.reopen = f, false
+	}
+	var rotErr error
+	if st, err := l.file.Stat(); err == nil && st.Size() > 0 && st.Size()+int64(len(data)) > AuditMaxBytes {
+		if err := l.rotateLocked(); err != nil {
+			rotErr = fmt.Errorf("failed to rotate audit log: %w", err)
+			if l.reopen {
+				return rotErr
+			}
+		}
 	}
 
-	return nil
+	// Write to file (also after a failed rotation: the entry is kept).
+	if _, err := l.file.Write(data); err != nil {
+		return errors.Join(rotErr, fmt.Errorf("failed to write audit entry: %w", err))
+	}
+
+	return rotErr
 }
 
 // Cleanup removes old audit log entries based on retention policy

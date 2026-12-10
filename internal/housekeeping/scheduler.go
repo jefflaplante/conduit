@@ -59,14 +59,24 @@ func (s *Scheduler) gate(now time.Time) string {
 	}
 	// A `conduit maintenance run` waiting for the lease goes first: the
 	// scheduler stops between tasks and releases it.
-	if w, ok := s.Runner.Lease.(Waiters); ok {
+	return WaiterGate(s.Runner)(now)
+}
+
+// WaiterGate is a Request.Gate that stops a run between tasks while
+// another holder (a CLI run) waits for the lease.
+func WaiterGate(r *Runner) func(time.Time) string {
+	return func(now time.Time) string {
+		w, ok := r.Lease.(Waiters)
+		if !ok {
+			return ""
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
-		if info, err := w.Waiting(ctx, now); err == nil && info != nil && info.Holder != s.Runner.Holder {
+		if info, err := w.Waiting(ctx, now); err == nil && info != nil && info.Holder != r.Holder {
 			return "yielding to " + info.Holder + ", waiting for the lease"
 		}
+		return ""
 	}
-	return ""
 }
 
 // RunOnce runs once: nothing outside the window or when busy, else the due
@@ -75,7 +85,7 @@ func (s *Scheduler) RunOnce(ctx context.Context) (*RunReport, error) {
 	if s.gate(s.Runner.now()) != "" {
 		return nil, nil
 	}
-	rep, err := s.Runner.Run(ctx, Request{Trigger: TriggerScheduler, Gate: s.gate})
+	rep, err := s.Runner.Run(ctx, Request{Trigger: TriggerScheduler, Gate: s.gate, Host: HostGateway})
 	if errors.Is(err, ErrBusy) || errors.Is(err, ErrLeaseHeld) {
 		// Someone else is doing it; not a failure.
 		return nil, nil

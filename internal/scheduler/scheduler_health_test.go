@@ -310,3 +310,34 @@ func readFailureLog(t *testing.T, path string) []failureLogRecord {
 	}
 	return out
 }
+
+// The failure log is bounded: past FailureLogMaxBytes it rotates and keeps
+// FailureLogGenerations rotated files.
+func TestFailureLog_Rotates(t *testing.T) {
+	logPath := filepath.Join(t.TempDir(), "memory", "cron-log.jsonl")
+	if err := os.MkdirAll(filepath.Dir(logPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// Start just under the limit so the next record rotates.
+	if err := os.WriteFile(logPath, make([]byte, FailureLogMaxBytes-10), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := &Scheduler{failureLog: logPath}
+	rec := newFailureLogRecord(&Job{ID: "job-a", Name: "Job A"}, errors.New("boom"), false, 1, time.Second, time.Now())
+	s.appendFailureLog(rec)
+	if st, err := os.Stat(logPath + ".1"); err != nil || st.Size() != FailureLogMaxBytes-10 {
+		t.Fatalf("rotated generation: %v", err)
+	}
+	if got := readFailureLog(t, logPath); len(got) != 1 || got[0].JobID != "job-a" {
+		t.Fatalf("new log = %+v", got)
+	}
+	for i := 0; i < FailureLogGenerations+2; i++ {
+		if err := os.WriteFile(logPath, make([]byte, FailureLogMaxBytes), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		s.appendFailureLog(rec)
+	}
+	if _, err := os.Stat(fmt.Sprintf("%s.%d", logPath, FailureLogGenerations+1)); !os.IsNotExist(err) {
+		t.Fatal("kept more than FailureLogGenerations rotated files")
+	}
+}

@@ -53,6 +53,10 @@ type MaintenanceConfig struct {
 
 	// Housekeeping holds switches for the CLI's use of housekeeping.
 	Housekeeping MaintenanceHousekeepingConfig `json:"housekeeping,omitzero"`
+
+	// Backups configures scheduled backup archives (backup_create,
+	// backup_rotate); off while backups.dir is empty.
+	Backups MaintenanceBackupsConfig `json:"backups,omitzero"`
 }
 
 // MaintenanceHousekeepingConfig: `cli_tasks` false makes `conduit
@@ -112,6 +116,8 @@ type MaintenanceWarnings struct {
 	// and the other existing tasks) has not succeeded for this many days
 	// (default 3; -1 turns the warning off).
 	CLIStaleDays int `json:"cli_stale_days,omitempty"`
+	// MediaGB warns when the image store is larger (default 5; -1 off).
+	MediaGB float64 `json:"media_gb,omitempty"`
 }
 
 // Thresholds returns the warning thresholds with defaults filled in.
@@ -137,6 +143,12 @@ func (w MaintenanceWarnings) Thresholds() housekeeping.Thresholds {
 	}
 	if w.StaleRunDays > 0 {
 		th.StaleRunDays = w.StaleRunDays
+	}
+	switch {
+	case w.MediaGB > 0:
+		th.MediaWarnBytes = int64(w.MediaGB * (1 << 30))
+	case w.MediaGB < 0:
+		th.MediaWarnBytes = 0
 	}
 	switch {
 	case w.CLIStaleDays > 0:
@@ -240,12 +252,16 @@ func validateMaintenance(me *multiError, m MaintenanceConfig) {
 		me.add("%v", err)
 	}
 	validateMaintenanceScheduler(me, m.Scheduler)
+	validateMaintenanceBackups(me, m.Backups)
 	w := m.Warnings
 	if w.WALMB < 0 || w.WALCritMB < 0 || w.BackupAgeDays < 0 || w.StaleRunDays < 0 {
 		me.add("maintenance.warnings: sizes and days must be >= 0")
 	}
 	if w.CLIStaleDays < -1 {
 		me.add("maintenance.warnings.cli_stale_days must be >= 0, or -1 for off (got %d)", w.CLIStaleDays)
+	}
+	if (w.MediaGB < 0 && w.MediaGB != -1) || w.MediaGB > 1<<20 {
+		me.add("maintenance.warnings.media_gb must be between 0 and %d, or -1 for off (got %v)", 1<<20, w.MediaGB)
 	}
 	for _, p := range []float64{w.FreePct, w.DiskFreePct, w.DiskFreeCritPct} {
 		if p < 0 || p > 100 {
@@ -267,12 +283,13 @@ func validateMaintenanceScheduler(me *multiError, s MaintenanceSchedulerConfig) 
 		me.add("maintenance.scheduler: task_timeout (%v) is longer than run_budget (%v)", s.TaskTimeout, s.RunBudget)
 	}
 	known := map[string]bool{}
-	for _, n := range housekeeping.PhaseATaskNames {
+	names := housekeeping.ConfigurableTaskNames()
+	for _, n := range names {
 		known[n] = true
 	}
 	for name, t := range s.Tasks {
 		if !known[name] {
-			me.add("maintenance.scheduler.tasks: unknown task %q (tasks: %s)", name, strings.Join(housekeeping.PhaseATaskNames, ", "))
+			me.add("maintenance.scheduler.tasks: unknown task %q (tasks: %s)", name, strings.Join(names, ", "))
 			continue
 		}
 		switch t.Policy {

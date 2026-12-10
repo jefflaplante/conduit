@@ -54,7 +54,7 @@ var Rules = []string{
 	"*-wal, *-shm, *-journal beside a database: " + ReasonSidecar,
 	"gateway.db, brain.db, config file, workspace, skills: " + ReasonElsewhere,
 	"search.db and vector index: " + ReasonDerived,
-	"*.tar.gz, *.tgz, .conduit-backup-*.partial and the archive being written: " + ReasonArchive,
+	"*.tar.gz, *.tgz, their .tar.gz.sha256 verification files, .conduit-backup-*.partial and the archive being written: " + ReasonArchive,
 	"<db>.backup.<timestamp>: " + ReasonDBBackup,
 	"symlinks, sockets, devices: " + ReasonIrregular,
 }
@@ -265,7 +265,7 @@ func Scan(opts Options) (*Plan, error) {
 			reason = ReasonElsewhere
 		case derived[path]:
 			reason = ReasonDerived
-		case archives[path] || IsPartialArchive(name) || strings.HasSuffix(name, ".tar.gz") || strings.HasSuffix(name, ".tgz"):
+		case archives[path] || IsPartialArchive(name) || strings.HasSuffix(name, ".tar.gz") || strings.HasSuffix(name, ".tgz") || strings.HasSuffix(name, ".tar.gz.sha256"):
 			reason = ReasonArchive
 		case atTop && (name == "conduit.pid" || strings.HasSuffix(name, ".pid") || strings.HasSuffix(name, ".pid.port")):
 			reason = ReasonPidfile

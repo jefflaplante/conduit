@@ -20,6 +20,8 @@ The database is the server's database.path from --config (override with --databa
 
 	// Add Telegram pairing commands
 	cmd.AddCommand(telegram.TelegramPairingRootCmd(cfg))
+	cmd.AddCommand(newOwnerPruneCmd("pairings_prune", "Delete superseded pairing codes older than 30 days",
+		"Delete superseded Telegram pairing codes created more than 30 days ago (housekeeping task pairings_prune). Approved and pending codes are kept."))
 
 	return cmd
 }
