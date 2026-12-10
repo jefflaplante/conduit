@@ -2531,8 +2531,8 @@ frames are the same frames the starter gets (same `type`, `session_key`,
 
 and `stream_start` (mirrored) also carries `user_message`, the stored user
 message the turn answers, in the thread history message shape:
-`{"id","role":"user","content","timestamp","media_ids"?}` (absent when
-it could not be stored).
+`{"id","role":"user","content","timestamp","media"?:[{"id"}]}` (absent
+when it could not be stored).
 
 ```json
 {"type":"stream_start","session_key":"tui_acme_1","request_id":"req_9","seq":1,"mirror":true,"by":"aegis-mac",
