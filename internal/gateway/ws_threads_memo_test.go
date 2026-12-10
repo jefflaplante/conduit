@@ -133,7 +133,8 @@ func TestThreadMemos_RetentionAndFrames(t *testing.T) {
 	gw.handleThreadMemos(a, &protocol.ThreadMemosRequest{RequestID: "l"})
 	list := thFrames(t, a, string(protocol.TypeThreadMemos))
 	memos := list[0]["memos"].([]interface{})
-	if len(memos) != 2 {
+	// t-short (deleted), t-new (verbatim, prepared before its grace), t-long (waiting).
+	if len(memos) != 3 {
 		t.Fatalf("memo list = %v", list)
 	}
 	var deletedID string

@@ -30,7 +30,8 @@ func (p *Pruner) writeMemo(ctx context.Context, t Thread, cov Coverage, prev Mem
 		}
 		if text, ok := Verbatim(msgs); ok {
 			if p.DryRun {
-				return Memo{}, ActWouldDelete, MemoKindVerbatim
+				// Would be written now: the deletion checks decide.
+				return Memo{ID: MemoID(t.Principal, t.SessionKey), Principal: t.Principal, Kind: MemoKindVerbatim}, "", ""
 			}
 			total := 0
 			var media []string
