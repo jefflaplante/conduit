@@ -1824,22 +1824,52 @@ same machine can use `http://localhost:18789` with no TLS at all.
 Phase 4 of the multi-user design. Everything here is off for a member
 until the owner turns it on (`conduit member set <name> --home on`), and a
 member sees and controls no device until the owner grants it (`conduit
-member grant <name> --entity switch.guest_heater --area guest_room
-[--max-tier direct|confirm]`). An area grant covers only the **lights and
-fans** in that area; every other device (switches, covers, thermostats,
-valves, media players, sensors, anything else) must be granted by entity
-id, whatever `max_tier` says. Areas are stored and matched by their stable
-id (Home Assistant's `area_id`), never by display name: `--area` takes the
-id or the area's exact current name and stores the id, so renaming the
-area changes nothing, and a look-alike or differently cased name never
-matches. Devices with no stable area id (zigbee2mqtt, topic mappings) are
-granted by entity id. When a device newly falls under an area grant (moved
-into the area, or new), the gateway logs a warning and writes an
-`area_grant_covers` line to the member audit, once. `conduit member grants
-<name>` prints what the grants cover now (id, domain, tier, and whether by
-entity or area) and flags grants that match nothing, from the device index
-the running gateway writes to `<data_dir>/members/home-index.json` (ids,
-domains, tiers and area ids and names only). With home off a member's catalog, prompt and
+member grant <name> --area guest_room [--entity cover.garage_door]
+[--max-tier direct|confirm] [--deny-entity switch.door_relay]`).
+
+An area grant covers **every device in that area except security
+devices**. A security device is (`entities.IsSecurity`, the one
+definition):
+
+| Device | Security |
+|---|---|
+| `lock`, `alarm_control_panel` (never grantable at all), `camera`, `siren`, `device_tracker`, `person` | always |
+| `cover` | class `garage`, `gate`, `door`, any other class not listed below (e.g. `damper`), or no class; **not** `awning`, `blind`, `curtain`, `shade`, `shutter`, `window` |
+| `binary_sensor` | class `door`, `window`, `garage_door`, `opening`, `lock`, `motion`, `occupancy`, `presence`, `tamper`, `safety`, `vibration`, a class Home Assistant does not define, or no class; **not** `moisture`, `battery`, `connectivity`, `plug`, `light`, `problem`, `smoke`, `gas` and the other defined classes |
+| `sensor`, `event`, `button` | when it belongs to a device that also has a lock or alarm panel entity in Home Assistant's entity registry (a lock's battery level); otherwise not |
+
+A security device can still be granted by its own id (`--entity`) where it
+is grantable at all, so a garage door is possible only by id and, being
+confirm tier, only with `--max-tier confirm` (each command confirmed by the
+member). Locks, alarm panels, scenes and scripts are never grantable.
+`max_tier` caps area grants too: with the default `direct`, confirm-tier
+devices in the area (thermostats, covers, valves) are not covered until
+`--max-tier confirm`.
+
+**Limit:** a `switch` or `light` relay wired to a door opener or a gate
+cannot be recognised as a security device; it looks like any switch. Grant
+such an area with care, or keep the device out with the member's deny list
+(`--deny-entity`), which always wins over area and entity grants
+(`conduit member ungrant <name> --undeny-entity <id>` takes it off).
+
+The device class comes from Home Assistant's state attributes (covers
+included; for a cover it is internal and never sent to clients) and from
+zigbee2mqtt's and the topic mappings' `device_class`; a class that is not
+a plain ASCII name counts as unknown. Areas are stored and matched by
+their stable id (Home Assistant's `area_id`), never by display name:
+`--area` takes the id or the area's exact current name and stores the id,
+so renaming the area changes nothing, and a look-alike or differently
+cased name never matches. Devices with no stable area id (zigbee2mqtt,
+topic mappings) are granted by entity id only. When a device newly falls
+under an area grant (moved into the area, or new), the gateway logs a
+warning and writes an `area_grant_covers` line to the member audit, once.
+`conduit member grants <name>` lists every device granted by id or in a
+granted area, with why it is or is not covered (`covered (entity)`,
+`covered (area …)`, `not covered: security`, `not covered: tier`, `not
+covered: denied`), the deny list, and grants that match nothing, from the
+device index the running gateway writes to
+`<data_dir>/members/home-index.json` (ids, domains, tiers, area ids and
+names, and the security flag only). With home off a member's catalog, prompt and
 frames are exactly those of phase 3. The owner's frames are unchanged in
 every case.
 
@@ -1901,7 +1931,8 @@ while connected, the client gets one empty snapshot and nothing after.
 **Devices.** With `entities`, a member's client is pushed `entity_state`
 for exactly the devices that are both on its scenes (its home screen with
 the shared tiles, and its active session) and granted to it now: granted
-by id (or, for a light or fan, by area id), of tier `direct`, or `confirm`
+by id or by area (security devices by id only; never what the deny list
+names), of tier `direct`, or `confirm`
 when the grant's `max_tier` is `confirm`. Locks, alarm panels, scenes and
 scripts are never grantable and never shown; a device moved to a higher
 tier or out of a granted area stops being shown at the next tick (250 ms),

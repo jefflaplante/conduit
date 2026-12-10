@@ -152,7 +152,7 @@ func (g *Gateway) memberEntityAllowed(p principal.Principal) func(string) bool {
 		if !ok {
 			return false
 		}
-		allowed, byArea := grants.Match(id, e.AreaID, e.Tier)
+		allowed, byArea := grants.Match(e)
 		if allowed && byArea {
 			g.noteAreaGrant(p, id, e.AreaID)
 		}

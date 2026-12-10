@@ -67,6 +67,9 @@ func TestMemberCLI_Home(t *testing.T) {
 		{ID: "light.guest_room", Domain: "light", Tier: entities.TierDirect},
 		{ID: "light.reading", Domain: "light", Tier: entities.TierDirect, AreaID: "guest_room", Area: "Guest room"},
 		{ID: "switch.heater", Domain: "switch", Tier: entities.TierDirect, AreaID: "guest_room", Area: "Guest room"},
+		{ID: "switch.door_relay", Domain: "switch", Tier: entities.TierDirect, AreaID: "guest_room", Area: "Guest room"},
+		{ID: "cover.garage", Domain: "cover", Tier: entities.TierConfirm, AreaID: "attic", Area: "Attic", DeviceClass: "garage"},
+		{ID: "climate.attic", Domain: "climate", Tier: entities.TierConfirm, AreaID: "attic", Area: "Attic"},
 		{ID: "fan.attic", Domain: "fan", Tier: entities.TierDirect, AreaID: "attic", Area: "Attic"},
 	}, time.Now())); err != nil {
 		t.Fatal(err)
@@ -74,27 +77,51 @@ func TestMemberCLI_Home(t *testing.T) {
 	if _, err := run("grant", "ana", "--area", "guest room"); err == nil {
 		t.Fatal("a case-folded area name was accepted")
 	}
-	out, err = run("grant", "ana", "--area", "Attic", "--entity", "light.nowhere")
+	out, err = run("grant", "ana", "--area", "Attic", "--entity", "light.nowhere", "--deny-entity", "switch.door_relay", "--max-tier", "direct")
 	if err != nil || !strings.Contains(out, "light.nowhere matches no current device") {
 		t.Fatalf("grant with index: %q %v", out, err)
 	}
-	if g := get("m_ana").Grants(); g == nil || strings.Join(g.Areas, ",") != "attic,guest_room" {
-		t.Fatalf("stored areas = %+v", g)
+	if g := get("m_ana").Grants(); g == nil || strings.Join(g.Areas, ",") != "attic,guest_room" || strings.Join(g.Deny, ",") != "switch.door_relay" {
+		t.Fatalf("stored = %+v", g)
 	}
 	out, err = run("grants", "ana")
-	for _, want := range []string{"light.guest_room\tlight\tdirect\tentity", "light.reading\tlight\tdirect\tarea:guest_room",
-		"fan.attic\tfan\tdirect\tarea:attic", "the grant of entity light.nowhere matches no current device"} {
+	for _, want := range []string{
+		"denied:   switch.door_relay",
+		"light.guest_room\tlight\tdirect\tcovered (entity)",
+		"light.reading\tlight\tdirect\tcovered (area guest_room)",
+		"switch.heater\tswitch\tdirect\tcovered (area guest_room)",
+		"switch.door_relay\tswitch\tdirect\tnot covered: denied",
+		"cover.garage\tcover\tconfirm\tnot covered: tier",
+		"climate.attic\tclimate\tconfirm\tnot covered: tier",
+		"fan.attic\tfan\tdirect\tcovered (area attic)",
+		"the grant of entity light.nowhere matches no current device",
+	} {
 		if err != nil || !strings.Contains(out, want) {
 			t.Fatalf("grants lacks %q: %q %v", want, out, err)
 		}
 	}
-	if strings.Contains(out, "switch.heater") {
-		t.Fatalf("an area grant covered a switch: %q", out)
+	// With max_tier confirm the thermostat is covered and the garage door
+	// is still not (security), until granted by id.
+	if _, err := run("grant", "ana", "--max-tier", "confirm"); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := run("grant", "ana", "--max-tier", "locked"); err == nil {
-		t.Fatal("max tier locked accepted")
+	out, _ = run("grants", "ana")
+	if !strings.Contains(out, "climate.attic\tclimate\tconfirm\tcovered (area attic)") || !strings.Contains(out, "cover.garage\tcover\tconfirm\tnot covered: security") {
+		t.Fatalf("max tier confirm: %q", out)
 	}
-	if out, _ := run("list"); !strings.Contains(out, "HOME") || !strings.Contains(out, "on, 2 entities, 2 areas") {
+	if _, err := run("grant", "ana", "--entity", "cover.garage"); err != nil {
+		t.Fatal(err)
+	}
+	if out, _ = run("grants", "ana"); !strings.Contains(out, "cover.garage\tcover\tconfirm\tcovered (entity)") {
+		t.Fatalf("garage by id: %q", out)
+	}
+	if _, err := run("ungrant", "ana", "--undeny-entity", "switch.door_relay"); err != nil {
+		t.Fatal(err)
+	}
+	if out, _ = run("grants", "ana"); !strings.Contains(out, "switch.door_relay\tswitch\tdirect\tcovered (area guest_room)") {
+		t.Fatalf("after undeny: %q", out)
+	}
+	if out, _ := run("list"); !strings.Contains(out, "HOME") || !strings.Contains(out, "on, 3 entities, 2 areas") {
 		t.Fatalf("list = %q", out)
 	}
 	if out, err := run("ungrant", "ana", "--all"); err != nil || get("m_ana").Grants() != nil || !strings.Contains(out, "no devices granted") {

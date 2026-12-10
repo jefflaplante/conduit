@@ -10,57 +10,124 @@ import (
 	"conduit/internal/entities"
 )
 
-func TestGrantsAllows(t *testing.T) {
-	g := &HomeGrants{Entities: []string{"light.guest_room", "cover.guest_blind"}, Areas: []string{"guest_room"}}
-	cases := []struct {
-		id, area string
-		tier     entities.Tier
-		want     bool
-	}{
-		{"light.guest_room", "", entities.TierDirect, true},
-		{"light.kitchen", "", entities.TierDirect, false},
-		{"light.kitchen", "guest_room", entities.TierDirect, true}, // area id, exactly
-		{"fan.ceiling", "guest_room", entities.TierDirect, true},
-		// an area covers lights and fans only
-		{"switch.heater", "guest_room", entities.TierDirect, false},
-		{"cover.window", "guest_room", entities.TierDirect, false},
-		{"binary_sensor.motion", "guest_room", entities.TierDirect, false},
-		{"sensor.temp", "guest_room", entities.TierDirect, false},
-		{"media_player.tv", "guest_room", entities.TierDirect, false},
-		// ids are compared exactly: no case or Unicode folding
-		{"light.kitchen", "Guest_Room", entities.TierDirect, false},
-		{"light.kitchen", "GUEST_ROOM", entities.TierDirect, false},
-		{"light.kitchen", "guest_room\u212a", entities.TierDirect, false},
-		// confirm needs max_tier confirm
-		{"cover.guest_blind", "", entities.TierConfirm, false},
-		// locked never, whatever is listed
-		{"light.guest_room", "", entities.TierLocked, false},
-		{"light.guest_room", "", entities.Tier(""), false},
-		// never-grantable domains
-		{"lock.guest_door", "guest_room", entities.TierDirect, false},
-		{"alarm_control_panel.house", "guest_room", entities.TierDirect, false},
-		{"scene.guest_evening", "guest_room", entities.TierDirect, false},
-		{"script.guest_lights", "guest_room", entities.TierConfirm, false},
-		{"not an id", "guest_room", entities.TierDirect, false},
+func TestGrantsDecide(t *testing.T) {
+	g := &HomeGrants{Entities: []string{"light.guest_room", "cover.guest_garage", "switch.door_relay"},
+		Areas: []string{"guest_room"}, Deny: []string{"switch.door_relay", "light.denied"}}
+	type c struct {
+		id, area, class string
+		tier            entities.Tier
+		want            Decision
 	}
-	for _, c := range cases {
-		if got := g.Allows(c.id, c.area, c.tier); got != c.want {
-			t.Errorf("Allows(%q, %q, %q) = %v", c.id, c.area, c.tier, got)
+	direct, confirm, locked := entities.TierDirect, entities.TierConfirm, entities.TierLocked
+	cases := []c{
+		// Area grant: everything in the area but security devices.
+		{"switch.heater", "guest_room", "", direct, DecisionArea},
+		{"light.reading", "guest_room", "", direct, DecisionArea},
+		{"fan.ceiling", "guest_room", "", direct, DecisionArea},
+		{"media_player.tv", "guest_room", "", direct, DecisionArea},
+		{"sensor.temp", "guest_room", "temperature", direct, DecisionArea},
+		{"binary_sensor.leak", "guest_room", "moisture", direct, DecisionArea},
+		{"binary_sensor.battery", "guest_room", "battery", direct, DecisionArea},
+		// Confirm-tier devices need max_tier confirm.
+		{"climate.guest", "guest_room", "", confirm, DecisionTier},
+		{"valve.radiator", "guest_room", "", confirm, DecisionTier},
+		{"cover.blind", "guest_room", "blind", confirm, DecisionTier},
+		// Security devices are never covered by an area.
+		{"cover.garage", "guest_room", "garage", direct, DecisionSecurity},
+		{"cover.gate", "guest_room", "gate", direct, DecisionSecurity},
+		{"cover.door", "guest_room", "door", direct, DecisionSecurity},
+		{"cover.mystery", "guest_room", "", direct, DecisionSecurity},
+		{"binary_sensor.door", "guest_room", "door", direct, DecisionSecurity},
+		{"binary_sensor.motion", "guest_room", "motion", direct, DecisionSecurity},
+		{"binary_sensor.presence", "guest_room", "presence", direct, DecisionSecurity},
+		{"binary_sensor.window", "guest_room", "window", direct, DecisionSecurity},
+		{"binary_sensor.unknown", "guest_room", "", direct, DecisionSecurity},
+		{"camera.guest", "guest_room", "", direct, DecisionSecurity},
+		{"siren.guest", "guest_room", "", direct, DecisionSecurity},
+		{"device_tracker.phone", "guest_room", "", direct, DecisionSecurity},
+		{"person.visitor", "guest_room", "", direct, DecisionSecurity},
+		// Never grantable, whatever the grant.
+		{"lock.guest_door", "guest_room", "", locked, DecisionNever},
+		{"alarm_control_panel.house", "guest_room", "", locked, DecisionNever},
+		{"scene.guest_evening", "guest_room", "", confirm, DecisionNever},
+		{"script.guest_lights", "guest_room", "", confirm, DecisionNever},
+		// Granted by id: a security device too (with its tier allowed).
+		{"light.guest_room", "", "", direct, DecisionEntity},
+		{"cover.guest_garage", "", "garage", confirm, DecisionTier},
+		// The deny list wins over entity and area grants.
+		{"switch.door_relay", "guest_room", "", direct, DecisionDenied},
+		{"light.denied", "guest_room", "", direct, DecisionDenied},
+		// Locked tier never; exact area ids only; nothing else granted.
+		{"light.override", "guest_room", "", locked, DecisionTier},
+		{"light.kitchen", "kitchen", "", direct, DecisionNone},
+		{"light.kitchen", "Guest_Room", "", direct, DecisionNone},
+		{"light.kitchen", "guest_room\u212a", "", direct, DecisionNone},
+		{"light.kitchen", "", "", direct, DecisionNone},
+		{"not an id", "guest_room", "", direct, DecisionNone},
+	}
+	for _, x := range cases {
+		e := entities.Entity{ID: x.id, AreaID: x.area, DeviceClass: x.class, Tier: x.tier}
+		if got := g.Decide(e); got != x.want {
+			t.Errorf("Decide(%s in %q, class %q, %s) = %q, want %q", x.id, x.area, x.class, x.tier, got, x.want)
 		}
 	}
-	if ok, byArea := g.Match("light.kitchen", "guest_room", entities.TierDirect); !ok || !byArea {
+	// max_tier confirm: confirm-tier devices in the area are covered, and
+	// a garage door granted by id is controllable (with confirmation).
+	g.MaxTier = "confirm"
+	for _, x := range []c{
+		{"climate.guest", "guest_room", "", confirm, DecisionArea},
+		{"valve.radiator", "guest_room", "", confirm, DecisionArea},
+		{"cover.blind", "guest_room", "blind", confirm, DecisionArea},
+		{"cover.garage", "guest_room", "garage", confirm, DecisionSecurity},
+		{"cover.guest_garage", "", "garage", confirm, DecisionEntity},
+	} {
+		if got := g.Decide(entities.Entity{ID: x.id, AreaID: x.area, DeviceClass: x.class, Tier: x.tier}); got != x.want {
+			t.Errorf("max_tier confirm: Decide(%s) = %q, want %q", x.id, got, x.want)
+		}
+	}
+	if ok, byArea := g.Match(entities.Entity{ID: "switch.heater", AreaID: "guest_room", Tier: direct}); !ok || !byArea {
 		t.Error("area match not reported")
 	}
-	if ok, byArea := g.Match("light.guest_room", "guest_room", entities.TierDirect); !ok || byArea {
-		t.Error("id match reported as area")
-	}
-	g.MaxTier = "confirm"
-	if !g.Allows("cover.guest_blind", "", entities.TierConfirm) || g.Allows("cover.x", "guest_room", entities.TierConfirm) {
-		t.Error("max_tier confirm: id grant refused or area covered a cover")
-	}
 	var none *HomeGrants
-	if none.Allows("light.guest_room", "", entities.TierDirect) || (&HomeGrants{}).Allows("light.x", "", entities.TierDirect) {
-		t.Error("no grants allowed something")
+	if none.Allows(entities.Entity{ID: "light.guest_room", Tier: direct}) {
+		t.Error("nil grants allowed something")
+	}
+	if (&HomeGrants{Deny: []string{"light.x"}}).Allows(entities.Entity{ID: "light.x", Tier: direct}) {
+		t.Error("a deny list alone granted something")
+	}
+}
+
+func TestDenyEntities(t *testing.T) {
+	f := &File{}
+	if _, err := f.Add("m_ana", "Ana", KindMember, time.Now(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.DenyEntities("m_ana", []string{"switch.door_relay"}, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Grant("m_ana", nil, []string{"hall"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.DenyEntities("m_ana", []string{"not an id"}, false); err == nil {
+		t.Fatal("invalid deny id accepted")
+	}
+	m, _ := f.Get("m_ana")
+	if g := m.Grants(); g == nil || strings.Join(g.Deny, ",") != "switch.door_relay" ||
+		g.Allows(entities.Entity{ID: "switch.door_relay", AreaID: "hall", Tier: entities.TierDirect}) {
+		t.Fatalf("deny not applied: %+v", g)
+	}
+	// ungrant --all keeps the deny list.
+	if err := f.Ungrant("m_ana", nil, nil, true); err != nil {
+		t.Fatal(err)
+	}
+	if m, _ = f.Get("m_ana"); m.HomeGrants == nil || len(m.HomeGrants.Deny) != 1 || !m.HomeGrants.Empty() {
+		t.Fatalf("after ungrant --all: %+v", m.HomeGrants)
+	}
+	if err := f.DenyEntities("m_ana", []string{"switch.door_relay"}, true); err != nil {
+		t.Fatal(err)
+	}
+	if m, _ = f.Get("m_ana"); m.HomeGrants != nil {
+		t.Fatalf("after undeny: %+v", m.HomeGrants)
 	}
 }
 
