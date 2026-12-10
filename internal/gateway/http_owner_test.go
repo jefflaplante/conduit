@@ -53,6 +53,7 @@ func TestOwnerOnlyEndpoints(t *testing.T) {
 		{http.MethodPost, "/api/vector/index"},
 		{http.MethodPost, "/api/vector/delete"},
 		{http.MethodGet, "/api/vector/status"},
+		{http.MethodGet, "/api/housekeeping"},
 	}
 	for _, e := range ownerOnly {
 		if got := do(e.method, e.path, bot.Token); got != http.StatusForbidden {

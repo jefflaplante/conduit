@@ -95,6 +95,9 @@ func (g *Gateway) buildHTTPServer() *http.Server {
 	// Build, host and activity in one document for rich clients (owner
 	// tokens: it names the host).
 	mux.Handle("/api/status", ownerOnly(http.HandlerFunc(g.handleStatus)))
+	// Housekeeping report (housekeeping.go): store sizes, last runs,
+	// warnings; ?summary=1 for a tile.
+	mux.Handle("/api/housekeeping", ownerOnly(http.HandlerFunc(g.handleHousekeeping)))
 	// Member tokens never run test turns (multi-user design 2.2 row 53).
 	mux.Handle("/api/test/message", protect(g.refuseMemberTokens(
 		limitRequestBody(http.HandlerFunc(g.handleTestMessage), MaxRequestBodySize))))
@@ -268,6 +271,10 @@ func (g *Gateway) stopAll(shutdownCtx context.Context, server *http.Server) {
 		g.scheduler.Stop()
 	}
 
+	// Stop the housekeeping scheduler (bounded): its run releases the
+	// housekeeping lease before gateway.db closes.
+	g.stopHousekeeping()
+
 	// Stop rate limiting middleware.
 	if g.rateLimitMiddleware != nil {
 		g.rateLimitMiddleware.Stop()
@@ -410,6 +417,10 @@ func (g *Gateway) Start(ctx context.Context) error {
 	// whose session is gone, and plan retention at start and daily
 	// (threads_service.go). Nothing runs before a thread row exists.
 	g.startThreads(g.lifecycleCtx())
+
+	// Housekeeping: the report endpoint, and the in-process scheduler of
+	// non-destructive tasks when maintenance.scheduler.enabled.
+	g.initHousekeeping(g.lifecycleCtx(), g.config)
 
 	// Home tiles own their refresh jobs: restore any the scheduler's file
 	// lost (after Start, so existing jobs are loaded first).

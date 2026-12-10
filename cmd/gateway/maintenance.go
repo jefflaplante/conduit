@@ -18,6 +18,7 @@ import (
 	"conduit/internal/auth"
 	"conduit/internal/config"
 	"conduit/internal/database"
+	"conduit/internal/housekeeping"
 	"conduit/internal/maintenance"
 	"conduit/internal/searchdb"
 
@@ -27,8 +28,9 @@ import (
 var maintenanceCmd = &cobra.Command{
 	Use:   "maintenance",
 	Short: "Database maintenance operations",
-	Long: `Run database maintenance tasks (session cleanup, search index repair,
-database optimization) on demand.
+	Long: `Run housekeeping tasks (session cleanup, search index repair, database
+optimization, FTS5 merge, integrity checks) on demand, and report on every
+store ('report').
 
 Session cleanup deletes only automated sessions (key prefixes cron_,
 heartbeat_, subagent_, test_ by default; see maintenance.prunable_prefixes)
@@ -38,17 +40,26 @@ messages. Telegram and TUI sessions, and any other prefix, are never deleted.
 The database is database.path from --config, or --database. It is safe to run
 while the gateway is running: deletes go in short batched transactions.
 
-There is no built-in schedule: run 'conduit maintenance run' from a system
-timer (cron, systemd) to run maintenance periodically.`,
+Run 'conduit maintenance run' from a system timer (cron, systemd) to run
+maintenance periodically. The gateway can run the non-destructive tasks
+itself (maintenance.scheduler.enabled); both take the same lease in the
+database, so they never run at the same time, and both record every run
+(see 'conduit maintenance report'). See docs/housekeeping.md.`,
 }
 
 var maintenanceRunCmd = &cobra.Command{
 	Use:   "run",
 	Short: "Run maintenance tasks immediately",
-	Long: `Execute all maintenance tasks immediately: session_cleanup, fts_rebuild,
-then database_maintenance. Before deleting anything a VACUUM INTO backup (0600) is
-written next to the database unless --no-backup is given. Use --dry-run to see
-exactly what would be deleted.`,
+	Long: `Execute the maintenance tasks: session_cleanup, thread_retention,
+fts_rebuild and database_maintenance on every run, then the housekeeping tasks
+that are due (inventory daily, db_optimize daily, fts_optimize weekly,
+db_integrity weekly; see maintenance.scheduler.tasks). Before deleting
+anything a VACUUM INTO backup (0600) is written next to the database unless
+--no-backup is given. Use --dry-run to see exactly what would be deleted; a
+dry run records nothing.
+
+The run takes the housekeeping lease in the database; while the gateway's
+scheduler holds it, the run waits up to --lease-wait and then fails.`,
 	Example: `  conduit maintenance run --dry-run
   conduit maintenance run
   conduit maintenance run --retention-days 14 --database /var/lib/conduit/gateway.db`,
@@ -58,8 +69,10 @@ exactly what would be deleted.`,
 var maintenanceRunTaskCmd = &cobra.Command{
 	Use:   "run-task [task-name]",
 	Short: "Run a specific maintenance task",
-	Long: `Execute a specific maintenance task by name: session_cleanup, fts_rebuild or
-database_maintenance.
+	Long: `Execute a specific maintenance task by name, whether due or not:
+session_cleanup, thread_retention, fts_rebuild, database_maintenance,
+inventory, db_optimize, fts_optimize or db_integrity (--full for a full
+integrity_check).
 
 fts_rebuild repairs gateway.db's messages_fts search index: it deletes index
 rows whose message is gone, has changed or is indexed twice, and indexes
@@ -75,7 +88,8 @@ var maintenanceStatusCmd = &cobra.Command{
 	Short: "Show database size, sessions per prefix and what a run would prune",
 	Long: `Show the database path and size, session and message counts per session-key
 prefix, what 'maintenance run' would delete now, and whether the messages_fts
-search index matches the messages table. Read-only. No run history is kept.`,
+search index matches the messages table. Read-only. For every store, the run
+history and warnings, see 'conduit maintenance report'.`,
 	RunE: showMaintenanceStatus,
 }
 
@@ -275,98 +289,39 @@ func maintenanceLogger() *log.Logger {
 	return log.New(io.Discard, "", 0)
 }
 
-// newMaintenanceScheduler opens the database and registers the tasks.
-func newMaintenanceScheduler(env *maintenanceEnv) (*maintenance.Scheduler, func(), error) {
-	db, err := initDatabase(env.dbPath)
-	if err != nil {
-		return nil, nil, fmt.Errorf("failed to initialize database: %w", err)
-	}
-	closers := []func(){func() { db.Close() }}
-	cleanup := func() {
-		for i := len(closers) - 1; i >= 0; i-- {
-			closers[i]()
-		}
-	}
-	logger := maintenanceLogger()
-	scheduler := maintenance.NewScheduler(db, env.mcfg, logger)
-
-	sessionTask := maintenance.NewSessionCleanupTask(db, env.dbPath, env.mcfg.Sessions, logger)
-	if !env.mcfg.Sessions.DryRun {
-		if sdb := openSearchIndex(env); sdb != nil {
-			sessionTask.SetSearchDB(sdb)
-			closers = append(closers, func() { sdb.Close() })
-		}
-	}
-	if err := scheduler.RegisterTask(sessionTask); err != nil {
-		cleanup()
-		return nil, nil, fmt.Errorf("failed to register session cleanup task: %w", err)
-	}
-	// Synced threads past their retention (reported only; see
-	// thread_maintenance.go).
-	if err := scheduler.RegisterTask(&threadRetentionTask{db: db, policy: threadPolicy(env.cfg), now: time.Now}); err != nil {
-		cleanup()
-		return nil, nil, fmt.Errorf("failed to register thread retention task: %w", err)
-	}
-	// fts_rebuild runs after session cleanup and before VACUUM, so pages
-	// the repair frees are reclaimed in the same run (conduit-3dad).
-	if err := scheduler.RegisterTask(maintenance.NewFTSRebuildTask(db, env.mcfg.Database, logger)); err != nil {
-		cleanup()
-		return nil, nil, fmt.Errorf("failed to register fts rebuild task: %w", err)
-	}
-	dbTask := maintenance.NewDatabaseMaintenanceTask(db, env.dbPath, env.mcfg.Database, logger)
-	if err := scheduler.RegisterTask(dbTask); err != nil {
-		cleanup()
-		return nil, nil, fmt.Errorf("failed to register database maintenance task: %w", err)
-	}
-	return scheduler, cleanup, nil
-}
-
-// runMaintenanceTasks executes all maintenance tasks
+// runMaintenanceTasks executes every maintenance task: the existing ones
+// always, the housekeeping tasks (db_optimize and the others) when due.
 func runMaintenanceTasks(cmd *cobra.Command, args []string) error {
 	env, err := loadMaintenanceEnv()
 	if err != nil {
 		return fmt.Errorf("failed to load maintenance configuration: %w", err)
 	}
-	scheduler, cleanup, err := newMaintenanceScheduler(env)
+	res, err := runHousekeeping(env, nil)
 	if err != nil {
-		return err
-	}
-	defer cleanup()
-
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
-	defer cancel()
-	if err := scheduler.RunNow(ctx); err != nil {
 		return fmt.Errorf("failed to run maintenance tasks: %w", err)
 	}
-	return displayMaintenanceResults(os.Stdout, env, scheduler.TaskNames(), scheduler.GetStatus())
+	return displayMaintenanceResults(os.Stdout, env, res)
 }
 
-// runSpecificMaintenanceTask executes a single maintenance task
+// runSpecificMaintenanceTask executes a single maintenance task, due or not.
 func runSpecificMaintenanceTask(cmd *cobra.Command, args []string) error {
-	taskName := args[0]
 	env, err := loadMaintenanceEnv()
 	if err != nil {
 		return fmt.Errorf("failed to load maintenance configuration: %w", err)
 	}
-	scheduler, cleanup, err := newMaintenanceScheduler(env)
+	res, err := runHousekeeping(env, []string{args[0]})
 	if err != nil {
 		return err
 	}
-	defer cleanup()
-
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
-	defer cancel()
-	if err := scheduler.RunTask(ctx, taskName); err != nil {
-		return fmt.Errorf("failed to run maintenance task %s (tasks: %s): %w",
-			taskName, strings.Join(scheduler.TaskNames(), ", "), err)
-	}
-	return displayMaintenanceResults(os.Stdout, env, []string{taskName}, scheduler.GetStatus())
+	return displayMaintenanceResults(os.Stdout, env, res)
 }
 
-// maintenanceNoScheduleNote is shown by `status`: nothing runs maintenance
-// in the background and no run history is kept (conduit-3kgo).
-const maintenanceNoScheduleNote = "Maintenance runs only when invoked ('conduit maintenance run' or 'run-task'); " +
-	"there is no background schedule and no run history. Use a system timer to run it periodically."
+// maintenanceNoScheduleNote is shown by `status` (conduit-3kgo): the
+// deleting tasks run only when invoked; the gateway runs the
+// non-destructive housekeeping tasks itself only when configured to.
+const maintenanceNoScheduleNote = "Maintenance runs when invoked ('conduit maintenance run' or 'run-task'); " +
+	"apart from the non-destructive housekeeping tasks the gateway runs when maintenance.scheduler.enabled is set, " +
+	"there is no background schedule. Use a system timer to run it periodically; 'conduit maintenance report' shows the run history."
 
 // fileSize returns the size of path, or 0.
 func fileSize(path string) int64 {
@@ -618,29 +573,67 @@ func printPruneReport(out io.Writer, rep *maintenance.PruneReport) {
 	}
 }
 
-// displayMaintenanceResults shows the results of the tasks in order.
-func displayMaintenanceResults(out io.Writer, env *maintenanceEnv, order []string, status map[string]maintenance.TaskStatus) error {
-	if maintenanceJSONOutput {
-		results := make([]map[string]interface{}, 0, len(order))
-		for _, name := range order {
-			if st, ok := status[name]; ok {
-				results = append(results, map[string]interface{}{"task": name, "status": st})
+// displayMaintenanceResults shows the results of the tasks in order and
+// decides the exit status (M1): the command fails when a required task
+// (the existing four in a `run`, the named task in a `run-task`, every
+// task with --strict) failed or was not run. Any other failure is printed
+// as a warning and recorded, and the command succeeds.
+func displayMaintenanceResults(out io.Writer, env *maintenanceEnv, res *maintenanceOutcome) error {
+	var failedRequired, failedOther []string
+	for _, name := range res.order {
+		if st, ok := res.status[name]; ok && !st.LastResult.Success {
+			if res.required[name] {
+				failedRequired = append(failedRequired, name)
+			} else {
+				failedOther = append(failedOther, name)
 			}
 		}
-		return json.NewEncoder(out).Encode(map[string]interface{}{
+	}
+	var notRunRequired []string
+	for _, name := range res.notRun {
+		if res.required[name] {
+			notRunRequired = append(notRunRequired, name)
+		}
+	}
+	exitErr := func() error {
+		var parts []string
+		if n := len(failedRequired); n > 0 {
+			parts = append(parts, fmt.Sprintf("%d maintenance task(s) failed: %s", n, strings.Join(failedRequired, ", ")))
+		}
+		if n := len(notRunRequired); n > 0 {
+			parts = append(parts, fmt.Sprintf("%d maintenance task(s) not run (%s): %s", n, res.stopped, strings.Join(notRunRequired, ", ")))
+		}
+		if len(parts) == 0 {
+			return nil
+		}
+		return errors.New(strings.Join(parts, "; "))
+	}
+
+	if maintenanceJSONOutput {
+		results := make([]map[string]interface{}, 0, len(res.order))
+		for _, name := range res.order {
+			if st, ok := res.status[name]; ok {
+				results = append(results, map[string]interface{}{"task": name, "status": st, "required": res.required[name]})
+			}
+		}
+		if err := json.NewEncoder(out).Encode(map[string]interface{}{
 			"database": env.dbPath,
 			"dry_run":  maintenanceDryRun,
 			"results":  results,
-		})
+			"not_run":  res.notRun,
+			"stopped":  res.stopped,
+		}); err != nil {
+			return err
+		}
+		return exitErr()
 	}
 
 	fmt.Fprintf(out, "Database: %s\n", env.dbPath)
 	if maintenanceDryRun {
 		fmt.Fprintln(out, "DRY RUN: nothing is changed.")
 	}
-	failed := 0
-	for _, name := range order {
-		st, ok := status[name]
+	for _, name := range res.order {
+		st, ok := res.status[name]
 		if !ok {
 			continue
 		}
@@ -648,7 +641,6 @@ func displayMaintenanceResults(out io.Writer, env *maintenanceEnv, order []strin
 		state := "SUCCESS"
 		if !r.Success {
 			state = "FAILED"
-			failed++
 		}
 		fmt.Fprintf(out, "\n== %s: %s (%v)\n%s\n", name, state, r.Duration.Round(time.Millisecond), r.Message)
 		if r.SpaceReclaimed > 0 {
@@ -660,12 +652,21 @@ func displayMaintenanceResults(out io.Writer, env *maintenanceEnv, order []strin
 		if rep, ok := r.Details.(*ThreadRetentionReport); ok && len(rep.Threads) > 0 {
 			fmt.Fprintf(out, "Waiting for summary: %d thread(s) (see 'conduit thread list').\n", rep.WaitingForSummary)
 		}
+		if outs, ok := r.Details.([]housekeeping.DBOutcome); ok {
+			printDBOutcomes(out, outs)
+		}
 		if r.Error != nil {
 			fmt.Fprintf(out, "Error: %v\n", r.Error)
 		}
 	}
-	if failed > 0 {
-		return fmt.Errorf("%d maintenance task(s) failed", failed)
+	if len(res.notRun) > 0 {
+		fmt.Fprintf(out, "\nNot run (%s): %s\n", res.stopped, strings.Join(res.notRun, ", "))
 	}
-	return nil
+	for _, name := range failedOther {
+		fmt.Fprintf(out, "Warning: housekeeping task %s failed (recorded; see 'conduit maintenance report'; --strict makes this fail the run)\n", name)
+	}
+	for _, w := range res.warnings {
+		fmt.Fprintf(out, "Warning: %s\n", w)
+	}
+	return exitErr()
 }
