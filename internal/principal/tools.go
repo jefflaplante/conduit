@@ -45,7 +45,14 @@ import (
 //     only after the member confirms the exact text in their own channel
 //     through the approval primitive, delivered as a gateway notice (never
 //     a turn). Only with the member's sharing switch on.
+//   - Home (phase 4): the home devices the owner granted the member, and
+//     nothing else: list, get and act see only granted entities (an
+//     ungranted one is answered exactly like an unknown one), locks,
+//     alarms, scenes and scripts are never grantable, and every command
+//     needs the member's own approval in their chat. Only with the
+//     member's home switch on (WithHome).
 var memberTools = map[string]bool{
+	"Home":         true,
 	"WebSearch":    true,
 	"WebFetch":     true,
 	"StatusUpdate": true,
@@ -171,9 +178,10 @@ func MemoryEnabled(ctx context.Context, p Principal) bool {
 }
 
 // ToolAllowedIn is ToolAllowed for work in ctx: a member's memory tools
-// also need memory turned on for the turn (MemoryEnabled), and the
-// household tools need sharing turned on for the turn (SharingEnabled), for
-// the owner as for a member. The owner's other tools are unaffected.
+// also need memory turned on for the turn (MemoryEnabled), a member's home
+// tools their home turned on (HomeEnabled), and the household tools need
+// sharing turned on for the turn (SharingEnabled), for the owner as for a
+// member. The owner's other tools are unaffected.
 func ToolAllowedIn(ctx context.Context, p Principal, name string) bool {
 	if !p.ToolAllowed(name) {
 		return false
@@ -181,5 +189,11 @@ func ToolAllowedIn(ctx context.Context, p Principal, name string) bool {
 	if IsSharingTool(name) && !SharingEnabled(ctx, p) {
 		return false
 	}
-	return !p.IsMember() || !IsMemoryTool(name) || MemoryEnabled(ctx, p)
+	if !p.IsMember() {
+		return true
+	}
+	if IsHomeTool(name) && !HomeEnabled(ctx, p) {
+		return false
+	}
+	return !IsMemoryTool(name) || MemoryEnabled(ctx, p)
 }

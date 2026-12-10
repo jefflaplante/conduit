@@ -90,7 +90,8 @@ Members are kept in <data_dir>/members/members.json. Before adding the
 first member, review SOUL.md: it is shown to members.`,
 	}
 	cmd.AddCommand(memberAddCmd(), memberListCmd(), memberSetDisabledCmd(true), memberSetDisabledCmd(false),
-		memberSetCmd(), memberRemoveCmd(), memberInviteCmd(), memberAuditCmd(), memberHouseholdCmd())
+		memberSetCmd(), memberRemoveCmd(), memberInviteCmd(), memberAuditCmd(), memberHouseholdCmd(),
+		memberGrantCmd(), memberUngrantCmd(), memberGrantsCmd())
 	return cmd
 }
 
@@ -127,7 +128,9 @@ func memberAddCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := f.SetMemory(id, !noMemory); err != nil {
+			// A guest never has memory (design 6.4).
+			memory := !noMemory && kind != members.KindGuest
+			if err := f.SetMemory(id, memory); err != nil {
 				return err
 			}
 			if err := f.SetSharing(id, !noSharing); err != nil {
@@ -137,14 +140,14 @@ func memberAddCmd() *cobra.Command {
 				return err
 			}
 			out := cmd.OutOrStdout()
-			fmt.Fprintf(out, "Added member %s (%s), memory %s, sharing %s.\n", m.ID, m.DisplayName, onOff(!noMemory), onOff(!noSharing))
+			fmt.Fprintf(out, "Added member %s (%s), memory %s, sharing %s, home off.\n", m.ID, m.DisplayName, onOff(memory), onOff(!noSharing))
 			fmt.Fprintf(out, "Next: `conduit member invite %s` for an app token, or\n", strings.TrimPrefix(m.ID, "m_"))
 			fmt.Fprintf(out, "      `conduit pairing telegram approve <code> --principal %s` for Telegram.\n", m.ID)
 			return nil
 		},
 	}
 	cmd.Flags().StringVar(&name, "name", "", "Display name shown to the assistant (default: the name)")
-	cmd.Flags().StringVar(&kind, "kind", members.KindMember, "member or guest (a guest needs --expires-in)")
+	cmd.Flags().StringVar(&kind, "kind", members.KindMember, "member or guest (a guest needs --expires-in and never has memory)")
 	cmd.Flags().StringVar(&expiresIn, "expires-in", "", "Expire the member after this long (e.g. 72h)")
 	cmd.Flags().BoolVar(&noMemory, "no-memory", false, "Add without their own notes, profile and memory (turn on later with `member set --memory on`)")
 	cmd.Flags().BoolVar(&noSharing, "no-sharing", false, "Add without the household space and messages (turn on later with `member set --sharing on`)")
@@ -158,21 +161,25 @@ func onOff(b bool) string {
 	return "off"
 }
 
-// memberSetCmd is `conduit member set <name> [--memory on|off] [--sharing on|off]`.
+// memberSetCmd is `conduit member set <name> [--memory on|off] [--sharing on|off] [--home on|off]`.
 func memberSetCmd() *cobra.Command {
-	var memory, sharing string
+	var memory, sharing, home string
 	cmd := &cobra.Command{
 		Use:     "set <name>",
-		Short:   "Change a member's settings (--memory on|off, --sharing on|off)",
-		Example: "  conduit member set ana --memory off\n  conduit member set ana --sharing on",
+		Short:   "Change a member's settings (--memory on|off, --sharing on|off, --home on|off)",
+		Example: "  conduit member set ana --memory off\n  conduit member set ana --sharing on\n  conduit member set ana --home on",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id, err := members.IDFromSlug(args[0])
 			if err != nil {
 				return err
 			}
-			if memory == "" && sharing == "" {
-				return errors.New("give --memory on|off and/or --sharing on|off")
+			if memory == "" && sharing == "" && home == "" {
+				return errors.New("give --memory on|off, --sharing on|off and/or --home on|off")
+			}
+			homeOn, err := parseOnOff("--home", home)
+			if err != nil {
+				return err
 			}
 			memOn, err := parseOnOff("--memory", memory)
 			if err != nil {
@@ -193,6 +200,11 @@ func memberSetCmd() *cobra.Command {
 			}
 			if sharing != "" {
 				if err := f.SetSharing(id, shareOn); err != nil {
+					return err
+				}
+			}
+			if home != "" {
+				if err := f.SetHome(id, homeOn); err != nil {
 					return err
 				}
 			}
@@ -217,11 +229,15 @@ func memberSetCmd() *cobra.Command {
 					fmt.Fprintf(out, "Nothing was deleted: their shared items stay; `conduit member remove %s --purge` deletes them.\n", strings.TrimPrefix(id, "m_"))
 				}
 			}
+			if home != "" {
+				printHomeSwitch(out, f, id, homeOn)
+			}
 			return nil
 		},
 	}
 	cmd.Flags().StringVar(&memory, "memory", "", "on or off")
 	cmd.Flags().StringVar(&sharing, "sharing", "", "on or off")
+	cmd.Flags().StringVar(&home, "home", "", "on or off: their own home screen, the owner's shared tiles and the devices granted to them")
 	return cmd
 }
 
@@ -251,7 +267,7 @@ func memberListCmd() *cobra.Command {
 				return nil
 			}
 			w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-			fmt.Fprintln(w, "ID\tNAME\tKIND\tSTATUS\tMEMORY\tSHARING\tCREATED")
+			fmt.Fprintln(w, "ID\tNAME\tKIND\tSTATUS\tMEMORY\tSHARING\tHOME\tCREATED")
 			now := time.Now()
 			for _, m := range f.Members {
 				status := "enabled"
@@ -261,8 +277,8 @@ func memberListCmd() *cobra.Command {
 				case !m.Active(now):
 					status = "expired"
 				}
-				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", m.ID, m.DisplayName, m.Kind, status, onOff(m.Limits.Memory),
-					onOff(m.Limits.Sharing), m.CreatedAt.Format("2006-01-02"))
+				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", m.ID, m.DisplayName, m.Kind, status, onOff(m.MemoryOn()),
+					onOff(m.Limits.Sharing), homeSummary(m), m.CreatedAt.Format("2006-01-02"))
 			}
 			return w.Flush()
 		},
@@ -347,9 +363,13 @@ removed member finishes a purge that was interrupted. A running gateway
 stops using the member's memory at once (the registry says they are gone)
 and never recreates the directory.
 
+With --purge their home screen tiles are deleted too, with the images
+only they stored (an image someone else also stored, or that any other
+saved surface still shows, is kept).
+
 What --purge does not delete: backups made before (conduit backup
-archives), images shown on their canvases (the media store is shared and
-content-addressed, with no per-member ownership record yet), and the
+archives), images they stored before the media ownership index existed
+(phase 4; such images have no record and count as the owner's), and the
 metadata lines of the member audit log (logs/principals.jsonl) and the
 tool policy log, which hold no message content.`,
 		Args: cobra.ExactArgs(1),
@@ -394,6 +414,9 @@ tool policy log, which hold no message content.`,
 				return fmt.Errorf("%w; run `conduit member remove %s --purge` again to finish", err, strings.TrimPrefix(id, "m_"))
 			}
 			if err := purgeMemberConversations(cmd.Context(), out, id); err != nil {
+				return fmt.Errorf("%w; run `conduit member remove %s --purge` again to finish", err, strings.TrimPrefix(id, "m_"))
+			}
+			if err := purgeMemberHome(cmd.Context(), out, id); err != nil {
 				return fmt.Errorf("%w; run `conduit member remove %s --purge` again to finish", err, strings.TrimPrefix(id, "m_"))
 			}
 			if err := removeMemberDir(dir); err != nil {

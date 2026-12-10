@@ -37,6 +37,13 @@ type ImageImporter interface {
 	Lookup(id string) (*ImageRef, bool)
 }
 
+// MemberImageLookup is implemented by an importer that knows who may use a
+// stored image (the gateway's media ownership index, phase 4): LookupFor
+// finds image id only when the principal on ctx is recorded for it.
+type MemberImageLookup interface {
+	LookupFor(ctx context.Context, id string) (*ImageRef, bool)
+}
+
 // SetImageImporter installs the importer behind image nodes.
 func (h *Hub) SetImageImporter(i ImageImporter) {
 	h.mu.Lock()
@@ -101,12 +108,23 @@ func resolveImage(ctx context.Context, importer ImageImporter, img Node) error {
 	case url != "":
 		ref, err = importer.ImportURL(ctx, url)
 	case media != "":
-		// A member's turn may not name a stored image by id: ids are
-		// content hashes shared by every user, so reuse could show (and
-		// make readable to the member) an image someone else stored. The
-		// member's own images are fetched again by url (multi-user phase 1).
+		// A member's turn may name a stored image by id only when the
+		// media ownership index records the member for it (phase 4):
+		// ids are content hashes shared by every user, so reuse could
+		// otherwise show (and make readable to the member) an image
+		// someone else stored. Missing and not the member's get the same
+		// answer.
 		if p, _ := principal.From(ctx); p.IsMember() {
-			return verr(label, "give the image's url again (stored image ids cannot be reused here)")
+			ml, can := importer.(MemberImageLookup)
+			if !can {
+				return verr(label, "give the image's url again (stored image ids cannot be reused here)")
+			}
+			owned, ok := ml.LookupFor(ctx, media)
+			if !ok {
+				return verr(label, "give the image's url again (stored image ids cannot be reused here)")
+			}
+			ref = owned
+			break
 		}
 		known, ok := importer.Lookup(media)
 		if !ok {

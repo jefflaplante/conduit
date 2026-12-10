@@ -150,7 +150,7 @@ func (s *memberStores) check(p principal.Principal) (members.Member, error) {
 	if err != nil {
 		return m, err
 	}
-	if !m.Limits.Memory {
+	if !m.MemoryOn() { // a guest never has memory
 		return m, errMemoryDisabled
 	}
 	return m, nil

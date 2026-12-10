@@ -75,26 +75,30 @@ func (g *Gateway) describePrincipal(client *Client, info *protocol.GatewayInfo) 
 		return
 	}
 	pi := &protocol.PrincipalInfo{ID: p.ID, Kind: string(p.Kind)}
-	memory, sharing := false, false
+	memory, sharing, home := false, false, false
 	if m, err := g.members.Lookup(p.ID); err == nil {
 		pi.DisplayName = m.DisplayName
-		memory = m.Limits.Memory
+		memory = m.MemoryOn()
 		sharing = m.Limits.Sharing
+		home = m.HomeOn()
 	}
 	info.Principal = pi
 	// Members have no owner features; the household space and relay
-	// notices (phase 3, shared.v1) follow the member's sharing switch.
-	info.Features = &protocol.GatewayFeatures{SharedSpace: sharing, Relay: sharing}
+	// notices (phase 3, shared.v1) follow the member's sharing switch, the
+	// member's own home screen and granted devices (phase 4) the home
+	// switch (and, for devices, home devices running and a grant).
+	info.Features = &protocol.GatewayFeatures{SharedSpace: sharing, Relay: sharing,
+		HomeScreen: home && g.surface != nil, Entities: home && g.memberEntitiesOn(p)}
 	// Counts describe what this connection can use, not the owner's setup.
-	info.ToolCount = g.memberToolCount(p, memory, sharing)
+	info.ToolCount = g.memberToolCount(p, memory, sharing, home)
 	info.SkillCount = 0
 }
 
 // memberToolCount is how many tools member p can use: the member
-// allowlist, narrowed to the enabled tools and to memory and sharing on
-// or off.
-func (g *Gateway) memberToolCount(p principal.Principal, memory, sharing bool) int {
-	ctx := principal.WithSharing(principal.WithMemory(principal.With(context.Background(), p), memory), sharing)
+// allowlist, narrowed to the enabled tools and to memory, sharing and home
+// on or off.
+func (g *Gateway) memberToolCount(p principal.Principal, memory, sharing, home bool) int {
+	ctx := principal.WithHome(principal.WithSharing(principal.WithMemory(principal.With(context.Background(), p), memory), sharing), home)
 	if g.tools == nil {
 		n := 0
 		for _, name := range principal.MemberTools() {

@@ -89,6 +89,16 @@ type Limits struct {
 	MaxSharedItems     int   `json:"max_shared_items,omitempty"`
 	MaxSharedItemBytes int   `json:"max_shared_item_bytes,omitempty"`
 	MaxSharedBytes     int64 `json:"max_shared_bytes,omitempty"`
+
+	// Home turns on the member's own home screen and the home devices the
+	// owner granted them (phase 4, home.go). `conduit member add` leaves
+	// it off (grants are needed anyway); `conduit member set <name> --home
+	// on` turns it on. Off hides the Home tool, the member's home screen
+	// and every device, and deletes nothing.
+	Home bool `json:"home,omitempty"`
+	// EntityCommandsPerHour caps the member's device commands (taps and
+	// the agent's), on top of the gateway's per-device and global limits.
+	EntityCommandsPerHour int `json:"entity_commands_per_hour,omitempty"`
 }
 
 // Default limits, applied to every zero field (design 5.7 proposal).
@@ -109,6 +119,8 @@ const (
 	DefaultMaxSharedItems     = 200
 	DefaultMaxSharedItemBytes = 8 << 10
 	DefaultMaxSharedBytes     = 1 << 20
+
+	DefaultEntityCommandsPerHour = 60
 )
 
 // Effective returns l with defaults filled in.
@@ -155,6 +167,9 @@ func (l Limits) Effective() Limits {
 	if l.MaxSharedBytes <= 0 {
 		l.MaxSharedBytes = DefaultMaxSharedBytes
 	}
+	if l.EntityCommandsPerHour <= 0 {
+		l.EntityCommandsPerHour = DefaultEntityCommandsPerHour
+	}
 	return l
 }
 
@@ -188,6 +203,8 @@ type Member struct {
 	DisabledAt  *time.Time `json:"disabled_at,omitempty"`
 	ExpiresAt   *time.Time `json:"expires_at,omitempty"`
 	Limits      Limits     `json:"limits,omitempty"`
+	// HomeGrants are the home devices the owner granted (phase 4).
+	HomeGrants *HomeGrants `json:"home_grants,omitempty"`
 }
 
 // Active reports whether m may act at now: not disabled, not expired.
@@ -307,6 +324,11 @@ func parse(raw []byte) (*File, error) {
 		if m.Kind != KindMember && m.Kind != KindGuest {
 			return nil, fmt.Errorf("members registry: member %s: kind %q (want %q or %q)", m.ID, m.Kind, KindMember, KindGuest)
 		}
+		// A lock, alarm panel, scene or script in a grant refuses the
+		// whole registry (fail closed): it is a code rule, not a setting.
+		if err := m.HomeGrants.validate(); err != nil {
+			return nil, fmt.Errorf("members registry: member %s: home_grants: %w", m.ID, err)
+		}
 	}
 	for _, r := range f.Removed {
 		if seen[r.ID] {
@@ -409,10 +431,17 @@ func (f *File) SetSharing(id string, on bool) error {
 	return fmt.Errorf("%w: %s", ErrNotFound, id)
 }
 
-// SetMemory turns member id's memory on or off (Limits.Memory).
+// ErrGuestMemory refuses turning memory on for a guest.
+var ErrGuestMemory = errors.New("a guest has no memory")
+
+// SetMemory turns member id's memory on or off (Limits.Memory). A guest
+// never has memory.
 func (f *File) SetMemory(id string, on bool) error {
 	for i := range f.Members {
 		if f.Members[i].ID == id {
+			if on && f.Members[i].Kind == KindGuest {
+				return fmt.Errorf("%w: %s", ErrGuestMemory, id)
+			}
 			f.Members[i].Limits.Memory = on
 			return nil
 		}

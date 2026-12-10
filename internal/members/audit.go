@@ -56,10 +56,29 @@ const (
 	// the recipient, Bytes the message length, Action "relay.requested",
 	// "relay.delivered" or "relay.refused" with Reason. Never the text.
 	EventRelay = "relay"
+	// EventEntity is one home device decision for a member (phase 4):
+	// Item the entity id, Action the command, Tier its tier, Channel
+	// "tap" or "agent", Reason the outcome ("ok", "needs_confirm",
+	// "needs_approval", a refusal code). Never a command value.
+	EventEntity = "entity"
+	// EventAreaGrant is an area grant newly covering a device (phase 4):
+	// Item the entity id, Action the area id. For the owner's review: a
+	// device moved into a granted area is now the member's to control.
+	EventAreaGrant = "area_grant_covers"
 )
 
-func isRefusal(event string) bool {
-	return event == EventToolRefused || event == EventTurnRefused || event == EventIngressRefused
+// isRefusal reports whether e is a line a member can produce at will: a
+// refusal, or any device decision other than one that ran (a member can
+// tap an ungranted control in a loop), so it counts toward the per-member
+// refusal budget.
+func isRefusal(e Event) bool {
+	switch e.Event {
+	case EventToolRefused, EventTurnRefused, EventIngressRefused:
+		return true
+	case EventEntity:
+		return e.Reason != "ok"
+	}
+	return false
 }
 
 // Event is one audit line. It holds metadata only, never message text or
@@ -79,6 +98,7 @@ type Event struct {
 	OK         *bool     `json:"ok,omitempty"`
 	Reason     string    `json:"reason,omitempty"`
 	Tokens     int       `json:"tokens,omitempty"`
+	Tier       string    `json:"tier,omitempty"`
 	Count      int       `json:"count,omitempty"` // refusals_suppressed: how many
 	CostUSD    float64   `json:"cost_usd,omitempty"`
 	DurationMS int64     `json:"duration_ms,omitempty"`
@@ -123,7 +143,7 @@ func (a *Auditor) Record(e Event) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	var lines [][]byte
-	if isRefusal(e.Event) {
+	if isRefusal(e) {
 		b := a.refusals[e.Principal]
 		if b == nil {
 			b = &refusalBudget{}

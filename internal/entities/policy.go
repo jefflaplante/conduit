@@ -83,6 +83,16 @@ var alwaysLocked = map[string]bool{DomainLock: true, DomainAlarm: true}
 // direct or locked without restating the default confirm list.
 var confirmByDefault = map[string]bool{DomainScene: true, DomainScript: true}
 
+// NeverGrantable reports whether entities of domain may never be granted
+// to a household member (multi-user design 6.4): locks and alarm panels
+// (always locked) and scenes and scripts (what they do is opaque to the
+// gateway). It is a code rule: the members registry refuses such a grant
+// when it is written and when it is loaded, and the gateway checks it
+// again on every decision.
+func NeverGrantable(domain string) bool {
+	return alwaysLocked[domain] || confirmByDefault[domain]
+}
+
 // readOnlyDomains never accept commands, whatever a source claims.
 var readOnlyDomains = map[string]bool{DomainSensor: true, DomainBinarySensor: true}
 

@@ -18,6 +18,7 @@ var (
 	ErrToolQuota     = errors.New("today's limit for this tool is used up")
 	ErrBusy          = errors.New("another conversation of this member is still running; try again when it has finished")
 	ErrRelayRate     = errors.New("too many messages in the last hour; try again later")
+	ErrEntityRate    = errors.New("too many device commands in the last hour; try again later")
 )
 
 // Ledger refusals: the spend ledger cannot be trusted, so the member's
@@ -49,7 +50,17 @@ type Ledger struct {
 	// Relays holds the times (unix seconds) of the member's Relay
 	// requests of the last hour (phase 3), refused ones included.
 	Relays []int64 `json:"relays,omitempty"`
+	// EntityCmds holds the times (unix seconds) of the member's device
+	// commands of the last hour (phase 4), taps and the agent's.
+	EntityCmds []int64 `json:"entity_cmds,omitempty"`
+	// AreaSeen are the entities an area grant of the member has covered
+	// (phase 4), so a device that newly falls under one (moved into the
+	// area, or a new device) is reported once. Bounded by maxAreaSeen.
+	AreaSeen []string `json:"area_seen,omitempty"`
 }
+
+// maxAreaSeen bounds Ledger.AreaSeen; the oldest are forgotten first.
+const maxAreaSeen = 2048
 
 // roll resets the periods that ended before now and drops turn times
 // older than an hour.
@@ -79,6 +90,13 @@ func (l *Ledger) roll(now time.Time) {
 		}
 	}
 	l.Relays = keptRelays
+	keptCmds := l.EntityCmds[:0]
+	for _, t := range l.EntityCmds {
+		if t > cutoff {
+			keptCmds = append(keptCmds, t)
+		}
+	}
+	l.EntityCmds = keptCmds
 }
 
 // usageState is the in-memory side of the ledgers (guarded by Store.mu).
@@ -336,4 +354,45 @@ func (s *Store) AdmitRelay(m Member, perHour int) error {
 	}
 	l.Relays = append(l.Relays, s.now().Unix())
 	return s.writeLedgerLocked(m.ID, l)
+}
+
+// AdmitEntityCommand counts one device command of member m against the
+// member's hourly limit (Limits.EntityCommandsPerHour), persisted in the
+// ledger, and refuses it (counting nothing) once the limit is reached or
+// the ledger cannot be trusted (phase 4).
+func (s *Store) AdmitEntityCommand(m Member) error {
+	perHour := m.Limits.Effective().EntityCommandsPerHour
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	l, err := s.ledgerLocked(m.ID, s.now())
+	if err != nil {
+		return err
+	}
+	if len(l.EntityCmds) >= perHour {
+		return fmt.Errorf("%w (%d an hour)", ErrEntityRate, perHour)
+	}
+	l.EntityCmds = append(l.EntityCmds, s.now().Unix())
+	return s.writeLedgerLocked(m.ID, l)
+}
+
+// NoteAreaCovered records that an area grant of member id covers entity
+// and reports whether that is new (never recorded before). The record is
+// persisted, so a restart reports nothing again.
+func (s *Store) NoteAreaCovered(id, entity string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	l, err := s.ledgerLocked(id, s.now())
+	if err != nil {
+		return false, err
+	}
+	for _, e := range l.AreaSeen {
+		if e == entity {
+			return false, nil
+		}
+	}
+	l.AreaSeen = append(l.AreaSeen, entity)
+	if len(l.AreaSeen) > maxAreaSeen {
+		l.AreaSeen = append([]string(nil), l.AreaSeen[len(l.AreaSeen)-maxAreaSeen:]...)
+	}
+	return true, s.writeLedgerLocked(id, l)
 }

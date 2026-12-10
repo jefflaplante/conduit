@@ -52,15 +52,17 @@ type Client struct {
 	// shutdown breadcrumb, so it lives behind mu. Use SessionKey() /
 	// SetSessionKey() (ws_client.go). done is closed when the read loop
 	// exits so the send-pump stops instead of leaking until shutdown.
-	mu         sync.Mutex
-	sessionKey string
-	watched    []string           // sessions this connection has open, newest last (Watches)
-	surface    bool               // declared surface.v1 in client_hello (rich_client.go)
-	templates  []surface.Template // layouts the client offered in client_hello (rich_client.go)
-	home       bool               // owner client that declared surface.home.v1 (rich_client_home.go)
-	homePages  bool               // it also declared surface.home.pages.v1 (rich_client_home.go)
-	views      bool               // owner surface client that declared surface.views.v1 (rich_client_views.go)
-	entities   bool               // owner surface client that declared "entities" (rich_client_entities.go)
+	mu                sync.Mutex
+	sessionKey        string
+	watched           []string           // sessions this connection has open, newest last (Watches)
+	surface           bool               // declared surface.v1 in client_hello (rich_client.go)
+	templates         []surface.Template // layouts the client offered in client_hello (rich_client.go)
+	home              bool               // owner client that declared surface.home.v1 (rich_client_home.go)
+	homePages         bool               // it also declared surface.home.pages.v1 (rich_client_home.go)
+	views             bool               // owner surface client that declared surface.views.v1 (rich_client_views.go)
+	entities          bool               // owner surface client that declared "entities" (rich_client_entities.go)
+	memberHome        bool               // member surface client with home on that declared surface.home.v1 (rich_client_member_home.go)
+	memberHomeEmptied bool               // the member's home went off and the client was sent an empty home (watchMembers)
 	// roleUntagged: the token has no explicit role and counts as owner by
 	// default (auth.TokenRole). Set at connect, never changed.
 	roleUntagged bool

@@ -197,3 +197,29 @@ func TestExtensionsAndModelReadable(t *testing.T) {
 		t.Error("ModelReadable is wrong")
 	}
 }
+
+func TestDelete(t *testing.T) {
+	s, err := NewStore(t.TempDir(), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	item, err := s.Put(pngBytes(t, 2, 2), "a.png", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if IDOf(pngBytes(t, 2, 2)) != item.ID {
+		t.Fatal("IDOf differs from the stored id")
+	}
+	if err := s.Delete(item.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Stat(item.ID); err == nil {
+		t.Fatal("still there")
+	}
+	if err := s.Delete(item.ID); err != nil {
+		t.Fatalf("second delete = %v", err)
+	}
+	if err := s.Delete("../x"); err == nil {
+		t.Fatal("invalid id accepted")
+	}
+}

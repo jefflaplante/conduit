@@ -200,12 +200,15 @@ func (s *Source) entity(id, ident string) entities.Entity {
 	if hasE && e.DeviceID != "" {
 		dev = s.devices[e.DeviceID]
 	}
-	area := ""
+	area, areaID := "", ""
 	if e.AreaID != "" {
-		area = s.areas[e.AreaID]
+		area, areaID = s.areas[e.AreaID], e.AreaID
 	}
 	if area == "" && dev.area != "" {
-		area = s.areas[dev.area]
+		area, areaID = s.areas[dev.area], dev.area
+	}
+	if area == "" {
+		areaID = "" // an id the area registry does not list
 	}
 	attrs := make(map[string]any, len(v.attrs)+1)
 	for k, x := range v.attrs {
@@ -215,7 +218,7 @@ func (s *Source) entity(id, ident string) entities.Entity {
 		attrs["unit"] = s.unit
 	}
 	return entities.Entity{
-		ID: id, Name: displayName(id, v.friendly, e, dev.name), Area: area, Device: dev.name, State: v.state,
+		ID: id, Name: displayName(id, v.friendly, e, dev.name), Area: area, AreaID: areaID, Device: dev.name, State: v.state,
 		Attributes: attrs, Capabilities: append([]string(nil), v.caps...), Available: s.live && v.ok,
 		Controllable: s.caller != nil && v.spec.settable && s.wsUp && !s.pendingLocked(id), Identity: ident,
 	}

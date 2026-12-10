@@ -21,6 +21,7 @@ type HomeChange struct {
 // emitLocked sends one applied op to the home clients and returns how many
 // received it. before is the home screen as it was before the op.
 func (h *Hub) emitLocked(op *Op, before map[string]*Widget) int {
+	h.noteSharedLocked(op, before)
 	if h.home.deliver == nil {
 		return 0
 	}

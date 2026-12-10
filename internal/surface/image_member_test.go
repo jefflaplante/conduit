@@ -30,3 +30,41 @@ func TestResolveImage_MemberCannotReuseMediaID(t *testing.T) {
 		t.Fatalf("owner reuse: err=%v looked=%v", err, imp.looked)
 	}
 }
+
+// ownerIndexImporter answers LookupFor from an ownership table.
+type ownerIndexImporter struct {
+	lookupImporter
+	owned map[string]string // id -> principal
+}
+
+func (o *ownerIndexImporter) LookupFor(ctx context.Context, id string) (*ImageRef, bool) {
+	p, _ := principal.From(ctx)
+	if o.owned[id] != p.ID {
+		return nil, false
+	}
+	return &ImageRef{ID: id, MediaType: "image/png"}, true
+}
+
+// Phase 4: with the ownership index a member may reuse only the ids
+// recorded for them; someone else's id and a missing one get the same
+// answer, and the owner's plain Lookup is never asked.
+func TestResolveImage_MemberReusesOwnMediaOnly(t *testing.T) {
+	ana, _ := principal.Member("m_ana")
+	imp := &ownerIndexImporter{owned: map[string]string{"mine": "m_ana", "bos": "m_bo"}}
+	ctx := principal.With(context.Background(), ana)
+	node := Node{"type": "image", "media": "mine"}
+	if err := resolveImage(ctx, imp, node); err != nil || node["media"] != "mine" {
+		t.Fatalf("own id: %v %v", err, node)
+	}
+	var msgs []string
+	for _, id := range []string{"bos", "missing"} {
+		err := resolveImage(ctx, imp, Node{"type": "image", "media": id})
+		if err == nil {
+			t.Fatalf("%s accepted", id)
+		}
+		msgs = append(msgs, strings.ReplaceAll(err.Error(), id, ""))
+	}
+	if msgs[0] != msgs[1] || imp.looked {
+		t.Fatalf("answers differ or owner lookup used: %q looked=%v", msgs, imp.looked)
+	}
+}

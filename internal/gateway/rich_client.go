@@ -225,8 +225,11 @@ func (g *Gateway) handleClientHello(client *Client, msg *protocol.ClientHello) {
 	}
 	client.setSurfaceCapable(capable && g.surface != nil)
 	client.setClientName(msg.Client)
-	// The home screen is the owner's: other tokens never receive it.
+	// The owner's home screen: other tokens never receive it.
 	client.setHomeCapable(home && client.Owner && client.SurfaceCapable())
+	// A member's own home screen (phase 4), only while their home is on;
+	// pages and saved views stay the owner's.
+	client.setMemberHomeCapable(home && client.SurfaceCapable() && g.memberHomeOn(client.TurnPrincipal()))
 	// Pages only add to the home screen: they mean nothing without it.
 	client.setHomePagesCapable(pages)
 	// Saved views are the owner's, like the home screen.
@@ -262,6 +265,7 @@ func (g *Gateway) handleClientHello(client *Client, msg *protocol.ClientHello) {
 	// The home screen does not depend on the session, so it is sent even
 	// when the session below is refused.
 	g.sendHomeSnapshot(client)
+	g.sendMemberHome(client)
 	g.sendViews(client)
 	key, ok := g.surfaceSessionFor(client, msg.SessionKey)
 	if !ok {
@@ -283,6 +287,7 @@ func (g *Gateway) handleSurfaceSync(client *Client, msg *protocol.SurfaceSync) {
 	}
 	if msg.Scope == surface.HomeScope {
 		g.sendHomeSnapshot(client)
+		g.sendMemberHome(client)
 		g.resendEntitySnapshot(client)
 		return
 	}
@@ -314,7 +319,11 @@ func (g *Gateway) handleSurfaceEvent(ctx context.Context, client *Client, msg *p
 	}
 	// A button on a home tile counts for clients that are shown the home
 	// screen; the turn still runs in the client's own session.
-	onHome := client.HomeCapable() && g.surface.HomeHasAction(msg.ActionID)
+	// A member's own home tiles count the same way; the owner's shared
+	// tiles are read-only for members, so their actions never do.
+	onHome := client.HomeCapable() && g.surface.HomeHasAction(msg.ActionID) ||
+		client.MemberHomeCapable() && g.memberHomeOn(client.TurnPrincipal()) &&
+			g.surface.MemberHomeHasAction(client.TurnPrincipal().ID, msg.ActionID)
 	if key == "" || !(onHome || g.surface.Store().HasAction(key, msg.ActionID)) {
 		g.sendErrorToClient(client, key, "stale_action", "That control is no longer on screen")
 		return

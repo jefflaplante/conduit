@@ -27,6 +27,9 @@ type Store struct {
 	stamp   fileStamp
 	file    *File
 	loadErr error
+	// gen changes whenever the registry file is seen to change
+	// (Generation).
+	gen uint64
 
 	usage usageState
 }
@@ -56,6 +59,9 @@ func (s *Store) clock() time.Time {
 	return s.now()
 }
 
+// DataRoot returns the data directory the store was opened on.
+func (s *Store) DataRoot() string { return s.root }
+
 // Root returns the members directory.
 func (s *Store) Root() string { return Dir(s.root) }
 
@@ -84,6 +90,7 @@ func (s *Store) currentLocked() (*File, error) {
 		return nil, s.loadErr
 	}
 	s.stamp = st
+	s.gen++
 	if !st.exists {
 		s.file, s.loadErr = &File{Version: fileVersion}, nil
 		return s.file, nil
@@ -146,4 +153,18 @@ func (s *Store) Check(id string) (Member, error) {
 		return m, fmt.Errorf("%w: %s", ErrExpired, id)
 	}
 	return m, nil
+}
+
+// Generation returns a number that changes whenever the registry file is
+// seen to change (a grant, a switch, a disable in the CLI), so a periodic
+// caller can tell when to recompute what a member is shown. It reads the
+// file's stamp, like every other check. A nil store is generation 0.
+func (s *Store) Generation() uint64 {
+	if s == nil {
+		return 0
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, _ = s.currentLocked()
+	return s.gen
 }

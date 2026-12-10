@@ -67,6 +67,8 @@ type homeState struct {
 	pages []Page
 	// warnDropped is told the ids of saved tiles the load left out.
 	warnDropped func(ids []string)
+	// onShared is told that a shared tile changed (home_shared.go).
+	onShared func()
 }
 
 // SetHomeLoadWarner installs fn, told once, when the saved home screen is
@@ -302,7 +304,11 @@ func (h *Hub) applyHomeLocked(op *Op, dismissed bool) (*Result, error) {
 		w.Slot = HomeScope
 		w.UpdatedAt = ""
 		w.Dismissed = dismissed
+		w.SharedCopy = false
 		prev := before[w.ID]
+		// Only ShareHome changes whether a tile is shared: every put,
+		// a refresh included, keeps it.
+		w.Shared = prev != nil && prev.Shared
 		if w.Page != "" {
 			// A page reference (id, number or name) becomes the page's id.
 			pages := h.pagesLocked()

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"conduit/internal/entities"
+	"conduit/internal/principal"
 )
 
 // HomeService is the gateway's home device registry as the Home tool sees
@@ -93,4 +94,14 @@ type HomeCaller struct {
 	Principal string
 	// Approved: the command ran after a human approved it.
 	Approved bool
+}
+
+// MemberHomeProvider is implemented by a HomeService that can give a
+// household member their own view (multi-user phase 4): only the entities
+// the owner granted them, every other id answered exactly like an unknown
+// one, no approval exemption, and the member's own command limit.
+// ToolServices.For uses it; a HomeService without it gives members no
+// home devices.
+type MemberHomeProvider interface {
+	HomeFor(p principal.Principal) HomeService
 }

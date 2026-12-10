@@ -411,6 +411,11 @@ func (g *Gateway) Start(ctx context.Context) error {
 	if g.surface != nil {
 		g.pruneMedia()
 		go g.pruneMediaDaily(g.lifecycleCtx())
+		// Members' connections are checked every second: a member
+		// disabled, removed or expired loses the connection (and with it
+		// every tile and device) within a second, and a member whose
+		// home is switched off gets an empty home (phase 4).
+		go g.watchMembers(g.lifecycleCtx())
 	}
 	if schedulerReady && g.surface != nil {
 		if err := g.surface.ReconcileRefresh(); err != nil {

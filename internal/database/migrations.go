@@ -382,7 +382,53 @@ func GetMigrations() []Migration {
 			Name:    "add_surface_views",
 			Func:    addSurfaceViews,
 		},
+		{
+			// Household members' home screens and media (multi-user phase
+			// 4): surface_home_widgets.principal (every existing row, and
+			// every row written without it, is the owner's) and .shared
+			// (an owner tile shared with members), and media_owner (who
+			// may fetch a stored image; an image with no row is the
+			// owner's). Additive and replay-safe: columns are checked
+			// first, the table is created if missing. Inert without
+			// members: nothing writes a member row or a media_owner row.
+			Version: 21,
+			Name:    "add_member_home_and_media_owner",
+			Func:    addMemberHome,
+		},
 	}
+}
+
+// addMemberHome is migration 21.
+func addMemberHome(tx *sql.Tx) error {
+	for _, col := range []struct{ name, def string }{
+		{"principal", "TEXT NOT NULL DEFAULT 'owner'"},
+		{"shared", "INTEGER NOT NULL DEFAULT 0"},
+	} {
+		var n int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('surface_home_widgets') WHERE name = ?`, col.name).Scan(&n); err != nil {
+			return err
+		}
+		if n > 0 {
+			continue
+		}
+		if _, err := tx.Exec(`ALTER TABLE surface_home_widgets ADD COLUMN ` + col.name + ` ` + col.def); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(`CREATE INDEX IF NOT EXISTS idx_surface_home_widgets_principal ON surface_home_widgets(principal)`); err != nil {
+		return err
+	}
+	_, err := tx.Exec(`CREATE TABLE IF NOT EXISTS media_owner (
+		id         TEXT NOT NULL,
+		principal  TEXT NOT NULL,
+		created_at TEXT NOT NULL DEFAULT '',
+		PRIMARY KEY (id, principal)
+	)`)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(`CREATE INDEX IF NOT EXISTS idx_media_owner_principal ON media_owner(principal)`)
+	return err
 }
 
 // addSurfaceViews is migration 20.

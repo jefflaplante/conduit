@@ -76,7 +76,13 @@ type Entity struct {
 	// ("" when unknown); it is sent as the entry's optional "area" (home
 	// contract v1.3). Device is informational for the gateway and the
 	// agent and is never marshaled.
-	Area   string
+	Area string
+	// AreaID is the source's stable identifier of that room (Home
+	// Assistant's area_id), "" when the source has none. It is never
+	// sent to clients; household members' area grants match it, never
+	// the display name (which anyone with access to the source can
+	// rename). Only ValidAreaID values are kept.
+	AreaID string
 	Device string
 	State  string
 	// Attributes hold strings, bools, float64 numbers and short string
@@ -232,7 +238,7 @@ func (e Entity) clone() Entity {
 // sameView reports whether two entities would look the same to a client.
 // UpdatedAt is deliberately not compared.
 func sameView(a, b Entity) bool {
-	if a.ID != b.ID || a.Domain != b.Domain || a.Name != b.Name || a.Area != b.Area ||
+	if a.ID != b.ID || a.Domain != b.Domain || a.Name != b.Name || a.Area != b.Area || a.AreaID != b.AreaID ||
 		a.Device != b.Device || a.Identity != b.Identity || a.State != b.State || a.Available != b.Available ||
 		a.Controllable != b.Controllable || a.Tier != b.Tier ||
 		len(a.Attributes) != len(b.Attributes) || len(a.Capabilities) != len(b.Capabilities) {
@@ -271,6 +277,22 @@ func attrEqual(a, b any) bool {
 	return a == b
 }
 
+// ValidAreaID reports whether s can be a stable area identifier: 1 to 64
+// ASCII letters, digits, '_' and '-' (Home Assistant's area ids are
+// slugs). Nothing is folded: ids are compared exactly.
+func ValidAreaID(s string) bool {
+	if s == "" || len(s) > 64 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-') {
+			return false
+		}
+	}
+	return true
+}
+
 // sanitize bounds everything a source supplies. It returns false when the
 // entity cannot be stored at all (bad id).
 func sanitize(e Entity) (Entity, bool) {
@@ -281,6 +303,9 @@ func sanitize(e Entity) (Entity, bool) {
 	e.History = nil // the pusher's alone (see Entity.History)
 	e.Name = cleanText(e.Name, maxNameRunes)
 	e.Area = cleanText(e.Area, maxNameRunes)
+	if !ValidAreaID(e.AreaID) {
+		e.AreaID = ""
+	}
 	e.Device = cleanText(e.Device, maxNameRunes)
 	if len(e.Identity) > maxIdentityLen {
 		e.Identity = e.Identity[:maxIdentityLen]

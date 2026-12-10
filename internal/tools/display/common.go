@@ -191,8 +191,30 @@ func homeForbidden() *types.ToolResult {
 		"Use a widget without slot \"home\" to pin something to this conversation instead.")
 }
 
-// applyHome runs one op on the saved, session-independent home screen.
+// memberHomeForbidden refuses a home write from a member whose home is
+// off: the same words as phase 3, which had no member home at all.
+func memberHomeForbidden() *types.ToolResult { return homeForbidden() }
+
+// applyMemberHome runs one op on member p's own home screen (phase 4),
+// only while the member's home is on. The owner's home screen is never
+// reached from here.
+func applyMemberHome(ctx context.Context, hub *surface.Hub, p principal.Principal, what string, op *surface.Op) *types.ToolResult {
+	if !principal.HomeEnabled(ctx, p) {
+		return memberHomeForbidden()
+	}
+	res, err := hub.ApplyMemberHome(p.ID, op)
+	if err != nil {
+		return failure("invalid_scene", err.Error(), "Fix the reported problem and resend; nothing was changed.", describeHint)
+	}
+	return homeOutcome(what, res, "")
+}
+
+// applyHome runs one op on the saved, session-independent home screen:
+// the owner's, or for a member's turn the member's own.
 func applyHome(ctx context.Context, hub *surface.Hub, what string, op *surface.Op) *types.ToolResult {
+	if p, _ := principal.From(ctx); p.IsMember() {
+		return applyMemberHome(ctx, hub, p, what, op)
+	}
 	if !homeWriteAllowed(ctx) {
 		return homeForbidden()
 	}

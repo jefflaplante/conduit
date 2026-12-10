@@ -67,6 +67,19 @@ type Request struct {
 	// agent request without it is refused); optional for taps, which bind
 	// their confirmation tokens to the identity instead.
 	Identity string
+	// Admit, when set, is asked once right before the per-entity and
+	// global command limits are charged, that is only for a command that
+	// is about to execute (never for a confirmation that is asked or a
+	// refusal). An error refuses the command: with its own code when it is
+	// an *Error, else as rate_limited. The gateway
+	// sets it for household members, whose own hourly command limit comes
+	// on top of the entity and global limits.
+	Admit func() error
+	// MemberLimits draws the command from a separate set of per-entity and
+	// global buckets (same rates): a household member's commands never use
+	// up the owner's, so a member can never get the owner's taps or agent
+	// refused as rate_limited. The gateway sets it for members.
+	MemberLimits bool
 	// Caller says who asked, for the audit (the agent's turn: session,
 	// origin). Opaque to the commander: it is copied into the audit event
 	// and otherwise unused. Set by the gateway, never by the model.
@@ -127,13 +140,15 @@ type Commander struct {
 	now    func() time.Time
 	tokens tokenStore
 	limits *limiter // commands, per entity and global
-	issues *limiter // confirmation tokens, per connection
-	codes  codeGuard
+	// memberLimits are the buckets of members' commands (MemberLimits).
+	memberLimits *limiter
+	issues       *limiter // confirmation tokens, per connection
+	codes        codeGuard
 }
 
 // NewCommander returns a Commander over reg.
 func NewCommander(reg *Registry, opts CommanderOptions) *Commander {
-	c := &Commander{reg: reg, audit: opts.Audit, now: opts.Now, limits: newLimiter(), issues: newLimiter()}
+	c := &Commander{reg: reg, audit: opts.Audit, now: opts.Now, limits: newLimiter(), memberLimits: newLimiter(), issues: newLimiter()}
 	if c.now == nil {
 		c.now = time.Now
 	}
@@ -263,7 +278,24 @@ func (c *Commander) Do(ctx context.Context, r Request) Result {
 		// reaches it, and nil on the rate-limit refusal below.
 		defer func() { c.codes.end(e.ID, reserved, err != nil && errors.Is(err, ErrWrongCode), c.now()) }()
 	}
-	if !c.limits.allow(e.ID, c.reg.Policy().Rate(), now) {
+	if r.Admit != nil {
+		if aerr := r.Admit(); aerr != nil {
+			// An *Error keeps its code (not_shown for a grant taken back
+			// since the shown set was computed); anything else is a limit.
+			var coded *Error
+			if errors.As(aerr, &coded) {
+				ev.Result = "admit_" + coded.Code
+				return fail(coded.Code, aerr)
+			}
+			ev.Result = "principal_rate_limited"
+			return fail(CodeRateLimited, errf(CodeRateLimited, "%s: %v", e.ID, aerr))
+		}
+	}
+	limits := c.limits
+	if r.MemberLimits {
+		limits = c.memberLimits
+	}
+	if !limits.allow(e.ID, c.reg.Policy().Rate(), now) {
 		return fail(CodeRateLimited, errf(CodeRateLimited, "%s: command rate limit", e.ID))
 	}
 

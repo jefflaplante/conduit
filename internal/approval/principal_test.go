@@ -82,6 +82,7 @@ func lineWith(s, sub string) string {
 // principal, even from the same session, user and channel.
 func TestReplyMustComeFromTheTicketsPrincipal(t *testing.T) {
 	member, _ := principal.Member("m_rex")
+	other, _ := principal.Member("m_ana")
 	for _, tc := range []struct {
 		name      string
 		requester principal.Principal
@@ -92,6 +93,10 @@ func TestReplyMustComeFromTheTicketsPrincipal(t *testing.T) {
 		{"owner approves member action", member, principal.Owner, false},
 		{"system approves owner action", principal.Owner, principal.System, true},
 		{"member via Inbound field", principal.Owner, member, true},
+		// Phase 4: one member's Home act (or any action) is never approved
+		// by another member.
+		{"member approves another member's action", member, other, false},
+		{"member approves another member's action via Inbound", member, other, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m := newTestManager(t, Config{})
