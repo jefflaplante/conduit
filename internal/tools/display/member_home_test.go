@@ -37,7 +37,9 @@ func (c *captureApprover) approve(t *testing.T) string {
 	}
 	out, err := c.exec(context.Background(), approval.Ticket{Fingerprint: c.action.Fingerprint})
 	if err != nil {
-		t.Fatal(err)
+		// A refused run (the tile changed) reaches the approver as an
+		// error.
+		return out + " ERROR: " + err.Error()
 	}
 	return out
 }
@@ -132,7 +134,7 @@ func TestWidgetShareNeedsApproval(t *testing.T) {
 		Root: surface.Node{"type": "divider"}}}); err != nil {
 		t.Fatal(err)
 	}
-	if out := ap.approve(t); strings.Contains(out, "now shared") {
+	if out := ap.approve(t); strings.Contains(out, "now shared") || !strings.Contains(out, "changed since it was approved") {
 		t.Fatalf("a changed tile was shared: %s", out)
 	}
 	if strings.Join(hub.SharedHomeTiles(), ",") != "house" {
