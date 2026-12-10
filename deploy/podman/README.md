@@ -73,9 +73,10 @@ database mid-write. See DEPLOYMENT.md, "Backup and Restore".
 ## Maintenance
 
 `conduit-maintenance.service` runs `podman exec conduit conduit maintenance
-run` in the running container (it shares the housekeeping lease with the
-gateway's own scheduler, `maintenance.scheduler.enabled`, see
-docs/housekeeping.md); enable it with the shared timer:
+run` in the running container, as the container's user (the gateway's). It
+shares the housekeeping lease with the gateway's own scheduler
+(`maintenance.scheduler.enabled`): the scheduler yields to it between
+tasks; see docs/housekeeping.md. Enable it with the shared timer:
 
 ```bash
 cp deploy/podman/conduit-maintenance.service deploy/conduit-maintenance.timer ~/.config/systemd/user/

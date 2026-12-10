@@ -146,8 +146,9 @@ Session cleanup and VACUUM run only from `conduit maintenance run`. Options:
    `kubectl -n conduit exec conduit-0 -- conduit maintenance run`.
 
 Both take the same lease in gateway.db as the in-process scheduler: the job
-waits up to 15 minutes (`--lease-wait`) while the gateway's run holds it,
-then fails. `kubectl -n conduit exec conduit-0 -- conduit maintenance report`
+records that it is waiting, the scheduler stops before its next task, and
+the job runs; it fails (nothing run) only if it cannot get the lease within
+`--lease-wait` (default 15 minutes). The job runs as the gateway's uid. `kubectl -n conduit exec conduit-0 -- conduit maintenance report`
 shows sizes, last runs and warnings.
 
 ## Backup and restore

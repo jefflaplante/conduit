@@ -216,8 +216,10 @@ conduit maintenance config
 | `--json` | all | JSON output |
 | `--verbose` | all | Task log lines |
 | `--force` | run, run-task | Deprecated, no effect |
-| `--lease-wait D` | run, run-task | Wait this long (default 15m) while another run or the gateway's housekeeping scheduler holds the lease, then fail |
+| `--lease-wait D` | run, run-task | Wait this long (default: the larger of 15m and `task_timeout` + 5m) while another run or the gateway's housekeeping scheduler holds the lease, then fail without running anything; while waiting the run records itself and the scheduler yields |
+| `--strict` | run | Exit non-zero when a housekeeping task fails, not only one of the four existing tasks |
 | `--full` | run-task | `db_integrity`: full `integrity_check` instead of `quick_check` |
+| `--apply` | run-task | Let a destructive housekeeping task delete; refused when its policy is not `on` and when `CONDUIT_TOOL_SHELL` is set (none exists in Phase A) |
 | `--summary` | report | Only the summary (state, headline, totals) |
 
 **Database.** `database.path` from `--config`, or the global `--database` (same resolution as the server, `token` and `pairing`). The file must exist; the command never creates a database or runs migrations. It is opened with the server's DSN (WAL, 5 s busy timeout), so it can run while the gateway is running.
@@ -235,7 +237,7 @@ Before deleting anything a `VACUUM INTO` backup is written next to the database 
 
 **database_maintenance** runs `ANALYZE`/`PRAGMA optimize`, and when the file exceeds the vacuum threshold (100 MB) a backup (same rules as above) followed by a WAL checkpoint and `VACUUM`. If the running gateway keeps the database busy, `VACUUM` is skipped. There is no fallback to copying the raw database file.
 
-The deleting tasks run only when invoked: to run maintenance periodically, call `conduit maintenance run` from a system timer (cron, systemd). With `maintenance.scheduler.enabled` the gateway also runs the non-destructive housekeeping tasks itself, inside its window; both take the same lease in gateway.db, so they never run at the same time. Every run except a dry run is recorded in `housekeeping_runs`; `report` shows the last run of each task. A run that has a failed task exits non-zero.
+The deleting tasks run only when invoked: to run maintenance periodically, call `conduit maintenance run` from a system timer (cron, systemd). With `maintenance.scheduler.enabled` the gateway also runs the non-destructive housekeeping tasks itself, inside its window; both take the same lease in gateway.db, so they never run at the same time. Every run except a dry run is recorded in `housekeeping_runs`; `report` shows the last run of each task. `run` exits non-zero when one of the four existing tasks failed or was not run (lease not obtained, budget exhausted); a failing housekeeping task prints a warning and the run exits 0 unless `--strict`. `run-task` exits non-zero when its task failed. `maintenance.housekeeping.cli_tasks: false` makes `run` run only the four existing tasks.
 
 ### tools
 

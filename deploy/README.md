@@ -41,8 +41,12 @@ housekeeping tasks that are due) every night at 03:30. The gateway can also
 run the non-destructive housekeeping tasks itself
 (`maintenance.scheduler.enabled`, docs/housekeeping.md); the deleting tasks
 run only from this timer. Both take the same lease in gateway.db, so they
-never overlap: the timer's run waits up to 15 minutes (`--lease-wait`) for
-the gateway's run to finish.
+never overlap: the timer's run records that it is waiting, the gateway's
+scheduler stops before its next task, and the timer's run then runs
+everything; it gives up (non-zero, nothing run) after `--lease-wait`
+(default 15 minutes). The service runs as the gateway's user (`User=conduit`):
+keep it that way, so files it opens or writes keep the gateway's ownership.
+See DEPLOYMENT.md "Behaviour change of the nightly run".
 
 ```bash
 sudo cp conduit-maintenance.service conduit-maintenance.timer /etc/systemd/system/

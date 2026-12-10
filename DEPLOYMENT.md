@@ -195,14 +195,26 @@ $PROJECT_DIR/
 
 ## Housekeeping
 
-Housekeeping (docs/housekeeping.md) keeps the databases and files from bloating. Two triggers run the same tasks and share one lease row in gateway.db, so they never overlap:
+Housekeeping (docs/housekeeping.md) keeps the databases and files from bloating. Two triggers run the same tasks and share one lease row in gateway.db, so they never run at the same time:
 
 | Trigger | Runs | Set up |
 |---|---|---|
-| `conduit maintenance run` (systemd timer, compose profile, Quadlet, Kubernetes CronJob) | session cleanup, thread retention report, FTS repair, VACUUM (as before), then the housekeeping tasks that are due | `deploy/conduit-maintenance.timer` and friends |
+| `conduit maintenance run` (systemd timer, compose profile, Quadlet, Kubernetes CronJob) | session cleanup, thread retention report, FTS repair, VACUUM (as before), then the housekeeping tasks that are due | `deploy/conduit-maintenance.timer` and friends; run it as the gateway's user |
 | In-process scheduler | only the non-destructive tasks: `inventory` (daily), `db_optimize` (daily), `fts_optimize` (weekly), `db_integrity` (weekly) | `"maintenance": {"scheduler": {"enabled": true}}`; runs inside `maintenance.scheduler.window` (default: quiet hours, else 02:00-05:00), never while a turn runs |
 
-Keep the external timer for session cleanup; enabling the scheduler as well is safe. While one holds the lease the other waits (`--lease-wait`, default 15 minutes) or skips its tick.
+Keep the external timer: session cleanup and VACUUM run only from it. With the scheduler enabled as well, a timer run that finds the scheduler holding the lease records that it is waiting; the scheduler stops before its next task (at most one housekeeping task later, `task_timeout`, default 10 minutes) and the timer run then runs everything. It waits up to `--lease-wait` (default 15 minutes, longer if `task_timeout` is) and otherwise exits non-zero without running anything, naming the holder.
+
+### Behaviour change of the nightly run
+
+From this version `conduit maintenance run` does more than before:
+
+- it creates two small tables in gateway.db on first use (`housekeeping_runs`, `housekeeping_lease`; the gateway creates them too, as migration 24) and records every task run there (newest 100 per task);
+- it takes the housekeeping lease (see above);
+- after the four existing tasks it runs the due housekeeping tasks, which open search.db, brain.db, the vector database, every member's `members/<id>/brain.db` and `members/shared/shared.db` read-write: `PRAGMA optimize` and a WAL checkpoint daily, a quick integrity check weekly, and once a week an incremental merge of every FTS5 index (short writes; the first merge on a large index can take minutes, bounded by `task_timeout`). Nothing is deleted.
+
+Its exit status is unchanged for the four existing tasks: non-zero when one of them fails or does not run. A failing housekeeping task prints a `Warning:` line and is recorded; add `--strict` to make it fail the unit.
+
+To turn the new tasks off for the CLI: `"maintenance": {"housekeeping": {"cli_tasks": false}}` (then `run` runs only the four existing tasks; it still records its runs and takes the lease).
 
 Check on it:
 
@@ -212,7 +224,7 @@ conduit maintenance report --summary  # one line: ok/warn/crit and the worst war
 curl -H "Authorization: Bearer $TOKEN" https://<host>/api/housekeeping?summary=1
 ```
 
-Warnings to act on: `wal_large` (a long-lived reader keeps the WAL from checkpointing), `free_pages` (run `conduit maintenance run-task database_maintenance` to VACUUM gateway.db), `disk_free`, `backup_old`, `task_failed` (for `db_integrity`: stop the gateway and restore from a backup or run `sqlite3 <db> .recover`).
+Warnings to act on: `maintenance_not_running` (the nightly timer has not succeeded for `cli_stale_days`, default 3, or never ran: check `systemctl list-timers conduit-maintenance.timer`), `wal_large` (a long-lived reader keeps the WAL from checkpointing), `free_pages` (run `conduit maintenance run-task database_maintenance` to VACUUM gateway.db), `disk_free`, `backup_old`, `task_failed` (critical for `db_integrity` when it found damage: stop the gateway and restore from a backup or run `sqlite3 <db> .recover`), `task_warning` (a checkpoint blocked by a reader, an integrity check that did not finish in time).
 
 ## Backup and Restore
 
@@ -395,7 +407,7 @@ There is no systemd timer in a container. Run `conduit maintenance run` from the
 - Quadlet: `deploy/podman/conduit-maintenance.service` with `deploy/conduit-maintenance.timer`.
 - Kubernetes: the `deploy/kubernetes/components/maintenance` CronJob, or `kubectl exec`.
 
-Or let the gateway run the non-destructive housekeeping tasks itself (`maintenance.scheduler.enabled`, see "Housekeeping" below); the deleting tasks still need one of the above.
+Or let the gateway run the non-destructive housekeeping tasks itself as well (`maintenance.scheduler.enabled`, see "Housekeeping" below); the deleting tasks still need one of the above. Run the maintenance command as the gateway's user (the containers above already do).
 
 ### Podman Quadlet
 
