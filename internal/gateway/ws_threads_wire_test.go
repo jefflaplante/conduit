@@ -146,7 +146,9 @@ func TestThreadsWire_SnapshotUnavailableThenRetry(t *testing.T) {
 	if len(raw) != 1 {
 		t.Fatalf("frames = %v", raw)
 	}
-	if got := normalizeFrame(raw[0], nil); got != `{"type":"thread_op","id":"X","timestamp":"X","op":"unavailable","retry_after_ms":2000}` {
+	// No envelope id: ThreadOp's own id field (empty here) shadows it, as
+	// for every thread_op.
+	if got := normalizeFrame(raw[0], nil); got != `{"type":"thread_op","timestamp":"X","op":"unavailable","retry_after_ms":2000}` {
 		t.Fatalf("unavailable op = %s", got)
 	}
 	if b.ThreadsCapable() || !b.threadsPermitted() {

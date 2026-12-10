@@ -191,7 +191,7 @@ func (g *Gateway) handleWebSocketCommandFromChat(ctx context.Context, client *Cl
 		// A Main move this causes names this connection (thread_op by).
 		topicCtx := withThreadCause(ctx, client.ClientName())
 		if client.Owner {
-			topicCtx = withTopicOwnerAccess(ctx)
+			topicCtx = withTopicOwnerAccess(topicCtx)
 		}
 		if reply, ok := g.topicCommand(topicCtx, channelID, userID, text); ok {
 			sendResponse(reply)
