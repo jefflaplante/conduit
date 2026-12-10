@@ -66,6 +66,11 @@ type Spec struct {
 	// tasks that need the gateway's in-memory state (the media keep-set,
 	// the REM cycle), HostCLI for the CLI's own; "" = either.
 	Host string `json:"host,omitempty"`
+	// OwnBudget tasks run outside the run's shared budget: only their own
+	// Timeout bounds them (backup_create: archiving a large install can
+	// take longer than the whole nightly budget). They still stop when
+	// the lease is lost or the run is cancelled.
+	OwnBudget bool `json:"own_budget,omitempty"`
 }
 
 // Hosts a task can be bound to.

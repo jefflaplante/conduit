@@ -2,6 +2,7 @@ package config
 
 import (
 	"path/filepath"
+	"strings"
 	"time"
 
 	"conduit/internal/housekeeping"
@@ -84,7 +85,46 @@ func validateMaintenanceBackups(me *multiError, b MaintenanceBackupsConfig) {
 	if p.KeepDaily+p.KeepWeekly+p.KeepMonthly == 0 {
 		me.add("maintenance.backups: keep_daily, keep_weekly and keep_monthly are all 0; rotation would keep only the newest archive")
 	}
-	if b.MaxTotalGB < 0 {
-		me.add("maintenance.backups.max_total_gb must be >= 0 (got %v)", b.MaxTotalGB)
+	if b.MaxTotalGB < 0 || b.MaxTotalGB > maxBackupTotalGB {
+		me.add("maintenance.backups.max_total_gb must be between 0 and %d (got %v)", maxBackupTotalGB, b.MaxTotalGB)
 	}
+}
+
+// maxBackupTotalGB keeps max_total_gb * 2^30 inside int64.
+const maxBackupTotalGB = 1 << 30
+
+// validateBackupsDir refuses a backups dir inside the workspace when both
+// are absolute (archives there would be archived again and be readable by
+// the agent's file tools). backup_create checks again at run time with
+// symlinks resolved and relative workspaces resolved as backups do.
+func validateBackupsDir(me *multiError, c *Config) {
+	b, ws := c.Maintenance.Backups, c.Workspace.ContextDir
+	if b.Dir == "" || ws == "" || !filepath.IsAbs(b.Dir) || !filepath.IsAbs(ws) {
+		return
+	}
+	rel, err := filepath.Rel(filepath.Clean(ws), filepath.Clean(b.Dir))
+	if err == nil && (rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))) {
+		me.add("maintenance.backups.dir (%s) is inside the workspace (%s); choose a directory outside it", b.Dir, ws)
+	}
+}
+
+// IsBackupTargetKey reports whether a config key path is where scheduled
+// archives (holding secrets) are written or whether they hold secrets:
+// update_config refuses these outright, so the agent cannot redirect them;
+// the owner edits the file and runs `conduit config accept`.
+func IsBackupTargetKey(path []string) bool {
+	if len(path) < 3 || !strings.EqualFold(path[0], "maintenance") || !strings.EqualFold(path[1], "backups") {
+		return len(path) == 2 && strings.EqualFold(path[0], "maintenance") && strings.EqualFold(path[1], "backups")
+	}
+	return strings.EqualFold(path[2], "dir") || strings.EqualFold(path[2], "no_secrets")
+}
+
+// BackupTargetChanged reports whether next changes the backups dir or the
+// secrets switch compared with old (belt and braces for the key check).
+func BackupTargetChanged(old, next *Config) bool {
+	if old == nil || next == nil {
+		return old != next
+	}
+	o, n := old.Maintenance.Backups, next.Maintenance.Backups
+	return o.Dir != n.Dir || o.NoSecrets != n.NoSecrets
 }

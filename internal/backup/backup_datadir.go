@@ -53,7 +53,7 @@ const (
 // archiveWriter writes entries and records what the manifest must say about
 // them: credential entries, entries that grant access, skipped files.
 type archiveWriter struct {
-	tw     *tar.Writer
+	tw     *hashingTar
 	result *BackupResult
 	// credentials are config-named credential paths (secrets anywhere).
 	credentials []string
@@ -132,6 +132,10 @@ func (w *archiveWriter) tree(prefix, root string, dirs, secret bool) error {
 				}
 				return writeTarDirHeader(w.tw, name, info.Mode().Perm(), info.ModTime())
 			}
+			return nil
+		}
+		if isArchiveArtifact(d.Name()) {
+			w.result.Excluded = append(w.result.Excluded, statedir.Exclusion{Path: path, Reason: statedir.ReasonArchive})
 			return nil
 		}
 		src := path

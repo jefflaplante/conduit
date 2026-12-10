@@ -95,3 +95,27 @@ func TestWriter_ConcurrentAppendersRotateSafely(t *testing.T) {
 		t.Errorf("dir mode %v", st.Mode().Perm())
 	}
 }
+
+// A failed shift still appends the entry to the live file.
+func TestWriter_ShiftFailureStillAppends(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "a.jsonl")
+	w := New(path, 10, 2)
+	if err := w.Append([]byte("0123456789\n")); err != nil {
+		t.Fatal(err)
+	}
+	// A non-empty directory where the oldest generation is dropped makes the shift fail.
+	if err := os.Mkdir(path+".2", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(path+".2", "x"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Append([]byte("next\n")); err == nil {
+		t.Fatal("shift error not reported")
+	}
+	b, _ := os.ReadFile(path)
+	if string(b) != "0123456789\nnext\n" {
+		t.Fatalf("live file = %q", b)
+	}
+}

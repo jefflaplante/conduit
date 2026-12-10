@@ -73,42 +73,90 @@ gateway's report still lists it with its history.
 }
 ```
 
-Off while `dir` is empty (absolute path required; never inside the
-workspace, which every archive includes). With a dir, the nightly
-`conduit maintenance run` runs:
+Off while `dir` is empty. `dir` must be absolute and outside the trees an
+archive includes whole: the config validation refuses a `dir` inside an
+absolute `workspace.context_dir`, and `backup_create` checks again before
+every run with the paths resolved exactly as `conduit backup create`
+resolves them (relative to the config file, `./workspace` when unset, a
+leading `~` both ways, symlinks resolved), refusing the workspace, the
+skills directories and the data directory. `conduit backup create` itself
+now refuses an output path inside the workspace or a skills directory (it
+may still write into the data directory, whose walk leaves archives out).
+Archive files (`conduit-backup-<time>.tar.gz`, their `.sha256` and
+`.failed` siblings, `.partial` files) found in the workspace are never
+archived. `dir` and `no_secrets` cannot be changed through `update_config`
+(the owner edits the file and runs `conduit config accept`): an agent must
+not be able to redirect secret-bearing archives. Skills directories are not
+in scheduled archives (there is no key for it; `conduit backup create
+--include-skills` adds them by hand).
 
-- **`backup_create`** (policy `on`): `conduit backup create`'s own code
-  writes `conduit-backup-<UTC 20060102T150405Z>.tar.gz` into `dir`
-  (created 0700; an existing wider directory is left as it is and warned
-  about), 0600, written under a temporary name and renamed. **The archive
-  includes secrets** (the data directory's auth/, tls/, tailnet/, `.env`,
-  and the credential files the config names) because a restore without them
-  is not a working install; `no_secrets: true` leaves them out, as
-  `backup create --no-secrets` does. Then the archive is verified: the whole
-  gzip/tar stream and the manifest are read and a restore is planned with
-  every destination in a fresh temporary directory (nothing is written
-  there); the plan must write something and reject nothing. Only then is
-  `<archive>.sha256` written (0600, `sha256sum` format). An archive without
-  that file failed verification or was interrupted.
+With a dir, the nightly `conduit maintenance run` runs:
+
+- **`backup_create`** (policy `on`): first refuses to run when an archive
+  in `dir` is dated after now (the clock went back: warning
+  `backup_clock`), and when `dir` has less free space than 1.5 × the last
+  verified archive. Then `conduit backup create`'s own code writes
+  `conduit-backup-<UTC 20060102T150405Z>.tar.gz` into `dir` (created 0700;
+  an existing wider directory is left as it is and warned about), 0600,
+  written under a temporary name and renamed. The `VACUUM INTO` database
+  snapshots are written to `$TMPDIR` first, which needs room for the
+  databases. **The archive includes secrets** (the data directory's auth/,
+  tls/, tailnet/, `.env`, and the credential files the config names)
+  because a restore without them is not a working install; `no_secrets:
+  true` leaves them out, as `backup create --no-secrets` does.
+  It has its own 60-minute bound outside the nightly run's shared 30-minute
+  budget (`OwnBudget`), so a slow earlier task never cuts it off and it
+  never starves the others; the lease is renewed throughout.
+- **Verification**, what "verified" proves: the whole gzip stream is read
+  to its end, so the CRC-32 and length in its trailer are checked (a
+  flipped bit anywhere, a damaged trailer, a truncated file fail); every
+  tar member is read in full; there is exactly one valid manifest; the
+  gateway database is present (and the brain database when the manifest
+  lists it); every member's SHA-256 equals the one the manifest recorded
+  at create time (`format_minor` 1; archives from before have only the
+  stream checks); the gateway database snapshot, extracted alone into a
+  0700 temporary directory that is removed afterwards, passes `PRAGMA
+  quick_check` (nothing else, and no secret, is written to disk); and a
+  restore planned with every destination in a temporary directory writes
+  something and rejects nothing. It does not prove a restore on this host
+  will succeed (destinations, permissions, disk space). Only then is
+  `<archive>.sha256` written (0600, `sha256sum` format). An archive that
+  fails is renamed `<archive>.failed` (quarantined: never listed as an
+  archive, never rotated); the two newest quarantines are kept and older
+  ones deleted (audited).
 - **`backup_rotate`** (policy `report`: a dry run that says what it would
-  delete): keeps the newest verified archive of each of the last
-  `keep_daily` UTC days, `keep_weekly` ISO weeks and `keep_monthly` months,
-  then, over `max_total_gb`, drops the oldest kept ones. It never deletes
-  the newest verified archive or any unverified archive, only touches files
-  named exactly `conduit-backup-<time>.tar.gz` (and their `.sha256`), and
-  deletes nothing unless the newest archive is verified and still matches
-  its checksum. To let it delete, set
-  `maintenance.scheduler.tasks.backup_rotate.policy` to `on` (or run
-  `conduit maintenance run-task backup_rotate --apply` with that policy).
-  Each deleted archive is recorded by name in the deletion audit.
+  delete; `conduit maintenance report` shows the plan): keeps the newest
+  verified archive of each of the last `keep_daily` UTC days,
+  `keep_weekly` ISO weeks and `keep_monthly` months, then, over
+  `max_total_gb`, drops the oldest kept ones. Only verified archives count
+  toward `max_total_gb`. It never deletes the newest verified archive
+  (a `max_total_gb` smaller than it is a report warning,
+  `backup_max_total`) or any unverified archive, only touches files named
+  exactly `conduit-backup-<time>.tar.gz` (and their `.sha256`, plus
+  verification files whose archive is gone), and deletes nothing while an
+  archive is dated in the future or when the newest verified archive no
+  longer matches its checksum. An unverified newest archive does not stop
+  it. To let it delete, set `maintenance.scheduler.tasks.backup_rotate.policy`
+  to `on` (or run `conduit maintenance run-task backup_rotate --apply` with
+  that policy). Each deleted file is recorded by name in the deletion audit.
 
 The report's `archives` block shows the directory, count, bytes, the newest
-verified archive and how many are unverified. Warnings: `backup_missing`
-(none verified yet), `backup_old` (newest verified older than 2 × `every`
-warn, 4 × crit), `backup_unverified`, `backup_mode` (directory wider than
-0700 or an archive wider than 0600: the archives hold secrets),
-`backup_archives_unreadable`. The `.sha256` files are left out of other
-archives like the archives themselves.
+verified archive not dated in the future, and how many are unverified,
+quarantined and future-dated. Warnings: `backup_missing` (none verified
+yet), `backup_old` (newest verified older than 2 × the effective `every`,
+`scheduler.tasks.backup_create.every` included: warn; 4 ×: crit),
+`backup_not_running` (backup_create enabled and its last success older than
+2 × `every`, never, or its last 3 runs failed or were cut off),
+`backup_clock`, `backup_failed`, `backup_unverified`, `backup_max_total`,
+`backup_mode` (directory wider than 0700 or an archive wider than 0600: the
+archives hold secrets), `backup_archives_unreadable`.
+
+Size the nightly job for it: the Kubernetes CronJob's
+`activeDeadlineSeconds` is now 7200 (30 min shared budget + 60 min backup +
+the lease wait); the systemd unit has no start timeout.
+
+Known limit: `conduit backup create` remains runnable from the agent's tool
+shell, as before.
 
 Restore an archive with `conduit backup restore <archive>` (see
 DEPLOYMENT.md); check one by hand with `sha256sum -c <archive>.sha256` from
@@ -123,13 +171,20 @@ old generation; the oldest beyond the count is deleted):
 |---|---|---|
 | `<workspace>/memory/cron-log.jsonl` (scheduler failure log) | 5 MiB | 3 |
 | SSH tool audit log (`with_ssh`) | 10 MiB | 5 |
-| `<data_dir>/logs/policy-decisions.jsonl` | as before | 5 (was 2) |
+| `<data_dir>/logs/policy-decisions.jsonl` | as before | 5 rotated + the live file (was 1 + live) |
 | `<data_dir>/logs/housekeeping.jsonl` (deletion audit, new) | 10 MiB | 10 |
 
 Rotation happens inside the process that appends, under the lock that
 serialises its writes, so a concurrent appender in the gateway never
 writes into a renamed file. `conduit policy report` reads all five
 generations.
+
+Audit files rotate by size, so how long their evidence lasts depends on
+traffic. The report lists, for `policy-decisions`, `principals`,
+`housekeeping` and the SSH audit, the generations present and the age of the
+oldest retained entry, and warns `audit_retention_short` when a family is at
+its generation cap while its oldest entry is younger than 90 days (evidence
+is being dropped sooner). Nothing else changes.
 
 ## Deletion audit
 

@@ -76,3 +76,30 @@ func TestConfigUpdate_RefusesThreadDeletion(t *testing.T) {
 		t.Fatalf("a longer retention refused: %v", err)
 	}
 }
+
+// Where secret-bearing archives go, and whether they hold secrets, is the
+// owner's alone (PR #71 review): refused in any form; other backup keys
+// are ordinary sensitive settings.
+func TestConfigUpdate_RefusesBackupTarget(t *testing.T) {
+	f := newReloadFixture(t)
+	for _, patch := range []map[string]interface{}{
+		{"maintenance.backups.dir": "/srv/elsewhere"},
+		{"Maintenance.Backups.No_Secrets": true},
+		{"maintenance.backups": map[string]interface{}{"dir": "/srv/elsewhere"}},
+		{"maintenance": map[string]interface{}{"backups": map[string]interface{}{"no_secrets": true}}},
+	} {
+		if _, err := f.gw.PlanConfigUpdate(context.Background(), patch); err == nil || !strings.Contains(err.Error(), "conduit config accept") {
+			t.Errorf("plan %v: err = %v, want the backup target refusal", patch, err)
+		}
+	}
+	if f.file(t) != f.orig {
+		t.Fatal("config file changed")
+	}
+	plan, err := f.gw.PlanConfigUpdate(context.Background(), map[string]interface{}{"maintenance.backups.keep_daily": 3.0})
+	if err != nil {
+		t.Fatalf("keep_daily refused: %v", err)
+	}
+	if len(plan.Changes) != 1 || !strings.Contains(plan.Changes[0].Risk, "archives containing secrets") {
+		t.Fatalf("changes = %+v", plan.Changes)
+	}
+}

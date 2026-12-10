@@ -59,6 +59,17 @@ var legacyInfo = map[string]struct {
 	"database_maintenance": {"VACUUM gateway.db above the threshold (backup first) and ANALYZE", false, []string{"gateway.db (VACUUM, ANALYZE)", "maintenance backups (rotation)"}},
 }
 
+// Generation caps of the rotated audit files the report checks (kept
+// here, not imported: the SSH tool is build-tagged and the members
+// package's cap is unexported). Each must match its writer:
+// policy.DecisionLogGenerations, members auditGenerations, ssh
+// AuditGenerations.
+const (
+	policyDecisionGenerations = 5
+	memberAuditGenerations    = 5
+	sshAuditGenerations       = 5
+)
+
 // LegacyTaskTimeout bounds each existing task as the one 30-minute context
 // of `conduit maintenance run` always did.
 const LegacyTaskTimeout = 30 * time.Minute
@@ -283,7 +294,6 @@ func (e HousekeepingEnv) backupTasks() *BackupTasks {
 	bt := &BackupTasks{ConfigPath: e.ConfigPath}
 	if e.Cfg != nil {
 		bt.Cfg = e.Cfg.Maintenance.Backups
-		bt.Workspace = e.workspace()
 	}
 	return bt
 }
@@ -376,10 +386,28 @@ func BuildHousekeepingReport(ctx context.Context, e HousekeepingEnv, in ReportIn
 	var archives *housekeeping.ArchiveInfo
 	if e.Cfg != nil && e.Cfg.Maintenance.Backups.Enabled() {
 		b := e.Cfg.Maintenance.Backups
-		archives = housekeeping.InspectArchives(b.Dir, b.EffectiveEvery())
+		every := b.EffectiveEvery()
+		if o, ok := e.Cfg.Maintenance.Scheduler.Tasks["backup_create"]; ok && o.Every > 0 {
+			every = o.Every.Duration()
+		}
+		archives = housekeeping.InspectArchives(b.Dir, every, inv.Taken)
+		archives.MaxTotalBytes = b.RotationPolicy().MaxTotalBytes
+	}
+	var audit []housekeeping.AuditFileInfo
+	if root := e.dataRoot(); root != "" {
+		logs := filepath.Join(root, "logs")
+		specs := []housekeeping.AuditFileSpec{
+			{Name: "policy-decisions", Path: filepath.Join(logs, "policy-decisions.jsonl"), Generations: policyDecisionGenerations},
+			{Name: "principals", Path: filepath.Join(logs, "principals.jsonl"), Generations: memberAuditGenerations},
+			{Name: "housekeeping", Path: filepath.Join(logs, housekeeping.DeletionLogFile), Generations: housekeeping.DeletionLogGenerations},
+		}
+		if e.Cfg != nil && e.Cfg.RemoteSSH.Audit.Enabled {
+			specs = append(specs, housekeeping.AuditFileSpec{Name: "ssh-audit", Path: e.Cfg.RemoteSSH.Audit.LogPath, Generations: sshAuditGenerations})
+		}
+		audit = housekeeping.InspectAuditFiles(specs, inv.Taken)
 	}
 	return housekeeping.Build(housekeeping.BuildInput{
 		Now: inv.Taken, Inventory: inv, Previous: prev, Runner: in.Runner, States: states,
-		Thresholds: th, Disk: housekeeping.DiskOf(diskPath), Backups: backups, Archives: archives, Scheduler: in.Scheduler,
+		Thresholds: th, Disk: housekeeping.DiskOf(diskPath), Backups: backups, Archives: archives, Audit: audit, Scheduler: in.Scheduler,
 	})
 }

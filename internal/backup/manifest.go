@@ -19,6 +19,10 @@ const ManifestVersion = "2.0"
 // skills) still restore.
 const ManifestVersionV1 = "1.0"
 
+// ManifestFormatMinor is the 2.x revision this build writes (1: per-entry
+// SHA-256 in EntrySHA256).
+const ManifestFormatMinor = 1
+
 // NewManifest builds a manifest from the given options and discovered info.
 func NewManifest(components BackupComponents, paths OriginalPaths, dbInfo DatabaseInfo) *BackupManifest {
 	return &BackupManifest{
