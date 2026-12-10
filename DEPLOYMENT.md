@@ -216,6 +216,12 @@ Its exit status is unchanged for the four existing tasks: non-zero when one of t
 
 To turn the new tasks off for the CLI: `"maintenance": {"housekeeping": {"cli_tasks": false}}` (then `run` runs only the four existing tasks; it still records its runs and takes the lease).
 
+### Scheduled backups and log rotation (Phase B1)
+
+Set `"maintenance": {"backups": {"dir": "/var/backups/conduit"}}` (absolute, outside the workspace, writable by the gateway's user) and the nightly `conduit maintenance run` writes one verified archive a day (`backup_create`: `conduit backup create`'s code, then a restore plan into a temporary directory and a `.sha256` file next to the archive). **The archives include secrets** like `backup create` does (`"no_secrets": true` leaves them out); they are 0600 in a 0700 directory and the report warns about wider modes. Copy them off the host encrypted. `backup_rotate` (keep 7 daily, 4 weekly, 6 monthly verified archives, optional `max_total_gb`) only reports what it would delete until `maintenance.scheduler.tasks.backup_rotate.policy` is `on`; it never deletes the newest verified archive or one that failed verification. Without `backups.dir` nothing changes. Backups run only from the CLI, never inside the gateway, so the timer must be installed; the report warns `backup_old` when the newest verified archive is older than twice the schedule (critical at four times). No unit file changes: the existing `conduit-maintenance.timer` (and the compose/Quadlet/Kubernetes equivalents) drive it; a daily archive of a large install can take a while, so the CronJob/timer must allow for it (the task's own bound is 60 minutes).
+
+From this version these files rotate by size instead of growing: the scheduler failure log `<workspace>/memory/cron-log.jsonl` (5 MiB, 3 generations), the SSH tool's audit log (10 MiB, 5), `<data_dir>/logs/policy-decisions.jsonl` (5 generations instead of 2) and the new deletion audit `<data_dir>/logs/housekeeping.jsonl` (10 MiB, 10). Ship the `.1`… generations too if you collect these files.
+
 Check on it:
 
 ```bash

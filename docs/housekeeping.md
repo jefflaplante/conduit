@@ -5,8 +5,12 @@ several SQLite databases and file trees. Housekeeping is the one system that
 looks after them: a registry of tasks, a run history and a lease in
 gateway.db, two triggers that run the same task code, and a report.
 
-This page describes Phase A: the new tasks measure, optimize or check.
-Nothing in Phase A deletes anything that was not deleted before.
+Phase A added tasks that measure, optimize or check. Phase B1 adds
+scheduled backup archives (off until `maintenance.backups.dir` is set), log
+rotation for the files that grew without bound, a deletion audit and
+host-bound tasks. On an install that changes no config nothing new is
+deleted: the only new deletions are the rotated log generations described
+under "Log rotation".
 
 ## Tasks
 
@@ -20,6 +24,8 @@ Nothing in Phase A deletes anything that was not deleted before.
 | `db_optimize` | `PRAGMA optimize`; WAL checkpoint (see below) | no | 24 h | CLI and scheduler |
 | `fts_optimize` | merges every FTS5 index into one segment in small steps (`'merge'` with a page budget, one short write each) | no | 7 days | CLI and scheduler |
 | `db_integrity` | `PRAGMA quick_check` per database, 5 minutes each (`run-task db_integrity --full`: `integrity_check`) | no | 7 days | CLI and scheduler |
+| `backup_create` | writes a backup archive and verifies it (see "Scheduled backups"); policy `off` until `maintenance.backups.dir` is set | no | `backups.every` (24 h) | CLI only |
+| `backup_rotate` | deletes old verified archives (see "Scheduled backups"); policy `report` once a dir is set, else `off` | archives (with policy `on`) | `backups.every` | CLI only |
 
 The first four are the existing `conduit maintenance` tasks ("legacy" in
 the registry; only these four names may be). They run on every `run`, as
@@ -52,6 +58,88 @@ database"). A check that does not finish in 5 minutes is a warning
 disk equal to its size and holds the write lock for the duration. Free
 pages are reported as reclaimable; `database_maintenance` (nightly external
 run, as before) vacuums gateway.db above its threshold.
+
+A task bound to one process ("CLI only") is skipped by the other's due
+runs, and naming it there is refused ("runs only in the CLI"). The
+gateway's report still lists it with its history.
+
+## Scheduled backups
+
+```json
+"maintenance": {
+  "backups": { "dir": "/var/backups/conduit", "every": "24h",
+               "keep_daily": 7, "keep_weekly": 4, "keep_monthly": 6,
+               "max_total_gb": 0, "no_secrets": false }
+}
+```
+
+Off while `dir` is empty (absolute path required; never inside the
+workspace, which every archive includes). With a dir, the nightly
+`conduit maintenance run` runs:
+
+- **`backup_create`** (policy `on`): `conduit backup create`'s own code
+  writes `conduit-backup-<UTC 20060102T150405Z>.tar.gz` into `dir`
+  (created 0700; an existing wider directory is left as it is and warned
+  about), 0600, written under a temporary name and renamed. **The archive
+  includes secrets** (the data directory's auth/, tls/, tailnet/, `.env`,
+  and the credential files the config names) because a restore without them
+  is not a working install; `no_secrets: true` leaves them out, as
+  `backup create --no-secrets` does. Then the archive is verified: the whole
+  gzip/tar stream and the manifest are read and a restore is planned with
+  every destination in a fresh temporary directory (nothing is written
+  there); the plan must write something and reject nothing. Only then is
+  `<archive>.sha256` written (0600, `sha256sum` format). An archive without
+  that file failed verification or was interrupted.
+- **`backup_rotate`** (policy `report`: a dry run that says what it would
+  delete): keeps the newest verified archive of each of the last
+  `keep_daily` UTC days, `keep_weekly` ISO weeks and `keep_monthly` months,
+  then, over `max_total_gb`, drops the oldest kept ones. It never deletes
+  the newest verified archive or any unverified archive, only touches files
+  named exactly `conduit-backup-<time>.tar.gz` (and their `.sha256`), and
+  deletes nothing unless the newest archive is verified and still matches
+  its checksum. To let it delete, set
+  `maintenance.scheduler.tasks.backup_rotate.policy` to `on` (or run
+  `conduit maintenance run-task backup_rotate --apply` with that policy).
+  Each deleted archive is recorded by name in the deletion audit.
+
+The report's `archives` block shows the directory, count, bytes, the newest
+verified archive and how many are unverified. Warnings: `backup_missing`
+(none verified yet), `backup_old` (newest verified older than 2 × `every`
+warn, 4 × crit), `backup_unverified`, `backup_mode` (directory wider than
+0700 or an archive wider than 0600: the archives hold secrets),
+`backup_archives_unreadable`. The `.sha256` files are left out of other
+archives like the archives themselves.
+
+Restore an archive with `conduit backup restore <archive>` (see
+DEPLOYMENT.md); check one by hand with `sha256sum -c <archive>.sha256` from
+the backups directory.
+
+## Log rotation
+
+Files that grew without bound now rotate by size (`<file>.1` is the newest
+old generation; the oldest beyond the count is deleted):
+
+| File | Rotates at | Generations kept |
+|---|---|---|
+| `<workspace>/memory/cron-log.jsonl` (scheduler failure log) | 5 MiB | 3 |
+| SSH tool audit log (`with_ssh`) | 10 MiB | 5 |
+| `<data_dir>/logs/policy-decisions.jsonl` | as before | 5 (was 2) |
+| `<data_dir>/logs/housekeeping.jsonl` (deletion audit, new) | 10 MiB | 10 |
+
+Rotation happens inside the process that appends, under the lock that
+serialises its writes, so a concurrent appender in the gateway never
+writes into a renamed file. `conduit policy report` reads all five
+generations.
+
+## Deletion audit
+
+Every task that deletes (except the four existing CLI tasks, which keep
+their own output) appends one JSON line per kind of thing deleted to
+`<data_dir>/logs/housekeeping.jsonl`: time, task, trigger, holder, kind,
+count and the ids (at most 1000 per line). Ids only, never content: archive
+file names, media hashes, token ids, never message text, titles or member
+ids. A dry run writes nothing. If the audit cannot be written the run
+records a warning.
 
 ## When a task is due
 
@@ -139,9 +227,8 @@ same rule.
 
 ## Destructive tasks and `run-task`
 
-Phase A adds no destructive task, but the rules are in place for Phase B:
-a destructive task other than the four existing ones starts as `report`
-(dry run). Run by name it is a dry run unless `--apply`; `--apply` is
+A destructive task other than the four existing ones starts as `report`
+(dry run) or `off`. Run by name it is a dry run unless `--apply`; `--apply` is
 refused when its policy is not `on` (the message names
 `maintenance.scheduler.tasks.<name>.policy`) and whenever
 `CONDUIT_TOOL_SHELL` is set (the agent's Bash tool). From the tool shell a
@@ -187,12 +274,13 @@ minute) return:
   cron failure log, recall events, maintenance backups) file count, bytes,
   oldest and newest;
 - `growth` since the last recorded inventory;
-- `tasks`: all eight, with spec (touches, deletes, interval, policy), last
+- `tasks`: every registered task, with spec (touches, deletes, interval, policy), last
   run, last success, failure streak, next due;
 - `plans` (CLI only): what session cleanup, backup rotation and the
   messages_fts repair would do now;
-- `disk`, `backups` (maintenance `VACUUM INTO` backups), `scheduler`
-  (on/off, window, lease holder);
+- `disk`, `backups` (maintenance `VACUUM INTO` backups), `archives`
+  (scheduled backup archives, when `maintenance.backups.dir` is set),
+  `scheduler` (on/off, window, lease holder);
 - `warnings` and `summary` (`state` ok/warn/crit, `headline`,
   `total_bytes`, `reclaimable_bytes`, `last_run`, `warnings`).
 
@@ -233,7 +321,7 @@ a database that could not be measured.
   window whose start does not exist opens at the end of the gap and lasts
   its usual length.
 - `tasks` names only housekeeping tasks (`inventory`, `db_optimize`,
-  `fts_optimize`, `db_integrity`); `every` is at least 1 h; `enabled`
+  `fts_optimize`, `db_integrity`, `backup_create`, `backup_rotate`); `every` is at least 1 h; `enabled`
   false turns a task off; `policy` is `on`, `report` or `off`. The
   overrides apply to `conduit maintenance run` too.
 - `task_timeout` bounds one housekeeping task, in the scheduler and in the
@@ -248,8 +336,7 @@ a database that could not be measured.
 
 ## What comes next
 
-Phase B (rotation and sweeps: scheduled `backup create` with verification
-and rotation, log rotation for the unbounded files, media/uploads sweeps in
-the registry with audited deletion, REM visibility, token/pairing prune
+Phase B2 (media/uploads/surface sweeps in the registry with audited
+deletion, REM visibility, member brain expiry purge, token/pairing prune
 commands, `config-report`) and Phase C (retention of user-visible data, as
 the owner decided) are described in the housekeeping design.
