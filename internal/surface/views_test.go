@@ -195,14 +195,22 @@ func TestShowCanvasViewUnknownAndWrongKind(t *testing.T) {
 	hub, _, _ := newViewsHub(t)
 	drawCanvas(t, hub, "s1", energyScene())
 	hub.SaveCanvasView("s1", ViewInput{Name: "energy"})
-	if _, _, err := hub.ShowCanvasView(context.Background(), "s1", "nope", nil); err == nil || !strings.Contains(err.Error(), "canvas views: energy") {
+	if _, _, err := hub.ShowCanvasView(context.Background(), "s1", "nope", nil); err == nil || !strings.Contains(err.Error(), "canvas views: energy") ||
+		!errors.Is(err, ErrViewNotFound) {
 		t.Fatalf("err = %v", err)
 	}
 	putTile(t, hub, "water", Node{"type": "metric", "id": "now", "label": "Now", "value": "1"})
 	if _, _, err := hub.SaveTileView("water", ViewInput{Name: "water"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := hub.ShowCanvasView(context.Background(), "s1", "water", nil); err == nil || !strings.Contains(err.Error(), "is a tile view") {
+	if _, _, err := hub.ShowCanvasView(context.Background(), "s1", "water", nil); err == nil || !strings.Contains(err.Error(), "is a tile view") ||
+		!errors.Is(err, ErrViewNotFound) {
+		t.Fatalf("err = %v", err)
+	}
+	// A view that exists but cannot be applied is not "not found": the
+	// client keeps it in its menu.
+	if _, _, err := hub.ShowCanvasView(context.Background(), "s1", "energy",
+		map[string]interface{}{"gap": map[string]interface{}{"size": float64(2)}}); err == nil || errors.Is(err, ErrViewNotFound) {
 		t.Fatalf("err = %v", err)
 	}
 }

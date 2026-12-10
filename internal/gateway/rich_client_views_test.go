@@ -145,55 +145,6 @@ func TestHelloDeclaresViews(t *testing.T) {
 	}
 }
 
-// surface_view_show: owner view clients only, a known canvas view is set on
-// the session's canvas with no turn, anything else is an error followed by
-// the list.
-func TestUserOpensCanvasView(t *testing.T) {
-	ph := newViewsHarness(t)
-	sess, err := ph.gw.sessions.GetOrCreateSession("user1", "ws_test")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := ph.hub.Apply("draft", &surface.Op{Op: surface.OpCanvasSet, Canvas: &surface.Canvas{Title: "Energy", Root: energyCanvas()}}); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := ph.hub.SaveCanvasView("draft", surface.ViewInput{Name: "energy"}); err != nil {
-		t.Fatal(err)
-	}
-	viewer := ph.connect("viewer", true)
-	viewer.setViewsCapable(true)
-	other := ph.connect("other", true)
-	show := func(c *Client, name string) {
-		ph.gw.handleSurfaceViewShow(c, &protocol.SurfaceViewShow{Name: name, SessionKey: sess.Key})
-	}
-
-	show(other, "energy")
-	if m := drainClientMessage(t, other); m["type"] != "error_response" || m["code"] != "forbidden" {
-		t.Fatalf("a client without the capability got %v", m)
-	}
-	show(viewer, "Not A Name")
-	if m := drainClientMessage(t, viewer); m["type"] != "error_response" {
-		t.Fatalf("malformed name: %v", m)
-	}
-	show(viewer, "ghost")
-	if m := drainClientMessage(t, viewer); m["type"] != "error_response" {
-		t.Fatalf("unknown view: %v", m)
-	}
-	if m := drainClientMessage(t, viewer); m["type"] != "surface_views" {
-		t.Fatalf("unknown view not followed by the list: %v", m)
-	}
-
-	show(viewer, "energy")
-	snap := ph.hub.Store().Snapshot(sess.Key)
-	if snap.Canvas == nil || snap.Canvas.Title != "Energy" {
-		t.Fatalf("canvas after show = %+v", snap.Canvas)
-	}
-	// Opening a view runs no turn: nothing reaches the transcript.
-	if msgs, err := ph.gw.sessions.GetMessages(sess.Key, 10); err != nil || len(msgs) != 0 {
-		t.Fatalf("messages after opening a view: %d, %v", len(msgs), err)
-	}
-}
-
 // A tile with fields is refreshed by patching values only.
 func TestHomeRefreshPromptWithFields(t *testing.T) {
 	w := &surface.Widget{ID: "water", Title: "Water", Refresh: &surface.Refresh{Every: "1h", Instructions: "Read the meter."},

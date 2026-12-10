@@ -178,15 +178,23 @@ func (g *Gateway) surfaceSessionFor(client *Client, requested string) (string, b
 	if key == "" {
 		return "", true
 	}
-	session, err := g.sessions.GetSession(key)
-	if err != nil || session == nil || !wsCanAccessSession(client, session) {
-		// One answer for "missing" and "not yours": do not confirm which
-		// session keys exist.
-		g.logger.Warn("surface session access denied", "client", client.Role, "session_key", key)
+	if !g.surfaceSessionAllowed(client, key) {
 		g.sendErrorToClient(client, key, "forbidden", "This token cannot access that session")
 		return "", false
 	}
 	return key, true
+}
+
+// surfaceSessionAllowed reports whether client may see session key. A
+// missing session and another user's session are both refused, so the
+// answer does not confirm which session keys exist.
+func (g *Gateway) surfaceSessionAllowed(client *Client, key string) bool {
+	session, err := g.sessions.GetSession(key)
+	if err != nil || session == nil || !wsCanAccessSession(client, session) {
+		g.logger.Warn("surface session access denied", "client", client.Role, "session_key", key)
+		return false
+	}
+	return true
 }
 
 func (g *Gateway) sendSurfaceSnapshot(client *Client, sessionKey string) {
