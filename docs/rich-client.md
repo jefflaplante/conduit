@@ -472,7 +472,9 @@ says when to use `entity` rather than an `action` with `mqtt`.
 #### Who is shown what
 
 A client gets entity state only when it is an owner connection, renders the
-surface (`surface.v1`) and declares `"entities"` in `client_hello.capabilities`.
+surface (`surface.v1`) and declares `"entities"` in `client_hello.capabilities`,
+or a household member's connection with home on and devices granted, which
+is shown only the granted ones ("Member home screen and devices").
 Other connections never receive device names or states and cannot send
 commands (their commands are answered `denied`). A client is shown the
 entities on the visible nodes of the home screen (home clients; hidden and
@@ -1762,11 +1764,17 @@ token from `conduit member invite <name>` (`role: member`, client name and
   held in memory only (at most 200 facts and 50 items) and are dropped when
   the member's Brain is closed (idle, disabled, shutdown); long-term facts,
   notes and the profile are files;
-- never receives the home screen, home devices, client node or tool
-  declarations, saved views or MQTT action bindings, and cannot upload
-  media or use voice; `GET /api/media/<id>` answers it only for images on
-  its own conversations' surfaces, and its scenes cannot reuse a stored
-  image id (give the url again);
+- never receives the owner's home screen, home pages, saved views, client
+  node or tool declarations or MQTT action bindings, and cannot upload
+  media or use voice; with home on (phase 4, "Member home screen and
+  devices" below) it gets a home screen of its own, the tiles the owner
+  shares and the devices granted to it, and nothing else;
+- `GET /api/media/<id>` answers it only for images recorded for the member
+  in the media ownership index and, with home on, images on tiles the
+  owner shares (an image stored before the index existed, with no record,
+  only when shown on one of the member's own conversations' surfaces);
+  its scenes may name a stored image id only when it is recorded for the
+  member (otherwise: give the url again);
 - runs one turn at a time across all of the member's sessions (another is
   refused, not queued) and is told when a spending limit ends a turn;
 - may answer only its own approval prompts;
@@ -1783,7 +1791,9 @@ members (absent otherwise, which means the owner):
 ```
 
 `shared_space` and `relay` are true for a member with sharing on (phase 3,
-"Household space and Relay" below). The owner's `gateway_info` has no
+"Household space and Relay" below); `home_screen` with home on, and
+`entities` with home on, home devices running and at least one grant
+(phase 4, "Member home screen and devices" below). The owner's `gateway_info` has no
 `features`: the owner's client learns whether the household space is there
 from the `shared_items` frame that answers a `shared.v1` hello.
 
@@ -1808,6 +1818,115 @@ Slash commands for members are limited to `/reset`, `/new`, `/stop`,
 Ports: `port` (default 18789) is the plain HTTP and WebSocket listener;
 `tls.port` (default 18790) is HTTPS and secure WebSocket. A client on the
 same machine can use `http://localhost:18789` with no TLS at all.
+
+### Member home screen and devices
+
+Phase 4 of the multi-user design. Everything here is off for a member
+until the owner turns it on (`conduit member set <name> --home on`), and a
+member sees and controls no device until the owner grants it (`conduit
+member grant <name> --entity light.guest_room --area "Guest room"
+[--max-tier direct|confirm]`). With home off a member's catalog, prompt and
+frames are exactly those of phase 3. The owner's frames are unchanged in
+every case.
+
+**Capabilities honoured for a member's client** (in `client_hello`):
+
+| Capability | For a member |
+|---|---|
+| `surface.v1` | as for the owner (own sessions only) |
+| `surface.home.v1` | the member's own home screen, only with home on |
+| `surface.home.pages.v1` | ignored: a member's home has one page |
+| `surface.views.v1` | ignored: saved views are the owner's |
+| `entities` | only with home on, home devices running and at least one grant |
+| `session.info.v1`, `shared.v1` | as before |
+
+**The member's home screen** is sent only as whole snapshots, in the
+home-scope `surface_op` frame the owner's clients know, with a rev that
+only increases (take each snapshot as the whole home; never expect a
+`widget.put` here). It is sent after the hello, on `surface_sync` with
+scope `home`, after every change of the member's own tiles (on all of the
+member's devices), whenever the owner changes a tile they share, and when
+the owner changes the member's switch or grants. With home switched off
+while connected, the client gets one empty snapshot and nothing after.
+
+```json
+{"type": "surface_op", "id": "so_1", "timestamp": "2026-01-01T10:00:00Z",
+ "session_key": "", "scope": "home",
+ "op": {"op": "snapshot", "rev": 7, "widgets": [
+   {"id": "todo", "title": "My list", "slot": "home", "order": 10,
+    "updated_at": "2026-01-01T09:58:00Z",
+    "root": {"type": "checklist", "items": [{"id": "milk", "label": "Milk"}]}},
+   {"id": "shared.trash", "title": "Trash day", "slot": "home", "span": 2,
+    "updated_at": "2026-01-01T06:00:00Z", "shared": true,
+    "root": {"type": "stack", "children": [
+      {"type": "text", "value": "Monday"},
+      {"type": "entity", "entity": "light.guest_room", "label": "Guest light"},
+      {"type": "text", "value": "Unavailable", "style": "caption"}]}}]}}
+```
+
+- The member's own tiles are written by the agent in the member's turn
+  (`Widget` with slot `home`: put, patch, remove, clear; no pages, saved
+  views, fields or `refresh_every`). Their ids never start with `shared.`.
+- A tile whose id starts with `shared.` and that carries `"shared": true`
+  is one the owner shares: read-only. It has no page, no refresh and no
+  fields. Its entity nodes, and metrics, gauges or sparks bound by
+  `source`, show only devices granted to this member; any other becomes a
+  `text` node "Unavailable" (no id, label, entity id or value of the
+  original), an action loses its `mqtt` binding, and a node type one of
+  the owner's clients declared becomes "Unavailable" too. Actions on a
+  shared tile cannot be activated (`stale_action`).
+- `surface_dismiss` closes one of the member's own tiles (removed: member
+  tiles have no schedule). On a shared tile it is answered
+  `error_response` `read_only`: hide it on the device instead.
+- `surface_check` ticks a checklist item on the member's own tiles; on a
+  shared tile it is answered `read_only`. `surface_place` is refused
+  (`forbidden`): no pages.
+- Images on shared tiles may be fetched with the member's token while
+  their home is on.
+
+**Devices.** With `entities`, a member's client is pushed `entity_state`
+for exactly the devices that are both on its scenes (its home screen with
+the shared tiles, and its active session) and granted to it now: granted
+by id or area, of tier `direct`, or `confirm` when the grant's `max_tier`
+is `confirm`. Locks, alarm panels, scenes and scripts are never grantable
+and never shown, whatever an area grant says; a device the owner moves to
+a higher tier or out of a granted area stops being shown within a second.
+When the owner takes a grant back, disables the member or the member
+expires, the next frame is a snapshot without it.
+
+`entity_command` from a member works as for the owner on what it is
+shown, with these differences: an ungranted device (or one that does not
+exist) is answered `not_shown` with the same text; a `confirm`-tier
+device asks for confirmation (`needs: "confirm"`) bound to this connection;
+a `code` is never used (it is dropped before the commander), so an alarm's
+lockout cannot be tripped or reset by a member; every command that would
+run counts against the member's hourly limit (`entity_commands_per_hour`,
+default 60, kept across restarts) on top of the per-device and global
+limits, over which it is answered `rate_limited`. Every decision is in the
+member audit log (`logs/principals.jsonl`, event `entity`, with the entity
+id, action, tier and outcome; never a value or code).
+
+**The agent.** With home on, a member's catalog has the Home tool (when
+the owner enabled it) seeing only the granted devices: `list`/`get` show
+nothing else, an ungranted id is answered exactly like an unknown one, and
+every `act` needs the member's own approval in their chat (no approval
+exemption). The member's Display note says the home screen and, with
+grants, the granted devices are there, without names.
+
+**Sharing a tile (owner).** The owner shares a home tile in a live
+conversation (`Widget` action `share`, `id`, `shared` true or false). Only
+the owner can, and only in a live turn; refreshes keep running as the
+owner and keep the flag. The tool result warns when the tile has a refresh
+schedule (each refresh writes to what members see) and lists the devices
+it names (each member sees only those granted to them). The owner's own
+frames never carry the flag; the owner's `Widget list` marks shared tiles
+`shared_with_members`.
+
+**Guests** (`conduit member add <name> --kind guest --expires-in 48h`) are
+members with an expiry and never any memory. Grants work as for any
+member. At expiry every frame, tile and device is gone at once (the
+connection is closed at the next token check, and every path checks the
+registry first).
 
 ### Household space and Relay
 

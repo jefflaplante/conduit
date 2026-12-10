@@ -23,9 +23,9 @@ func memberCtx(t *testing.T) context.Context {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Memory and sharing on: the member's memory and household tools are
-	// part of their allowlist.
-	return principal.WithSharing(principal.WithMemory(principal.With(types.WithRequestContext(context.Background(), "websocket", "principal:m_ana", "sess-m"), p), true), true)
+	// Memory, sharing and home on: the member's memory, household and
+	// home tools are part of their allowlist.
+	return principal.WithHome(principal.WithSharing(principal.WithMemory(principal.With(types.WithRequestContext(context.Background(), "websocket", "principal:m_ana", "sess-m"), p), true), true), true)
 }
 
 // Review M1: with the member's memory off, Notes, Brain and MemorySearch
@@ -95,7 +95,7 @@ func allToolsRegistry(t *testing.T) (*Registry, map[string]*int64) {
 	r.SetServices(&types.ToolServices{})
 	counts := map[string]*int64{}
 	r.mu.Lock()
-	names := []string{"SomeFutureTool", "skill_email_send", "Code", "Chain", "SessionsSpawn", "Device", "Bash"}
+	names := []string{"SomeFutureTool", "skill_email_send", "Code", "Chain", "SessionsSpawn", "Device", "Bash", "Home"}
 	for name := range r.tools {
 		names = append(names, name)
 	}
@@ -354,5 +354,23 @@ func TestExecuteToolCalls_MemberFetchCap(t *testing.T) {
 	}
 	if atomic.LoadInt64(&fetches) != 6 {
 		t.Fatalf("owner fetches = %d", fetches)
+	}
+}
+
+// Phase 4: with the member's home off, Home is refused before it runs.
+func TestExecuteTool_MemberHomeOff(t *testing.T) {
+	r, counts := allToolsRegistry(t)
+	ctx := principal.WithHome(memberCtx(t), false)
+	for _, name := range []string{"Home", "home"} {
+		res, _ := r.ExecuteTool(ctx, name, map[string]interface{}{})
+		if res == nil || res.Success || res.ErrorDetails == nil || res.ErrorDetails.Type != "tool_disabled" {
+			t.Errorf("%s with home off: %+v", name, res)
+		}
+	}
+	if n := atomic.LoadInt64(counts["Home"]); n != 0 {
+		t.Fatalf("Home ran %d times with home off", n)
+	}
+	if res, _ := r.ExecuteTool(memberCtx(t), "Home", map[string]interface{}{}); res == nil || !res.Success {
+		t.Fatalf("Home with home on: %+v", res)
 	}
 }

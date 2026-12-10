@@ -1,0 +1,44 @@
+package ai
+
+import (
+	"context"
+	"testing"
+
+	"conduit/internal/principal"
+)
+
+// Phase 4: Home is in a member's catalog only with the member's home
+// switch, and a tool's home variant replaces its member description only
+// then; with home off the member catalog is the phase 3 one. The owner's
+// catalog never changes.
+func TestMemberCatalog_Home(t *testing.T) {
+	all := []Tool{{Name: "Home", Description: "owner home", MemberDescription: "member home"},
+		{Name: "Widget", Description: "owner widget", MemberDescription: "member widget", MemberHomeDescription: "member widget with home"},
+		{Name: "Bash"}}
+	ana, _ := principal.Member("m_ana")
+	base := principal.With(context.Background(), ana)
+
+	off := memberCatalog(base, nil, all)
+	if len(off) != 1 || off[0].Name != "Widget" || off[0].Description != "member widget" || off[0].MemberHomeDescription != "" {
+		t.Fatalf("home off = %+v", off)
+	}
+	on := memberCatalog(principal.WithHome(base, true), nil, all)
+	if len(on) != 2 || on[0].Name != "Home" || on[0].Description != "member home" || on[1].Description != "member widget with home" {
+		t.Fatalf("home on = %+v", on)
+	}
+	// Another member's switch is not this member's.
+	bo, _ := principal.Member("m_bo")
+	if got := memberCatalog(principal.WithHome(principal.With(context.Background(), bo), true), nil, all); len(got) != 2 {
+		t.Fatalf("bo = %+v", got)
+	}
+	if got := memberCatalog(principal.WithHome(base, true), nil, all); got[0].Name != "Home" {
+		t.Fatal("unexpected order")
+	}
+	owner := memberCatalog(principal.WithHome(principal.With(context.Background(), principal.Owner), true), nil, all)
+	if len(owner) != 3 || owner[0].Description != "owner home" || owner[1].Description != "owner widget" {
+		t.Fatalf("owner = %+v", owner)
+	}
+	if all[1].Description != "owner widget" {
+		t.Fatal("the shared catalog was modified")
+	}
+}

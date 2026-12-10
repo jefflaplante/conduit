@@ -397,3 +397,37 @@ func TestMemberHome_GatewayInfoFeatures(t *testing.T) {
 		t.Fatalf("home on with a grant: %+v", f)
 	}
 }
+
+// The Display note of a member's turn: with home off exactly the phase 3
+// note; with home on the member's own home line and, with grants, the
+// member's device line, never the owner's pages, tools or node types.
+func TestMemberDisplayNote(t *testing.T) {
+	owner := attachedDisplays{names: []string{"aegis"}, count: 1, home: true, entities: true, homeTool: true,
+		homePages: []surface.Page{{ID: "main", Name: "Home"}, {ID: "p2", Name: "CANARY-OWNER-PAGE"}},
+		nodes:     []string{"CANARY-OWNER-NODE"}, tools: []string{"CANARY-OWNER-TOOL"}}
+	phase3 := renderDisplayPrompt(attachedDisplays{names: owner.names, count: owner.count})
+	if got := renderDisplayPrompt(memberDisplays(owner)); got != phase3 {
+		t.Fatalf("home off note changed:\n%s\nwant\n%s", got, phase3)
+	}
+	withHome := owner
+	withHome.memberHome = true
+	note := renderDisplayPrompt(memberDisplays(withHome))
+	for _, want := range []string{"this user's own tiles", surface.SharedTilePrefix, "only those the owner shared with this user", "this user's approval"} {
+		if !strings.Contains(note, want) {
+			t.Errorf("member note lacks %q:\n%s", want, note)
+		}
+	}
+	if strings.Contains(note, "CANARY") || strings.Contains(note, "Home pages") || strings.Contains(note, "owner's approval") {
+		t.Fatalf("member note leaks the owner's setup:\n%s", note)
+	}
+	noGrants := withHome
+	noGrants.entities = false
+	if n := renderDisplayPrompt(memberDisplays(noGrants)); strings.Contains(n, "Home devices") {
+		t.Fatalf("no-grant note mentions devices:\n%s", n)
+	}
+	// The owner's note is unchanged by the member fields.
+	if renderDisplayPrompt(owner) != renderDisplayPrompt(attachedDisplays{names: owner.names, count: 1, home: true, entities: true,
+		homeTool: true, homePages: owner.homePages, nodes: owner.nodes, tools: owner.tools, memberHome: true}) {
+		t.Fatal("memberHome changed the owner's note")
+	}
+}
