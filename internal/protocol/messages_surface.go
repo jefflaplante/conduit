@@ -18,6 +18,10 @@ const (
 	TypeSurfaceCheck MessageType = "surface_check"
 	// client -> gateway: the user moved a home tile to another home page
 	TypeSurfacePlace MessageType = "surface_place"
+	// gateway -> client: the saved views, after client_hello and when the list changes
+	TypeSurfaceViews MessageType = "surface_views"
+	// client -> gateway: show a saved canvas view on a session's canvas
+	TypeSurfaceViewShow MessageType = "surface_view_show"
 	// gateway -> client: an action's direct MQTT publish went out (no turn)
 	TypeSurfaceAck MessageType = "surface_ack"
 	// gateway -> client: run one of the tools the client declared
@@ -117,6 +121,12 @@ const CapabilitySurfaceHomeV1 = "surface.home.v1"
 // home.pages op. Other home clients get the frames they got before pages
 // existed (surface/home_forms.go).
 const CapabilitySurfaceHomePagesV1 = "surface.home.pages.v1"
+
+// CapabilitySurfaceViewsV1 is declared by clients that list the saved
+// views: they are sent surface_views after client_hello and whenever the
+// list changes, and may send surface_view_show. Owner connections only.
+// Other clients are sent nothing new.
+const CapabilitySurfaceViewsV1 = "surface.views.v1"
 
 // ClientHello is the first frame a rich client sends. Clients that never
 // send it (the TUI) keep the plain chat protocol and receive no surface ops.
@@ -237,4 +247,22 @@ type SurfacePlace struct {
 	Scope    string `json:"scope,omitempty"` // "home"; the only scope so far
 	WidgetID string `json:"widget_id"`
 	Page     string `json:"page"`
+}
+
+// SurfaceViews lists the saved views (surface/views.go) for a client that
+// declared surface.views.v1: every kind, by name. Views is never null.
+type SurfaceViews struct {
+	BaseMessage
+	Views []surface.ViewSummary `json:"views"`
+}
+
+// SurfaceViewShow asks the gateway to set a session's canvas from a saved
+// canvas view, with its latest data and no agent turn. SessionKey empty
+// means the client's active session. When the view has refresh
+// instructions the gateway then starts one background turn that fetches
+// fresh data and shows the view again. Owner connections only.
+type SurfaceViewShow struct {
+	BaseMessage
+	Name       string `json:"name"`
+	SessionKey string `json:"session_key,omitempty"`
 }

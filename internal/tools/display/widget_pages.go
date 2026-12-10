@@ -146,6 +146,9 @@ type homeListEntry struct {
 	// PlacementOnly marks a built-in tile that was only moved: the client
 	// draws its own content there.
 	PlacementOnly bool `json:"placement_only,omitempty"`
+	// Fields are the tile's data nodes (saved views); a refresh patches
+	// them with data.
+	Fields []surface.Field `json:"fields,omitempty"`
 }
 
 // homePageEntry is one page as the list and pages actions show it.
@@ -181,7 +184,7 @@ func (t *WidgetTool) homeList() ([]homeListEntry, []homePageEntry, error) {
 	home := make([]homeListEntry, 0, len(snap.Widgets))
 	for _, w := range snap.Widgets {
 		i := index[w.Page]
-		home = append(home, homeListEntry{Widget: w, PageNumber: i + 1, PageName: pages[i].Name, PlacementOnly: w.PlacementOnly()})
+		home = append(home, homeListEntry{Widget: w, PageNumber: i + 1, PageName: pages[i].Name, PlacementOnly: w.PlacementOnly(), Fields: w.Fields})
 	}
 	for _, w := range sorted {
 		i := index[w.Page]

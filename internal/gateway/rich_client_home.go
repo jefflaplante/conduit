@@ -226,7 +226,8 @@ func (g *Gateway) handleSurfacePlace(client *Client, msg *protocol.SurfacePlace)
 	}
 }
 
-// homeStore keeps the home tiles in surface_home_widgets (migration 15).
+// homeStore keeps the home tiles in surface_home_widgets (migration 15;
+// page 19, fields 20).
 // The table is small (the widget limit bounds it), so a save rewrites it
 // in one transaction.
 type homeStore struct {
@@ -238,7 +239,7 @@ func (s homeStore) LoadHome() ([]*surface.Widget, error) {
 	if db == nil {
 		return nil, errors.New("the gateway database is not open")
 	}
-	rows, err := db.Query(`SELECT id, title, ord, hidden, refresh_every, refresh_instructions, updated_at, root, span, dismissed, page
+	rows, err := db.Query(`SELECT id, title, ord, hidden, refresh_every, refresh_instructions, updated_at, root, span, dismissed, page, fields
 		FROM surface_home_widgets ORDER BY id`)
 	if err != nil {
 		return nil, err
@@ -253,11 +254,13 @@ func (s homeStore) LoadHome() ([]*surface.Widget, error) {
 			every, instr string
 			root         string
 			page         sql.NullString
+			fields       sql.NullString
 		)
-		if err := rows.Scan(&w.ID, &w.Title, &w.Order, &hidden, &every, &instr, &w.UpdatedAt, &root, &w.Span, &dismissed, &page); err != nil {
+		if err := rows.Scan(&w.ID, &w.Title, &w.Order, &hidden, &every, &instr, &w.UpdatedAt, &root, &w.Span, &dismissed, &page, &fields); err != nil {
 			return nil, err
 		}
 		w.Page = page.String
+		w.Fields = decodeFields(fields)
 		// A placement-only entry (a built-in tile moved to a page) is
 		// stored with the scene "null" and comes back with no scene.
 		if err := json.Unmarshal([]byte(root), &w.Root); err != nil {
@@ -318,10 +321,14 @@ func saveHomeTiles(tx *sql.Tx, widgets []*surface.Widget) error {
 		if w.Page != "" {
 			page = w.Page
 		}
+		fields, err := encodeFields(w.Fields)
+		if err != nil {
+			return fmt.Errorf("tile %s: %w", w.ID, err)
+		}
 		if _, err := tx.Exec(`INSERT INTO surface_home_widgets
-			(id, title, ord, hidden, refresh_every, refresh_instructions, updated_at, root, span, dismissed, page)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			w.ID, w.Title, w.Order, hidden, every, instr, w.UpdatedAt, string(root), w.Span, dismissed, page); err != nil {
+			(id, title, ord, hidden, refresh_every, refresh_instructions, updated_at, root, span, dismissed, page, fields)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			w.ID, w.Title, w.Order, hidden, every, instr, w.UpdatedAt, string(root), w.Span, dismissed, page, fields); err != nil {
 			return fmt.Errorf("tile %s: %w", w.ID, err)
 		}
 	}
@@ -406,6 +413,9 @@ func homeRefreshPrompt(w *surface.Widget) string {
 	if w.Refresh != nil {
 		instructions = strings.ReplaceAll(w.Refresh.Instructions, "\x00", "")
 	}
+	if len(w.Fields) > 0 {
+		return homeRefreshFieldsPrompt(w, title, instructions)
+	}
 	return fmt.Sprintf(`Scheduled refresh of the home-screen tile %q (%s). Nobody is watching this turn.
 
 What the tile should show:
@@ -458,4 +468,24 @@ func (r homeRefresher) ClearRefresh(widgetID string) error {
 		return nil // already gone
 	}
 	return sched.RemoveJob(id)
+}
+
+// homeRefreshFieldsPrompt is the refresh prompt of a tile with fields: it
+// names them and asks for new values only, which costs far less than
+// reading and restating the whole tile.
+func homeRefreshFieldsPrompt(w *surface.Widget, title, instructions string) string {
+	return fmt.Sprintf(`Scheduled refresh of the home-screen tile %q (%s). Nobody is watching this turn.
+
+What the tile should show:
+%s
+
+Its fields (the nodes that carry data): %s.
+
+Do this:
+1. Get the current data with your tools.
+2. Call Widget with action "patch", slot "home", id %q and data holding new values for the fields only, e.g. {"<field id>": {"value": "..."}}. The layout stays as it is: do not call put, and do not pass refresh_every or refresh_instructions.
+3. If the data cannot be fetched, leave the tile unchanged.
+
+Do not message anyone. Finish with one short line saying what changed or why nothing did.`,
+		w.ID, title, instructions, surface.FieldList(w.Fields), w.ID)
 }

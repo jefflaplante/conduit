@@ -59,6 +59,7 @@ type Client struct {
 	templates  []surface.Template // layouts the client offered in client_hello (rich_client.go)
 	home       bool               // owner client that declared surface.home.v1 (rich_client_home.go)
 	homePages  bool               // it also declared surface.home.pages.v1 (rich_client_home.go)
+	views      bool               // owner surface client that declared surface.views.v1 (rich_client_views.go)
 	entities   bool               // owner surface client that declared "entities" (rich_client_entities.go)
 	// roleUntagged: the token has no explicit role and counts as owner by
 	// default (auth.TokenRole). Set at connect, never changed.
@@ -504,6 +505,8 @@ func (g *Gateway) handleClientRead(ctx context.Context, client *Client) {
 			g.runControl("surface_dismiss", client, func() { g.handleSurfaceDismiss(client, msg) })
 		case *protocol.SurfacePlace:
 			g.runControl("surface_place", client, func() { g.handleSurfacePlace(client, msg) })
+		case *protocol.SurfaceViewShow:
+			g.runControl("surface_view_show", client, func() { g.handleSurfaceViewShow(client, msg) })
 		case *protocol.EntityCommand:
 			g.handleEntityCommand(client, msg)
 		case *protocol.HealthCheck:
