@@ -160,11 +160,77 @@ func (s *Store) PurgePrincipal(ctx context.Context, id string) (PurgeResult, err
 		{&r.Audiences, `DELETE FROM audience WHERE principal = ?`, []any{id}},
 		{&r.Mutes, `DELETE FROM relay_mutes WHERE recipient = ? OR sender = ?`, []any{id, id}},
 		{&r.Messages, `DELETE FROM relay_inbox WHERE recipient = ? OR sender = ?`, []any{id, id}},
+		{new(int), `DELETE FROM relay_rate WHERE sender = ?`, []any{id}},
 	}
 	for _, st := range steps {
 		if err := exec(st.n, st.q, st.args...); err != nil {
 			return PurgeResult{}, err
 		}
 	}
-	return r, tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return PurgeResult{}, err
+	}
+	// Nothing of the purged text may stay in the file: secure_delete
+	// zeroes freed cells, the FTS index is merged and the database
+	// rebuilt, and the WAL is emptied (review L5).
+	for _, q := range []string{`INSERT INTO items_fts(items_fts) VALUES ('optimize')`, `VACUUM`, `PRAGMA wal_checkpoint(TRUNCATE)`} {
+		if _, err := s.db.ExecContext(ctx, q); err != nil {
+			return r, fmt.Errorf("purge household space: compact: %w", err)
+		}
+	}
+	return r, nil
+}
+
+// AdmitRelay counts one relay request of sender against limit per hour,
+// persisted (the owner's counter; a member's is in their usage ledger).
+// It reports false, counting nothing, when the limit is reached.
+func (s *Store) AdmitRelay(ctx context.Context, sender string, limit int, now time.Time) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback() //nolint:errcheck // after Commit it is a no-op
+	if _, err := tx.ExecContext(ctx, `DELETE FROM relay_rate WHERE at < ?`, fmtTime(now.Add(-time.Hour))); err != nil {
+		return false, err
+	}
+	var n int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM relay_rate WHERE sender = ?`, sender).Scan(&n); err != nil {
+		return false, err
+	}
+	if n >= limit {
+		return false, tx.Commit()
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO relay_rate (sender, at) VALUES (?, ?)`, sender, fmtTime(now)); err != nil {
+		return false, err
+	}
+	return true, tx.Commit()
+}
+
+// AuthorUsage is one author's share of the household space: counts and
+// bytes only, never titles or text.
+type AuthorUsage struct {
+	Author string `json:"author"`
+	Items  int    `json:"items"`
+	Bytes  int64  `json:"bytes"`
+}
+
+// Usage returns every author's item count and bytes, largest first.
+func (s *Store) Usage(ctx context.Context) ([]AuthorUsage, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT author, COUNT(*), COALESCE(SUM(bytes), 0) FROM items
+		GROUP BY author ORDER BY SUM(bytes) DESC, author`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []AuthorUsage
+	for rows.Next() {
+		var u AuthorUsage
+		if err := rows.Scan(&u.Author, &u.Items, &u.Bytes); err != nil {
+			return nil, err
+		}
+		out = append(out, u)
+	}
+	return out, rows.Err()
 }

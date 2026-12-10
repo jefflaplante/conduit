@@ -46,7 +46,6 @@ import (
 // Relay bounds.
 const (
 	maxRelayRunes = 1000
-	relayWindow   = time.Hour
 )
 
 // Relay refusals (shown to the model and the sender).
@@ -54,7 +53,7 @@ var (
 	errRelayText        = fmt.Errorf("a message needs text, at most %d characters", maxRelayRunes)
 	errRelayMuted       = errors.New("they are not accepting messages from you right now; nothing was sent")
 	errRelayUnreachable = errors.New("they have no connected app or paired chat to receive messages right now; nothing was sent or queued")
-	errRelayRate        = errors.New("too many messages in the last hour; try again later")
+	errRelayRate        = members.ErrRelayRate
 	errRelayNotAllowed  = errors.New("messages to that person are not allowed in this household")
 	errRelayConfirm     = errors.New("messages can only be confirmed by the sender in a live conversation")
 )
@@ -68,12 +67,54 @@ type relayNotice struct {
 	At       time.Time
 }
 
-// line is the notice as one text line for channels without a frame.
+// relayHeader is the fixed first line of a relay notice in a chat, so it
+// cannot be taken for the assistant's words or an approval prompt.
+const relayHeader = "RELAYED MESSAGE (from a person, not from the assistant)"
+
+// line is the notice for chat channels without a frame (Telegram): the
+// fixed header, who sent it, and the confirmed text quoted line by line
+// with "> " (review L4).
 func (n relayNotice) line() string {
-	return fmt.Sprintf("Message from %s via %s: %s", n.FromName, n.Agent, n.Text)
+	var b strings.Builder
+	b.WriteString(relayHeader)
+	b.WriteString("\n")
+	fmt.Fprintf(&b, "From %s, via %s:", n.FromName, n.Agent)
+	for _, l := range strings.Split(n.Text, "\n") {
+		b.WriteString("\n> ")
+		b.WriteString(l)
+	}
+	return b.String()
 }
 
 var manyNewlines = regexp.MustCompile(`\n{3,}`)
+
+// codeLikeRe finds text shaped like an approval prompt or reply ("YES
+// AB12CD", "APPROVAL NEEDED"): a relay never carries one, so a notice can
+// never be mistaken for, or used to coach, a confirmation (review L4).
+var codeLikeRe = regexp.MustCompile(`(?i)approval\s+needed|\b(?:yes|y|approve|no|n|deny|reject|cancel)[\s:_-]+([a-z0-9]{6})\b`)
+
+// errRelayCodeLike refuses such text.
+var errRelayCodeLike = errors.New("a message must not contain anything that looks like an approval code; rephrase it")
+
+func looksLikeApproval(text string) bool {
+	for _, m := range codeLikeRe.FindAllStringSubmatch(text, -1) {
+		if m[1] == "" {
+			return true
+		}
+		letter, digit := false, false
+		for _, r := range m[1] {
+			if r >= '0' && r <= '9' {
+				digit = true
+			} else {
+				letter = true
+			}
+		}
+		if letter && digit {
+			return true
+		}
+	}
+	return false
+}
 
 // cleanRelayText returns the exact text a relay delivers: control
 // characters removed, at most two newlines in a row, trimmed, and stable
@@ -93,6 +134,9 @@ func cleanRelayText(raw string) (string, error) {
 	}
 	if text == "" || utf8.RuneCountInString(text) > maxRelayRunes || channels.SanitizeOutgoingText(text) != text {
 		return "", errRelayText
+	}
+	if looksLikeApproval(text) {
+		return "", errRelayCodeLike
 	}
 	return text, nil
 }
@@ -119,22 +163,40 @@ func (r *relayView) People(context.Context) ([]types.SharedPerson, error) {
 	return out, nil
 }
 
-// resolve finds the person raw names (an id or a display name) among the
-// people c may see; ok false when nobody matches.
-func (c householdCaller) resolve(raw string, now time.Time) (types.SharedPerson, bool) {
+// resolve finds the person raw names among the people c may see: an id
+// first, else a display name (case-insensitive). Two people with that
+// name are refused (errAmbiguous), so a message never goes to the wrong
+// one (review L3).
+func (c householdCaller) resolve(raw string, now time.Time) (types.SharedPerson, error) {
 	raw = strings.TrimSpace(raw)
-	for _, p := range c.people(now) {
-		if p.ID == raw || strings.EqualFold(p.DisplayName, raw) {
-			return p, true
+	people := c.people(now)
+	for _, p := range people {
+		if p.ID == raw {
+			return p, nil
 		}
 	}
-	return types.SharedPerson{}, false
+	var found []types.SharedPerson
+	for _, p := range people {
+		if strings.EqualFold(p.DisplayName, raw) {
+			found = append(found, p)
+		}
+	}
+	switch len(found) {
+	case 0:
+		return types.SharedPerson{}, errNoPerson
+	case 1:
+		return found[0], nil
+	}
+	return types.SharedPerson{}, errAmbiguous
 }
 
 // recipient checks that c may send to raw now and returns them.
 func (r *relayView) recipient(c householdCaller, raw string) (principal.Principal, string, error) {
-	person, ok := c.resolve(raw, r.h.now())
-	if !ok || person.You {
+	person, err := c.resolve(raw, r.h.now())
+	if err != nil {
+		return principal.Principal{}, "", err
+	}
+	if person.You {
 		return principal.Principal{}, "", errNoPerson
 	}
 	if !person.Relay {
@@ -160,22 +222,32 @@ func (h *household) muted(ctx context.Context, to, from principal.Principal) (bo
 	return s.Muted(ctx, to, from)
 }
 
-// allowRelay counts one relay request of sender against limit per hour.
-func (h *household) allowRelay(sender string, limit int, now time.Time) bool {
-	h.relayMu.Lock()
-	defer h.relayMu.Unlock()
-	kept := h.relayLog[sender][:0]
-	for _, t := range h.relayLog[sender] {
-		if now.Sub(t) < relayWindow {
-			kept = append(kept, t)
+// admitRelay counts one relay request of c's principal against the
+// household's hourly limit, persisted: a member's in their usage ledger,
+// the owner's in shared.db (review L2). Refused requests count too.
+func (h *household) admitRelay(ctx context.Context, c householdCaller) error {
+	limit := c.hh.Settings.RelayPerHour
+	if c.p.IsMember() {
+		if err := h.reg.AdmitRelay(c.member, limit); err != nil {
+			if errors.Is(err, members.ErrRelayRate) {
+				return errRelayRate
+			}
+			return h.safeErr(c.p, "relay.rate", err)
 		}
+		return nil
 	}
-	if len(kept) >= limit {
-		h.relayLog[sender] = kept
-		return false
+	s, err := h.openStore(true)
+	if err != nil {
+		return h.safeErr(c.p, "relay.rate", err)
 	}
-	h.relayLog[sender] = append(kept, now)
-	return true
+	ok, err := s.AdmitRelay(ctx, c.p.ID, limit, h.now())
+	if err != nil {
+		return h.safeErr(c.p, "relay.rate", err)
+	}
+	if !ok {
+		return errRelayRate
+	}
+	return nil
 }
 
 func (r *relayView) auditRelay(ctx context.Context, action, to string, bytes int, ok bool, reason string) {
@@ -184,8 +256,10 @@ func (r *relayView) auditRelay(ctx context.Context, action, to string, bytes int
 }
 
 // check runs every pre-delivery check; it is run at request and again at
-// delivery, when anything may have changed.
-func (r *relayView) check(ctx context.Context, rawTo string) (householdCaller, principal.Principal, string, error) {
+// delivery, when anything may have changed. At request, the rate is
+// counted (rate) before muting and reachability are looked at, so asking
+// cannot be used to poll whether someone is reachable (review L1).
+func (r *relayView) check(ctx context.Context, rawTo string, rate bool) (householdCaller, principal.Principal, string, error) {
 	c, err := r.h.caller(r.p)
 	if err != nil {
 		return c, principal.Principal{}, "", err
@@ -193,6 +267,11 @@ func (r *relayView) check(ctx context.Context, rawTo string) (householdCaller, p
 	to, name, err := r.recipient(c, rawTo)
 	if err != nil {
 		return c, to, name, err
+	}
+	if rate {
+		if err := r.h.admitRelay(ctx, c); err != nil {
+			return c, to, name, err
+		}
 	}
 	if m, err := r.h.muted(ctx, to, r.p); err != nil {
 		return c, to, name, r.h.safeErr(r.p, "relay.muted", err)
@@ -210,25 +289,22 @@ func (r *relayView) Send(ctx context.Context, rawTo, rawText string) (types.Rela
 	if err != nil {
 		return types.RelayResult{}, err
 	}
-	c, to, toName, err := r.check(ctx, rawTo)
+	if !liveTurn(ctx) || r.h.approvals == nil {
+		r.auditRelay(ctx, "relay.refused", "", len(text), false, "no person in the turn")
+		return types.RelayResult{}, errRelayConfirm
+	}
+	c, to, toName, err := r.check(ctx, rawTo, true)
 	if err != nil {
 		r.auditRelay(ctx, "relay.refused", to.ID, len(text), false, err.Error())
 		return types.RelayResult{}, err
 	}
-	if o, ok := approval.OriginFrom(ctx); !ok || !o.Interactive || r.h.approvals == nil {
-		r.auditRelay(ctx, "relay.refused", to.ID, len(text), false, "not interactive")
-		return types.RelayResult{}, errRelayConfirm
-	}
-	if !r.h.allowRelay(r.p.ID, c.hh.Settings.RelayPerHour, r.h.now()) {
-		r.auditRelay(ctx, "relay.refused", to.ID, len(text), false, "rate")
-		return types.RelayResult{}, errRelayRate
-	}
 	fromName := c.nameOf(r.p.ID)
+	shownTo := fmt.Sprintf("%s (%s)", toName, to.ID)
 	action := approval.Action{
 		Kind:  "relay.send",
-		Title: "Send this message to " + toName,
+		Title: "Send this message to " + shownTo,
 		Fields: []approval.Field{
-			{Name: "To", Value: toName},
+			{Name: "To", Value: shownTo},
 			{Name: "Message (delivered exactly as shown)", Value: text},
 		},
 		Audit:       map[string]string{"to": to.ID, "bytes": strconv.Itoa(len(text))},
@@ -239,7 +315,7 @@ func (r *relayView) Send(ctx context.Context, rawTo, rawText string) (types.Rela
 		if t.Principal != sender.ID {
 			return "", errRelayConfirm
 		}
-		return r.deliver(ectx, rawTo, to, fromName, text)
+		return r.deliver(ectx, to, fromName, text)
 	}
 	t, err := r.h.approvals.Request(ctx, action, exec)
 	if err != nil {
@@ -252,8 +328,8 @@ func (r *relayView) Send(ctx context.Context, rawTo, rawText string) (types.Rela
 
 // deliver runs after the sender confirmed: every check again, then the
 // notice to the recipient's channels and their inbox.
-func (r *relayView) deliver(ctx context.Context, rawTo string, to principal.Principal, fromName, text string) (string, error) {
-	_, again, name, err := r.check(ctx, rawTo)
+func (r *relayView) deliver(ctx context.Context, to principal.Principal, fromName, text string) (string, error) {
+	_, again, name, err := r.check(ctx, to.ID, false)
 	if err == nil && again != to {
 		err = errNoPerson
 	}
@@ -305,8 +381,14 @@ func (r *relayView) Mute(ctx context.Context, rawSender string, on bool) error {
 	if err != nil {
 		return err
 	}
-	person, ok := c.resolve(rawSender, r.h.now())
-	if !ok || person.You {
+	if !on && !humanPresent(ctx) {
+		return errNotLive
+	}
+	person, err := c.resolve(rawSender, r.h.now())
+	if err != nil {
+		return err
+	}
+	if person.You {
 		return errNoPerson
 	}
 	from, err := principal.Parse(person.ID)

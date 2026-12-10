@@ -52,10 +52,8 @@ func memberCatalog(ctx context.Context, session *sessions.Session, tools []Tool)
 // leaves tool name out: member-only tools always, household tools without
 // the turn's sharing switch.
 func hiddenFromOwner(ctx context.Context, p principal.Principal, name string) bool {
-	if principal.MemberOnly(name) {
-		return true
-	}
-	return principal.IsSharingTool(name) && !principal.ToolAllowedIn(ctx, p, name)
+	// The same decision Registry.ExecuteTool applies (review L7).
+	return !principal.ToolAllowedIn(ctx, p, name)
 }
 
 // withoutHidden copies tools without the hidden ones; first is the index

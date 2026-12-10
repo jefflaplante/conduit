@@ -169,7 +169,7 @@ func (a *ConduitAgentWithIntegration) BuildSystemPrompt(ctx context.Context, ses
 	if m := memberFor(ctx, session); m.IsMember() {
 		cacheKey += ":p=" + m.ID
 		// Phase 2: memory on or off changes the member's prompt.
-		if principal.MemoryEnabled(ctx) {
+		if principal.MemoryEnabled(ctx, m) {
 			cacheKey += ":mem"
 		}
 		// Phase 3: sharing on adds the household tools and notes.

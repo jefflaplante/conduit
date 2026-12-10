@@ -49,9 +49,10 @@ type SharedService interface {
 	CheckItem(ctx context.Context, id string, checked bool) (SharedItemView, error)
 	Delete(ctx context.Context, id string) error
 	// Published and SetPublished are the owner's published household
-	// notes; a member's view refuses both.
+	// notes; a member's view refuses both. SetPublished writes nothing: it
+	// asks the owner to confirm the exact text and returns the code.
 	Published(ctx context.Context) (string, error)
-	SetPublished(ctx context.Context, text string) (int, error)
+	SetPublished(ctx context.Context, text string) (string, error)
 }
 
 // RelayMessage is one received relay as its recipient's agent sees it.

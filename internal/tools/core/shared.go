@@ -46,6 +46,9 @@ Actions:
 - append_item: add an entry to a list (text)
 - check_item: tick an entry (checked: false to untick)
 - delete: remove an item (its author or the owner)
+- kind "published" (the owner only): get, or create/update/delete the household notes every member sees; nothing is saved until the owner confirms the exact text
+
+Changes need the person in this conversation: a scheduled or resumed turn can only read.
 
 Write, change or delete only when the person you are talking with asks for it in this conversation, and tell them what you did. Never copy anything from their private notes, memory or conversation into the household space unless they ask. Items have size limits; a refused write says which.`
 }
@@ -139,6 +142,8 @@ func (t *SharedTool) Execute(ctx context.Context, args map[string]interface{}) (
 	action, _ := args["action"].(string)
 	id, _ := args["id"].(string)
 	kind, _ := args["kind"].(string)
+	// Every result may carry other people's words (review M3).
+	types.NoteUntrustedSource(ctx, types.UntrustedHousehold)
 	if kind == "published" {
 		return t.published(ctx, svc, action, args), nil
 	}
@@ -268,14 +273,13 @@ func (t *SharedTool) published(ctx context.Context, svc types.SharedService, act
 		} else if strings.TrimSpace(text) == "" {
 			return sharedFailure("text is required (delete clears the published notes)")
 		}
-		n, err := svc.SetPublished(ctx, text)
+		code, err := svc.SetPublished(ctx, text)
 		if err != nil {
 			return sharedFailure(err.Error())
 		}
-		if n == 0 {
-			return &types.ToolResult{Success: true, Content: "Published household notes cleared."}
-		}
-		return &types.ToolResult{Success: true, Content: fmt.Sprintf("Published household notes saved (%d bytes); members see them from their next turn.", n)}
+		return &types.ToolResult{Success: true, Content: fmt.Sprintf(
+			"Not saved yet. The owner was shown the full text with code %s; it is saved only when they reply YES %s (NO %s cancels). Ask them to check it and confirm.",
+			code, code, code)}
 	}
 	return sharedFailure("kind published supports get, create, update and delete")
 }

@@ -2,6 +2,11 @@ package gateway
 
 import (
 	"context"
+	"fmt"
+	"strconv"
+	"strings"
+
+	"conduit/internal/approval"
 
 	"conduit/internal/members"
 	"conduit/internal/principal"
@@ -95,6 +100,9 @@ func (v *sharedView) Search(ctx context.Context, query string, limit int) ([]typ
 }
 
 func (v *sharedView) Create(ctx context.Context, in shared.NewItem) (types.SharedItemView, error) {
+	if !humanPresent(ctx) {
+		return types.SharedItemView{}, errNotLive
+	}
 	c, err := v.h.caller(v.p)
 	if err != nil {
 		return types.SharedItemView{}, err
@@ -115,6 +123,9 @@ func (v *sharedView) Create(ctx context.Context, in shared.NewItem) (types.Share
 }
 
 func (v *sharedView) Update(ctx context.Context, id string, u shared.Update) (types.SharedItemView, error) {
+	if !humanPresent(ctx) {
+		return types.SharedItemView{}, errNotLive
+	}
 	c, s, err := v.read()
 	if err == nil && s == nil {
 		err = shared.ErrNotFound
@@ -151,6 +162,9 @@ func (v *sharedView) Update(ctx context.Context, id string, u shared.Update) (ty
 }
 
 func (v *sharedView) AppendItem(ctx context.Context, listID, text string) (types.SharedItemView, error) {
+	if !humanPresent(ctx) {
+		return types.SharedItemView{}, errNotLive
+	}
 	c, s, err := v.read()
 	if err == nil && s == nil {
 		err = shared.ErrNotFound
@@ -171,6 +185,9 @@ func (v *sharedView) AppendItem(ctx context.Context, listID, text string) (types
 }
 
 func (v *sharedView) CheckItem(ctx context.Context, id string, checked bool) (types.SharedItemView, error) {
+	if !humanPresent(ctx) {
+		return types.SharedItemView{}, errNotLive
+	}
 	c, s, err := v.read()
 	if err == nil && s == nil {
 		err = shared.ErrNotFound
@@ -187,6 +204,9 @@ func (v *sharedView) CheckItem(ctx context.Context, id string, checked bool) (ty
 }
 
 func (v *sharedView) Delete(ctx context.Context, id string) error {
+	if !humanPresent(ctx) {
+		return errNotLive
+	}
 	_, s, err := v.read()
 	if err == nil && s == nil {
 		err = shared.ErrNotFound
@@ -221,18 +241,75 @@ func (v *sharedView) Published(context.Context) (string, error) {
 	return text, v.h.safeErr(v.p, "shared.published", err)
 }
 
-func (v *sharedView) SetPublished(ctx context.Context, text string) (int, error) {
+// SetPublished asks the owner, in their own live conversation, to confirm
+// the exact new published notes (review H1): they go into every member's
+// prompt, so the agent never writes them unattended. The prompt shows the
+// whole resulting text (or that the notes are removed), says that it
+// replaces the current text, and the confirmation is bound to that text
+// by its fingerprint; nothing is written until the owner replies. It
+// returns the confirmation code.
+func (v *sharedView) SetPublished(ctx context.Context, raw string) (string, error) {
 	if !v.p.IsOwner() {
-		return 0, errPublishedOnly
+		return "", errPublishedOnly
 	}
 	if _, err := v.h.caller(v.p); err != nil {
-		return 0, err
+		return "", err
 	}
-	n, err := shared.WritePublished(v.h.dir, text, members.MaxPublishedBytes)
+	if !liveTurn(ctx) || v.h.approvals == nil {
+		return "", errNotLive
+	}
+	text, err := shared.CleanText(raw)
 	if err != nil {
-		return 0, v.h.safeErr(v.p, "shared.publish", err)
+		return "", err
 	}
-	v.h.audit(members.Event{Event: members.EventSharedWrite, Principal: v.p.ID, Tool: "Shared", Action: "shared.publish",
-		Item: "published", Bytes: n, SessionKey: types.RequestSessionKey(ctx)})
-	return n, nil
+	text = strings.TrimSpace(text)
+	if len(text) > members.MaxPublishedBytes {
+		return "", fmt.Errorf("%w (%d bytes)", shared.ErrPublishedTooLarge, members.MaxPublishedBytes)
+	}
+	current, err := shared.ReadPublished(v.h.dir, members.MaxPublishedBytes)
+	if err != nil {
+		return "", v.h.safeErr(v.p, "shared.publish", err)
+	}
+	action := approval.Action{
+		Kind:        "shared.publish",
+		Audit:       map[string]string{"bytes": strconv.Itoa(len(text))},
+		Fingerprint: approval.Fingerprint("shared.publish", map[string]string{"text": text}),
+	}
+	switch {
+	case text == "":
+		action.Title = "Remove the household notes every member sees"
+		action.Fields = []approval.Field{{Name: "Effect", Value: fmt.Sprintf("the current notes (%d bytes) are deleted", len(current))}}
+	case current != "":
+		action.Title = "Replace the household notes every member sees"
+		action.Fields = []approval.Field{
+			{Name: "Effect", Value: fmt.Sprintf("the current notes (%d bytes) are replaced by the text below", len(current))},
+			{Name: "New notes, exactly as members will see them", Value: text},
+		}
+	default:
+		action.Title = "Publish household notes every member sees"
+		action.Fields = []approval.Field{{Name: "Notes, exactly as members will see them", Value: text}}
+	}
+	exec := func(ectx context.Context, t approval.Ticket) (string, error) {
+		if t.Principal != principal.OwnerID {
+			return "", errPublishedOnly
+		}
+		if _, err := v.h.caller(principal.Owner); err != nil {
+			return "", err
+		}
+		n, err := shared.WritePublished(v.h.dir, text, members.MaxPublishedBytes)
+		if err != nil {
+			return "", v.h.safeErr(v.p, "shared.publish", err)
+		}
+		v.h.audit(members.Event{Event: members.EventSharedWrite, Principal: principal.OwnerID, Tool: "Shared",
+			Action: "shared.publish", Item: "published", Bytes: n, SessionKey: t.SessionKey})
+		if n == 0 {
+			return "Household notes removed.", nil
+		}
+		return fmt.Sprintf("Household notes saved (%d bytes).", n), nil
+	}
+	t, err := v.h.approvals.Request(ctx, action, exec)
+	if err != nil {
+		return "", errRelayConfirm
+	}
+	return t.Code, nil
 }

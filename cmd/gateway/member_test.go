@@ -144,19 +144,25 @@ func TestMemberCLI_Sharing(t *testing.T) {
 	if _, err := run("household", "--relay-owner", "sometimes"); err == nil {
 		t.Fatal("bad --relay-owner accepted")
 	}
-	if out, _ := run("published"); !strings.Contains(out, "No household notes") {
-		t.Fatalf("published (none): %q", out)
+	if out, _ := run("household", "show"); !strings.Contains(out, "No household notes") {
+		t.Fatalf("show (none): %q", out)
 	}
-	if _, err := run("published", "--set", "-"); err != nil {
+	if _, err := run("household", "publish"); err == nil {
+		t.Fatal("publish without --file or --clear accepted")
+	}
+	if _, err := run("household", "publish", "--file", "-"); err != nil {
 		t.Fatal(err)
 	}
-	if out, _ := run("published"); !strings.Contains(out, "Trash day is Monday.") {
-		t.Fatalf("published: %q", out)
+	if out, _ := run("household", "show"); !strings.Contains(out, "Trash day is Monday.") {
+		t.Fatalf("show: %q", out)
 	}
-	if _, err := run("published", "--clear"); err != nil {
+	if out, err := run("household", "usage"); err != nil || !strings.Contains(out, "empty") {
+		t.Fatalf("usage with no items: %q %v", out, err)
+	}
+	if _, err := run("household", "publish", "--clear"); err != nil {
 		t.Fatal(err)
 	}
-	if out, _ := run("published"); !strings.Contains(out, "No household notes") {
-		t.Fatalf("published after clear: %q", out)
+	if out, _ := run("household", "show"); !strings.Contains(out, "No household notes") {
+		t.Fatalf("show after clear: %q", out)
 	}
 }

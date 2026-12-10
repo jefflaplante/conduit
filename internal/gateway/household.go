@@ -40,7 +40,39 @@ var (
 	errPublishedOnly = errors.New("only the owner can publish household notes")
 	errHouseholdDown = errors.New("the household space could not be read or written right now")
 	errNoPerson      = errors.New("that is not someone in the household you can reach")
+	errNotLive       = errors.New("changes to the household need the person in this conversation; this turn can only read")
+	errAmbiguous     = errors.New("more than one person has that name; use their id (see the people action)")
 )
+
+// liveTurn reports whether a person is in this turn now: an interactive
+// origin that is neither a wake (sub-agent results, scheduled wakes) nor a
+// turn resumed after a restart (review M1). Turns without one (cron,
+// heartbeat, wakes, resumes) may read the household space but never
+// change it, publish, send or unmute.
+func liveTurn(ctx context.Context) bool {
+	o, ok := approval.OriginFrom(ctx)
+	if !ok || !o.Interactive || o.Source == types.WakeSourceRestartResume {
+		return false
+	}
+	return types.WakeSource(ctx) == ""
+}
+
+type clientActionKey struct{}
+
+// withClientAction marks ctx as a person's own tap in a shared.v1 client
+// (shared_delete, relay_mute): a human action, though not a turn.
+func withClientAction(ctx context.Context) context.Context {
+	return context.WithValue(ctx, clientActionKey{}, true)
+}
+
+// humanPresent reports whether a change in ctx was asked for by a person
+// now: a live turn or a client tap.
+func humanPresent(ctx context.Context) bool {
+	if on, _ := ctx.Value(clientActionKey{}).(bool); on {
+		return true
+	}
+	return liveTurn(ctx)
+}
 
 // householdCaller is who a household call acts for, with the registry
 // view it was checked against.
@@ -67,13 +99,10 @@ type household struct {
 	mu     sync.Mutex
 	store  *shared.Store
 	closed bool
-
-	relayMu  sync.Mutex
-	relayLog map[string][]time.Time
 }
 
 func newHousehold(reg *members.Store, audit func(members.Event), logger *slog.Logger) *household {
-	h := &household{reg: reg, audit: audit, logger: logger, now: time.Now, relayLog: map[string][]time.Time{}}
+	h := &household{reg: reg, audit: audit, logger: logger, now: time.Now}
 	if reg != nil {
 		h.dir = shared.Dir(reg.Root())
 	}
@@ -289,7 +318,8 @@ func (h *household) safeErr(p principal.Principal, op string, err error) error {
 		shared.ErrKind, shared.ErrNotList, shared.ErrNotEntry, shared.ErrEmpty, shared.ErrText, shared.ErrTitleLong,
 		shared.ErrItemTooLarge, shared.ErrTooManyItems, shared.ErrAuthorFull, shared.ErrStoreFull, shared.ErrListFull,
 		shared.ErrPublishedTooLarge, errNoSharing, errPublishedOnly, errNoPerson, errRelayText, errRelayMuted,
-		errRelayUnreachable, errRelayRate, errRelayNotAllowed, errRelayConfirm} {
+		errRelayUnreachable, errRelayRate, errRelayNotAllowed, errRelayConfirm, errNotLive, errAmbiguous,
+		errRelayCodeLike} {
 		if errors.Is(err, safe) {
 			return err
 		}

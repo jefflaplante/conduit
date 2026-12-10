@@ -76,3 +76,49 @@ func TestHouseholdFromRegistry(t *testing.T) {
 		t.Fatalf("bad household accepted: %v", err)
 	}
 }
+
+// Review M2: bidi overrides, isolates and zero-width characters cannot be
+// part of a display name or the owner's name (they could reorder an
+// approval prompt or a notice).
+func TestDisplayNameRefusesFormatCharacters(t *testing.T) {
+	for _, name := range []string{"Ana\u202e", "\u2066Bo", "C\u200by", "\ufeffDee"} {
+		f := &File{}
+		if _, err := f.Add("m_x", name, KindMember, time.Now(), nil); err == nil {
+			t.Errorf("display name %q accepted", name)
+		}
+		if err := f.SetOwnerName(name); err == nil {
+			t.Errorf("owner name %q accepted", name)
+		}
+	}
+}
+
+// Review L2: a member's relay requests are counted in their usage ledger,
+// so a restart does not reset the hourly limit.
+func TestAdmitRelayPersists(t *testing.T) {
+	root := t.TempDir()
+	f := &File{}
+	m, err := f.Add("m_ana", "Ana", KindMember, time.Now(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Save(Path(root), f); err != nil {
+		t.Fatal(err)
+	}
+	s := NewStore(root)
+	for i := 0; i < 3; i++ {
+		if err := s.AdmitRelay(m, 3); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.AdmitRelay(m, 3); !errors.Is(err, ErrRelayRate) {
+		t.Fatalf("fourth relay: %v", err)
+	}
+	if err := NewStore(root).AdmitRelay(m, 3); !errors.Is(err, ErrRelayRate) {
+		t.Fatalf("a new store forgot the count: %v", err)
+	}
+	later := NewStore(root)
+	later.SetClock(func() time.Time { return time.Now().Add(2 * time.Hour) })
+	if err := later.AdmitRelay(m, 3); err != nil {
+		t.Fatalf("an hour later: %v", err)
+	}
+}

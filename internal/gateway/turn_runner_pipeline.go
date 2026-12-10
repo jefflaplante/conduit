@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"conduit/internal/ai"
@@ -183,6 +184,9 @@ func (r *TurnRunner) runLocked(ctx, parentCtx context.Context, req TurnRequest, 
 	// conduit-2xmt: side calls made at ingress (photo transcription) share
 	// the same accounting — they are part of this turn's cost too.
 	sideCalls.Add(req.IngestSideCalls)
+	// Review M3: Shared and Relay note when this turn read other people's
+	// text, so the reply can be marked in the transcript.
+	ctx, untrusted := types.WithUntrustedSources(ctx)
 
 	modelOverride := session.Context["model"]
 	providerOverride := session.Context["provider"]
@@ -280,7 +284,13 @@ func (r *TurnRunner) runLocked(ctx, parentCtx context.Context, req TurnRequest, 
 			stored = channels.SanitizeOutgoingText(stored)
 		}
 		if stored != "" {
-			if _, aerr := r.sessions.AddMessage(key, "assistant", stored, nil); aerr != nil {
+			// A reply written after reading household text is marked
+			// (review M3): it may quote another person's words.
+			var md map[string]string
+			if src := untrusted.List(); len(src) > 0 {
+				md = map[string]string{types.MetaUntrustedSources: strings.Join(src, ",")}
+			}
+			if _, aerr := r.sessions.AddMessage(key, "assistant", stored, md); aerr != nil {
 				r.logger.Error("turn: error saving AI message", "session_key", key, "error", aerr)
 			}
 		}

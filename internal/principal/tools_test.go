@@ -82,7 +82,7 @@ func TestEffective(t *testing.T) {
 // the switch on the context they are refused.
 func TestToolAllowedIn_Memory(t *testing.T) {
 	ana, _ := Member("m_ana")
-	off := context.Background()
+	off := With(context.Background(), ana)
 	on := WithMemory(off, true)
 	for _, n := range []string{"Notes", "Brain", "MemorySearch", "memory_search"} {
 		if ToolAllowedIn(off, ana, n) || ToolAllowedIn(WithMemory(off, false), ana, n) {
@@ -94,6 +94,11 @@ func TestToolAllowedIn_Memory(t *testing.T) {
 	}
 	if !ToolAllowedIn(off, ana, "WebSearch") {
 		t.Error("non-memory tool refused")
+	}
+	// Review L7: the switch is bound to the member it was set for.
+	bo, _ := Member("m_bo")
+	if ToolAllowedIn(on, bo, "Notes") || ToolAllowedIn(WithMemory(context.Background(), true), ana, "Notes") {
+		t.Error("a memory switch applied to another principal")
 	}
 	if !ToolAllowedIn(off, Owner, "Brain") || ToolAllowedIn(on, Owner, "Notes") {
 		t.Error("owner memory tools changed")

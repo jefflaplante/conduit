@@ -90,7 +90,7 @@ Members are kept in <data_dir>/members/members.json. Before adding the
 first member, review SOUL.md: it is shown to members.`,
 	}
 	cmd.AddCommand(memberAddCmd(), memberListCmd(), memberSetDisabledCmd(true), memberSetDisabledCmd(false),
-		memberSetCmd(), memberRemoveCmd(), memberInviteCmd(), memberAuditCmd(), memberHouseholdCmd(), memberPublishedCmd())
+		memberSetCmd(), memberRemoveCmd(), memberInviteCmd(), memberAuditCmd(), memberHouseholdCmd())
 	return cmd
 }
 

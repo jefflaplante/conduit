@@ -162,3 +162,26 @@ func TestOwnerPromptHouseholdTools(t *testing.T) {
 		t.Fatal("owner prompt read the published notes")
 	}
 }
+
+// Goldens for the owner's Tooling section (review): without members the
+// registered household tools are not listed; once the household has
+// members (the owner's sharing switch) they are, after the owner's other
+// tools, and nothing else changes.
+func TestOwnerToolingGoldens(t *testing.T) {
+	wsDir := memberCanaryWorkspace(t)
+	tools := []ai.Tool{{Name: "Bash"}, {Name: "Read"}, {Name: "Brain"}, {Name: "WebSearch"}, {Name: "Message"},
+		{Name: "Notes"}, {Name: "skill_email"}, {Name: "Shared"}, {Name: "Relay"}}
+	pb := newMemberTestBuilderWith(t, wsDir, tools)
+	owner := principal.With(context.Background(), principal.Owner)
+	for _, c := range []struct {
+		ctx    context.Context
+		golden string
+	}{
+		{owner, "owner_tooling_golden.txt"},
+		{principal.WithSharing(owner, true), "owner_tooling_household_golden.txt"},
+	} {
+		if got, want := pb.buildToolingSectionFor(c.ctx), readGolden(t, c.golden); got != want {
+			t.Fatalf("%s differs:\n----- generated -----\n%s----- end -----", c.golden, got)
+		}
+	}
+}

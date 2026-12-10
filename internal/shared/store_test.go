@@ -236,7 +236,7 @@ func TestCapsAndValidation(t *testing.T) {
 	}
 	// Control characters are stripped; the author is never stored in the
 	// audience; "all" wins.
-	it, err := s.Create(ctx, bo, NewItem{Kind: KindNote, Title: "a\x1b[31mb", Body: "x\ry z", Audience: []string{"m_bo", "owner", "owner"}}, caps, now)
+	it, err := s.Create(ctx, bo, NewItem{Kind: KindNote, Title: "a\x1b[31mb", Body: "x\ry\u2028z", Audience: []string{"m_bo", "owner", "owner"}}, caps, now)
 	if err != nil || it.Title != "a[31mb" || it.Body != "xyz" || strings.Join(it.Audience, ",") != "owner" {
 		t.Fatalf("cleaned %+v %v", it, err)
 	}
@@ -349,5 +349,104 @@ func TestPublished(t *testing.T) {
 	}
 	if text, _ := ReadPublished(dir, 100); text != "" {
 		t.Fatalf("cleared %q", text)
+	}
+}
+
+// Review L6: someone taken off a list's audience loses their entries on
+// it; the list's author keeps theirs, the others in the audience keep
+// theirs.
+func TestAudienceChangeDropsRemovedEntries(t *testing.T) {
+	s, _ := openTest(t)
+	ctx := context.Background()
+	list := mustCreate(t, s, ana, NewItem{Kind: KindList, Title: "chores", Audience: []string{"m_bo", "owner"}})
+	for _, p := range []principal.Principal{ana, bo, principal.Owner} {
+		if _, err := s.AppendItem(ctx, p, list.ID, "entry by "+p.ID, caps, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	aud := []string{"owner"}
+	l, err := s.Update(ctx, ana, list.ID, Update{Audience: &aud}, caps, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var authors []string
+	for _, e := range l.Entries {
+		authors = append(authors, e.Author)
+	}
+	if strings.Join(authors, ",") != "m_ana,owner" {
+		t.Fatalf("entries after removing bo: %v", authors)
+	}
+	if hits, _ := s.Search(ctx, principal.Owner, "m_bo", 0); len(hits) != 0 {
+		t.Fatalf("bo's entry is still searchable: %+v", hits)
+	}
+}
+
+// Review L5: after a purge nothing of the purged text is left in the
+// index or in the database files.
+func TestPurgeLeavesNoText(t *testing.T) {
+	s, dir := openTest(t)
+	ctx := context.Background()
+	for i := 0; i < 20; i++ {
+		mustCreate(t, s, ana, NewItem{Kind: KindNote, Title: "zebrapurgecanary", Body: strings.Repeat("zebrapurgecanary ", 20)})
+	}
+	mustCreate(t, s, bo, NewItem{Kind: KindNote, Title: "keep"})
+	if _, err := s.PurgePrincipal(ctx, "m_ana"); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM items_fts WHERE items_fts MATCH 'zebrapurgecanary'`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("index still matches the purged text: %d %v", n, err)
+	}
+	for _, name := range []string{DBFile, DBFile + "-wal"} {
+		raw, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(raw), "zebrapurgecanary") {
+			t.Fatalf("%s still holds the purged text", name)
+		}
+	}
+	if u, err := s.Usage(ctx); err != nil || len(u) != 1 || u[0].Author != "m_bo" || u[0].Items != 1 {
+		t.Fatalf("usage after purge: %+v %v", u, err)
+	}
+}
+
+// Review L2: the owner's relay requests are counted in shared.db.
+func TestAdmitRelayOwner(t *testing.T) {
+	s, dir := openTest(t)
+	ctx := context.Background()
+	for i := 0; i < 2; i++ {
+		if ok, err := s.AdmitRelay(ctx, "owner", 2, now); err != nil || !ok {
+			t.Fatalf("relay %d: %v %v", i, ok, err)
+		}
+	}
+	if ok, _ := s.AdmitRelay(ctx, "owner", 2, now); ok {
+		t.Fatal("third relay within the hour admitted")
+	}
+	s.Close()
+	s2, err := Open(dir, database.BuildDSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s2.Close()
+	if ok, _ := s2.AdmitRelay(ctx, "owner", 2, now); ok {
+		t.Fatal("reopening forgot the count")
+	}
+	if ok, _ := s2.AdmitRelay(ctx, "owner", 2, now.Add(2*time.Hour)); !ok {
+		t.Fatal("an hour later still refused")
+	}
+}
+
+// Review M2: format characters (bidi overrides and isolates, zero-width,
+// BOM) never survive in titles or bodies.
+func TestCleanTextDropsFormatCharacters(t *testing.T) {
+	s, _ := openTest(t)
+	in := NewItem{Kind: KindNote, Title: "pay \u202eexe.txt", Body: "a\u2066b\u2069c\u200bd\ufeffe"}
+	it, err := s.Create(context.Background(), ana, in, caps, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if it.Title != "pay exe.txt" || it.Body != "abcde" {
+		t.Fatalf("cleaned %q %q", it.Title, it.Body)
 	}
 }

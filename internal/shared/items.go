@@ -382,6 +382,15 @@ func (s *Store) Update(ctx context.Context, caller principal.Principal, id strin
 		if err := setAudience(ctx, tx, id, aud); err != nil {
 			return Item{}, err
 		}
+		// Someone taken off a list's audience loses their entries on it
+		// (they could no longer see or delete them): entries stay only for
+		// the list's author and the people still in the audience.
+		if f.item.Kind == KindList && !all {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM items WHERE parent_id = ? AND author != ?
+				AND author NOT IN (SELECT principal FROM audience WHERE item_id = ?)`, id, f.item.Author, id); err != nil {
+				return Item{}, err
+			}
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return Item{}, err

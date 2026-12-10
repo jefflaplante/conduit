@@ -45,18 +45,16 @@ func (r *Registry) SetMemberToolGate(g MemberToolGate) {
 func (r *Registry) memberRefusal(ctx context.Context, name string) (*types.ToolResult, principal.Principal, MemberToolGate) {
 	p, _ := principal.From(ctx)
 	if !p.IsMember() {
-		// Member-only tools (Notes) do not exist for the owner or the
-		// system: their notes are the workspace's memory files.
-		if principal.MemberOnly(name) {
-			return types.NewErrorResult("tool_disabled",
-				fmt.Sprintf("tool '%s' is only available in a household member's conversation", name)), p, nil
-		}
-		// The household tools (Shared, Relay) need the turn's sharing
-		// switch: the owner's turns have it once the household has
-		// members; the system's never do.
-		if principal.IsSharingTool(name) && !principal.ToolAllowedIn(ctx, p, name) {
-			return types.NewErrorResult("tool_disabled",
-				fmt.Sprintf("tool '%s' is not available in this conversation", name)), p, nil
+		// One decision for the catalog and here (principal.ToolAllowedIn,
+		// review L7): member-only tools (Notes) do not exist for the owner
+		// or the system, and the household tools need the turn's sharing
+		// switch (never the system's).
+		if !principal.ToolAllowedIn(ctx, p, name) {
+			msg := fmt.Sprintf("tool '%s' is not available in this conversation", name)
+			if principal.MemberOnly(name) {
+				msg = fmt.Sprintf("tool '%s' is only available in a household member's conversation", name)
+			}
+			return types.NewErrorResult("tool_disabled", msg), p, nil
 		}
 		return nil, p, nil
 	}

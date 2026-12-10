@@ -81,12 +81,10 @@ func (pb *PromptBuilder) buildToolingSectionFor(ctx context.Context) string {
 			skillTools++
 			continue
 		}
-		// Member-only tools (Notes) are not the owner's (multi-user
-		// phase 2); the catalog leaves them out too.
-		if principal.MemberOnly(tool.Name) {
-			continue
-		}
-		if principal.IsSharingTool(tool.Name) && !principal.ToolAllowedIn(ctx, p, tool.Name) {
+		// The same decision as the catalog and ExecuteTool: member-only
+		// tools (Notes) are never the owner's, the household tools only
+		// with the turn's sharing switch.
+		if !principal.ToolAllowedIn(ctx, p, tool.Name) {
 			continue
 		}
 		toolNames = append(toolNames, tool.Name)

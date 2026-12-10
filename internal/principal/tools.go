@@ -151,20 +151,23 @@ func IsMemoryTool(name string) bool { return memoryTools[normalizeTool(name)] }
 
 type memoryKey struct{}
 
-// WithMemory records whether the turn's member has memory turned on.
+// WithMemory records whether the member on ctx (set it first, With) has
+// memory turned on. Like the sharing switch, it is bound to that
+// principal (review L7).
 func WithMemory(ctx context.Context, on bool) context.Context {
-	return context.WithValue(ctx, memoryKey{}, on)
+	p, _ := From(ctx)
+	return context.WithValue(ctx, memoryKey{}, sharingSwitch{id: p.ID, on: on})
 }
 
-// MemoryEnabled reports whether ctx's member has memory turned on. A
-// context without the switch (a side call, a path that lost it) has none:
-// fail closed.
-func MemoryEnabled(ctx context.Context) bool {
+// MemoryEnabled reports whether member p has memory turned on in ctx: the
+// switch is on and was set for p. A context without the switch (a side
+// call, a path that lost it) has none: fail closed.
+func MemoryEnabled(ctx context.Context, p Principal) bool {
 	if ctx == nil {
 		return false
 	}
-	on, _ := ctx.Value(memoryKey{}).(bool)
-	return on
+	sw, _ := ctx.Value(memoryKey{}).(sharingSwitch)
+	return sw.on && sw.id == p.ID && p.IsMember()
 }
 
 // ToolAllowedIn is ToolAllowed for work in ctx: a member's memory tools
@@ -178,5 +181,5 @@ func ToolAllowedIn(ctx context.Context, p Principal, name string) bool {
 	if IsSharingTool(name) && !SharingEnabled(ctx, p) {
 		return false
 	}
-	return !p.IsMember() || !IsMemoryTool(name) || MemoryEnabled(ctx)
+	return !p.IsMember() || !IsMemoryTool(name) || MemoryEnabled(ctx, p)
 }

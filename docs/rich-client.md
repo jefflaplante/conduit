@@ -1830,8 +1830,9 @@ conversations stay their own.
   space at 64 MiB, and audited as `shared_write` in `logs/principals.jsonl`
   (author, session, item id, bytes; never text).
 - **Published household notes**: `members/shared/published.md`, written only
-  by the owner (`conduit member published --set FILE`, or the owner's agent
-  with Shared `kind: "published"`). Members with sharing on see it, fenced
+  by the owner (`conduit member household publish --file FILE`, or the
+  owner's agent with Shared `kind: "published"` after the owner confirms
+  the exact text). Members with sharing on see it, fenced
   and cut to 4000 characters and 60 lines, in their prompt; it starts
   absent and is never generated. Nothing else shared ever enters a prompt:
   Shared and Relay results reach the model only inside the untrusted
@@ -1846,8 +1847,9 @@ conversations stay their own.
   Relay `inbox` (last 50, 30 days). A recipient with no connected
   `shared.v1` client and no paired chat is refused with an error: nothing
   is queued. Messages are at most 1000 characters (control characters
-  removed); each person may ask for 10 an hour (`conduit member household
-  --relay-per-hour`); recipients can `mute` a sender (persisted).
+  removed); each person may ask for 10 an hour, refusals included
+  (`conduit member household --relay-per-hour`); recipients can `mute` a
+  sender (persisted).
 - **Who takes part.** The owner, once the registry lists members; a member
   only with their sharing switch on (`conduit member add` sets it unless
   `--no-sharing`; members added before phase 3 have it off until `conduit
@@ -1861,11 +1863,61 @@ conversations stay their own.
   member"), `--relay-members on|off` (default on; needs names on),
   `--relay-owner on|off` (default on; the owner may always message a
   member), `--owner-name NAME` (default "the owner").
+- **Writes need a person.** Shared changes (create, update, entries,
+  delete, audience), published notes, Relay `send` and `unmute` run only in
+  a live turn: an interactive origin that is not a wake (sub-agent results,
+  scheduled wakes) or a turn resumed after a restart. Cron, heartbeat and
+  wake turns may read (enveloped) but never write. A `shared.v1` client's
+  `shared_delete` and `relay_mute` are a person's own taps and count as
+  present.
+- **Published notes from the agent need the owner's confirmation.** The
+  owner's agent may only propose them (Shared `kind: "published"`): the
+  owner is shown the whole resulting text (or that the notes are removed,
+  and that the new text replaces the current one) and the confirmation is
+  bound to that text. `conduit member household publish --file F|--clear`
+  and `conduit member household show` set and read them without the agent.
+- **Relay details.** Refused requests (muted, unreachable) count toward the
+  hourly rate, and the rate is checked before reachability, so asking
+  cannot poll presence; counters are persisted (a member's in their usage
+  ledger, the owner's in shared.db). A name that matches two people is
+  refused (use the id); the confirmation shows name and id. Text that looks
+  like an approval prompt or reply ("YES AB12CD", "APPROVAL NEEDED") is
+  refused. Telegram shows a relay as a fixed header line, `From <name>, via
+  <agent>:`, then every line of the text quoted with `> `.
+- **Text hygiene.** Titles, bodies, relay text, published notes and display
+  names lose (names: refuse) Unicode format characters: bidi overrides and
+  isolates, zero-width characters, BOM. The untrusted envelope defangs
+  markers after folding look-alikes (no-break and ideographic spaces,
+  format characters, fullwidth letters and brackets).
+- **Taking someone off a list** deletes their entries on it (they could no
+  longer see or delete them); the list's author keeps theirs.
+- **Usage without content:** `conduit member household usage` prints items
+  and bytes per author, never titles or text. A full space tells a member
+  to delete their own items. The owner still cannot read items shared
+  between members.
+- **What the envelope does not cover.** Shared and the relay inbox are the
+  only direct paths from one person's text to another person's agent, and
+  every such tool result is enveloped. The envelope is one hop: when an
+  agent quotes or summarizes that text in its reply, the reply is its own
+  words, stored in its own transcript and later seen by search, compaction
+  summaries and recall like any web content it quoted. Replies written
+  after a turn read household text are marked in the transcript
+  (`untrusted_sources: "household"` in the message metadata) so this can be
+  audited; they are not filtered. The REM cycle and Brain consolidation do
+  not read transcripts (they read daily logs and working memory), so there
+  is nothing to exclude there; the label is not yet used by compaction or
+  search.
+- Search ranks with FTS5 bm25 over the caller's visible items only; ranks
+  are never returned, and other people's items are not in the ranking.
 - `conduit member remove <name> --purge` deletes every item the member
   wrote (a list of theirs with all its entries), removes them from every
   audience and deletes their mutes and relayed messages either way. Items
-  others shared with them stay. `shared.db` is snapshotted by `conduit
-  backup` like the members' Brains.
+  others shared with them stay. The database is opened with
+  `secure_delete`, the FTS index uses `secure-delete` (SQLite 3.42+), and a
+  purge ends with an index merge, `VACUUM` and a WAL truncate, so the
+  purged text is not left in the files. `shared.db` is snapshotted by
+  `conduit backup` like the members' Brains (a backup made before the purge
+  still holds it).
 
 #### Frames (`shared.v1`)
 

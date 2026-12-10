@@ -55,3 +55,20 @@ func TestHouseholdFor(t *testing.T) {
 		t.Fatal("nil services")
 	}
 }
+
+func TestUntrustedSources(t *testing.T) {
+	NoteUntrustedSource(context.Background(), "x") // no collector: no-op
+	ctx, u := WithUntrustedSources(context.Background())
+	if len(u.List()) != 0 {
+		t.Fatal("fresh collector not empty")
+	}
+	NoteUntrustedSource(ctx, UntrustedHousehold)
+	NoteUntrustedSource(ctx, UntrustedHousehold)
+	if got := u.List(); len(got) != 1 || got[0] != "household" {
+		t.Fatalf("sources %v", got)
+	}
+	var none *UntrustedSources
+	if none.List() != nil {
+		t.Fatal("nil collector")
+	}
+}

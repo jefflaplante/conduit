@@ -9,10 +9,12 @@ import (
 	"time"
 
 	"conduit/internal/approval"
+	"conduit/internal/channels"
 	channelsTelegram "conduit/internal/channels/telegram"
 	"conduit/internal/principal"
 	"conduit/internal/protocol"
 	"conduit/internal/shared"
+	"conduit/internal/textfold"
 	"conduit/internal/tools/types"
 )
 
@@ -153,7 +155,7 @@ func (g *Gateway) handleSharedDelete(client *Client, msg *protocol.SharedDelete)
 		return
 	}
 	svc, _ := g.household.For(client.TurnPrincipal())
-	g.sendSharedResult(client, msg.RequestID, svc.Delete(context.Background(), msg.ItemID))
+	g.sendSharedResult(client, msg.RequestID, svc.Delete(withClientAction(context.Background()), msg.ItemID))
 }
 
 func (g *Gateway) handleRelayMute(client *Client, msg *protocol.RelayMute) {
@@ -161,7 +163,7 @@ func (g *Gateway) handleRelayMute(client *Client, msg *protocol.RelayMute) {
 		return
 	}
 	_, relay := g.household.For(client.TurnPrincipal())
-	g.sendSharedResult(client, msg.RequestID, relay.Mute(context.Background(), msg.Sender, msg.Muted))
+	g.sendSharedResult(client, msg.RequestID, relay.Mute(withClientAction(context.Background()), msg.Sender, msg.Muted))
 }
 
 // sharedTargets returns the shared.v1 connections of the principals in
@@ -235,6 +237,10 @@ func (g *Gateway) deliverRelay(_ context.Context, to principal.Principal, n rela
 	if err != nil {
 		return 0, err
 	}
+	// The sender as the recipient may see them (names hidden: "a
+	// household member", id "member").
+	n.FromName = c.nameOf(n.From)
+	n.Agent = textfold.DropFormat(n.Agent)
 	for _, cl := range g.sharedTargets(map[string]bool{to.ID: true}, false) {
 		g.sendToClient(cl, &protocol.RelayNotice{BaseMessage: sharedFrameBase(protocol.TypeRelayNotice, "rln"),
 			From: c.idFor(n.From), FromName: n.FromName, Agent: n.Agent, Text: n.Text, At: n.At.Format(time.RFC3339)})
@@ -242,13 +248,21 @@ func (g *Gateway) deliverRelay(_ context.Context, to principal.Principal, n rela
 	}
 	adapters, chats := g.relayTelegramChats(to)
 	var lastErr error
+	line := n.line()
+	if channels.SanitizeOutgoingText(line) != line {
+		// The chat would show something other than what was confirmed.
+		if len(adapters) > 0 && len(chats) > 0 {
+			lastErr = errRelayText
+		}
+		adapters = nil
+	}
 	for _, a := range adapters {
 		for _, chat := range chats {
 			err := g.channelManager.SendMessageSync(&protocol.OutgoingMessage{
 				BaseMessage: protocol.BaseMessage{Type: protocol.TypeOutgoingMessage, ID: fmt.Sprintf("relay_%d", time.Now().UnixNano()), Timestamp: time.Now()},
 				ChannelID:   a,
 				UserID:      chat,
-				Text:        n.line(),
+				Text:        line,
 				// Rendered verbatim, like an approval notice: the text
 				// is exactly what the sender confirmed.
 				Metadata: map[string]string{approval.MetaNotice: "1"},

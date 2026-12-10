@@ -96,6 +96,7 @@ func (t *RelayTool) Execute(ctx context.Context, args map[string]interface{}) (*
 			"Not sent yet. The person you are talking with was shown the exact message for %s with code %s; it is delivered only when they reply YES %s (NO %s cancels). Ask them to check the text and confirm.",
 			res.ToName, res.Code, res.Code, res.Code)}, nil
 	case "inbox":
+		types.NoteUntrustedSource(ctx, types.UntrustedHousehold)
 		msgs, err := svc.Inbox(ctx, intArg(args, "limit", 20))
 		if err != nil {
 			return sharedFailure(err.Error()), nil

@@ -24,6 +24,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 
 	"conduit/internal/principal"
 )
@@ -263,8 +264,8 @@ func cleanDisplayName(s string) (string, error) {
 		return "", errors.New("display name is required")
 	}
 	for _, r := range s {
-		if r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) || r == ' ' || r == ' ' {
-			return "", errors.New("display name must not contain control characters")
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) || unicode.Is(unicode.Cf, r) || r == ' ' || r == ' ' {
+			return "", errors.New("display name must not contain control or invisible format characters")
 		}
 	}
 	if len([]rune(s)) > maxDisplayName {

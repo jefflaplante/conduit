@@ -311,11 +311,17 @@ func TestHouseholdWritesAuditedAndCapped(t *testing.T) {
 		t.Fatalf("member published: %s", out)
 	}
 	octx := turnCtx(principal.Owner, true)
-	if out := fx.call(octx, "Shared", map[string]interface{}{"action": "update", "kind": "published", "text": "Trash day is Monday."}); !strings.Contains(out, "saved") {
+	if out := fx.call(octx, "Shared", map[string]interface{}{"action": "update", "kind": "published", "text": "Trash day is Monday."}); !strings.Contains(out, "Not saved yet") {
 		t.Fatalf("owner published: %s", out)
 	}
+	if fx.h.PublishedNotes(context.Background()) != "" {
+		t.Fatal("published notes written before the owner confirmed")
+	}
+	if _, err := fx.apr.execs[len(fx.apr.execs)-1](context.Background(), fx.apr.tickets[len(fx.apr.tickets)-1]); err != nil {
+		t.Fatal(err)
+	}
 	if fx.h.PublishedNotes(context.Background()) != "Trash day is Monday." {
-		t.Fatal("published notes not readable")
+		t.Fatal("published notes not readable after confirmation")
 	}
 	// Item size cap from the member's limits.
 	big := strings.Repeat("x", members.DefaultMaxSharedItemBytes+1)
@@ -365,7 +371,7 @@ func TestRelayConsentAndDelivery(t *testing.T) {
 	if err != nil || len(fx.sent) != 1 || fx.sent[0].Text != want || fx.sentTo[0] != "owner" {
 		t.Fatalf("delivery: %q %v %+v", res, err, fx.sent)
 	}
-	if line := fx.sent[0].line(); line != "Message from Ana via Rex: "+want {
+	if line := fx.sent[0].line(); line != relayHeader+"\nFrom Ana, via Rex:\n> Dinner at 7?[31m\n> \n> Bring bread." {
 		t.Fatalf("notice line %q", line)
 	}
 	// A ticket for someone else cannot run it.
@@ -442,19 +448,10 @@ func TestRelayConsentAndDelivery(t *testing.T) {
 			t.Fatalf("text %q accepted: %s", text, out)
 		}
 	}
-	// Rate limit per sender.
-	n := len(fx.apr.actions)
-	for i := 0; i < members.DefaultRelayPerHour+2; i++ {
-		fx.call(actx, "Relay", map[string]interface{}{"action": "send", "to": "owner", "text": fmt.Sprintf("m%d", i)})
-	}
-	if got := len(fx.apr.actions) - n; got != members.DefaultRelayPerHour-1 {
-		t.Fatalf("%d confirmations asked within the hour (limit %d, one used)", got, members.DefaultRelayPerHour)
-	}
 	// Settings: no relays to the owner.
 	f, _ := members.Load(members.Path(fx.root))
 	_ = f.SetHouseholdSwitch("relay_to_owner", false)
 	writeRegistry(t, fx.root, f)
-	fx.h.relayLog = map[string][]time.Time{}
 	if out := fx.call(actx, "Relay", map[string]interface{}{"action": "send", "to": "owner", "text": "hi"}); !strings.Contains(out, errRelayNotAllowed.Error()) {
 		t.Fatalf("relay to owner off: %s", out)
 	}

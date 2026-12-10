@@ -35,6 +35,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -89,7 +90,7 @@ var (
 	ErrItemTooLarge = errors.New("the item is larger than your limit for one shared item")
 	ErrTooManyItems = errors.New("you have as many shared items as your limit allows; delete one first")
 	ErrAuthorFull   = errors.New("your shared items use all the space your limit allows; delete some first")
-	ErrStoreFull    = errors.New("the household space is full; the owner has to make room")
+	ErrStoreFull    = errors.New("the household space is full; delete some of your own items (or ask the owner to make room)")
 	ErrListFull     = fmt.Errorf("a list has at most %d entries", MaxListEntries)
 	ErrNotDirectory = errors.New("the household space is not a plain directory")
 )
@@ -192,7 +193,9 @@ func Open(dir string, dsn func(path string) string) (*Store, error) {
 	if info, err := os.Lstat(path); err == nil && !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("household space: %s is not a regular file", DBFile)
 	}
-	db, err := sql.Open("sqlite", dsn(path))
+	// secure_delete: deleted rows (a purge, a deleted note) are
+	// overwritten in the file, not left in free pages (review L5).
+	db, err := sql.Open("sqlite", dsn(path)+"&"+url.Values{"_pragma": []string{"secure_delete=ON"}}.Encode())
 	if err != nil {
 		return nil, fmt.Errorf("open household space: %w", err)
 	}
@@ -268,6 +271,11 @@ CREATE TABLE IF NOT EXISTS relay_inbox (
 	created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS relay_inbox_recipient ON relay_inbox(recipient, seq);
+CREATE TABLE IF NOT EXISTS relay_rate (
+	sender TEXT NOT NULL,
+	at     TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS relay_rate_sender ON relay_rate(sender, at);
 `
 
 func migrate(db *sql.DB) error {
@@ -278,9 +286,8 @@ func migrate(db *sql.DB) error {
 	if v > schemaVersion {
 		return fmt.Errorf("household space: schema version %d is newer than this build (%d)", v, schemaVersion)
 	}
-	if v == schemaVersion {
-		return nil
-	}
+	// The schema is idempotent (IF NOT EXISTS), so it is applied on every
+	// open: a store created before a table was added gets it.
 	tx, err := db.Begin()
 	if err != nil {
 		return err
@@ -292,7 +299,14 @@ func migrate(db *sql.DB) error {
 	if _, err := tx.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, schemaVersion)); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	// FTS5 secure-delete (SQLite 3.42+): deleted rows' tokens are removed
+	// from the index pages too. An older SQLite ignores nothing: the call
+	// fails and the index keeps the default (documented).
+	_, _ = db.Exec(`INSERT INTO items_fts(items_fts, rank) VALUES ('secure-delete', 1)`)
+	return nil
 }
 
 // newID returns a fresh item id: "sh_" and 96 random bits.
@@ -319,7 +333,11 @@ func parseTime(s string) time.Time {
 }
 
 // CleanText checks text (valid UTF-8, no NUL) and removes the other
-// control characters except newline and tab; carriage returns go too.
+// control characters except newline and tab (carriage returns go too),
+// the line and paragraph separators, and every Cf format character
+// (zero-width characters, bidi overrides and isolates, BOM, soft hyphen),
+// so text cannot hide or reorder what a confirmation prompt, a notice or
+// a reader shows.
 func CleanText(s string) (string, error) {
 	if !utf8.ValidString(s) || strings.ContainsRune(s, 0) {
 		return "", ErrText
@@ -328,7 +346,7 @@ func CleanText(s string) (string, error) {
 		if r == '\n' || r == '\t' {
 			return r
 		}
-		if unicode.IsControl(r) || r == ' ' || r == ' ' {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r == '\u2028' || r == '\u2029' {
 			return -1
 		}
 		return r
