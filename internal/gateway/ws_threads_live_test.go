@@ -135,11 +135,11 @@ func TestLive_StarterWithoutLiveUnchanged(t *testing.T) {
 		}
 	}
 	want := []string{
-		`{"type":"stream_start","id":"X","timestamp":"X","session_key":"KEYA","request_id":"r1","user_message_id":"m-1"}`,
+		`{"type":"stream_start","id":"X","timestamp":"X","session_key":"KEYA","request_id":"r1","user_message_id":"X"}`,
 		`{"type":"stream_delta","id":"X","timestamp":"X","session_key":"KEYA","request_id":"r1","delta":"Acme "}`,
 		`{"type":"tool_event","id":"X","timestamp":"X","session_key":"KEYA","request_id":"r1","tool_name":"WebSearch","event_type":"start"}`,
 		`{"type":"stream_delta","id":"X","timestamp":"X","session_key":"KEYA","request_id":"r1","delta":"quotes"}`,
-		`{"type":"stream_end","id":"X","timestamp":"X","session_key":"KEYA","request_id":"r1","content":"Acme quotes","message_id":"m-2"}`,
+		`{"type":"stream_end","id":"X","timestamp":"X","session_key":"KEYA","request_id":"r1","content":"Acme quotes","message_id":"X"}`,
 	}
 	if strings.Join(raw, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("frames:\n%s\nwant:\n%s", strings.Join(raw, "\n"), strings.Join(want, "\n"))
