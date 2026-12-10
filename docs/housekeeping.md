@@ -8,9 +8,12 @@ gateway.db, two triggers that run the same task code, and a report.
 Phase A added tasks that measure, optimize or check. Phase B1 adds
 scheduled backup archives (off until `maintenance.backups.dir` is set), log
 rotation for the files that grew without bound, a deletion audit and
-host-bound tasks. On an install that changes no config nothing new is
-deleted: the only new deletions are the rotated log generations described
-under "Log rotation".
+host-bound tasks. Phase B2 moves the gateway's own sweeps and the REM cycle
+into the registry and adds report-first prune tasks, the `token prune` /
+`pairing prune` commands and `config-report`. On an install that changes no
+config nothing new is deleted: the only new deletions are the rotated log
+generations described under "Log rotation"; surfaces, images and REM delete
+what they deleted before (images now less: see `media_sweep`).
 
 ## Tasks
 
@@ -26,6 +29,13 @@ under "Log rotation".
 | `db_integrity` | `PRAGMA quick_check` per database, 5 minutes each (`run-task db_integrity --full`: `integrity_check`) | no | 7 days | CLI and scheduler |
 | `backup_create` | writes a backup archive and verifies it (see "Scheduled backups"); policy `off` until `maintenance.backups.dir` is set | no | `backups.every` (24 h) | CLI only |
 | `backup_rotate` | deletes old verified archives (see "Scheduled backups"); policy `report` once a dir is set, else `off` | archives (with policy `on`) | `backups.every` | CLI only |
+| `brain_expired_purge` | deletes expired entries (TTL passed) from members' `brain.db`, raw SQL; policy `report` | rows (with policy `on`) | 24 h | CLI and scheduler |
+| `tokens_prune` | deletes tokens revoked (last used, else created) or expired more than 90 days ago; policy `report` | rows (with policy `on` or `conduit token prune --yes`) | 7 days | CLI only |
+| `pairings_prune` | deletes superseded Telegram pairing codes created more than 30 days ago; policy `report` | rows (with policy `on` or `conduit pairing prune --yes`) | 7 days | CLI only |
+| `surface_sessions_prune` | deletes saved session surfaces unchanged for 30 days (as before, now recorded) | yes (as before) | 24 h | gateway only |
+| `media_sweep` | deletes stored images older than 7 days that no surface, home tile, member home or chat message refers to (as before, plus chat messages) | yes (as before, fewer) | 24 h | gateway only |
+| `uploads_sweep` | deletes `<workspace>/uploads` copies older than 90 days whose image is gone and that no message names; policy `report` | files (with policy `on`) | 24 h | gateway only |
+| `rem_cycle` | the owner brain's REM cycle, run when the REM cron job fires (never by a due run) | as before | cron | gateway only |
 
 The first four are the existing `conduit maintenance` tasks ("legacy" in
 the registry; only these four names may be). They run on every `run`, as
@@ -62,6 +72,54 @@ run, as before) vacuums gateway.db above its threshold.
 A task bound to one process ("CLI only") is skipped by the other's due
 runs, and naming it there is refused ("runs only in the CLI"). The
 gateway's report still lists it with its history.
+
+## The gateway's sweeps and REM
+
+`surface_sessions_prune` and `media_sweep` were an untracked daily timer
+in the gateway. They now run through the housekeeping runner at start and
+whenever due (hourly check), **whether or not the scheduler is enabled**,
+with their old default policy `on`: recorded in the run history, deletions
+in the deletion audit (surfaces by a hash of the session key, images by
+id), under the lease (a CLI run holding it delays them to the next hour).
+So the gateway now writes to `housekeeping_runs` and takes the lease even
+with the scheduler off. `media_sweep`'s keep set gains the `media_ids` of
+chat messages (the images a rich client sent), which thread history shows:
+before, those were deleted after 7 days. Set a policy to `report` to stop
+either from deleting.
+
+The REM cron job (`brain.rem_enabled`, `brain.rem_schedule`) is still the
+trigger, but it no longer starts a model turn: the gateway runs the
+`rem_cycle` task, which calls the same deterministic REM code the Brain
+tool's `rem_cycle` action did. There is no model call, so no cost (the
+design's $0.25 cap is moot: nothing is spent). The run history keeps
+counts only (expired, archived, promoted, merged...), never keys or facts.
+Policy `report` makes it a dry run, `off` skips it. Without the
+housekeeping runner the job runs as before.
+
+Members get no REM (owner decision): `brain_expired_purge` deletes only
+entries whose TTL passed, from each `members/<id>/brain.db`, with raw SQL
+on a `mode=rw` connection. It never opens a brain through `brain.New`,
+because that runs the brain migrations and migration 9 depends on the
+configured recency weight: housekeeping must not be the opener that
+migrates a member's brain. A brain without `expires_at` is skipped. The
+history folds members (counts only); the audit lists row ids.
+
+## Prune commands and config-report
+
+`conduit token prune` and `conduit pairing prune` print what
+`tokens_prune` / `pairings_prune` would delete; `--yes` deletes, whatever
+the task's policy (an owner command), under the lease, recorded, audited
+(token ids; pairing codes as a hash, never the Telegram user id). Both are
+refused under `CONDUIT_TOOL_SHELL` (best effort, like `--apply`).
+
+`conduit maintenance config-report [--json]` lists, never fixes: config
+keys the config does not know (typos, removed keys), copies of the config
+file older than 30 days (`config.json.*`, the `.bak` included), cron jobs
+disabled for 30 days, one-shot jobs that already ran, jobs failing for 10
+runs or 7 days, enabled jobs idle for 30 days, what the two prune tasks
+would delete, and how many removed members still have a directory (a
+count, no ids). Tile refresh jobs without a tile and stale client
+declarations are not checked yet.
 
 ## Scheduled backups
 
@@ -320,8 +378,8 @@ a database that could not be measured.
   hours when they are enabled, else 02:00-05:00. On a spring-forward day a
   window whose start does not exist opens at the end of the gap and lasts
   its usual length.
-- `tasks` names only housekeeping tasks (`inventory`, `db_optimize`,
-  `fts_optimize`, `db_integrity`, `backup_create`, `backup_rotate`); `every` is at least 1 h; `enabled`
+- `tasks` names only housekeeping tasks (every task above but the four
+  existing ones); `every` is at least 1 h; `enabled`
   false turns a task off; `policy` is `on`, `report` or `off`. The
   overrides apply to `conduit maintenance run` too.
 - `task_timeout` bounds one housekeeping task, in the scheduler and in the
@@ -336,7 +394,5 @@ a database that could not be measured.
 
 ## What comes next
 
-Phase B2 (media/uploads/surface sweeps in the registry with audited
-deletion, REM visibility, member brain expiry purge, token/pairing prune
-commands, `config-report`) and Phase C (retention of user-visible data, as
+Phase C (retention of user-visible data, as
 the owner decided) are described in the housekeeping design.

@@ -330,7 +330,7 @@ func isREMJob(job *scheduler.Job) bool {
 // before.
 func (g *Gateway) runREMJob(ctx context.Context) (bool, error) {
 	svc := g.housekeepingSvc
-	if svc == nil || svc.runner == nil || g.cognition == nil || g.cognition.REMCycle == nil {
+	if svc == nil || svc.runner == nil || g.cognition.REMCycle == nil {
 		return false, nil
 	}
 	t, ok := svc.runner.Registry.Get(maintenance.TaskREMCycle)
@@ -360,7 +360,7 @@ func (g *Gateway) runREMJob(ctx context.Context) (bool, error) {
 // runREMCycle is the rem_cycle task: the owner's brain only (members get
 // brain_expired_purge). The history holds counts, never keys or facts.
 func (g *Gateway) runREMCycle(ctx context.Context, dryRun bool) housekeeping.Result {
-	if g.cognition == nil || g.cognition.REMCycle == nil {
+	if g.cognition.REMCycle == nil {
 		return housekeeping.Result{OK: false, Summary: "REM is off (brain.rem_enabled)"}
 	}
 	r, err := g.cognition.REMCycle.Run(ctx, nil, dryRun)
