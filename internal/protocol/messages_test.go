@@ -653,6 +653,25 @@ func TestErrorResponse_OmitEmptySessionKey(t *testing.T) {
 	assert.NotContains(t, string(data), "session_key")
 }
 
+// An error frame without a request id is byte-identical to the frame sent
+// before the field existed; with one, the id is the last key.
+func TestErrorResponse_RequestIDOnlyWhenSet(t *testing.T) {
+	msg := ErrorResponse{
+		BaseMessage: BaseMessage{Type: TypeErrorResponse, ID: "err-1"},
+		SessionKey:  "s",
+		Code:        "forbidden",
+		Message:     "no",
+	}
+	data, err := json.Marshal(msg)
+	require.NoError(t, err)
+	assert.Equal(t, `{"type":"error_response","id":"err-1","timestamp":"0001-01-01T00:00:00Z","session_key":"s","code":"forbidden","message":"no"}`, string(data))
+
+	msg.RequestID = "vs_1"
+	data, err = json.Marshal(msg)
+	require.NoError(t, err)
+	assert.Equal(t, `{"type":"error_response","id":"err-1","timestamp":"0001-01-01T00:00:00Z","session_key":"s","code":"forbidden","message":"no","request_id":"vs_1"}`, string(data))
+}
+
 // Test GatewayInfo
 func TestGatewayInfo_JSON(t *testing.T) {
 	msg := GatewayInfo{

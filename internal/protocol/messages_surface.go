@@ -22,6 +22,8 @@ const (
 	TypeSurfaceViews MessageType = "surface_views"
 	// client -> gateway: show a saved canvas view on a session's canvas
 	TypeSurfaceViewShow MessageType = "surface_view_show"
+	// gateway -> client: a surface_view_show was applied
+	TypeSurfaceViewShown MessageType = "surface_view_shown"
 	// gateway -> client: an action's direct MQTT publish went out (no turn)
 	TypeSurfaceAck MessageType = "surface_ack"
 	// gateway -> client: run one of the tools the client declared
@@ -257,12 +259,25 @@ type SurfaceViews struct {
 }
 
 // SurfaceViewShow asks the gateway to set a session's canvas from a saved
-// canvas view, with its latest data and no agent turn. SessionKey empty
-// means the client's active session. When the view has refresh
-// instructions the gateway then starts one background turn that fetches
-// fresh data and shows the view again. Owner connections only.
+// canvas view, with its latest saved data. It never starts an agent turn.
+// SessionKey is required: an empty key is refused (no_session), never
+// taken as the connection's active session, because the client may be
+// showing several sessions. RequestID, when present, is echoed on the
+// reply: surface_view_shown on success, error_response otherwise. Owner
+// connections with surface.views.v1 only.
 type SurfaceViewShow struct {
 	BaseMessage
+	RequestID  string `json:"request_id,omitempty"`
 	Name       string `json:"name"`
 	SessionKey string `json:"session_key,omitempty"`
+}
+
+// SurfaceViewShown answers a surface_view_show that was applied. It is sent
+// after the canvas.set for that session was queued to the requester, so a
+// client that sees it already has the canvas.
+type SurfaceViewShown struct {
+	BaseMessage
+	RequestID  string `json:"request_id,omitempty"`
+	Name       string `json:"name"`
+	SessionKey string `json:"session_key"`
 }

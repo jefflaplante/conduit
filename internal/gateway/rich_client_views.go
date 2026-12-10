@@ -14,10 +14,10 @@ import (
 // Saved views (surface/views*.go). This file gives the hub its storage in
 // the gateway DB (surface_views, migration 20), tells owner clients that
 // declared surface.views.v1 the list, and opens a canvas view for such a
-// client (surface_view_show). Opening a view never runs the agent, so it
-// costs no tokens; fresh data comes from asking the agent, which calls
-// Canvas show with data. Clients without the capability are sent nothing
-// new.
+// client (surface_view_show, answered by surface_view_shown or an error).
+// Opening a view never runs the agent, so it costs no tokens; fresh data
+// comes from asking the agent, which calls Canvas show with data. Clients
+// without the capability are sent nothing new.
 
 func (g *Gateway) initSurfaceViews(hub *surface.Hub) {
 	hub.SetViewPersister(viewStore{db: func() *sql.DB {
@@ -99,38 +99,96 @@ func (g *Gateway) sendViews(client *Client) {
 
 // handleSurfaceViewShow sets a session's canvas from a saved canvas view,
 // with the view's latest saved data, because the user opened it in the
-// client. No agent turn is started. The session is resolved and checked
-// exactly as for surface_sync and surface_event (surfaceSessionFor): an
-// owner connection may name any session, another token only its own. An
-// unknown view is answered with an error and the current list.
+// client. No agent turn is started. Every frame gets exactly one reply,
+// carrying its request_id: surface_view_shown, or an error_response whose
+// code tells the client what to do (docs/rich-client.md, Saved views).
+//
+// The session must be named: unlike surface_sync, an empty key is not the
+// connection's active session, because a client showing several sessions
+// cannot know which one the gateway thinks is active. The requester is made
+// to watch the session (as session_switch watch does) before the canvas is
+// applied, so the canvas.set reaches it and is queued before the reply.
 func (g *Gateway) handleSurfaceViewShow(client *Client, msg *protocol.SurfaceViewShow) {
-	if g.surface == nil {
+	reqID := ""
+	if protocol.ValidEntityRequestID(msg.RequestID) {
+		reqID = msg.RequestID
+	}
+	fail := func(code, text string) {
+		g.sendViewShowError(client, reqID, msg.SessionKey, code, text)
+	}
+	if g.surface == nil || !client.ViewsCapable() {
+		fail("views_not_allowed", "This connection cannot open saved views")
 		return
 	}
-	if !client.ViewsCapable() {
-		g.sendErrorToClient(client, "", "forbidden", "This connection cannot open saved views")
+	// Request ids follow entity_command's rules: 1-64 of A-Z a-z 0-9 _ . : -.
+	if msg.RequestID != "" && reqID == "" {
+		fail("invalid_request", "Malformed request id")
 		return
 	}
 	if !surface.ValidViewName(msg.Name) {
-		g.sendErrorToClient(client, "", "invalid_request", "Malformed view name")
+		fail("invalid_request", "Malformed view name")
 		return
 	}
-	key, ok := g.surfaceSessionFor(client, msg.SessionKey)
-	if !ok {
-		return
-	}
+	key := msg.SessionKey
 	if key == "" {
-		g.sendErrorToClient(client, "", "invalid_request", "No session to show the view in")
+		fail("no_session", "A session key is required to show a view")
+		return
+	}
+	if !g.surfaceSessionAllowed(client, key) {
+		fail("forbidden", "This token cannot access that session")
+		return
+	}
+	if !client.watchIfRoom(key) {
+		fail("view_not_shown", "Too many sessions are open on this connection")
+		g.logger.Info("saved view not shown: watch limit", "client_id", client.ID, "view", msg.Name, "session_key", key)
+		g.sendViews(client)
 		return
 	}
 	_, view, err := g.surface.ShowCanvasView(g.lifecycleCtx(), key, msg.Name, nil)
 	if err != nil {
-		g.sendErrorToClient(client, key, "invalid_request", "That view cannot be shown")
+		// The session stays open on the connection: the client asked to
+		// show something there, and closing it again could close it under
+		// another open of the same session that is still in flight.
+		if errors.Is(err, surface.ErrViewNotFound) {
+			fail("view_not_found", "There is no saved canvas view of that name")
+		} else {
+			fail("view_not_shown", "That view cannot be shown")
+		}
 		g.logger.Info("saved view not shown", "client_id", client.ID, "view", msg.Name, "error", err)
 		g.sendViews(client)
 		return
 	}
+	// Hub.Apply delivered the canvas.set synchronously to every watching
+	// connection, this one included, so the reply follows it in order.
+	now := time.Now()
+	g.sendToClient(client, &protocol.SurfaceViewShown{
+		BaseMessage: protocol.BaseMessage{
+			Type:      protocol.TypeSurfaceViewShown,
+			ID:        fmt.Sprintf("vsd_%d", now.UnixNano()),
+			Timestamp: now,
+		},
+		RequestID:  reqID,
+		Name:       view.Name,
+		SessionKey: key,
+	})
 	g.logger.Info("saved view opened by the user", "client_id", client.ID, "view", view.Name, "session_key", key)
+}
+
+// sendViewShowError answers a surface_view_show with an error that echoes
+// its request id (when usable) and session key as sent.
+func (g *Gateway) sendViewShowError(client *Client, requestID, sessionKey, code, message string) {
+	now := time.Now()
+	g.sendToClient(client, &protocol.ErrorResponse{
+		BaseMessage: protocol.BaseMessage{
+			Type:      protocol.TypeErrorResponse,
+			ID:        fmt.Sprintf("err_%d", now.UnixNano()),
+			Timestamp: now,
+		},
+		SessionKey: sessionKey,
+		Code:       code,
+		Message:    message,
+		RequestID:  requestID,
+	})
 }
 
 // viewStore keeps the saved views in surface_views (migration 20): one row

@@ -1524,20 +1524,60 @@ other client is sent nothing new.
 - The client opens a canvas view with:
 
   ```json
-  {"type":"surface_view_show","name":"energy","session_key":"tui_example"}
+  {"type":"surface_view_show","request_id":"vs_1","name":"energy","session_key":"tui_example"}
   ```
 
-  `session_key` empty means the client's active session. The session is
-  resolved and checked exactly as for `surface_sync` and `surface_event`
-  (the connection's token must be allowed that session; only owner
-  connections have the capability, and an owner may name any session). The
-  gateway sets that session's canvas from the view's latest saved data and
-  starts no agent turn, so opening a view costs no tokens; the client gets
-  the ordinary `surface_op` `canvas.set` (on connections watching that
-  session). For fresh data the user asks the agent. A malformed name is an
-  error; an unknown view, or one that is not a canvas view, is an
-  `error_response` followed by `surface_views`. Handled like `surface_place`
-  (owner only, bounded per connection).
+  `session_key` is required: an empty key is refused with `no_session`,
+  never taken as the connection's active session (a client showing several
+  conversations cannot know which one the gateway thinks is active; a
+  thread with no session yet must get one first). `request_id` is optional:
+  1 to 64 characters of `A-Z a-z 0-9 _ . : -`, the rule of
+  `entity_command`. When present it is echoed on the reply, so a client
+  matches replies by id alone and may have any number of opens in flight.
+  The gateway sets that session's canvas from the view's latest saved data
+  and starts no agent turn, so opening a view costs no tokens. For fresh
+  data the user asks the agent. Handled like `surface_place` (owner only,
+  bounded per connection).
+
+  Every `surface_view_show` gets exactly one reply.
+
+  - Success: the requesting connection is made to watch the session, as
+    `session_switch` `watch` does (same access check), the canvas is set,
+    and the requester gets the ordinary `surface_op` `canvas.set` for that
+    session (as does every other connection watching it) and then:
+
+    ```json
+    {"type":"surface_view_shown","id":"vsd_1","timestamp":"2026-01-01T00:00:00Z",
+     "request_id":"vs_1","name":"energy","session_key":"tui_example"}
+    ```
+
+    `request_id` is omitted when the request had none.
+
+  - Failure: an `error_response` to the requester with `request_id` echoed
+    (omitted when the request had none or it was malformed), `session_key`
+    as sent (omitted when empty), and one of these codes:
+
+    | `code` | When | Followed by |
+    |---|---|---|
+    | `views_not_allowed` | The connection lacks `surface.views.v1` (not an owner surface connection, or never declared it) | nothing |
+    | `invalid_request` | Malformed view name or `request_id` | nothing |
+    | `no_session` | `session_key` empty | nothing |
+    | `forbidden` | The token cannot access that session, or it does not exist (one answer for both) | nothing |
+    | `view_not_found` | No view of that name, or it is not a `canvas` view | a fresh `surface_views` |
+    | `view_not_shown` | The view exists but could not be applied (validation, size, storage), or the connection already watches the most sessions it may (16) | a fresh `surface_views` |
+
+    ```json
+    {"type":"error_response","id":"err_1","timestamp":"2026-01-01T00:00:00Z",
+     "session_key":"tui_example","code":"view_not_found",
+     "message":"There is no saved canvas view of that name","request_id":"vs_1"}
+    ```
+
+    A client removes a menu entry only on `view_not_found` and hides the
+    feature only on `views_not_allowed`. Unlike `session_switch` `watch`,
+    which forgets the oldest session at the cap, a view show refuses rather
+    than close a conversation the client is showing. A failed show may
+    leave the session watched. Other frames' `error_response` never carry
+    `request_id`.
 
 ### Wire protocol
 
@@ -1555,7 +1595,8 @@ All frames share the existing envelope (`type`, `id`, `timestamp`).
 | `surface_dismiss` | client → gateway | `{scope: "home", widget_id}`: the user closed a home tile. Applied at once, without an agent turn. A tile with a refresh schedule keeps it and is marked `dismissed` (a `widget.put` with `dismissed: true`): clients hide it until its next change, which clears the flag. A tile without a schedule is removed (`widget.remove`). A placement-only entry (see Pages) is not dismissed: the sender gets a home `snapshot`. Owner connections only. An unknown id is answered with a home `snapshot`. |
 | `surface_place` | client → gateway | `{scope: "home", widget_id, page}`: the user moved a home tile to the page with that id. Applied at once, without an agent turn: the tile goes to the end of that page (see End of a page), its content and content timestamp are kept, and every home client gets the `widget.put` (an older client a snapshot when the tile is placement-only). A built-in tile with no home widget gets a placement-only entry. A tile already on that page changes nothing and the sender gets a home `snapshot`, so every `surface_place` is answered by a put or a snapshot. Owner connections only, bounded like `surface_dismiss`. A malformed tile or page id is refused with an error; an unknown tile or page id (a page name or number is not an id) is answered with a home `snapshot`. |
 | `surface_views` | gateway → client | `{views: [{name, kind, description}]}`: the saved views, to owner clients that declare `surface.views.v1`, after `client_hello` and when the list changes. See Saved views. |
-| `surface_view_show` | client → gateway | `{name, session_key?}`: open a canvas view on a session's canvas with its latest saved data; never starts a turn. Owner clients with `surface.views.v1` only. See Saved views. |
+| `surface_view_show` | client → gateway | `{request_id?, name, session_key}`: open a canvas view on a session's canvas with its latest saved data; never starts a turn. `session_key` required. Owner clients with `surface.views.v1` only. Answered by `surface_view_shown` or an `error_response` with `request_id` echoed. See Saved views. |
+| `surface_view_shown` | gateway → client | `{request_id?, name, session_key}`: the view was set on that session's canvas; sent after the `canvas.set` for it. See Saved views. |
 | `entity_state`, `entity_command`, `entity_result` | both | Home device state and commands, for owner clients that declare `entities`. See Home devices. |
 | `client_call`, `client_result` | gateway → client, client → gateway | The agent's `Device` tool calling a tool the client declared. See Tools a client adds. |
 | `session_info` | gateway → client | For clients declaring `session.info.v1`: `{session_key?, model, model_is_default, provider, context_window, context_tokens, message_count, session_cost, busy, models:[{alias, model, provider, current, unavailable}], commands:[{name, args, description, confirm}]}`. Sent after `client_hello` and after every slash command. |

@@ -2,6 +2,7 @@ package surface
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"sync"
@@ -185,6 +186,18 @@ func (h *Hub) SavedView(name string) (*View, bool) {
 	return c, err == nil
 }
 
+// ErrViewNotFound matches (errors.Is) the error of a show whose view does
+// not exist or is of another kind, so a client can be told to drop the
+// name from its menu while every other failure leaves the menu alone.
+var ErrViewNotFound = errors.New("surface: view not found")
+
+// viewNotFoundError keeps the message the agent is shown (it lists the
+// views of the wanted kind) and still matches ErrViewNotFound.
+type viewNotFoundError struct{ msg string }
+
+func (e viewNotFoundError) Error() string        { return e.msg }
+func (e viewNotFoundError) Is(target error) bool { return target == ErrViewNotFound }
+
 // viewForShow returns a copy of view name of kind and its version, or an
 // error naming the views of that kind.
 func (h *Hub) viewForShow(name, kind string) (*View, uint64, error) {
@@ -203,9 +216,9 @@ func (h *Hub) viewForShow(name, kind string) (*View, uint64, error) {
 		}
 		sort.Strings(names)
 		if ok {
-			return nil, 0, fmt.Errorf("surface: view %q is a %s view, not a %s view", name, v.Kind, kind)
+			return nil, 0, viewNotFoundError{fmt.Sprintf("surface: view %q is a %s view, not a %s view", name, v.Kind, kind)}
 		}
-		return nil, 0, fmt.Errorf("surface: no %s view %q; %s views: %s", kind, name, kind, listOrNone(names))
+		return nil, 0, viewNotFoundError{fmt.Sprintf("surface: no %s view %q; %s views: %s", kind, name, kind, listOrNone(names))}
 	}
 	c, err := cloneView(v)
 	return c, h.views.revs[name], err
