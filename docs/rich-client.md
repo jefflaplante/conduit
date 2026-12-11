@@ -254,6 +254,51 @@ without an agent turn. The agent is not told, so the schema notes ask it to
 read the tile before rewriting it and to keep each item's `done`. On a
 canvas or a pinned widget the list is shown and cannot be ticked.
 
+### Lists
+
+A `list` node is rows the user reads and opens, like a mail list
+(`surface/list_node.go`):
+
+```json
+{"type": "list", "empty": "Inbox zero", "max_rows": 5,
+ "actions": [
+  {"id": "read", "label": "Read", "icon": "envelope-open", "tone": "info",
+   "effect": "set", "set": {"unread": false}, "alt_label": "Unread", "alt_icon": "envelope"},
+  {"id": "archive", "label": "Archive", "icon": "archive", "tone": "ok", "effect": "remove"}
+ ],
+ "leading": ["read"], "trailing": ["archive"],
+ "items": [
+  {"id": "m1", "ref": "msg-0001", "title": "Acme Billing", "subtitle": "Invoice for January",
+   "preview": "Your invoice is attached.", "meta": "9:41", "unread": true,
+   "detail": "The whole message, as markdown."}
+ ]}
+```
+
+| Property | Meaning |
+|---|---|
+| `items[]` (required) | `id` (unique in the list) and `title`, plus optional `subtitle`, `preview` (two lines), `meta` (short, right-aligned), `unread`, `flagged`, `badge`, `icon`, `tone`, `href`, `detail`, `ref`, `leading`, `trailing`. |
+| `items[].detail` | Markdown the client shows in a sheet when the user holds a row (a click on the Mac). Up to the long-text limit (20,000 characters); it travels inline in the tile. |
+| `items[].ref` | The agent's handle for the object behind the row, such as a message id: 1 to 200 characters of letters, digits and `_ . : @ = -`. |
+| `actions[]` | `id` (unique), `label`, optional `icon`, `tone`, `effect` (`remove`, `keep` or `set`), `confirm`. `set` is `{unread?, flagged?}` (booleans), required with effect `set` and refused without it; `alt_label` and `alt_icon` name a `set` action on a row already in that state. |
+| `leading`, `trailing` | Action ids shown by a swipe to the right and to the left, at most 3 each, the first being the full-swipe default. Every id must name a declared action. On an item they replace the list's for that row; `[]` means none. |
+| `empty` | Shown when there are no rows. |
+| `max_rows` | 1 to 50 (default 6; the client uses 4 on a phone). A longer list scrolls inside its own box, as it does past the layout prop `height`. |
+
+The node is read-only for now. The client draws the rows and opens
+`detail`; no frame carries a swipe to the gateway and nothing runs an
+action, so a client connected to a gateway offers no swipe. An action
+takes no handler yet either: `mqtt`, `chain`, `local` and `urgency` are
+refused as unknown fields, so nothing is accepted that would do nothing.
+The schema notes tell the agent the actions are display only.
+
+A list's actions are not `action` nodes: they never appear in a scene's
+action ids and a tap on one never becomes a turn. The usual limits apply
+(500 rows, 256 KiB of JSON per op, about 50 rows with 4 KB bodies). The
+node is built in, so a household member's tiles may use it. Icons for
+actions and items are a closed list of their own (`surface.ListIcons`):
+`archive`, `trash`, `clock`, `bell`, `flag`, `envelope`, `envelope-open`,
+`reply`, `pin`, `check`, `star`, `folder`, `mute`, `eye`, `more`, `undo`.
+
 ### Actions that publish MQTT directly
 
 An `action` node is a button. By default a tap is an ordinary user turn
@@ -1097,6 +1142,9 @@ before it reaches a client: `clear-day`, `clear-night`,
 `thunderstorm`, `snow`, `sleet`, `hail`, `wind`, `tornado`, `hurricane`,
 `hot`, `cold`, `sunrise`, `sunset`, `humidity`, `umbrella`, `rainbow`,
 `moon`.
+
+A `list` node's actions and items take their icon from a second closed
+list (`surface.ListIcons`, see Lists), not from this one.
 
 ### HTML
 

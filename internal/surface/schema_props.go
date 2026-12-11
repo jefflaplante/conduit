@@ -8,8 +8,8 @@ import (
 )
 
 // Property validation by kind, for the validator in schema.go. Each kind's
-// own rules live here; the entity and mqtt kinds call into entity_node.go
-// and action_mqtt.go.
+// own rules live here; the entity, mqtt and list kinds call into
+// entity_node.go, action_mqtt.go and list_node.go.
 
 func (v *validator) prop(ps propSpec, val interface{}, path string) error {
 	switch ps.kind {
@@ -62,6 +62,10 @@ func (v *validator) prop(ps propSpec, val interface{}, path string) error {
 		return validateEntityRef(val, path)
 	case kindSource:
 		return validateSource(val, path)
+	case kindListFlags:
+		return validateListFlags(val, path)
+	case kindListRef:
+		return validateListRef(val, path)
 	case kindBool:
 		if _, ok := val.(bool); !ok {
 			return verr(path, "must be true or false")

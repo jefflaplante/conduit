@@ -79,10 +79,12 @@ const (
 	kindObjects
 	kindRows
 	kindID
-	kindLink   // an http or https address the client opens in the user's browser
-	kindMQTT   // an action's fixed MQTT publish (action_mqtt.go)
-	kindEntity // a home entity id (entity_node.go)
-	kindSource // a live reading of a home entity (source_binding.go)
+	kindLink      // an http or https address the client opens in the user's browser
+	kindMQTT      // an action's fixed MQTT publish (action_mqtt.go)
+	kindEntity    // a home entity id (entity_node.go)
+	kindSource    // a live reading of a home entity (source_binding.go)
+	kindListFlags // the row flags a list action sets (list_node.go)
+	kindListRef   // a list item's handle for the object behind it (list_node.go)
 )
 
 type propSpec struct {
@@ -352,6 +354,8 @@ var specs = map[string]nodeSpec{
 	}},
 	// A home device's state and controls (entity_node.go).
 	"entity": entityNodeSpec,
+	// Rows the user reads and opens, with named actions (list_node.go).
+	"list": listNodeSpec,
 }
 
 // linkProp is accepted on every node, like "id" and "tone": the whole node
@@ -583,6 +587,11 @@ func (v *validator) node(n Node, path string, depth int) error {
 	if typ == "action" {
 		if id, _ := n["action_id"].(string); id != "" {
 			v.actions[id] = struct{}{}
+		}
+	}
+	if typ == "list" {
+		if err := validateList(n, path); err != nil {
+			return err
 		}
 	}
 	if typ == "table" {

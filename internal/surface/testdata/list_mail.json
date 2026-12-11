@@ -1,0 +1,30 @@
+{
+  "type": "list",
+  "id": "inbox",
+  "empty": "Inbox zero",
+  "max_rows": 5,
+  "actions": [
+    {"id": "read", "label": "Read", "icon": "envelope-open", "tone": "info",
+     "effect": "set", "set": {"unread": false}, "alt_label": "Unread", "alt_icon": "envelope"},
+    {"id": "flag", "label": "Flag", "icon": "flag", "tone": "warn",
+     "effect": "set", "set": {"flagged": true}, "alt_label": "Unflag"},
+    {"id": "remind", "label": "Remind me", "icon": "clock", "tone": "accent", "effect": "keep"},
+    {"id": "archive", "label": "Archive", "icon": "archive", "tone": "ok", "effect": "remove"},
+    {"id": "trash", "label": "Trash", "icon": "trash", "tone": "crit", "effect": "remove",
+     "confirm": "Move this message to the trash?"}
+  ],
+  "leading": ["read", "remind"],
+  "trailing": ["archive", "trash", "flag"],
+  "items": [
+    {"id": "m1", "ref": "msg-0001", "title": "Acme Billing", "subtitle": "Invoice for January",
+     "preview": "Your invoice is attached. Payment is due on January 31.", "meta": "9:41",
+     "unread": true, "badge": "2",
+     "detail": "## Invoice for January\n\nYour invoice is attached. Payment is due on **January 31**.\n\n- Plan: Standard\n- Amount: 12.00"},
+    {"id": "m2", "ref": "msg-0002", "title": "Rex", "subtitle": "Lunch?", "preview": "Are you free on Tuesday?",
+     "meta": "Tue", "flagged": true, "trailing": ["trash"]},
+    {"id": "m3", "ref": "list:alpha@example.com=42", "title": "projects.alpha", "subtitle": "Build passed",
+     "meta": "Mon", "icon": "check", "tone": "ok", "href": "https://example.com/builds/42",
+     "leading": [], "trailing": []},
+    {"id": "m4", "title": "Example Library", "subtitle": "Your hold is ready", "meta": "Jan 1"}
+  ]
+}

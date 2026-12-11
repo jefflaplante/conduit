@@ -1,0 +1,197 @@
+package surface
+
+import (
+	"fmt"
+	"math"
+	"regexp"
+)
+
+// The list node is rows the user reads and, later, acts on: a mail list is
+// one arrangement of it.
+//
+//	{"type": "list", "empty": "Inbox zero",
+//	 "actions": [{"id": "archive", "label": "Archive", "icon": "archive", "tone": "ok", "effect": "remove"}],
+//	 "trailing": ["archive"],
+//	 "items": [{"id": "m1", "ref": "msg-0001", "title": "Acme Billing", "subtitle": "Invoice for January",
+//	            "meta": "9:41", "unread": true, "detail": "The whole message, as markdown."}]}
+//
+// For now the node is read-only: the client draws the rows and opens a
+// row's `detail`, and the actions are declared for display only. No frame
+// carries a swipe to the gateway and nothing runs one, so an action takes
+// no handler yet: `mqtt`, `chain`, `local` and `urgency` are refused as
+// unknown fields rather than accepted and ignored.
+
+// ListIcons are the names an action or a row of a list can carry as its
+// icon. A closed list like WeatherIcons, and separate from it: these are
+// things to do, not conditions. The client owns the artwork.
+var ListIcons = []string{
+	"archive", "trash", "clock", "bell", "flag", "envelope", "envelope-open", "reply",
+	"pin", "check", "star", "folder", "mute", "eye", "more", "undo",
+}
+
+// ListEffects are what an action does to its row: remove takes the row out,
+// keep leaves it marked as waiting, set writes row flags.
+var ListEffects = []string{"remove", "keep", "set"}
+
+// ListFlags are the row flags a `set` action may write.
+var ListFlags = []string{"unread", "flagged"}
+
+const (
+	// ListMaxPerEdge is the most actions one side of a row shows.
+	ListMaxPerEdge = 3
+	// ListMaxRefLen bounds an item's ref.
+	ListMaxRefLen = 200
+)
+
+// listRefPattern is the id-like alphabet of an item's ref: the agent's
+// handle for the object behind the row (a message id). It is the one item
+// field a handler will ever be given, so it carries no spaces, quotes,
+// braces, slashes or wildcards.
+var listRefPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:@=\-]{0,199}$`)
+
+// ValidListRef reports whether s is usable as a list item's ref.
+func ValidListRef(s string) bool { return listRefPattern.MatchString(s) }
+
+// listNodeSpec is the built-in "list" node (listed in specs).
+var listNodeSpec = nodeSpec{props: map[string]propSpec{
+	"actions": objects(false, map[string]propSpec{
+		"id":        {kind: kindID, required: true},
+		"label":     str(true),
+		"icon":      enum(ListIcons...),
+		"tone":      tone(),
+		"effect":    enum(ListEffects...),
+		"set":       {kind: kindListFlags},
+		"alt_label": str(false),
+		"alt_icon":  enum(ListIcons...),
+		"confirm":   str(false),
+	}),
+	"leading":  {kind: kindStrings},
+	"trailing": {kind: kindStrings},
+	"items": objects(true, map[string]propSpec{
+		"id":       {kind: kindID, required: true},
+		"title":    str(true),
+		"subtitle": str(false),
+		"preview":  str(false),
+		"meta":     str(false),
+		"unread":   boolean(),
+		"flagged":  boolean(),
+		"badge":    str(false),
+		"icon":     enum(ListIcons...),
+		"tone":     tone(),
+		"href":     link(false),
+		"detail":   longText(false),
+		"ref":      {kind: kindListRef},
+		"leading":  {kind: kindStrings},
+		"trailing": {kind: kindStrings},
+	}),
+	"empty":    str(false),
+	"max_rows": rng(false, 1, 50),
+}}
+
+// validateListFlags checks an action's `set`: an object of row flags, each
+// true or false, at least one.
+func validateListFlags(val interface{}, path string) error {
+	obj, ok := val.(map[string]interface{})
+	if !ok {
+		return verr(path, "must be an object of row flags, such as {\"unread\": false}")
+	}
+	if len(obj) == 0 {
+		return verr(path, "names no flag (one or both of: unread, flagged)")
+	}
+	for k, v := range obj {
+		if !contains(ListFlags, k) {
+			return verr(path+"."+k, "unknown flag (allowed: unread, flagged)")
+		}
+		if _, ok := v.(bool); !ok {
+			return verr(path+"."+k, "must be true or false")
+		}
+	}
+	return nil
+}
+
+func validateListRef(val interface{}, path string) error {
+	s, ok := val.(string)
+	if !ok || !ValidListRef(s) {
+		return verr(path, "must be an id of up to %d characters: letters, digits and _ . : @ = -, starting with a letter or digit", ListMaxRefLen)
+	}
+	return nil
+}
+
+// validateList checks what the per-property kinds cannot: ids are unique,
+// every swipe id names a declared action, a side shows at most
+// ListMaxPerEdge, `set` goes with effect set and only with it, and
+// max_rows is a whole number. The node's properties have passed their own
+// kinds by now.
+func validateList(n Node, path string) error {
+	if f, ok := asNumber(n["max_rows"]); ok && f != math.Trunc(f) {
+		return verr(path+".max_rows", "must be a whole number")
+	}
+	declared := map[string]struct{}{}
+	actions, _ := n["actions"].([]interface{})
+	for i, raw := range actions {
+		a, _ := raw.(map[string]interface{})
+		apath := fmt.Sprintf("%s.actions[%d]", path, i)
+		id, _ := a["id"].(string)
+		if _, dup := declared[id]; dup {
+			return verr(apath+".id", "duplicate action id %q", id)
+		}
+		declared[id] = struct{}{}
+		effect, _ := a["effect"].(string)
+		_, hasSet := a["set"]
+		switch {
+		case effect == "set" && !hasSet:
+			return verr(apath+".set", "is required when effect is \"set\"")
+		case effect != "set" && hasSet:
+			return verr(apath+".set", "is only for effect \"set\"")
+		}
+		if effect != "set" {
+			for _, k := range []string{"alt_label", "alt_icon"} {
+				if _, present := a[k]; present {
+					return verr(apath+"."+k, "is only for effect \"set\"")
+				}
+			}
+		}
+	}
+	edges := func(obj map[string]interface{}, opath string) error {
+		for _, side := range []string{"leading", "trailing"} {
+			ids, present := obj[side].([]interface{})
+			if !present {
+				continue
+			}
+			if len(ids) > ListMaxPerEdge {
+				return verr(opath+"."+side, "has %d actions, a side shows at most %d", len(ids), ListMaxPerEdge)
+			}
+			seen := map[string]struct{}{}
+			for j, x := range ids {
+				id, _ := x.(string)
+				ipath := fmt.Sprintf("%s.%s[%d]", opath, side, j)
+				if _, ok := declared[id]; !ok {
+					return verr(ipath, "names no action in `actions`: %q", id)
+				}
+				if _, dup := seen[id]; dup {
+					return verr(ipath, "names %q twice", id)
+				}
+				seen[id] = struct{}{}
+			}
+		}
+		return nil
+	}
+	if err := edges(n, path); err != nil {
+		return err
+	}
+	seen := map[string]struct{}{}
+	items, _ := n["items"].([]interface{})
+	for i, raw := range items {
+		it, _ := raw.(map[string]interface{})
+		ipath := fmt.Sprintf("%s.items[%d]", path, i)
+		id, _ := it["id"].(string)
+		if _, dup := seen[id]; dup {
+			return verr(ipath+".id", "duplicate item id %q", id)
+		}
+		seen[id] = struct{}{}
+		if err := edges(it, ipath); err != nil {
+			return err
+		}
+	}
+	return nil
+}
