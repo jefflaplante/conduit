@@ -126,8 +126,12 @@ func TestBrainArchiveRetention_DryRunReportAndApply(t *testing.T) {
 	if archiveCount(t, owner) != 3 || archiveCount(t, alpha) != 2 {
 		t.Fatalf("left: owner %d alpha %d", archiveCount(t, owner), archiveCount(t, alpha))
 	}
-	if !strings.Contains(rep.Runs[0].Run.Summary, "batch(es)") {
+	if !strings.Contains(rep.Runs[0].Run.Summary, "deleted 3 brain_archive rows") {
 		t.Fatalf("summary = %s", rep.Runs[0].Run.Summary)
+	}
+	if outs, ok := rep.Runs[0].Result.Details.([]housekeeping.DBOutcome); !ok || len(outs) != 2 ||
+		!strings.Contains(outs[0].Detail, "deleted 2 of 5 archived entries in 2 batch(es)") {
+		t.Fatalf("outcomes = %+v", rep.Runs[0].Result.Details)
 	}
 
 	// Members folded: no member id or path in the history; the audit

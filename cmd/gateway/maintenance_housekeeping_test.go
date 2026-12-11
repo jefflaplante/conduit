@@ -63,10 +63,11 @@ func TestMaintenanceRun_HousekeepingFailureIsAWarning(t *testing.T) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}
 	}
-	// 4 existing + 4 Phase A + brain_expired_purge, tokens_prune and
-	// pairings_prune as report runs (backups are off without a dir).
-	if n := countRuns(t, f.dbPath); n != 11 {
-		t.Fatalf("recorded %d runs, want 11", n)
+	// 4 existing + 4 Phase A + brain_expired_purge, tokens_prune,
+	// pairings_prune and the three report-first retention tasks as report
+	// runs (backups are off without a dir, session_retention_human is off).
+	if n := countRuns(t, f.dbPath); n != 14 {
+		t.Fatalf("recorded %d runs, want 14", n)
 	}
 }
 
@@ -169,8 +170,21 @@ func TestMaintenanceReport_ReadOnly(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &rep); err != nil {
 		t.Fatalf("report --json: %v\n%s", err, out)
 	}
-	if len(rep.Tasks) != 17 || rep.Summary.State == "" || rep.Plans["session_cleanup"] == nil {
+	if len(rep.Tasks) != 21 || rep.Summary.State == "" || rep.Plans["session_cleanup"] == nil {
 		t.Fatalf("report = %+v", rep)
+	}
+	// Phase C: every retention task says what it would delete, report
+	// first (session retention off), and the memos are counted.
+	got := map[string]housekeeping.Policy{}
+	for _, p := range rep.Retention {
+		got[p.Task] = p.Policy
+	}
+	if got["brain_archive_retention"] != housekeeping.PolicyReport || got["alert_history_retention"] != housekeeping.PolicyReport ||
+		got["dlq_retention"] != housekeeping.PolicyReport || got["session_retention_human"] != housekeeping.PolicyOff {
+		t.Fatalf("retention = %+v", rep.Retention)
+	}
+	if _, ok := got["thread_memos"]; !ok {
+		t.Fatalf("no thread memo counts: %+v", rep.Retention)
 	}
 	maintenanceSummary = true
 	out = captureMaintenanceStdout(t, func() error { return showMaintenanceReport(nil, nil) })

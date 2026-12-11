@@ -112,7 +112,6 @@ func TestConfigUpdate_RefusesHumanRetention(t *testing.T) {
 	for _, patch := range []map[string]interface{}{
 		{"maintenance.retention.sessions": map[string]interface{}{"telegram_": 30.0}},
 		{"Maintenance.Retention.Sessions.web": 30.0},
-		{"maintenance.retention": map[string]interface{}{"brain_archive_days": 90.0}},
 		{"maintenance": map[string]interface{}{"retention": map[string]interface{}{"sessions": map[string]interface{}{"tui_": 7.0}}}},
 		{"maintenance.scheduler.tasks.session_retention_human.policy": "on"},
 		{"maintenance.scheduler.tasks": map[string]interface{}{"session_retention_human": map[string]interface{}{"policy": "on"}}},
@@ -124,7 +123,14 @@ func TestConfigUpdate_RefusesHumanRetention(t *testing.T) {
 	if f.file(t) != f.orig {
 		t.Fatal("config file changed")
 	}
-	if _, err := f.gw.PlanConfigUpdate(context.Background(), map[string]interface{}{"maintenance.retention.dlq_days": 14.0}); err != nil {
-		t.Fatalf("dlq_days refused: %v", err)
+	// The other ages are ordinary settings, also as an object (patches
+	// are flattened to leaf keys).
+	for _, patch := range []map[string]interface{}{
+		{"maintenance.retention.dlq_days": 14.0},
+		{"maintenance.retention": map[string]interface{}{"brain_archive_days": 90.0}},
+	} {
+		if _, err := f.gw.PlanConfigUpdate(context.Background(), patch); err != nil {
+			t.Fatalf("%v refused: %v", patch, err)
+		}
 	}
 }
