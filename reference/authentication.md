@@ -603,8 +603,7 @@ The `?token=` query parameter is accepted **only on the `/ws` WebSocket upgrade*
 ## Additional Resources
 
 - [Security Guide](./security.md) - Security considerations and best practices
-- [Rate Limiting Guide](./rate-limiting.md) - Detailed rate limiting information
-- [Troubleshooting Guide](./troubleshooting.md) - More troubleshooting scenarios
+- [Rate Limiting Guide](./RATE_LIMITING.md) - Detailed rate limiting information
 
 ## Support
 

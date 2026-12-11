@@ -120,7 +120,7 @@ See [Getting Started](reference/getting-started.md) for detailed setup instructi
 - **[Kubernetes Tool](reference/kubernetes.md)** — Native client-go integration with multi-cluster support, security tiers, pod exec, port forwarding, resource watch
 - **[PagerDuty](reference/sre-tools.md#pagerduty-tool)** — REST API v2 tool for incident management, services, and on-call queries
 - **[Datadog](reference/sre-tools.md#datadog-tool)** — Metrics, logs, and monitors tool with separate monitor management
-- **[SRE Incident Correlation](reference/sre-tools.md#sre-incident-correlation-tool)** — Cross-references PagerDuty incidents with Datadog metrics for root-cause analysis
+- **[SRE Incident Correlation](reference/sre-tools.md#sre-correlation-tool)** — Cross-references PagerDuty incidents with Datadog metrics for root-cause analysis
 
 ## Providers
 

@@ -34,7 +34,7 @@ Complete reference for every `config.json` option, how each option behaves, how 
 - [websocket](#websocket)
 - [diagnostics](#diagnostics)
 - [logging](#logging)
-- [auth](#auth-1)
+- [auth](#auth)
 - [tui](#tui)
 - [tls](#tls)
 - [threads](#threads)
@@ -1749,7 +1749,7 @@ export UNVR_API_KEY="your-unifi-api-key"
 
 ### Full production config
 
-See the [New Instance Setup](README.md#new-instance-setup) section in README.md for a complete production-ready config with every option set.
+See [configs/examples/config.example.json](configs/examples/config.example.json) for a fuller example, [DEPLOYMENT.md](DEPLOYMENT.md) for running it in production and [UPGRADING.md](UPGRADING.md) for the switches that are off by default.
 
 ### Skills system
 
