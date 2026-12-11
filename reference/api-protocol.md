@@ -13,6 +13,9 @@ Reference for the Conduit Gateway HTTP endpoints and WebSocket protocol.
 | `/api/channels/status` | GET | Yes | Channel adapter status |
 | `/debug/prompt` | GET | Yes | System prompt debug inspection |
 | `/api/status` | GET | Owner | Gateway and host status with health checks (`load`, `memory`, `disk`, `ai`, `home`); see [docs/rich-client.md](../docs/rich-client.md#gateway-status) |
+| `/api/housekeeping` | GET | Owner | Housekeeping report (stores, growth, task runs, retention plans, warnings); `?summary=1` for the summary only, `?refresh=1` to rebuild (at most once a minute; otherwise a 5-minute cache); see [docs/housekeeping.md](../docs/housekeeping.md#report) |
+| `/api/media`, `/api/media/<id>` | POST, GET | Upload: owner; fetch: owner, members their own images | Rich-client image upload and fetch; see [docs/rich-client.md](../docs/rich-client.md#images) |
+| `/api/voice/capabilities` (any token), `/api/voice/speak`, `/api/voice/transcribe` (owner) | GET, POST | Yes | Rich-client voice; see [docs/rich-client.md](../docs/rich-client.md#voice) |
 
 ### Health Check
 

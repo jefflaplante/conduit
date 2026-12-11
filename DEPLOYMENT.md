@@ -456,7 +456,7 @@ docker compose -f deploy/compose.yaml cp conduit:/data/conduit-backup.tar.gz ./c
 docker compose -f deploy/compose.yaml exec conduit rm /data/conduit-backup.tar.gz
 ```
 
-The archive written into `/data` is not included in itself or in later backups. Stop the container before a restore: `conduit backup restore` refuses to run while the pidfile names a live process or the port answers; run it with `docker compose ... run --rm -v "$PWD":/restore:ro conduit backup restore /restore/conduit-backup.tar.gz`.
+The archive written into `/data` is not included in itself or in later backups. Scheduled backups (`maintenance.backups.dir`) need their own volume, for example `-v conduit-backups:/backups` with `"dir": "/backups"`: the directory must lie outside `/data` and `/workspace`, and `backup_create` refuses it otherwise. They run from the maintenance container, CronJob or Quadlet unit, so mount the volume there too. Stop the container before a restore: `conduit backup restore` refuses to run while the pidfile names a live process or the port answers; run it with `docker compose ... run --rm -v "$PWD":/restore:ro conduit backup restore /restore/conduit-backup.tar.gz`.
 
 No Helm chart is provided; the reference host runs systemd, which remains supported.
 

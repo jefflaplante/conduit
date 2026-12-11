@@ -663,30 +663,18 @@ drwx------ conduit developers /path/to/data/dir   # chmod 700
 
 ### Backup Security
 
-When backing up the database:
+Back up with `conduit backup create` (or scheduled backups, `maintenance.backups`), never by copying `gateway.db` while the gateway runs. **Archives contain credentials by default**: the token-signing key, OAuth tokens, the MCP token, TLS, tailnet and SSH private keys, `.env` and every credential file the config names. See [DEPLOYMENT.md](../DEPLOYMENT.md#backup-and-restore).
 
-1. **Encrypt backups:**
+1. **Keep them owner-only:** archives are written 0600 (scheduled ones in a 0700 directory; the housekeeping report warns `backup_mode` about wider modes). Use `umask 077` when copying them.
+2. **Encrypt before they leave the host:**
    ```bash
-   gpg --encrypt --recipient your-key@example.com gateway.db
+   gpg --encrypt --recipient owner@example.com conduit-backup.tar.gz
    ```
+3. **Leave secrets out when the copy does not need them:** `--no-secrets` (or `maintenance.backups.no_secrets`). The databases and the config stay in the archive either way, so an inline secret in the config is still there.
+4. **Verify:** scheduled archives are verified after writing (stream checksums, per-entry SHA-256, `quick_check` of the gateway database, a restore plan) and get a `.sha256` file; `conduit backup restore --dry-run <archive>` prints what a restore would write.
+5. **Restoring is privileged:** credentials kept outside the data directory are restored only with `--restore-external`, and `authorized_keys` and config-named SSH keys only with `--restore-ssh-keys`.
 
-2. **Restrict access:**
-   ```bash
-   chmod 600 gateway.db.gpg
-   ```
-
-3. **Verify backups:**
-   ```bash
-   # Test restore process
-   gpg --decrypt gateway.db.gpg > /tmp/test.db
-   sqlite3 /tmp/test.db "SELECT COUNT(*) FROM auth_tokens;"
-   rm /tmp/test.db
-   ```
-
-4. **Retention policy:**
-   - Keep backups for 30 days minimum
-   - Delete older backups securely (shred, not rm)
-   - Store off-site copies
+The agent cannot redirect or strip scheduled backups: `update_config` refuses `maintenance.backups.dir` and `maintenance.backups.no_secrets`. It also refuses `threads.deletion`, `threads.summary_review_days`, a shorter `threads.archive_retention_days`, every `maintenance.retention.*` key and the policy of a retention task; destructive housekeeping commands (`run-task --apply`, `token prune --yes`, `pairing prune --yes`, `thread delete`, `thread retention accept-clock`) refuse to run from the agent's tool shell (`CONDUIT_TOOL_SHELL`, best effort).
 
 ## Logging & Monitoring
 

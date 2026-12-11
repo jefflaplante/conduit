@@ -22,7 +22,8 @@ Paths below are examples. Replace them with yours:
 |---|---|---|
 | Config | `$CONFIG` | `/etc/conduit/config.json` (read-only mount) |
 | `gateway.db`, `brain.db`, `search.db`, vector DB | `database.path` (relative paths are under `$INSTALL_DIR`), `brain.path` | `/data` |
-| Token-signing key (`auth/token_secret`), `auth.json` (OAuth), MCP token, `tls/`, `tailnet/`, `media/`, `surface/`, `logs/`, `.env`, SSH server keys | `$DATA_DIR` | `/data` |
+| Token-signing key (`auth/token_secret`), `auth.json` (OAuth), MCP token, `tls/`, `tailnet/`, `media/`, `surface/`, `members/` (household members, their brains, `shared/shared.db`), `logs/`, `.env`, SSH server keys | `$DATA_DIR` | `/data` |
+| Scheduled backup archives (`maintenance.backups.dir`, if set) | that directory | a separate volume (for example `/backups`): the directory must lie outside `/data` and `/workspace` |
 | Approved-config record (`config/`) | `$DATA_DIR/config/`, snapshot next to `$CONFIG` | `/data/config/` (both) |
 | Workspace | `workspace.context_dir` | `/workspace` |
 | Secrets | `$SECRETS_ENV` | `conduit.env` / Kubernetes Secret |

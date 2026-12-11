@@ -231,6 +231,8 @@ Weights should sum to 1.0. Adjusting them changes which entries float to the top
 
 The REM (Replay, Evaluate, Maintain) Sleep cycle runs offline -- typically via a cron schedule during quiet hours -- to maintain memory health. It has five phases that run in order.
 
+The owner's nightly REM cron job (`rem_enabled`, `rem_schedule`) no longer starts a model turn: the gateway runs the `rem_cycle` housekeeping task, which calls the same deterministic REM code with the default phases, records the run in the housekeeping history and sends a job `target` the run summary (counts). A hand-edited `command` on the REM job is ignored. Household members' brains get no REM; their expired entries are removed by the `brain_expired_purge` task. See [docs/housekeeping.md](../docs/housekeeping.md#the-gateways-sweeps-and-rem).
+
 ### Phase 1: Triage
 
 Scans daily logs and working memory to identify what needs processing.

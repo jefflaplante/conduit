@@ -11,7 +11,6 @@ configs/
 ├── examples/          # Template and example configurations
 │   ├── config.example.json     # Full example config with comments
 │   └── config-minimal.json     # Minimal working config
-├── config.json               # Generic config (legacy)
 ├── config-oauth-test.json     # OAuth testing configuration
 ├── config.skills.json        # Skills system configuration
 ├── config.telegram.json      # Telegram channel configuration
@@ -32,9 +31,6 @@ cp configs/examples/config.example.json config.dev.json
 ./bin/conduit server --config config.dev.json
 ```
 
-### Testing
-Use test-specific configs from `test/configs/` for testing scenarios.
-
 ### Component Testing
 - `config.skills.json` - Test skills system in isolation
 - `config.telegram.json` - Test Telegram integration only
@@ -50,4 +46,4 @@ DEPLOYMENT.md, "Container".
 
 ## Configuration Schema
 
-See `internal/config/config.go` for the complete configuration structure and validation rules.
+See [CONFIG.md](../CONFIG.md) and [reference/configuration.md](../reference/configuration.md) for every option, and `internal/config/config.go` for the structure and validation rules.

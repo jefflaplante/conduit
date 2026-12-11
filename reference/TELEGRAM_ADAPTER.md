@@ -234,7 +234,7 @@ The adapter includes comprehensive error handling:
 ### Channel Status
 
 ```bash
-curl http://localhost:18790/api/channels/status
+curl http://localhost:18789/api/channels/status
 ```
 
 Response:
@@ -251,7 +251,7 @@ Response:
 ### Health Check
 
 ```bash
-curl http://localhost:18790/health
+curl http://localhost:18789/health
 # Returns: OK
 ```
 
@@ -351,4 +351,4 @@ To add features:
 4. Add tests and documentation
 5. Submit pull request
 
-Access control is provided by the pairing system (`conduit pairing telegram list|approve`).
+Access control is provided by the pairing system (`conduit pairing telegram list|approve|revoke`; `approve <CODE> --principal m_<name>` pairs a household member's chat, and existing pairings stay the owner's; `conduit pairing prune` removes old superseded codes).

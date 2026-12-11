@@ -73,6 +73,12 @@ CREATE TABLE telegram_pairings (
 4. System sends approval notification to user
 5. User can now send messages normally
 
+### Household members and pruning
+
+- `conduit pairing telegram approve <CODE> --principal m_<name>` pairs the chat for a household member instead of the owner; the principal is kept in the pairing's metadata (`principal`) and the adapter sets it on every incoming message. A pairing without one is the owner's, so pairings made before household members existed stay the owner's. Approving supersedes the user's pairings for any other principal. `conduit pairing telegram list` shows a PRINCIPAL column.
+- `conduit pairing telegram revoke <user-id>` unpairs a user.
+- `conduit pairing prune` lists superseded codes created more than 30 days ago; `--yes` deletes them (housekeeping task `pairings_prune`, report-only by default).
+
 ## Message Templates
 
 ### Pairing Code Request

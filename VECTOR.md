@@ -597,9 +597,14 @@ Hybrid mode (vector + FTS5) provides the best of both worlds but has overhead:
 
 For most use cases, hybrid mode's quality improvement is worth the latency cost.
 
+### Backups and housekeeping
+
+The vector database is derived data: `conduit backup create` leaves it out, and after a restore the index is rebuilt over time by re-embedding (embedding calls cost time, and money with OpenAI). Housekeeping measures it in `conduit maintenance report` and includes it in the database tasks (`db_optimize`, `db_integrity`) like the other databases ([docs/housekeeping.md](docs/housekeeping.md)); it is not created with `auto_vacuum=INCREMENTAL`.
+
 ---
 
 ## Related Documentation
 
 - [CONFIG.md](CONFIG.md) — Full configuration reference including vector section
 - [vecgo/README.md](vecgo/README.md) — VecGo library documentation
+- [DEPLOYMENT.md](DEPLOYMENT.md#backup-and-restore) — What backups contain
