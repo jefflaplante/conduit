@@ -283,7 +283,7 @@ func TestHumanRetention_MessageBudgetAndConcurrentWriter(t *testing.T) {
 	addSession(t, db, "web_writer", testNow)
 	env := HousekeepingEnv{Cfg: config.Default(), DBPath: path, DB: db}
 	task := &HumanRetention{DB: db, Prefixes: map[string]int{"web_": 30}, Backup: env.retentionBackup,
-		Now: func() time.Time { return testNow }, MessageBudget: 100, Yield: 5 * time.Millisecond}
+		Now: func() time.Time { return testNow }, MessageBudget: 100} // the default yield
 
 	stop := make(chan struct{})
 	var (

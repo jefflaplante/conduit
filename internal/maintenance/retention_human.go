@@ -84,7 +84,11 @@ type HumanRetention struct {
 const (
 	DefaultHumanMessageBudget = 2000
 	DefaultHumanSessionsPerTx = 100
-	DefaultHumanYield         = 20 * time.Millisecond
+	// DefaultHumanYield is longer than SQLite's busy handler sleeps
+	// between its retries (at most 100 ms): a writer waiting on its busy
+	// timeout wakes inside every pause and gets the lock, instead of
+	// being starved by back-to-back transactions.
+	DefaultHumanYield = 150 * time.Millisecond
 )
 
 // TaskHumanRetention is the task's name.

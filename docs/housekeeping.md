@@ -612,8 +612,9 @@ oldest messages first, and its session row, saved surface, dead letters
 and summaries go with its last messages. Every transaction re-checks each
 session it touches (unchanged `updated_at`, the message count the plan saw
 minus what the run deleted, still not a thread's, home or topic, still the
-owner's, not busy); the task pauses briefly between transactions so
-waiting writers get the lock. A session that fails the re-check is left
+owner's, not busy); the task pauses 150 ms between transactions, longer
+than SQLite's busy handler sleeps between retries, so a waiting writer
+gets the lock instead of being starved. A session that fails the re-check is left
 alone from then on; **a partially trimmed session is possible only when it
 became active during the run**, and it keeps its newest messages. Then the
 deleted sessions' rows (and the trimmed messages' rows) leave search.db's
