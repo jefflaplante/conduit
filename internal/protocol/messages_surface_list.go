@@ -59,6 +59,10 @@ const (
 	ItemCodeTooLate     = "too_late"
 	ItemCodeUnknownOp   = "unknown_op"
 	ItemCodeUnavailable = "unavailable"
+	// ItemCodeNotAllowed: the owner's config or tool policy does not let
+	// this action run from a tap (a publish that would need approval, a
+	// chain not in surface.list.tap_chains).
+	ItemCodeNotAllowed = "not_allowed"
 )
 
 // SurfaceItemResult answers a surface_item_action or surface_item_undo.

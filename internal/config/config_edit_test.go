@@ -101,10 +101,32 @@ func TestKeyRisk(t *testing.T) {
 		{"secrets_file", true},
 		{"agent_heartbeat.alert_targets", true},
 		{"TOOLS.Enabled_Tools", true},
+		{"surface.list.tap_chains", true},
+		{"Surface.List.Tap_Chains.0", true},
+		{"surface.list", true},
+		{"surface", true},
+		{"surface.max_nodes", false},
+		{"surface.listing", false},
 	} {
 		got := KeyRisk(strings.Split(tc.path, "."))
 		if (got != "") != tc.sensitive {
 			t.Errorf("KeyRisk(%s) = %q, want sensitive=%v", tc.path, got, tc.sensitive)
 		}
+	}
+}
+
+func TestTapChains(t *testing.T) {
+	var c Config
+	if c.Surface.TapChainAllowed("file-mail") || c.Surface.TapChainAllowed("") {
+		t.Fatal("an empty list allows a chain")
+	}
+	c.Surface.List.TapChains = []string{"file-mail"}
+	if !c.Surface.TapChainAllowed("file-mail") || c.Surface.TapChainAllowed("File-Mail") || c.Surface.TapChainAllowed("file") {
+		t.Fatal("the list is not matched exactly")
+	}
+	next := c
+	next.Surface.List.TapChains = []string{"file-mail", "purge-all"}
+	if !TapChainsChanged(&c, &next) || TapChainsChanged(&c, &c) {
+		t.Fatal("TapChainsChanged")
 	}
 }

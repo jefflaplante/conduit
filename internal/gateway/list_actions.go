@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"conduit/internal/policy"
@@ -30,8 +31,11 @@ import (
 //     item.state. The agent can put the list again from its source and a
 //     row the user swiped away stays away.
 //
-// The only handler so far is local: the gateway writes the effect into the
-// stored tile and nothing else runs.
+// An action is handled by the gateway alone, in one of three ways: local
+// (the effect is written into the stored tile and nothing else runs), mqtt
+// (one publish) or chain (a saved chain the owner listed); the last two
+// are in list_actions_handlers.go. When a handler succeeds the effect is
+// written into the tile as for local.
 
 const (
 	// itemUndoWindow is how long an action waits before it may run, so it
@@ -67,12 +71,26 @@ type itemActions struct {
 	tombstoneTTL time.Duration
 	backoff      func(attempt int) time.Duration
 
+	// stepTimeout and chainTimeout bound a chain run from a tap. tapChains,
+	// chainsDir and tools are the config's allowlist, the workspace's
+	// chains directory and the tool registry unless a test set them.
+	stepTimeout  time.Duration
+	chainTimeout time.Duration
+	tapChains    func(name string) bool
+	chainsDir    func() string
+	tools        itemTools
+
+	// lastPass is when the worker last finished a pass over the queue
+	// (unix nanoseconds), for the status check.
+	lastPass atomic.Int64
+
 	// runMu serializes passes over the queue (the worker's and a test's).
 	runMu sync.Mutex
 
-	mu     sync.Mutex
-	cancel context.CancelFunc
-	done   chan struct{}
+	mu        sync.Mutex
+	cancel    context.CancelFunc
+	done      chan struct{}
+	startedAt time.Time
 }
 
 func (g *Gateway) initItemActions(db func() *sql.DB) {
@@ -84,6 +102,15 @@ func (g *Gateway) initItemActions(db func() *sql.DB) {
 	}
 	if ia.tombstoneTTL == 0 {
 		ia.tombstoneTTL = itemTombstoneTTL
+	}
+	if ia.stepTimeout == 0 {
+		ia.stepTimeout = itemChainStepTimeout
+	}
+	if ia.chainTimeout == 0 {
+		ia.chainTimeout = itemChainTimeout
+	}
+	if g.surface != nil {
+		g.surface.SetTapChains(g.tapChainAllowed)
 	}
 	if ia.backoff == nil {
 		ia.backoff = func(attempt int) time.Duration { return time.Duration(attempt) * 5 * time.Second }
@@ -222,13 +249,13 @@ func (g *Gateway) handleSurfaceItemAction(client *Client, msg *protocol.SurfaceI
 		refuse(code)
 		return
 	}
-	if !decl.Local {
-		// The schema refuses such an action today; a tile saved by a
-		// later version may still carry one.
-		refuse(protocol.ItemCodeUnavailable)
+	tier, binding, code, why := g.planItemHandler(decl, msg.ItemID, opID)
+	audit.tier = tier
+	if code != "" {
+		g.recordItem(client, audit, "refused_"+why)
+		g.sendItemResult(client, protocol.SurfaceItemResult{OpID: opID, Code: code})
 		return
 	}
-	audit.tier = itemTierLocal
 	now := ia.q.now()
 	window := ia.undoWindow
 	if !decl.Undo {
@@ -236,7 +263,7 @@ func (g *Gateway) handleSurfaceItemAction(client *Client, msg *protocol.SurfaceI
 	}
 	known, code, err := ia.q.enqueue(itemEntry{
 		OpID: opID, WidgetID: msg.WidgetID, NodeID: msg.NodeID, ItemID: msg.ItemID,
-		Action: decl.ID, Ref: decl.Ref, Tier: itemTierLocal, Effect: decl.Effect, Flags: decl.Flags,
+		Action: decl.ID, Ref: decl.Ref, Tier: tier, Binding: binding, Effect: decl.Effect, Flags: decl.Flags,
 		EnqueuedAt: now, NotBefore: now.Add(window), Client: client.ClientName(),
 	})
 	switch {

@@ -67,10 +67,10 @@ func TestListNodeValidation(t *testing.T) {
 
 		// The only handler so far is local. The others arrive with their
 		// tiers; until then they are refused, never accepted and ignored.
-		{"mqtt binding", `{"type":"list","id":"l","actions":[{"id":"a","label":"A","local":true,"mqtt":{"topic":"home/x/set","payload":"1"}}],"items":[]}`, "root.actions[0].mqtt"},
-		{"chain binding", `{"type":"list","id":"l","actions":[{"id":"a","label":"A","local":true,"chain":"mail_archive"}],"items":[]}`, "root.actions[0].chain"},
-		{"no handler", `{"type":"list","id":"l","actions":[{"id":"a","label":"A"}],"items":[]}`, "root.actions[0].local"},
-		{"local false", `{"type":"list","id":"l","actions":[{"id":"a","label":"A","local":false}],"items":[]}`, "root.actions[0].local"},
+		{"mqtt binding", `{"type":"list","id":"l","actions":[{"id":"a","label":"A","local":true,"mqtt":{"topic":"home/x/set","payload":"1"}}],"items":[]}`, "root.actions[0]"},
+		{"chain binding", `{"type":"list","id":"l","actions":[{"id":"a","label":"A","local":true,"chain":"mail_archive"}],"items":[]}`, "root.actions[0]"},
+		{"no handler", `{"type":"list","id":"l","actions":[{"id":"a","label":"A"}],"items":[]}`, "root.actions[0]"},
+		{"local false", `{"type":"list","id":"l","actions":[{"id":"a","label":"A","local":false}],"items":[]}`, "root.actions[0]"},
 		{"local not a bool", `{"type":"list","id":"l","actions":[{"id":"a","label":"A","local":"yes"}],"items":[]}`, "root.actions[0].local"},
 		{"actions without a list id", `{"type":"list","actions":[{"id":"a","label":"A","local":true}],"items":[]}`, "root.id"},
 		{"undo not a bool", `{"type":"list","id":"l","actions":[{"id":"a","label":"A","local":true,"undo":0}],"items":[]}`, "root.actions[0].undo"},
@@ -160,14 +160,110 @@ func TestListIconsAndDocs(t *testing.T) {
 		}
 	}
 	d := Describe([]string{"list"}, "lists")
-	for _, want := range []string{"items*=[{", "ref=ref", "set={unread=bool, flagged=bool}", "max_rows=number", "local=bool", "undo=bool", "Guide lists: "} {
+	for _, want := range []string{"items*=[{", "ref=ref", "set={unread=bool, flagged=bool}", "max_rows=number", "local=bool", "mqtt=", "chain=", "surface.list.tap_chains", "undo=bool", "Guide lists: "} {
 		if !strings.Contains(d, want) {
 			t.Errorf("describe list lacks %q:\n%s", want, d)
 		}
 	}
-	for _, binding := range []string{"mqtt=", "chain=", "urgency="} {
+	for _, binding := range []string{"urgency="} {
 		if strings.Contains(d, binding) {
 			t.Errorf("describe list offers %q, which nothing runs yet", binding)
 		}
+	}
+}
+
+// A list action's mqtt binding takes three templates and nothing else, and
+// no row can widen the topic or break out of the payload.
+func TestListMQTTTemplates(t *testing.T) {
+	list := func(action, items string) string {
+		return `{"type":"list","id":"l","actions":[` + action + `],"items":[` + items + `]}`
+	}
+	withRef := `{"id":"m1","title":"t","ref":"msg-0001"}`
+	for _, tc := range []struct{ name, node, err string }{
+		{"plain", list(`{"id":"a","label":"A","mqtt":{"topic":"home/office/lamp/set","payload":"ON"}}`, withRef), ""},
+		{"all three", list(`{"id":"a","label":"A","mqtt":{"topic":"home/mail/{{item.id}}/set","payload":"{\"ref\":\"{{item.ref}}\",\"op\":\"{{op_id}}\"}"}}`, withRef), ""},
+		{"chain", list(`{"id":"a","label":"A","chain":"file-mail"}`, withRef), ""},
+		{"ref template, row without ref", list(`{"id":"a","label":"A","mqtt":{"topic":"home/x/set","payload":"{{item.ref}}"}}`, `{"id":"m1","title":"t"}`), "root.items[0]"},
+		{"unknown template", list(`{"id":"a","label":"A","mqtt":{"topic":"home/x/set","payload":"{{item.title}}"}}`, withRef), "root.actions[0].mqtt.payload"},
+		{"spaced template", list(`{"id":"a","label":"A","mqtt":{"topic":"home/x/set","payload":"{{ item.id }}"}}`, withRef), "root.actions[0].mqtt.payload"},
+		{"unclosed template", list(`{"id":"a","label":"A","mqtt":{"topic":"home/{{item.id/set","payload":"1"}}`, withRef), "root.actions[0].mqtt.topic"},
+		{"wildcard topic", list(`{"id":"a","label":"A","mqtt":{"topic":"home/#","payload":"1"}}`, withRef), "root.actions[0].mqtt"},
+		{"no payload", list(`{"id":"a","label":"A","mqtt":{"topic":"home/x/set"}}`, withRef), "root.actions[0].mqtt"},
+		{"unknown mqtt field", list(`{"id":"a","label":"A","mqtt":{"topic":"home/x/set","payload":"1","retain":true}}`, withRef), "root.actions[0].mqtt"},
+		{"chain not a name", list(`{"id":"a","label":"A","chain":"../etc/passwd"}`, withRef), "root.actions[0].chain"},
+		{"chain not a string", list(`{"id":"a","label":"A","chain":{"name":"x"}}`, withRef), "root.actions[0].chain"},
+		{"two handlers", list(`{"id":"a","label":"A","chain":"x","mqtt":{"topic":"home/x/set","payload":"1"}}`, withRef), "root.actions[0]"},
+	} {
+		_, err := Validate(mustNode(t, tc.node), DefaultLimits())
+		switch {
+		case tc.err == "" && err != nil:
+			t.Errorf("%s: %v", tc.name, err)
+		case tc.err != "" && err == nil:
+			t.Errorf("%s: accepted, want an error at %s", tc.name, tc.err)
+		case tc.err != "" && !strings.HasPrefix(err.Error(), tc.err):
+			t.Errorf("%s: err = %v, want one at %s", tc.name, err, tc.err)
+		}
+	}
+
+	b := MQTTBinding{Topic: "home/mail/{{item.id}}/set", Payload: `{"ref":"{{item.ref}}","op":"{{op_id}}"}`}
+	op := "00000000-0000-4000-8000-000000000001"
+	got, err := ExpandListMQTT(b, "m1", "msg-0001", op)
+	if err != nil || got.Topic != "home/mail/m1/set" || got.Payload != `{"ref":"msg-0001","op":"`+op+`"}` {
+		t.Fatalf("expanded = %+v, %v", got, err)
+	}
+	for _, bad := range []struct{ name, item, ref, op string }{
+		{"slash in id", "a/b", "msg-0001", op},
+		{"wildcard id", "+", "msg-0001", op},
+		{"hash id", "#", "msg-0001", op},
+		{"quote in ref", "m1", `x","state":"ON`, op},
+		{"brace in ref", "m1", "{{op_id}}", op},
+		{"space in ref", "m1", "a b", op},
+		{"slash in ref", "m1", "a/b", op},
+		{"op not an id", "m1", "msg-0001", `1","x":"y`},
+		{"no ref", "m1", "", op},
+	} {
+		if out, err := ExpandListMQTT(b, bad.item, bad.ref, bad.op); err == nil {
+			t.Errorf("%s: expanded to %+v", bad.name, out)
+		}
+	}
+}
+
+// A scene that names a chain is written only when the owner's allowlist
+// has the chain; a tile already saved is loaded whatever the list says.
+func TestListChainAllowlistAtPut(t *testing.T) {
+	root := mustNode(t, `{"type":"stack","children":[{"type":"list","id":"l","actions":[{"id":"a","label":"A","chain":"file-mail"}],"items":[{"id":"m1","title":"t"}]}]}`)
+	put := func(s *Store, restated bool) error {
+		_, err := s.Apply("k", &Op{Op: OpWidgetPut, Restated: restated, Widget: &Widget{ID: "w", Title: "W", Root: root}})
+		return err
+	}
+	s := NewStore(DefaultLimits(), 0)
+	err := put(s, false)
+	if err == nil || !strings.Contains(err.Error(), TapChainsKey) || !strings.HasPrefix(err.Error(), "root.children[0].actions[0].chain:") {
+		t.Fatalf("no allowlist: err = %v", err)
+	}
+	if _, err := s.Apply("k", &Op{Op: OpCanvasSet, Canvas: &Canvas{Root: root}}); err == nil || !strings.Contains(err.Error(), TapChainsKey) {
+		t.Fatalf("canvas: err = %v", err)
+	}
+	s.SetTapChains(func(name string) bool { return name == "other" })
+	if err := put(s, false); err == nil {
+		t.Fatal("a chain not on the list was written")
+	}
+	if err := put(s, true); err != nil {
+		t.Fatalf("a restated tile was refused: %v", err)
+	}
+	s.SetTapChains(func(name string) bool { return name == "file-mail" })
+	if err := put(s, false); err != nil {
+		t.Fatalf("a listed chain was refused: %v", err)
+	}
+
+	// The hub gives the list to sessions and the owner's home, never to a
+	// member's home.
+	h := NewHub(NewStore(DefaultLimits(), 0))
+	h.SetTapChains(func(string) bool { return true })
+	if _, err := h.ApplyHome(&Op{Op: OpWidgetPut, Widget: &Widget{ID: "w", Title: "W", Root: root}}); err != nil {
+		t.Fatalf("owner home: %v", err)
+	}
+	if _, err := h.ApplyMemberHome("m_rex", &Op{Op: OpWidgetPut, Widget: &Widget{ID: "w", Title: "W", Root: root}}); err == nil || !strings.Contains(err.Error(), TapChainsKey) {
+		t.Fatalf("member home: err = %v", err)
 	}
 }

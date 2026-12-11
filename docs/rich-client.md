@@ -279,7 +279,7 @@ A `list` node is rows the user reads and opens, like a mail list
 | `items[]` (required) | `id` (unique in the list) and `title`, plus optional `subtitle`, `preview` (two lines), `meta` (short, right-aligned), `unread`, `flagged`, `badge`, `icon`, `tone`, `href`, `detail`, `ref`, `leading`, `trailing`. |
 | `items[].detail` | Markdown the client shows in a sheet when the user holds a row (a click on the Mac). Up to the long-text limit (20,000 characters); it travels inline in the tile. |
 | `items[].ref` | The agent's handle for the object behind the row, such as a message id: 1 to 200 characters of letters, digits and `_ . : @ = -`. |
-| `actions[]` | `id` (unique), `label`, optional `icon`, `tone`, `effect` (`remove`, `keep` or `set`), `confirm`. `set` is `{unread?, flagged?}` (booleans), required with effect `set` and refused without it; `alt_label` and `alt_icon` name a `set` action on a row already in that state. `local: true` is required (see Row actions): the gateway applies the effect to the tile itself. `undo: false` skips the 5 second undo window. A list with actions needs a node `id`. |
+| `actions[]` | `id` (unique), `label`, optional `icon`, `tone`, `effect` (`remove`, `keep` or `set`), `confirm`. `set` is `{unread?, flagged?}` (booleans), required with effect `set` and refused without it; `alt_label` and `alt_icon` name a `set` action on a row already in that state. Exactly one handler is required (see Row actions): `local: true`, `mqtt` `{topic, payload}` or `chain` `"name"`. `undo: false` skips the 5 second undo window. A list with actions needs a node `id`. |
 | `leading`, `trailing` | Action ids shown by a swipe to the right and to the left, at most 3 each, the first being the full-swipe default. Every id must name a declared action. On an item they replace the list's for that row; `[]` means none. |
 | `empty` | Shown when there are no rows. |
 | `max_rows` | 1 to 50 (default 6; the client uses 4 on a phone). A longer list scrolls inside its own box, as it does past the layout prop `height`. |
@@ -292,14 +292,57 @@ turn is involved (`gateway/list_actions*.go`). Anywhere else (a session
 canvas, a pinned widget, a household member's tile) a list is read-only
 and its actions are drawn but not offered.
 
-**Handlers.** Every action must carry `local: true`, the only handler so
-far: the gateway applies the effect to the stored tile itself (`remove`
-takes the row out, `set` writes the flags, `keep` only marks the row
-while it waits) and nothing else runs, so a local action changes the
-tile and never the mail or ticket behind it. `mqtt`, `chain` and
-`urgency` are refused as unknown fields, and an action with no handler
+**Handlers.** Every action carries exactly one handler. None of them
+starts an agent turn or raises an approval prompt: what would need one
+is refused. When a handler succeeds the gateway writes the effect into
+the stored tile (`remove` takes the row out, `set` writes the flags,
+`keep` only marks the row while it waits).
+
+| Handler | What runs |
+|---|---|
+| `local: true` | Nothing but the effect: a local action changes the tile and never the mail or ticket behind it. |
+| `mqtt: {topic, payload}` | One publish (`gateway/list_actions_handlers.go`). Topic and payload may contain `{{item.id}}`, `{{item.ref}}` and `{{op_id}}`, written exactly so; any other `{{` is refused, and an action that uses `{{item.ref}}` needs a `ref` on every item. All three values have id-like alphabets, so a row cannot widen a topic or break out of a JSON payload, and the filled-in publish is validated again for each row. |
+| `chain: "name"` | The saved chain of that name (`<workspace>/chains`), with the variables `item_id`, `ref` and `op_id`. |
+
+An `mqtt` action runs under exactly the rules of a tap on an action node
+with an `mqtt` binding: `mqtt.publish_allowed`, a topic exempt from
+approval, a tool policy that allows `home.mqtt.publish` (`ask` and
+`deny` both refuse), the zigbee2mqtt guard and the same rate limits.
+They are checked when the action arrives, where a failure refuses it
+with `not_allowed`, `unavailable` (broker down) or `rate_limited` and
+queues nothing (there is no turn to fall back to), and again, apart
+from the rate limit, when it runs. A publish that fails or is not
+confirmed is **not** sent again: the row is marked failed and the user
+retries.
+
+A `chain` action runs only a chain named in the config key
+`surface.list.tap_chains` (a list of chain names, empty by default).
+The key is the owner's: `update_config` refuses it in any form, like
+`tool_policy`, and a scene that names a chain not on the list is
+refused when it is written, with a message naming the key (tiles saved
+before a chain was taken off the list still load; their action is
+refused with `not_allowed` when used). A chain that runs the `Chain`
+tool is not accepted. Each step is judged by the tool policy table
+before it runs, as a turn nobody can answer (origin `tap`): anything but
+`allow` fails the action for good, whatever the step's `on_error`, and
+a tool that wants approval is refused by its own gate. A step has 30
+seconds and the chain 2 minutes. A step that fails for another reason
+fails the attempt; the whole chain is run again after a backoff, three
+attempts in all, then the row is marked failed. **A chain run from a tap
+must therefore be safe to repeat** (`op_id` is the same on every
+attempt, for chains that can deduplicate).
+
+`urgency` is refused as an unknown field, and an action with no handler
 is refused with a message saying that actions handled by the agent are
 not available yet: nothing is accepted that would do nothing.
+
+**Operations.** `GET /api/status` carries a `list_actions` check: `warn`
+when the oldest waiting action has waited more than 10 minutes, `crit`
+when an action failed and its row still shows it or the worker has made
+no pass for several minutes; the detail holds counts and ages only. The
+housekeeping task `list_actions_retention` deletes finished entries
+(done, failed, cancelled) older than 7 days; it is report-first like
+every new deletion (`maintenance.scheduler.tasks.list_actions_retention.policy: "on"`).
 
 **Frames.** `gateway_info.supports` lists `surface.list.v1` on an
 owner's connection to a gateway that takes row actions. A client that

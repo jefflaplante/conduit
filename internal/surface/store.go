@@ -138,6 +138,27 @@ type Store struct {
 	now         func() time.Time
 	persist     Persister
 	entityGen   uint64 // last generation handed out (entity_node.go)
+	// tapChain reports whether the owner lets a tap run the named chain
+	// (config surface.list.tap_chains). Nil allows none. Asked when a scene
+	// is written, never when one is loaded or restated by the gateway.
+	tapChain func(name string) bool
+}
+
+// SetTapChains installs the allowlist check for list actions that name a
+// chain.
+func (s *Store) SetTapChains(allowed func(name string) bool) {
+	s.mu.Lock()
+	s.tapChain = allowed
+	s.mu.Unlock()
+}
+
+// checkWritten is the part of validating a written scene that depends on
+// the owner's config.
+func (s *Store) checkWritten(op *Op, root Node) error {
+	if op.Restated {
+		return nil
+	}
+	return checkListChains(root, s.tapChain)
 }
 
 // NewStore creates a store. maxSessions bounds memory; the least recently
@@ -261,6 +282,9 @@ func (s *Store) Apply(sessionKey string, op *Op) (*Stats, error) {
 		if err != nil {
 			return nil, err
 		}
+		if err := s.checkWritten(op, op.Canvas.Root); err != nil {
+			return nil, err
+		}
 		stats = vs
 		st.canvas = &Canvas{Title: op.Canvas.Title, Root: op.Canvas.Root}
 
@@ -270,6 +294,9 @@ func (s *Store) Apply(sessionKey string, op *Op) (*Stats, error) {
 		}
 		root, vs, err := s.patched(st.canvas.Root, op.NodeID, op.Node, lim)
 		if err != nil {
+			return nil, err
+		}
+		if err := s.checkWritten(op, root); err != nil {
 			return nil, err
 		}
 		stats = vs
@@ -299,6 +326,9 @@ func (s *Store) Apply(sessionKey string, op *Op) (*Stats, error) {
 		if err != nil {
 			return nil, err
 		}
+		if err := s.checkWritten(op, w.Root); err != nil {
+			return nil, err
+		}
 		stats = vs
 		st.widgets[w.ID] = &Widget{
 			ID: w.ID, Title: w.Title, Slot: w.Slot, Order: w.Order, Page: w.Page, Hidden: w.Hidden, Span: w.Span,
@@ -313,6 +343,9 @@ func (s *Store) Apply(sessionKey string, op *Op) (*Stats, error) {
 		}
 		root, vs, err := s.patched(w.Root, op.NodeID, op.Node, lim)
 		if err != nil {
+			return nil, err
+		}
+		if err := s.checkWritten(op, root); err != nil {
 			return nil, err
 		}
 		stats = vs

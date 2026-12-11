@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"strings"
 )
 
 // The list node is rows the user reads and, later, acts on: a mail list is
@@ -17,10 +18,13 @@ import (
 //
 // On the owner's home screen a row's actions can be run: the client sends
 // surface_item_action and the gateway queues it (gateway/list_actions.go).
-// An action names who handles it. So far that is `local: true` only: the
-// gateway applies the effect to the stored tile and nothing else runs.
-// `mqtt`, `chain` and `urgency` are refused as unknown fields, and an
-// action with no handler is refused too, until those tiers exist.
+// An action names who handles it, exactly one of (list_handlers.go):
+// `local: true` (the gateway applies the effect to the stored tile and
+// nothing else runs), `mqtt` (the gateway publishes one message) or
+// `chain` (the gateway runs a saved chain the owner allowed taps to run).
+// None of them makes an agent turn. `urgency` is refused as an unknown
+// field, and an action with no handler is refused, until actions handled
+// by the agent exist.
 // Everywhere else (a canvas, a pinned widget, a member's tile) the list is
 // read-only and the actions are not offered.
 
@@ -69,6 +73,8 @@ var listNodeSpec = nodeSpec{props: map[string]propSpec{
 		"confirm":   str(false),
 		"local":     boolean(),
 		"undo":      boolean(),
+		"mqtt":      {kind: kindListMQTT},
+		"chain":     {kind: kindListChain},
 	}),
 	"leading":  {kind: kindStrings},
 	"trailing": {kind: kindStrings},
@@ -133,6 +139,7 @@ func validateList(n Node, path string) error {
 		return verr(path+".max_rows", "must be a whole number")
 	}
 	declared := map[string]struct{}{}
+	var usesRef []string // actions whose mqtt binding names {{item.ref}}
 	actions, _ := n["actions"].([]interface{})
 	if len(actions) > 0 {
 		if id, _ := n["id"].(string); !ValidID(id) {
@@ -147,8 +154,23 @@ func validateList(n Node, path string) error {
 			return verr(apath+".id", "duplicate action id %q", id)
 		}
 		declared[id] = struct{}{}
-		if local, _ := a["local"].(bool); !local {
-			return verr(apath+".local", "must be true: the gateway applies the effect itself. Actions handled by the agent are not available yet")
+		local, _ := a["local"].(bool)
+		_, hasMQTT := a["mqtt"]
+		_, hasChain := a["chain"]
+		handlers := 0
+		for _, on := range []bool{local, hasMQTT, hasChain} {
+			if on {
+				handlers++
+			}
+		}
+		switch {
+		case handlers == 0:
+			return verr(apath, "needs a handler, one of: `local: true` (the gateway applies the effect itself), `mqtt` {topic, payload}, or `chain` (a saved chain the owner allowed taps to run). Actions handled by the agent are not available yet")
+		case handlers > 1:
+			return verr(apath, "has more than one handler: give exactly one of `local: true`, `mqtt` and `chain`")
+		}
+		if b := listActionMQTT(a); b != nil && (strings.Contains(b.Topic, "{{item.ref}}") || strings.Contains(b.Payload, "{{item.ref}}")) {
+			usesRef = append(usesRef, id)
 		}
 		effect, _ := a["effect"].(string)
 		_, hasSet := a["set"]
@@ -205,6 +227,9 @@ func validateList(n Node, path string) error {
 		seen[id] = struct{}{}
 		if err := edges(it, ipath); err != nil {
 			return err
+		}
+		if _, hasRef := it["ref"]; !hasRef && len(usesRef) > 0 {
+			return verr(ipath+".ref", "is required: action %q publishes {{item.ref}}", usesRef[0])
 		}
 	}
 	return nil

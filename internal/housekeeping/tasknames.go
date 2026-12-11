@@ -10,7 +10,7 @@ var PruneTaskNames = []string{"tokens_prune", "pairings_prune"}
 
 // GatewayTaskNames are the gateway's own tasks (internal/maintenance
 // GatewayTaskSpecs) and the member brain purge.
-var GatewayTaskNames = []string{"surface_sessions_prune", "media_sweep", "uploads_sweep", "rem_cycle", "brain_expired_purge"}
+var GatewayTaskNames = []string{"surface_sessions_prune", "media_sweep", "uploads_sweep", "list_actions_retention", "rem_cycle", "brain_expired_purge"}
 
 // ConfigurableTaskNames are the task names maintenance.scheduler.tasks
 // accepts. The existing CLI tasks are not configurable there.

@@ -170,7 +170,7 @@ func TestMaintenanceReport_ReadOnly(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &rep); err != nil {
 		t.Fatalf("report --json: %v\n%s", err, out)
 	}
-	if len(rep.Tasks) != 21 || rep.Summary.State == "" || rep.Plans["session_cleanup"] == nil {
+	if len(rep.Tasks) != 22 || rep.Summary.State == "" || rep.Plans["session_cleanup"] == nil {
 		t.Fatalf("report = %+v", rep)
 	}
 	// Phase C: every retention task says what it would delete, report

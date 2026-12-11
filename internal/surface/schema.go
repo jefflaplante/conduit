@@ -85,6 +85,8 @@ const (
 	kindSource    // a live reading of a home entity (source_binding.go)
 	kindListFlags // the row flags a list action sets (list_node.go)
 	kindListRef   // a list item's handle for the object behind it (list_node.go)
+	kindListMQTT  // a list action's publish, with row templates (list_handlers.go)
+	kindListChain // a list action's saved chain (list_handlers.go)
 )
 
 type propSpec struct {

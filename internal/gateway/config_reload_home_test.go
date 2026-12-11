@@ -77,6 +77,29 @@ func TestConfigUpdate_RefusesThreadDeletion(t *testing.T) {
 	}
 }
 
+// Which chains a tap may run with no turn and no prompt is the owner's
+// alone: refused in any form; other surface keys are ordinary settings.
+func TestConfigUpdate_RefusesTapChains(t *testing.T) {
+	f := newReloadFixture(t)
+	for _, patch := range []map[string]interface{}{
+		{"surface.list.tap_chains": []interface{}{"purge-all"}},
+		{"Surface.List.Tap_Chains": []interface{}{"purge-all"}},
+		{"surface.list.tap_chains.0": "purge-all"},
+		{"surface.list": map[string]interface{}{"tap_chains": []interface{}{"purge-all"}}},
+		{"surface": map[string]interface{}{"list": map[string]interface{}{"tap_chains": []interface{}{"purge-all"}}}},
+	} {
+		if _, err := f.gw.PlanConfigUpdate(context.Background(), patch); err == nil || !strings.Contains(err.Error(), "surface.list.tap_chains") || !strings.Contains(err.Error(), "conduit config accept") {
+			t.Errorf("plan %v: err = %v, want the tap chains refusal", patch, err)
+		}
+	}
+	if f.file(t) != f.orig {
+		t.Fatal("config file changed")
+	}
+	if _, err := f.gw.PlanConfigUpdate(context.Background(), map[string]interface{}{"surface.max_nodes": 500.0}); err != nil {
+		t.Fatalf("another surface key refused: %v", err)
+	}
+}
+
 // Where secret-bearing archives go, and whether they hold secrets, is the
 // owner's alone (PR #71 review): refused in any form; other backup keys
 // are ordinary sensitive settings.

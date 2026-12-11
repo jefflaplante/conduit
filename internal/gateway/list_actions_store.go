@@ -17,7 +17,11 @@ import (
 // restart loses nothing.
 
 // Handler tiers.
-const itemTierLocal = "local"
+const (
+	itemTierLocal = "local"
+	itemTierMQTT  = "mqtt"
+	itemTierChain = "chain"
+)
 
 // itemEntry is one row of surface_item_actions.
 type itemEntry struct {
@@ -30,6 +34,10 @@ type itemEntry struct {
 	EnqueuedAt, NotBefore          time.Time
 	FinishedAt                     time.Time // zero while not finished
 	Error, Client                  string
+	// Binding is the handler's fixed arguments as JSON, decided when the
+	// action was accepted: the publish with its templates filled in (mqtt),
+	// the chain's name (chain). Empty for local.
+	Binding string
 }
 
 // itemKey names one row of one list.
@@ -71,7 +79,7 @@ func (q *itemQueue) handle() (*sql.DB, error) {
 }
 
 const itemColumns = `op_id, widget_id, node_id, item_id, action, ref, tier, effect, flags, state, settled,
-	attempts, enqueued_at, not_before, finished_at, error, client`
+	attempts, enqueued_at, not_before, finished_at, error, client, binding`
 
 type rowScanner interface{ Scan(dest ...any) error }
 
@@ -84,7 +92,7 @@ func scanItemEntry(r rowScanner) (itemEntry, error) {
 		finished            sql.NullString
 	)
 	if err := r.Scan(&e.OpID, &e.WidgetID, &e.NodeID, &e.ItemID, &e.Action, &e.Ref, &e.Tier, &e.Effect, &flags,
-		&e.State, &settled, &e.Attempts, &enqueued, &notBefore, &finished, &e.Error, &e.Client); err != nil {
+		&e.State, &settled, &e.Attempts, &enqueued, &notBefore, &finished, &e.Error, &e.Client, &e.Binding); err != nil {
 		return e, err
 	}
 	e.Settled = settled != 0
@@ -181,10 +189,10 @@ func (q *itemQueue) enqueue(e itemEntry) (existing *itemEntry, code string, err 
 		flags = string(raw)
 	}
 	if _, err := tx.Exec(`INSERT INTO surface_item_actions
-		(op_id, widget_id, node_id, item_id, action, ref, tier, effect, flags, state, enqueued_at, not_before, client)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?)`,
+		(op_id, widget_id, node_id, item_id, action, ref, tier, effect, flags, state, enqueued_at, not_before, client, binding)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?)`,
 		e.OpID, e.WidgetID, e.NodeID, e.ItemID, e.Action, e.Ref, e.Tier, e.Effect, flags,
-		database.FormatStoredTime(e.EnqueuedAt), database.FormatStoredTime(e.NotBefore), e.Client); err != nil {
+		database.FormatStoredTime(e.EnqueuedAt), database.FormatStoredTime(e.NotBefore), e.Client, e.Binding); err != nil {
 		return nil, "", err
 	}
 	return nil, "", tx.Commit()

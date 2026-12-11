@@ -324,6 +324,8 @@ func (g *Gateway) log() *slog.Logger {
 
 // homeSafetyRefusal is update_config's answer to a change of home.enabled,
 // home.control or home.home_assistant.
+const tapChainsRefusal = "surface.list.tap_chains decides which chains a tap may run without asking and cannot be changed through update_config; the owner edits it in the config file and runs `conduit config accept`"
+
 const threadDeletionRefusal = "threads.deletion, threads.summary_review_days and a shorter threads.archive_retention_days cannot be changed through update_config; the owner edits them in the config file and runs `conduit config accept`"
 
 const backupTargetRefusal = "maintenance.backups.dir and maintenance.backups.no_secrets (where archives holding secrets are written, and whether they hold them) cannot be changed through update_config; the owner edits them in the config file and runs `conduit config accept`"
@@ -383,6 +385,11 @@ func (g *Gateway) planConfigUpdate(patch map[string]interface{}) (*configPlan, e
 		if config.IsThreadDeletionKey(op.Path) {
 			return nil, rejectInvalid(errors.New(threadDeletionRefusal))
 		}
+		// And for the chains a swipe on a list row may run with no turn and
+		// no prompt: the agent must not be able to add one.
+		if len(op.Path) >= 3 && config.IsTapChainsKey(op.Path) {
+			return nil, rejectInvalid(errors.New(tapChainsRefusal))
+		}
 		if config.IsBackupTargetKey(op.Path) {
 			return nil, rejectInvalid(errors.New(backupTargetRefusal))
 		}
@@ -430,6 +437,10 @@ func (g *Gateway) planConfigUpdate(patch map[string]interface{}) (*configPlan, e
 		}
 		if config.ThreadDeletionChanged(base, candidate) {
 			return nil, rejectInvalid(errors.New(threadDeletionRefusal))
+		}
+		// However the update was spelled (the key, or the object above it).
+		if config.TapChainsChanged(base, candidate) {
+			return nil, rejectInvalid(errors.New(tapChainsRefusal))
 		}
 		if config.BackupTargetChanged(base, candidate) {
 			return nil, rejectInvalid(errors.New(backupTargetRefusal))

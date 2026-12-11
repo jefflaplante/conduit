@@ -30,7 +30,7 @@ func (g *Gateway) startItemActions(ctx context.Context) {
 		g.logger.Info("list row actions: entries in flight at the last stop are queued again", "component", "surface", "entries", n)
 	}
 	wctx, cancel := context.WithCancel(ctx)
-	ia.cancel, ia.done = cancel, make(chan struct{})
+	ia.cancel, ia.done, ia.startedAt = cancel, make(chan struct{}), time.Now()
 	done := ia.done
 	go func() {
 		defer close(done)
@@ -111,29 +111,40 @@ func (g *Gateway) runItemActionsOnce(ctx context.Context) int {
 		if ctx.Err() != nil {
 			break // still claimed: queued again at the next start
 		}
-		g.runItemEntry(e)
+		g.runItemEntry(ctx, e)
 		ran++
 	}
 	g.expireItemTombstones()
+	ia.lastPass.Store(time.Now().UnixNano())
 	return ran
 }
 
 // runItemEntry runs one claimed entry and records how it ended.
-func (g *Gateway) runItemEntry(e itemEntry) {
+func (g *Gateway) runItemEntry(ctx context.Context, e itemEntry) {
 	ia := &g.itemActions
+	// The handler finishes even if the gateway begins to stop: it is
+	// bounded by its own time limits, and stopItemActions waits for it.
+	hctx := context.WithoutCancel(ctx)
 	var err error
 	switch e.Tier {
 	case itemTierLocal:
-		// The effect is the handler: write it into the stored tile, so it
-		// is there at the agent's next read. Done before the entry is
-		// marked: a crash in between runs this again, which changes
-		// nothing the second time.
-		err = g.surface.CommitHomeListItem(e.WidgetID, e.NodeID, e.ItemID, e.Effect, e.Flags)
+	case itemTierMQTT:
+		err = g.runItemMQTT(hctx, e)
+	case itemTierChain:
+		err = g.runItemChain(hctx, e)
 	default:
-		err = errors.New("no handler for tier " + e.Tier)
+		err = finalf("no handler for tier %s", e.Tier)
+	}
+	if err == nil {
+		// Write the effect into the stored tile, so it is there at the
+		// agent's next read. For local this is all the handler does. Done
+		// before the entry is marked: a crash in between runs a local
+		// entry again, which changes nothing the second time.
+		err = g.surface.CommitHomeListItem(e.WidgetID, e.NodeID, e.ItemID, e.Effect, e.Flags)
 	}
 	if err != nil {
-		if e.Attempts < itemMaxAttempts {
+		var final errItemFinal
+		if !errors.As(err, &final) && e.Attempts < itemMaxAttempts {
 			g.logger.Warn("list row action failed; it will be tried again", "component", "surface",
 				"op_id", e.OpID, "action", e.Action, "attempt", e.Attempts, "error", err)
 			if rerr := ia.q.retryLater(e.OpID, ia.q.now().Add(ia.backoff(e.Attempts)), err.Error()); rerr != nil {
@@ -155,7 +166,7 @@ func (g *Gateway) runItemEntry(e itemEntry) {
 	}
 	g.logger.Info("list row action done", "component", "surface",
 		"op_id", e.OpID, "widget_id", e.WidgetID, "item_id", e.ItemID, "action", e.Action, "tier", e.Tier)
-	g.emitItemState(e.key(), e.Tier == itemTierLocal && (e.Effect == "remove" || e.Effect == "set"))
+	g.emitItemState(e.key(), e.Effect == "remove" || e.Effect == "set")
 }
 
 // expireItemTombstones settles finished entries that have changed their

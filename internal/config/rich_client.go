@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -14,6 +15,68 @@ type SurfaceConfig struct {
 	MaxNodes    int `json:"max_nodes,omitempty"`
 	MaxWidgets  int `json:"max_widgets,omitempty"`
 	MaxSessions int `json:"max_sessions,omitempty"`
+	// List holds what the rows of a list node may do.
+	List SurfaceListConfig `json:"list,omitempty"`
+}
+
+// SurfaceListConfig is surface.list.
+type SurfaceListConfig struct {
+	// TapChains names the saved chains a swipe on a list row may run with
+	// no agent turn and no approval prompt (a list action's `chain`). Empty
+	// by default: no chain runs from a tap. Each step of a listed chain is
+	// still judged by tool_policy. Only the owner edits it: update_config
+	// refuses the key (IsTapChainsKey), like tool_policy.
+	TapChains []string `json:"tap_chains,omitempty"`
+}
+
+// TapChainAllowed reports whether name is in surface.list.tap_chains
+// (case-sensitive, exact).
+func (c *SurfaceConfig) TapChainAllowed(name string) bool {
+	if c == nil || name == "" {
+		return false
+	}
+	for _, n := range c.List.TapChains {
+		if n == name {
+			return true
+		}
+	}
+	return false
+}
+
+// IsTapChainsKey reports whether a config key path is, contains or lies
+// under surface.list.tap_chains: an update at any of them can change the
+// list.
+func IsTapChainsKey(path []string) bool {
+	want := []string{"surface", "list", "tap_chains"}
+	if len(path) == 0 {
+		return false
+	}
+	for i, seg := range path {
+		if i >= len(want) {
+			return true // under the key (an index)
+		}
+		if !strings.EqualFold(seg, want[i]) {
+			return false
+		}
+	}
+	return true // the key itself, or a parent object that holds it
+}
+
+// TapChainsChanged reports whether next has a different allowlist than old.
+func TapChainsChanged(old, next *Config) bool {
+	if old == nil || next == nil {
+		return old != next
+	}
+	a, b := old.Surface.List.TapChains, next.Surface.List.TapChains
+	if len(a) != len(b) {
+		return true
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return true
+		}
+	}
+	return false
 }
 
 // VoiceConfig controls the gateway's voice endpoints for rich clients.

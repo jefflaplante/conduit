@@ -128,6 +128,10 @@ type ListActionDecl struct {
 	Undo bool
 	// Ref is the row's ref.
 	Ref string
+	// MQTT is the action's publish with its templates as written, and
+	// Chain the saved chain it runs. At most one is set; neither with Local.
+	MQTT  *MQTTBinding
+	Chain string
 }
 
 // findList returns the list node with id nodeID under n.
@@ -227,6 +231,8 @@ func ListAction(root Node, nodeID, itemID, actionID string, shown map[string]boo
 		decl.Undo = undo
 	}
 	decl.Ref, _ = item["ref"].(string)
+	decl.MQTT = listActionMQTT(action)
+	decl.Chain, _ = action["chain"].(string)
 	if decl.Effect == "set" {
 		set, _ := action["set"].(map[string]interface{})
 		current := map[string]bool{}

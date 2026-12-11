@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -621,10 +622,15 @@ func TestListActionLeaseAndFailure(t *testing.T) {
 		t.Fatalf("after the lease ran out: %d %s", n, h.rows())
 	}
 
-	// No handler for the tier: as any handler that fails.
+	// A handler that keeps failing (here a chain whose tool fails).
+	dir := t.TempDir()
+	writeTapChain(t, dir, "flaky", "Filer", "")
+	h.gw.itemActions.tapChains = func(string) bool { return true }
+	h.gw.itemActions.chainsDir = func() string { return dir }
+	h.gw.itemActions.tools = fakeItemTools{"Filer": {name: "Filer", class: "mail.archive", fail: errors.New("away")}}
 	op2 := h.opID()
 	h.act(owner, "m3", "remind", op2)
-	if _, err := h.db.Exec(`UPDATE surface_item_actions SET tier = 'chain' WHERE op_id = ?`, op2); err != nil {
+	if _, err := h.db.Exec(`UPDATE surface_item_actions SET tier = 'chain', binding = '{"chain":"flaky"}' WHERE op_id = ?`, op2); err != nil {
 		t.Fatal(err)
 	}
 	drain(owner)

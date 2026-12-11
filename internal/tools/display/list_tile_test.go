@@ -13,8 +13,8 @@ import (
 
 // The list node goes through the Widget tool like any built-in node: onto
 // the owner's home screen and a member's, read back as it was put. An
-// action that names a handler other than local is refused, with the path,
-// since nothing would run it.
+// action that names a chain the owner has not listed is refused, with the
+// path and the config key.
 func TestListTileThroughTheWidgetTool(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("..", "..", "surface", "testdata", "list_mail.json"))
 	if err != nil {
@@ -57,7 +57,7 @@ func TestListTileThroughTheWidgetTool(t *testing.T) {
 		"items": []interface{}{map[string]interface{}{"id": "m1", "title": "Acme"}},
 	}}
 	res, _ := widget.Execute(ownerCtx(), bound)
-	if res.Success || !strings.Contains(res.Error+res.Content, "actions[0].chain") {
+	if res.Success || !strings.Contains(res.Error+res.Content, "actions[0].chain") || !strings.Contains(res.Error+res.Content, "surface.list.tap_chains") {
 		t.Fatalf("a chain binding was not refused by name: %+v", res)
 	}
 	if _, ok := hub.HomeWidget("bound"); ok {
