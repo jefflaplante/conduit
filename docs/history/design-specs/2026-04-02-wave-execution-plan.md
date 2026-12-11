@@ -1,5 +1,7 @@
 # Conduit Critical Review: SRE Perspective & Agent Harness Assessment
 
+> **Status (2026-12-10):** historical review and plan, kept as written. Current state: `.claude/CLAUDE.md` and the README's documentation table.
+
 ## Context
 
 Jeff requested a comprehensive review of Conduit's current state with focus on:

@@ -578,6 +578,8 @@ When audit is enabled, every command execution is logged to a JSONL file with:
 - Timestamps and error details
 - Secret redaction when `redact_secrets` is enabled
 
+The log rotates by size: at 10 MiB it is renamed `<log_path>.1` (older generations shift up) and at most 5 rotated generations are kept, so how far back it reaches depends on traffic. `conduit maintenance report` shows its generations and the age of the oldest entry and warns `audit_retention_short` when that is under 90 days. See [docs/housekeeping.md](../docs/housekeeping.md#log-rotation).
+
 ## Persistent Sessions
 
 Sessions maintain a shell process on a remote host across multiple commands. This preserves:

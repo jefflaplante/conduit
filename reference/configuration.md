@@ -1174,7 +1174,7 @@ Bearer-token policy for the MCP endpoint the claude-code provider exposes on `12
 
 ### Maintenance
 
-Optional settings for the `conduit maintenance` CLI (conduit-2cxu). The gateway itself never runs maintenance; see [cli-reference.md](cli-reference.md#maintenance). Cron and heartbeat runs that give no reply delete their own session when they end (conduit-385r, [agent-heartbeat.md](agent-heartbeat.md#run-sessions)), so session cleanup mostly removes automated sessions that do hold a transcript (runs that replied, sub-agents, test requests), plus any a failed cleanup left behind.
+Settings for housekeeping: the `conduit maintenance` CLI (conduit-2cxu) and, with `scheduler.enabled`, the gateway's in-process scheduler. The four existing tasks (session cleanup, thread retention, FTS repair, VACUUM) run only from the CLI; the gateway always runs its own sweeps and REM through the housekeeping runner. See [docs/housekeeping.md](../docs/housekeeping.md) and [cli-reference.md](cli-reference.md#maintenance). Cron and heartbeat runs that give no reply delete their own session when they end (conduit-385r, [agent-heartbeat.md](agent-heartbeat.md#run-sessions)), so session cleanup mostly removes automated sessions that do hold a transcript (runs that replied, sub-agents, test requests), plus any a failed cleanup left behind.
 
 ```json
 {
@@ -1194,13 +1194,50 @@ Optional settings for the `conduit maintenance` CLI (conduit-2cxu). The gateway 
 | `prunable_prefixes` | `cron`, `heartbeat`, `subagent`, `test` | Session-key prefixes that may be deleted. Default-deny: nothing else is ever deleted. A trailing `_` is implied (`cron` matches `cron_…`, not `cronjob_…`); values are literal, no wildcards. A prefix that could match `telegram_` or `tui_` keys is a config error |
 | `batch_size` | `500` | Sessions deleted per transaction (keeps each write lock short while the gateway runs) |
 | `backup_dir` | next to the database | Where the pre-delete / pre-VACUUM `VACUUM INTO` backup (mode 0600) is written |
-| `scheduler.enabled` | `false` | Run the non-destructive housekeeping tasks (`inventory`, `db_optimize`, `fts_optimize`, `db_integrity`) in the gateway when due. See [docs/housekeeping.md](../docs/housekeeping.md) |
+| `scheduler.enabled` | `false` | Run the housekeeping tasks bound to the gateway when due: the Phase A tasks (`inventory`, `db_optimize`, `fts_optimize`, `db_integrity`) and the report-first `brain_expired_purge`, `brain_archive_retention` and `session_retention_human`. It does not govern the gateway's own sweeps and REM, which always run. See [docs/housekeeping.md](../docs/housekeeping.md) |
 | `scheduler.window` | quiet hours, else `02:00-05:00` | `HH:MM-HH:MM` in the config's timezone; the scheduler runs only inside it, never while a turn is processing |
 | `scheduler.task_timeout` / `scheduler.run_budget` | `10m` / `30m` | Bounds of one task and one scheduled run |
 | `scheduler.tasks.<name>.every` / `.enabled` / `.policy` | per task | Interval override (at least `1h`), `false` to turn a housekeeping task off, policy `on`/`report`/`off` (the only switch that lets a destructive task delete); applies to `maintenance run` too |
-| `warnings.*` | see docs | Report thresholds: `wal_mb` 64, `wal_crit_mb` 512, `free_pct` 25, `backup_age_days` 7, `disk_free_pct` 15, `disk_free_crit_pct` 5, `stale_run_days` 3, `cli_stale_days` 3 (-1 off: no successful `maintenance run`) |
+| `warnings.*` | see docs | Report thresholds: `wal_mb` 64, `wal_crit_mb` 512, `free_pct` 25, `backup_age_days` 7, `disk_free_pct` 15, `disk_free_crit_pct` 5, `stale_run_days` 3, `cli_stale_days` 3 (-1 off: no successful `maintenance run`), `media_gb` 5 (-1 off: image store size) |
+| `backups.dir` | empty (off) | Absolute directory for scheduled backup archives (`backup_create`, `backup_rotate`; run by `conduit maintenance run`). Must lie outside the workspace, skills and data directories. Refused by `update_config` |
+| `backups.every` | `24h` | Interval of `backup_create` |
+| `backups.keep_daily` / `keep_weekly` / `keep_monthly` | `7` / `4` / `6` | Verified archives `backup_rotate` keeps (it deletes only with policy `on`) |
+| `backups.max_total_gb` | `0` (no cap) | Drop the oldest kept verified archives above this total |
+| `backups.no_secrets` | `false` | Leave credentials out of scheduled archives (as `backup create --no-secrets`). Refused by `update_config` |
+| `retention.brain_archive_days` / `alert_history_days` / `dlq_days` | `180` / `365` / `30` | Ages for the report-first retention tasks; `0` keeps forever. Refused by `update_config` |
+| `retention.sessions` | none | Map of session-key prefix to days for `session_retention_human` (policy `off` by default; the owner's sessions only). Automated prefixes and `topic_` are refused. Refused by `update_config` |
 | `housekeeping.cli_tasks` | `true` | `false`: `maintenance run` runs only the four existing tasks |
 | `keep_backups` | `3` | After each successful backup, only the newest this many `<db>.backup.<UTC timestamp>` files in the backup directory are kept; older ones are deleted. Only files with exactly that name (as maintenance writes them) are ever deleted: hand-made copies such as `gateway.db.bak-…` or `gateway.db.pre-…` are never touched. `0` keeps all backups. `maintenance status` lists the backups and which the next rotation would remove |
+
+### Threads
+
+Thread sync for rich clients and the retention of archived threads (see [docs/rich-client.md](../docs/rich-client.md#threads)). Every field is optional.
+
+```json
+{
+  "threads": {
+    "archive_retention_days": 90,
+    "member_max_retention_days": 0,
+    "deletion": "off",
+    "summary_review_days": 7,
+    "memo_max_calls_per_run": 200,
+    "memo_daily_usd": 1.0,
+    "memo_model": ""
+  }
+}
+```
+
+| Field | Default | Description |
+|-------|---------|-------------|
+| `archive_retention_days` | `90` | How long an archived thread is kept for a principal who has not chosen a value in a client: 7, 30, 90, 180, 365, or 0 (forever). A thread is deleted only once a memo of it exists |
+| `member_max_retention_days` | `0` (no bound) | Bound on the retention household members may choose (same values) |
+| `deletion` | `off` | `off`: nothing is deleted (verbatim memos may still be prepared, no model calls); `verbatim`: only threads whose whole transcript is their memo; `on`: summarised threads too. After a change from off nothing is deleted for 14 days; after a change to on, no summarised thread for 14 days. Refused by `update_config` |
+| `summary_review_days` | `7` | How long a summary memo is ready before its thread may be deleted (1 to 365). Refused by `update_config` |
+| `memo_max_calls_per_run` | `200` | Summariser model calls per retention run (at most 10000) |
+| `memo_daily_usd` | `1.00` | Cap on the owner's memo model spend per UTC day; `0` turns the owner's model memos off |
+| `memo_model` | default model | Model for memos: priced, on a text-only provider (not claude-code) |
+
+`update_config` also refuses shortening `archive_retention_days` (raising it is allowed). Retention measures time on a trusted clock; a wall clock found far ahead of it suspends deletion until `conduit thread retention accept-clock` ([cli-reference.md](cli-reference.md#thread)).
 
 ### Tool Policy
 
@@ -1525,16 +1562,16 @@ Common environment variables:
 | `PAGERDUTY_API_TOKEN` | PagerDuty REST API token |
 | `DD_API_KEY` | Datadog API key |
 | `DD_APP_KEY` | Datadog application key |
-| `CONDUIT_CONFIG` | Config file path |
-| `CONDUIT_DATABASE` | Database file path |
+| `CONDUIT_CONFIG` | Default for `--config` when set (the container image sets `/etc/conduit/config.json`) |
+| `CONDUIT_DATA_DIR` | Data directory (overrides `data_dir`; default `~/.conduit`) |
+| `CONDUIT_TOKEN_SECRET` | Token-signing secret instead of `<data_dir>/auth/token_secret` |
 
 ## Config File Locations
 
-The gateway looks for config in this order:
-1. `--config` flag value
-2. `CONDUIT_CONFIG` environment variable
-3. `config.json` in current directory
-4. `~/.conduit/config.json`
+The config file is:
+1. the `--config` flag value, else
+2. the `CONDUIT_CONFIG` environment variable, else
+3. `config.json` in the current directory.
 
 ## Database Path
 

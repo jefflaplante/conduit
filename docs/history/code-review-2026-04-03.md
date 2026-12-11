@@ -1,5 +1,7 @@
 # Conduit Critical Code Review — 2026-04-03
 
+> **Status (2026-12-10):** historical review, kept as written. The code has changed a great deal since; the current layout is in `.claude/CLAUDE.md` and the operator docs in the README's documentation table.
+
 Three-angle review: complexity, efficiency, and SRE feature completeness.
 
 ---

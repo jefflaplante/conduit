@@ -8,8 +8,8 @@ Complete reference for all `conduit` CLI commands.
 conduit [command] [flags]
 
 Global Flags:
-  --config string     Config file path (default "config.json")
-  --database string   Database file path (auto-detected if not specified)
+  --config string     Config file path (default: $CONDUIT_CONFIG when set, else "config.json")
+  --database string   Database file path (default: database.path from --config)
   -v, --verbose       Enable verbose logging
   --pidfile string    PID file path (default: $RUNTIME_DIRECTORY/conduit.pid, else {data_dir}/conduit.pid)
   --version           Show version information
@@ -53,7 +53,14 @@ conduit token info
 
 # Export token for environment variable
 conduit token export 3f2a9c1e --format env
+
+# Tokens revoked (last used, else created) or expired more than 90 days ago:
+# list them (default, a dry run), then delete with --yes (housekeeping task tokens_prune)
+conduit token prune
+conduit token prune --yes
 ```
+
+Member tokens (role `member`) are minted only by `conduit member invite`; `set-role` never makes or unmakes one.
 
 ### tui
 
@@ -206,7 +213,16 @@ conduit maintenance status
 
 # Effective settings (config file "maintenance" section over defaults)
 conduit maintenance config
+
+# Stale config items: unknown keys, old config copies, dead or failing cron jobs,
+# what the prune tasks would delete (lists only, fixes nothing)
+conduit maintenance config-report [--json]
+
+# Let a destructive housekeeping task delete (its policy must be "on")
+conduit maintenance run-task dlq_retention --apply
 ```
+
+The task names `run-task` accepts are listed in [docs/housekeeping.md](../docs/housekeeping.md#tasks): the four existing tasks, the Phase A tasks (`inventory`, `db_optimize`, `fts_optimize`, `db_integrity`), backups (`backup_create`, `backup_rotate`), prunes (`tokens_prune`, `pairings_prune`, `brain_expired_purge`) and retention (`brain_archive_retention`, `alert_history_retention`, `dlq_retention`, `session_retention_human`). The gateway's own tasks (`surface_sessions_prune`, `media_sweep`, `uploads_sweep`, `rem_cycle`) are listed in the report but run only inside the gateway.
 
 | Flag | Commands | Description |
 |------|----------|-------------|
@@ -216,10 +232,11 @@ conduit maintenance config
 | `--json` | all | JSON output |
 | `--verbose` | all | Task log lines |
 | `--force` | run, run-task | Deprecated, no effect |
+| `--offline` | run, run-task | `thread_retention`: delete from here (only with the gateway stopped); without it the task only plans |
 | `--lease-wait D` | run, run-task | Wait this long (default: the larger of 15m and `task_timeout` + 5m) while another run or the gateway's housekeeping scheduler holds the lease, then fail without running anything; while waiting the run records itself and the scheduler yields |
 | `--strict` | run | Exit non-zero when a housekeeping task fails, not only one of the four existing tasks |
 | `--full` | run-task | `db_integrity`: full `integrity_check` instead of `quick_check` |
-| `--apply` | run-task | Let a destructive housekeeping task delete; refused when its policy is not `on` and when `CONDUIT_TOOL_SHELL` is set (none exists in Phase A) |
+| `--apply` | run-task | Let a destructive housekeeping task delete; refused when its policy is not `on` and when `CONDUIT_TOOL_SHELL` is set; without it such a task is a dry run |
 | `--summary` | report | Only the summary (state, headline, totals) |
 
 **Database.** `database.path` from `--config`, or the global `--database` (same resolution as the server, `token` and `pairing`). The file must exist; the command never creates a database or runs migrations. It is opened with the server's DSN (WAL, 5 s busy timeout), so it can run while the gateway is running.
@@ -237,7 +254,7 @@ Before deleting anything a `VACUUM INTO` backup is written next to the database 
 
 **database_maintenance** runs `ANALYZE`/`PRAGMA optimize`, and when the file exceeds the vacuum threshold (100 MB) a backup (same rules as above) followed by a WAL checkpoint and `VACUUM`. If the running gateway keeps the database busy, `VACUUM` is skipped. There is no fallback to copying the raw database file.
 
-The deleting tasks run only when invoked: to run maintenance periodically, call `conduit maintenance run` from a system timer (cron, systemd). With `maintenance.scheduler.enabled` the gateway also runs the non-destructive housekeeping tasks itself, inside its window; both take the same lease in gateway.db, so they never run at the same time. Every run except a dry run is recorded in `housekeeping_runs`; `report` shows the last run of each task. `run` exits non-zero when one of the four existing tasks failed or was not run (lease not obtained, budget exhausted); a failing housekeeping task prints a warning and the run exits 0 unless `--strict`. `run-task` exits non-zero when its task failed. `maintenance.housekeeping.cli_tasks: false` makes `run` run only the four existing tasks.
+The four existing tasks run only when invoked: to run maintenance periodically, call `conduit maintenance run` from a system timer (cron, systemd). With `maintenance.scheduler.enabled` the gateway also runs the housekeeping tasks bound to it (the Phase A tasks, and the report-first prune and retention tasks marked "CLI and scheduler" in docs/housekeeping.md) inside its window; its own sweeps and REM run whatever that switch says; both take the same lease in gateway.db, so they never run at the same time. Every run except a dry run is recorded in `housekeeping_runs`; `report` shows the last run of each task. `run` exits non-zero when one of the four existing tasks failed or was not run (lease not obtained, budget exhausted); a failing housekeeping task prints a warning and the run exits 0 unless `--strict`. `run-task` exits non-zero when its task failed. `maintenance.housekeeping.cli_tasks: false` makes `run` run only the four existing tasks.
 
 ### tools
 
@@ -268,7 +285,19 @@ conduit pairing telegram list [--include-expired]
 
 # Approve a pairing code sent to the bot
 conduit pairing telegram approve <CODE>
+
+# Pair the chat for a household member instead of the owner
+conduit pairing telegram approve <CODE> --principal m_<name>
+
+# Unpair a Telegram user
+conduit pairing telegram revoke <user-id>
+
+# Superseded pairing codes created more than 30 days ago: list, then delete
+conduit pairing prune
+conduit pairing prune --yes
 ```
+
+`token prune` and `pairing prune` take the housekeeping lease, are recorded in the run history and the deletion audit, and are refused from the agent's tool shell (`CONDUIT_TOOL_SHELL`).
 
 ### cron
 
@@ -317,6 +346,66 @@ example an enabled `home.home_assistant` whose `${HA_TOKEN}` is not set in
 this shell or the `secrets_file`). It refuses to run from inside the
 agent's tools. See [Startup check](configuration.md#startup-check-fails-closed).
 
+### tls
+
+The optional HTTPS listener's certificate (config `tls`, see [docs/rich-client.md](../docs/rich-client.md#tls)).
+
+```bash
+conduit tls show              # mode, port and, for self_signed, the fingerprint clients pin (creates the certificate if absent)
+conduit tls regenerate --yes  # new self-signed certificate; every client must trust the new fingerprint; restart afterwards
+```
+
+### member
+
+Household members (multi-user; see [docs/rich-client.md](../docs/rich-client.md#household-members)). The registry is `<data_dir>/members/members.json`, written only by this command; changes apply without a restart.
+
+```bash
+conduit member add alice [--name "Alice"] [--kind member|guest] [--expires-in 72h] [--no-memory] [--no-sharing]
+conduit member invite alice [--expires-in 30d]   # member token, shown once
+conduit member list
+conduit member disable alice                     # refuse their turns, revoke their tokens, unpair their chats
+conduit member enable alice                      # tokens and pairings must be issued again
+conduit member set alice --memory on|off --sharing on|off --home on|off
+conduit member grant alice --entity light.kitchen_ceiling --area living_room [--max-tier direct|confirm] [--deny-entity ID]
+conduit member ungrant alice --entity ID | --area ID | --all | --undeny-entity ID
+conduit member grants alice                      # every device granted or in a granted area, and why it is or is not covered
+conduit member household [--member-names on|off] [--relay-members on|off] [--relay-owner on|off] [--owner-name NAME] [--relay-per-hour N]
+conduit member household publish --file notes.md | --clear
+conduit member household show
+conduit member household usage
+conduit member audit [alice] [--since 168h]
+conduit member remove alice [--purge] [--yes]    # --purge also deletes their conversations, notes, profile, memory, shared items and home
+```
+
+A guest needs `--expires-in` and never has memory. Locks, alarm panels, scenes and scripts cannot be granted. Pair a member's Telegram chat with `conduit pairing telegram approve <CODE> --principal m_alice`.
+
+### thread
+
+Synced rich-client threads (see [docs/rich-client.md](../docs/rich-client.md#threads)).
+
+```bash
+conduit thread list [--json]                                 # the owner's threads, memo state, earliest deletion; members only counted
+conduit thread list --principal m_alice --titles             # a member's titles
+conduit thread memo list [--query TEXT] [--limit 50] [--cursor C] [--json]
+conduit thread memo show <memo id> [--notes]
+conduit thread memo delete <memo id> --yes [--offline]
+conduit thread delete <thread id> [--principal P] --yes [--offline]
+conduit thread retention status                              # wall clock, trusted time, clock anomaly, deletion mode
+conduit thread retention accept-clock --yes [--offline]      # after checking the system clock
+```
+
+`memo` commands take `--principal m_<name> --private` to read or delete a member's memos. `thread delete` removes one archived thread (never Main, never one active in the last 10 minutes) with its session, messages, surface and memo in one transaction and records it by id in `<data_dir>/logs/threads.jsonl`. `thread delete`, `memo delete` and `accept-clock` refuse to run while the gateway's pidfile names a live process (`--offline` overrides when you know it is not running) and from the agent's tool shell.
+
+### eval
+
+Run the eval corpus (replay mode by default; no model calls).
+
+```bash
+conduit eval run [--corpus internal/eval/testdata/corpus] [--out report.md] [--baseline baseline.jsonl]
+conduit eval baseline save [--out internal/eval/testdata/baseline.jsonl]
+conduit eval regression check --baseline baseline.jsonl [--reg-score-drop 0.1] [--reg-cost-increase 0.5]
+```
+
 ### brain
 
 ```bash
@@ -351,17 +440,6 @@ conduit auth status
 
 # Clear stored credentials
 conduit auth logout
-```
-
-### metrics
-
-Start the metrics dashboard HTTP server.
-
-```bash
-conduit metrics [flags]
-
-Flags:
-  --port int   Metrics server port (default 9090)
 ```
 
 ### loadtest

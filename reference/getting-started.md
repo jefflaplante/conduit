@@ -4,14 +4,13 @@ Quick guide to get Conduit Go Gateway running.
 
 ## Prerequisites
 
-- **Go 1.22+** - [Install Go](https://golang.org/dl/)
-- **Node.js 18+** - For TypeScript adapters (optional)
+- **Go 1.27.5+** (`go 1.27.5` in go.mod) - [Install Go](https://golang.org/dl/)
 
 ## Installation
 
 ```bash
 # Clone the project
-git clone https://github.com/yourorg/conduit.git
+git clone https://github.com/jefflaplante/conduit.git
 cd conduit
 
 # Install Go dependencies
@@ -19,16 +18,13 @@ go mod tidy
 
 # Build the gateway
 make build
-
-# (Optional) Install TypeScript adapter dependencies
-make channel-deps
 ```
 
 ## Basic Usage
 
 ```bash
-# Run with test config (no API keys needed)
-./bin/conduit --config config.test.json --verbose
+# Run with the minimal example config
+./bin/conduit --config configs/examples/config-minimal.json --verbose
 
 # Run with Telegram adapter
 export TELEGRAM_BOT_TOKEN="your_bot_token"
@@ -63,7 +59,7 @@ Key environment variables:
 | `ANTHROPIC_API_KEY` | Anthropic API key for Claude models |
 | `TELEGRAM_BOT_TOKEN` | Telegram bot token (from @BotFather) |
 | `BRAVE_API_KEY` | Brave Search API key (optional fallback) |
-| `CONDUIT_CONFIG` | Path to config file (default: config.json) |
+| `CONDUIT_CONFIG` | Default for `--config` when set (else config.json) |
 
 See [docs/guides/ENV_AND_SECRETS.md](guides/ENV_AND_SECRETS.md) for detailed environment configuration.
 
@@ -81,5 +77,6 @@ curl http://localhost:18789/health
 
 - [CLI Reference](cli-reference.md) - All available commands
 - [Configuration](configuration.md) - Full configuration options
+- [Deployment](../DEPLOYMENT.md) - systemd, containers, housekeeping, backups ([upgrading](../UPGRADING.md))
 - [Tools Reference](tools-reference.md) - Built-in AI tools
 - [TUI & SSH Access](tui-ssh.md) - Terminal interface

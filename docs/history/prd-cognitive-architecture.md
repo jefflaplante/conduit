@@ -8,6 +8,8 @@ tags: [conduit, architecture, memory, prd]
 
 # PRD: Jules Cognitive Architecture
 
+> **Status (2026-12-10):** historical PRD, kept as written. The tiered Brain, the REM cycle and SPAR Reflect were built from it; current description: [reference/brain.md](../../reference/brain.md) and [reference/spar.md](../../reference/spar.md).
+
 ## Problem Statement
 
 Jules wakes up every session with amnesia. The current workaround — reading markdown files into context — works but is expensive, slow, and fragile. Key problems:

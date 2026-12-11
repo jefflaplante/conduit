@@ -37,10 +37,12 @@ journalctl -u conduit -f  # Follow logs
 
 `conduit-maintenance.timer` runs `conduit maintenance run` (prune automated
 sessions, repair the search index, optimize the database, then the
-housekeeping tasks that are due) every night at 03:30. The gateway can also
-run the non-destructive housekeeping tasks itself
-(`maintenance.scheduler.enabled`, docs/housekeeping.md); the deleting tasks
-run only from this timer. Both take the same lease in gateway.db, so they
+housekeeping tasks that are due, and scheduled backups when
+`maintenance.backups.dir` is set) every night at 03:30 (with up to 15
+minutes' random delay). The gateway can also run the Phase A and
+report-first housekeeping tasks itself (`maintenance.scheduler.enabled`,
+docs/housekeeping.md), and always runs its own surface and image sweeps;
+session cleanup, VACUUM and scheduled backups run only from this timer. Both take the same lease in gateway.db, so they
 never overlap: the timer's run records that it is waiting, the gateway's
 scheduler stops before its next task, and the timer's run then runs
 everything; it gives up (non-zero, nothing run) after `--lease-wait`
@@ -61,9 +63,9 @@ Edit the paths in the service file if the gateway is not installed under
 ## Configuration
 
 The service expects:
-- **Binary:** `$PROJECT_DIR/bin/conduit`
+- **Binary:** `$PROJECT_DIR/bin/conduit` (the unit file says `/home/conduit/conduit`)
 - **Config:** `$PROJECT_DIR/config.json`
-- **Secrets:** `~/.conduit-secrets.env` (optional, for API keys)
+- **Secrets:** `$PROJECT_DIR/.conduit-secrets.env` (optional `EnvironmentFile`, for API keys)
 
 Edit `config.json` before starting. The service runs as a dedicated service user.
 
@@ -80,8 +82,14 @@ journalctl -u conduit -f        # Follow logs live
 
 ## Updating
 
+Read [UPGRADING.md](../UPGRADING.md) when coming from a release before
+December 2026, and take a cold copy first with
+`scripts/pre-upgrade-backup.sh` ([BACKUPS.md](../BACKUPS.md)): database
+migrations only go forward.
+
 ```bash
 cd $PROJECT_DIR
+scripts/pre-upgrade-backup.sh
 git pull
 /usr/local/go/bin/go build -o bin/conduit ./cmd/gateway
 sudo systemctl restart conduit
@@ -95,9 +103,10 @@ The service uses systemd security hardening:
 - `ProtectHome=read-only` - Home dirs read-only except explicit paths
 - `PrivateTmp=true` - Private /tmp namespace
 
-Write access is limited to:
-- `$PROJECT_DIR` (database, sessions)
-- `./workspace` (workspace context files)
+Write access is limited to `ReadWritePaths=/home/conduit/` (the checkout,
+its databases and workspace, and the data directory `~/.conduit`). The unit
+also sets `UMask=0077` and `RuntimeDirectory=conduit` (the pidfile in
+`/run/conduit`).
 
 ## Container
 

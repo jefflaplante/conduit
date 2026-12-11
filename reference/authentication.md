@@ -75,10 +75,13 @@ Token ID: 3f2a9c1e-... (use 3f2a9c1e with revoke/export/set-role)
 
 | Role | Sessions | Approvals | Turns |
 |------|----------|-----------|-------|
-| `owner` | any session, may act as any user ID | may approve owner actions (e.g. sending email as the owner) | interactive |
+| `owner` | any session except a household member's, may act as any user ID | may approve owner actions (e.g. sending email as the owner) | interactive |
 | `automation` | only sessions whose user is the token's client name; cannot name another user ID | never | non-interactive: owner-account actions fail closed instead of prompting |
+| `member` | only the member's own sessions (user `principal:m_<name>`) | only the member's own prompts | interactive, with the member's tool set and limits |
 
-HTTP endpoints that expose the owner's data (`/debug/prompt`, `/api/brain/graph`, `/api/vector/*`, `/diagnostics`) also require an owner-role token; `/health`, `/metrics`, `/prometheus`, `/api/channels/status` and `/api/test/message` accept either role.
+Member tokens are minted only by `conduit member invite <name>` (they carry the member's principal); `token create` and `set-role` never make or unmake one. See [docs/rich-client.md](../docs/rich-client.md#household-members).
+
+HTTP endpoints that expose the owner's data or spend the owner's money (`/debug/prompt`, `/api/brain/graph`, `/api/vector/*`, `/diagnostics`, `/api/status`, `/api/housekeeping`, `/api/voice/speak`, `/api/voice/transcribe`, image uploads to `/api/media`) also require an owner-role token; `/health`, `/metrics`, `/prometheus`, `/api/channels/status` and `/api/test/message` accept owner and automation tokens but refuse member tokens.
 
 Give `owner` only to clients you use yourself. Tokens created before roles
 existed have none and are treated as `owner`; the gateway logs a warning for
@@ -600,8 +603,7 @@ The `?token=` query parameter is accepted **only on the `/ws` WebSocket upgrade*
 ## Additional Resources
 
 - [Security Guide](./security.md) - Security considerations and best practices
-- [Rate Limiting Guide](./rate-limiting.md) - Detailed rate limiting information
-- [Troubleshooting Guide](./troubleshooting.md) - More troubleshooting scenarios
+- [Rate Limiting Guide](./RATE_LIMITING.md) - Detailed rate limiting information
 
 ## Support
 

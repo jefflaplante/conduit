@@ -1,5 +1,7 @@
 # Spec: Debug Log Ring Buffer & Log Hygiene
 
+> **Status (2026-12-10):** historical spec, kept as written. Built as `internal/tools/debuglog` behind the `DebugLog` tool; current description: [reference/tools-reference.md](../../../reference/tools-reference.md#debuglog).
+
 **Author:** Jules  
 **Date:** 2026-03-27  
 **Status:** Draft  

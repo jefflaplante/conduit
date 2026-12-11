@@ -34,8 +34,11 @@ Complete reference for every `config.json` option, how each option behaves, how 
 - [websocket](#websocket)
 - [diagnostics](#diagnostics)
 - [logging](#logging)
-- [auth](#auth-1)
+- [auth](#auth)
 - [tui](#tui)
+- [tls](#tls)
+- [threads](#threads)
+- [maintenance](#maintenance)
 - [Use-Case Recipes](#use-case-recipes)
 
 ---
@@ -118,6 +121,17 @@ If your config is at `/opt/conduit/configs/config.json` and contains `"path": ".
 | CLI override | `--port`, `-p` |
 
 The HTTP/WebSocket server listen port. The health endpoint is at `GET /health` and the WebSocket endpoint is at `/ws`.
+
+Default listener ports:
+
+| Port | Listener | Setting |
+|---|---|---|
+| 18789 | HTTP + WebSocket | `port` |
+| 18790 | HTTPS (off by default) | `tls.port` |
+| 18791, loopback | MCP server for the claude-code provider | the provider's `claude_code.mcp_port` (was 18790 before the HTTPS listener existed) |
+| 2222 | SSH/TUI server (off by default) | `ssh.listen_addr` |
+
+The config is refused at load when two enabled listeners would bind the same port on overlapping addresses; the message names both settings. See DEPLOYMENT.md, "Ports".
 
 ### `timezone`
 
@@ -1513,6 +1527,26 @@ When empty (default), only same-origin and localhost connections are permitted.
 
 ---
 
+## `tls`
+
+Optional HTTPS listener for rich clients (off by default). Full description in [docs/rich-client.md](docs/rich-client.md#tls).
+
+| Field | Default | Description |
+|---|---|---|
+| `enabled` | `false` | Turn the listener on |
+| `port` | `18790` | HTTPS port (ACME's challenge needs 443) |
+| `mode` | `self_signed` | `self_signed` (kept under `<data_dir>/tls`, clients pin its fingerprint: `conduit tls show`), `files` (`cert_file`, `key_file`, reloaded) or `acme` (`acme.domains`, `acme.email`, `acme.directory_url`) |
+| `hosts` | | Extra names and addresses on the self-signed certificate (localhost and the host name are always there); take effect when it is created or regenerated |
+| `keep_plain` | `false` | With TLS on, the plain `port` listener binds loopback only unless this is `true` |
+
+## `threads`
+
+Thread sync for rich clients and retention of archived threads: `archive_retention_days` (90), `member_max_retention_days` (0 = no bound), `deletion` (`off`, the default: nothing is deleted; `verbatim`; `on`), `summary_review_days` (7), `memo_max_calls_per_run` (200), `memo_daily_usd` (1.00), `memo_model`. `deletion` and `summary_review_days` can only be changed by editing the file and running `conduit config accept`. The table with every rule is in [reference/configuration.md](reference/configuration.md#threads); the protocol in [docs/rich-client.md](docs/rich-client.md#threads).
+
+## `maintenance`
+
+Housekeeping: session cleanup (`retention_days` 30, `prunable_prefixes`, `batch_size`, `backup_dir`, `keep_backups` 3), the in-process scheduler (`scheduler.enabled`, off by default; `window`, `task_timeout`, `run_budget`, per-task `tasks.<name>.every/enabled/policy`), report thresholds (`warnings.*`), `housekeeping.cli_tasks`, scheduled backups (`backups.dir`, off while empty; `every`, `keep_daily/weekly/monthly`, `max_total_gb`, `no_secrets`) and retention ages (`retention.brain_archive_days` 180, `alert_history_days` 365, `dlq_days` 30, `sessions`). Every deleting task added by housekeeping starts as `report` or `off` and deletes only once its `scheduler.tasks.<name>.policy` is `on`. `update_config` refuses `backups.dir`, `backups.no_secrets`, every `retention.*` key and the retention tasks' policies. Field table: [reference/configuration.md](reference/configuration.md#maintenance); behaviour: [docs/housekeeping.md](docs/housekeeping.md).
+
 ## Use-Case Recipes
 
 ### Headless AI chatbot (no tools, no channels)
@@ -1715,7 +1749,7 @@ export UNVR_API_KEY="your-unifi-api-key"
 
 ### Full production config
 
-See the [New Instance Setup](README.md#new-instance-setup) section in README.md for a complete production-ready config with every option set.
+See [configs/examples/config.example.json](configs/examples/config.example.json) for a fuller example, [DEPLOYMENT.md](DEPLOYMENT.md) for running it in production and [UPGRADING.md](UPGRADING.md) for the switches that are off by default.
 
 ### Skills system
 

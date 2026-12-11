@@ -288,6 +288,8 @@ Audit logging is enabled by default and records all SSH operations to a JSONL fi
 | `retention_days` | int | 90 | Days to retain logs (0 = keep forever) |
 | `redact_secrets` | bool | `true` | Attempt to redact sensitive data |
 
+The log also rotates by size: at 10 MiB it becomes `<log_path>.1` and at most 5 rotated generations are kept, whatever `retention_days` says. `conduit maintenance report` warns `audit_retention_short` when the oldest kept entry is under 90 days old. See [housekeeping.md](housekeeping.md#log-rotation).
+
 ### Persistent Sessions
 
 Controls behavior of persistent shell sessions:

@@ -1,5 +1,7 @@
 # Kubernetes Tool Design Spec
 
+> **Status (2026-12-10):** historical design, kept as written. Built as the optional `K8s` tool (`internal/tools/k8s`, build tag `with_k8s`); current description: [reference/kubernetes.md](../../../reference/kubernetes.md).
+
 ## Overview
 
 Native client-go integration for multi-cluster Kubernetes operations with SSH-style security tiers. Enables AI-driven k8s operations: read pods/deployments/services/logs, exec into pods, scale/rollout, port-forward, watch events. Follows the SSH tool pattern exactly.

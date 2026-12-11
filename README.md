@@ -107,13 +107,20 @@ See [Getting Started](reference/getting-started.md) for detailed setup instructi
 - **Direct MQTT Buttons** — An `action` node can carry a fixed MQTT publish that a tap sends straight to the broker (approval-exempt topics only, rate-limited, audited)
 
 ### Rich Clients
-- **[Surface and Home Screen](docs/rich-client.md)** — Native clients render a declarative scene graph (`Canvas`, `Widget`), pin home tiles, and offer device tools the agent calls through the `Device` tool (calls queued for an away client, delivered at least once)
+- **[Surface and Home Screen](docs/rich-client.md)** — Native clients render a declarative scene graph (`Canvas`, `Widget`), pin home tiles on up to nine home pages, keep saved views, and offer device tools the agent calls through the `Device` tool (calls queued for an away client, delivered at least once)
+- **[Thread Sync](docs/rich-client.md#threads)** — One thread list across a principal's devices (`threads.v1`): paged history, archive, memos of archived threads, live mirroring of a running turn to other devices with cross-device steering, Stop/interrupt and shared approval prompts (`threads.live.v1`). Archived threads are deleted only when `threads.deletion` allows it (off by default)
+- **[Household Members](docs/rich-client.md#household-members)** — `conduit member` adds members and guests with their own tokens, sessions, spend limits and, opt-in, memory, a shared household space and relay, and a home screen with granted devices. Nothing changes until the first member exists
+
+### Operations
+- **[Housekeeping](docs/housekeeping.md)** — `conduit maintenance` keeps databases and files in check: session cleanup, database optimization and integrity checks, a report (`conduit maintenance report`, `GET /api/housekeeping`), an optional in-process scheduler, scheduled verified backups and retention tasks that only report until you turn them on
+- **[Backups](BACKUPS.md)** — `conduit backup create|restore|list` (portable archives, credentials included unless `--no-secrets`, a printed restore plan) and `scripts/pre-upgrade-backup.sh` for a cold copy before an upgrade
+- **[Deployment](DEPLOYMENT.md)** — systemd units, container images (`latest`, `full`, `sre`, `iot`, `toolbox`), Compose, Podman Quadlet and a Kubernetes kustomize base ([deploy/README.md](deploy/README.md)). Upgrading an existing install: [UPGRADING.md](UPGRADING.md)
 
 ### SRE & Infrastructure
 - **[Kubernetes Tool](reference/kubernetes.md)** — Native client-go integration with multi-cluster support, security tiers, pod exec, port forwarding, resource watch
 - **[PagerDuty](reference/sre-tools.md#pagerduty-tool)** — REST API v2 tool for incident management, services, and on-call queries
 - **[Datadog](reference/sre-tools.md#datadog-tool)** — Metrics, logs, and monitors tool with separate monitor management
-- **[SRE Incident Correlation](reference/sre-tools.md#sre-incident-correlation-tool)** — Cross-references PagerDuty incidents with Datadog metrics for root-cause analysis
+- **[SRE Incident Correlation](reference/sre-tools.md#sre-correlation-tool)** — Cross-references PagerDuty incidents with Datadog metrics for root-cause analysis
 
 ## Providers
 
@@ -200,6 +207,11 @@ Use `/model <alias>` to switch models. The provider auto-resolves based on the m
 | Document | Description |
 |----------|-------------|
 | [Getting Started](reference/getting-started.md) | Installation and first-time setup |
+| [Deployment](DEPLOYMENT.md) | systemd, containers, ports, housekeeping, backup and restore |
+| [Upgrading](UPGRADING.md) | Behaviour changes and new off-by-default switches for an existing install |
+| [Backups](BACKUPS.md) | The three backup methods; the pre-upgrade script |
+| [Housekeeping](docs/housekeeping.md) | `conduit maintenance`: tasks, scheduler, lease, report, scheduled backups, retention |
+| [CONFIG.md](CONFIG.md) | Configuration options by section, with recipes |
 | [CLI Reference](reference/cli-reference.md) | All CLI commands and options |
 | [Tools Reference](reference/tools-reference.md) | Built-in AI tools documentation |
 | [Configuration](reference/configuration.md) | Full configuration reference |
@@ -250,6 +262,12 @@ conduit/
 │   │   └── ha/            # Home Assistant entity source
 │   ├── haclient/          # Home Assistant WebSocket/REST transport
 │   ├── surface/           # Rich-client scene graph and home screen
+│   ├── threads/           # Synced thread registry, memos, retention
+│   ├── members/           # Household members registry and limits
+│   ├── principal/         # Who a turn acts for (owner, system, member)
+│   ├── housekeeping/      # Housekeeping tasks, lease, scheduler, report
+│   ├── maintenance/       # `conduit maintenance` tasks and glue
+│   ├── backup/            # Backup and restore
 │   ├── sessions/          # SQLite session storage
 │   ├── tui/               # BubbleTea terminal UI
 │   ├── ssh/               # Wish SSH server
@@ -258,6 +276,8 @@ conduit/
 │   └── ...
 ├── vecgo/                 # Vector database library (standalone)
 ├── reference/             # Documentation
+├── docs/                  # Rich clients, housekeeping and other guides
+├── deploy/                # systemd, Compose, Quadlet, Kubernetes
 ├── configs/               # Example configurations
 └── Makefile
 ```

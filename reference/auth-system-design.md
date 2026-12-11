@@ -1,5 +1,7 @@
 # Conduit Go Gateway Authentication System Design
 
+> **Status (2026-12-10):** design record, kept as written. What was built (`conduit_v1_` tokens with HMAC-SHA256 hash storage and owner, automation and member roles) is described in [authentication.md](authentication.md) and `internal/auth/README.md`.
+
 ## Executive Summary
 
 **Recommendation: API Key approach** with a hybrid path to JWT for future scalability.

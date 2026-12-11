@@ -774,6 +774,43 @@ Inspect the in-memory debug log of recent tool calls, LLM requests, and model th
 
 **Filter values:** `tool_start`, `tool_complete`, `tool_error`, `thinking`, `llm_request`, `llm_response`
 
+### Notes
+
+Household members only (never in the owner's or system catalog), with memory on: the member's private notes and profile under `<data_dir>/members/<id>/`.
+
+| Action | Description |
+|--------|-------------|
+| `list`, `read`, `write`, `append`, `delete` | Notes by name (a short word or phrase, never a path) |
+| `search` | Notes containing any of the query's words, with a snippet |
+| `get_profile`, `set_profile` | The member's profile, also shown in their prompt |
+
+### Shared
+
+The household's shared notes and lists (multi-user phase 3; owner and members with sharing on, once the household has members). Output is wrapped as untrusted content.
+
+| Action | Description |
+|--------|-------------|
+| `people` | Who can be named in an audience |
+| `list`, `get`, `search` | Items the caller can see |
+| `create`, `update`, `append_item`, `check_item`, `delete` | Change items; need a person in the conversation (scheduled or resumed turns only read) |
+
+`kind: "published"` (owner only) reads or replaces the household notes every member sees; nothing is saved until the owner confirms the exact text. Classified `shared.write`.
+
+### Relay
+
+Pass a message to someone else in the household (owner and members with sharing on).
+
+| Action | Description |
+|--------|-------------|
+| `people` | Who can receive messages |
+| `send` | `to`, `text`: shown to the sender with a code and delivered only when they reply with it (`relay.send`) |
+| `inbox` | Messages others sent (untrusted content) |
+| `mute`, `unmute`, `mutes` | Stop or allow messages from someone |
+
+### Topic tools
+
+`topic_*` tools switch and manage per-project topics in a chat; see [topics.md](topics.md).
+
 ### StatusUpdate
 
 Send a progress update to the user who initiated this request. Automatically resolves the originating channel and user from request context — no target parameter needed.
