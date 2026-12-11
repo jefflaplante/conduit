@@ -34,7 +34,7 @@ go test -v ./internal/tools/...
 
 ## Architecture
 
-Go 1.27 (`go 1.27.4` in go.mod, no toolchain line; the Containerfile builder image and `STATICCHECK_VERSION` in the Makefile must move with it), single binary gateway. Pure Go SQLite via modernc.org/sqlite (no CGO). CLI via Cobra (cmd/gateway/main.go). Default port 18789.
+Go 1.27 (`go 1.27.5` in go.mod, no toolchain line; the Containerfile builder image and `STATICCHECK_VERSION` in the Makefile must move with it), single binary gateway. Pure Go SQLite via modernc.org/sqlite (no CGO). CLI via Cobra (cmd/gateway/main.go). Default port 18789.
 
 ### Core Flow
 
