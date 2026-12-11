@@ -200,9 +200,9 @@ Housekeeping (docs/housekeeping.md) keeps the databases and files from bloating.
 | Trigger | Runs | Set up |
 |---|---|---|
 | `conduit maintenance run` (systemd timer, compose profile, Quadlet, Kubernetes CronJob) | session cleanup, thread retention report, FTS repair, VACUUM (as before), then the housekeeping tasks that are due | `deploy/conduit-maintenance.timer` and friends; run it as the gateway's user |
-| In-process scheduler | only the non-destructive tasks: `inventory` (daily), `db_optimize` (daily), `fts_optimize` (weekly), `db_integrity` (weekly) | `"maintenance": {"scheduler": {"enabled": true}}`; runs inside `maintenance.scheduler.window` (default: quiet hours, else 02:00-05:00), never while a turn runs |
+| In-process scheduler | the Phase A tasks `inventory` (daily), `db_optimize` (daily), `fts_optimize` (weekly), `db_integrity` (weekly), and the report-first `brain_expired_purge`, `brain_archive_retention` and `session_retention_human` (they delete only with policy `on`) | `"maintenance": {"scheduler": {"enabled": true}}`; runs inside `maintenance.scheduler.window` (default: quiet hours, else 02:00-05:00), never while a turn runs |
 
-Keep the external timer: session cleanup and VACUUM run only from it. With the scheduler enabled as well, a timer run that finds the scheduler holding the lease records that it is waiting; the scheduler stops before its next task (at most one housekeeping task later, `task_timeout`, default 10 minutes) and the timer run then runs everything. It waits up to `--lease-wait` (default 15 minutes, longer if `task_timeout` is) and otherwise exits non-zero without running anything, naming the holder.
+Keep the external timer: session cleanup, VACUUM and scheduled backups run only from it. With the scheduler enabled as well, a timer run that finds the scheduler holding the lease records that it is waiting; the scheduler stops before its next task (at most one housekeeping task later, `task_timeout`, default 10 minutes) and the timer run then runs everything. It waits up to `--lease-wait` (default 15 minutes, longer if `task_timeout` is) and otherwise exits non-zero without running anything, naming the holder.
 
 ### Behaviour change of the nightly run
 
@@ -237,6 +237,8 @@ curl -H "Authorization: Bearer $TOKEN" https://<host>/api/housekeeping?summary=1
 Warnings to act on: `maintenance_not_running` (the nightly timer has not succeeded for `cli_stale_days`, default 3, or never ran: check `systemctl list-timers conduit-maintenance.timer`), `wal_large` (a long-lived reader keeps the WAL from checkpointing), `free_pages` (run `conduit maintenance run-task database_maintenance` to VACUUM gateway.db), `disk_free`, `backup_old`, `task_failed` (critical for `db_integrity` when it found damage: stop the gateway and restore from a backup or run `sqlite3 <db> .recover`), `task_warning` (a checkpoint blocked by a reader, an integrity check that did not finish in time).
 
 ## Backup and Restore
+
+> **Upgrading an install from before December 2026?** Read [UPGRADING.md](UPGRADING.md) first: every behaviour change and every new switch in one place.
 
 > **Before an upgrade**, take a cold copy with `scripts/pre-upgrade-backup.sh` (state, data directory, workspace and the current binary, verified): see [BACKUPS.md](BACKUPS.md). Migrations only go forward, so that copy is the way back.
 
@@ -419,7 +421,7 @@ There is no systemd timer in a container. Run `conduit maintenance run` from the
 - Quadlet: `deploy/podman/conduit-maintenance.service` with `deploy/conduit-maintenance.timer`.
 - Kubernetes: the `deploy/kubernetes/components/maintenance` CronJob, or `kubectl exec`.
 
-Or let the gateway run the non-destructive housekeeping tasks itself as well (`maintenance.scheduler.enabled`, see "Housekeeping" below); the deleting tasks still need one of the above. Run the maintenance command as the gateway's user (the containers above already do).
+Or let the gateway run the non-destructive housekeeping tasks itself as well (`maintenance.scheduler.enabled`, see [Housekeeping](#housekeeping) above); the deleting tasks still need one of the above. Run the maintenance command as the gateway's user (the containers above already do).
 
 ### Podman Quadlet
 
@@ -460,6 +462,6 @@ No Helm chart is provided; the reference host runs systemd, which remains suppor
 
 ---
 
-**Last Updated:** 2026-12-09  
+**Last Updated:** 2026-12-10  
 **Service Version:** Conduit-Go 1.0.0  
 **Target Environment:** Linux server with systemd
