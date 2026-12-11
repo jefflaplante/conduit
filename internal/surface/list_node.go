@@ -15,11 +15,14 @@ import (
 //	 "items": [{"id": "m1", "ref": "msg-0001", "title": "Acme Billing", "subtitle": "Invoice for January",
 //	            "meta": "9:41", "unread": true, "detail": "The whole message, as markdown."}]}
 //
-// For now the node is read-only: the client draws the rows and opens a
-// row's `detail`, and the actions are declared for display only. No frame
-// carries a swipe to the gateway and nothing runs one, so an action takes
-// no handler yet: `mqtt`, `chain`, `local` and `urgency` are refused as
-// unknown fields rather than accepted and ignored.
+// On the owner's home screen a row's actions can be run: the client sends
+// surface_item_action and the gateway queues it (gateway/list_actions.go).
+// An action names who handles it. So far that is `local: true` only: the
+// gateway applies the effect to the stored tile and nothing else runs.
+// `mqtt`, `chain` and `urgency` are refused as unknown fields, and an
+// action with no handler is refused too, until those tiers exist.
+// Everywhere else (a canvas, a pinned widget, a member's tile) the list is
+// read-only and the actions are not offered.
 
 // ListIcons are the names an action or a row of a list can carry as its
 // icon. A closed list like WeatherIcons, and separate from it: these are
@@ -64,6 +67,8 @@ var listNodeSpec = nodeSpec{props: map[string]propSpec{
 		"alt_label": str(false),
 		"alt_icon":  enum(ListIcons...),
 		"confirm":   str(false),
+		"local":     boolean(),
+		"undo":      boolean(),
 	}),
 	"leading":  {kind: kindStrings},
 	"trailing": {kind: kindStrings},
@@ -120,14 +125,20 @@ func validateListRef(val interface{}, path string) error {
 // validateList checks what the per-property kinds cannot: ids are unique,
 // every swipe id names a declared action, a side shows at most
 // ListMaxPerEdge, `set` goes with effect set and only with it, and
-// max_rows is a whole number. The node's properties have passed their own
-// kinds by now.
+// max_rows is a whole number, every action has a handler, and a list with
+// actions has an id (a swipe names its list by it). The node's properties
+// have passed their own kinds by now.
 func validateList(n Node, path string) error {
 	if f, ok := asNumber(n["max_rows"]); ok && f != math.Trunc(f) {
 		return verr(path+".max_rows", "must be a whole number")
 	}
 	declared := map[string]struct{}{}
 	actions, _ := n["actions"].([]interface{})
+	if len(actions) > 0 {
+		if id, _ := n["id"].(string); !ValidID(id) {
+			return verr(path+".id", "is required on a list with actions: a swipe names its list by it")
+		}
+	}
 	for i, raw := range actions {
 		a, _ := raw.(map[string]interface{})
 		apath := fmt.Sprintf("%s.actions[%d]", path, i)
@@ -136,6 +147,9 @@ func validateList(n Node, path string) error {
 			return verr(apath+".id", "duplicate action id %q", id)
 		}
 		declared[id] = struct{}{}
+		if local, _ := a["local"].(bool); !local {
+			return verr(apath+".local", "must be true: the gateway applies the effect itself. Actions handled by the agent are not available yet")
+		}
 		effect, _ := a["effect"].(string)
 		_, hasSet := a["set"]
 		switch {

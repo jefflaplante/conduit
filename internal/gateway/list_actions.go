@@ -1,0 +1,328 @@
+package gateway
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"sync"
+	"time"
+
+	"conduit/internal/policy"
+	"conduit/internal/protocol"
+	"conduit/internal/ratelimit"
+	"conduit/internal/surface"
+)
+
+// Row actions on the lists of the owner's home tiles. The user swipes a
+// row (or picks the action from its menu or sheet) and the client sends
+// surface_item_action. No agent turn is involved:
+//
+//   - the frame is checked at the door and answered with
+//     surface_item_result: queued, or refused with a code and nothing kept;
+//   - an accepted action is a row of surface_item_actions
+//     (list_actions_store.go). It waits out its undo window, during which
+//     surface_item_undo takes it back, and then the worker
+//     (list_actions_worker.go) runs it, one entry of a tile at a time, in
+//     the order they were queued;
+//   - how the row looks meanwhile is the gateway's to say, not the
+//     client's: every home tile goes out with the overlay of its rows
+//     (item_states), and a change to one row goes out as the small home op
+//     item.state. The agent can put the list again from its source and a
+//     row the user swiped away stays away.
+//
+// The only handler so far is local: the gateway writes the effect into the
+// stored tile and nothing else runs.
+
+const (
+	// itemUndoWindow is how long an action waits before it may run, so it
+	// can be taken back. An action with `undo: false` does not wait.
+	itemUndoWindow = 5 * time.Second
+	// itemTombstoneTTL is how long a finished remove keeps hiding its row
+	// (and a finished set keeps showing its flags) when the agent puts the
+	// list again with the row as it was.
+	itemTombstoneTTL = time.Hour
+	// itemMaxAttempts is how often a failing handler is tried.
+	itemMaxAttempts = 3
+
+	// Each connection may send this many row actions at once, then this
+	// many a second: far above triaging by hand, far below a loop.
+	itemBurst = 30
+	itemRate  = 10.0
+
+	// itemActionClass is the policy record's class for a row action.
+	itemActionClass = "surface.list.action"
+	// itemActionTool is the policy record's tool.
+	itemActionTool = "surface_item_action"
+)
+
+// itemActions is the queue and its worker. The zero value refuses every
+// action as unavailable; initItemActions makes it work.
+type itemActions struct {
+	q    *itemQueue
+	wake chan struct{}
+
+	// undoWindow, tombstoneTTL and backoff are the constants above unless
+	// a test set them.
+	undoWindow   time.Duration
+	tombstoneTTL time.Duration
+	backoff      func(attempt int) time.Duration
+
+	// runMu serializes passes over the queue (the worker's and a test's).
+	runMu sync.Mutex
+
+	mu     sync.Mutex
+	cancel context.CancelFunc
+	done   chan struct{}
+}
+
+func (g *Gateway) initItemActions(db func() *sql.DB) {
+	ia := &g.itemActions
+	ia.q = &itemQueue{db: db, now: time.Now}
+	ia.wake = make(chan struct{}, 1)
+	if ia.undoWindow == 0 {
+		ia.undoWindow = itemUndoWindow
+	}
+	if ia.tombstoneTTL == 0 {
+		ia.tombstoneTTL = itemTombstoneTTL
+	}
+	if ia.backoff == nil {
+		ia.backoff = func(attempt int) time.Duration { return time.Duration(attempt) * 5 * time.Second }
+	}
+}
+
+func (ia *itemActions) nudge() {
+	if ia.wake == nil {
+		return
+	}
+	select {
+	case ia.wake <- struct{}{}:
+	default:
+	}
+}
+
+// ListCapable reports whether the client runs row actions: an owner
+// connection that is shown the home screen and declared surface.list.v1.
+func (c *Client) ListCapable() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.home && c.list
+}
+
+func (c *Client) setListCapable(v bool) {
+	c.mu.Lock()
+	c.list = v
+	c.mu.Unlock()
+}
+
+func (c *Client) allowItemAction() bool {
+	c.mu.Lock()
+	if c.itemLimit == nil {
+		c.itemLimit = ratelimit.NewTokenBuckets(itemBurst, itemRate, 1)
+	}
+	lim := c.itemLimit
+	c.mu.Unlock()
+	return lim.Allow("")
+}
+
+func (g *Gateway) sendItemResult(client *Client, res protocol.SurfaceItemResult) {
+	now := time.Now()
+	res.BaseMessage = protocol.BaseMessage{
+		Type:      protocol.TypeSurfaceItemResult,
+		ID:        fmt.Sprintf("si_%d", now.UnixNano()),
+		Timestamp: now,
+	}
+	g.sendToClient(client, &res)
+}
+
+// itemAudit is one row action for the log and the policy decision record.
+// It holds ids only: a row's title, preview and detail are text from
+// outside (a mail subject) and never go near a log line.
+type itemAudit struct {
+	widget, node, item, action, op, tier string
+}
+
+// recordItem writes the log line and the policy decision record for one
+// accepted or refused row action or undo.
+func (g *Gateway) recordItem(client *Client, a itemAudit, result string) {
+	attrs := []any{
+		"component", "surface", "widget_id", a.widget, "node_id", a.node, "item_id", a.item,
+		"action", a.action, "op_id", a.op, "tier", a.tier,
+		"client", client.ClientName(), "client_id", client.ID, "result", result,
+	}
+	switch result {
+	case "queued", "cancelled", "duplicate":
+		g.logger.Info("list row action", attrs...)
+	default:
+		g.logger.Warn("list row action", attrs...)
+	}
+	eng := g.actionMQTT.audit
+	if eng == nil {
+		return
+	}
+	// The gateway's own fields come first and unquoted; the client's name,
+	// which the client chose, last and quoted.
+	purpose := fmt.Sprintf("result=%s action=%s op=%s tier=%s client=%q", result, a.action, a.op, a.tier, client.ClientName())
+	target := a.widget
+	if a.node != "" || a.item != "" {
+		target = a.widget + "/" + a.node + "/" + a.item
+	}
+	eng.Observe(tapContext(client, ""), itemActionTool, purpose, []policy.Action{{Class: itemActionClass, Target: target}})
+}
+
+// handleSurfaceItemAction answers one surface_item_action. Every frame is
+// answered; a refusal queues nothing.
+func (g *Gateway) handleSurfaceItemAction(client *Client, msg *protocol.SurfaceItemAction) {
+	opID := msg.OpID
+	if !protocol.ValidOpID(opID) {
+		opID = ""
+	}
+	audit := itemAudit{op: opID}
+	refuse := func(code string) {
+		g.recordItem(client, audit, "refused_"+code)
+		g.sendItemResult(client, protocol.SurfaceItemResult{OpID: opID, Code: code})
+	}
+	// Only the owner's home screen has rows to act on; nothing else is
+	// told more than that.
+	if !client.ListCapable() {
+		refuse(protocol.ItemCodeForbidden)
+		return
+	}
+	if opID == "" || (msg.Scope != "" && msg.Scope != surface.HomeScope) ||
+		!surface.ValidID(msg.WidgetID) || !surface.ValidID(msg.NodeID) ||
+		!surface.ValidID(msg.ItemID) || !surface.ValidID(msg.Action) {
+		refuse(protocol.ItemCodeInvalid)
+		return
+	}
+	audit = itemAudit{widget: msg.WidgetID, node: msg.NodeID, item: msg.ItemID, action: msg.Action, op: opID}
+	ia := &g.itemActions
+	if g.surface == nil || ia.q == nil {
+		refuse(protocol.ItemCodeUnavailable)
+		return
+	}
+	// A resend of an action already taken is answered whatever else is
+	// going on: it asks for nothing new.
+	if known, err := ia.q.get(opID); err != nil {
+		refuse(protocol.ItemCodeUnavailable)
+		return
+	} else if known != nil {
+		g.answerDuplicate(client, audit, known)
+		return
+	}
+	if g.draining() {
+		refuse(protocol.ItemCodeDraining)
+		return
+	}
+	if !client.allowItemAction() {
+		refuse(protocol.ItemCodeRateLimited)
+		return
+	}
+	key := itemKey{msg.WidgetID, msg.NodeID, msg.ItemID}
+	decl, code := g.surface.HomeListAction(msg.WidgetID, msg.NodeID, msg.ItemID, msg.Action, ia.q.stateOf(key).Flags)
+	if code != "" {
+		refuse(code)
+		return
+	}
+	if !decl.Local {
+		// The schema refuses such an action today; a tile saved by a
+		// later version may still carry one.
+		refuse(protocol.ItemCodeUnavailable)
+		return
+	}
+	audit.tier = itemTierLocal
+	now := ia.q.now()
+	window := ia.undoWindow
+	if !decl.Undo {
+		window = 0
+	}
+	known, code, err := ia.q.enqueue(itemEntry{
+		OpID: opID, WidgetID: msg.WidgetID, NodeID: msg.NodeID, ItemID: msg.ItemID,
+		Action: decl.ID, Ref: decl.Ref, Tier: itemTierLocal, Effect: decl.Effect, Flags: decl.Flags,
+		EnqueuedAt: now, NotBefore: now.Add(window), Client: client.ClientName(),
+	})
+	switch {
+	case err != nil:
+		g.logger.Error("list row action could not be queued", "component", "surface", "op_id", opID, "error", err)
+		refuse(protocol.ItemCodeUnavailable)
+		return
+	case known != nil:
+		g.answerDuplicate(client, audit, known)
+		return
+	case code != "":
+		refuse(code)
+		return
+	}
+	g.recordItem(client, audit, "queued")
+	g.sendItemResult(client, protocol.SurfaceItemResult{
+		OpID: opID, OK: true, State: protocol.ItemResultQueued, UndoMS: window.Milliseconds(),
+	})
+	g.emitItemState(key, false)
+	ia.nudge()
+}
+
+func (g *Gateway) answerDuplicate(client *Client, audit itemAudit, known *itemEntry) {
+	audit.tier = known.Tier
+	g.recordItem(client, audit, "duplicate")
+	g.sendItemResult(client, protocol.SurfaceItemResult{
+		OpID: known.OpID, OK: true, State: protocol.ItemResultDuplicate, EntryState: known.State,
+	})
+}
+
+// handleSurfaceItemUndo takes back an action that has not started. Unlike
+// a new action it is taken while the gateway drains: it only stops work.
+func (g *Gateway) handleSurfaceItemUndo(client *Client, msg *protocol.SurfaceItemUndo) {
+	opID := msg.OpID
+	if !protocol.ValidOpID(opID) {
+		opID = ""
+	}
+	audit := itemAudit{op: opID, action: "undo"}
+	refuse := func(code string) {
+		g.recordItem(client, audit, "refused_"+code)
+		g.sendItemResult(client, protocol.SurfaceItemResult{OpID: opID, Code: code})
+	}
+	if !client.ListCapable() {
+		refuse(protocol.ItemCodeForbidden)
+		return
+	}
+	if opID == "" {
+		refuse(protocol.ItemCodeInvalid)
+		return
+	}
+	ia := &g.itemActions
+	if g.surface == nil || ia.q == nil {
+		refuse(protocol.ItemCodeUnavailable)
+		return
+	}
+	e, cancelled, err := ia.q.cancel(opID)
+	switch {
+	case err != nil:
+		refuse(protocol.ItemCodeUnavailable)
+		return
+	case e == nil:
+		refuse(protocol.ItemCodeUnknownOp)
+		return
+	}
+	audit = itemAudit{widget: e.WidgetID, node: e.NodeID, item: e.ItemID, action: "undo:" + e.Action, op: opID, tier: e.Tier}
+	if e.State != surface.ItemCancelled {
+		refuse(protocol.ItemCodeTooLate)
+		return
+	}
+	g.recordItem(client, audit, "cancelled")
+	g.sendItemResult(client, protocol.SurfaceItemResult{OpID: opID, OK: true, State: protocol.ItemResultCancelled})
+	if cancelled {
+		g.emitItemState(e.key(), false)
+		ia.nudge() // the tile's next entry may be due
+	}
+}
+
+// emitItemState tells list clients how a row stands now. commit marks a
+// state the gateway also wrote into the stored tile.
+func (g *Gateway) emitItemState(k itemKey, commit bool) {
+	if g.surface == nil || g.itemActions.q == nil {
+		return
+	}
+	g.surface.EmitHomeItemState(k.widget, k.node, k.item, func() surface.ItemState {
+		st := g.itemActions.q.stateOf(k)
+		st.Commit = commit
+		return st
+	})
+}

@@ -430,6 +430,14 @@ func GetMigrations() []Migration {
 			Name:    "create_housekeeping",
 			Func:    addHousekeeping,
 		},
+		{
+			// The queue of row actions on home tile lists
+			// (migration_list_actions.go): surface_item_actions. Additive
+			// and replay-safe; applied by its own schema_migrations row.
+			Version: 25,
+			Name:    "create_surface_item_actions",
+			Func:    addSurfaceItemActions,
+		},
 	}
 }
 

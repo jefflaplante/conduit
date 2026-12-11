@@ -92,9 +92,21 @@ type Op struct {
 	WidgetID string    `json:"widget_id,omitempty"` // widget.patch, widget.remove
 	NodeID   string    `json:"node_id,omitempty"`   // *.patch
 	Node     Node      `json:"node,omitempty"`      // *.patch replacement
+	// ItemID and State are the row and its overlay on an item.state op;
+	// ItemStates the overlay of every row that has one, on a home snapshot
+	// (all tiles) and a home widget.put (that tile), for clients that
+	// declared surface.list.v1 (list_items.go). Never stored.
+	ItemID     string      `json:"item_id,omitempty"`
+	State      *ItemState  `json:"state,omitempty"`
+	ItemStates []ItemState `json:"item_states,omitempty"`
 	// BuiltinOnly validates the op's scene against the built-in node types
 	// only (Limits.BuiltinOnly): a household member's writes. Never sent.
 	BuiltinOnly bool `json:"-"`
+	// Restated marks a widget.put the gateway made itself to store a small
+	// change by the user (a tile closed, moved, a checklist ticked): the
+	// rows of its lists are the stored ones, not a new version from the
+	// agent, so it says nothing about which rows still exist. Never sent.
+	Restated bool `json:"-"`
 }
 
 type sessionState struct {

@@ -13,8 +13,8 @@ import (
 
 // The list node goes through the Widget tool like any built-in node: onto
 // the owner's home screen and a member's, read back as it was put. An
-// action that names a handler is refused, with the path, since nothing
-// would run it.
+// action that names a handler other than local is refused, with the path,
+// since nothing would run it.
 func TestListTileThroughTheWidgetTool(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("..", "..", "surface", "testdata", "list_mail.json"))
 	if err != nil {
@@ -50,7 +50,7 @@ func TestListTileThroughTheWidgetTool(t *testing.T) {
 	}
 
 	bound := map[string]interface{}{"action": "put", "id": "bound", "slot": "home", "root": map[string]interface{}{
-		"type": "list",
+		"type": "list", "id": "inbox",
 		"actions": []interface{}{
 			map[string]interface{}{"id": "archive", "label": "Archive", "effect": "remove", "chain": "mail_archive"},
 		},

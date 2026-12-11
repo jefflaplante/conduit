@@ -28,6 +28,12 @@ func (g *Gateway) initSurfaceHome(hub *surface.Hub) {
 		return g.sessions.DB()
 	}})
 	hub.SetHomeDeliverer(g.deliverHomeOp)
+	g.initItemActions(func() *sql.DB {
+		if g.sessions == nil {
+			return nil
+		}
+		return g.sessions.DB()
+	})
 	hub.SetRefreshScheduler(homeRefresher{g: g})
 	hub.SetHomeLoadWarner(func(ids []string) {
 		g.logger.Warn("saved home tiles were left out: their scene no longer validates, or they have no scene and are not a built-in tile",
@@ -73,17 +79,26 @@ func homeOpMessage(op *surface.Op) interface{} {
 // screen, whatever session it is on: the paged form to clients that know
 // pages, the form they always got to the others (surface/home_forms.go).
 func (g *Gateway) deliverHomeOp(ch surface.HomeChange) int {
+	// The row action queue follows the tiles (list_actions_worker.go),
+	// whether or not a client is there to be told.
+	g.noteHomeOpForItems(ch.Paged)
 	if g.ws == nil {
 		return 0
 	}
-	// A tile put, hidden, dismissed or removed may change which entities
-	// home clients are shown. Called under the hub's home lock: this only
-	// marks clients for the pusher's next tick.
-	g.noteEntityHomeChanged()
+	rowState := ch.Paged != nil && ch.Paged.Op == surface.OpItemState
+	if !rowState {
+		// A tile put, hidden, dismissed or removed may change which entities
+		// home clients are shown. Called under the hub's home lock: this only
+		// marks clients for the pusher's next tick.
+		g.noteEntityHomeChanged()
+	}
 	g.ws.ClientMu.RLock()
 	targets := make([]*Client, 0, 2)
 	for _, c := range g.ws.Clients {
-		if c.HomeCapable() {
+		// A row's state goes to the clients that draw rows with it. The
+		// others miss one revision and ask for the home screen at the next
+		// op they are sent, as for any gap.
+		if c.HomeCapable() && (!rowState || c.ListCapable()) {
 			targets = append(targets, c)
 		}
 	}
@@ -91,19 +106,25 @@ func (g *Gateway) deliverHomeOp(ch surface.HomeChange) int {
 	if len(targets) == 0 {
 		return 0
 	}
-	var paged, legacy interface{}
+	// Up to four forms of one op: with or without pages, with or without
+	// the rows' overlay. Each is built once.
+	type form struct{ paged, list bool }
+	built := map[form]interface{}{}
 	for _, c := range targets {
-		if c.HomePagesCapable() {
-			if paged == nil {
-				paged = homeOpMessage(ch.Paged)
+		f := form{paged: c.HomePagesCapable(), list: c.ListCapable()}
+		msg, ok := built[f]
+		if !ok {
+			op := ch.Legacy
+			if f.paged {
+				op = ch.Paged
 			}
-			g.sendToClient(c, paged)
-			continue
+			if f.list {
+				op = g.withItemStates(op)
+			}
+			msg = homeOpMessage(op)
+			built[f] = msg
 		}
-		if legacy == nil {
-			legacy = homeOpMessage(ch.Legacy)
-		}
-		g.sendToClient(c, legacy)
+		g.sendToClient(c, msg)
 	}
 	return len(targets)
 }
@@ -115,6 +136,9 @@ func (g *Gateway) sendHomeSnapshot(client *Client) {
 	snap, err := g.surface.HomeSnapshotFor(client.HomePagesCapable())
 	if err != nil {
 		g.logger.Warn("home screen unavailable", "error", err)
+	}
+	if client.ListCapable() {
+		snap = g.withItemStates(snap)
 	}
 	g.sendToClient(client, homeOpMessage(snap))
 }

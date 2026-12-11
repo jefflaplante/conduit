@@ -260,11 +260,11 @@ A `list` node is rows the user reads and opens, like a mail list
 (`surface/list_node.go`):
 
 ```json
-{"type": "list", "empty": "Inbox zero", "max_rows": 5,
+{"type": "list", "id": "inbox", "empty": "Inbox zero", "max_rows": 5,
  "actions": [
-  {"id": "read", "label": "Read", "icon": "envelope-open", "tone": "info",
+  {"id": "read", "label": "Read", "local": true, "icon": "envelope-open", "tone": "info",
    "effect": "set", "set": {"unread": false}, "alt_label": "Unread", "alt_icon": "envelope"},
-  {"id": "archive", "label": "Archive", "icon": "archive", "tone": "ok", "effect": "remove"}
+  {"id": "archive", "label": "Archive", "local": true, "icon": "archive", "tone": "ok", "effect": "remove"}
  ],
  "leading": ["read"], "trailing": ["archive"],
  "items": [
@@ -279,17 +279,136 @@ A `list` node is rows the user reads and opens, like a mail list
 | `items[]` (required) | `id` (unique in the list) and `title`, plus optional `subtitle`, `preview` (two lines), `meta` (short, right-aligned), `unread`, `flagged`, `badge`, `icon`, `tone`, `href`, `detail`, `ref`, `leading`, `trailing`. |
 | `items[].detail` | Markdown the client shows in a sheet when the user holds a row (a click on the Mac). Up to the long-text limit (20,000 characters); it travels inline in the tile. |
 | `items[].ref` | The agent's handle for the object behind the row, such as a message id: 1 to 200 characters of letters, digits and `_ . : @ = -`. |
-| `actions[]` | `id` (unique), `label`, optional `icon`, `tone`, `effect` (`remove`, `keep` or `set`), `confirm`. `set` is `{unread?, flagged?}` (booleans), required with effect `set` and refused without it; `alt_label` and `alt_icon` name a `set` action on a row already in that state. |
+| `actions[]` | `id` (unique), `label`, optional `icon`, `tone`, `effect` (`remove`, `keep` or `set`), `confirm`. `set` is `{unread?, flagged?}` (booleans), required with effect `set` and refused without it; `alt_label` and `alt_icon` name a `set` action on a row already in that state. `local: true` is required (see Row actions): the gateway applies the effect to the tile itself. `undo: false` skips the 5 second undo window. A list with actions needs a node `id`. |
 | `leading`, `trailing` | Action ids shown by a swipe to the right and to the left, at most 3 each, the first being the full-swipe default. Every id must name a declared action. On an item they replace the list's for that row; `[]` means none. |
 | `empty` | Shown when there are no rows. |
 | `max_rows` | 1 to 50 (default 6; the client uses 4 on a phone). A longer list scrolls inside its own box, as it does past the layout prop `height`. |
 
-The node is read-only for now. The client draws the rows and opens
-`detail`; no frame carries a swipe to the gateway and nothing runs an
-action, so a client connected to a gateway offers no swipe. An action
-takes no handler yet either: `mqtt`, `chain`, `local` and `urgency` are
-refused as unknown fields, so nothing is accepted that would do nothing.
-The schema notes tell the agent the actions are display only.
+#### Row actions
+
+On the owner's home screen the user runs a declared action on a row: a
+swipe, or the same action from the row's menu or detail sheet. No agent
+turn is involved (`gateway/list_actions*.go`). Anywhere else (a session
+canvas, a pinned widget, a household member's tile) a list is read-only
+and its actions are drawn but not offered.
+
+**Handlers.** Every action must carry `local: true`, the only handler so
+far: the gateway applies the effect to the stored tile itself (`remove`
+takes the row out, `set` writes the flags, `keep` only marks the row
+while it waits) and nothing else runs, so a local action changes the
+tile and never the mail or ticket behind it. `mqtt`, `chain` and
+`urgency` are refused as unknown fields, and an action with no handler
+is refused with a message saying that actions handled by the agent are
+not available yet: nothing is accepted that would do nothing.
+
+**Frames.** `gateway_info.supports` lists `surface.list.v1` on an
+owner's connection to a gateway that takes row actions. A client that
+declared `surface.list.v1` (it counts on an owner connection that also
+declared `surface.home.v1`) sends:
+
+| Frame | Direction | Meaning |
+|---|---|---|
+| `surface_item_action` | client → gateway | `{scope: "home", widget_id, node_id, item_id, action, op_id}`. `op_id` is a UUID the client makes for this one gesture; `node_id` is the list's `id`. |
+| `surface_item_undo` | client → gateway | `{op_id}`: take the action back. It works until the action starts. |
+| `surface_item_result` | gateway → client | `{op_id, ok, state?, entry_state?, undo_ms?, code?}`. Every action and undo frame is answered with one. |
+
+`state` is `queued` (accepted; `undo_ms` is how long it can still be
+undone, 5000, or absent for an action with `undo: false`), `duplicate`
+(this `op_id` was already taken: nothing changed, and `entry_state` is
+where that entry stands now: `queued`, `claimed`, `done`, `failed` or
+`cancelled`) or `cancelled` (the answer to an undo that worked, or to
+one repeated). So a client that got no answer, because the connection
+dropped, sends the same frame with the same `op_id` after it reconnects
+and the action runs once.
+
+A refusal has `ok: false`, a `code` and no other effect:
+
+| Code | Meaning |
+|---|---|
+| `forbidden` | Not an owner home connection that declared `surface.list.v1`. |
+| `invalid_request` | A malformed id, an `op_id` that is not a UUID, or a scope other than `home`. |
+| `unknown_item` | No such tile, list or row, or the row is already removed. |
+| `unknown_action` | The list declares no such action. |
+| `not_offered` | The action is declared but on neither side of this row. |
+| `busy` | A remove is already waiting on the row. |
+| `rate_limited` | Over 30 at once, then 10 a second, on this connection. |
+| `draining` | The gateway is restarting. An undo, and a resend of a known `op_id`, are still answered. |
+| `too_late` | Undo only: the action has started or finished. |
+| `unknown_op` | Undo only: no such `op_id`. |
+| `unavailable` | The queue cannot be read or written. |
+
+Frames are bounded like `surface_dismiss` (the connection's control
+slots) and validated before anything is read.
+
+**The queue.** An accepted action is a row of `surface_item_actions`
+(gateway migration 25). One worker runs the entries, strictly in the
+order they were queued and one of a tile at a time, each no sooner than
+its undo window allows; a later entry never passes an earlier one of the
+same tile. A handler that fails is tried 3 times with a growing pause,
+then the entry is `failed`. A claimed entry holds a 10 minute lease; an
+entry whose lease ran out, or that was in flight when the gateway
+stopped, is queued again, so a handler runs at least once. The worker
+stops with the gateway and what is queued waits in gateway.db for the
+next start.
+
+**The overlay.** How a row looks while its action waits, and after, is
+the gateway's to say, and it is kept beside the tile, never in it. The
+agent's tile is not rewritten to say a row is waiting, and a put cannot
+set any of this. For every row with entries that still count the gateway
+derives an item state:
+
+```json
+{"widget_id": "inbox", "node_id": "inbox", "item_id": "m1",
+ "hidden": true, "flags": {"unread": false},
+ "pending": "remind", "failed": "archive", "reason": "It did not go through", "op_id": "…"}
+```
+
+`hidden`: do not show the row (a remove waits or was done). `flags`:
+show these instead of the tile's. `pending`: the id of a `keep` action
+the row waits on. `failed`, `reason`, `op_id`: the action that failed,
+a short generic sentence (never the handler's error) and its op. A row
+with no state is as the tile has it.
+
+List clients get the states in two ways, both on the home revision
+sequence:
+
+- every home `snapshot` carries `item_states` for all tiles, and every
+  home `widget.put` carries `item_states` for that tile. A put replaces
+  what the client held for that tile; an absent list means none.
+- a change to one row is the home op `item.state`
+  `{widget_id, node_id, item_id, state}`, where an empty `state` means
+  the row has none. With `"commit": true` in the state the gateway also
+  wrote `hidden` or `flags` into the stored tile (a local action ran),
+  and the client does the same to its copy of the tile: the tile itself
+  is not sent again.
+
+`item.state` takes a home revision and goes only to clients that
+declared `surface.list.v1`. A home client without it therefore sees a
+gap at its next home op and asks for a snapshot, which is how it learns
+of a row the gateway removed.
+
+**Against the agent's next put.** The agent refreshes a list by putting
+it again from its source, which may not know yet what the user did. So
+a finished `remove` keeps hiding its row, and a finished `set` keeps
+showing its flags, until the put agrees (the row is gone, the flags
+match) or an hour has passed; then the entry is settled and the tile
+alone decides. A row id therefore has to stay with the thing it shows.
+Entries on a row the put no longer has are settled at once; a waiting
+entry is never settled by a put. A put the gateway makes itself to store
+a small change by the user (a tile closed, moved or ticked) says nothing
+about rows and settles nothing. Removing the tile cancels what waits on
+it.
+
+A `set` action toggles: when the row, as shown, already has exactly the
+action's `set` values, the opposite values are written (the client
+offers it under `alt_label`). A new action on a row with a failed one
+replaces the failure: that is the retry.
+
+**Record.** Every accepted and refused action and undo is one policy
+decision record: tool `surface_item_action`, origin `tap`, class
+`surface.list.action`, target `<widget>/<node>/<item>`, and a purpose of
+`result=… action=… op=… tier=… client="…"`. Ids only: a row's title,
+preview, detail and ref are text from outside and are never logged.
 
 A list's actions are not `action` nodes: they never appear in a scene's
 action ids and a tap on one never becomes a turn. The usual limits apply
@@ -1636,14 +1755,15 @@ All frames share the existing envelope (`type`, `id`, `timestamp`).
 | Frame | Direction | Purpose |
 |---|---|---|
 | `chat_message` | client → gateway | The existing chat frame; rich clients may add `attachments: [media id, ...]` (see Images from the user). |
-| `client_hello` | client → gateway | `{client, version, capabilities:["surface.v1"], session_key?, templates?, nodes?, tools?}`. Capabilities: `surface.v1` (the surface), `surface.home.v1` (the home screen), `surface.home.pages.v1` (the home screen as pages; see Pages), `surface.views.v1` (saved views; see Saved views), `session.info.v1` (`session_info`), `entities` (home device state and commands; owner connections, and a member's with home on, home devices running and at least one grant: see Member home screen and devices), `shared.v1` (the household space and Relay: see Household space and Relay), `threads.v1` (the synced thread list: see Threads). Clients that never send it get the plain chat protocol. |
-| `surface_op` | gateway → client | `{session_key, scope?, op, rev, ...}`; `op` is `canvas.set`, `canvas.patch`, `canvas.clear`, `widget.put`, `widget.patch`, `widget.remove`, `widget.clear` or `snapshot`, and on the home scope `home.pages` (clients with `surface.home.pages.v1` only). |
+| `client_hello` | client → gateway | `{client, version, capabilities:["surface.v1"], session_key?, templates?, nodes?, tools?}`. Capabilities: `surface.v1` (the surface), `surface.home.v1` (the home screen), `surface.home.pages.v1` (the home screen as pages; see Pages), `surface.views.v1` (saved views; see Saved views), `surface.list.v1` (actions on list rows of home tiles; see Row actions), `session.info.v1` (`session_info`), `entities` (home device state and commands; owner connections, and a member's with home on, home devices running and at least one grant: see Member home screen and devices), `shared.v1` (the household space and Relay: see Household space and Relay), `threads.v1` (the synced thread list: see Threads). Clients that never send it get the plain chat protocol. |
+| `surface_op` | gateway → client | `{session_key, scope?, op, rev, ...}`; `op` is `canvas.set`, `canvas.patch`, `canvas.clear`, `widget.put`, `widget.patch`, `widget.remove`, `widget.clear` or `snapshot`, and on the home scope `home.pages` (clients with `surface.home.pages.v1` only) and `item.state` (clients with `surface.list.v1` only; they also get `item_states` on a home `snapshot` and `widget.put`: see Row actions). |
 | `surface_sync` | client → gateway | Ask for a `snapshot` (`scope: "home"` for the home screen). Send it after learning the session key and whenever `rev` skips. |
 | `surface_event` | client → gateway | `{action_id, widget_id?, request_id?}`: the user activated an `action` node. |
 | `surface_ack` | gateway → client | `{session_key?, action_id, widget_id?, request_id?, ok: true}`: a tap on an action with `mqtt` was published directly and made no turn (see Actions that publish MQTT directly). Clients that do not know it ignore it. |
 | `surface_check` | client → gateway | `{scope: "home", widget_id, item_id, done}`: the user ticked or unticked an item of a `checklist` on a home tile. Applied at once, without an agent turn: the tile is stored with that flag changed (schedule, width and place kept) and every home client gets the `widget.put`. Owner connections only. An unknown tile or item is answered with a home `snapshot`. |
 | `surface_dismiss` | client → gateway | `{scope: "home", widget_id}`: the user closed a home tile. Applied at once, without an agent turn. A tile with a refresh schedule keeps it and is marked `dismissed` (a `widget.put` with `dismissed: true`): clients hide it until its next change, which clears the flag. A tile without a schedule is removed (`widget.remove`). A placement-only entry (see Pages) is not dismissed: the sender gets a home `snapshot`. Owner connections only. An unknown id is answered with a home `snapshot`. |
 | `surface_place` | client → gateway | `{scope: "home", widget_id, page}`: the user moved a home tile to the page with that id. Applied at once, without an agent turn: the tile goes to the end of that page (see End of a page), its content and content timestamp are kept, and every home client gets the `widget.put` (an older client a snapshot when the tile is placement-only). A built-in tile with no home widget gets a placement-only entry. A tile already on that page changes nothing and the sender gets a home `snapshot`, so every `surface_place` is answered by a put or a snapshot. Owner connections only, bounded like `surface_dismiss`. A malformed tile or page id is refused with an error; an unknown tile or page id (a page name or number is not an id) is answered with a home `snapshot`. |
+| `surface_item_action`, `surface_item_undo`, `surface_item_result` | both | Actions on the rows of a `list` on a home tile, for clients with `surface.list.v1`: see Row actions under Lists. |
 | `surface_views` | gateway → client | `{views: [{name, kind, description}]}`: the saved views, to owner clients that declare `surface.views.v1`, after `client_hello` and when the list changes. See Saved views. |
 | `surface_view_show` | client → gateway | `{request_id?, name, session_key}`: open a canvas view on a session's canvas with its latest saved data; never starts a turn. `session_key` required. Owner clients with `surface.views.v1` only. Answered by `surface_view_shown` or an `error_response` with `request_id` echoed. See Saved views. |
 | `surface_view_shown` | gateway → client | `{request_id?, name, session_key}`: the view was set on that session's canvas; sent after the `canvas.set` for it. See Saved views. |

@@ -4,14 +4,14 @@
   "empty": "Inbox zero",
   "max_rows": 5,
   "actions": [
-    {"id": "read", "label": "Read", "icon": "envelope-open", "tone": "info",
+    {"id": "read", "label": "Read", "local": true, "icon": "envelope-open", "tone": "info",
      "effect": "set", "set": {"unread": false}, "alt_label": "Unread", "alt_icon": "envelope"},
-    {"id": "flag", "label": "Flag", "icon": "flag", "tone": "warn",
+    {"id": "flag", "label": "Flag", "local": true, "icon": "flag", "tone": "warn",
      "effect": "set", "set": {"flagged": true}, "alt_label": "Unflag"},
-    {"id": "remind", "label": "Remind me", "icon": "clock", "tone": "accent", "effect": "keep"},
-    {"id": "archive", "label": "Archive", "icon": "archive", "tone": "ok", "effect": "remove"},
-    {"id": "trash", "label": "Trash", "icon": "trash", "tone": "crit", "effect": "remove",
-     "confirm": "Move this message to the trash?"}
+    {"id": "remind", "label": "Remind me", "local": true, "icon": "clock", "tone": "accent", "effect": "keep"},
+    {"id": "archive", "label": "Archive", "local": true, "icon": "archive", "tone": "ok", "effect": "remove"},
+    {"id": "trash", "label": "Trash", "local": true, "undo": false, "icon": "trash", "tone": "crit",
+     "effect": "remove", "confirm": "Take this message off the list?"}
   ],
   "leading": ["read", "remind"],
   "trailing": ["archive", "trash", "flag"],

@@ -145,6 +145,9 @@ type Gateway struct {
 	// actionMQTT publishes the fixed MQTT message of a tapped surface
 	// action without a turn (rich_client_action_mqtt.go).
 	actionMQTT actionMQTT
+	// itemActions is the queue of row actions on home tile lists and its
+	// worker (list_actions.go).
+	itemActions itemActions
 	// homeEntities is the home device registry behind entity nodes,
 	// entity_state and entity_command (rich_client_entities*.go); nil
 	// unless home.enabled.
