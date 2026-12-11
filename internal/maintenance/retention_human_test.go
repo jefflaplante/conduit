@@ -283,7 +283,7 @@ func TestHumanRetention_MessageBudgetAndConcurrentWriter(t *testing.T) {
 	addSession(t, db, "web_writer", testNow)
 	env := HousekeepingEnv{Cfg: config.Default(), DBPath: path, DB: db}
 	task := &HumanRetention{DB: db, Prefixes: map[string]int{"web_": 30}, Backup: env.retentionBackup,
-		Now: func() time.Time { return testNow }, MessageBudget: 100} // the default yield
+		Now: func() time.Time { return testNow }, MessageBudget: 50} // the default yield
 
 	stop := make(chan struct{})
 	var (
@@ -317,7 +317,7 @@ func TestHumanRetention_MessageBudgetAndConcurrentWriter(t *testing.T) {
 		t.Fatalf("run = %+v", res)
 	}
 	d := res.Details.(map[string]any)
-	if d["transactions"].(int) < 12 || d["messages_deleted"].(int) != 1200 {
+	if d["transactions"].(int) < 24 || d["messages_deleted"].(int) != 1200 {
 		t.Fatalf("details = %v", d)
 	}
 	if count(t, db, `SELECT COUNT(*) FROM messages WHERE session_key = 'web_big'`) != 0 ||
@@ -326,7 +326,7 @@ func TestHumanRetention_MessageBudgetAndConcurrentWriter(t *testing.T) {
 	}
 	// The bound that matters: a writer never waits as long as the 5 s
 	// busy timeout (it would fail with SQLITE_BUSY), and writes go in
-	// between the task's transactions. Under -race one transaction of 100
+	// between the task's transactions. Under -race one transaction of 50
 	// deletes with their FTS trigger work takes about a second; without
 	// it, milliseconds.
 	if txs := d["transactions"].(int); writes <= txs || maxWait > 4*time.Second {
