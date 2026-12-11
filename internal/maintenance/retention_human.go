@@ -171,8 +171,8 @@ func rangeEnd(prefix string) string {
 	return string(b)
 }
 
-// queryer is a *sql.DB or a *sql.Tx.
-type queryer interface {
+// humanQueryer is a *sql.DB or a *sql.Tx.
+type humanQueryer interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }
@@ -180,7 +180,7 @@ type queryer interface {
 // protectedKeys returns the session keys held by threads (their own
 // session and Main's home) and topics, by reason. Both tables are small
 // (bounded thread and topic counts).
-func protectedKeys(ctx context.Context, q queryer) (map[string]string, error) {
+func protectedKeys(ctx context.Context, q humanQueryer) (map[string]string, error) {
 	out := map[string]string{}
 	add := func(table, query, reason string) error {
 		var n int
@@ -232,8 +232,8 @@ func ownerOnly(isMember bool, stamp string) string {
 	return ""
 }
 
-// sessionScan is one session under a configured prefix.
-type sessionScan struct {
+// humanScan is one session under a configured prefix.
+type humanScan struct {
 	key, prefix, updatedRaw string
 	updatedOK               bool
 	last                    time.Time
@@ -322,16 +322,16 @@ func (h *HumanRetention) plan(ctx context.Context) (*humanPlan, error) {
 }
 
 // scanSessions reads the sessions whose longest configured prefix is p.
-func (h *HumanRetention) scanSessions(ctx context.Context, p string) ([]sessionScan, error) {
+func (h *HumanRetention) scanSessions(ctx context.Context, p string) ([]humanScan, error) {
 	rows, err := h.DB.QueryContext(ctx, `SELECT key, CAST(updated_at AS TEXT), `+principalCols+`
 		FROM sessions WHERE key >= ? AND key < ?`, p, rangeEnd(p))
 	if err != nil {
 		return nil, fmt.Errorf("scan sessions: %w", err)
 	}
 	defer rows.Close()
-	var out []sessionScan
+	var out []humanScan
 	for rows.Next() {
-		var s sessionScan
+		var s humanScan
 		var upd sql.NullString
 		var isMember bool
 		var stamp string
@@ -361,7 +361,7 @@ type msgStat struct {
 
 // messageStats aggregates the messages of the sessions under prefix p on
 // idx_messages_session_ts (session_key, timestamp).
-func messageStats(ctx context.Context, q queryer, p string) (map[string]msgStat, error) {
+func messageStats(ctx context.Context, q humanQueryer, p string) (map[string]msgStat, error) {
 	canon := database.CanonicalTimeGlobSQL("timestamp")
 	rows, err := q.QueryContext(ctx, `SELECT session_key, COUNT(*),
 		CAST(MAX(CASE WHEN `+canon+` THEN timestamp END) AS TEXT),
@@ -392,7 +392,7 @@ func messageStats(ctx context.Context, q queryer, p string) (map[string]msgStat,
 // newestNonCanonical parses the session's non-canonical timestamps (legacy
 // rows migration 10 could not rewrite) and returns the newest; ok is false
 // when one does not parse.
-func newestNonCanonical(ctx context.Context, q queryer, key string) (time.Time, bool, error) {
+func newestNonCanonical(ctx context.Context, q humanQueryer, key string) (time.Time, bool, error) {
 	rows, err := q.QueryContext(ctx, `SELECT CAST(timestamp AS TEXT) FROM messages
 		WHERE session_key = ? AND NOT COALESCE(`+database.CanonicalTimeGlobSQL("timestamp")+`, 0)`, key)
 	if err != nil {
