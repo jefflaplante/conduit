@@ -324,9 +324,13 @@ func TestHumanRetention_MessageBudgetAndConcurrentWriter(t *testing.T) {
 		count(t, db, `SELECT COUNT(*) FROM sessions WHERE key = 'web_big'`) != 0 {
 		t.Fatal("big session not fully deleted")
 	}
-	// One transaction deletes 100 messages; generous bound for -race CI.
-	if writes == 0 || maxWait > 2*time.Second {
-		t.Fatalf("writer waited up to %v over %d writes", maxWait, writes)
+	// The bound that matters: a writer never waits as long as the 5 s
+	// busy timeout (it would fail with SQLITE_BUSY), and writes go in
+	// between the task's transactions. Under -race one transaction of 100
+	// deletes with their FTS trigger work takes about a second; without
+	// it, milliseconds.
+	if txs := d["transactions"].(int); writes <= txs || maxWait > 4*time.Second {
+		t.Fatalf("writer waited up to %v over %d writes (%d transactions)", maxWait, writes, txs)
 	}
 }
 
