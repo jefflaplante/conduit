@@ -1562,16 +1562,16 @@ Common environment variables:
 | `PAGERDUTY_API_TOKEN` | PagerDuty REST API token |
 | `DD_API_KEY` | Datadog API key |
 | `DD_APP_KEY` | Datadog application key |
-| `CONDUIT_CONFIG` | Config file path |
-| `CONDUIT_DATABASE` | Database file path |
+| `CONDUIT_CONFIG` | Default for `--config` when set (the container image sets `/etc/conduit/config.json`) |
+| `CONDUIT_DATA_DIR` | Data directory (overrides `data_dir`; default `~/.conduit`) |
+| `CONDUIT_TOKEN_SECRET` | Token-signing secret instead of `<data_dir>/auth/token_secret` |
 
 ## Config File Locations
 
-The gateway looks for config in this order:
-1. `--config` flag value
-2. `CONDUIT_CONFIG` environment variable
-3. `config.json` in current directory
-4. `~/.conduit/config.json`
+The config file is:
+1. the `--config` flag value, else
+2. the `CONDUIT_CONFIG` environment variable, else
+3. `config.json` in the current directory.
 
 ## Database Path
 

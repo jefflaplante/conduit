@@ -1,5 +1,7 @@
 # Optional Tool Modules Design
 
+> **Status (2026-12-10):** historical design, kept as written. Built: optional tools are packages with `register.go`/`register_stub.go` pairs selected by build tags (`with_datadog`, `with_k8s`, `with_pagerduty`, `with_sre`, `with_mqtt`, `with_ssh`, `with_unifi`), blank-imported by `cmd/gateway/optional_*.go`; see `.claude/CLAUDE.md`.
+
 **Date:** 2026-04-09  
 **Status:** Draft  
 **Author:** Jeff LaPlante + Claude

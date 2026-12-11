@@ -1,5 +1,7 @@
 # PRD: System Prompt Refactor
 
+> **Status (2026-12-10):** historical PRD, kept as written. The section-based prompt builder lives in `internal/agent` (not `internal/ai`) and is pinned by `internal/agent/prompt_golden_test.go`; see `.claude/CLAUDE.md`.
+
 **Author:** Jules
 **Date:** 2026-03-24
 **Status:** Draft

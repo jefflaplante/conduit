@@ -1,5 +1,7 @@
 # SPAR Reflect Architecture — Design Spec
 
+> **Status (2026-12-10):** historical design, kept as written. Built in `internal/reflection`; current description: [reference/spar.md](../../../reference/spar.md).
+
 **Date:** 2026-04-11
 **Author:** Jeff LaPlante (design), Claude (spec)
 **Status:** Draft
