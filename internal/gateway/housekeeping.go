@@ -10,6 +10,7 @@ import (
 	"conduit/internal/config"
 	"conduit/internal/housekeeping"
 	"conduit/internal/maintenance"
+	"conduit/internal/sessions"
 )
 
 // Housekeeping in the gateway (docs/housekeeping.md, Phase A):
@@ -69,7 +70,8 @@ func (g *Gateway) initHousekeeping(ctx context.Context, cfg *config.Config) {
 	env := maintenance.HousekeepingEnv{Cfg: cfg, DBPath: cfg.Database.Path, DB: db, BackupDir: cfg.Maintenance.BackupDir,
 		Logf: func(format string, args ...any) {
 			g.logger.Warn(fmt.Sprintf(format, args...), "component", "housekeeping")
-		}}
+		},
+		SessionBusy: g.sessionBusyForRetention}
 	sc := cfg.Maintenance.Scheduler
 	// The existing CLI tasks are registered as stubs: the report shows
 	// their last runs (from the history); the scheduler never runs them.
@@ -144,7 +146,16 @@ func (g *Gateway) housekeepingBusy() string {
 	return ""
 }
 
-// afterRun logs a scheduled run and drops the cached report.
+// sessionBusyForRetention reports a session with a turn in progress:
+// session_retention_human never deletes one.
+func (g *Gateway) sessionBusyForRetention(key string) bool {
+	if g.sessions == nil {
+		return false
+	}
+	st, ok := g.sessions.GetSessionState(key)
+	return ok && st == sessions.SessionStateProcessing
+}
+
 // invalidate drops the cached report after a run changed the history.
 func (s *housekeepingService) invalidate() {
 	s.mu.Lock()
@@ -152,6 +163,7 @@ func (s *housekeepingService) invalidate() {
 	s.mu.Unlock()
 }
 
+// afterRun logs a scheduled run and drops the cached report.
 func (s *housekeepingService) afterRun(g *Gateway, rep *housekeeping.RunReport, err error) {
 	s.invalidate()
 	if err != nil {

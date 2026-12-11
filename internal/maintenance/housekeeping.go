@@ -43,6 +43,10 @@ type HousekeepingEnv struct {
 	// (maintenance.housekeeping.cli_tasks false): the CLI then runs only
 	// the existing tasks and opens no other database.
 	NoPhaseA bool
+	// SessionBusy, when set, reports a session with a turn in progress
+	// (the gateway's state tracker): session_retention_human never
+	// deletes one.
+	SessionBusy func(key string) bool
 }
 
 // legacyInfo describes the existing `conduit maintenance` tasks for the
@@ -260,6 +264,7 @@ func NewHousekeepingRunner(ctx context.Context, e HousekeepingEnv, holder string
 			cfg := e.Cfg
 			tasks = append(tasks, (&AuthPrune{DB: e.DB, AuditKey: func() []byte { return AuditKeyFor(cfg) }}).Tasks()...)
 		}
+		tasks = append(tasks, e.RetentionTasks(care)...)
 		for _, t := range tasks {
 			if err := reg.Register(t); err != nil {
 				return nil, closeFn, err
@@ -417,5 +422,6 @@ func BuildHousekeepingReport(ctx context.Context, e HousekeepingEnv, in ReportIn
 	return housekeeping.Build(housekeeping.BuildInput{
 		Now: inv.Taken, Inventory: inv, Previous: prev, Runner: in.Runner, States: states,
 		Thresholds: th, Disk: housekeeping.DiskOf(diskPath), Backups: backups, Archives: archives, Audit: audit, Scheduler: in.Scheduler,
+		Retention: RetentionPlans(ctx, in.Runner, e.DB),
 	})
 }

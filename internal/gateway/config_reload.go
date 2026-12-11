@@ -328,6 +328,8 @@ const threadDeletionRefusal = "threads.deletion, threads.summary_review_days and
 
 const backupTargetRefusal = "maintenance.backups.dir and maintenance.backups.no_secrets (where archives holding secrets are written, and whether they hold them) cannot be changed through update_config; the owner edits them in the config file and runs `conduit config accept`"
 
+const humanRetentionRefusal = "maintenance.retention.sessions and maintenance.scheduler.tasks.session_retention_human (whether human conversations are deleted for good) cannot be changed through update_config; the owner edits them in the config file and runs `conduit config accept`"
+
 const homeSafetyRefusal = "home.enabled, home.control and home.home_assistant cannot be changed through update_config; the owner edits them in the config file"
 
 // planConfigUpdate builds a validated plan. Caller holds g.reload.mu.
@@ -384,6 +386,10 @@ func (g *Gateway) planConfigUpdate(patch map[string]interface{}) (*configPlan, e
 		if config.IsBackupTargetKey(op.Path) {
 			return nil, rejectInvalid(errors.New(backupTargetRefusal))
 		}
+		// And for deleting human conversations by age (Phase C retention).
+		if config.IsHumanRetentionKey(op.Path) {
+			return nil, rejectInvalid(errors.New(humanRetentionRefusal))
+		}
 		canonical, changed, err := doc.Set(op.Path, op.Value, op.Delete)
 		if err != nil {
 			return nil, rejectInvalid(err)
@@ -427,6 +433,9 @@ func (g *Gateway) planConfigUpdate(patch map[string]interface{}) (*configPlan, e
 		}
 		if config.BackupTargetChanged(base, candidate) {
 			return nil, rejectInvalid(errors.New(backupTargetRefusal))
+		}
+		if config.HumanRetentionChanged(base, candidate) {
+			return nil, rejectInvalid(errors.New(humanRetentionRefusal))
 		}
 		res.Warnings = config.ApprovalWeakenings(base, candidate)
 	}

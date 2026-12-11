@@ -144,7 +144,7 @@ func TestHousekeepingRunner_RecordsAndReports(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rep, err := dry.Run(ctx, housekeeping.Request{Trigger: housekeeping.TriggerCLI, DryRun: true}); err != nil || len(rep.Runs) != 7 {
+	if rep, err := dry.Run(ctx, housekeeping.Request{Trigger: housekeeping.TriggerCLI, DryRun: true}); err != nil || len(rep.Runs) != 10 {
 		t.Fatalf("dry run = %+v, %v", rep, err)
 	}
 	var n int
@@ -159,11 +159,13 @@ func TestHousekeepingRunner_RecordsAndReports(t *testing.T) {
 	}
 	// The scheduler's kind of run: the legacy stubs are never run.
 	rep, err := r.Run(ctx, housekeeping.Request{Trigger: housekeeping.TriggerScheduler})
-	if err != nil || rep.Failed() != 0 || len(rep.Runs) != 7 {
+	// Phase A (4), brain_expired_purge, tokens/pairings prune and the
+	// three report-first retention tasks (session_retention_human is off).
+	if err != nil || rep.Failed() != 0 || len(rep.Runs) != 10 {
 		t.Fatalf("run = %+v, %v", rep, err)
 	}
 	report := BuildHousekeepingReport(ctx, f.env(), ReportInput{Runner: r})
-	if len(report.Tasks) != 13 || report.Tasks[4].LastRun == nil || report.Summary.TotalBytes == 0 || report.PreviousAt == nil {
+	if len(report.Tasks) != 17 || report.Tasks[4].LastRun == nil || report.Summary.TotalBytes == 0 || report.PreviousAt == nil {
 		t.Fatalf("report = %+v", report)
 	}
 	// The existing tasks are listed (from the history) and, never having

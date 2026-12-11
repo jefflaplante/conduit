@@ -31,9 +31,12 @@ type DBStats struct {
 	PageCount int64  `json:"page_count,omitempty"`
 	FreePages int64  `json:"free_pages,omitempty"`
 	// Reclaimable is FreePages × PageSize: what a VACUUM would return.
-	Reclaimable int64        `json:"reclaimable_bytes,omitempty"`
-	Tables      []TableCount `json:"tables,omitempty"`
-	Error       string       `json:"error,omitempty"`
+	Reclaimable int64 `json:"reclaimable_bytes,omitempty"`
+	// AutoVacuum is the file's auto_vacuum mode: none, full or
+	// incremental ("mixed" for folded member databases that differ).
+	AutoVacuum string       `json:"auto_vacuum,omitempty"`
+	Tables     []TableCount `json:"tables,omitempty"`
+	Error      string       `json:"error,omitempty"`
 }
 
 // FamilySpec names a file family to measure: every regular file under Path
@@ -121,6 +124,11 @@ func StatDB(ctx context.Context, t DBTarget, open Opener) DBStats {
 			}
 		}
 		st.Reclaimable = st.FreePages * st.PageSize
+		var av int
+		if err := db.QueryRowContext(ctx, `PRAGMA auto_vacuum`).Scan(&av); err != nil {
+			return err
+		}
+		st.AutoVacuum = AutoVacuumName(av)
 		tables, err := countableTables(ctx, db)
 		if err != nil {
 			return err
@@ -347,6 +355,12 @@ func (inv *Inventory) ForHistory() *Inventory {
 		agg.PageCount += d.PageCount
 		agg.FreePages += d.FreePages
 		agg.Reclaimable += d.Reclaimable
+		switch {
+		case agg.AutoVacuum == "":
+			agg.AutoVacuum = d.AutoVacuum
+		case d.AutoVacuum != "" && d.AutoVacuum != agg.AutoVacuum:
+			agg.AutoVacuum = "mixed"
+		}
 		if d.Error != "" {
 			agg.Error = "a member database could not be measured"
 		}

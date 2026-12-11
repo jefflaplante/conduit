@@ -256,6 +256,11 @@ type Brain struct {
 }
 
 func New(dbPath string, opts ...Option) (*Brain, error) {
+	// A new brain.db (the owner's or a member's) is created with
+	// auto_vacuum=INCREMENTAL; an existing one is never changed.
+	if err := database.CreateIncremental(dbPath); err != nil {
+		log.Printf("brain database: created without incremental auto_vacuum: %v", err)
+	}
 	db, err := sql.Open("sqlite", database.BuildDSN(dbPath))
 	if err != nil {
 		return nil, fmt.Errorf("open brain database: %w", err)
