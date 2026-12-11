@@ -127,34 +127,54 @@ func validateMaintenanceRetention(me *multiError, r MaintenanceRetentionConfig) 
 	}
 }
 
-// HumanRetentionTask is the task whose settings update_config refuses.
+// HumanRetentionTask is session_retention_human's name.
 const HumanRetentionTask = "session_retention_human"
 
-// IsHumanRetentionKey reports whether a config key path is
-// maintenance.retention (whole), maintenance.retention.sessions or
-// anything under maintenance.scheduler.tasks.session_retention_human:
-// update_config refuses them (deleting human conversations is the owner's
-// decision, made in the file, like threads.deletion).
-func IsHumanRetentionKey(path []string) bool {
+// RetentionPolicyTasks are the destructive retention tasks whose policy
+// update_config refuses to change (with every maintenance.retention key):
+// deleting data by age is the owner's decision, made in the file and
+// approved with `conduit config accept`, like threads.deletion.
+var RetentionPolicyTasks = []string{"brain_archive_retention", "alert_history_retention", "dlq_retention", HumanRetentionTask}
+
+func isRetentionPolicyTask(name string) bool {
+	for _, t := range RetentionPolicyTasks {
+		if strings.EqualFold(t, name) {
+			return true
+		}
+	}
+	return false
+}
+
+// IsRetentionKey reports whether a config key path is under
+// maintenance.retention (the section included), or is a retention task's
+// whole override or its policy (maintenance.scheduler.tasks.<task> or
+// .<task>.policy): update_config refuses them.
+func IsRetentionKey(path []string) bool {
 	if len(path) < 2 || !strings.EqualFold(path[0], "maintenance") {
 		return false
 	}
 	if strings.EqualFold(path[1], "retention") {
-		return len(path) == 2 || strings.EqualFold(path[2], "sessions")
+		return true
 	}
-	return len(path) >= 4 && strings.EqualFold(path[1], "scheduler") && strings.EqualFold(path[2], "tasks") &&
-		strings.EqualFold(path[3], HumanRetentionTask)
+	if len(path) < 4 || !strings.EqualFold(path[1], "scheduler") || !strings.EqualFold(path[2], "tasks") || !isRetentionPolicyTask(path[3]) {
+		return false
+	}
+	return len(path) == 4 || strings.EqualFold(path[4], "policy")
 }
 
-// HumanRetentionChanged reports whether next changes the human session
-// retention (the prefix map, or the task's override) compared with old:
-// belt and braces for the key check, catching a patch of a parent section.
-func HumanRetentionChanged(old, next *Config) bool {
+// RetentionChanged reports whether next changes any retention setting
+// compared with old: an age, the human session prefix map, or a retention
+// task's effective policy. Belt and braces for the key check, on the
+// parsed configs, so a patch of a parent section is caught too.
+func RetentionChanged(old, next *Config) bool {
 	if old == nil || next == nil {
 		return old != next
 	}
 	o, n := old.Maintenance, next.Maintenance
-	if len(o.Retention.Sessions) != len(n.Retention.Sessions) {
+	if o.Retention.EffectiveBrainArchiveDays() != n.Retention.EffectiveBrainArchiveDays() ||
+		o.Retention.EffectiveAlertHistoryDays() != n.Retention.EffectiveAlertHistoryDays() ||
+		o.Retention.EffectiveDLQDays() != n.Retention.EffectiveDLQDays() ||
+		len(o.Retention.Sessions) != len(n.Retention.Sessions) {
 		return true
 	}
 	for k, v := range o.Retention.Sessions {
@@ -162,17 +182,10 @@ func HumanRetentionChanged(old, next *Config) bool {
 			return true
 		}
 	}
-	ot, oOK := o.Scheduler.Tasks[HumanRetentionTask]
-	nt, nOK := n.Scheduler.Tasks[HumanRetentionTask]
-	if oOK != nOK {
-		return true
+	for _, task := range RetentionPolicyTasks {
+		if o.Scheduler.Tasks[task].Policy != n.Scheduler.Tasks[task].Policy {
+			return true
+		}
 	}
-	return ot.Every != nt.Every || ot.Policy != nt.Policy || !sameBoolPtr(ot.Enabled, nt.Enabled)
-}
-
-func sameBoolPtr(a, b *bool) bool {
-	if a == nil || b == nil {
-		return a == b
-	}
-	return *a == *b
+	return false
 }

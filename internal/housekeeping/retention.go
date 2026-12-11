@@ -44,6 +44,9 @@ type RetentionPlan struct {
 	// eligible, the oldest row's), and OldestAgeDays its age.
 	Oldest        *time.Time `json:"oldest,omitempty"`
 	OldestAgeDays int        `json:"oldest_age_days,omitempty"`
+	// MemberSessions counts members' sessions under a configured prefix,
+	// skipped whatever their age (session_retention_human: owner only).
+	MemberSessions int `json:"member_sessions,omitempty"`
 	// Bytes is the stored size, when the plan measures it (thread memos).
 	Bytes  int64  `json:"bytes,omitempty"`
 	Detail string `json:"detail,omitempty"`
@@ -72,14 +75,21 @@ func retentionCutoff(now time.Time, days int) time.Time {
 }
 
 // TableRetention is a retention task over one gateway.db table with an
-// INTEGER id column and a timestamp column (alert_history,
-// ingest_dlq). Timestamps are read as text and parsed in Go with Parse
-// (the caller passes database.ParseStoredTime): these columns hold
-// SQLite's CURRENT_TIMESTAMP or a time.Time the driver stored as Go's
-// time.String(), which do not compare correctly as text. A row whose
-// timestamp does not parse is kept. Deletion is by id, in batches of one
-// DELETE ... RETURNING statement each; the ids are AUTOINCREMENT, never
-// reused, so an id selected by the plan is still the same row.
+// INTEGER id column and a timestamp column (alert_history, ingest_dlq).
+// These columns hold SQLite's CURRENT_TIMESTAMP or a time.Time the driver
+// stored as Go's time.String(); neither compares correctly as text with a
+// bound time.
+//
+// Rows whose text is a UTC date-time ("YYYY-MM-DD HH:MM:SS", optional
+// fraction, then nothing, "Z", "+00:00", " +0000" or " +0000 UTC": what
+// both writers produce, since the auditor binds a UTC time) are judged in
+// SQL with julianday() of their first 19 characters, so plans are COUNT
+// and MIN aggregates and a run selects ids a batch at a time. Any other
+// text (a zone other than UTC, RFC 3339 with a T, garbage) is read into Go
+// and parsed with Parse (the caller passes database.ParseStoredTime); a
+// row that does not parse is kept. Deletion is by id, one DELETE ...
+// RETURNING statement per batch, re-checking the age for the SQL-judged
+// rows; the ids are AUTOINCREMENT, never reused.
 type TableRetention struct {
 	S Spec
 	// DB is the gateway database (borrowed).
@@ -103,12 +113,43 @@ func (t *TableRetention) now() time.Time {
 	return time.Now().UTC()
 }
 
-// tableScan is what a scan of the table found.
+// utcDateTimeGlob matches text starting with a SQLite date-time.
+const utcDateTimeGlob = `[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9] [0-9][0-9]:[0-9][0-9]:[0-9][0-9]*`
+
+// utcSafeSQL is 1 when col holds a UTC date-time whose first 19
+// characters julianday() reads correctly, else 0 (NULL included).
+func utcSafeSQL(col string) string {
+	c := "CAST(" + col + " AS TEXT)"
+	rest := "substr(" + c + ", 20)"
+	return `COALESCE((` + c + ` GLOB '` + utcDateTimeGlob + `' AND (length(` + c + `) = 19 OR substr(` + c + `, 20, 1) IN ('.', ' ', 'Z', '+'))` +
+		` AND rtrim(replace(replace(replace(replace(` + rest + `, ' +0000 UTC', ''), ' +0000', ''), '+00:00', ''), 'Z', ''), '.0123456789') = ''), 0)`
+}
+
+// julianSQL is julianday() of col's first 19 characters.
+func julianSQL(col string) string { return "julianday(substr(CAST(" + col + " AS TEXT), 1, 19))" }
+
+// tableScan is what a plan of the table found.
 type tableScan struct {
-	rows, kept int
-	ids        []int64
-	oldestDel  time.Time
-	oldestAny  time.Time
+	rows, eligible, kept int
+	oldestDel, oldestAny time.Time
+	// otherIDs are the eligible rows judged in Go (not UTC date-time text).
+	otherIDs []int64
+}
+
+// cond returns the SQL condition "judged in SQL and older than cutoff".
+func (t *TableRetention) oldCond() string {
+	return utcSafeSQL(t.TimeColumn) + " = 1 AND " + julianSQL(t.TimeColumn) + " < julianday(?)"
+}
+
+func parseSQLiteTime(v sql.NullString) time.Time {
+	if !v.Valid {
+		return time.Time{}
+	}
+	ts, err := time.Parse("2006-01-02 15:04:05", v.String)
+	if err != nil {
+		return time.Time{}
+	}
+	return ts
 }
 
 func (t *TableRetention) scan(ctx context.Context, cutoff time.Time) (*tableScan, bool, error) {
@@ -119,20 +160,37 @@ func (t *TableRetention) scan(ctx context.Context, cutoff time.Time) (*tableScan
 	if err != nil || !ok {
 		return nil, false, err
 	}
-	q := fmt.Sprintf(`SELECT %s, CAST(%s AS TEXT) FROM %s`, quoteIdent(t.IDColumn), quoteIdent(t.TimeColumn), quoteIdent(t.Table))
-	rows, err := t.DB.QueryContext(ctx, q)
+	cut := cutoff.UTC().Format("2006-01-02 15:04:05")
+	safe, jd := utcSafeSQL(t.TimeColumn), julianSQL(t.TimeColumn)
+	var minAny, minDel sql.NullString
+	sc := &tableScan{}
+	var other int
+	err = t.DB.QueryRowContext(ctx, `SELECT COUNT(*),
+		COALESCE(SUM(`+safe+` = 1 AND `+jd+` < julianday(?)), 0),
+		COALESCE(SUM(`+safe+` = 0), 0),
+		datetime(MIN(CASE WHEN `+safe+` = 1 THEN `+jd+` END)),
+		datetime(MIN(CASE WHEN `+safe+` = 1 AND `+jd+` < julianday(?) THEN `+jd+` END))
+		FROM `+quoteIdent(t.Table), cut, cut).Scan(&sc.rows, &sc.eligible, &other, &minAny, &minDel)
+	if err != nil {
+		return nil, true, err
+	}
+	sc.oldestAny, sc.oldestDel = parseSQLiteTime(minAny), parseSQLiteTime(minDel)
+	if other == 0 {
+		return sc, true, nil
+	}
+	// The rows SQL cannot judge: few, read and parsed one by one.
+	rows, err := t.DB.QueryContext(ctx, fmt.Sprintf(`SELECT %s, CAST(%s AS TEXT) FROM %s WHERE %s = 0`,
+		quoteIdent(t.IDColumn), quoteIdent(t.TimeColumn), quoteIdent(t.Table), safe))
 	if err != nil {
 		return nil, true, err
 	}
 	defer rows.Close()
-	sc := &tableScan{}
 	for rows.Next() {
 		var id int64
 		var ts sql.NullString
 		if err := rows.Scan(&id, &ts); err != nil {
 			return nil, true, err
 		}
-		sc.rows++
 		at, ok := time.Time{}, false
 		if ts.Valid && t.Parse != nil {
 			at, ok = t.Parse(ts.String)
@@ -146,7 +204,8 @@ func (t *TableRetention) scan(ctx context.Context, cutoff time.Time) (*tableScan
 			sc.oldestAny = at
 		}
 		if at.Before(cutoff) {
-			sc.ids = append(sc.ids, id)
+			sc.eligible++
+			sc.otherIDs = append(sc.otherIDs, id)
 			if sc.oldestDel.IsZero() || at.Before(sc.oldestDel) {
 				sc.oldestDel = at
 			}
@@ -158,14 +217,14 @@ func (t *TableRetention) scan(ctx context.Context, cutoff time.Time) (*tableScan
 	return sc, true, nil
 }
 
-// Plan reports what a run would delete now. Unreadable timestamps are
-// counted as kept.
+// Plan reports what a run would delete now: aggregates, no ids.
+// Unreadable timestamps are counted as kept.
 func (t *TableRetention) Plan(ctx context.Context) RetentionPlan {
 	now := t.now()
 	p := RetentionPlan{Task: t.S.Name, Policy: t.S.Policy, Days: t.Days, Configured: true}
 	cutoff := retentionCutoff(now, t.Days)
 	if t.Days == 0 {
-		cutoff = time.Time{} // nothing is old enough
+		cutoff = time.Date(1, 1, 1, 0, 0, 0, 0, time.UTC) // nothing is old enough
 	}
 	sc, exists, err := t.scan(ctx, cutoff)
 	switch {
@@ -176,8 +235,7 @@ func (t *TableRetention) Plan(ctx context.Context) RetentionPlan {
 		p.Detail = "table " + t.Table + " does not exist"
 		return p
 	}
-	p.Rows, p.Eligible = sc.rows, len(sc.ids)
-	p.Kept = sc.kept
+	p.Rows, p.Eligible, p.Kept = sc.rows, sc.eligible, sc.kept
 	if p.Eligible > 0 {
 		p.SetOldest(sc.oldestDel, now)
 	} else {
@@ -193,24 +251,24 @@ func (t *TableRetention) Run(ctx context.Context, dryRun bool) Result {
 	if t.Days == 0 {
 		return Result{OK: true, Summary: fmt.Sprintf("keep forever: %s retention is 0 days", t.Table)}
 	}
-	now := t.now()
-	sc, exists, err := t.scan(ctx, retentionCutoff(now, t.Days))
+	cutoff := retentionCutoff(t.now(), t.Days)
+	sc, exists, err := t.scan(ctx, cutoff)
 	switch {
 	case err != nil:
 		return Result{OK: false, Summary: err.Error(), Err: err}
 	case !exists:
 		return Result{OK: true, Summary: "table " + t.Table + " does not exist; nothing to do"}
 	}
-	details := map[string]any{"table": t.Table, "rows": sc.rows, "eligible": len(sc.ids), "unreadable_kept": sc.kept, "days": t.Days}
-	if dryRun || len(sc.ids) == 0 {
+	details := map[string]any{"table": t.Table, "rows": sc.rows, "eligible": sc.eligible, "unreadable_kept": sc.kept, "days": t.Days}
+	if dryRun || sc.eligible == 0 {
 		verb := "would delete"
 		if !dryRun {
 			verb = "deleted"
 		}
 		return Result{OK: true, Details: details,
-			Summary: fmt.Sprintf("%s %d of %d %s rows older than %d days", verb, len(sc.ids), sc.rows, t.Table, t.Days)}
+			Summary: fmt.Sprintf("%s %d of %d %s rows older than %d days", verb, sc.eligible, sc.rows, t.Table, t.Days)}
 	}
-	deleted, batches, err := DeleteByIDs(ctx, t.DB, t.Table, t.IDColumn, sc.ids, t.BatchSize, "")
+	deleted, batches, err := t.deleteOld(ctx, cutoff, sc.otherIDs)
 	details["batches"] = batches
 	res := Result{OK: err == nil, Details: details, Removed: len(deleted),
 		Summary: fmt.Sprintf("deleted %d of %d %s rows older than %d days in %d batch(es)", len(deleted), sc.rows, t.Table, t.Days, batches)}
@@ -222,6 +280,42 @@ func (t *TableRetention) Run(ctx context.Context, dryRun bool) Result {
 		res.Summary += "; stopped: " + err.Error()
 	}
 	return res
+}
+
+// deleteOld deletes the SQL-judged old rows a batch at a time (ids
+// selected per batch, the age re-checked in the DELETE), then the
+// Go-judged ones by id.
+func (t *TableRetention) deleteOld(ctx context.Context, cutoff time.Time, otherIDs []int64) ([]int64, int, error) {
+	batch := t.BatchSize
+	if batch <= 0 {
+		batch = DefaultRetentionBatch
+	}
+	cut := cutoff.UTC().Format("2006-01-02 15:04:05")
+	var deleted []int64
+	batches := 0
+	after := int64(-1 << 63)
+	sel := fmt.Sprintf(`SELECT %s FROM %s WHERE %s AND %s > ? ORDER BY %s LIMIT ?`,
+		quoteIdent(t.IDColumn), quoteIdent(t.Table), t.oldCond(), quoteIdent(t.IDColumn), quoteIdent(t.IDColumn))
+	for {
+		if err := ctx.Err(); err != nil {
+			return deleted, batches, err
+		}
+		ids, err := queryIDs(ctx, t.DB, sel, cut, after, batch)
+		if err != nil {
+			return deleted, batches, err
+		}
+		if len(ids) == 0 {
+			break
+		}
+		after = ids[len(ids)-1]
+		got, n, err := DeleteByIDs(ctx, t.DB, t.Table, t.IDColumn, ids, batch, t.oldCond(), cut)
+		deleted, batches = append(deleted, got...), batches+n
+		if err != nil {
+			return deleted, batches, err
+		}
+	}
+	got, n, err := DeleteByIDs(ctx, t.DB, t.Table, t.IDColumn, otherIDs, batch, "")
+	return append(deleted, got...), batches + n, err
 }
 
 func formatIDs(ids []int64) []string {

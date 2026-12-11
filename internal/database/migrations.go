@@ -640,8 +640,7 @@ func runMigration(db *sql.DB, migration Migration) error {
 // connection gets them automatically. The modernc.org/sqlite driver applies
 // _pragma parameters on each new connection and sorts busy_timeout first.
 func BuildDSN(path string) string {
-	// url.PathEscape handles spaces/special chars in the file path.
-	dsn := "file:" + path + "?" + url.Values{
+	return dsnFor(path, url.Values{
 		"_pragma": []string{
 			"busy_timeout=5000",
 			"journal_mode=WAL",
@@ -651,8 +650,14 @@ func BuildDSN(path string) string {
 			"wal_autocheckpoint=1000",
 		},
 		"_txlock": []string{"immediate"},
-	}.Encode()
-	return dsn
+	})
+}
+
+// dsnFor is the one place a database path becomes a DSN: "file:" + the
+// path as given + the query. BuildDSN and CreateIncremental both use it,
+// so they name the same file.
+func dsnFor(path string, query url.Values) string {
+	return "file:" + path + "?" + query.Encode()
 }
 
 // ConfigureDatabase sets pool limits, verifies PRAGMAs, and runs migrations.

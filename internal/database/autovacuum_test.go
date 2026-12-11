@@ -50,6 +50,20 @@ func TestCreateIncremental_NewDatabase(t *testing.T) {
 	}
 }
 
+// CreateIncremental and BuildDSN name the same file.
+func TestCreateIncremental_SameFileAsNormalOpen(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "with space.db")
+	if err := CreateIncremental(path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("not created at the path: %v", err)
+	}
+	if v := autoVacuum(t, path); v != 2 {
+		t.Fatalf("auto_vacuum through BuildDSN = %d", v)
+	}
+}
+
 // An existing database is never converted: not by CreateIncremental, and
 // not by a later VACUUM on the normal DSN (no auto_vacuum on connect).
 func TestCreateIncremental_ExistingDatabaseUnchanged(t *testing.T) {
@@ -98,10 +112,16 @@ func TestCreateIncremental_ExistingDatabaseUnchanged(t *testing.T) {
 }
 
 func TestCreateIncremental_SkipsNonFiles(t *testing.T) {
-	for _, p := range []string{"", ":memory:", "file::memory:?cache=shared", filepath.Join(t.TempDir(), "missing", "x.db")} {
+	dir := t.TempDir()
+	for _, p := range []string{"", ":memory:", "file::memory:?cache=shared", filepath.Join(dir, "missing", "x.db"),
+		filepath.Join(dir, "a?b.db"), filepath.Join(dir, "a#b.db"), filepath.Join(dir, "a%20b.db")} {
 		if err := CreateIncremental(p); err != nil {
 			t.Errorf("%q: %v", p, err)
 		}
+	}
+	// None of them created any file (a stray "a" included).
+	if ents, _ := os.ReadDir(dir); len(ents) != 0 {
+		t.Fatalf("files created: %v", ents)
 	}
 	if _, err := os.Stat(":memory:"); err == nil {
 		t.Fatal("a file named :memory: was created")

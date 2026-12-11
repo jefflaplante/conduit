@@ -189,6 +189,9 @@ func runHousekeeping(env *maintenanceEnv, names []string) (*maintenanceOutcome, 
 	defer cancel()
 	hk := env.housekeeping(db)
 	hk.Logf = func(format string, args ...any) { fmt.Fprintf(os.Stderr, "Warning: "+format+"\n", args...) }
+	// The CLI cannot see the gateway's turns: human session retention
+	// deletes from here only while no gateway runs.
+	hk.GatewayRunning = gatewayRunning
 	if env.cfg != nil && !env.cfg.Maintenance.Housekeeping.CLITasksOn() {
 		hk.NoPhaseA = true
 	}

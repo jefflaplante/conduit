@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestMaintenanceRetention_Defaults(t *testing.T) {
@@ -81,15 +82,19 @@ func TestMaintenanceRetention_Validation(t *testing.T) {
 	}
 }
 
-func TestHumanRetentionKeysAndChange(t *testing.T) {
+func TestRetentionKeysAndChange(t *testing.T) {
 	for _, p := range [][]string{
 		{"maintenance", "retention"},
+		{"maintenance", "retention", "dlq_days"},
 		{"Maintenance", "Retention", "Sessions"},
 		{"maintenance", "retention", "sessions", "telegram_"},
 		{"maintenance", "scheduler", "tasks", "session_retention_human"},
 		{"maintenance", "scheduler", "tasks", "Session_Retention_Human", "policy"},
+		{"maintenance", "scheduler", "tasks", "dlq_retention", "policy"},
+		{"maintenance", "scheduler", "tasks", "brain_archive_retention", "policy"},
+		{"maintenance", "scheduler", "tasks", "alert_history_retention"},
 	} {
-		if !IsHumanRetentionKey(p) {
+		if !IsRetentionKey(p) {
 			t.Errorf("%v not refused", p)
 		}
 		if KeyRisk(p) == "" {
@@ -98,31 +103,45 @@ func TestHumanRetentionKeysAndChange(t *testing.T) {
 	}
 	for _, p := range [][]string{
 		{"maintenance"},
-		{"maintenance", "retention", "dlq_days"},
-		{"maintenance", "scheduler", "tasks", "dlq_retention", "policy"},
+		{"maintenance", "scheduler", "tasks", "dlq_retention", "every"},
+		{"maintenance", "scheduler", "tasks", "tokens_prune", "policy"},
 		{"maintenance", "retention_days"},
 	} {
-		if IsHumanRetentionKey(p) {
+		if IsRetentionKey(p) {
 			t.Errorf("%v refused", p)
 		}
 	}
 	a, b := Default(), Default()
-	if HumanRetentionChanged(a, b) {
+	if RetentionChanged(a, b) {
 		t.Fatal("no change reported as change")
 	}
 	b.Maintenance.Retention.Sessions = map[string]int{"web_": 30}
-	if !HumanRetentionChanged(a, b) {
+	if !RetentionChanged(a, b) {
 		t.Fatal("sessions change missed")
 	}
-	b = Default()
-	b.Maintenance.Scheduler.Tasks = map[string]MaintenanceTaskConfig{"session_retention_human": {Policy: "on"}}
-	if !HumanRetentionChanged(a, b) {
-		t.Fatal("policy change missed")
+	for _, task := range RetentionPolicyTasks {
+		b = Default()
+		b.Maintenance.Scheduler.Tasks = map[string]MaintenanceTaskConfig{task: {Policy: "on"}}
+		if !RetentionChanged(a, b) {
+			t.Fatalf("%s policy change missed", task)
+		}
 	}
 	b = Default()
 	d := 7
 	b.Maintenance.Retention.DLQDays = &d
-	if HumanRetentionChanged(a, b) {
-		t.Fatal("dlq_days is not human retention")
+	if !RetentionChanged(a, b) {
+		t.Fatal("dlq_days change missed")
+	}
+	// Setting the default explicitly is no change.
+	b = Default()
+	d = DefaultDLQDays
+	b.Maintenance.Retention.DLQDays = &d
+	if RetentionChanged(a, b) {
+		t.Fatal("explicit default reported as change")
+	}
+	b = Default()
+	b.Maintenance.Scheduler.Tasks = map[string]MaintenanceTaskConfig{"dlq_retention": {Every: Duration(48 * time.Hour)}, "tokens_prune": {Policy: "on"}}
+	if RetentionChanged(a, b) {
+		t.Fatal("every / another task's policy is not a retention change")
 	}
 }

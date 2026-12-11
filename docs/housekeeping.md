@@ -73,7 +73,8 @@ database"). A check that does not finish in 5 minutes is a warning
 **Incremental vacuum.** `db_optimize` also runs `PRAGMA
 incremental_vacuum(N)` on a database whose `auto_vacuum` is INCREMENTAL,
 returning at most 2048 free pages (8 MiB at 4 KiB pages) to the file
-system per run: one short write. Databases in NONE mode (every database
+system per run: one short write. If it fails, that is a warning on the
+database; `PRAGMA optimize` and the checkpoint still run. Databases in NONE mode (every database
 created before Phase C) are left alone; see "auto_vacuum".
 
 **VACUUM** is not a scheduled task: it rewrites the whole file, needs free
@@ -522,22 +523,30 @@ sets its policy to `on` in the config file:
 }
 ```
 
-then `conduit config accept`. All of them share the Phase A rules: a
-named run needs `--apply` and policy `on` (`conduit maintenance run-task
-dlq_retention --apply`), never from the agent's shell
-(`CONDUIT_TOOL_SHELL`), dry run without `--apply`; deletions run in
-batches of 500 rows (or sessions), each its own short statement or
-transaction, so a large backlog never holds the write lock long; a
-database another writer holds makes the task fail at its timeout (plus
-one 5 s busy timeout), never wait for it. An age of 0 keeps everything.
-Ages are checked when the config loads (0 to 36500 days).
+then `conduit config accept`. **`update_config` refuses every
+`maintenance.retention.*` key and any change to the policy of a retention
+task** (`brain_archive_retention`, `alert_history_retention`,
+`dlq_retention`, `session_retention_human`), as a key or inside an object
+patch (the parsed configs are compared), the same rule as
+`threads.deletion`: the owner edits the file. All of them share the Phase
+A rules: a named run needs `--apply` and policy `on` (`conduit maintenance
+run-task dlq_retention --apply`), never from the agent's shell
+(`CONDUIT_TOOL_SHELL`), dry run without `--apply`. Deletions run in
+batches of 500 rows, each its own short statement or transaction
+(`session_retention_human`: transactions bounded by message rows, below),
+so a large backlog never holds the write lock long. When another writer
+holds the database, a batch waits up to the 5 s busy timeout and is
+retried while the task's timeout allows; the task therefore fails at the
+latest one busy timeout after its timeout, having deleted only whole
+batches. An age of 0 keeps everything. Ages are checked when the config
+loads (0 to 36500 days).
 
 | Task | Default | Deletes | Audit records |
 |---|---|---|---|
-| `brain_archive_retention` | 180 days, report | `brain_archive` rows (what eviction, prune and consolidation archived) archived more than N days ago, in the owner's `brain.db` and every member's | row ids (`brain_archive_entry`, `member_brain_archive_entry`); never keys or values |
+| `brain_archive_retention` | 180 days, report | `brain_archive` rows (what eviction, prune and consolidation archived) archived more than N days ago, in the owner's `brain.db` and every member's | the rowid each row had when it was deleted, per brain kind (`brain_archive_entry`, `member_brain_archive_entry`; which member is not recorded); never keys or values |
 | `alert_history_retention` | 365 days, report | `alert_history` rows fired more than N days ago | row ids |
 | `dlq_retention` | 30 days, report | `ingest_dlq` rows dropped more than N days ago (they hold the text of messages dropped under load) | row ids only, never the text, user or session |
-| `session_retention_human` | off, no prefixes | human sessions under a configured prefix inactive longer than its age | a keyed reference per session (session keys embed chat ids) |
+| `session_retention_human` | off, no prefixes | the owner's human sessions under a configured prefix inactive longer than its age | a keyed reference per session (session keys embed chat ids); message ids of a session left partially trimmed |
 | thread memos | kept forever | nothing: no task exists; the report counts memos and their bytes | - |
 
 **How ages are read.** `brain_archive.archived_at` is written by every
@@ -548,9 +557,14 @@ batch's `DELETE` (a row re-archived since the plan is kept). A value
 opened with raw SQL (`mode=rw`, existing files only), never through
 `brain.New`, so no brain migration runs. `alert_history.fired_at` holds a
 `time.Time` the driver stored as Go's `time.String()`, and
-`ingest_dlq.dropped_at` SQLite's `CURRENT_TIMESTAMP`: both are read as
-text and parsed in Go (`database.ParseStoredTime`); a row that does not
-parse is kept. These ids are AUTOINCREMENT, never reused.
+`ingest_dlq.dropped_at` SQLite's `CURRENT_TIMESTAMP`. Text that is a UTC
+date-time (both writers' forms: optional fraction, then nothing, `Z`,
+`+00:00`, ` +0000` or ` +0000 UTC`) is judged in SQL with `julianday()`
+of its first 19 characters, so the report's plan is COUNT/MIN aggregates
+and a run selects ids one batch at a time, re-checking the age in each
+`DELETE`; any other text (another zone, a `T`) is parsed in Go
+(`database.ParseStoredTime`); a row that does not parse is kept. These ids
+are AUTOINCREMENT, never reused.
 
 **Human sessions.** Kept forever by default. `maintenance.retention.sessions`
 maps a key prefix to days (1 to 36500): `{"telegram_": 365, "tui_": 730}`.
@@ -558,26 +572,67 @@ A prefix gets a trailing `_`, so it matches whole key segments: Telegram
 and TUI sessions are covered only by a prefix that names them. Prefixes of
 automated sessions (`cron_`, `heartbeat_`, `subagent_`, `test_`: use
 `retention_days`) and `topic_` are refused at load. Last activity is the
-later of `updated_at` and the newest message. Never deleted, whatever the
-configuration: a session that belongs to a thread (threads have their own
-retention), any Main's home session, a topic's session, a session with a
-turn in progress (the gateway's state; in the CLI the age, at least one
-day, and the re-check stand in), a session whose timestamps cannot be
-read. Deletion reuses session cleanup's path: a batch per IMMEDIATE
-transaction, every session re-checked inside it (unchanged since the plan,
-still not in a thread or topic), its messages (and their gateway FTS
-rows), summaries, saved surface and dead letters with it; then its rows
-in search.db's message mirror. `update_config` refuses
-`maintenance.retention.sessions` (and the whole `maintenance.retention`
-object) and `maintenance.scheduler.tasks.session_retention_human`, like
-`threads.deletion`: the owner edits the file. Unlike session cleanup it
-writes no `VACUUM INTO` backup first: take a backup (`maintenance.backups`)
-before enabling it.
+later of `updated_at` and the newest message. The plan reads no whole
+table: a range scan of the sessions key per prefix, then per prefix one
+aggregate over `idx_messages_session_ts` (count and newest timestamp per
+session), parsing single timestamps only for sessions that still hold
+non-canonical ones.
+
+Never deleted, whatever the configuration:
+
+- **another principal's session**: this task deletes the owner's sessions
+  only. A session stamped with a member (members choose their own thread
+  retention; nothing of theirs is swept by an owner setting) or with the
+  system principal is skipped; an unstamped session is the owner's (the
+  owner tools' rule). The report counts the member sessions that matched a
+  prefix (`member_sessions`, a count only);
+- a session that belongs to a thread (threads have their own retention),
+  any Main's home session, a topic's session;
+- a busy session: in the gateway, a turn processing, queued or admitted
+  and not finished, a WebSocket client that has the session open, or an
+  approval pending for it. The CLI cannot see these, so **from the CLI the
+  task deletes only while no gateway runs** (its pidfile names no live
+  process); with a live gateway the CLI records a dry run, "not run
+  (gateway running; the gateway's scheduler runs this task)". With the
+  gateway always up, enable `maintenance.scheduler.enabled` for this task
+  to run at all;
+- a session whose timestamps cannot be read.
+
+Before the first deletion of a run the task makes sure a backup exists:
+a verified scheduled archive younger than twice the backup schedule, or
+else (backups not configured, or none recent) the same `VACUUM INTO`
+backup of gateway.db session cleanup writes, rotated to
+`maintenance.keep_backups`. The run records which. If neither is possible
+it refuses and deletes nothing.
+
+Deletion is bounded by message rows: one IMMEDIATE transaction deletes at
+most 2000 messages (each with its FTS trigger work) and finishes at most
+100 sessions; a larger session is trimmed over several transactions,
+oldest messages first, and its session row, saved surface, dead letters
+and summaries go with its last messages. Every transaction re-checks each
+session it touches (unchanged `updated_at`, the message count the plan saw
+minus what the run deleted, still not a thread's, home or topic, still the
+owner's, not busy); the task pauses briefly between transactions so
+waiting writers get the lock. A session that fails the re-check is left
+alone from then on; **a partially trimmed session is possible only when it
+became active during the run**, and it keeps its newest messages. Then the
+deleted sessions' rows (and the trimmed messages' rows) leave search.db's
+message mirror. If a turn's user message arrives for a session deleted in
+between, the gateway writes the session back (key, chat, principal) and
+stores the message (`sessions.Store.AddMessageEnsureSession`), so no
+message is lost.
+
+Deleting sessions releases their images: once no message, surface or
+other keep-set source names an image, `media_sweep` deletes it after 7
+days and `uploads_sweep` (with policy `on`) its upload copy after 90.
+History and report never name a configured prefix (they can hold a chat
+id): prefixes appear as `prefix#<n>` in sorted order with their counts.
 
 **Where they run.** `alert_history_retention` and `dlq_retention` run
 from the nightly `conduit maintenance run` only. `brain_archive_retention`
-and `session_retention_human` run there and, when the in-process
-scheduler is enabled, in the gateway (where busy sessions are known).
+runs there and, when the in-process scheduler is enabled, in the gateway.
+`session_retention_human` deletes from the CLI only while the gateway is
+stopped, and otherwise in the gateway's scheduler (see above).
 
 **The Phase B prunes** keep their approved defaults: `uploads_sweep` 90
 days (report), `tokens_prune` 90 days (report), `pairings_prune` 30 days
@@ -589,7 +644,9 @@ Databases created by this version are created with
 `auto_vacuum=INCREMENTAL`: gateway.db (the server, `conduit token` and
 `conduit pairing`), search.db, the owner's and members' brain.db and
 `members/shared/shared.db`. The file is created first, on its own
-connection: `auto_vacuum` is set, then a throwaway table is created and
+connection built by the same DSN helper as the normal open (so both name
+the same file; a path containing `?`, `#` or `%` is left to the normal
+open): `auto_vacuum` is set, then a throwaway table is created and
 dropped inside an IMMEDIATE transaction that first checks the schema is
 empty (SQLite fixes the mode when it writes the header, and the normal
 DSN's `journal_mode=WAL` would write it first). An existing file, even an
@@ -603,6 +660,8 @@ The report shows each database's mode.
 
 ## What comes next
 
-Phase C closes the design. Not done: converting existing databases
+Phase C closes the design. Not covered yet: `brain_history` (superseded
+and deleted fact versions in brain.db, never pruned), and member brains'
+rows in search.db. Not done: converting existing databases
 (owner request only), REM for members (decided against), turning the
 in-process scheduler on by default (after a release of soak).

@@ -5,12 +5,11 @@ import (
 	"database/sql"
 	"errors"
 	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
-
-	"conduit/internal/housekeeping"
 )
 
 // New databases are created with auto_vacuum = INCREMENTAL (owner decision
@@ -39,7 +38,9 @@ import (
 // Errors are returned for logging; the caller's open then creates the file
 // as before (auto_vacuum NONE), so a failure here never stops a start.
 func CreateIncremental(path string) error {
-	if path == "" || strings.HasPrefix(path, "file:") || strings.Contains(path, ":memory:") {
+	// '?', '#' and '%' change what a "file:" DSN names; such a path is
+	// left to the normal open, so nothing here can name another file.
+	if path == "" || strings.HasPrefix(path, "file:") || strings.Contains(path, ":memory:") || strings.ContainsAny(path, "?#%") {
 		return nil
 	}
 	if _, err := os.Lstat(path); !errors.Is(err, fs.ErrNotExist) {
@@ -48,7 +49,9 @@ func CreateIncremental(path string) error {
 	if st, err := os.Stat(filepath.Dir(path)); err != nil || !st.IsDir() {
 		return nil
 	}
-	db, err := sql.Open("sqlite", "file:"+housekeeping.EscapeURIPath(path)+"?mode=rwc&_pragma=busy_timeout(5000)")
+	// The normal opener's DSN builder, without its pragmas (journal_mode
+	// WAL would write the header first).
+	db, err := sql.Open("sqlite", dsnFor(path, url.Values{"_pragma": []string{"busy_timeout=5000"}}))
 	if err != nil {
 		return err
 	}

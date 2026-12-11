@@ -72,8 +72,8 @@ func KeyRisk(path []string) string {
 	if len(path) > 1 && strings.EqualFold(path[0], "maintenance") && strings.EqualFold(path[1], "backups") {
 		return "where archives containing secrets are written (the owner edits dir and no_secrets in the config file)"
 	}
-	if IsHumanRetentionKey(path) {
-		return "whether human conversations are deleted for good by age (the owner edits it in the config file)"
+	if IsRetentionKey(path) {
+		return "whether and how soon data is deleted for good by age (the owner edits it in the config file)"
 	}
 	if IsThreadDeletionKey(path) {
 		return "whether and when archived conversations may be deleted for good (the owner edits it in the config file)"

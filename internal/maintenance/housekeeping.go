@@ -47,6 +47,9 @@ type HousekeepingEnv struct {
 	// (the gateway's state tracker): session_retention_human never
 	// deletes one.
 	SessionBusy func(key string) bool
+	// GatewayRunning, when set (the CLI), reports a live gateway:
+	// session_retention_human then records a dry run instead of deleting.
+	GatewayRunning func() bool
 }
 
 // legacyInfo describes the existing `conduit maintenance` tasks for the

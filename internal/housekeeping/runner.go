@@ -478,7 +478,10 @@ func (r *Runner) runOne(ctx context.Context, p planned, req Request) TaskRun {
 			run.Summary = res.Err.Error()
 		}
 	}
-	if p.dry {
+	if res.RanDry {
+		run.DryRun = true
+	}
+	if p.dry || res.RanDry {
 		res.Deleted = nil // a dry run deletes nothing, whatever it says
 	}
 	deleted := 0

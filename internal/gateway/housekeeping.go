@@ -146,14 +146,30 @@ func (g *Gateway) housekeepingBusy() string {
 	return ""
 }
 
-// sessionBusyForRetention reports a session with a turn in progress:
-// session_retention_human never deletes one.
+// sessionBusyForRetention reports whether session_retention_human must
+// leave a session alone now: a turn processing, queued or admitted and not
+// finished (TurnRunner.InFlight), a WebSocket client that has the session
+// open, or an approval pending for it.
 func (g *Gateway) sessionBusyForRetention(key string) bool {
-	if g.sessions == nil {
-		return false
+	if g.sessions != nil {
+		if st, ok := g.sessions.GetSessionState(key); ok && st == sessions.SessionStateProcessing {
+			return true
+		}
 	}
-	st, ok := g.sessions.GetSessionState(key)
-	return ok && st == sessions.SessionStateProcessing
+	if g.turns().InFlight(key) {
+		return true
+	}
+	if g.ws != nil {
+		g.ws.ClientMu.RLock()
+		for _, c := range g.ws.Clients {
+			if c.Watches(key) {
+				g.ws.ClientMu.RUnlock()
+				return true
+			}
+		}
+		g.ws.ClientMu.RUnlock()
+	}
+	return g.approvals != nil && len(g.approvals.Pending(key)) > 0
 }
 
 // invalidate drops the cached report after a run changed the history.

@@ -87,7 +87,13 @@ func (r *TurnRunner) runLocked(ctx, parentCtx context.Context, req TurnRequest, 
 		if storeText == "" {
 			storeText = req.Text
 		}
-		m, err := r.sessions.AddMessage(key, "user", storeText, req.StoreMetadata)
+		// A session deleted between resolve and this insert (retention)
+		// is written back and the insert retried, never the message lost.
+		back := &sessions.Session{Key: key, UserID: session.UserID, ChannelID: session.ChannelID, Context: map[string]string{}}
+		if turnP.Valid() {
+			back.Context[sessions.ContextPrincipal] = turnP.String()
+		}
+		m, err := r.sessions.AddMessageEnsureSession(back, "user", storeText, req.StoreMetadata)
 		if err != nil {
 			r.logger.Error("turn: error saving user message", "session_key", key, "error", err)
 			sink.Finish(parentCtx, &TurnResult{Err: fmt.Errorf("save user message: %w", err)})

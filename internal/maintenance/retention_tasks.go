@@ -3,7 +3,9 @@ package maintenance
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"path/filepath"
 	"time"
 
 	"conduit/internal/config"
@@ -81,9 +83,42 @@ func (e HousekeepingEnv) RetentionTasks(care *housekeeping.DBCare) []housekeepin
 	tasks = append(tasks, &HumanRetention{
 		DB: e.DB, Prefixes: prefixes, ConfigErr: perr,
 		SearchPath: searchdb.ResolvePath(searchPath, e.DBPath), OpenSearch: OpenCareDB,
-		Busy: e.SessionBusy, AuditKey: func() []byte { return AuditKeyFor(cfg) },
+		Busy: e.SessionBusy, GatewayRunning: e.GatewayRunning, Backup: e.retentionBackup,
+		AuditKey: func() []byte { return AuditKeyFor(cfg) },
 	})
 	return tasks
+}
+
+// retentionBackup is what session_retention_human needs before it deletes
+// anything: a verified scheduled backup archive younger than twice the
+// backup schedule, or, failing that (backups not configured, or none
+// recent), the VACUUM INTO backup of gateway.db that session cleanup
+// writes (rotated to maintenance.keep_backups). It says which.
+func (e HousekeepingEnv) retentionBackup(ctx context.Context) (string, error) {
+	now := time.Now()
+	if e.Cfg != nil && e.Cfg.Maintenance.Backups.Enabled() {
+		b := e.Cfg.Maintenance.Backups
+		every := b.EffectiveEvery()
+		if o, ok := e.Cfg.Maintenance.Scheduler.Tasks["backup_create"]; ok && o.Every > 0 {
+			every = o.Every.Duration()
+		}
+		info := housekeeping.InspectArchives(b.Dir, every, now)
+		if info.NewestVerified != nil && now.Sub(*info.NewestVerified) < 2*every {
+			return "verified archive from " + info.NewestVerified.UTC().Format(time.RFC3339), nil
+		}
+	}
+	if e.DB == nil || e.DBPath == "" {
+		return "", errors.New("no verified backup archive younger than twice the backup schedule, and no gateway database to snapshot")
+	}
+	keep := config.DefaultKeepBackups
+	if e.Cfg != nil {
+		keep = e.Cfg.Maintenance.EffectiveKeepBackups()
+	}
+	path, _, err := BackupAndRotate(ctx, e.DB, e.DBPath, e.BackupDir, keep, now)
+	if err != nil {
+		return "", fmt.Errorf("no verified backup archive younger than twice the backup schedule, and the VACUUM INTO backup failed: %w", err)
+	}
+	return "VACUUM INTO " + filepath.Base(path), nil
 }
 
 // MemoPlan counts thread memos and their stored text. Memos are kept

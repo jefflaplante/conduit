@@ -257,24 +257,31 @@ func (t *OptimizeTask) Run(ctx context.Context, dry bool) Result {
 		pages = DefaultIncrementalPages
 	}
 	return t.Care.eachTarget(ctx, verb, func(ctx context.Context, tg DBTarget, db *sql.DB) (string, string, error) {
-		mode, freed, err := incrementalVacuum(ctx, db, pages, dry)
-		if err != nil {
-			return "", "", err
-		}
-		vac := ""
-		if mode == "incremental" {
+		// An incremental vacuum that fails is a warning on this database;
+		// optimize and the checkpoint still run.
+		mode, freed, vacErr := incrementalVacuum(ctx, db, pages, dry)
+		vac, vacWarn := "", ""
+		if vacErr != nil {
+			vacWarn = "incremental vacuum failed: " + vacErr.Error()
+		} else if mode == "incremental" {
 			vac = fmt.Sprintf("; incremental vacuum freed %d page(s)", freed)
 			if dry {
 				vac = fmt.Sprintf("; incremental vacuum would free %d page(s)", freed)
 			}
 		}
 		if dry {
-			return fmt.Sprintf("WAL file %d bytes: would optimize and checkpoint%s", fileSize(tg.Path+"-wal"), vac), "", nil
+			return fmt.Sprintf("WAL file %d bytes: would optimize and checkpoint%s", fileSize(tg.Path+"-wal"), vac), vacWarn, nil
 		}
 		if _, err := db.ExecContext(ctx, `PRAGMA optimize`); err != nil {
 			return "", "", fmt.Errorf("optimize: %w", err)
 		}
 		detail, warning, err := checkpoint(ctx, db, limit)
+		switch {
+		case warning == "":
+			warning = vacWarn
+		case vacWarn != "":
+			warning += "; " + vacWarn
+		}
 		return detail + vac, warning, err
 	})
 }

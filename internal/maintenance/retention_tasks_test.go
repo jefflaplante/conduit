@@ -161,6 +161,11 @@ func TestAlertHistoryRetention_RealStoredFormat(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// Text in another zone (judged in Go, not SQL), old enough.
+	if _, err := db.Exec(`INSERT INTO alert_history (fired_at, alert_type, severity, message) VALUES (?, 'check', 'warning', 'synthetic alert')`,
+		daysAgo(500).In(time.FixedZone("X", -8*3600)).Format("2006-01-02 15:04:05 -0700 MST")); err != nil {
+		t.Fatal(err)
+	}
 	// The default-written form (CURRENT_TIMESTAMP) too.
 	if _, err := db.Exec(`INSERT INTO alert_history (alert_type, severity, message) VALUES ('check', 'warning', 'synthetic alert')`); err != nil {
 		t.Fatal(err)
@@ -173,11 +178,11 @@ func TestAlertHistoryRetention_RealStoredFormat(t *testing.T) {
 		t.Fatalf("stored fired_at %q does not parse", stored)
 	}
 	task := retentionTask(t, db, path, TaskAlertHistoryRetention)
-	if p := task.(housekeeping.RetentionPlanner).Plan(ctx); p.Rows != 5 || p.Eligible != 2 || p.Days != 365 {
+	if p := task.(housekeeping.RetentionPlanner).Plan(ctx); p.Rows != 6 || p.Eligible != 3 || p.Days != 365 || p.OldestAgeDays != 500 {
 		t.Fatalf("plan = %+v (stored %q)", p, stored)
 	}
 	res := task.Run(ctx, false)
-	if !res.OK || res.Removed != 2 || len(res.Deleted) != 1 || len(res.Deleted[0].IDs) != 2 {
+	if !res.OK || res.Removed != 3 || len(res.Deleted) != 1 || len(res.Deleted[0].IDs) != 3 {
 		t.Fatalf("apply = %+v", res)
 	}
 	if n := count(t, db, `SELECT COUNT(*) FROM alert_history`); n != 3 {
