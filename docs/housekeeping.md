@@ -10,7 +10,9 @@ scheduled backup archives (off until `maintenance.backups.dir` is set), log
 rotation for the files that grew without bound, a deletion audit and
 host-bound tasks. Phase B2 moves the gateway's own sweeps and the REM cycle
 into the registry and adds report-first prune tasks, the `token prune` /
-`pairing prune` commands and `config-report`. On an install that changes no
+`pairing prune` commands and `config-report`. Phase C adds the retention
+tasks (see "Retention (Phase C)"), all report-first, and
+`auto_vacuum=INCREMENTAL` for newly created databases. On an install that changes no
 config nothing new is deleted: the only new deletions are the rotated log
 generations described under "Log rotation"; surfaces, images and REM delete
 what they deleted before (images now less: see `media_sweep`).
@@ -36,6 +38,10 @@ what they deleted before (images now less: see `media_sweep`).
 | `media_sweep` | deletes stored images older than 7 days that no surface, home tile, member home or chat message refers to (as before, plus chat messages) | yes (as before, fewer) | 24 h | gateway only |
 | `uploads_sweep` | deletes `<workspace>/uploads` copies older than 90 days whose image is gone and that no message names; policy `report` | files (with policy `on`) | 7 days | gateway only |
 | `rem_cycle` | the owner brain's REM cycle, run when the REM cron job fires (never by a due run) | as before | cron | gateway only |
+| `brain_archive_retention` | deletes `brain_archive` rows older than `maintenance.retention.brain_archive_days` (180) from the owner's and members' `brain.db`; policy `report` | rows (with policy `on`) | 7 days | CLI and scheduler |
+| `alert_history_retention` | deletes `alert_history` rows older than `alert_history_days` (365); policy `report` | rows (with policy `on`) | 7 days | CLI only |
+| `dlq_retention` | deletes `ingest_dlq` rows (dropped messages) older than `dlq_days` (30); policy `report` | rows (with policy `on`) | 7 days | CLI only |
+| `session_retention_human` | deletes human sessions under the prefixes in `maintenance.retention.sessions` past their age; policy `off`, nothing without prefixes | sessions (with policy `on` and prefixes) | 7 days | CLI and scheduler |
 
 The first four are the existing `conduit maintenance` tasks ("legacy" in
 the registry; only these four names may be). They run on every `run`, as
@@ -63,6 +69,12 @@ the check can run ("database disk image is malformed", "file is not a
 database"). A check that does not finish in 5 minutes is a warning
 ("incomplete (timed out)"); an open or permission error is a plain failure
 (warning), not damage.
+
+**Incremental vacuum.** `db_optimize` also runs `PRAGMA
+incremental_vacuum(N)` on a database whose `auto_vacuum` is INCREMENTAL,
+returning at most 2048 free pages (8 MiB at 4 KiB pages) to the file
+system per run: one short write. Databases in NONE mode (every database
+created before Phase C) are left alone; see "auto_vacuum".
 
 **VACUUM** is not a scheduled task: it rewrites the whole file, needs free
 disk equal to its size and holds the write lock for the duration. Free
@@ -421,7 +433,8 @@ served from a 5-minute cache, `?refresh=1` forces a new one at most once a
 minute) return:
 
 - `inventory`: per database (members' folded into `member_brains`) the file and WAL size, page size and count,
-  free pages and reclaimable bytes, and row counts of ordinary tables (FTS5
+  free pages and reclaimable bytes, `auto_vacuum` mode (none, full,
+  incremental; `mixed` for members that differ), and row counts of ordinary tables (FTS5
   virtual and shadow tables left out); per file family (logs, media,
   surface, members' files without their databases, uploads, daily memory,
   cron failure log, recall events, maintenance backups) file count, bytes,
@@ -431,6 +444,13 @@ minute) return:
   run, last success, failure streak, next due;
 - `plans` (CLI only): what session cleanup, backup rotation and the
   messages_fts repair would do now;
+- `retention` (CLI and `/api/housekeeping`): per retention task its
+  effective policy, age (`days`, 0 = keep forever), `rows`, `eligible`
+  (what a run would delete now), `kept` (kept whatever their age: an
+  unreadable timestamp, a thread's session...), the oldest timestamp a run
+  would delete (or the oldest row when nothing is eligible) and its age in
+  days; plus `thread_memos` (count and bytes; kept forever). Members'
+  brains are summed, never named;
 - `disk`, `backups` (maintenance `VACUUM INTO` backups), `archives`
   (scheduled backup archives, when `maintenance.backups.dir` is set),
   `scheduler` (on/off, window, lease holder);
@@ -487,7 +507,102 @@ a database that could not be measured.
 - The whole `maintenance` section is classified "data retention" by
   update_config's KeyRisk.
 
+## Retention (Phase C)
+
+The owner's decisions of 2026-12-10, as defaults. **Every retention task
+starts report-only (session retention: off).** A due run records a dry run
+and the report shows what it would delete; it deletes only once the owner
+sets its policy to `on` in the config file:
+
+```json
+"maintenance": {
+  "retention": { "brain_archive_days": 180, "alert_history_days": 365, "dlq_days": 30,
+                 "sessions": { "telegram_": 365 } },
+  "scheduler": { "tasks": { "dlq_retention": { "policy": "on" } } }
+}
+```
+
+then `conduit config accept`. All of them share the Phase A rules: a
+named run needs `--apply` and policy `on` (`conduit maintenance run-task
+dlq_retention --apply`), never from the agent's shell
+(`CONDUIT_TOOL_SHELL`), dry run without `--apply`; deletions run in
+batches of 500 rows (or sessions), each its own short statement or
+transaction, so a large backlog never holds the write lock long; a
+database another writer holds makes the task fail at its timeout (plus
+one 5 s busy timeout), never wait for it. An age of 0 keeps everything.
+Ages are checked when the config loads (0 to 36500 days).
+
+| Task | Default | Deletes | Audit records |
+|---|---|---|---|
+| `brain_archive_retention` | 180 days, report | `brain_archive` rows (what eviction, prune and consolidation archived) archived more than N days ago, in the owner's `brain.db` and every member's | row ids (`brain_archive_entry`, `member_brain_archive_entry`); never keys or values |
+| `alert_history_retention` | 365 days, report | `alert_history` rows fired more than N days ago | row ids |
+| `dlq_retention` | 30 days, report | `ingest_dlq` rows dropped more than N days ago (they hold the text of messages dropped under load) | row ids only, never the text, user or session |
+| `session_retention_human` | off, no prefixes | human sessions under a configured prefix inactive longer than its age | a keyed reference per session (session keys embed chat ids) |
+| thread memos | kept forever | nothing: no task exists; the report counts memos and their bytes | - |
+
+**How ages are read.** `brain_archive.archived_at` is written by every
+brain writer as SQLite's `datetime('now')`; the task compares it with
+`julianday()` on both sides, never as text, and re-checks the age in each
+batch's `DELETE` (a row re-archived since the plan is kept). A value
+`julianday()` cannot read is kept and counted as `kept`. The brains are
+opened with raw SQL (`mode=rw`, existing files only), never through
+`brain.New`, so no brain migration runs. `alert_history.fired_at` holds a
+`time.Time` the driver stored as Go's `time.String()`, and
+`ingest_dlq.dropped_at` SQLite's `CURRENT_TIMESTAMP`: both are read as
+text and parsed in Go (`database.ParseStoredTime`); a row that does not
+parse is kept. These ids are AUTOINCREMENT, never reused.
+
+**Human sessions.** Kept forever by default. `maintenance.retention.sessions`
+maps a key prefix to days (1 to 36500): `{"telegram_": 365, "tui_": 730}`.
+A prefix gets a trailing `_`, so it matches whole key segments: Telegram
+and TUI sessions are covered only by a prefix that names them. Prefixes of
+automated sessions (`cron_`, `heartbeat_`, `subagent_`, `test_`: use
+`retention_days`) and `topic_` are refused at load. Last activity is the
+later of `updated_at` and the newest message. Never deleted, whatever the
+configuration: a session that belongs to a thread (threads have their own
+retention), any Main's home session, a topic's session, a session with a
+turn in progress (the gateway's state; in the CLI the age, at least one
+day, and the re-check stand in), a session whose timestamps cannot be
+read. Deletion reuses session cleanup's path: a batch per IMMEDIATE
+transaction, every session re-checked inside it (unchanged since the plan,
+still not in a thread or topic), its messages (and their gateway FTS
+rows), summaries, saved surface and dead letters with it; then its rows
+in search.db's message mirror. `update_config` refuses
+`maintenance.retention.sessions` (and the whole `maintenance.retention`
+object) and `maintenance.scheduler.tasks.session_retention_human`, like
+`threads.deletion`: the owner edits the file. Unlike session cleanup it
+writes no `VACUUM INTO` backup first: take a backup (`maintenance.backups`)
+before enabling it.
+
+**Where they run.** `alert_history_retention` and `dlq_retention` run
+from the nightly `conduit maintenance run` only. `brain_archive_retention`
+and `session_retention_human` run there and, when the in-process
+scheduler is enabled, in the gateway (where busy sessions are known).
+
+**The Phase B prunes** keep their approved defaults: `uploads_sweep` 90
+days (report), `tokens_prune` 90 days (report), `pairings_prune` 30 days
+(report).
+
+## auto_vacuum
+
+Databases created by this version are created with
+`auto_vacuum=INCREMENTAL`: gateway.db (the server, `conduit token` and
+`conduit pairing`), search.db, the owner's and members' brain.db and
+`members/shared/shared.db`. The file is created first, on its own
+connection: `auto_vacuum` is set, then a throwaway table is created and
+dropped inside an IMMEDIATE transaction that first checks the schema is
+empty (SQLite fixes the mode when it writes the header, and the normal
+DSN's `journal_mode=WAL` would write it first). An existing file, even an
+empty one, is never touched, and the mode is not on the normal DSN, so a
+later `VACUUM` does not convert an existing database either. **Existing
+databases stay NONE** (owner decision: only on request; converting needs
+`PRAGMA auto_vacuum=INCREMENTAL; VACUUM;` with the gateway stopped and
+free disk equal to the file). Left out: the vector database (its file
+belongs to VecGo's own storage layer, which was not reviewed for this).
+The report shows each database's mode.
+
 ## What comes next
 
-Phase C (retention of user-visible data, as
-the owner decided) are described in the housekeeping design.
+Phase C closes the design. Not done: converting existing databases
+(owner request only), REM for members (decided against), turning the
+in-process scheduler on by default (after a release of soak).
