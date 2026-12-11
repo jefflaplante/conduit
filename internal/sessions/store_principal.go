@@ -64,6 +64,11 @@ func memberContextCond(col string) string {
 	return `(CASE WHEN json_valid(` + col + `) THEN COALESCE(json_extract(` + col + `, '$.principal'), '') ELSE '' END LIKE 'm\_%' ESCAPE '\')`
 }
 
+// MemberContextSQL is memberContextCond for callers outside the store
+// (maintenance's human session retention): the owner tools' rule, so a
+// session with no principal stamp is the owner's.
+func MemberContextSQL(col string) string { return memberContextCond(col) }
+
 // MemberSessionKeys returns the keys of every session recorded as a
 // household member's (multi-user phase 1). The owner's search and session
 // tools leave these out; with no members it is empty.

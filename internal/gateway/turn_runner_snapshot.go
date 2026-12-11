@@ -169,3 +169,21 @@ func (r *TurnRunner) endTurnLocked(t *turnState, outcome TurnOutcome) {
 		r.drainLog = append(r.drainLog, snap)
 	}
 }
+
+// InFlight reports whether sessionKey has a turn running, queued, or
+// registered and not yet finished (admitted, waiting for its lock or its
+// admission): the widest "busy" the runner knows. session_retention_human
+// never deletes such a session.
+func (r *TurnRunner) InFlight(sessionKey string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.busyLocked(sessionKey) {
+		return true
+	}
+	for t := range r.inflight {
+		if t.snap.SessionKey == sessionKey {
+			return true
+		}
+	}
+	return false
+}

@@ -465,6 +465,9 @@ func openTokenStorage(c *CLIConfig) (*TokenStorage, *sql.DB, error) {
 func openDatabase(dbPath string) (*sql.DB, error) {
 	// conduit-31jg.3: same DSN (busy_timeout etc.) as the server's session store,
 	// so CLI writes wait on a running server instead of failing with SQLITE_BUSY.
+	// A gateway.db this command creates gets auto_vacuum=INCREMENTAL like
+	// the server's; on failure the open below creates it as before.
+	_ = database.CreateIncremental(dbPath)
 	db, err := sql.Open("sqlite", database.BuildDSN(dbPath))
 	if err != nil {
 		return nil, err

@@ -64,9 +64,25 @@ func TestHousekeepingEndpoint_ReportAndSummary(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &rep); err != nil {
 		t.Fatal(err)
 	}
-	if rep.Scheduler.Enabled || len(rep.Tasks) != 17 || rep.Inventory == nil || len(rep.Inventory.Databases) == 0 ||
+	if rep.Scheduler.Enabled || len(rep.Tasks) != 21 || rep.Inventory == nil || len(rep.Inventory.Databases) == 0 ||
 		rep.Inventory.Databases[0].Name != "gateway" || !rep.Inventory.Databases[0].Present {
 		t.Fatalf("report = %+v", rep)
+	}
+	// Phase C: what each retention task would delete now, and the memos.
+	plans := map[string]housekeeping.RetentionPlan{}
+	for _, p := range rep.Retention {
+		plans[p.Task] = p
+	}
+	for _, name := range append(append([]string(nil), housekeeping.RetentionTaskNames...), "thread_memos") {
+		if _, ok := plans[name]; !ok {
+			t.Errorf("report retention lacks %s: %+v", name, rep.Retention)
+		}
+	}
+	if p := plans["dlq_retention"]; p.Policy != housekeeping.PolicyReport || p.Days != 30 || p.Error != "" {
+		t.Errorf("dlq plan = %+v", p)
+	}
+	if p := plans["session_retention_human"]; p.Policy != housekeeping.PolicyOff || p.Configured {
+		t.Errorf("human session plan = %+v", p)
 	}
 
 	rec = httptest.NewRecorder()
@@ -99,14 +115,15 @@ func TestHousekeeping_SchedulerEnabledRunsAndRecords(t *testing.T) {
 	// with a window that is always open.
 	svc.sched.Window = housekeeping.Window{Inside: func(time.Time) bool { return true }}
 	rep, err := svc.sched.RunOnce(ctx)
-	if err != nil || rep == nil || len(rep.Runs) != 8 || rep.Failed() != 0 {
+	if err != nil || rep == nil || len(rep.Runs) != 9 || rep.Failed() != 0 {
 		t.Fatalf("run = %+v, %v", rep, err)
 	}
 	report := svc.report(ctx, true)
 	for _, ts := range report.Tasks {
-		if ts.Spec.Legacy || ts.Spec.Host == housekeeping.HostCLI || ts.Spec.Manual {
-			// The existing CLI tasks and the CLI-only tasks (scheduled
-			// backups) are listed, never run here.
+		if ts.Spec.Legacy || ts.Spec.Host == housekeeping.HostCLI || ts.Spec.Manual || ts.Spec.Policy == housekeeping.PolicyOff {
+			// The existing CLI tasks, the CLI-only tasks (scheduled
+			// backups, gateway.db retention) and tasks that are off
+			// (session_retention_human) are listed, never run here.
 			if ts.LastRun != nil {
 				t.Errorf("%s ran in the gateway: %+v", ts.Spec.Name, ts.LastRun)
 			}

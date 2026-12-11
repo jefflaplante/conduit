@@ -189,6 +189,9 @@ func runHousekeeping(env *maintenanceEnv, names []string) (*maintenanceOutcome, 
 	defer cancel()
 	hk := env.housekeeping(db)
 	hk.Logf = func(format string, args ...any) { fmt.Fprintf(os.Stderr, "Warning: "+format+"\n", args...) }
+	// The CLI cannot see the gateway's turns: human session retention
+	// deletes from here only while no gateway runs.
+	hk.GatewayRunning = gatewayRunning
 	if env.cfg != nil && !env.cfg.Maintenance.Housekeeping.CLITasksOn() {
 		hk.NoPhaseA = true
 	}
@@ -372,7 +375,7 @@ func printHousekeepingReport(out io.Writer, rep *housekeeping.Report) {
 
 	fmt.Fprintln(out, "\nDatabases:")
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "  NAME\tSIZE\tWAL\tRECLAIMABLE\tROWS\tSTATE")
+	fmt.Fprintln(w, "  NAME\tSIZE\tWAL\tRECLAIMABLE\tAUTO_VACUUM\tROWS\tSTATE")
 	for _, d := range rep.Inventory.Databases {
 		state := "ok"
 		switch {
@@ -385,8 +388,12 @@ func printHousekeepingReport(out io.Writer, rep *housekeeping.Report) {
 		for _, t := range d.Tables {
 			rows += t.Rows
 		}
-		fmt.Fprintf(w, "  %s\t%s\t%s\t%s\t%d\t%s\n", d.Name, housekeeping.HumanBytes(d.Bytes), housekeeping.HumanBytes(d.WALBytes),
-			housekeeping.HumanBytes(d.Reclaimable), rows, state)
+		av := d.AutoVacuum
+		if av == "" {
+			av = "-"
+		}
+		fmt.Fprintf(w, "  %s\t%s\t%s\t%s\t%s\t%d\t%s\n", d.Name, housekeeping.HumanBytes(d.Bytes), housekeeping.HumanBytes(d.WALBytes),
+			housekeeping.HumanBytes(d.Reclaimable), av, rows, state)
 	}
 	w.Flush()
 
@@ -445,6 +452,7 @@ func printHousekeepingReport(out io.Writer, rep *housekeeping.Report) {
 			fmt.Fprintf(out, "  %s: %s\n", k, b)
 		}
 	}
+	printRetention(out, rep.Retention)
 	if d := rep.Disk; d.TotalBytes > 0 {
 		fmt.Fprintf(out, "\nDisk (%s): %s free of %s (%.1f%%)\n", d.Path, housekeeping.HumanBytes(int64(d.FreeBytes)), housekeeping.HumanBytes(int64(d.TotalBytes)), d.FreePct)
 	}
@@ -473,6 +481,44 @@ func printDBOutcomes(out io.Writer, outs []housekeeping.DBOutcome) {
 			state = "FAILED"
 		}
 		fmt.Fprintf(w, "  %s\t%s\t%s\n", o.Target, state, o.Detail)
+	}
+	w.Flush()
+}
+
+// printRetention lists what each retention task would delete now.
+func printRetention(out io.Writer, plans []housekeeping.RetentionPlan) {
+	if len(plans) == 0 {
+		return
+	}
+	fmt.Fprintln(out, "\nRetention (what a run would delete now; deletes only with policy on):")
+	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(w, "  TASK\tPOLICY\tAGE\tROWS\tWOULD DELETE\tKEPT\tOLDEST\tNOTE")
+	for _, p := range plans {
+		age := "-"
+		switch {
+		case p.Task == "thread_memos":
+			age = "forever"
+		case p.Days > 0:
+			age = fmt.Sprintf("%dd", p.Days)
+		case p.Configured && p.Task != maintenance.TaskHumanRetention:
+			age = "forever"
+		}
+		oldest := "-"
+		if p.Oldest != nil {
+			oldest = fmt.Sprintf("%s (%dd)", fmtTime(*p.Oldest), p.OldestAgeDays)
+		}
+		note := p.Detail
+		if p.Bytes > 0 {
+			note = housekeeping.HumanBytes(p.Bytes) + "; " + note
+		}
+		if p.Error != "" {
+			note = "error: " + p.Error
+		}
+		policy := string(p.Policy)
+		if policy == "" {
+			policy = "-"
+		}
+		fmt.Fprintf(w, "  %s\t%s\t%s\t%d\t%d\t%d\t%s\t%s\n", p.Task, policy, age, p.Rows, p.Eligible, p.Kept, oldest, note)
 	}
 	w.Flush()
 }

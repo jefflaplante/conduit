@@ -342,6 +342,9 @@ func pairingStatusLabel(p PairingInfo) string {
 func openPairingDatabase(dbPath string) (*sql.DB, error) {
 	// Same DSN (busy_timeout, WAL, ...) as the server so CLI writes wait on a
 	// running gateway instead of failing with SQLITE_BUSY. conduit-31jg.48
+	// A gateway.db this command creates gets auto_vacuum=INCREMENTAL like
+	// the server's; on failure the open below creates it as before.
+	_ = database.CreateIncremental(dbPath)
 	db, err := sql.Open("sqlite", database.BuildDSN(dbPath))
 	if err != nil {
 		return nil, err

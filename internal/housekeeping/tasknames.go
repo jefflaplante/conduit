@@ -18,5 +18,6 @@ func ConfigurableTaskNames() []string {
 	out := append([]string(nil), PhaseATaskNames...)
 	out = append(out, BackupTaskNames...)
 	out = append(out, PruneTaskNames...)
-	return append(out, GatewayTaskNames...)
+	out = append(out, GatewayTaskNames...)
+	return append(out, RetentionTaskNames...)
 }

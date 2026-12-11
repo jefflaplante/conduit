@@ -57,6 +57,10 @@ type MaintenanceConfig struct {
 	// Backups configures scheduled backup archives (backup_create,
 	// backup_rotate); off while backups.dir is empty.
 	Backups MaintenanceBackupsConfig `json:"backups,omitzero"`
+
+	// Retention holds the ages of the Phase C retention tasks
+	// (maintenance_retention.go). They delete only with policy "on".
+	Retention MaintenanceRetentionConfig `json:"retention,omitzero"`
 }
 
 // MaintenanceHousekeepingConfig: `cli_tasks` false makes `conduit
@@ -253,6 +257,7 @@ func validateMaintenance(me *multiError, m MaintenanceConfig) {
 	}
 	validateMaintenanceScheduler(me, m.Scheduler)
 	validateMaintenanceBackups(me, m.Backups)
+	validateMaintenanceRetention(me, m.Retention)
 	w := m.Warnings
 	if w.WALMB < 0 || w.WALCritMB < 0 || w.BackupAgeDays < 0 || w.StaleRunDays < 0 {
 		me.add("maintenance.warnings: sizes and days must be >= 0")

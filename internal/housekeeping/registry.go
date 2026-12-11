@@ -100,6 +100,10 @@ type Result struct {
 	// (never content). The runner writes it to the DeletionLog and keeps
 	// only the counts in the run history. Empty for a dry run.
 	Deleted []Deletion `json:"-"`
+	// RanDry is set by a task that was asked to delete but ran as a dry
+	// run on its own decision (session_retention_human while the gateway
+	// runs): the run is recorded as a dry run and nothing is audited.
+	RanDry bool `json:"ran_dry,omitempty"`
 }
 
 // Deletion is one kind of thing a task deleted.

@@ -84,6 +84,9 @@ type DBCare struct {
 	// DefaultIntegrityTimeout). A check cut off is reported as incomplete,
 	// a warning, not as a failed check.
 	IntegrityTimeout time.Duration
+	// IncrementalPages bounds db_optimize's incremental vacuum of an
+	// auto_vacuum=INCREMENTAL database (0 = DefaultIncrementalPages).
+	IncrementalPages int64
 }
 
 // DefaultWALTruncateBytes is the WAL content above which db_optimize tries
@@ -231,7 +234,7 @@ type OptimizeTask struct{ Care *DBCare }
 func (t *OptimizeTask) Spec() Spec {
 	return Spec{
 		Name:        "db_optimize",
-		Description: "PRAGMA optimize and WAL checkpoint (truncate when the WAL holds a lot) on every database",
+		Description: "PRAGMA optimize, WAL checkpoint (truncate when the WAL holds a lot) and, where auto_vacuum is incremental, a bounded incremental vacuum on every database",
 		Touches:     []string{"gateway.db", "search.db", "brain.db", "member brain.db", "shared.db", "vector db"},
 		DryRun:      true, Every: 24 * time.Hour, Policy: PolicyOn,
 	}
@@ -249,14 +252,37 @@ func (t *OptimizeTask) Run(ctx context.Context, dry bool) Result {
 	if dry {
 		verb = "would optimize"
 	}
+	pages := t.Care.IncrementalPages
+	if pages <= 0 {
+		pages = DefaultIncrementalPages
+	}
 	return t.Care.eachTarget(ctx, verb, func(ctx context.Context, tg DBTarget, db *sql.DB) (string, string, error) {
+		// An incremental vacuum that fails is a warning on this database;
+		// optimize and the checkpoint still run.
+		mode, freed, vacErr := incrementalVacuum(ctx, db, pages, dry)
+		vac, vacWarn := "", ""
+		if vacErr != nil {
+			vacWarn = "incremental vacuum failed: " + vacErr.Error()
+		} else if mode == "incremental" {
+			vac = fmt.Sprintf("; incremental vacuum freed %d page(s)", freed)
+			if dry {
+				vac = fmt.Sprintf("; incremental vacuum would free %d page(s)", freed)
+			}
+		}
 		if dry {
-			return fmt.Sprintf("WAL file %d bytes: would optimize and checkpoint", fileSize(tg.Path+"-wal")), "", nil
+			return fmt.Sprintf("WAL file %d bytes: would optimize and checkpoint%s", fileSize(tg.Path+"-wal"), vac), vacWarn, nil
 		}
 		if _, err := db.ExecContext(ctx, `PRAGMA optimize`); err != nil {
 			return "", "", fmt.Errorf("optimize: %w", err)
 		}
-		return checkpoint(ctx, db, limit)
+		detail, warning, err := checkpoint(ctx, db, limit)
+		switch {
+		case warning == "":
+			warning = vacWarn
+		case vacWarn != "":
+			warning += "; " + vacWarn
+		}
+		return detail + vac, warning, err
 	})
 }
 

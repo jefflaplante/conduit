@@ -80,6 +80,11 @@ func (e *sessionNotFoundError) Unwrap() error { return sql.ErrNoRows }
 
 // NewStore creates a new session store
 func NewStore(dbPath string) (*Store, error) {
+	// A new gateway.db is created with auto_vacuum=INCREMENTAL; an
+	// existing one is never changed (database.CreateIncremental).
+	if err := database.CreateIncremental(dbPath); err != nil {
+		log.Printf("gateway database: created without incremental auto_vacuum: %v", err)
+	}
 	db, err := sql.Open("sqlite", database.BuildDSN(dbPath))
 	if err != nil {
 		return nil, fmt.Errorf("failed to open database: %w", err)

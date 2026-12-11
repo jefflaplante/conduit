@@ -291,7 +291,15 @@ func (h *household) openStore(create bool) (*shared.Store, error) {
 	if !create && !shared.Exists(h.dir) {
 		return nil, nil
 	}
-	s, err := shared.Open(h.dir, database.BuildDSN)
+	// shared.Open calls the DSN func once, after creating the directory
+	// and right before opening: a new shared.db is created there with
+	// auto_vacuum=INCREMENTAL (an existing one is never changed).
+	s, err := shared.Open(h.dir, func(path string) string {
+		if err := database.CreateIncremental(path); err != nil {
+			slog.Warn("household space: created without incremental auto_vacuum", "error", err)
+		}
+		return database.BuildDSN(path)
+	})
 	if err != nil {
 		return nil, err
 	}

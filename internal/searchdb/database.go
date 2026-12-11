@@ -31,6 +31,11 @@ func NewSearchDB(searchPath, gatewayDBPath string, gatewayDB *sql.DB) (*SearchDB
 		searchPath = deriveSearchDBPath(gatewayDBPath)
 	}
 
+	// A new search.db is created with auto_vacuum=INCREMENTAL; an
+	// existing one is never changed.
+	if err := database.CreateIncremental(searchPath); err != nil {
+		log.Printf("search database: created without incremental auto_vacuum: %v", err)
+	}
 	db, err := sql.Open("sqlite", database.BuildDSN(searchPath))
 	if err != nil {
 		return nil, fmt.Errorf("failed to open search database: %w", err)

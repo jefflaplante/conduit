@@ -10,6 +10,7 @@ import (
 	"conduit/internal/config"
 	"conduit/internal/housekeeping"
 	"conduit/internal/maintenance"
+	"conduit/internal/sessions"
 )
 
 // Housekeeping in the gateway (docs/housekeeping.md, Phase A):
@@ -69,7 +70,8 @@ func (g *Gateway) initHousekeeping(ctx context.Context, cfg *config.Config) {
 	env := maintenance.HousekeepingEnv{Cfg: cfg, DBPath: cfg.Database.Path, DB: db, BackupDir: cfg.Maintenance.BackupDir,
 		Logf: func(format string, args ...any) {
 			g.logger.Warn(fmt.Sprintf(format, args...), "component", "housekeeping")
-		}}
+		},
+		SessionBusy: g.sessionBusyForRetention}
 	sc := cfg.Maintenance.Scheduler
 	// The existing CLI tasks are registered as stubs: the report shows
 	// their last runs (from the history); the scheduler never runs them.
@@ -144,7 +146,32 @@ func (g *Gateway) housekeepingBusy() string {
 	return ""
 }
 
-// afterRun logs a scheduled run and drops the cached report.
+// sessionBusyForRetention reports whether session_retention_human must
+// leave a session alone now: a turn processing, queued or admitted and not
+// finished (TurnRunner.InFlight), a WebSocket client that has the session
+// open, or an approval pending for it.
+func (g *Gateway) sessionBusyForRetention(key string) bool {
+	if g.sessions != nil {
+		if st, ok := g.sessions.GetSessionState(key); ok && st == sessions.SessionStateProcessing {
+			return true
+		}
+	}
+	if g.turns().InFlight(key) {
+		return true
+	}
+	if g.ws != nil {
+		g.ws.ClientMu.RLock()
+		for _, c := range g.ws.Clients {
+			if c.Watches(key) {
+				g.ws.ClientMu.RUnlock()
+				return true
+			}
+		}
+		g.ws.ClientMu.RUnlock()
+	}
+	return g.approvals != nil && len(g.approvals.Pending(key)) > 0
+}
+
 // invalidate drops the cached report after a run changed the history.
 func (s *housekeepingService) invalidate() {
 	s.mu.Lock()
@@ -152,6 +179,7 @@ func (s *housekeepingService) invalidate() {
 	s.mu.Unlock()
 }
 
+// afterRun logs a scheduled run and drops the cached report.
 func (s *housekeepingService) afterRun(g *Gateway, rep *housekeeping.RunReport, err error) {
 	s.invalidate()
 	if err != nil {

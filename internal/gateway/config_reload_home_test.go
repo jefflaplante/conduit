@@ -103,3 +103,37 @@ func TestConfigUpdate_RefusesBackupTarget(t *testing.T) {
 		t.Fatalf("changes = %+v", plan.Changes)
 	}
 }
+
+// Deleting data by age is the owner's alone (Phase C, coordinator
+// decision): every maintenance.retention key and every retention task's
+// policy are refused in any form, flattened object patches included;
+// other task settings stay ordinary.
+func TestConfigUpdate_RefusesRetention(t *testing.T) {
+	f := newReloadFixture(t)
+	for _, patch := range []map[string]interface{}{
+		{"maintenance.retention.sessions": map[string]interface{}{"telegram_": 30.0}},
+		{"Maintenance.Retention.Sessions.web": 30.0},
+		{"maintenance.retention": map[string]interface{}{"brain_archive_days": 90.0}},
+		{"maintenance.retention.dlq_days": 14.0},
+		{"maintenance": map[string]interface{}{"retention": map[string]interface{}{"sessions": map[string]interface{}{"tui_": 7.0}}}},
+		{"maintenance.scheduler.tasks.session_retention_human.policy": "on"},
+		{"maintenance.scheduler.tasks.dlq_retention.policy": "on"},
+		{"maintenance.scheduler.tasks": map[string]interface{}{"brain_archive_retention": map[string]interface{}{"policy": "on"}}},
+		{"maintenance": map[string]interface{}{"scheduler": map[string]interface{}{"tasks": map[string]interface{}{"alert_history_retention": map[string]interface{}{"policy": "on"}}}}},
+	} {
+		if _, err := f.gw.PlanConfigUpdate(context.Background(), patch); err == nil || !strings.Contains(err.Error(), "conduit config accept") {
+			t.Errorf("plan %v: err = %v, want the retention refusal", patch, err)
+		}
+	}
+	if f.file(t) != f.orig {
+		t.Fatal("config file changed")
+	}
+	for _, patch := range []map[string]interface{}{
+		{"maintenance.scheduler.tasks.dlq_retention.every": "48h"},
+		{"maintenance.scheduler.tasks.tokens_prune.policy": "report"},
+	} {
+		if _, err := f.gw.PlanConfigUpdate(context.Background(), patch); err != nil {
+			t.Fatalf("%v refused: %v", patch, err)
+		}
+	}
+}

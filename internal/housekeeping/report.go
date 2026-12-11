@@ -119,10 +119,13 @@ type Report struct {
 	Backups    *Backups        `json:"backups,omitempty"`
 	Archives   *ArchiveInfo    `json:"archives,omitempty"`
 	Audit      []AuditFileInfo `json:"audit_files,omitempty"`
-	Scheduler  SchedulerInfo   `json:"scheduler"`
-	Warnings   []Warning       `json:"warnings"`
-	Summary    Summary         `json:"summary"`
-	Extra      json.RawMessage `json:"extra,omitempty"`
+	// Retention is what each retention task would delete now (counts and
+	// the oldest age) and the thread memo counts.
+	Retention []RetentionPlan `json:"retention,omitempty"`
+	Scheduler SchedulerInfo   `json:"scheduler"`
+	Warnings  []Warning       `json:"warnings"`
+	Summary   Summary         `json:"summary"`
+	Extra     json.RawMessage `json:"extra,omitempty"`
 }
 
 // BuildInput is everything Build needs; the caller gathers it.
@@ -140,6 +143,7 @@ type BuildInput struct {
 	Archives  *ArchiveInfo
 	Audit     []AuditFileInfo
 	Scheduler SchedulerInfo
+	Retention []RetentionPlan
 }
 
 // Build assembles a Report and judges its warnings.
@@ -147,6 +151,7 @@ func Build(in BuildInput) *Report {
 	rep := &Report{
 		GeneratedAt: in.Now.UTC(), Inventory: in.Inventory, Disk: in.Disk,
 		Backups: in.Backups, Archives: in.Archives, Audit: in.Audit, Scheduler: in.Scheduler, Warnings: []Warning{},
+		Retention: in.Retention,
 	}
 	if rep.Inventory == nil {
 		rep.Inventory = &Inventory{Taken: in.Now.UTC()}

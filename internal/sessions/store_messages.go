@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"conduit/internal/database"
@@ -74,6 +75,41 @@ func (s *Store) AddMessage(sessionKey, role, content string, metadata map[string
 	s.stateTracker.MarkActivity(sessionKey)
 
 	return message, nil
+}
+
+// AddMessageEnsureSession is AddMessage for a turn's user message. If the
+// session row is gone (deleted between the turn resolving the session and
+// this insert, e.g. by session_retention_human), the insert fails the
+// messages foreign key; the session is then written back (key, user,
+// channel and its principal stamp from the caller's copy, nothing else)
+// unless a row exists again, and the insert is retried once, so the
+// message is not lost.
+func (s *Store) AddMessageEnsureSession(session *Session, role, content string, metadata map[string]string) (*Message, error) {
+	m, err := s.AddMessage(session.Key, role, content, metadata)
+	if err == nil || !isForeignKeyError(err) {
+		return m, err
+	}
+	ctx := map[string]string{}
+	if p := session.Context[ContextPrincipal]; p != "" {
+		ctx[ContextPrincipal] = p
+	}
+	contextJSON, jerr := json.Marshal(ctx)
+	if jerr != nil {
+		return nil, err
+	}
+	now := formatStoredTime(time.Now())
+	if rerr := database.RetryOnBusy(5, func() error {
+		_, e := s.db.Exec(`INSERT OR IGNORE INTO sessions (key, user_id, channel_id, created_at, updated_at, message_count, context)
+			VALUES (?, ?, ?, ?, ?, 0, ?)`, session.Key, session.UserID, session.ChannelID, now, now, string(contextJSON))
+		return e
+	}); rerr != nil {
+		return nil, fmt.Errorf("%w (re-creating the session failed: %v)", err, rerr)
+	}
+	return s.AddMessage(session.Key, role, content, metadata)
+}
+
+func isForeignKeyError(err error) bool {
+	return strings.Contains(err.Error(), "FOREIGN KEY constraint failed")
 }
 
 // DefaultMessageLimit is the maximum number of messages returned when no explicit
