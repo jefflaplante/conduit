@@ -277,6 +277,15 @@ entries (or only the named cruft/unknown entries) into `<root>/.conduit-quaranti
 without `--apply`; nothing is deleted. `conduit install restore [stamp] [--apply]` lists the runs or
 moves one back. See docs/housekeeping.md "Moving leftovers aside".
 
+### migrate
+
+`conduit migrate check --to host|clone|container [--install-dir D] [--data-dir D] [--workspace-dir D] [--json] [--all]`
+reports what moving this install needs, and changes nothing: config paths with their value in the
+target, old-layout paths still named by cron jobs, HEARTBEAT.md, skills, the unit and the crontab,
+files in the install directory a backup does not carry, and collisions between two running gateways
+(ports, the Telegram bot, a fixed MQTT client id, scheduled jobs). A clone needs its own install,
+data and workspace directories. The container layout is fixed. See deploy/MIGRATION.md.
+
 ### tools
 
 Discover and inspect available tools.
