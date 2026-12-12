@@ -270,6 +270,9 @@ func (c *Config) ValidateSemantic() error {
 	validateMaintenance(&me, c.Maintenance) // conduit-2cxu
 	validateBackupsDir(&me, c)
 	validateThreads(&me, c.Threads)
+	for _, problem := range c.Surface.List.Agent.Problems() {
+		me.add("%s", problem)
+	}
 	validateToolPolicy(&me, c.ToolPolicy)                 // conduit-25lt.2
 	validateSessionStateConfig(&me, c.Brain.SessionState) // bd-8sib
 	validateListenerPorts(&me, c.startupListeners())

@@ -63,7 +63,54 @@ func (c *SurfaceConfig) TapChainAllowed(name string) bool {
 // under surface.list.tap_chains: an update at any of them can change the
 // list.
 func IsTapChainsKey(path []string) bool {
-	want := []string{"surface", "list", "tap_chains"}
+	return underOrHolds(path, []string{"surface", "list", "tap_chains"})
+}
+
+// IsListAgentKey reports whether a config key path is, contains or lies
+// under surface.list.agent: the deadlines and the hourly cap of the turns
+// row actions start. They bound what swipes may cost, so only the owner
+// sets them.
+func IsListAgentKey(path []string) bool {
+	return underOrHolds(path, []string{"surface", "list", "agent"})
+}
+
+// ListAgentChanged reports whether next has different surface.list.agent
+// settings than old.
+func ListAgentChanged(old, next *Config) bool {
+	if old == nil || next == nil {
+		return old != next
+	}
+	return old.Surface.List.Agent != next.Surface.List.Agent
+}
+
+// Bounds of surface.list.agent (0 = the default).
+const (
+	MaxListAgentNowSeconds   = 600
+	MinListAgentSoonSeconds  = 10
+	MaxListAgentSoonSeconds  = 24 * 3600
+	MinListAgentLazySeconds  = 60
+	MaxListAgentLazySeconds  = 7 * 24 * 3600
+	MaxListAgentTurnsPerHour = 120
+)
+
+// Problems lists what is out of bounds, one line each.
+func (a SurfaceListAgentConfig) Problems() []string {
+	var out []string
+	check := func(key string, v, min, max int) {
+		if v != 0 && (v < min || v > max) {
+			out = append(out, fmt.Sprintf("surface.list.agent.%s is %d: use %d to %d, or leave it out for the default", key, v, min, max))
+		}
+	}
+	check("now_seconds", a.NowSeconds, 1, MaxListAgentNowSeconds)
+	check("soon_seconds", a.SoonSeconds, MinListAgentSoonSeconds, MaxListAgentSoonSeconds)
+	check("lazy_seconds", a.LazySeconds, MinListAgentLazySeconds, MaxListAgentLazySeconds)
+	check("turns_per_hour", a.TurnsPerHour, 1, MaxListAgentTurnsPerHour)
+	return out
+}
+
+// underOrHolds reports whether path is want, lies under it, or is a
+// parent object that holds it (case-insensitive).
+func underOrHolds(path, want []string) bool {
 	if len(path) == 0 {
 		return false
 	}

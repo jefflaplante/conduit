@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"conduit/internal/config"
 	"conduit/internal/hoststat"
 	"conduit/internal/surface"
 )
@@ -410,5 +411,45 @@ func TestListAgentStatusCheck(t *testing.T) {
 	c, _ = h.gw.itemActionsCheck(h.now)
 	if c.State != hoststat.Warn || !strings.Contains(c.Detail, "agent overdue by") || !strings.Contains(c.Detail, "2 waiting for the agent") {
 		t.Fatalf("an overdue action: %+v", c)
+	}
+}
+
+// The owner's surface.list.agent settings replace the defaults: the
+// deadlines per urgency and the hourly cap.
+func TestListAgentConfigOverrides(t *testing.T) {
+	h := newAgentHarness(t)
+	h.reply = func(string) string { return "done" }
+	if d := h.gw.itemAgentDelay("now"); d != 5*time.Second || h.gw.itemAgentDelay("soon") != 5*time.Minute ||
+		h.gw.itemAgentDelay("lazy") != 24*time.Hour || h.gw.itemAgentDelay("") != 5*time.Minute || h.gw.itemAgentTurnCap() != 12 {
+		t.Fatalf("defaults: now %v, cap %d", d, h.gw.itemAgentTurnCap())
+	}
+	cfg := *h.gw.currentConfig()
+	cfg.Surface.List.Agent = config.SurfaceListAgentConfig{NowSeconds: 30, SoonSeconds: 60, LazySeconds: 3600, TurnsPerHour: 1}
+	h.gw.reload.live.Store(&cfg)
+	if h.gw.itemAgentDelay("now") != 30*time.Second || h.gw.itemAgentDelay("soon") != time.Minute ||
+		h.gw.itemAgentDelay("lazy") != time.Hour || h.gw.itemAgentTurnCap() != 1 {
+		t.Fatal("the overrides are not read")
+	}
+
+	// now_seconds 30: not handed over at 11 s, handed over at 36 s.
+	first, second := h.opID(), h.opID()
+	h.act(h.owner, "m1", "file", first)
+	h.now = h.now.Add(11 * time.Second)
+	if n := h.pass(); n != 0 {
+		t.Fatal("handed over before the configured deadline")
+	}
+	h.now = h.now.Add(25 * time.Second)
+	if n := h.pass(); n != 1 || h.state(first) != surface.ItemDone {
+		t.Fatalf("at the configured deadline: %d, %s", n, h.state(first))
+	}
+	// turns_per_hour 1: the next due action waits out the hour.
+	h.act(h.owner, "m2", "file", second)
+	h.now = h.now.Add(40 * time.Second)
+	if n := h.pass(); n != 0 || h.state(second) != surface.ItemQueued {
+		t.Fatalf("over the configured cap: %d, %s", n, h.state(second))
+	}
+	h.now = h.now.Add(time.Hour)
+	if n := h.pass(); n != 1 || h.state(second) != surface.ItemDone {
+		t.Fatalf("after the hour: %d, %s", n, h.state(second))
 	}
 }

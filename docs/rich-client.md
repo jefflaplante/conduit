@@ -420,7 +420,12 @@ hand-over the user's Undo still takes an action back.
 
 Limits: one turn per tile at a time, two tiles at once, and at most
 `surface.list.agent.turns_per_hour` turns in an hour over all tiles
-(default 12); what is over waits. No turn starts while the gateway
+(default 12, at most 120); what is over waits. These four settings are
+a cost limit and the owner's alone: `update_config` refuses
+`surface.list.agent` in any form, `KeyRisk` flags it, and a value out of
+bounds (`now_seconds` 1 to 600, `soon_seconds` 10 to 86400,
+`lazy_seconds` 60 to 604800, `turns_per_hour` 1 to 120; 0 or absent is
+the default) fails config validation. No turn starts while the gateway
 drains, a turn in flight at a stop is cancelled, and its batch is handed
 over again after the restart (the attempt counts). While an action
 waits, a row that stays in view carries the quiet waiting mark

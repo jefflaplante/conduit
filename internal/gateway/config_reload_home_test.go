@@ -160,3 +160,26 @@ func TestConfigUpdate_RefusesRetention(t *testing.T) {
 		}
 	}
 }
+
+// How soon and how often swipes on list rows run the agent is a cost
+// limit, and the owner's alone: refused in any form.
+func TestConfigUpdate_RefusesListAgent(t *testing.T) {
+	f := newReloadFixture(t)
+	for _, patch := range []map[string]interface{}{
+		{"surface.list.agent.turns_per_hour": 120.0},
+		{"Surface.List.Agent.Now_Seconds": 1.0},
+		{"surface.list.agent": map[string]interface{}{"soon_seconds": 10.0}},
+		{"surface.list": map[string]interface{}{"agent": map[string]interface{}{"turns_per_hour": 100.0}}},
+		{"surface": map[string]interface{}{"list": map[string]interface{}{"agent": map[string]interface{}{"lazy_seconds": 60.0}}}},
+	} {
+		if _, err := f.gw.PlanConfigUpdate(context.Background(), patch); err == nil || !strings.Contains(err.Error(), "surface.list.agent") || !strings.Contains(err.Error(), "conduit config accept") {
+			t.Errorf("plan %v: err = %v, want the list agent refusal", patch, err)
+		}
+	}
+	if f.file(t) != f.orig {
+		t.Fatal("config file changed")
+	}
+	if _, err := f.gw.PlanConfigUpdate(context.Background(), map[string]interface{}{"surface.max_nodes": 500.0}); err != nil {
+		t.Fatalf("another surface key refused: %v", err)
+	}
+}

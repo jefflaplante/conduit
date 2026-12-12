@@ -85,6 +85,9 @@ func KeyRisk(path []string) string {
 	if IsTapChainsKey(path) {
 		return "the old list of chains a tap may run (no longer used: the owner approves a chain with `conduit chain approve`)"
 	}
+	if IsListAgentKey(path) {
+		return "how soon and how often list row actions run the agent (a cost limit)"
+	}
 	if r, ok := riskSections[strings.ToLower(path[0])]; ok {
 		return r
 	}

@@ -105,6 +105,9 @@ func TestKeyRisk(t *testing.T) {
 		{"Surface.List.Tap_Chains.0", true},
 		{"surface.list", true},
 		{"surface", true},
+		{"surface.list.agent", true},
+		{"surface.list.agent.turns_per_hour", true},
+		{"Surface.List.Agent.Now_Seconds", true},
 		{"surface.max_nodes", false},
 		{"surface.listing", false},
 	} {
@@ -128,5 +131,37 @@ func TestTapChains(t *testing.T) {
 	next.Surface.List.TapChains = []string{"file-mail", "purge-all"}
 	if !TapChainsChanged(&c, &next) || TapChainsChanged(&c, &c) {
 		t.Fatal("TapChainsChanged")
+	}
+}
+
+func TestListAgentConfig(t *testing.T) {
+	var c Config
+	if p := c.Surface.List.Agent.Problems(); len(p) != 0 {
+		t.Fatalf("the defaults have problems: %v", p)
+	}
+	ok := SurfaceListAgentConfig{NowSeconds: 1, SoonSeconds: 60, LazySeconds: 3600, TurnsPerHour: 120}
+	if p := ok.Problems(); len(p) != 0 {
+		t.Fatalf("%+v: %v", ok, p)
+	}
+	for _, bad := range []SurfaceListAgentConfig{
+		{NowSeconds: -1}, {NowSeconds: 601}, {SoonSeconds: 9}, {SoonSeconds: 86401},
+		{LazySeconds: 59}, {LazySeconds: 8 * 24 * 3600}, {TurnsPerHour: -5}, {TurnsPerHour: 121},
+	} {
+		if p := bad.Problems(); len(p) != 1 || !strings.Contains(p[0], "surface.list.agent.") {
+			t.Errorf("%+v: problems = %v", bad, p)
+		}
+	}
+	next := c
+	next.Surface.List.Agent.TurnsPerHour = 100
+	if !ListAgentChanged(&c, &next) || ListAgentChanged(&c, &c) {
+		t.Fatal("ListAgentChanged")
+	}
+	for path, want := range map[string]bool{
+		"surface.list.agent": true, "surface.list.agent.turns_per_hour": true, "surface.list": true, "surface": true,
+		"surface.list.tap_chains": false, "surface.max_nodes": false, "surface.listing": false,
+	} {
+		if got := IsListAgentKey(strings.Split(path, ".")); got != want {
+			t.Errorf("IsListAgentKey(%s) = %v", path, got)
+		}
 	}
 }
