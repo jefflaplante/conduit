@@ -154,6 +154,8 @@ Bind mounts instead: `sudo chown -R 1000:1000 $STAGE/data $STAGE/workspace`,
 or with rootless Podman use `UserNS=keep-id:uid=1000,gid=1000`
 (deploy/podman/README.md).
 
+Helm: see `deploy/helm/conduit/README.md`, "Moving an existing install in" (the chart's `mode=load` replaces the admin pod).
+
 Kubernetes: create the Secret from `$STAGE/conduit.env` and put
 `$STAGE/config.json` into your overlay as `conduit.json`. Apply, then scale to 0 so the volumes
 exist but no gateway runs, and copy through the admin pod

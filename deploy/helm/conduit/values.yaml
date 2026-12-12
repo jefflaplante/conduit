@@ -1,0 +1,96 @@
+# Conduit Helm chart. The same shape as deploy/kubernetes/base: one
+# StatefulSet replica, two ReadWriteOnce volumes (/data, /workspace), the
+# config mounted read-only at /etc/conduit/config.json, secrets from one
+# Secret as environment variables.
+
+image:
+  repository: ghcr.io/jefflaplante/conduit
+  # Pick the variant that has this install's optional tools: latest (core),
+  # full, sre, iot, or toolbox (bash, git, ssh, python3 for skills).
+  tag: ""          # default: the chart's appVersion
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# Resource names. Default: the release name.
+nameOverride: ""
+
+# run:  the gateway.
+# load: the same pod and volumes, but the container only sleeps. Use it to
+#       create the volumes, copy a migrated install into them and approve
+#       the config (`kubectl exec -it <name>-0 -- conduit config accept`)
+#       before the gateway first starts. See README.md.
+mode: run
+
+# Zone for quiet hours, cron schedules and log times.
+timezone: UTC
+
+# The gateway config (the text of conduit.json). Set it with
+#   --set-file config=conduit.json
+# or name a ConfigMap you manage that has the key config.json.
+config: ""
+existingConfigMap: ""
+
+# Secrets as environment variables (ANTHROPIC_API_KEY and every other
+# ${VAR} the config references). Name a Secret you created:
+#   kubectl create secret generic conduit-env --from-env-file=conduit.env
+# or let the chart create it from `env.values` (the values then sit in the
+# release's stored values: prefer an existing Secret).
+env:
+  existingSecret: conduit-env
+  create: false
+  values: {}
+
+service:
+  type: ClusterIP
+  port: 18789
+  annotations: {}
+  # Optional listeners; enable together with the matching config section.
+  https:
+    enabled: false
+    port: 18790
+  ssh:
+    enabled: false
+    port: 2222
+
+# Block storage only (ReadWriteOnce). Not NFS/SMB/CephFS: SQLite's WAL mode
+# needs shared memory and POSIX locks that network file systems do not
+# provide reliably. The claims are kept when the release is uninstalled.
+persistence:
+  data:
+    size: 5Gi
+    storageClass: ""
+  workspace:
+    size: 5Gi
+    storageClass: ""
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    memory: 1Gi
+
+# Size limits of the writable scratch mounts (the root file system is
+# read-only).
+scratch:
+  tmp: 1Gi
+  home: 256Mi
+
+podAnnotations: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}
+
+# Nightly `conduit maintenance run`. The job mounts the gateway's data
+# volume while the gateway runs, so it is pinned to the gateway's node. It
+# cannot work with ReadWriteOncePod volumes.
+maintenance:
+  enabled: false
+  schedule: "30 3 * * *"
+  timeZone: Etc/UTC
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 512Mi

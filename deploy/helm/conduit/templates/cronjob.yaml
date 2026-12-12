@@ -1,0 +1,80 @@
+{{- if and .Values.maintenance.enabled (eq .Values.mode "run") }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "conduit.name" . }}-maintenance
+  labels:
+    {{- include "conduit.labels" . | nindent 4 }}
+spec:
+  schedule: {{ .Values.maintenance.schedule | quote }}
+  timeZone: {{ .Values.maintenance.timeZone }}
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      # 30 min shared budget + up to 60 min for backup_create + the
+      # housekeeping lease wait.
+      activeDeadlineSeconds: 7200
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: conduit
+            app.kubernetes.io/instance: {{ .Release.Name }}
+            app.kubernetes.io/component: maintenance
+        spec:
+          restartPolicy: Never
+          serviceAccountName: {{ include "conduit.name" . }}
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          # Same node as the gateway pod, so the ReadWriteOnce volume can
+          # be mounted twice.
+          affinity:
+            podAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                - topologyKey: kubernetes.io/hostname
+                  labelSelector:
+                    matchLabels:
+                      {{- include "conduit.selector" . | nindent 22 }}
+          {{- with .Values.imagePullSecrets }}
+          imagePullSecrets:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          securityContext:
+            {{- include "conduit.podSecurityContext" . | nindent 12 }}
+          containers:
+            - name: maintenance
+              image: {{ include "conduit.image" . }}
+              imagePullPolicy: {{ .Values.image.pullPolicy }}
+              args: ["maintenance", "run"]
+              env:
+                - name: TZ
+                  value: {{ .Values.timezone | quote }}
+              envFrom:
+                - secretRef:
+                    name: {{ include "conduit.envSecret" . }}
+              securityContext:
+                {{- include "conduit.containerSecurityContext" . | nindent 16 }}
+              resources:
+                {{- toYaml .Values.maintenance.resources | nindent 16 }}
+              volumeMounts:
+                - name: data
+                  mountPath: /data
+                - name: config
+                  mountPath: /etc/conduit
+                  readOnly: true
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: data
+              persistentVolumeClaim:
+                claimName: data-{{ include "conduit.name" . }}-0
+            - name: config
+              configMap:
+                name: {{ include "conduit.configMap" . }}
+            - name: tmp
+              emptyDir: {}
+{{- end }}
