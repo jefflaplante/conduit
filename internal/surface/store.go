@@ -142,6 +142,9 @@ type Store struct {
 	// names (list_handlers.go). Nil allows none. Asked when a scene is
 	// written, never when one is loaded or restated by the gateway.
 	tapChain TapChainGate
+	// itemResolver is the agent's side of the row action queue
+	// (list_items.go); set on the home store only.
+	itemResolver ItemActionResolver
 }
 
 // SetTapChains installs the gate for list actions that name a chain.

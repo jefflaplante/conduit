@@ -1,0 +1,20 @@
+{
+  "type": "list",
+  "id": "inbox",
+  "empty": "Inbox zero",
+  "action_instructions": "file: move the message to the Filed folder by its ref. star: star it at the source. later: add it to the reading list.",
+  "actions": [
+    {"id": "file", "label": "File", "agent": true, "urgency": "now", "icon": "folder", "tone": "ok", "effect": "remove"},
+    {"id": "star", "label": "Star", "agent": true, "icon": "star", "tone": "warn",
+     "effect": "set", "set": {"flagged": true}, "alt_label": "Unstar"},
+    {"id": "later", "label": "Read later", "agent": true, "urgency": "lazy", "icon": "clock", "effect": "keep"},
+    {"id": "read", "label": "Read", "local": true, "icon": "envelope-open",
+     "effect": "set", "set": {"unread": false}, "alt_label": "Unread", "alt_icon": "envelope"}
+  ],
+  "leading": ["read", "star"],
+  "trailing": ["file", "later"],
+  "items": [
+    {"id": "m1", "ref": "msg-0001", "title": "Acme Billing", "subtitle": "Invoice for January", "meta": "9:41", "unread": true},
+    {"id": "m2", "ref": "msg-0002", "title": "Rex", "subtitle": "Lunch?", "meta": "Tue"}
+  ]
+}

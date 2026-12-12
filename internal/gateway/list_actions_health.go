@@ -39,6 +39,10 @@ const (
 type itemCounts struct {
 	waiting, failed int
 	oldestWaiting   time.Time
+	// forAgent waits for the agent (not in waiting); agentDue is the
+	// earliest deadline among those not yet handed over.
+	forAgent int
+	agentDue time.Time
 }
 
 func (q *itemQueue) counts() (itemCounts, error) {
@@ -47,14 +51,19 @@ func (q *itemQueue) counts() (itemCounts, error) {
 	if err != nil {
 		return c, err
 	}
-	var oldest *string
+	var oldest, due *string
 	err = db.QueryRow(`SELECT
-		COALESCE(SUM(state IN ('queued', 'claimed')), 0),
+		COALESCE(SUM(state IN ('queued', 'claimed') AND tier != 'agent'), 0),
 		COALESCE(SUM(state = 'failed' AND settled = 0), 0),
-		MIN(CASE WHEN state IN ('queued', 'claimed') THEN enqueued_at END)
-		FROM surface_item_actions`).Scan(&c.waiting, &c.failed, &oldest)
+		MIN(CASE WHEN state IN ('queued', 'claimed') AND tier != 'agent' THEN enqueued_at END),
+		COALESCE(SUM(state IN ('queued', 'claimed') AND tier = 'agent'), 0),
+		MIN(CASE WHEN state = 'queued' AND tier = 'agent' THEN not_before END)
+		FROM surface_item_actions`).Scan(&c.waiting, &c.failed, &oldest, &c.forAgent, &due)
 	if err != nil {
 		return c, err
+	}
+	if due != nil {
+		c.agentDue, _ = database.ParseStoredTime(*due)
 	}
 	if oldest != nil {
 		c.oldestWaiting, _ = database.ParseStoredTime(*oldest)
@@ -94,6 +103,9 @@ func (g *Gateway) itemActionsCheck(now time.Time) (hoststat.Check, bool) {
 	if !counts.oldestWaiting.IsZero() && now.Sub(counts.oldestWaiting) > itemQueuedWarnAge {
 		warn = append(warn, fmt.Sprintf("oldest waiting for %s", now.Sub(counts.oldestWaiting).Round(time.Second)))
 	}
+	if !counts.agentDue.IsZero() && now.Sub(counts.agentDue) > itemAgentOverdue {
+		warn = append(warn, fmt.Sprintf("agent overdue by %s", now.Sub(counts.agentDue).Round(time.Second)))
+	}
 	parts := append(crit, warn...)
 	switch {
 	case len(crit) > 0:
@@ -102,6 +114,9 @@ func (g *Gateway) itemActionsCheck(now time.Time) (hoststat.Check, bool) {
 		c.State = hoststat.Warn
 	}
 	parts = append(parts, fmt.Sprintf("%d waiting", counts.waiting))
+	if counts.forAgent > 0 {
+		parts = append(parts, fmt.Sprintf("%d waiting for the agent", counts.forAgent))
+	}
 	c.Detail = strings.Join(parts, "; ")
 	return c, true
 }

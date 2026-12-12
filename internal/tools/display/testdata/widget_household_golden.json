@@ -1,9 +1,9 @@
 {
-  "description": "Pin small, persistent widgets to the user's interface (a rich client's dock). A Display section in your instructions says when a rich client is attached to this conversation and whether it shows the home screen; home tiles can be updated either way, because they are saved. Use a widget for something worth keeping in view across turns: an on-call status, a deploy's progress, a number being watched. Widgets stay until removed, so keep them few and current, and remove one when it stops being useful. `put` creates or replaces a widget by id, `patch` swaps one node inside it, `remove` unpins it, `clear` unpins all, `list` shows what is pinned. Widget scenes use the same node types as the Canvas tool; keep them compact (a metric, a gauge, a short status_list). `describe` returns the properties of the node types in `nodes` and the guide in `guide` (home, layout, links, lists, prose, views, weather), exactly as on the Canvas tool: use it before you first build with a node type, and read guide `weather` before a weather tile. Link what a tile shows to its source: a news tile is a stack of `link` nodes (headline as label, the story's own address as href, the outlet as detail), and any node, timeline event, status_list item or table row can carry an address the user opens in their browser. The home screen is yours to arrange when the user asks: a widget with slot `home` is a tile on the client's home screen. Home tiles belong to the gateway, not to this conversation: they are saved, survive restarts and show on all of the owner's devices. The client starts with built-in tiles whose ids are weather, calendar, markets, news, system; put a widget with one of those ids to fill or redesign that tile, put any other id to add a tile, set `order` to arrange tiles (lowest first), set `span` to make a tile 2, 3 or 4 columns wide when its content needs the room (a table with several columns, a list of long lines; a tile is one column, roughly 40 characters, by default), and put with `hidden` true to take a tile off the home screen (remove the widget to bring a built-in tile back). To keep a home tile current, pass `refresh_every` (5m, 10m, 15m, 20m, 30m, 1h, 2h, 3h, 4h, 6h, 8h, 12h, 1d, or a five-field cron expression) with `refresh_instructions` saying what to fetch and how to show it; the gateway then re-runs you on that schedule to update the tile. Each refresh is a full turn, so choose the slowest interval that keeps the tile useful. `refresh_every` \"off\" stops it; a put without it leaves the schedule as it is. The home screen has 1 to 9 pages: `pages` lists them, `page_set` adds, renames or moves one, `page_remove` removes one; `put` with `page` puts a tile on a page (without `page` or `order` it keeps them) and `place` moves a tile (built-in ones too) without restating it. A page is named by id, number or name. `save`/`show`/`save_page`/`show_page`: saved views; `patch` with `data` updates a home tile's fields (guide `views`). `share` with `id` and `shared` true shows a home tile to the household's members, read-only, after the owner confirms; `shared` false stops it. Only when the user asks, in a live conversation.",
+  "description": "Pin small, persistent widgets to the user's interface (a rich client's dock). A Display section in your instructions says when a rich client is attached to this conversation and whether it shows the home screen; home tiles can be updated either way, because they are saved. Use a widget for something worth keeping in view across turns: an on-call status, a deploy's progress, a number being watched. Widgets stay until removed, so keep them few and current, and remove one when it stops being useful. `put` creates or replaces a widget by id, `patch` swaps one node inside it, `remove` unpins it, `clear` unpins all, `list` shows what is pinned. Widget scenes use the same node types as the Canvas tool; keep them compact (a metric, a gauge, a short status_list). `describe` returns the properties of the node types in `nodes` and the guide in `guide` (home, layout, links, lists, prose, views, weather), exactly as on the Canvas tool: use it before you first build with a node type, and read guide `weather` before a weather tile. Link what a tile shows to its source: a news tile is a stack of `link` nodes (headline as label, the story's own address as href, the outlet as detail), and any node, timeline event, status_list item or table row can carry an address the user opens in their browser. The home screen is yours to arrange when the user asks: a widget with slot `home` is a tile on the client's home screen. Home tiles belong to the gateway, not to this conversation: they are saved, survive restarts and show on all of the owner's devices. The client starts with built-in tiles whose ids are weather, calendar, markets, news, system; put a widget with one of those ids to fill or redesign that tile, put any other id to add a tile, set `order` to arrange tiles (lowest first), set `span` to make a tile 2, 3 or 4 columns wide when its content needs the room (a table with several columns, a list of long lines; a tile is one column, roughly 40 characters, by default), and put with `hidden` true to take a tile off the home screen (remove the widget to bring a built-in tile back). To keep a home tile current, pass `refresh_every` (5m, 10m, 15m, 20m, 30m, 1h, 2h, 3h, 4h, 6h, 8h, 12h, 1d, or a five-field cron expression) with `refresh_instructions` saying what to fetch and how to show it; the gateway then re-runs you on that schedule to update the tile. Each refresh is a full turn, so choose the slowest interval that keeps the tile useful. `refresh_every` \"off\" stops it; a put without it leaves the schedule as it is. The home screen has 1 to 9 pages: `pages` lists them, `page_set` adds, renames or moves one, `page_remove` removes one; `put` with `page` puts a tile on a page (without `page` or `order` it keeps them) and `place` moves a tile (built-in ones too) without restating it. A page is named by id, number or name. `save`/`show`/`save_page`/`show_page`: saved views; `patch` with `data` updates a home tile's fields (guide `views`). `pending`/`resolve`: the list row actions you handle yourself (`agent: true`; guide `lists`). `share` with `id` and `shared` true shows a home tile to the household's members, read-only, after the owner confirms; `shared` false stops it. Only when the user asks, in a live conversation.",
   "parameters": {
     "properties": {
       "action": {
-        "description": "put: create or replace widget `id` with `root`. patch: replace node `node_id` inside widget `id` with `node`, or `data` for a home tile's fields. remove: unpin widget `id`. clear: unpin all. list: return pinned widgets. describe: return the properties of the node types in `nodes` and the guide in `guide`. Home only: place: move tile `id` to `page`/`order`/`span`. pages: list pages. page_set: add page `name` (at `number`), or with `page` rename/move it. page_remove: remove `page` (tiles go to page 1). save, show, save_page, show_page: saved views (guide views). share: show home tile `id` to the household's members (`shared` true, after the owner confirms) or stop (`shared` false).",
+        "description": "put: create or replace widget `id` with `root`. patch: replace node `node_id` inside widget `id` with `node`, or `data` for a home tile's fields. remove: unpin widget `id`. clear: unpin all. list: return pinned widgets. describe: return the properties of the node types in `nodes` and the guide in `guide`. Home only: place: move tile `id` to `page`/`order`/`span`. pages: list pages. page_set: add page `name` (at `number`), or with `page` rename/move it. page_remove: remove `page` (tiles go to page 1). save, show, save_page, show_page: saved views (guide views). pending: list row actions waiting for you, on home tile `id` or all. resolve: end them with `results` (guide lists). share: show home tile `id` to the household's members (`shared` true, after the owner confirms) or stop (`shared` false).",
         "enum": [
           "put",
           "patch",
@@ -19,6 +19,8 @@
           "show",
           "save_page",
           "show_page",
+          "pending",
+          "resolve",
           "share"
         ],
         "type": "string"
@@ -96,6 +98,32 @@
       "refresh_instructions": {
         "description": "Home tiles only (put): what the refreshing turn should fetch and how the tile should show it. Required the first time refresh_every is set.",
         "type": "string"
+      },
+      "results": {
+        "description": "resolve only: one entry per row action you were handed. status \"done\": carried out. status \"failed\": not carried out, with `reason`, one short sentence the owner reads on the row.",
+        "items": {
+          "properties": {
+            "op_id": {
+              "type": "string"
+            },
+            "reason": {
+              "type": "string"
+            },
+            "status": {
+              "enum": [
+                "done",
+                "failed"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "op_id",
+            "status"
+          ],
+          "type": "object"
+        },
+        "type": "array"
       },
       "root": {
         "description": "Root node of the widget scene (put only).",

@@ -52,6 +52,7 @@ func (h *listHarness) wire(gw *Gateway) {
 	gw.initItemActions(func() *sql.DB { return h.db })
 	if gw.surface != nil {
 		gw.surface.SetTapChains(tapChainGate{gw})
+		gw.surface.SetItemActionResolver(itemResolver{gw})
 	}
 	gw.itemActions.q.now = func() time.Time { return h.now }
 	gw.actionMQTT.audit = policy.New(config.ToolPolicyConfig{}.Resolve(nil), h.audit)

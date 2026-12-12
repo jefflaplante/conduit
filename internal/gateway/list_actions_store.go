@@ -60,9 +60,15 @@ const (
 
 func (e itemEntry) overlay() surface.ItemEntry {
 	out := surface.ItemEntry{OpID: e.OpID, Action: e.Action, Effect: e.Effect, Flags: e.Flags, State: e.State}
+	out.Wait = e.Tier == itemTierAgent
 	if e.State == surface.ItemFailed {
 		out.Reason = itemFailedReason
-		if strings.Contains(e.Error, itemChainGateMark) {
+		switch {
+		case e.Tier == itemTierAgent && e.Error != "":
+			// The agent's own reason, written for the owner and bounded
+			// (cleanAgentReason).
+			out.Reason = e.Error
+		case strings.Contains(e.Error, itemChainGateMark):
 			out.Reason = itemChainGateReason
 		}
 	}
@@ -235,7 +241,9 @@ func (q *itemQueue) cancel(opID string) (*itemEntry, bool, error) {
 const itemLease = 10 * time.Minute
 
 // claimDue claims, for every tile, its oldest waiting entry when that
-// entry's time has come and no entry of the tile is in flight. Entries of
+// entry's time has come and no entry of the tile is in flight. Entries
+// that wait for the agent are not the worker's and do not hold up the
+// others (list_actions_agent_store.go). Entries of
 // a tile run strictly in the order they were queued: a later entry never
 // passes an earlier one that is still waiting.
 func (q *itemQueue) claimDue() ([]itemEntry, error) {
@@ -245,7 +253,7 @@ func (q *itemQueue) claimDue() ([]itemEntry, error) {
 	}
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	open, err := q.query(`WHERE state IN ('queued', 'claimed')`)
+	open, err := q.query(`WHERE state IN ('queued', 'claimed') AND tier != 'agent'`)
 	if err != nil {
 		return nil, err
 	}
@@ -438,7 +446,7 @@ func (q *itemQueue) nextWake(ttl time.Duration) time.Time {
 			next = t
 		}
 	}
-	open, err := q.query(`WHERE state IN ('queued', 'claimed')`)
+	open, err := q.query(`WHERE state IN ('queued', 'claimed') AND tier != 'agent'`)
 	if err != nil {
 		return next
 	}

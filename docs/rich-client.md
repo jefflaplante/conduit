@@ -300,16 +300,23 @@ the user to act on rows must put the list as a home tile; the node's
 ignored there.
 
 **Handlers.** Every action carries exactly one handler. None of them
-starts an agent turn or raises an approval prompt: what would need one
-is refused. When a handler succeeds the gateway writes the effect into
-the stored tile (`remove` takes the row out, `set` writes the flags,
-`keep` only marks the row while it waits).
+raises an approval prompt: what would need one is refused. Only `agent`
+starts an agent turn, and never one per swipe. When a handler succeeds
+the gateway writes the effect into the stored tile (`remove` takes the
+row out, `set` writes the flags, `keep` only marks the row while it
+waits).
 
 | Handler | What runs |
 |---|---|
 | `local: true` | Nothing but the effect: a local action changes the tile and never the mail or ticket behind it. |
 | `mqtt: {topic, payload}` | One publish (`gateway/list_actions_handlers.go`). Topic and payload may contain `{{item.id}}`, `{{item.ref}}` and `{{op_id}}`, written exactly so; any other `{{` is refused, and an action that uses `{{item.ref}}` needs a `ref` on every item. All three values have id-like alphabets, so a row cannot widen a topic or break out of a JSON payload, and the filled-in publish is validated again for each row. |
 | `chain: "name"` | The saved chain of that name (`<workspace>/chains`), with the variables `item_id`, `ref` and `op_id`. |
+| `agent: true` | The agent, later: the action waits and is handed over in one background turn per tile (below). |
+
+Which to pick: `local` for pure display state; `agent` for anything that
+must happen at the source (the default for something new: no step by the
+owner, but slower and it costs a turn); `chain` when it must be instant,
+which needs the owner's approval once.
 
 An `mqtt` action runs under exactly the rules of a tap on an action node
 with an `mqtt` binding: `mqtt.publish_allowed`, a topic exempt from
@@ -366,6 +373,62 @@ then tiles that name it keep loading and their action is refused when
 swiped. Open decision: any enabled tool may be a step, as before; a
 "classified tools only" rule would break plain file-writing chains and was
 not added.
+
+**Actions the agent handles** (`gateway/list_actions_agent.go`,
+`list_actions_agent_store.go`). An `agent: true` action is taken like any
+other: the row changes at once, Undo works, the op id makes a resend
+harmless. It then waits in `surface_item_actions` (tier `agent`); the
+worker never runs it, and it does not hold up the tile's other actions.
+`urgency` on the action is a deadline, not a priority:
+
+| `urgency` | The agent is run for the tile no later than | Config (`surface.list.agent`) |
+|---|---|---|
+| `now` | 5 seconds after the undo window, so a burst of swipes is one batch | `now_seconds` |
+| `soon` (default) | 5 minutes after it | `soon_seconds` |
+| `lazy` | the tile's next scheduled refresh, or 24 hours | `lazy_seconds` |
+
+When the earliest deadline on a tile comes, the gateway runs **one**
+background turn for that tile with everything of the tile that is past
+its undo window, oldest first, whatever its urgency (at most 50 in one
+turn; the rest goes next). The turn is the owner's, in a session of its
+own, never in a chat session, and not interactive (source `cron`, like a
+tile refresh): a tool that needs approval is refused by its own gate and
+the policy table's `ask` becomes `deny`. That is intended. The agent is
+told to resolve such an action as failed with a reason the user can read,
+or to handle it when the user next talks to it.
+
+The prompt is written by the gateway: the tile's id and title, the list's
+`action_instructions` (an optional string on the list node, up to 2000
+characters, in which the agent says what each of its actions means; it is
+the only memory that turn has of why the list exists), the waiting
+entries (op id, list, item, ref, action, effect, time), and the rows'
+title and subtitle from the stored tile inside the untrusted-content
+envelope.
+
+The agent ends each action with `Widget` action `resolve` and
+`results: [{op_id, status: "done"}]` or `{op_id, status: "failed",
+reason}`. `done` writes the effect into the stored tile and settles the
+row. `failed` brings the row back with the failed mark, the agent's
+reason (one line, 120 characters) and Retry, like a failed chain.
+`resolve` is idempotent ("already done"), refuses an op that is not an
+agent action, and works from any owner turn that may write the home
+screen, so the agent can also clear the queue while chatting; `Widget`
+action `pending` lists what waits (for tile `id`, or all). What a turn
+leaves unresolved is handed over again a minute later, three times at
+most, and then failed with "The agent did not handle it". Until the
+hand-over the user's Undo still takes an action back.
+
+Limits: one turn per tile at a time, two tiles at once, and at most
+`surface.list.agent.turns_per_hour` turns in an hour over all tiles
+(default 12); what is over waits. No turn starts while the gateway
+drains, a turn in flight at a stop is cancelled, and its batch is handed
+over again after the restart (the attempt counts). While an action
+waits, a row that stays in view carries the quiet waiting mark
+(`pending` in its item state, beside the flags of a `set`); a removed
+row just stays gone. The `list_actions` status check counts these apart
+("N waiting for the agent") and warns when one is more than 10 minutes
+past its deadline. The frames are unchanged, so the capability is still
+`surface.list.v1`.
 
 A chain that runs the `Chain`
 tool is not accepted. Each step is judged by the tool policy table

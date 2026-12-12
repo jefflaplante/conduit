@@ -38,6 +38,7 @@ func (g *Gateway) initSurfaceHome(hub *surface.Hub) {
 	// on the hub in hand: g.surface is not assigned until initSurface
 	// returns.
 	hub.SetTapChains(tapChainGate{g})
+	hub.SetItemActionResolver(itemResolver{g})
 	g.warnTapChainsKey()
 	hub.SetRefreshScheduler(homeRefresher{g: g})
 	hub.SetHomeLoadWarner(func(ids []string) {

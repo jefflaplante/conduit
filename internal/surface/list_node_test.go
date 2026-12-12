@@ -74,8 +74,11 @@ func TestListNodeValidation(t *testing.T) {
 		{"local not a bool", `{"type":"list","id":"l","actions":[{"id":"a","label":"A","local":"yes"}],"items":[]}`, "root.actions[0].local"},
 		{"actions without a list id", `{"type":"list","actions":[{"id":"a","label":"A","local":true}],"items":[]}`, "root.id"},
 		{"undo not a bool", `{"type":"list","id":"l","actions":[{"id":"a","label":"A","local":true,"undo":0}],"items":[]}`, "root.actions[0].undo"},
-		{"urgency", `{"type":"list","id":"l","actions":[{"id":"a","label":"A","local":true,"urgency":"now"}],"items":[]}`, "root.actions[0].urgency"},
-		{"action_instructions", listWith(`"action_instructions":"x"`), "root.action_instructions"},
+		{"urgency without agent", `{"type":"list","id":"l","actions":[{"id":"a","label":"A","local":true,"urgency":"now"}],"items":[]}`, "root.actions[0].urgency"},
+		{"agent action", `{"type":"list","id":"l","action_instructions":"file: move the message to Filed","actions":[{"id":"file","label":"File","agent":true,"urgency":"now","effect":"remove"}],"items":[]}`, ""},
+		{"action_instructions too long", listWith(`"action_instructions":"` + strings.Repeat("x", MaxListActionInstructions+1) + `"`), "root.action_instructions"},
+		{"agent and local", `{"type":"list","id":"l","actions":[{"id":"a","label":"A","local":true,"agent":true}],"items":[]}`, "root.actions[0]"},
+		{"bad urgency", `{"type":"list","id":"l","actions":[{"id":"a","label":"A","agent":true,"urgency":"asap"}],"items":[]}`, "root.actions[0].urgency"},
 
 		{"leading names no action", listWith(`"leading":["nope"]`), "root.leading[0]"},
 		{"trailing names no action", listWith(`"trailing":["archive","nope"]`), "root.trailing[1]"},
@@ -101,6 +104,33 @@ func TestListNodeValidation(t *testing.T) {
 		case tc.err != "" && !strings.HasPrefix(err.Error(), tc.err+":"):
 			t.Errorf("%s: err = %v, want one at %s", tc.name, err, tc.err)
 		}
+	}
+}
+
+// A list whose actions the agent handles; shared with the Aegis tests too.
+func TestListAgentFixture(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("testdata", "list_agent.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	node := mustNode(t, string(raw))
+	if _, err := Validate(node, DefaultLimits()); err != nil {
+		t.Fatalf("Validate: %v", err)
+	}
+	for action, want := range map[string]string{"file": ListUrgencyNow, "star": ListUrgencySoon, "later": ListUrgencyLazy} {
+		decl, code := ListAction(node, "inbox", "m1", action, nil)
+		if code != "" || !decl.Agent || decl.Urgency != want || decl.Local {
+			t.Errorf("%s = %+v (%s), want an agent action with urgency %s", action, decl, code, want)
+		}
+	}
+	if decl, _ := ListAction(node, "inbox", "m1", "read", nil); decl.Agent || decl.Urgency != "" || !decl.Local {
+		t.Errorf("read = %+v", decl)
+	}
+	if got := ListActionInstructions(node, "inbox"); !strings.HasPrefix(got, "file: move the message") {
+		t.Errorf("action_instructions = %q", got)
+	}
+	if !HasListActions(node) {
+		t.Error("HasListActions is false")
 	}
 }
 
@@ -165,9 +195,9 @@ func TestListIconsAndDocs(t *testing.T) {
 			t.Errorf("describe list lacks %q:\n%s", want, d)
 		}
 	}
-	for _, binding := range []string{"urgency="} {
-		if strings.Contains(d, binding) {
-			t.Errorf("describe list offers %q, which nothing runs yet", binding)
+	for _, want := range []string{"agent=bool", "urgency=now|soon|lazy", "action_instructions=", `Widget action "resolve"`, `Widget action "pending"`, "Needs your approval"} {
+		if !strings.Contains(d, want) {
+			t.Errorf("describe list lacks %q:\n%s", want, d)
 		}
 	}
 }

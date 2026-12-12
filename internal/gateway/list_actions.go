@@ -86,6 +86,9 @@ type itemActions struct {
 	// runMu serializes passes over the queue (the worker's and a test's).
 	runMu sync.Mutex
 
+	// agent is the hand-over of `agent: true` actions (list_actions_agent.go).
+	agent itemAgent
+
 	mu        sync.Mutex
 	cancel    context.CancelFunc
 	done      chan struct{}
@@ -257,10 +260,16 @@ func (g *Gateway) handleSurfaceItemAction(client *Client, msg *protocol.SurfaceI
 	if !decl.Undo {
 		window = 0
 	}
+	// An action for the agent waits past the undo window for as long as
+	// its urgency allows: not_before is its deadline.
+	due := now.Add(window)
+	if tier == itemTierAgent {
+		due = due.Add(g.itemAgentDelay(decl.Urgency))
+	}
 	known, code, err := ia.q.enqueue(itemEntry{
 		OpID: opID, WidgetID: msg.WidgetID, NodeID: msg.NodeID, ItemID: msg.ItemID,
 		Action: decl.ID, Ref: decl.Ref, Tier: tier, Binding: binding, Effect: decl.Effect, Flags: decl.Flags,
-		EnqueuedAt: now, NotBefore: now.Add(window), Client: client.ClientName(),
+		EnqueuedAt: now, NotBefore: due, Client: client.ClientName(),
 	})
 	switch {
 	case err != nil:

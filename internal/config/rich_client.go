@@ -27,6 +27,22 @@ type SurfaceListConfig struct {
 	// approve`). The key is still parsed, so an existing config loads, and
 	// update_config still refuses it (IsTapChainsKey).
 	TapChains []string `json:"tap_chains,omitempty"`
+	// Agent bounds the row actions the agent handles (`agent: true`).
+	Agent SurfaceListAgentConfig `json:"agent,omitempty"`
+}
+
+// SurfaceListAgentConfig is surface.list.agent. A zero field means its
+// default.
+type SurfaceListAgentConfig struct {
+	// NowSeconds, SoonSeconds and LazySeconds are how long after the undo
+	// window an action of that urgency may wait before the agent is run
+	// for its tile. Defaults 5, 300 and 86400.
+	NowSeconds  int `json:"now_seconds,omitempty"`
+	SoonSeconds int `json:"soon_seconds,omitempty"`
+	LazySeconds int `json:"lazy_seconds,omitempty"`
+	// TurnsPerHour caps the agent turns row actions may start in an hour,
+	// over all tiles; what is over waits. Default 12.
+	TurnsPerHour int `json:"turns_per_hour,omitempty"`
 }
 
 // TapChainAllowed reports whether name is in surface.list.tap_chains

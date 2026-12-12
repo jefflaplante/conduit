@@ -75,6 +75,8 @@ var listNodeSpec = nodeSpec{props: map[string]propSpec{
 		"undo":      boolean(),
 		"mqtt":      {kind: kindListMQTT},
 		"chain":     {kind: kindListChain},
+		"agent":     boolean(),
+		"urgency":   enum(ListUrgencies...),
 	}),
 	"leading":  {kind: kindStrings},
 	"trailing": {kind: kindStrings},
@@ -97,7 +99,24 @@ var listNodeSpec = nodeSpec{props: map[string]propSpec{
 	}),
 	"empty":    str(false),
 	"max_rows": rng(false, 1, 50),
+	// What each agent-handled action means, in the agent's own words: it
+	// is given back when the waiting actions are handed over.
+	"action_instructions": longText(false),
 }}
+
+// ListUrgencies are the values of an agent action's `urgency`: how long a
+// swipe may wait before the agent is run for it. A deadline, not a
+// priority.
+var ListUrgencies = []string{ListUrgencyNow, ListUrgencySoon, ListUrgencyLazy}
+
+const (
+	ListUrgencyNow  = "now"
+	ListUrgencySoon = "soon"
+	ListUrgencyLazy = "lazy"
+)
+
+// MaxListActionInstructions bounds a list's action_instructions.
+const MaxListActionInstructions = 2000
 
 // validateListFlags checks an action's `set`: an object of row flags, each
 // true or false, at least one.
@@ -157,17 +176,21 @@ func validateList(n Node, path string) error {
 		local, _ := a["local"].(bool)
 		_, hasMQTT := a["mqtt"]
 		_, hasChain := a["chain"]
+		byAgent, _ := a["agent"].(bool)
 		handlers := 0
-		for _, on := range []bool{local, hasMQTT, hasChain} {
+		for _, on := range []bool{local, hasMQTT, hasChain, byAgent} {
 			if on {
 				handlers++
 			}
 		}
 		switch {
 		case handlers == 0:
-			return verr(apath, "needs a handler, one of: `local: true` (the gateway applies the effect itself), `mqtt` {topic, payload}, or `chain` (a saved chain the owner allowed taps to run). Actions handled by the agent are not available yet")
+			return verr(apath, "needs a handler, one of: `agent: true` (you are run for it, with no step by the owner), `local: true` (the gateway applies the effect itself), `mqtt` {topic, payload}, or `chain` (a saved chain the owner approved)")
 		case handlers > 1:
-			return verr(apath, "has more than one handler: give exactly one of `local: true`, `mqtt` and `chain`")
+			return verr(apath, "has more than one handler: give exactly one of `agent: true`, `local: true`, `mqtt` and `chain`")
+		}
+		if _, has := a["urgency"]; has && !byAgent {
+			return verr(apath+".urgency", "is only for an action with `agent: true`")
 		}
 		if b := listActionMQTT(a); b != nil && (strings.Contains(b.Topic, "{{item.ref}}") || strings.Contains(b.Payload, "{{item.ref}}")) {
 			usesRef = append(usesRef, id)
@@ -214,6 +237,9 @@ func validateList(n Node, path string) error {
 	}
 	if err := edges(n, path); err != nil {
 		return err
+	}
+	if text, _ := n["action_instructions"].(string); len([]rune(text)) > MaxListActionInstructions {
+		return verr(path+".action_instructions", "is longer than %d characters", MaxListActionInstructions)
 	}
 	seen := map[string]struct{}{}
 	items, _ := n["items"].([]interface{})

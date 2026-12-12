@@ -54,6 +54,16 @@ func (g *Gateway) stopItemActions(ctx context.Context) {
 	case <-done:
 	case <-ctx.Done():
 		g.logger.Warn("list row actions: the worker did not stop in time", "component", "surface")
+		return
+	}
+	// The agent's turns were cancelled with the worker; wait for them to
+	// put their batches down.
+	turns := make(chan struct{})
+	go func() { ia.agent.wg.Wait(); close(turns) }()
+	select {
+	case <-turns:
+	case <-ctx.Done():
+		g.logger.Warn("list row actions: an agent turn did not stop in time", "component", "surface")
 	}
 }
 
@@ -68,6 +78,11 @@ func (g *Gateway) itemWorker(ctx context.Context) {
 			continue // more may have come due behind what just ran
 		}
 		wait := itemIdleWait
+		if _, next := g.startItemAgentTurns(ctx); !next.IsZero() {
+			if d := next.Sub(ia.q.now()); d < wait {
+				wait = d
+			}
+		}
 		if next := ia.q.nextWake(ia.tombstoneTTL); !next.IsZero() {
 			if d := next.Sub(ia.q.now()); d < wait {
 				wait = d

@@ -136,6 +136,9 @@ func (g *Gateway) planItemHandler(decl surface.ListActionDecl, itemID, opID stri
 	switch {
 	case decl.Local:
 		return itemTierLocal, "", "", ""
+	case decl.Agent:
+		raw, _ := json.Marshal(itemAgentBinding{Urgency: decl.Urgency})
+		return itemTierAgent, string(raw), "", ""
 	case decl.MQTT != nil:
 		b, err := surface.ExpandListMQTT(*decl.MQTT, itemID, decl.Ref, opID)
 		if err != nil {

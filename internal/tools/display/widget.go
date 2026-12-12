@@ -28,7 +28,7 @@ func NewWidgetTool(services *types.ToolServices) types.Tool {
 	return &WidgetTool{hub: services.Surface, approvals: services.Approvals}
 }
 
-var widgetActions = []string{"put", "patch", "remove", "clear", "list", "describe", "place", "pages", "page_set", "page_remove", "save", "show", "save_page", "show_page"}
+var widgetActions = []string{"put", "patch", "remove", "clear", "list", "describe", "place", "pages", "page_set", "page_remove", "save", "show", "save_page", "show_page", "pending", "resolve"}
 
 func (t *WidgetTool) Name() string { return "Widget" }
 
@@ -47,7 +47,8 @@ func (t *WidgetTool) Description() string {
 		"To keep a home tile current, pass `refresh_every` (5m, 10m, 15m, 20m, 30m, 1h, 2h, 3h, 4h, 6h, 8h, 12h, 1d, or a five-field cron expression) with `refresh_instructions` saying what to fetch and how to show it; the gateway then re-runs you on that schedule to update the tile. " +
 		"Each refresh is a full turn, so choose the slowest interval that keeps the tile useful. `refresh_every` \"off\" stops it; a put without it leaves the schedule as it is. " +
 		"The home screen has 1 to 9 pages: `pages` lists them, `page_set` adds, renames or moves one, `page_remove` removes one; `put` with `page` puts a tile on a page (without `page` or `order` it keeps them) and `place` moves a tile (built-in ones too) without restating it. A page is named by id, number or name. " +
-		"`save`/`show`/`save_page`/`show_page`: saved views; `patch` with `data` updates a home tile's fields (guide `views`)."
+		"`save`/`show`/`save_page`/`show_page`: saved views; `patch` with `data` updates a home tile's fields (guide `views`). " +
+		"`pending`/`resolve`: the list row actions you handle yourself (`agent: true`; guide `lists`)."
 }
 
 // MemberHomeDescription implements types.MemberHomeToolDefinition: the
@@ -90,7 +91,7 @@ func (t *WidgetTool) Parameters() map[string]interface{} {
 		"action": map[string]interface{}{
 			"type":        "string",
 			"enum":        widgetActions,
-			"description": "put: create or replace widget `id` with `root`. patch: replace node `node_id` inside widget `id` with `node`, or `data` for a home tile's fields. remove: unpin widget `id`. clear: unpin all. list: return pinned widgets. describe: return the properties of the node types in `nodes` and the guide in `guide`. Home only: place: move tile `id` to `page`/`order`/`span`. pages: list pages. page_set: add page `name` (at `number`), or with `page` rename/move it. page_remove: remove `page` (tiles go to page 1). save, show, save_page, show_page: saved views (guide views).",
+			"description": "put: create or replace widget `id` with `root`. patch: replace node `node_id` inside widget `id` with `node`, or `data` for a home tile's fields. remove: unpin widget `id`. clear: unpin all. list: return pinned widgets. describe: return the properties of the node types in `nodes` and the guide in `guide`. Home only: place: move tile `id` to `page`/`order`/`span`. pages: list pages. page_set: add page `name` (at `number`), or with `page` rename/move it. page_remove: remove `page` (tiles go to page 1). save, show, save_page, show_page: saved views (guide views). pending: list row actions waiting for you, on home tile `id` or all. resolve: end them with `results` (guide lists).",
 		},
 		"id": map[string]interface{}{
 			"type":        "string",
@@ -156,6 +157,7 @@ func (t *WidgetTool) Parameters() map[string]interface{} {
 	}
 	describeParams(props)
 	viewParams(props)
+	resolveParams(props)
 	return map[string]interface{}{
 		"type":       "object",
 		"properties": props,
@@ -282,6 +284,12 @@ func (t *WidgetTool) Execute(ctx context.Context, args map[string]interface{}) (
 
 	case "share":
 		return t.share(ctx, id, args), nil
+
+	case "pending":
+		return t.pendingItems(ctx, id), nil
+
+	case "resolve":
+		return t.resolveItems(ctx, args), nil
 
 	case "list":
 		sessionKey := types.RequestSessionKey(ctx)

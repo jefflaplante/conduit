@@ -61,6 +61,9 @@ type ItemEntry struct {
 	Flags  map[string]bool // for set: the flags it writes
 	State  string
 	Reason string // for failed
+	// Wait: the entry waits for the agent, which may take a while, so a
+	// row that stays in view is marked as waiting.
+	Wait bool
 }
 
 // ComposeItemState is the overlay of one row given its entries that still
@@ -77,6 +80,9 @@ func ComposeItemState(entries []ItemEntry) ItemState {
 				out.Hidden = true
 			case "set":
 				out.Flags = mergeFlags(out.Flags, e.Flags)
+				if e.Wait {
+					out.Pending = e.Action
+				}
 			default:
 				out.Pending = e.Action
 			}
@@ -132,6 +138,10 @@ type ListActionDecl struct {
 	// Chain the saved chain it runs. At most one is set; neither with Local.
 	MQTT  *MQTTBinding
 	Chain string
+	// Agent: the action waits for the agent (gateway/list_actions_agent.go),
+	// and Urgency is how long it may wait: now, soon or lazy.
+	Agent   bool
+	Urgency string
 }
 
 // findList returns the list node with id nodeID under n.
@@ -233,6 +243,11 @@ func ListAction(root Node, nodeID, itemID, actionID string, shown map[string]boo
 	decl.Ref, _ = item["ref"].(string)
 	decl.MQTT = listActionMQTT(action)
 	decl.Chain, _ = action["chain"].(string)
+	if decl.Agent, _ = action["agent"].(bool); decl.Agent {
+		if decl.Urgency, _ = action["urgency"].(string); decl.Urgency == "" {
+			decl.Urgency = ListUrgencySoon
+		}
+	}
 	if decl.Effect == "set" {
 		set, _ := action["set"].(map[string]interface{})
 		current := map[string]bool{}
@@ -266,6 +281,9 @@ func ListAction(root Node, nodeID, itemID, actionID string, shown map[string]boo
 type ListRow struct {
 	Present bool
 	Flags   map[string]bool
+	// Title and Subtitle are the row's own text, written by whoever put
+	// the tile.
+	Title, Subtitle string
 }
 
 // ListRowOf reports the row itemID of the list nodeID under root.
@@ -279,6 +297,8 @@ func ListRowOf(root Node, nodeID, itemID string) ListRow {
 		return ListRow{}
 	}
 	row := ListRow{Present: true, Flags: map[string]bool{}}
+	row.Title, _ = item["title"].(string)
+	row.Subtitle, _ = item["subtitle"].(string)
 	for _, f := range ListFlags {
 		row.Flags[f], _ = item[f].(bool)
 	}
@@ -347,4 +367,60 @@ func HasListActions(root Node) bool {
 		}
 	})
 	return found
+}
+
+// ListActionInstructions returns the action_instructions of the list node
+// nodeID under root, or "".
+func ListActionInstructions(root Node, nodeID string) string {
+	n, ok := findList(root, nodeID, 0)
+	if !ok {
+		return ""
+	}
+	text, _ := n["action_instructions"].(string)
+	return text
+}
+
+// PendingItemAction is one row action waiting for the agent, as the
+// Widget tool lists it.
+type PendingItemAction struct {
+	OpID     string `json:"op_id"`
+	WidgetID string `json:"widget_id"`
+	NodeID   string `json:"node_id"`
+	ItemID   string `json:"item_id"`
+	Ref      string `json:"ref,omitempty"`
+	Action   string `json:"action"`
+	Effect   string `json:"effect"`
+	Urgency  string `json:"urgency"`
+	At       string `json:"at"` // when the user ran it (RFC 3339)
+	Attempts int    `json:"attempts,omitempty"`
+}
+
+// ItemActionResolver is the agent's side of the row action queue. The
+// gateway provides it.
+type ItemActionResolver interface {
+	// PendingItemActions lists what waits for the agent on one home tile
+	// (widgetID "": on all), oldest first.
+	PendingItemActions(widgetID string) ([]PendingItemAction, error)
+	// ResolveItemAction ends one waiting action: done applies its effect
+	// for good, otherwise it failed and reason is shown on the row. It
+	// returns how the entry stands: "done", "failed", or "already ..." when
+	// it had ended before.
+	ResolveItemAction(opID string, done bool, reason string) (string, error)
+}
+
+// SetItemActionResolver installs the resolver the Widget tool uses.
+func (h *Hub) SetItemActionResolver(r ItemActionResolver) {
+	h.home.store.mu.Lock()
+	h.home.store.itemResolver = r
+	h.home.store.mu.Unlock()
+}
+
+// ItemActionResolver returns the installed resolver, or nil.
+func (h *Hub) ItemActionResolver() ItemActionResolver {
+	if h == nil {
+		return nil
+	}
+	h.home.store.mu.Lock()
+	defer h.home.store.mu.Unlock()
+	return h.home.store.itemResolver
 }
