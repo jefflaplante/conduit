@@ -28,10 +28,18 @@ STATICCHECK_VERSION=v0.8.2
 STATICCHECK=GOTOOLCHAIN=local $(GOCMD) run honnef.co/go/tools/cmd/staticcheck@$(STATICCHECK_VERSION)
 
 # Version information
-VERSION := $(shell git describe --tags --always --dirty)
+# A build is dirty when a tracked file that goes into it differs from HEAD.
+# Two tracked paths never go into it and change on a live checkout: a
+# running gateway rewrites .mcp.json in its claude-code working_dir (and
+# puts it back when it stops), and the issue tracker rewrites .beads/. A
+# build made beside a running gateway used to report "-dirty" for that
+# alone. `git status` refreshes the index first, so a file that was only
+# touched does not count either.
+NOT_SOURCE := ':(exclude).mcp.json' ':(exclude).beads'
+GIT_DIRTY := $(shell git status --porcelain --untracked-files=no -- . $(NOT_SOURCE) 2>/dev/null | head -1 | grep -q . && echo "true")
+VERSION := $(shell git describe --tags --always)$(if $(GIT_DIRTY),-dirty)
 GIT_COMMIT := $(shell git rev-parse --short HEAD)
 GIT_TAG := $(shell git describe --tags --exact-match 2>/dev/null || echo "")
-GIT_DIRTY := $(shell git diff-index --quiet HEAD -- || echo "true")
 BUILD_DATE := $(shell date -u +'%Y-%m-%dT%H:%M:%SZ')
 
 # Build flags
