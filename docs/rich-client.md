@@ -3130,7 +3130,10 @@ are revoked when the stop is deliberate (Approvals, below).
   same principal that has the session open (a mirror frame:
   `mirror:true`, `by`, `seq`; a late joiner gets it in its catch-up while
   it is open). On live connections it also carries `approval_code`
-  (string, the code to answer with). When the starting connection has
+  (string, the code to answer with) and `approval_expires_at` (RFC 3339
+  UTC: when it stops taking an answer, so a client can count down; the
+  text's "Expires in 5m0s" is fixed when the prompt is written). When
+  the starting connection has
   gone, the prompt goes to the connections that have the session open and
   may answer it: owner-role connections for the owner's tickets, the
   member's own connections for a member's; never an automation token,
