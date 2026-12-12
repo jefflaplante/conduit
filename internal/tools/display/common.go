@@ -161,9 +161,13 @@ func apply(ctx context.Context, hub *surface.Hub, what string, op *surface.Op) *
 		return failure("invalid_scene", err.Error(),
 			"Fix the reported path and resend; nothing was changed.", describeHint)
 	}
+	content := fmt.Sprintf("%s (rev %d). %s", what, res.Rev, deliveryNote(res.Delivered))
+	if sessionListActions(op) {
+		content += " " + listActionsSessionNote
+	}
 	return &types.ToolResult{
 		Success: true,
-		Content: fmt.Sprintf("%s (rev %d). %s", what, res.Rev, deliveryNote(res.Delivered)),
+		Content: content,
 		Data: map[string]interface{}{
 			"rev":       res.Rev,
 			"delivered": res.Delivered,
@@ -171,6 +175,26 @@ func apply(ctx context.Context, hub *surface.Hub, what string, op *surface.Op) *
 			"actions":   res.Actions,
 		},
 	}
+}
+
+// listActionsSessionNote is added to the result of a session write (a
+// canvas or a pinned widget) whose scene holds a list with actions: they
+// are not offered there. A note, never a refusal.
+const listActionsSessionNote = "Note: the list's actions are ignored here: row actions work only on a home tile. If the user should act on the rows, put the list with Widget put, slot \"home\"."
+
+// sessionListActions reports whether a session op carries a list that
+// declares actions.
+func sessionListActions(op *surface.Op) bool {
+	if op == nil {
+		return false
+	}
+	if surface.HasListActions(op.Node) {
+		return true
+	}
+	if op.Canvas != nil && surface.HasListActions(op.Canvas.Root) {
+		return true
+	}
+	return op.Widget != nil && surface.HasListActions(op.Widget.Root)
 }
 
 // homeWriteAllowed reports whether this turn may change the home screen.

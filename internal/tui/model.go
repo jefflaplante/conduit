@@ -7,6 +7,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
+	"conduit/internal/configui"
 	"conduit/internal/protocol"
 )
 
@@ -89,6 +90,9 @@ type Model struct {
 
 	// Chat request correlation for stream routing
 	chatRequests map[string]int // requestID -> tab index
+
+	// configEditor is the open /config screen; nil = the chat shows.
+	configEditor *configui.Model
 }
 
 // NewModel creates the root TUI model
@@ -277,6 +281,9 @@ func (m *Model) updateLayout() {
 func (m Model) View() string {
 	if m.quitting {
 		return "Goodbye!\n"
+	}
+	if m.configEditor != nil {
+		return m.configEditor.View()
 	}
 
 	var sections []string

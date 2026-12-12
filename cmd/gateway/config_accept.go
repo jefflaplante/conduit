@@ -19,9 +19,9 @@ import (
 func ConfigRootCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "config",
-		Short: "Approve the gateway config file",
+		Short: "Edit or approve the gateway config file",
 	}
-	cmd.AddCommand(configAcceptCmd())
+	cmd.AddCommand(configAcceptCmd(), configEditCmd(), configLintCmd(), configFmtCmd())
 	return cmd
 }
 

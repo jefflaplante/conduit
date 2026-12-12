@@ -1,0 +1,17 @@
+{{- if not .Values.existingConfigMap }}
+{{- $cfg := required "config is required: --set-file config=conduit.json (or set existingConfigMap)" .Values.config }}
+{{- if not (kindIs "map" (fromJson $cfg)) }}{{ fail "config is not a JSON object" }}{{ end }}
+{{- if hasKey (fromJson $cfg) "Error" }}{{ fail (printf "config is not valid JSON: %s" (get (fromJson $cfg) "Error")) }}{{ end }}
+# A changed config is not rolled out by itself, on purpose: the gateway
+# refuses to start on a config that was not approved. Approve it in the
+# running pod (`conduit config accept`), then restart the StatefulSet.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "conduit.configMap" . }}
+  labels:
+    {{- include "conduit.labels" . | nindent 4 }}
+data:
+  config.json: |
+    {{- $cfg | nindent 4 }}
+{{- end }}

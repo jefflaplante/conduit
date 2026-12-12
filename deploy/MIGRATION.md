@@ -16,6 +16,14 @@ Paths below are examples. Replace them with yours:
 | `$SECRETS_ENV` | `/opt/conduit/.conduit-secrets.env` | `EnvironmentFile=` in the unit |
 | `$STAGE` | `/srv/conduit-move` | a new empty directory, mode 0700 |
 
+## Before you start
+
+`conduit --config $CONFIG migrate check --to container` (read-only) lists, for this install, the
+config paths that change, the old-layout paths that cron jobs, the heartbeat file, skills, the unit
+and the crontab still name, the files in the install directory that a backup does not carry, and what
+would collide while two gateways run. `--to host` and `--to clone --install-dir D --data-dir D`
+report the same for a move to another machine or a second install on this one.
+
 ## What lives where
 
 | State | systemd install | Container |
@@ -145,6 +153,8 @@ docker run --rm --user 0 --entrypoint /bin/sh \
 Bind mounts instead: `sudo chown -R 1000:1000 $STAGE/data $STAGE/workspace`,
 or with rootless Podman use `UserNS=keep-id:uid=1000,gid=1000`
 (deploy/podman/README.md).
+
+Helm: see `deploy/helm/conduit/README.md`, "Moving an existing install in" (the chart's `mode=load` replaces the admin pod).
 
 Kubernetes: create the Secret from `$STAGE/conduit.env` and put
 `$STAGE/config.json` into your overlay as `conduit.json`. Apply, then scale to 0 so the volumes

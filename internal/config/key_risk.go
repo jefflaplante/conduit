@@ -78,6 +78,16 @@ func KeyRisk(path []string) string {
 	if IsThreadDeletionKey(path) {
 		return "whether and when archived conversations may be deleted for good (the owner edits it in the config file)"
 	}
+	// Which chains a swipe may run with no turn and no prompt. Refused by
+	// update_config outright; classified here too. A change to the bare
+	// "surface" or "surface.list" object can carry the list, so it is
+	// flagged as well.
+	if IsTapChainsKey(path) {
+		return "the old list of chains a tap may run (no longer used: the owner approves a chain with `conduit chain approve`)"
+	}
+	if IsListAgentKey(path) {
+		return "how soon and how often list row actions run the agent (a cost limit)"
+	}
 	if r, ok := riskSections[strings.ToLower(path[0])]; ok {
 		return r
 	}

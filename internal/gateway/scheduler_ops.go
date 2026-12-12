@@ -57,6 +57,11 @@ func (g *Gateway) executeScheduledJob(ctx context.Context, job *scheduler.Job) e
 	// Handle regular cron jobs.
 	ctx = approval.WithNonInteractive(ctx, "cron") // conduit-31jg.43
 
+	// A home tile's refresh is when its lazy row actions are due.
+	if tile, ok := strings.CutPrefix(job.ID, homeRefreshJobPrefix); ok {
+		g.hastenItemAgent(tile)
+	}
+
 	// Create a session for this job.
 	sessionKey := fmt.Sprintf(agent.CronSessionKeyPrefix+"%s_%d", job.ID, time.Now().UnixNano())
 	session, err := g.sessions.GetOrCreateSession("cron", sessionKey)

@@ -201,6 +201,7 @@ func (g *Gateway) startSSHServer(ctx context.Context) {
 				ToolCount:    toolCount,
 				SkillCount:   skillCount,
 				Turns:        g.turns(), // conduit-31jg.35: shared turn pipeline
+				ConfigEditor: g.ConfigEditor(),
 			})
 		},
 	}
@@ -275,9 +276,15 @@ func (g *Gateway) stopAll(shutdownCtx context.Context, server *http.Server) {
 		g.scheduler.Stop()
 	}
 
+	// Stop the row action worker: what is still queued stays in gateway.db.
+	g.stopItemActions(shutdownCtx)
+
 	// Stop the housekeeping scheduler (bounded): its run releases the
 	// housekeeping lease before gateway.db closes.
 	g.stopHousekeeping()
+	if g.settingsWatch != nil {
+		g.settingsWatch()
+	}
 
 	// Stop rate limiting middleware.
 	if g.rateLimitMiddleware != nil {
@@ -428,6 +435,10 @@ func (g *Gateway) Start(ctx context.Context) error {
 	// non-destructive tasks when maintenance.scheduler.enabled.
 	g.initHousekeeping(g.lifecycleCtx(), g.config)
 
+	// Runtime settings changed from the host CLI are applied within a few
+	// seconds (settings_runtime.go).
+	g.startSettingsWatch(g.lifecycleCtx())
+
 	// Home tiles own their refresh jobs: restore any the scheduler's file
 	// lost (after Start, so existing jobs are loaded first).
 	if g.surface != nil {
@@ -442,6 +453,10 @@ func (g *Gateway) Start(ctx context.Context) error {
 		// every tile and device) within a second, and a member whose
 		// home is switched off gets an empty home (phase 4).
 		go g.watchMembers(g.lifecycleCtx())
+	}
+	if g.surface != nil {
+		// The queue of row actions on home tile lists (list_actions.go).
+		g.startItemActions(g.lifecycleCtx())
 	}
 	if schedulerReady && g.surface != nil {
 		if err := g.surface.ReconcileRefresh(); err != nil {

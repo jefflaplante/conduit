@@ -26,6 +26,7 @@ import (
 	"conduit/internal/middleware"
 	"conduit/internal/mqtt"
 	"conduit/internal/mqttevents"
+	"conduit/internal/policy"
 	"conduit/internal/scheduler"
 	"conduit/internal/sessions"
 	"conduit/internal/skills"
@@ -101,6 +102,12 @@ type Gateway struct {
 	// Authentication (extracted into AuthService; see auth_service.go).
 	auth *AuthService
 
+	// policyEng is the tool action policy engine (nil when off). Its table
+	// is swapped when a tool_policy runtime setting changes.
+	policyEng *policy.Engine
+	// settingsWatch stops and waits for the runtime settings watcher.
+	settingsWatch func()
+
 	// Rate limiting
 	rateLimitMiddleware *middleware.RateLimitMiddleware
 
@@ -145,6 +152,9 @@ type Gateway struct {
 	// actionMQTT publishes the fixed MQTT message of a tapped surface
 	// action without a turn (rich_client_action_mqtt.go).
 	actionMQTT actionMQTT
+	// itemActions is the queue of row actions on home tile lists and its
+	// worker (list_actions.go).
+	itemActions itemActions
 	// homeEntities is the home device registry behind entity nodes,
 	// entity_state and entity_command (rich_client_entities*.go); nil
 	// unless home.enabled.
@@ -491,7 +501,8 @@ func New(cfg *config.Config) (*Gateway, error) {
 	// them) and the same decision log, and publish through the same MQTT
 	// service as the tool (an adapter over gw.mqttService: one broker
 	// connection).
-	gw.actionMQTT.audit = initToolPolicy(cfg, toolsRegistry, logger)
+	gw.policyEng = initToolPolicy(cfg, toolsRegistry, logger)
+	gw.actionMQTT.audit = gw.policyEng
 	// Owner searches and listings filter members' sessions only once the
 	// install has (or had) members; before that their SQL is unchanged.
 	if gw.sessions != nil {

@@ -404,7 +404,7 @@ func (s *Store) place(sessionKey string, w *Widget, bump bool) (*Op, error) {
 	st.rev++
 	s.saveLocked(sessionKey, st)
 	out := stored
-	return &Op{Op: OpWidgetPut, Rev: st.rev, Widget: &out}, nil
+	return &Op{Op: OpWidgetPut, Rev: st.rev, Widget: &out, Restated: true}, nil
 }
 
 // bumpRev advances the revision for an op that is not a widget change

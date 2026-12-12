@@ -48,6 +48,27 @@ type ConfigChange struct {
 	// (config.KeyRisk); Risk says why.
 	SecuritySensitive bool   `json:"security_sensitive,omitempty"`
 	Risk              string `json:"risk,omitempty"`
+	// Store is where the change is saved: ConfigStoreFile (config.json) or
+	// ConfigStoreDatabase (a runtime setting in gateway.db, which wins
+	// over the file's value for that key).
+	Store string `json:"store,omitempty"`
+}
+
+// Where a config change is saved (ConfigChange.Store).
+const (
+	ConfigStoreFile     = "file"
+	ConfigStoreDatabase = "database"
+)
+
+// DatabaseKeys returns the paths of changes saved as runtime settings.
+func (r *ConfigUpdateResult) DatabaseKeys() []string {
+	var out []string
+	for _, c := range r.Changes {
+		if c.Store == ConfigStoreDatabase {
+			out = append(out, c.Path)
+		}
+	}
+	return out
 }
 
 // ConfigUpdateResult describes a planned or applied config update.

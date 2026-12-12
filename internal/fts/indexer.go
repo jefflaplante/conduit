@@ -52,6 +52,9 @@ func (idx *Indexer) IndexWorkspace(ctx context.Context) error {
 		if err != nil {
 			return nil // skip inaccessible paths
 		}
+		if d.IsDir() && d.Name() == quarantineDir {
+			return filepath.SkipDir // moved aside by `conduit install quarantine`
+		}
 		if !d.IsDir() && strings.HasSuffix(strings.ToLower(d.Name()), ".md") {
 			mdFiles = append(mdFiles, path)
 		}
@@ -260,3 +263,7 @@ func (idx *Indexer) removeStaleMetadata(ctx context.Context, seenPaths map[strin
 
 	return nil
 }
+
+// quarantineDir is installinv.QuarantineDir: files the owner moved aside are
+// no longer workspace content, so they are neither indexed nor watched.
+const quarantineDir = ".conduit-quarantine"

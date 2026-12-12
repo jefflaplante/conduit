@@ -1,0 +1,151 @@
+{{- if not (has .Values.mode (list "run" "load")) }}{{ fail "mode must be run or load" }}{{ end }}
+# One replica, always: the databases are SQLite files on a ReadWriteOnce
+# volume, and two gateways would double every scheduled job and Telegram
+# poll. A StatefulSet update deletes the old pod before it starts the new.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "conduit.name" . }}
+  labels:
+    {{- include "conduit.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  serviceName: {{ include "conduit.name" . }}
+  podManagementPolicy: OrderedReady
+  updateStrategy:
+    type: RollingUpdate
+  persistentVolumeClaimRetentionPolicy:
+    whenDeleted: Retain
+    whenScaled: Retain
+  selector:
+    matchLabels:
+      {{- include "conduit.selector" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "conduit.selector" . | nindent 8 }}
+      annotations:
+        conduit/mode: {{ .Values.mode | quote }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      serviceAccountName: {{ include "conduit.name" . }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      # SIGTERM starts a drain; the gateway force-exits at 27 s.
+      terminationGracePeriodSeconds: 30
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- include "conduit.podSecurityContext" . | nindent 8 }}
+      containers:
+        - name: conduit
+          image: {{ include "conduit.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- if eq .Values.mode "load" }}
+          # Load mode: no gateway. tini stays PID 1; sleep keeps the pod up
+          # for `kubectl exec` and `kubectl cp`.
+          command: ["/sbin/tini", "--", "sleep", "31536000"]
+          {{- end }}
+          ports:
+            - name: http
+              containerPort: 18789
+            {{- if .Values.service.https.enabled }}
+            - name: https
+              containerPort: 18790
+            {{- end }}
+            {{- if .Values.service.ssh.enabled }}
+            - name: ssh
+              containerPort: 2222
+            {{- end }}
+          env:
+            - name: TZ
+              value: {{ .Values.timezone | quote }}
+          envFrom:
+            - secretRef:
+                name: {{ include "conduit.envSecret" . }}
+          securityContext:
+            {{- include "conduit.containerSecurityContext" . | nindent 12 }}
+          {{- if eq .Values.mode "run" }}
+          # First start creates and migrates the databases: up to 5 minutes.
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 5
+            failureThreshold: 60
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          {{- end }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: workspace
+              mountPath: /workspace
+            - name: config
+              mountPath: /etc/conduit
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+            - name: home
+              mountPath: /home/conduit
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      volumes:
+        - name: config
+          configMap:
+            name: {{ include "conduit.configMap" . }}
+        - name: tmp
+          emptyDir:
+            sizeLimit: {{ .Values.scratch.tmp }}
+        - name: home
+          emptyDir:
+            sizeLimit: {{ .Values.scratch.home }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        {{- with .Values.persistence.data.storageClass }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.persistence.data.size }}
+    - metadata:
+        name: workspace
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        {{- with .Values.persistence.workspace.storageClass }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.persistence.workspace.size }}

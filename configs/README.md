@@ -47,3 +47,14 @@ DEPLOYMENT.md, "Container".
 ## Configuration Schema
 
 See [CONFIG.md](../CONFIG.md) and [reference/configuration.md](../reference/configuration.md) for every option, and `internal/config/config.go` for the structure and validation rules.
+
+## Checking and formatting a config
+
+```bash
+conduit --config /path/to/config.json config lint            # errors, unknown/deprecated/dead keys; changes nothing
+conduit --config /path/to/config.json config lint --strict   # warnings fail too (CI)
+conduit --config /path/to/config.json config fmt --check     # exit 1 when not in the canonical layout
+conduit --config /path/to/config.json config fmt --write     # reformat in place, then `conduit config accept`
+```
+
+`lint` exits 1 on anything that stops the gateway loading the file (invalid JSON, a duplicate key, a wrong type, a validation error) and warns about keys that have no effect: unknown keys (ignored at load), deprecated keys, keys no code reads any more, and `${VAR}` references that are unset or sit in a key that is never expanded. Findings name the key and line, never the value. `fmt` changes whitespace only; because the gateway compares the file with its approved snapshot byte for byte, a reformatted file has to be approved again.

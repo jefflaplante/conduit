@@ -430,6 +430,33 @@ func GetMigrations() []Migration {
 			Name:    "create_housekeeping",
 			Func:    addHousekeeping,
 		},
+		{
+			// The queue of row actions on home tile lists
+			// (migration_list_actions.go): surface_item_actions. Additive
+			// and replay-safe; applied by its own schema_migrations row.
+			Version: 25,
+			Name:    "create_surface_item_actions",
+			Func:    addSurfaceItemActions,
+		},
+		{
+			// The chains the owner approved a tap to run, each bound to
+			// its content hash (migration_tap_chains.go):
+			// tap_chain_approvals. Additive and replay-safe; applied by
+			// its own schema_migrations row.
+			Version: 26,
+			Name:    "create_tap_chain_approvals",
+			Func:    addTapChainApprovals,
+		},
+		{
+			// Runtime settings (internal/settings): settings (config keys
+			// that overlay config.json, sealed rows), settings_history and
+			// settings_meta. Additive and replay-safe (CREATE ... IF NOT
+			// EXISTS). An older binary ignores them and runs on the config
+			// file alone; rollback = drop the three tables.
+			Version: 27,
+			Name:    "create_settings",
+			Func:    addSettings,
+		},
 	}
 }
 

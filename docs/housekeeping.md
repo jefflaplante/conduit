@@ -37,6 +37,7 @@ what they deleted before (images now less: see `media_sweep`).
 | `surface_sessions_prune` | deletes saved session surfaces unchanged for 30 days (as before, now recorded) | yes (as before) | 24 h | gateway only |
 | `media_sweep` | deletes stored images older than 7 days that no surface, home tile, member home or chat message refers to (as before, plus chat messages) | yes (as before, fewer) | 24 h | gateway only |
 | `uploads_sweep` | deletes `<workspace>/uploads` copies older than 90 days whose image is gone and that no message names; policy `report` | files (with policy `on`) | 7 days | gateway only |
+| `list_actions_retention` | deletes finished list row actions (`surface_item_actions`: done, failed or cancelled; ids only) older than 7 days; policy `report` | rows (with policy `on`) | 24 h | gateway only |
 | `rem_cycle` | the owner brain's REM cycle, run when the REM cron job fires (never by a due run) | as before | cron | gateway only |
 | `brain_archive_retention` | deletes `brain_archive` rows older than `maintenance.retention.brain_archive_days` (180) from the owner's and members' `brain.db`; policy `report` | rows (with policy `on`) | 7 days | CLI and scheduler |
 | `alert_history_retention` | deletes `alert_history` rows older than `alert_history_days` (365); policy `report` | rows (with policy `on`) | 7 days | CLI only |
@@ -173,6 +174,60 @@ yearly job is not flagged), what the two prune tasks would delete, and how
 many removed members still have a directory (a count, no ids). Tile
 refresh jobs without a tile and stale client declarations are not checked
 yet.
+
+## Install inventory
+
+`conduit install inventory [--json]` answers a different question from the
+report: not how large Conduit's own state is, but what every file in the
+install is. It walks the install directory (where the config file is), the
+data directory and the workspace and puts each file in one class:
+
+| Class | Meaning |
+|---|---|
+| `owned` | Conduit creates and manages it: databases and their sidecars, credentials, logs, media, the config and its approval snapshot, the installed binary |
+| `workspace` | content the prompt loads: core files, `memory/`, skills |
+| `referenced` | named by the config, a cron job, `HEARTBEAT.md`, a skill, the systemd unit or the crontab, or by a script one of those runs (followed through small text files) |
+| `cruft` | matches a leftover pattern: config copies, `<db>.backup.*` beyond `keep_backups`, a database with a live database's name elsewhere (with its sidecars), a sidecar without its database, `conduit-pre-upgrade-*` and `*.failed-upgrade` directories, conduit binaries other than the installed one, backup archives outside a configured backup directory, unfinished or failed archives, zero-byte `*.db` files, dated or backup copies beside their original (`x.json.bak-20260101` next to `x.json`, also inside `memory/`), `nohup.out`, editor leftovers, empty directories (not `*.lock` ones or those inside a directory a live source names) |
+| `unknown` | none of the above, with the evidence there is: size, newest modification and access time, kind (script, sqlite, executable, git checkout), and which core files or memory notes mention it |
+
+It changes nothing: no file is written, moved or deleted, no database is
+opened, no file content is printed, and files are read without updating
+their access time where the system allows it. `cruft` is a candidate list
+and `unknown` is not "unused": a script only the agent remembers has no
+reference this command can see. Only a file named by its own path is
+`referenced`; a file whose directory is named (a scripts directory a cron
+job changes into) stays `unknown` with that as its reason, and a leftover
+in such a directory is still a leftover. Access times are only as good as the mount
+(`relatime`, `noatime`). Paths with spaces, saved chains, Brain entries
+and stored messages are not searched for references.
+
+Run it as the service user, from the service's working directory when
+`database.path` is relative, and pass `--unit-file` when the unit is not
+in a usual place. `--all` or `--class unknown` lists every entry;
+`--root name=path` adds a directory (a tools or scripts directory outside
+the three roots). Credential-looking files readable by group or other are
+listed as warnings.
+
+### Moving leftovers aside
+
+`conduit install quarantine` takes a fresh inventory and moves its `cruft` entries into
+`<root>/.conduit-quarantine/<UTC stamp>/`, each at its path below the root, with a `manifest.json`
+per root. Without `--apply` it prints the plan and moves nothing. With `--apply` it asks for a typed
+`yes` (or takes `--yes`).
+
+- Nothing is deleted or overwritten. A move is a rename inside the same root, so it never copies,
+  never crosses a file system, and frees no space: delete the quarantine directory yourself once
+  nothing was missed.
+- `--path P` (repeatable) moves only the named entries. A path must be an entry as
+  `conduit install inventory --all` lists it, of class `cruft` or `unknown`. `owned`, `referenced`
+  and `workspace` entries, group entries (`<dir>/*`) and an earlier quarantine are never moved.
+- `conduit install restore` lists the runs; `conduit install restore <stamp>` prints what would go
+  back and `--apply` moves it. A file whose old place is taken stays in the quarantine. A manifest
+  whose entries do not match its own root and run directory is refused.
+- `--apply` (both commands) is refused from the agent's shell and by the Bash tool.
+- The next inventory lists a quarantine directory as one `cruft` entry. The workspace indexer does
+  not index or watch `.conduit-quarantine`; add it to the workspace's `.gitignore` when the
+  workspace is a git repository.
 
 ## Scheduled backups
 

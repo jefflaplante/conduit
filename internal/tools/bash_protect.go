@@ -360,11 +360,31 @@ func configAcceptDenial(command string) string {
 	if strings.Contains(words, " "+config.AcceptCommand+" ") {
 		return "`conduit " + config.AcceptCommand + "` approves the config file and only the owner may run it"
 	}
+	// Runtime settings include the tool policy table: the owner's step.
+	for _, c := range []string{"settings set", "settings unset"} {
+		if strings.Contains(words, " "+c+" ") {
+			return "`conduit " + c + "` changes the gateway's runtime settings and only the owner may run it"
+		}
+	}
 	// Destructive thread commands (review of PR #68, M6): deleting threads
 	// and memos is the owner's step.
 	for _, c := range []string{"thread delete", "thread memo delete", "run-task thread_retention", "retention accept-clock"} {
 		if strings.Contains(words, " "+c+" ") && !(c == "run-task thread_retention" && strings.Contains(words, " --dry-run ")) {
 			return "`conduit " + c + "` can delete conversations (or lets the retention clock move) and only the owner may run it"
+		}
+	}
+	// Chains a tap may run are approved by the owner alone
+	// (internal/tapchain).
+	for _, c := range []string{"chain approve", "chain revoke"} {
+		if strings.Contains(words, " "+c+" ") {
+			return "`conduit " + c + "` decides which chains a swipe may run without asking and only the owner may run it"
+		}
+	}
+	// Moving install files aside (or back) is the owner's step; the dry
+	// runs are not refused.
+	for _, c := range []string{"install quarantine", "install restore"} {
+		if strings.Contains(words, " "+c+" ") && strings.Contains(words, " --apply") {
+			return "`conduit " + c + " --apply` moves files of the install and only the owner may run it"
 		}
 	}
 	return ""
