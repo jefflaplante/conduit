@@ -34,10 +34,11 @@ func (g *Gateway) initSurfaceHome(hub *surface.Hub) {
 		}
 		return g.sessions.DB()
 	})
-	// Which chains a list action may name (surface.list.tap_chains). Set
+	// Which chains a list action may name (list_actions_chains.go). Set
 	// on the hub in hand: g.surface is not assigned until initSurface
 	// returns.
-	hub.SetTapChains(g.tapChainAllowed)
+	hub.SetTapChains(tapChainGate{g})
+	g.warnTapChainsKey()
 	hub.SetRefreshScheduler(homeRefresher{g: g})
 	hub.SetHomeLoadWarner(func(ids []string) {
 		g.logger.Warn("saved home tiles were left out: their scene no longer validates, or they have no scene and are not a built-in tile",

@@ -50,6 +50,9 @@ func newListHarness(t *testing.T) *listHarness {
 // wire gives gw the queue over the harness's database and clock.
 func (h *listHarness) wire(gw *Gateway) {
 	gw.initItemActions(func() *sql.DB { return h.db })
+	if gw.surface != nil {
+		gw.surface.SetTapChains(tapChainGate{gw})
+	}
 	gw.itemActions.q.now = func() time.Time { return h.now }
 	gw.actionMQTT.audit = policy.New(config.ToolPolicyConfig{}.Resolve(nil), h.audit)
 }
@@ -625,8 +628,8 @@ func TestListActionLeaseAndFailure(t *testing.T) {
 	// A handler that keeps failing (here a chain whose tool fails).
 	dir := t.TempDir()
 	writeTapChain(t, dir, "flaky", "Filer", "")
-	h.gw.itemActions.tapChains = func(string) bool { return true }
 	h.gw.itemActions.chainsDir = func() string { return dir }
+	approveTapChain(t, h.db, dir, "flaky")
 	h.gw.itemActions.tools = fakeItemTools{"Filer": {name: "Filer", class: "mail.archive", fail: errors.New("away")}}
 	op2 := h.opID()
 	h.act(owner, "m3", "remind", op2)

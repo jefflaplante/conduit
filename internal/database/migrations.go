@@ -438,6 +438,15 @@ func GetMigrations() []Migration {
 			Name:    "create_surface_item_actions",
 			Func:    addSurfaceItemActions,
 		},
+		{
+			// The chains the owner approved a tap to run, each bound to
+			// its content hash (migration_tap_chains.go):
+			// tap_chain_approvals. Additive and replay-safe; applied by
+			// its own schema_migrations row.
+			Version: 26,
+			Name:    "create_tap_chain_approvals",
+			Func:    addTapChainApprovals,
+		},
 	}
 }
 

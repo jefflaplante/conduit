@@ -31,6 +31,9 @@ of tool invocations with variable substitution and dependency ordering.`,
 		chainRunCmd(),
 		chainDeleteCmd(),
 		chainValidateCmd(),
+		chainApproveCmd(),
+		chainApprovedCmd(),
+		chainRevokeCmd(),
 	)
 
 	return cmd

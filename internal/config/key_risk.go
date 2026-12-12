@@ -83,7 +83,7 @@ func KeyRisk(path []string) string {
 	// "surface" or "surface.list" object can carry the list, so it is
 	// flagged as well.
 	if IsTapChainsKey(path) {
-		return "which chains a tap may run without asking (the owner edits surface.list.tap_chains in the config file)"
+		return "the old list of chains a tap may run (no longer used: the owner approves a chain with `conduit chain approve`)"
 	}
 	if r, ok := riskSections[strings.ToLower(path[0])]; ok {
 		return r

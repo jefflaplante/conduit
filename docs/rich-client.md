@@ -322,13 +322,52 @@ from the rate limit, when it runs. A publish that fails or is not
 confirmed is **not** sent again: the row is marked failed and the user
 retries.
 
-A `chain` action runs only a chain named in the config key
-`surface.list.tap_chains` (a list of chain names, empty by default).
-The key is the owner's: `update_config` refuses it in any form, like
-`tool_policy`, and a scene that names a chain not on the list is
-refused when it is written, with a message naming the key (tiles saved
-before a chain was taken off the list still load; their action is
-refused with `not_allowed` when used). A chain that runs the `Chain`
+A `chain` action runs only a chain the owner approved, and the approval
+is bound to the chain's content (`internal/tapchain`): the SHA-256 of the
+chain as the runner reads it, so whitespace and key order do not matter
+and any change to a step, a parameter, a variable or the description
+does. One gate is asked when a tile that names a chain is written, when a
+swipe arrives and again just before the chain runs; a name is never
+enough. A chain whose file changed after approval is refused at all three
+(`not_allowed` for a swipe; a queued swipe fails with "Its chain needs
+your approval again") until the owner approves the new content. Approvals
+are rows in the gateway database (`tap_chain_approvals`, migration 26),
+never files in the workspace.
+
+An approval is given in two ways:
+
+- **By prompt.** A home `Widget` `put` or `patch` in the owner's own live
+  turn that names a chain without a matching approval raises an approval
+  (kind `list.chain.approve`, through `approvalgate`, like `home.share`).
+  The prompt is written by the gateway from the file: the tile, the
+  chain's name and its own description (marked as such), every step with
+  its tool and parameters (400 characters per step and 12 steps, saying so
+  when cut) and the content hash. On yes the approval is stored and the
+  tile written; if the file changed while the prompt was open, nothing is
+  stored or written. A turn nobody can answer (a scheduled refresh, a
+  wake, a turn resumed after a restart) is never prompted: its put
+  succeeds when every chain it names is approved, and is refused with the
+  reason otherwise.
+- **By the CLI.** `conduit chain approve <name>` prints the steps and asks
+  (`--yes` to skip), `conduit chain approved` lists the approvals and
+  whether each file still matches, `conduit chain revoke <name>` removes
+  one. Approve and revoke are refused in the agent's shell and by the Bash
+  tool's protect list.
+
+So new behaviour for a list action needs no gateway release: the agent
+writes `chains/<name>.json`, puts the tile, and the owner approves once.
+
+The config key `surface.list.tap_chains` (the name-only allowlist of the
+first version) no longer decides anything. It is still parsed, still
+refused by `update_config`, and a non-empty list logs a warning at start;
+it can be removed. **After upgrading, a chain that was only listed there
+needs one approval**, by prompt or with `conduit chain approve`; until
+then tiles that name it keep loading and their action is refused when
+swiped. Open decision: any enabled tool may be a step, as before; a
+"classified tools only" rule would break plain file-writing chains and was
+not added.
+
+A chain that runs the `Chain`
 tool is not accepted. Each step is judged by the tool policy table
 before it runs, as a turn nobody can answer (origin `tap`): anything but
 `allow` fails the action for good, whatever the step's `on_error`, and

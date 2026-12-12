@@ -70,15 +70,6 @@ func itemRunContext(ctx context.Context) context.Context {
 	return principal.With(approval.WithNonInteractive(ctx, itemOrigin), principal.Owner)
 }
 
-// tapChainAllowed reports whether the owner's config lets a tap run name.
-func (g *Gateway) tapChainAllowed(name string) bool {
-	if g.itemActions.tapChains != nil {
-		return g.itemActions.tapChains(name)
-	}
-	cfg := g.currentConfig()
-	return cfg != nil && cfg.Surface.TapChainAllowed(name)
-}
-
 func (g *Gateway) itemChainsDir() string {
 	if g.itemActions.chainsDir != nil {
 		return g.itemActions.chainsDir()
@@ -156,14 +147,16 @@ func (g *Gateway) planItemHandler(decl surface.ListActionDecl, itemID, opID stri
 		raw, _ := json.Marshal(b)
 		return itemTierMQTT, string(raw), "", ""
 	case decl.Chain != "":
-		if !g.tapChainAllowed(decl.Chain) {
-			return itemTierChain, "", protocol.ItemCodeNotAllowed, "chain_not_listed"
-		}
 		if g.itemToolRegistry() == nil {
 			return itemTierChain, "", protocol.ItemCodeUnavailable, "chain_no_tools"
 		}
-		if _, err := g.loadTapChain(decl.Chain); err != nil {
+		switch v := g.checkTapChain(decl.Chain); {
+		case v.Chain == nil:
 			return itemTierChain, "", protocol.ItemCodeUnavailable, "chain_invalid"
+		case v.Changed:
+			return itemTierChain, "", protocol.ItemCodeNotAllowed, "chain_changed"
+		case v.Reason != "":
+			return itemTierChain, "", protocol.ItemCodeNotAllowed, "chain_not_approved"
 		}
 		raw, _ := json.Marshal(map[string]string{"chain": decl.Chain})
 		return itemTierChain, string(raw), "", ""
@@ -208,33 +201,6 @@ func (g *Gateway) recordItemPublish(e itemEntry, b surface.MQTTBinding, result s
 		[]policy.Action{{Class: directPublishClass, Target: b.Topic}})
 }
 
-// loadTapChain loads and validates the saved chain name. A chain that
-// runs the Chain tool is refused: the chain it would run is not the one
-// the owner listed.
-func (g *Gateway) loadTapChain(name string) (*chain.Chain, error) {
-	reg := g.itemToolRegistry()
-	if reg == nil {
-		return nil, errors.New("no tool registry")
-	}
-	c, err := chain.FindChain(g.itemChainsDir(), name)
-	if err != nil {
-		return nil, err
-	}
-	if c.Name != name {
-		return nil, fmt.Errorf("the chain file found for %q is named %q", name, c.Name)
-	}
-	exec := &tapChainExec{reg: reg}
-	if errs := chain.ValidateChain(c, exec); len(errs) > 0 {
-		return nil, errs[0]
-	}
-	for _, s := range c.Steps {
-		if strings.EqualFold(s.ToolName, "Chain") {
-			return nil, fmt.Errorf("step %q runs another chain", s.ID)
-		}
-	}
-	return c, nil
-}
-
 // runItemChain runs a chain entry.
 func (g *Gateway) runItemChain(ctx context.Context, e itemEntry) error {
 	var b struct {
@@ -243,14 +209,14 @@ func (g *Gateway) runItemChain(ctx context.Context, e itemEntry) error {
 	if err := json.Unmarshal([]byte(e.Binding), &b); err != nil || b.Chain == "" {
 		return finalf("the stored chain name cannot be read")
 	}
-	// The owner may have taken the chain off the list since the swipe.
-	if !g.tapChainAllowed(b.Chain) {
-		return finalf("chain %q is not in %s", b.Chain, surface.TapChainsKey)
+	// The gate again: the owner may have revoked the chain since the
+	// swipe, or its file may have changed. What runs is the chain that
+	// was just read and hashed, not a second read of the file.
+	v := g.checkTapChain(b.Chain)
+	if v.Reason != "" {
+		return finalf("chain %q may not be run by a tap: %s", b.Chain, v.Reason)
 	}
-	c, err := g.loadTapChain(b.Chain)
-	if err != nil {
-		return finalf("chain %q cannot be run: %v", b.Chain, err)
-	}
+	c := v.Chain
 	cctx, cancel := context.WithTimeout(itemRunContext(ctx), g.itemActions.chainTimeout)
 	defer cancel()
 	exec := &tapChainExec{reg: g.itemToolRegistry(), eng: g.actionMQTT.audit, ctx: cctx, step: g.itemActions.stepTimeout, opID: e.OpID}

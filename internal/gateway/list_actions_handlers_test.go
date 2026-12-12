@@ -1,7 +1,9 @@
 package gateway
 
 import (
+	"conduit/internal/tapchain"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"os"
@@ -100,12 +102,11 @@ func (f fakeItemTools) ExecuteTool(ctx context.Context, name string, args map[st
 // action, over a fake broker, a chains directory and fake tools.
 type handlerHarness struct {
 	*listHarness
-	mqtt    *fakeMQTT
-	filer   *fakeItemTool
-	tools   fakeItemTools
-	allowed map[string]bool
-	dir     string
-	owner   *Client
+	mqtt  *fakeMQTT
+	filer *fakeItemTool
+	tools fakeItemTools
+	dir   string
+	owner *Client
 }
 
 func writeTapChain(t *testing.T, dir, name, tool, onError string) {
@@ -125,19 +126,19 @@ func writeTapChain(t *testing.T, dir, name, tool, onError string) {
 // newHandlerHarness builds it; classes is the tool policy table.
 func newHandlerHarness(t *testing.T, classes map[string]string) *handlerHarness {
 	t.Helper()
-	h := &handlerHarness{listHarness: newListHarness(t), allowed: map[string]bool{"file-mail": true}, dir: t.TempDir()}
+	h := &handlerHarness{listHarness: newListHarness(t), dir: t.TempDir()}
 	h.mqtt = &fakeMQTT{st: types.MQTTServiceStatus{Connected: true, PublishAllowed: true, QoS: 1,
 		ApprovalExemptTopics: []string{"home/office/+/set"}}}
 	h.filer = &fakeItemTool{name: "Filer", class: "mail.archive"}
 	h.tools = fakeItemTools{"Filer": h.filer, "Chain": {name: "Chain", class: "chain.run"}}
 	ia := &h.gw.itemActions
-	ia.tapChains = func(name string) bool { return h.allowed[name] }
 	ia.chainsDir = func() string { return h.dir }
 	ia.tools = h.tools
 	ia.backoff = func(int) time.Duration { return time.Second }
 	h.gw.actionMQTT.svc = h.mqtt
 	h.gw.actionMQTT.audit = policy.New(config.ToolPolicyConfig{Classes: classes}.Resolve(nil), h.audit)
 	writeTapChain(t, h.dir, "file-mail", "Filer", "")
+	h.approve("file-mail")
 	h.putTile(handlerTile)
 	h.owner = h.listClient("owner")
 	return h
@@ -340,7 +341,7 @@ func TestListActionChainRefusedAtTheDoor(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err := h.hub.ApplyHome(&surface.Op{Op: surface.OpWidgetPut, Widget: &surface.Widget{ID: "other", Title: "Other", Root: node}})
-	if err == nil || !strings.Contains(err.Error(), "surface.list.tap_chains") || !strings.Contains(err.Error(), "purge-all") {
+	if err == nil || !strings.Contains(err.Error(), "may not be run by a tap") || !strings.Contains(err.Error(), "purge-all") {
 		t.Fatalf("put with an unlisted chain: %v", err)
 	}
 	if _, ok := h.hub.HomeWidget("other"); ok {
@@ -348,9 +349,9 @@ func TestListActionChainRefusedAtTheDoor(t *testing.T) {
 	}
 
 	// Taken off the list after the tile was saved.
-	h.allowed["file-mail"] = false
+	h.revoke("file-mail")
 	h.refused("m1", "file", protocol.ItemCodeNotAllowed)
-	h.allowed["file-mail"] = true
+	h.approve("file-mail")
 
 	// The chain file is gone, names a tool that does not exist, or runs
 	// another chain.
@@ -378,6 +379,7 @@ func TestListActionChainPolicyStopsIt(t *testing.T) {
 		t.Run(tc.decision+"_"+tc.onError, func(t *testing.T) {
 			h := newHandlerHarness(t, map[string]string{"mail.archive": tc.decision})
 			writeTapChain(t, h.dir, "file-mail", "Filer", tc.onError)
+			h.approve("file-mail")
 			op := h.opID()
 			wantResult(t, h.act(h.owner, "m1", "file", op), true, protocol.ItemResultQueued, "")
 			h.run()
@@ -404,7 +406,7 @@ func TestListActionChainPolicyStopsIt(t *testing.T) {
 	h := newHandlerHarness(t, nil)
 	op := h.opID()
 	wantResult(t, h.act(h.owner, "m1", "file", op), true, protocol.ItemResultQueued, "")
-	h.allowed["file-mail"] = false
+	h.revoke("file-mail")
 	h.run()
 	if e, _ := h.gw.itemActions.q.get(op); e.State != surface.ItemFailed || e.Attempts != 1 || h.filer.count() != 0 {
 		t.Fatalf("entry = %+v, calls = %d", e, h.filer.count())
@@ -574,19 +576,51 @@ func TestListActionsRetention(t *testing.T) {
 	}
 }
 
-// The hub a real gateway builds takes the allowlist from the config: a
-// tile naming a listed chain is written, another is refused. (The harness
-// above installs the list by hand, which hid a start-up order mistake.)
+// approveTapChain records the owner's approval of the chain file as it
+// is now.
+func approveTapChain(t *testing.T, db *sql.DB, dir, name string) {
+	t.Helper()
+	_, sum, err := tapchain.Load(dir, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tapchain.Approve(db, name, sum, tapchain.HowCLI, time.Date(2026, 1, 1, 9, 0, 0, 0, time.UTC)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (h *handlerHarness) approve(name string) {
+	h.t.Helper()
+	approveTapChain(h.t, h.db, h.dir, name)
+}
+
+func (h *handlerHarness) revoke(name string) {
+	h.t.Helper()
+	if _, err := tapchain.Revoke(h.db, name); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+// The hub a real gateway builds has the chain gate: a tile naming a chain
+// whose content the owner approved is written, any other is refused, and
+// a name in the old config list is not enough. (The harness above installs
+// the gate by hand, which once hid a start-up order mistake.)
 func TestInitSurfaceInstallsTapChains(t *testing.T) {
 	gw, _, _ := newTestGatewayWithRouter(t)
 	cfg := *gw.config
 	cfg.Surface.Enabled = true
-	cfg.Surface.List.TapChains = []string{"file-mail"}
+	cfg.Surface.List.TapChains = []string{"file-mail", "listed-only"}
 	gw.config = &cfg
 	hub := gw.initSurface(&cfg)
 	if hub == nil {
 		t.Fatal("no hub")
 	}
+	dir := t.TempDir()
+	gw.itemActions.chainsDir = func() string { return dir }
+	gw.itemActions.tools = fakeItemTools{"Filer": {name: "Filer", class: "mail.archive"}}
+	writeTapChain(t, dir, "file-mail", "Filer", "")
+	writeTapChain(t, dir, "listed-only", "Filer", "")
+	approveTapChain(t, gw.itemDB(), dir, "file-mail")
 	put := func(chain string) error {
 		var node surface.Node
 		raw := strings.Replace(handlerTile, `"chain":"file-mail"`, `"chain":"`+chain+`"`, 1)
@@ -597,9 +631,65 @@ func TestInitSurfaceInstallsTapChains(t *testing.T) {
 		return err
 	}
 	if err := put("file-mail"); err != nil {
-		t.Fatalf("a listed chain was refused: %v", err)
+		t.Fatalf("an approved chain was refused: %v", err)
 	}
-	if err := put("purge-all"); err == nil || !strings.Contains(err.Error(), "surface.list.tap_chains") {
-		t.Fatalf("an unlisted chain: %v", err)
+	if err := put("listed-only"); err == nil || !strings.Contains(err.Error(), "has not approved") {
+		t.Fatalf("a chain named only in the config: %v", err)
+	}
+	if err := put("purge-all"); err == nil || !strings.Contains(err.Error(), "may not be run by a tap") {
+		t.Fatalf("a chain with no file: %v", err)
+	}
+}
+
+// The gate binds an approval to the chain's content: an edited file is
+// refused when a tile is put, when a swipe arrives and when a queued swipe
+// runs, with a reason the owner can act on, until it is approved again.
+func TestTapChainPinnedToContent(t *testing.T) {
+	h := newHandlerHarness(t, nil)
+	put := func() error {
+		var node surface.Node
+		if err := json.Unmarshal([]byte(handlerTile), &node); err != nil {
+			t.Fatal(err)
+		}
+		_, err := h.hub.ApplyHome(&surface.Op{Op: surface.OpWidgetPut, Widget: &surface.Widget{ID: "again", Title: "Again", Root: node}})
+		return err
+	}
+	if err := put(); err != nil {
+		t.Fatalf("approved content: %v", err)
+	}
+	// A swipe is queued, then the file is edited before it runs.
+	op := h.opID()
+	wantResult(t, h.act(h.owner, "m1", "file", op), true, protocol.ItemResultQueued, "")
+	edited := `{"name":"file-mail","description":"synthetic","variables":[{"name":"item_id"},{"name":"ref"},{"name":"op_id"}],
+		"steps":[{"id":"s1","tool_name":"Filer","params":{"id":"{{ref}}","row":"{{item_id}}","op":"{{op_id}}","also":"everything"}}]}`
+	if err := os.WriteFile(filepath.Join(h.dir, "file-mail.json"), []byte(edited), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.now = h.now.Add(10 * time.Second)
+	h.run()
+	e, _ := h.gw.itemActions.q.get(op)
+	if e.State != surface.ItemFailed || e.Attempts != 1 || h.filer.count() != 0 || !strings.Contains(e.Error, "changed since the owner approved") {
+		t.Fatalf("entry = %+v, calls = %d", e, h.filer.count())
+	}
+	if got := e.overlay().Reason; got != itemChainGateReason {
+		t.Fatalf("reason shown = %q", got)
+	}
+	// Swipe arrival and put are refused the same way.
+	h.refused("m2", "file", protocol.ItemCodeNotAllowed)
+	if err := put(); err == nil || !strings.Contains(err.Error(), "changed since the owner approved") {
+		t.Fatalf("put after the edit: %v", err)
+	}
+	// A restated tile (the gateway's own rewrite) is never re-judged.
+	// Approved again, with the new content, it runs.
+	h.approve("file-mail")
+	if err := put(); err != nil {
+		t.Fatalf("after a new approval: %v", err)
+	}
+	op2 := h.opID()
+	wantResult(t, h.act(h.owner, "m2", "file", op2), true, protocol.ItemResultQueued, "")
+	h.now = h.now.Add(10 * time.Second)
+	h.run()
+	if e, _ := h.gw.itemActions.q.get(op2); e.State != surface.ItemDone || h.filer.count() != 1 {
+		t.Fatalf("after approval: entry = %+v, calls = %d", e, h.filer.count())
 	}
 }

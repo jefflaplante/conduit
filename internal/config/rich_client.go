@@ -21,11 +21,11 @@ type SurfaceConfig struct {
 
 // SurfaceListConfig is surface.list.
 type SurfaceListConfig struct {
-	// TapChains names the saved chains a swipe on a list row may run with
-	// no agent turn and no approval prompt (a list action's `chain`). Empty
-	// by default: no chain runs from a tap. Each step of a listed chain is
-	// still judged by tool_policy. Only the owner edits it: update_config
-	// refuses the key (IsTapChainsKey), like tool_policy.
+	// TapChains was the name-only allowlist of chains a swipe on a list
+	// row may run. It no longer decides anything: the owner approves a
+	// chain's content instead (internal/tapchain, `conduit chain
+	// approve`). The key is still parsed, so an existing config loads, and
+	// update_config still refuses it (IsTapChainsKey).
 	TapChains []string `json:"tap_chains,omitempty"`
 }
 

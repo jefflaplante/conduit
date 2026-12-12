@@ -324,7 +324,7 @@ func (g *Gateway) log() *slog.Logger {
 
 // homeSafetyRefusal is update_config's answer to a change of home.enabled,
 // home.control or home.home_assistant.
-const tapChainsRefusal = "surface.list.tap_chains decides which chains a tap may run without asking and cannot be changed through update_config; the owner edits it in the config file and runs `conduit config accept`"
+const tapChainsRefusal = "surface.list.tap_chains cannot be changed through update_config, and it no longer decides which chains a tap may run: the owner approves a chain's content (the prompt a home tile put raises in their live conversation, or `conduit chain approve <name>`)"
 
 const threadDeletionRefusal = "threads.deletion, threads.summary_review_days and a shorter threads.archive_retention_days cannot be changed through update_config; the owner edits them in the config file and runs `conduit config accept`"
 

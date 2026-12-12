@@ -71,12 +71,11 @@ type itemActions struct {
 	tombstoneTTL time.Duration
 	backoff      func(attempt int) time.Duration
 
-	// stepTimeout and chainTimeout bound a chain run from a tap. tapChains,
-	// chainsDir and tools are the config's allowlist, the workspace's
-	// chains directory and the tool registry unless a test set them.
+	// stepTimeout and chainTimeout bound a chain run from a tap. chainsDir
+	// and tools are the workspace's chains directory and the tool registry
+	// unless a test set them.
 	stepTimeout  time.Duration
 	chainTimeout time.Duration
-	tapChains    func(name string) bool
 	chainsDir    func() string
 	tools        itemTools
 
@@ -108,9 +107,6 @@ func (g *Gateway) initItemActions(db func() *sql.DB) {
 	}
 	if ia.chainTimeout == 0 {
 		ia.chainTimeout = itemChainTimeout
-	}
-	if g.surface != nil {
-		g.surface.SetTapChains(g.tapChainAllowed)
 	}
 	if ia.backoff == nil {
 		ia.backoff = func(attempt int) time.Duration { return time.Duration(attempt) * 5 * time.Second }

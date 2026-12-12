@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"strings"
 	"sync"
 	"time"
 
@@ -49,10 +50,21 @@ func (e itemEntry) key() itemKey { return itemKey{e.WidgetID, e.NodeID, e.ItemID
 // error text may quote a handler and stays in the gateway.
 const itemFailedReason = "It did not go through"
 
+// itemChainGateMark is in the stored error of an entry the chain gate
+// stopped (runItemChain), and itemChainGateReason is what a client is told
+// then: a fixed sentence too, but one the owner can act on.
+const (
+	itemChainGateMark   = "may not be run by a tap"
+	itemChainGateReason = "Its chain needs your approval again"
+)
+
 func (e itemEntry) overlay() surface.ItemEntry {
 	out := surface.ItemEntry{OpID: e.OpID, Action: e.Action, Effect: e.Effect, Flags: e.Flags, State: e.State}
 	if e.State == surface.ItemFailed {
 		out.Reason = itemFailedReason
+		if strings.Contains(e.Error, itemChainGateMark) {
+			out.Reason = itemChainGateReason
+		}
 	}
 	return out
 }

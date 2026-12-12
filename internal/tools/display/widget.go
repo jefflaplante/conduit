@@ -226,7 +226,7 @@ func (t *WidgetTool) Execute(ctx context.Context, args map[string]interface{}) (
 		if !hidden {
 			what = "Home tile " + id + " saved"
 		}
-		return applyHome(ctx, t.hub, what, &surface.Op{Op: surface.OpWidgetPut, Widget: widget}), nil
+		return applyHomeChains(ctx, t.hub, t.approvals, what, &surface.Op{Op: surface.OpWidgetPut, Widget: widget}), nil
 
 	case "patch":
 		if raw, given := args["data"]; given && raw != nil {
@@ -251,7 +251,7 @@ func (t *WidgetTool) Execute(ctx context.Context, args map[string]interface{}) (
 		}
 		op := &surface.Op{Op: surface.OpWidgetPatch, WidgetID: id, NodeID: nodeID, Node: node}
 		if t.onHome(ctx, slot, id) {
-			return applyHome(ctx, t.hub, "Home tile "+id+" updated", op), nil
+			return applyHomeChains(ctx, t.hub, t.approvals, "Home tile "+id+" updated", op), nil
 		}
 		return apply(ctx, t.hub, "Widget "+id+" updated", op), nil
 

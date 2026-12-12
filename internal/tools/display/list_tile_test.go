@@ -57,7 +57,7 @@ func TestListTileThroughTheWidgetTool(t *testing.T) {
 		"items": []interface{}{map[string]interface{}{"id": "m1", "title": "Acme"}},
 	}}
 	res, _ := widget.Execute(ownerCtx(), bound)
-	if res.Success || !strings.Contains(res.Error+res.Content, "actions[0].chain") || !strings.Contains(res.Error+res.Content, "surface.list.tap_chains") {
+	if res.Success || !strings.Contains(res.Error+res.Content, "actions[0].chain") || !strings.Contains(res.Error+res.Content, "may not be run by a tap") {
 		t.Fatalf("a chain binding was not refused by name: %+v", res)
 	}
 	if _, ok := hub.HomeWidget("bound"); ok {

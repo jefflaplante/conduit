@@ -175,24 +175,77 @@ func ListChains(root Node) []ListChain {
 	return out
 }
 
-// TapChainsKey is the config key of the allowlist, as errors name it.
+// TapChainsKey is the config key that once listed the chains a tap may
+// run. It is still parsed and still refused by update_config, but no
+// longer decides anything: the owner's approval of a chain's content does
+// (internal/tapchain).
 const TapChainsKey = "surface.list.tap_chains"
 
-// checkListChains refuses a scene whose list actions name a chain the
-// owner has not allowed a tap to run. allowed nil allows none.
-func checkListChains(root Node, allowed func(string) bool) error {
+// TapChainVerdict is the owner's gate's answer about one chain.
+type TapChainVerdict struct {
+	// Reason is empty when a tap may run the chain, otherwise why not.
+	Reason string
+	// NeedsApproval: the chain loads, and the owner's approval of its
+	// content as it is now is all that is missing.
+	NeedsApproval bool
+	// SHA256 is the hash of the chain's content, when it loads.
+	SHA256 string
+	// Description and Steps describe the chain for an approval prompt.
+	Description string
+	Steps       []string
+}
+
+// TapChainGate decides whether a tap may run a saved chain, and records
+// the owner's approval of one. The gateway provides it.
+type TapChainGate interface {
+	// CheckTapChain reports whether a tap may run name right now.
+	CheckTapChain(name string) TapChainVerdict
+	// ApproveTapChain records the owner's approval of name with content
+	// hash sum, given by answering a prompt.
+	ApproveTapChain(name, sum string) error
+}
+
+// checkListChains refuses a scene whose list actions name a chain a tap
+// may not run. A nil gate allows none.
+func checkListChains(root Node, gate TapChainGate) error {
 	for _, c := range ListChains(root) {
-		if allowed == nil || !allowed(c.Chain) {
-			return verr(c.Path, "chain %q may not be run by a tap: it is not in %s. Only the owner can add it, in the config file; use a `local` action, or leave the action out and offer to do it when asked", c.Chain, TapChainsKey)
+		reason := "this gateway runs no chains from a tap"
+		if gate != nil {
+			reason = gate.CheckTapChain(c.Chain).Reason
+		}
+		if reason != "" {
+			return verr(c.Path, "chain %q may not be run by a tap: %s. A tap runs only a chain whose current content the owner approved: save it as chains/%s.json, then put the tile (Widget put, slot \"home\") in the owner's own live conversation, which asks them to approve it; the owner can also run `conduit chain approve %s`. A changed file needs a new approval. Until then use a `local` action, or leave the action out and offer to do it when asked", c.Chain, reason, c.Chain, c.Chain)
 		}
 	}
 	return nil
 }
 
-// SetTapChains installs the owner's allowlist of chains a list action may
-// name (config surface.list.tap_chains), for scenes written to a session
-// and to the owner's home screen. A member's home screen allows none.
-func (h *Hub) SetTapChains(allowed func(name string) bool) {
-	h.store.SetTapChains(allowed)
-	h.home.store.SetTapChains(allowed)
+// SetTapChains installs the gate for chains a list action may name, for
+// scenes written to a session and to the owner's home screen. A member's
+// home screen allows none.
+func (h *Hub) SetTapChains(gate TapChainGate) {
+	h.store.SetTapChains(gate)
+	h.home.store.SetTapChains(gate)
+}
+
+// TapChainGate returns the installed gate, or nil.
+func (h *Hub) TapChainGate() TapChainGate {
+	if h == nil {
+		return nil
+	}
+	return h.home.store.tapChainGate()
+}
+
+// SceneChains returns the names of the chains root's list actions name,
+// each once, in document order.
+func SceneChains(root Node) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, c := range ListChains(root) {
+		if !seen[c.Chain] {
+			seen[c.Chain] = true
+			out = append(out, c.Chain)
+		}
+	}
+	return out
 }

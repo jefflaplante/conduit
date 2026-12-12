@@ -160,7 +160,7 @@ func TestListIconsAndDocs(t *testing.T) {
 		}
 	}
 	d := Describe([]string{"list"}, "lists")
-	for _, want := range []string{"items*=[{", "ref=ref", "set={unread=bool, flagged=bool}", "max_rows=number", "local=bool", "mqtt=", "chain=", "surface.list.tap_chains", "undo=bool", "Guide lists: "} {
+	for _, want := range []string{"items*=[{", "ref=ref", "set={unread=bool, flagged=bool}", "max_rows=number", "local=bool", "mqtt=", "chain=", "conduit chain approve", "chains/<name>.json", "undo=bool", "Guide lists: "} {
 		if !strings.Contains(d, want) {
 			t.Errorf("describe list lacks %q:\n%s", want, d)
 		}
@@ -238,20 +238,20 @@ func TestListChainAllowlistAtPut(t *testing.T) {
 	}
 	s := NewStore(DefaultLimits(), 0)
 	err := put(s, false)
-	if err == nil || !strings.Contains(err.Error(), TapChainsKey) || !strings.HasPrefix(err.Error(), "root.children[0].actions[0].chain:") {
+	if err == nil || !strings.Contains(err.Error(), "may not be run by a tap") || !strings.HasPrefix(err.Error(), "root.children[0].actions[0].chain:") {
 		t.Fatalf("no allowlist: err = %v", err)
 	}
-	if _, err := s.Apply("k", &Op{Op: OpCanvasSet, Canvas: &Canvas{Root: root}}); err == nil || !strings.Contains(err.Error(), TapChainsKey) {
+	if _, err := s.Apply("k", &Op{Op: OpCanvasSet, Canvas: &Canvas{Root: root}}); err == nil || !strings.Contains(err.Error(), "may not be run by a tap") {
 		t.Fatalf("canvas: err = %v", err)
 	}
-	s.SetTapChains(func(name string) bool { return name == "other" })
+	s.SetTapChains(testTapGate{"other": true})
 	if err := put(s, false); err == nil {
 		t.Fatal("a chain not on the list was written")
 	}
 	if err := put(s, true); err != nil {
 		t.Fatalf("a restated tile was refused: %v", err)
 	}
-	s.SetTapChains(func(name string) bool { return name == "file-mail" })
+	s.SetTapChains(testTapGate{"file-mail": true})
 	if err := put(s, false); err != nil {
 		t.Fatalf("a listed chain was refused: %v", err)
 	}
@@ -259,11 +259,23 @@ func TestListChainAllowlistAtPut(t *testing.T) {
 	// The hub gives the list to sessions and the owner's home, never to a
 	// member's home.
 	h := NewHub(NewStore(DefaultLimits(), 0))
-	h.SetTapChains(func(string) bool { return true })
+	h.SetTapChains(testTapGate{"file-mail": true})
 	if _, err := h.ApplyHome(&Op{Op: OpWidgetPut, Widget: &Widget{ID: "w", Title: "W", Root: root}}); err != nil {
 		t.Fatalf("owner home: %v", err)
 	}
-	if _, err := h.ApplyMemberHome("m_rex", &Op{Op: OpWidgetPut, Widget: &Widget{ID: "w", Title: "W", Root: root}}); err == nil || !strings.Contains(err.Error(), TapChainsKey) {
+	if _, err := h.ApplyMemberHome("m_rex", &Op{Op: OpWidgetPut, Widget: &Widget{ID: "w", Title: "W", Root: root}}); err == nil || !strings.Contains(err.Error(), "may not be run by a tap") {
 		t.Fatalf("member home: err = %v", err)
 	}
 }
+
+// testTapGate approves the chains it names.
+type testTapGate map[string]bool
+
+func (g testTapGate) CheckTapChain(name string) TapChainVerdict {
+	if g[name] {
+		return TapChainVerdict{SHA256: "ok"}
+	}
+	return TapChainVerdict{Reason: "the owner has not approved it", NeedsApproval: true}
+}
+
+func (g testTapGate) ApproveTapChain(name, _ string) error { g[name] = true; return nil }

@@ -138,18 +138,23 @@ type Store struct {
 	now         func() time.Time
 	persist     Persister
 	entityGen   uint64 // last generation handed out (entity_node.go)
-	// tapChain reports whether the owner lets a tap run the named chain
-	// (config surface.list.tap_chains). Nil allows none. Asked when a scene
-	// is written, never when one is loaded or restated by the gateway.
-	tapChain func(name string) bool
+	// tapChain decides whether a tap may run the chain a list action
+	// names (list_handlers.go). Nil allows none. Asked when a scene is
+	// written, never when one is loaded or restated by the gateway.
+	tapChain TapChainGate
 }
 
-// SetTapChains installs the allowlist check for list actions that name a
-// chain.
-func (s *Store) SetTapChains(allowed func(name string) bool) {
+// SetTapChains installs the gate for list actions that name a chain.
+func (s *Store) SetTapChains(gate TapChainGate) {
 	s.mu.Lock()
-	s.tapChain = allowed
+	s.tapChain = gate
 	s.mu.Unlock()
+}
+
+func (s *Store) tapChainGate() TapChainGate {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.tapChain
 }
 
 // checkWritten is the part of validating a written scene that depends on

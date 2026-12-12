@@ -88,7 +88,7 @@ func TestConfigUpdate_RefusesTapChains(t *testing.T) {
 		{"surface.list": map[string]interface{}{"tap_chains": []interface{}{"purge-all"}}},
 		{"surface": map[string]interface{}{"list": map[string]interface{}{"tap_chains": []interface{}{"purge-all"}}}},
 	} {
-		if _, err := f.gw.PlanConfigUpdate(context.Background(), patch); err == nil || !strings.Contains(err.Error(), "surface.list.tap_chains") || !strings.Contains(err.Error(), "conduit config accept") {
+		if _, err := f.gw.PlanConfigUpdate(context.Background(), patch); err == nil || !strings.Contains(err.Error(), "surface.list.tap_chains") || !strings.Contains(err.Error(), "conduit chain approve") {
 			t.Errorf("plan %v: err = %v, want the tap chains refusal", patch, err)
 		}
 	}
