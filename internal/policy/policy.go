@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"conduit/internal/approval"
@@ -131,35 +132,72 @@ type Recorder interface {
 // Engine evaluates and records actions. A nil *Engine is valid and does
 // nothing.
 type Engine struct {
+	// table is the current policy table; Reload swaps it whole, so a
+	// decision is always made on one consistent table.
+	table atomic.Pointer[table]
+	rec   Recorder
+	now   func() time.Time
+}
+
+// table is one resolved policy table.
+type table struct {
 	cfg      Config
 	owner    map[string]bool
-	rec      Recorder
 	keysDesc []string // class keys, longest first
-	now      func() time.Time
+}
+
+func newTable(cfg Config) *table {
+	t := &table{cfg: cfg, owner: map[string]bool{}}
+	if t.cfg.Default == "" {
+		t.cfg.Default = Allow
+	}
+	for _, o := range cfg.OwnerTargets {
+		t.owner[strings.ToLower(strings.TrimSpace(o))] = true
+	}
+	for k := range cfg.Classes {
+		t.keysDesc = append(t.keysDesc, k)
+	}
+	sort.Slice(t.keysDesc, func(i, j int) bool { return len(t.keysDesc[i]) > len(t.keysDesc[j]) })
+	return t
 }
 
 // New builds an engine for cfg, recording to rec (may be nil).
 func New(cfg Config, rec Recorder) *Engine {
-	e := &Engine{cfg: cfg, owner: map[string]bool{}, rec: rec, now: time.Now}
-	if e.cfg.Default == "" {
-		e.cfg.Default = Allow
-	}
-	for _, t := range cfg.OwnerTargets {
-		e.owner[strings.ToLower(strings.TrimSpace(t))] = true
-	}
-	for k := range cfg.Classes {
-		e.keysDesc = append(e.keysDesc, k)
-	}
-	sort.Slice(e.keysDesc, func(i, j int) bool { return len(e.keysDesc[i]) > len(e.keysDesc[j]) })
+	e := &Engine{rec: rec, now: time.Now}
+	e.table.Store(newTable(cfg))
 	return e
+}
+
+// Reload replaces the policy table (runtime settings). The mode is part of
+// the table; calls already being decided finish on the old one.
+func (e *Engine) Reload(cfg Config) {
+	if e != nil {
+		e.table.Store(newTable(cfg))
+	}
+}
+
+// Table returns a copy of the current class table and the default.
+func (e *Engine) Table() (classes map[string]Decision, def Decision) {
+	if e == nil {
+		return nil, Allow
+	}
+	t := e.table.Load()
+	classes = make(map[string]Decision, len(t.cfg.Classes))
+	for k, v := range t.cfg.Classes {
+		classes[k] = v
+	}
+	return classes, t.cfg.Default
 }
 
 // Mode reports the engine's mode ("off" for a nil engine).
 func (e *Engine) Mode() string {
-	if e == nil || e.cfg.Mode == "" {
+	if e == nil {
 		return ModeOff
 	}
-	return e.cfg.Mode
+	if m := e.table.Load().cfg.Mode; m != "" {
+		return m
+	}
+	return ModeOff
 }
 
 // Evaluate decides each action for the turn in ctx without recording.
@@ -168,11 +206,12 @@ func (e *Engine) Evaluate(ctx context.Context, actions []Action) []Result {
 		return nil
 	}
 	o, _ := approval.OriginFrom(ctx)
+	t := e.table.Load()
 	out := make([]Result, 0, len(actions))
 	for _, a := range actions {
-		a = e.normalize(a)
+		a = t.normalize(a)
 		r := Result{Action: a}
-		r.Policy, r.Rule = e.lookup(a)
+		r.Policy, r.Rule = t.lookup(a)
 		r.Decision = r.Policy
 		if r.Decision == Ask && !o.Interactive {
 			r.Decision = Deny
@@ -215,7 +254,7 @@ func (e *Engine) Observe(ctx context.Context, tool, purpose string, actions []Ac
 
 // normalize lower-cases the target and turns a DM to the owner into
 // message.self.
-func (e *Engine) normalize(a Action) Action {
+func (e *table) normalize(a Action) Action {
 	a.Target = strings.ToLower(strings.TrimSpace(a.Target))
 	if a.Class == MessageDM && e.owner[a.Target] {
 		a.Class = MessageSelf
@@ -224,7 +263,7 @@ func (e *Engine) normalize(a Action) Action {
 }
 
 // lookup returns the table's decision for a and the rule that gave it.
-func (e *Engine) lookup(a Action) (Decision, string) {
+func (e *table) lookup(a Action) (Decision, string) {
 	d, rule := e.cfg.Default, "default"
 	for _, k := range e.keysDesc {
 		if a.Class == k || strings.HasPrefix(a.Class, k+".") {
@@ -240,7 +279,7 @@ func (e *Engine) lookup(a Action) (Decision, string) {
 
 // listed reports whether a's target is on the recipient list for its class
 // or any prefix of it.
-func (e *Engine) listed(a Action) bool {
+func (e *table) listed(a Action) bool {
 	for key, targets := range e.cfg.Recipients {
 		if a.Class != key && !strings.HasPrefix(a.Class, key+".") {
 			continue

@@ -3280,6 +3280,49 @@ queued Brain work, purging the search rows of sessions whose purge was
 still queued (the queued purge stays for the gateway; their Brain copies
 go with their own brain.db).
 
+### Tool policy table
+
+Capability `tool_policy.v1` (owner tokens; `gateway_info.supports` lists it
+when the table can be changed while the gateway runs). The table says, per
+tool action class, whether the agent's action is allowed, asked about or
+denied. It is a runtime setting (docs/settings.md): a change is stored in
+the gateway database, applied at once and recorded with the client's name.
+
+After `client_hello`, and whenever the table changes (from any client, the
+TUI config editor or `conduit settings`), the gateway sends:
+
+```json
+{"type": "tool_policy", "mode": "shadow", "default": "allow", "editable": true,
+ "classes": [
+   {"class": "email.send.agent", "decision": "ask", "source": "default"},
+   {"class": "message.group", "decision": "deny", "source": "database"}
+ ]}
+```
+
+`classes` is sorted by class. `source` is `default` (built in), `config`
+(config.json) or `database` (a runtime setting, which wins). The most
+specific class entry decides an action; `default` decides when none
+matches. With `editable` false the table is read-only (the policy is off,
+or the gateway cannot store settings).
+
+To change one entry:
+
+```json
+{"type": "tool_policy_set", "request_id": "r-17", "class": "message.group", "decision": "ask"}
+```
+
+`decision` is `allow`, `ask` or `deny`; an empty string removes the entry,
+so the built-in default for that class applies again. `class` is dotted
+lower-case words (`[a-z0-9_]`, at most 8 parts, 80 characters). The reply
+to the sender is a `tool_policy` carrying the `request_id`, or an
+`error_response` with the `request_id` and code `policy_not_allowed` (not
+an owner connection, capability not declared, or not editable),
+`invalid_request` or `policy_failed`. Every client showing the table, the
+sender included, also gets the new `tool_policy` without a request id.
+
+Only the class table is reachable from a client. The policy mode, the
+owner's targets and the recipient lists are not.
+
 ## Connecting a client
 
 1. Build from this branch and enable the surface in the config:

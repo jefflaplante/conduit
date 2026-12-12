@@ -265,6 +265,9 @@ func (g *Gateway) handleClientHello(client *Client, msg *protocol.ClientHello) {
 	// surface; nothing is sent to a connection that did not declare it.
 	g.handleThreadsHello(client, hasCapability(msg.Capabilities, protocol.CapabilityThreadsV1))
 	g.handleThreadsLiveHello(client, hasCapability(msg.Capabilities, protocol.CapabilityThreadsLiveV1))
+	// The tool policy table (ws_tool_policy.go) does not depend on the
+	// surface either.
+	g.helloToolPolicy(client, hasCapability(msg.Capabilities, protocol.CapabilityToolPolicyV1))
 	if !client.SurfaceCapable() {
 		// Session info does not depend on the surface.
 		g.sendSessionInfo(client, msg.SessionKey)

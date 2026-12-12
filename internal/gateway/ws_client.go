@@ -59,6 +59,7 @@ type Client struct {
 	templates         []surface.Template      // layouts the client offered in client_hello (rich_client.go)
 	home              bool                    // owner client that declared surface.home.v1 (rich_client_home.go)
 	homePages         bool                    // it also declared surface.home.pages.v1 (rich_client_home.go)
+	toolPolicy        bool                    // owner client that declared tool_policy.v1 (ws_tool_policy.go)
 	views             bool                    // owner surface client that declared surface.views.v1 (rich_client_views.go)
 	list              bool                    // home client that declared surface.list.v1 (list_actions.go)
 	itemLimit         *ratelimit.TokenBuckets // bounds its surface_item_action frames; made on first use
@@ -541,6 +542,8 @@ func (g *Gateway) handleClientRead(ctx context.Context, client *Client) {
 			g.runControl("surface_item_undo", client, func() { g.handleSurfaceItemUndo(client, msg) })
 		case *protocol.SurfacePlace:
 			g.runControl("surface_place", client, func() { g.handleSurfacePlace(client, msg) })
+		case *protocol.ToolPolicySet:
+			g.runControl("tool_policy_set", client, func() { g.handleToolPolicySet(ctx, client, msg) })
 		case *protocol.SurfaceViewShow:
 			g.runControl("surface_view_show", client, func() { g.handleSurfaceViewShow(client, msg) })
 		case *protocol.EntityCommand:

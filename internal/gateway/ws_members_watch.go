@@ -86,6 +86,10 @@ func (g *Gateway) gatewayInfo(client *Client) *protocol.GatewayInfo {
 	if client.Owner && g.surface != nil && g.itemActions.q != nil {
 		info.Supports = append(info.Supports, protocol.CapabilitySurfaceListV1)
 	}
+	// The tool policy table: owner tokens, when it can be changed live.
+	if client.Owner && g.policyEng != nil && g.settingsUsable() {
+		info.Supports = append(info.Supports, protocol.CapabilityToolPolicyV1)
+	}
 	return info
 }
 

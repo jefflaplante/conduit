@@ -146,6 +146,10 @@ func (m *Model) handleKeyMsg(msg tea.KeyMsg) (tea.Cmd, bool) {
 
 		m.input.Reset()
 
+		if text == ConfigCommand {
+			return m.openConfigEditor(), true
+		}
+
 		s := m.activeSession()
 		if s == nil {
 			return nil, true
@@ -270,6 +274,7 @@ func (m *Model) handleKeyMsg(msg tea.KeyMsg) (tea.Cmd, bool) {
 						"/stop - Stop current operation\n"+
 						"/topic [slug|home|park|close|...] - List/switch/manage topics\n"+
 						"/home - Back to the home session\n"+
+						"/config - Edit the gateway configuration (SSH TUI)\n"+
 						"/quit, /exit - Exit TUI\n\n"+
 						"Shell Escape (! prefix):\n"+
 						"! <cmd> - Execute shell command (tracks cwd)\n"+

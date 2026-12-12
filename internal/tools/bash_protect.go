@@ -360,6 +360,12 @@ func configAcceptDenial(command string) string {
 	if strings.Contains(words, " "+config.AcceptCommand+" ") {
 		return "`conduit " + config.AcceptCommand + "` approves the config file and only the owner may run it"
 	}
+	// Runtime settings include the tool policy table: the owner's step.
+	for _, c := range []string{"settings set", "settings unset"} {
+		if strings.Contains(words, " "+c+" ") {
+			return "`conduit " + c + "` changes the gateway's runtime settings and only the owner may run it"
+		}
+	}
 	// Destructive thread commands (review of PR #68, M6): deleting threads
 	// and memos is the owner's step.
 	for _, c := range []string{"thread delete", "thread memo delete", "run-task thread_retention", "retention accept-clock"} {
