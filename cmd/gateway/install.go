@@ -228,7 +228,7 @@ func installOptions(env *maintenanceEnv) (installinv.Options, []string, error) {
 		owned("rich-client surface state", filepath.Join(dd, "surface"))
 		owned("household members' data", filepath.Join(dd, "members"))
 		owned("data directory layout", filepath.Join(dd, "data"), filepath.Join(dd, "workspace"))
-		owned("process id file", filepath.Join(dd, "conduit.pid"))
+		owned("process id file", filepath.Join(dd, "conduit.pid"), filepath.Join(dd, "conduit.pid.port"))
 		owned("restart breadcrumb", filepath.Join(dd, ".conduit-restart.json"))
 	}
 	if creds, err := backup.CredentialPaths(cfg, env.configPath); err == nil {

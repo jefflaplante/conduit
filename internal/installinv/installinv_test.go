@@ -52,6 +52,22 @@ func synthetic(t *testing.T) (Options, string) {
 	if err := os.Chmod(write(t, filepath.Join(inst, "api.token"), "x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	write(t, filepath.Join(inst, "tooldir", "gateway.db"), sqliteHead) // a named directory shelters no leftover
+	write(t, filepath.Join(inst, "sessions.db"), "")
+	write(t, filepath.Join(inst, "conduit-backup-20260101T000000Z.tar.gz"), "archive")
+	write(t, filepath.Join(inst, "gateway.db.bak-20260101-pre-change"), sqliteHead)
+	write(t, filepath.Join(inst, "env.sh"), "x")
+	write(t, filepath.Join(inst, "env.sh.old"), "x")
+	write(t, filepath.Join(ws, "memory", "log.jsonl"), "l")
+	write(t, filepath.Join(ws, "memory", "log.jsonl.bak-20260101"), "l")
+	for _, name := range []string{"a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"} {
+		write(t, filepath.Join(ws, "mixed", name+".txt"), "1")
+	}
+	write(t, filepath.Join(ws, "mixed", "sub", "deep.txt"), "1")
+	write(t, filepath.Join(ws, "mixed", "nohup.out"), "1")
+	if err := os.Chmod(write(t, filepath.Join(data, "auth", "cert.pem"), "c"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	write(t, filepath.Join(ws, "SOUL.md"), "soul")
 	write(t, filepath.Join(ws, "memory", "2026-01-01.md"), "note")
 	write(t, filepath.Join(ws, "scripts", "weather.sh"), "w")
@@ -136,7 +152,20 @@ func TestBuildClassifies(t *testing.T) {
 		{"install:conduit-pre-upgrade-20260101-000000", ClassCruft, "pre-upgrade"},
 		{"install:scripts/flush.sh", ClassReferenced, "named by cron_jobs.json"},
 		{"install:scripts/helper.sh", ClassReferenced, "named by install:scripts/flush.sh"},
-		{"install:tooldir", ClassReferenced, "in a directory named by install:scripts/helper.sh"},
+		{"install:tooldir/a.py", ClassUnknown, "its directory tooldir/ is named by install:scripts/helper.sh"},
+		{"install:tooldir/b.py", ClassUnknown, "its directory tooldir/ is named by"},
+		{"install:tooldir/gateway.db", ClassCruft, "live database's name"},
+		{"install:sessions.db", ClassCruft, "empty database file"},
+		{"install:conduit-backup-20260101T000000Z.tar.gz", ClassCruft, "backup archive"},
+		{"install:gateway.db.bak-20260101-pre-change", ClassCruft, "copy of gateway.db"},
+		{"install:env.sh", ClassUnknown, ""},
+		{"install:env.sh.old", ClassCruft, "copy of env.sh"},
+		{"workspace:memory/log.jsonl", ClassWorkspace, "memory"},
+		{"workspace:memory/2026-01-01.md", ClassWorkspace, "memory"},
+		{"workspace:memory/log.jsonl.bak-20260101", ClassCruft, "copy of log.jsonl"},
+		{"workspace:mixed/*", ClassUnknown, ""},
+		{"workspace:mixed/sub", ClassUnknown, ""},
+		{"workspace:mixed/nohup.out", ClassCruft, "nohup"},
 		{"install:tooldir2", ClassUnknown, ""},
 		{"install:scripts/orphan.sh", ClassUnknown, ""},
 		{"install:api.token", ClassUnknown, ""},
@@ -144,7 +173,6 @@ func TestBuildClassifies(t *testing.T) {
 		{"data:logs", ClassOwned, "logs"},
 		{"data:stray.txt", ClassUnknown, ""},
 		{"workspace:SOUL.md", ClassWorkspace, "core"},
-		{"workspace:memory", ClassWorkspace, "memory"},
 		{"workspace:scripts/weather.sh", ClassReferenced, "named by HEARTBEAT.md"},
 		{"workspace:scripts/draft.py", ClassUnknown, ""},
 		{"workspace:scripts/zombie.py", ClassUnknown, ""},
@@ -172,6 +200,12 @@ func TestBuildClassifies(t *testing.T) {
 	got = byRel(t, rep)
 	if e := got["workspace:projects/alpha"]; e.Kind != "git checkout" || e.Files != 2 || !e.Dir {
 		t.Errorf("checkout: %+v", e)
+	}
+	if e := got["workspace:mixed/*"]; e.Files != 12 || e.Dir {
+		t.Errorf("grouped files: %+v", e)
+	}
+	if strings.Contains(strings.Join(rep.Warnings, "\n"), "cert.pem") {
+		t.Errorf("a certificate is public by nature: %v", rep.Warnings)
 	}
 	if e := got["workspace:bulk"]; e.Files != 2 || e.Bytes != 2 {
 		t.Errorf("folded directory: %+v", e)

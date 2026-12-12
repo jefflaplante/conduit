@@ -19,6 +19,9 @@ func (b *builder) classify() {
 	var open []*node
 	for _, n := range b.leaves {
 		switch c, ok := b.claimFor(n.path); {
+		case ok && c.Class == ClassWorkspace && c.Path != n.path && !n.dir && copyOfSibling(n.path) != "":
+			// A directory of notes does not make a dated copy in it a note.
+			n.class, n.reason = ClassCruft, "dated or backup copy of "+copyOfSibling(n.path)
 		case ok:
 			n.class, n.reason, n.secret = c.Class, c.Reason, c.Secret
 		case b.liveSidecar(n.path) != "":
@@ -39,7 +42,13 @@ func (b *builder) classify() {
 			queue = append(queue, s)
 		}
 	}
+	for _, n := range open {
+		if n.kind == "" && !n.dir {
+			n.kind = b.fileKind(n)
+		}
+	}
 	names := map[string][]string{} // file name → sources that hold it
+	inDir := map[*node]string{}    // leaf → "its directory <rel> is named by <source>"
 	followed := 0
 	for len(queue) > 0 {
 		src := queue[0]
@@ -52,11 +61,14 @@ func (b *builder) classify() {
 			if n.class != "" {
 				continue
 			}
-			how := b.mentioned(n, set)
-			if how == "" {
+			exact, dir := b.mentioned(n, set)
+			if !exact {
+				if dir != "" && inDir[n] == "" {
+					inDir[n] = "its directory " + dir + "/ is named by " + src.Name
+				}
 				continue
 			}
-			n.class, n.reason = ClassReferenced, how+" "+src.Name
+			n.class, n.reason = ClassReferenced, "named by "+src.Name
 			// A script a live source runs may name further files.
 			if text, ok := b.followable(n); ok && followed < maxFollowed {
 				followed++
@@ -79,13 +91,13 @@ func (b *builder) classify() {
 		if n.class != "" {
 			continue
 		}
-		if n.kind == "" && !n.dir {
-			n.kind = b.fileKind(n)
-		}
+		// A directory being named says little about each file in it (a
+		// scripts directory a cron job changes into): that is evidence on
+		// an unknown file, and never shelters a leftover.
 		if reason := b.cruft(n); reason != "" {
 			n.class, n.reason = ClassCruft, reason
 		} else {
-			n.class = ClassUnknown
+			n.class, n.reason = ClassUnknown, inDir[n]
 		}
 		seen := map[string]bool{}
 		add := func(s string) {
@@ -95,11 +107,11 @@ func (b *builder) classify() {
 			}
 		}
 		for i, set := range weakSets {
-			if b.mentioned(n, set) != "" {
+			if exact, _ := b.mentioned(n, set); exact {
 				add(weak[i].Name)
 			}
 		}
-		if base := filepath.Base(n.path); nameWorthMatching(base) {
+		if base := filepath.Base(n.path); nameWorthMatching(base) && !commonNames[strings.ToLower(base)] {
 			srcs := append([]string(nil), names[base]...)
 			sort.Strings(srcs)
 			for _, s := range srcs {
@@ -114,7 +126,7 @@ func (b *builder) classify() {
 	}
 
 	for _, n := range b.leaves {
-		if n.secret && !n.dir && n.mode.IsRegular() && n.mode.Perm()&0o077 != 0 {
+		if n.secret && !n.dir && n.mode.IsRegular() && n.mode.Perm()&0o077 != 0 && !publicByNature(filepath.Base(n.path)) {
 			b.warn(fmt.Sprintf("credential readable by group or other (mode %04o): %s", n.mode.Perm(), n.path))
 		}
 	}
@@ -254,17 +266,54 @@ func nameWorthMatching(name string) bool {
 	return len(name) >= 5 && dot > 0 && dot < len(name)-1
 }
 
-// mentioned says how set names n: by its path, or by a directory above it
-// (below the root). "" when it does not.
-func (b *builder) mentioned(n *node, set *mentionSet) string {
+// commonNames are file names found in most directories: a text that holds
+// one says nothing about a particular file.
+var commonNames = map[string]bool{
+	"readme.md": true, "license.md": true, "changelog.md": true, "index.html": true, "index.js": true,
+	"main.go": true, "main.py": true, "__init__.py": true, "config.json": true, "package.json": true,
+	"go.mod": true, "go.sum": true, "skill.md": true, "requirements.txt": true, ".gitignore": true,
+}
+
+// publicByNature reports whether a file under a credential directory is
+// meant to be readable: certificates, public keys, authorized_keys.
+func publicByNature(name string) bool {
+	name = strings.ToLower(name)
+	return strings.HasSuffix(name, ".crt") || strings.HasSuffix(name, ".pub") || name == "cert.pem" ||
+		name == "fullchain.pem" || name == "authorized_keys" || name == "known_hosts"
+}
+
+// mentioned reports whether set names n by its own path (exact), and
+// otherwise the root-relative directory above it (below the root) that the
+// set names, "" when none.
+func (b *builder) mentioned(n *node, set *mentionSet) (exact bool, dir string) {
 	if set.paths[n.path] || (strings.Contains(n.rel, "/") && set.paths[n.rel]) {
-		return "named by"
+		return true, ""
 	}
 	root := b.roots[n.root].Path
-	for dir := filepath.Dir(n.path); dir != root && within(root, dir); dir = filepath.Dir(dir) {
-		rel := relTo(root, dir)
-		if set.paths[dir] || (strings.Contains(rel, "/") && set.paths[rel]) {
-			return "in a directory named by"
+	for d := filepath.Dir(n.path); d != root && within(root, d); d = filepath.Dir(d) {
+		rel := relTo(root, d)
+		if set.paths[d] || (strings.Contains(rel, "/") && set.paths[rel]) {
+			return false, rel
+		}
+	}
+	return false, ""
+}
+
+var copySuffixRe = regexp.MustCompile(`(?i)^(bak|backup|old|orig|pre|copy|save|prev|\d{6,})([^a-z]|$)`)
+
+// copyOfSibling returns the name of the file next to p that p is a dated or
+// backup copy of ("x.json.bak-20260101" beside "x.json"), or "".
+func copyOfSibling(p string) string {
+	name, dir := filepath.Base(p), filepath.Dir(p)
+	for i := len(name) - 2; i > 0; i-- {
+		if name[i] != '.' && name[i] != '-' && name[i] != '_' {
+			continue
+		}
+		if !copySuffixRe.MatchString(name[i+1:]) {
+			continue
+		}
+		if fi, err := os.Lstat(filepath.Join(dir, name[:i])); err == nil && fi.Mode().IsRegular() {
+			return name[:i]
 		}
 	}
 	return ""
@@ -360,6 +409,10 @@ func (b *builder) cruft(n *node) string {
 		}
 	}
 	switch {
+	case strings.HasPrefix(name, "conduit-backup-") && (strings.HasSuffix(name, ".tar.gz") || strings.HasSuffix(name, ".tar.gz.sha256")):
+		return "backup archive outside a configured backup directory: a full copy of the state, secrets included"
+	case strings.HasSuffix(name, ".db") && n.bytes == 0 && n.mode.IsRegular():
+		return "empty database file (created by a command run with the wrong directory or config)"
 	case strings.HasPrefix(name, ".conduit-backup-") && strings.HasSuffix(name, ".partial"):
 		return "backup archive that was never finished"
 	case strings.HasPrefix(name, "conduit-backup-") && strings.HasSuffix(name, ".failed"):
@@ -374,6 +427,12 @@ func (b *builder) cruft(n *node) string {
 		return "database with a live database's name in a place no config path names"
 	case n.kind == "executable" && strings.HasPrefix(name, "conduit") && b.roots[n.root].Name == "install":
 		return "conduit binary other than the installed one"
+	}
+	if of := copyOfSibling(n.path); of != "" {
+		if n.secret || looksSecret(of) {
+			return "dated or backup copy of " + of + ": it may hold old secrets"
+		}
+		return "dated or backup copy of " + of
 	}
 	return ""
 }

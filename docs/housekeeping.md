@@ -186,14 +186,17 @@ data directory and the workspace and puts each file in one class:
 | `owned` | Conduit creates and manages it: databases and their sidecars, credentials, logs, media, the config and its approval snapshot, the installed binary |
 | `workspace` | content the prompt loads: core files, `memory/`, skills |
 | `referenced` | named by the config, a cron job, `HEARTBEAT.md`, a skill, the systemd unit or the crontab, or by a script one of those runs (followed through small text files) |
-| `cruft` | matches a leftover pattern: config copies, `<db>.backup.*` beyond `keep_backups`, a database with a live database's name elsewhere, a sidecar without its database, `conduit-pre-upgrade-*` and `*.failed-upgrade` directories, conduit binaries other than the installed one, unfinished or failed backup archives, `nohup.out`, editor leftovers, empty directories |
+| `cruft` | matches a leftover pattern: config copies, `<db>.backup.*` beyond `keep_backups`, a database with a live database's name elsewhere, a sidecar without its database, `conduit-pre-upgrade-*` and `*.failed-upgrade` directories, conduit binaries other than the installed one, backup archives outside a configured backup directory, unfinished or failed archives, zero-byte `*.db` files, dated or backup copies beside their original (`x.json.bak-20260101` next to `x.json`, also inside `memory/`), `nohup.out`, editor leftovers, empty directories |
 | `unknown` | none of the above, with the evidence there is: size, newest modification and access time, kind (script, sqlite, executable, git checkout), and which core files or memory notes mention it |
 
 It changes nothing: no file is written, moved or deleted, no database is
 opened, no file content is printed, and files are read without updating
 their access time where the system allows it. `cruft` is a candidate list
 and `unknown` is not "unused": a script only the agent remembers has no
-reference this command can see. Access times are only as good as the mount
+reference this command can see. Only a file named by its own path is
+`referenced`; a file whose directory is named (a scripts directory a cron
+job changes into) stays `unknown` with that as its reason, and a leftover
+in such a directory is still a leftover. Access times are only as good as the mount
 (`relatime`, `noatime`). Paths with spaces, saved chains, Brain entries
 and stored messages are not searched for references.
 

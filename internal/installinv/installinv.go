@@ -466,10 +466,58 @@ func (b *builder) emit(n *node, sum *RootSummary) {
 			return
 		}
 	}
+	// A mixed directory: its plain files that share class and reason are
+	// listed as one "<dir>/*" entry once there are many of them.
+	type key struct {
+		class  Class
+		reason string
+	}
+	groups := map[key][]*node{}
 	for _, c := range n.children {
-		b.emit(c, sum)
+		if len(c.children) == 0 && !c.dir && c.class != "" && c.class != ClassCruft && c.kind == "" {
+			k := key{c.class, c.reason}
+			groups[k] = append(groups[k], c)
+		}
+	}
+	grouped := map[*node]bool{}
+	for _, members := range groups {
+		if len(members) < foldFiles {
+			continue
+		}
+		g := &node{path: filepath.Join(n.path, "*"), root: n.root, class: members[0].class, reason: members[0].reason,
+			kind: fmt.Sprintf("%d files directly in this directory", len(members))}
+		g.rel = relTo(b.roots[n.root].Path, g.path)
+		seenWeak := map[string]bool{}
+		for _, m := range members {
+			grouped[m] = true
+			g.files += m.files
+			g.bytes += m.bytes
+			g.secret = g.secret || m.secret
+			if m.mod.After(g.mod) {
+				g.mod = m.mod
+			}
+			if m.acc.After(g.acc) {
+				g.acc = m.acc
+			}
+			for _, w := range m.weak {
+				if !seenWeak[w] && len(g.weak) < maxMentions {
+					seenWeak[w] = true
+					g.weak = append(g.weak, w)
+				}
+			}
+		}
+		b.add(g, sum)
+	}
+	for _, c := range n.children {
+		if !grouped[c] {
+			b.emit(c, sum)
+		}
 	}
 }
+
+// foldFiles is how many like files directly in a mixed directory become
+// one entry.
+const foldFiles = 12
 
 // uniform returns n as one unit when it is a leaf, or a directory whose
 // leaves share class and reason.
