@@ -225,6 +225,9 @@ func formatConfigUpdate(res *types.ConfigUpdateResult) string {
 		fmt.Fprintf(&b, " (previous version: %s)", res.BackupPath)
 	}
 	b.WriteString(".\n")
+	if db := res.DatabaseKeys(); len(db) > 0 {
+		fmt.Fprintf(&b, "Saved as runtime settings in the gateway database (they win over the config file's value): %s\n", strings.Join(db, ", "))
+	}
 	if live := res.LiveKeys(); len(live) > 0 {
 		b.WriteString("Applied live (no restart needed):\n")
 		for _, k := range live {

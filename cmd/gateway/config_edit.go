@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"conduit/internal/configui"
+	"conduit/internal/settings"
 )
 
 // configEditCmd is `conduit config edit`: the full-screen config editor
@@ -50,7 +52,51 @@ func runConfigEdit(path, stateDir, agentShell string, interactive bool) error {
 	if _, err := os.Stat(path); err != nil {
 		return fmt.Errorf("config file: %w", err)
 	}
-	backend := &configui.FileBackend{Path: path, StateDir: stateDir}
+	backend := &configui.FileBackend{Path: path, StateDir: stateDir, Lock: settingsFileLock(path)}
 	_, err := tea.NewProgram(configui.Program{Model: configui.New(backend, nil)}, tea.WithAltScreen()).Run()
 	return err
+}
+
+// settingsFileLock returns the file editor's lock for keys a runtime
+// setting overrides: the database wins for them, so an edit in the file
+// would change nothing. nil when there are no stored settings.
+func settingsFileLock(path string) func([]string) string {
+	env, err := openSettings(path, false)
+	if err != nil {
+		return nil
+	}
+	defer env.close()
+	rows, err := env.rows(context.Background())
+	if err != nil || len(rows) == 0 {
+		return nil
+	}
+	res, err := settings.Overlay(env.file, rows)
+	if err != nil || len(res.Applied) == 0 {
+		return nil
+	}
+	var stored [][]string
+	for _, r := range res.Applied {
+		stored = append(stored, r.Path)
+	}
+	return func(p []string) string {
+		for _, s := range stored {
+			// The key itself, one below it, or one above it.
+			n := len(s)
+			if len(p) < n {
+				n = len(p)
+			}
+			same := true
+			for i := 0; i < n; i++ {
+				if p[i] != s[i] {
+					same = false
+					break
+				}
+			}
+			if same {
+				return "A runtime setting in the gateway database overrides " + settings.FormatKey(s) +
+					", so an edit here would have no effect. Change it with `conduit settings set`, or drop the stored value with `conduit settings unset`."
+			}
+		}
+		return ""
+	}
 }

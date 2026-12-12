@@ -26,6 +26,7 @@ import (
 	"conduit/internal/middleware"
 	"conduit/internal/mqtt"
 	"conduit/internal/mqttevents"
+	"conduit/internal/policy"
 	"conduit/internal/scheduler"
 	"conduit/internal/sessions"
 	"conduit/internal/skills"
@@ -100,6 +101,12 @@ type Gateway struct {
 
 	// Authentication (extracted into AuthService; see auth_service.go).
 	auth *AuthService
+
+	// policyEng is the tool action policy engine (nil when off). Its table
+	// is swapped when a tool_policy runtime setting changes.
+	policyEng *policy.Engine
+	// settingsWatch stops and waits for the runtime settings watcher.
+	settingsWatch func()
 
 	// Rate limiting
 	rateLimitMiddleware *middleware.RateLimitMiddleware
@@ -491,7 +498,8 @@ func New(cfg *config.Config) (*Gateway, error) {
 	// them) and the same decision log, and publish through the same MQTT
 	// service as the tool (an adapter over gw.mqttService: one broker
 	// connection).
-	gw.actionMQTT.audit = initToolPolicy(cfg, toolsRegistry, logger)
+	gw.policyEng = initToolPolicy(cfg, toolsRegistry, logger)
+	gw.actionMQTT.audit = gw.policyEng
 	// Owner searches and listings filter members' sessions only once the
 	// install has (or had) members; before that their SQL is unchanged.
 	if gw.sessions != nil {

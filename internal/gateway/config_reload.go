@@ -16,6 +16,7 @@ import (
 	"conduit/internal/approval"
 	"conduit/internal/config"
 	"conduit/internal/monitoring"
+	"conduit/internal/settings"
 	toolstypes "conduit/internal/tools/types"
 )
 
@@ -58,6 +59,10 @@ type configReloader struct {
 	metrics monitoring.ConfigUpdateMetrics
 	// beforePersist, if set, runs just before the file is replaced (tests).
 	beforePersist func()
+	// settingsRev and settingsRows are the runtime settings (gateway.db)
+	// the running config was last built from (settings_runtime.go).
+	settingsRev  int64
+	settingsRows map[string]string
 }
 
 // configRejectedError marks an update rejected because the patch itself is
@@ -152,10 +157,13 @@ type liveKind struct {
 	pricing       bool
 	callLog       bool
 	subagentModel bool
+	// toolPolicy: the class table, default or recipient lists changed
+	// (runtime settings; the engine's table is swapped).
+	toolPolicy bool
 }
 
 func (k liveKind) any() bool {
-	return len(k.providers) > 0 || len(k.routable) > 0 || k.pricing || k.callLog || k.subagentModel
+	return len(k.providers) > 0 || len(k.routable) > 0 || k.pricing || k.callLog || k.subagentModel || k.toolPolicy
 }
 
 // configPlan is a validated, not yet applied update.
@@ -166,6 +174,10 @@ type configPlan struct {
 	newData   []byte
 	candidate *config.Config
 	live      liveKind
+	// fileChanged: the config file is rewritten (newData). dbChanges go to
+	// the settings table instead.
+	fileChanged bool
+	dbChanges   []settings.Change
 }
 
 // PlanConfigUpdate validates patch and classifies its changes without
@@ -173,7 +185,7 @@ type configPlan struct {
 func (g *Gateway) PlanConfigUpdate(ctx context.Context, patch map[string]interface{}) (*toolstypes.ConfigUpdateResult, error) {
 	g.reload.mu.Lock()
 	defer g.reload.mu.Unlock()
-	plan, err := g.planConfigUpdate(patch)
+	plan, err := g.planConfigUpdate(ctx, patch)
 	if err != nil {
 		g.reload.metrics.Record(configUpdateOutcome(err))
 		return nil, err
@@ -221,7 +233,7 @@ func (g *Gateway) ApplyConfigUpdate(ctx context.Context, patch map[string]interf
 // applyConfigUpdate does the work of ApplyConfigUpdate and also returns the
 // number of provider instances rebuilt. Caller holds g.reload.mu.
 func (g *Gateway) applyConfigUpdate(ctx context.Context, patch map[string]interface{}) (*toolstypes.ConfigUpdateResult, int, error) {
-	plan, err := g.planConfigUpdate(patch)
+	plan, err := g.planConfigUpdate(ctx, patch)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -231,67 +243,128 @@ func (g *Gateway) applyConfigUpdate(ctx context.Context, patch map[string]interf
 	}
 
 	// Phase 1: build everything that can fail.
-	running := g.currentConfig()
-	next := *running
-	next.AI.Providers = append([]config.ProviderConfig(nil), running.AI.Providers...)
-	var prep *ai.ProviderReload
-	if len(plan.live.providers) > 0 || len(plan.live.routable) > 0 {
-		if g.ai == nil {
-			return nil, 0, errors.New("config update: no AI router to reload providers on")
-		}
-		for i, p := range next.AI.Providers {
-			if plan.live.providers[p.Name] {
-				next.AI.Providers[i] = *findProvider(plan.candidate.AI.Providers, p.Name)
-			} else if plan.live.routable[p.Name] {
-				// Only routable is applied live; any other change to this
-				// entry (e.g. a claude-code provider) waits for the restart.
-				next.AI.Providers[i].Routable = findProvider(plan.candidate.AI.Providers, p.Name).Routable
-			}
-		}
-		if prep, err = g.ai.PrepareProviderReload(next.AI); err != nil {
-			return nil, 0, fmt.Errorf("config update: %w", err)
-		}
-	}
-	if plan.live.pricing {
-		next.AI.PricingOverrides = plan.candidate.AI.PricingOverrides
-		next.AI.SmartRouting = plan.candidate.AI.SmartRouting
-	}
-	var newCallLog *ai.CallLog
-	if plan.live.callLog {
-		next.AI.CallLog = plan.candidate.AI.CallLog
-		if newCallLog, err = ai.OpenCallLog(next.AI.CallLog, running.DataDir); err != nil {
-			return nil, 0, fmt.Errorf("config update: %w", err)
-		}
-	}
-	if plan.live.subagentModel {
-		next.AI.SubagentDefaultModel = plan.candidate.AI.SubagentDefaultModel
+	prep, err := g.prepareLive(plan.live, plan.candidate)
+	if err != nil {
+		return nil, 0, err
 	}
 
 	// Phase 2: persist. The file must still hold what the plan was built on.
 	if g.reload.beforePersist != nil {
 		g.reload.beforePersist()
 	}
-	backup, err := config.ReplaceFile(plan.path, plan.newData, plan.oldData)
-	if err != nil {
-		if newCallLog != nil {
-			_ = newCallLog.Close(ctx)
+	backup := ""
+	if plan.fileChanged {
+		backup, err = config.ReplaceFile(plan.path, plan.newData, plan.oldData)
+		if err != nil {
+			prep.discard(ctx)
+			return nil, 0, fmt.Errorf("config update: save %s: %w", plan.path, err)
 		}
-		return nil, 0, fmt.Errorf("config update: save %s: %w", plan.path, err)
+		g.recordApprovedConfig(plan.path, plan.newData)
+		res.ConfigPath = plan.path
+		res.BackupPath = backup
 	}
-	g.recordApprovedConfig(plan.path, plan.newData)
+	if len(plan.dbChanges) > 0 {
+		rev, err := g.saveSettings(ctx, plan.dbChanges)
+		if err != nil {
+			prep.discard(ctx)
+			if plan.fileChanged {
+				return nil, 0, fmt.Errorf("config update: the config file was saved (%s), but the runtime settings were not: %w", plan.path, err)
+			}
+			return nil, 0, fmt.Errorf("config update: save runtime settings: %w", err)
+		}
+		g.noteSettings(ctx, rev)
+	}
 
 	// Phase 3: commit (cannot fail).
-	if prep != nil {
-		prep.Commit()
+	prep.commit(g)
+
+	res.Applied = true
+	// Audit: key paths and modes only, never values.
+	g.log().Info("config update applied", "component", "config_reload",
+		"live_keys", res.LiveKeys(), "restart_keys", res.RestartKeys(),
+		"security_keys", res.SecurityKeys(), "providers_rebuilt", prep.providers.Changed(),
+		"database_keys", res.DatabaseKeys(),
+		"config_path", res.ConfigPath, "backup_path", backup)
+	return res, len(prep.providers.Changed()), nil
+}
+
+// livePrep is the built, not yet committed live part of an update.
+type livePrep struct {
+	live       liveKind
+	next       *config.Config
+	providers  *ai.ProviderReload
+	newCallLog *ai.CallLog
+}
+
+// prepareLive builds what applying live to the running gateway needs, from
+// the validated candidate config. Nothing is swapped in. Caller holds
+// g.reload.mu.
+func (g *Gateway) prepareLive(live liveKind, candidate *config.Config) (*livePrep, error) {
+	running := g.currentConfig()
+	next := *running
+	next.AI.Providers = append([]config.ProviderConfig(nil), running.AI.Providers...)
+	prep := &livePrep{live: live, next: &next}
+	var err error
+	if len(live.providers) > 0 || len(live.routable) > 0 {
+		if g.ai == nil {
+			return nil, errors.New("config update: no AI router to reload providers on")
+		}
+		for i, p := range next.AI.Providers {
+			if live.providers[p.Name] {
+				next.AI.Providers[i] = *findProvider(candidate.AI.Providers, p.Name)
+			} else if live.routable[p.Name] {
+				// Only routable is applied live; any other change to this
+				// entry (e.g. a claude-code provider) waits for the restart.
+				next.AI.Providers[i].Routable = findProvider(candidate.AI.Providers, p.Name).Routable
+			}
+		}
+		if prep.providers, err = g.ai.PrepareProviderReload(next.AI); err != nil {
+			return nil, fmt.Errorf("config update: %w", err)
+		}
 	}
-	if g.ai != nil && (plan.live.pricing || len(plan.live.providers) > 0) {
-		pr := ai.NewPricingResolverFromConfig(next.AI)
+	if live.pricing {
+		next.AI.PricingOverrides = candidate.AI.PricingOverrides
+		next.AI.SmartRouting = candidate.AI.SmartRouting
+	}
+	if live.callLog {
+		next.AI.CallLog = candidate.AI.CallLog
+		if prep.newCallLog, err = ai.OpenCallLog(next.AI.CallLog, running.DataDir); err != nil {
+			return nil, fmt.Errorf("config update: %w", err)
+		}
+	}
+	if live.subagentModel {
+		next.AI.SubagentDefaultModel = candidate.AI.SubagentDefaultModel
+	}
+	if live.toolPolicy {
+		// Only the table moves; mode and owner targets are startup keys.
+		next.ToolPolicy.Classes = candidate.ToolPolicy.Classes
+		next.ToolPolicy.Default = candidate.ToolPolicy.Default
+		next.ToolPolicy.Recipients = candidate.ToolPolicy.Recipients
+	}
+	return prep, nil
+}
+
+// discard releases what a prepared update opened when it is not committed.
+func (p *livePrep) discard(ctx context.Context) {
+	if p != nil && p.newCallLog != nil {
+		_ = p.newCallLog.Close(ctx)
+	}
+}
+
+// commit swaps the prepared state in. It cannot fail.
+func (p *livePrep) commit(g *Gateway) {
+	live := p.live
+	if p.providers != nil {
+		p.providers.Commit()
+	}
+	if g.ai != nil && (live.pricing || len(live.providers) > 0) {
+		pr := ai.NewPricingResolverFromConfig(p.next.AI)
 		g.ai.SetPricingResolver(pr)
 		ai.SetDefaultPricingResolver(pr)
 	}
-	if plan.live.callLog && g.ai != nil {
+	if live.callLog && g.ai != nil {
 		old := g.ai.CallLog()
-		g.ai.SetCallLog(newCallLog)
+		g.ai.SetCallLog(p.newCallLog)
 		if old != nil {
 			closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			if err := old.Close(closeCtx); err != nil {
@@ -300,19 +373,15 @@ func (g *Gateway) applyConfigUpdate(ctx context.Context, patch map[string]interf
 			cancel()
 		}
 	}
-	if plan.live.any() {
-		g.reload.live.Store(&next)
+	if live.toolPolicy && g.policyEng != nil {
+		g.policyEng.Reload(p.next.ToolPolicy.Resolve(p.next.AgentHeartbeat.AlertTargets))
+		// Owner clients showing the table get the new one (after the
+		// caller releases the reload lock).
+		go g.pushToolPolicy()
 	}
-
-	res.Applied = true
-	res.ConfigPath = plan.path
-	res.BackupPath = backup
-	// Audit: key paths and modes only, never values.
-	g.log().Info("config update applied", "component", "config_reload",
-		"live_keys", res.LiveKeys(), "restart_keys", res.RestartKeys(),
-		"security_keys", res.SecurityKeys(), "providers_rebuilt", prep.Changed(),
-		"config_path", plan.path, "backup_path", backup)
-	return res, len(prep.Changed()), nil
+	if live.any() {
+		g.reload.live.Store(p.next)
+	}
 }
 
 func (g *Gateway) log() *slog.Logger {
@@ -332,12 +401,21 @@ const retentionRefusal = "maintenance.retention.* and the policy of a retention 
 
 const homeSafetyRefusal = "home.enabled, home.control and home.home_assistant cannot be changed through update_config; the owner edits them in the config file"
 
+// toolPolicyRefusal is update_config's answer to a tool_policy change.
+const toolPolicyRefusal = "tool_policy cannot be changed through update_config; the owner changes the class table with `conduit settings set`, the config editor or an owner client, and the rest in the config file"
+
 // planConfigUpdate builds a validated plan. Caller holds g.reload.mu.
-func (g *Gateway) planConfigUpdate(patch map[string]interface{}) (*configPlan, error) {
+//
+// A registered runtime key (settings.Classify) is planned for the settings
+// table when rows can be written; every other key for the config file. The
+// candidate is always the file with the settings laid over it, so both are
+// validated together.
+func (g *Gateway) planConfigUpdate(ctx context.Context, patch map[string]interface{}) (*configPlan, error) {
 	path := g.reload.path
 	if path == "" {
 		return nil, errConfigReloadUnavailable
 	}
+	owner := ownerSettings(ctx)
 	ops, err := config.FlattenPatch(patch)
 	if err != nil {
 		return nil, rejectInvalid(err)
@@ -355,7 +433,21 @@ func (g *Gateway) planConfigUpdate(patch map[string]interface{}) (*configPlan, e
 	if err != nil {
 		return nil, fmt.Errorf("parse config: %w", err)
 	}
-	oldDoc, err := config.ParseDocument(oldData) // doc is edited in place
+	// The effective document before the update: the file with the stored
+	// settings over it. An unusable file or store leaves the file alone.
+	effData := oldData
+	var base *config.Config
+	useDB := g.settingsUsable()
+	if useDB {
+		if eff, eerr := g.effectiveConfig(ctx, oldData); eerr == nil {
+			effData, base = eff.Data, eff.Config
+		}
+	}
+	effDoc, err := config.ParseDocument(effData) // edited in place
+	if err != nil {
+		return nil, fmt.Errorf("parse config: %w", err)
+	}
+	oldDoc, err := config.ParseDocument(effData)
 	if err != nil {
 		return nil, fmt.Errorf("parse config: %w", err)
 	}
@@ -363,15 +455,28 @@ func (g *Gateway) planConfigUpdate(patch map[string]interface{}) (*configPlan, e
 	type change struct {
 		path []string
 		op   config.PatchOp
+		db   bool
 	}
 	var changes []change
 	res := &toolstypes.ConfigUpdateResult{Changes: []toolstypes.ConfigChange{}}
+	plan := &configPlan{result: res, path: path, oldData: oldData}
 	for _, op := range ops {
+		_, canonical, _, lerr := effDoc.Lookup(op.Path)
+		if lerr != nil {
+			return nil, rejectInvalid(lerr)
+		}
+		tier, runtime := settings.Classify(canonical)
+		toDB := runtime && useDB
 		// conduit-25lt.2: the agent must not be able to widen its own
 		// permissions, even with an approval it talked the owner into. The
-		// owner edits tool_policy in the config file directly.
+		// class table is a runtime setting only the owner changes; the
+		// rest of the block stays in the config file.
 		if len(op.Path) > 0 && strings.EqualFold(op.Path[0], "tool_policy") {
-			return nil, rejectInvalid(errors.New("tool_policy cannot be changed through update_config; the owner edits it in the config file"))
+			if !(toDB && tier == settings.TierOwner && owner) {
+				return nil, rejectInvalid(errors.New(toolPolicyRefusal))
+			}
+		} else if toDB && tier == settings.TierOwner && !owner {
+			return nil, rejectInvalid(fmt.Errorf("%s is changed by the owner only", config.JoinPath(canonical)))
 		}
 		// The same for the home device safety policy: which devices may be
 		// switched without asking, and whether home control is on at all.
@@ -390,23 +495,40 @@ func (g *Gateway) planConfigUpdate(patch map[string]interface{}) (*configPlan, e
 		if config.IsRetentionKey(op.Path) {
 			return nil, rejectInvalid(errors.New(retentionRefusal))
 		}
-		canonical, changed, err := doc.Set(op.Path, op.Value, op.Delete)
+		_, changed, err := effDoc.Set(op.Path, op.Value, op.Delete)
 		if err != nil {
 			return nil, rejectInvalid(err)
+		}
+		if !toDB {
+			// A file key: the file changes when its own value does.
+			if _, changed, err = doc.Set(op.Path, op.Value, op.Delete); err != nil {
+				return nil, rejectInvalid(err)
+			}
+			if changed {
+				plan.fileChanged = true
+			}
+		} else if changed {
+			plan.dbChanges = append(plan.dbChanges, settings.Change{Path: canonical, Value: op.Value, Delete: op.Delete})
 		}
 		if !changed {
 			res.Unchanged = append(res.Unchanged, config.JoinPath(canonical))
 			continue
 		}
-		changes = append(changes, change{path: canonical, op: op})
+		changes = append(changes, change{path: canonical, op: op, db: toDB})
 	}
-	plan := &configPlan{result: res, path: path, oldData: oldData}
 	if len(changes) == 0 {
 		return plan, nil
 	}
 
-	plan.newData = doc.Bytes()
-	candidate, err := config.Parse(plan.newData)
+	if plan.fileChanged {
+		plan.newData = doc.Bytes()
+		// The file must stand on its own too: it is what starts the
+		// gateway when the settings cannot be read.
+		if _, err := config.Parse(plan.newData); err != nil {
+			return nil, rejectInvalid(fmt.Errorf("rejected, nothing changed: %w", err))
+		}
+	}
+	candidate, err := config.Parse(effDoc.Bytes())
 	if err != nil {
 		return nil, rejectInvalid(fmt.Errorf("rejected, nothing changed: %w", err))
 	}
@@ -417,9 +539,11 @@ func (g *Gateway) planConfigUpdate(patch map[string]interface{}) (*configPlan, e
 	// approves every update) but flagged in the prompt. Compare the parsed
 	// configs, not key paths, so no spelling, nesting or delete of a parent
 	// section hides one.
-	base := running
-	if prev, perr := config.Parse(oldData); perr == nil {
-		base = prev
+	if base == nil {
+		base = running
+		if prev, perr := config.Parse(oldData); perr == nil {
+			base = prev
+		}
 	}
 	if base != nil {
 		// Belt and braces for the key check above, on the parsed configs:
@@ -442,7 +566,7 @@ func (g *Gateway) planConfigUpdate(patch map[string]interface{}) (*configPlan, e
 	res.Readback = map[string]interface{}{}
 	for _, c := range changes {
 		mode := toolstypes.ConfigChangeRestart
-		if classifyLive(c.path, running, candidate, &plan.live) {
+		if g.classifyLive(c.path, running, candidate, &plan.live) {
 			mode = toolstypes.ConfigChangeLive
 		}
 		key := config.JoinPath(c.path)
@@ -455,19 +579,37 @@ func (g *Gateway) planConfigUpdate(patch map[string]interface{}) (*configPlan, e
 			was = displayValue(c.path, v)
 		}
 		risk := config.KeyRisk(c.path)
+		store := toolstypes.ConfigStoreFile
+		if c.db {
+			store = toolstypes.ConfigStoreDatabase
+		}
 		res.Changes = append(res.Changes, toolstypes.ConfigChange{
 			Path:              key,
 			Value:             shown,
 			OldValue:          was,
 			Mode:              mode,
+			Store:             store,
 			SecuritySensitive: risk != "",
 			Risk:              risk,
 		})
-		if v, _, found, err := doc.Lookup(c.path); err == nil && found {
+		if v, _, found, err := effDoc.Lookup(c.path); err == nil && found {
 			res.Readback[key] = redactedAt(c.path, v)
 		}
 	}
 	return plan, nil
+}
+
+// classifyLive is classifyLive plus the keys whose live apply depends on
+// the gateway's state (the tool policy engine).
+func (g *Gateway) classifyLive(path []string, running, candidate *config.Config, k *liveKind) bool {
+	if len(path) >= 2 && path[0] == "tool_policy" {
+		if tier, ok := settings.Classify(path); ok && tier == settings.TierOwner && g.policyEng != nil {
+			k.toolPolicy = true
+			return true
+		}
+		return false
+	}
+	return classifyLive(path, running, candidate, k)
 }
 
 // classifyLive reports whether the change at path can be applied to the
@@ -574,7 +716,7 @@ func displayValue(path []string, v interface{}) string {
 // RedactedConfigFile returns the config file with secrets redacted
 // (types.ConfigFileEditor).
 func (g *Gateway) RedactedConfigFile(ctx context.Context) (string, error) {
-	data, err := g.readConfigFile()
+	data, err := g.effectiveFile(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -584,7 +726,7 @@ func (g *Gateway) RedactedConfigFile(ctx context.Context) (string, error) {
 // ConfigPatchFromFile diffs a proposed whole config file against the file
 // on disk (types.ConfigFileEditor). It changes nothing.
 func (g *Gateway) ConfigPatchFromFile(ctx context.Context, proposed string) (map[string]interface{}, error) {
-	data, err := g.readConfigFile()
+	data, err := g.effectiveFile(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -593,6 +735,22 @@ func (g *Gateway) ConfigPatchFromFile(ctx context.Context, proposed string) (map
 		return nil, rejectInvalid(err)
 	}
 	return patch, nil
+}
+
+// effectiveFile returns the config file with the runtime settings laid
+// over it: the document the agent and the editor read and change. Without
+// usable settings it is the file itself.
+func (g *Gateway) effectiveFile(ctx context.Context) ([]byte, error) {
+	data, err := g.readConfigFile()
+	if err != nil {
+		return nil, err
+	}
+	if g.settingsUsable() {
+		if eff, err := g.effectiveConfig(ctx, data); err == nil {
+			return eff.Data, nil
+		}
+	}
+	return data, nil
 }
 
 func (g *Gateway) readConfigFile() ([]byte, error) {

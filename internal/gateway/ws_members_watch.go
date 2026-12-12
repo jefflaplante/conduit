@@ -81,6 +81,10 @@ func (g *Gateway) gatewayInfo(client *Client) *protocol.GatewayInfo {
 	if g.threadsOffered(client) {
 		info.Supports = []string{protocol.CapabilityThreadsV1, protocol.CapabilityThreadMemosV1, protocol.CapabilityThreadsLiveV1}
 	}
+	// The tool policy table: owner tokens, when it can be changed live.
+	if client.Owner && g.policyEng != nil && g.settingsUsable() {
+		info.Supports = append(info.Supports, protocol.CapabilityToolPolicyV1)
+	}
 	return info
 }
 

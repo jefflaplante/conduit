@@ -21,7 +21,10 @@ type Change struct {
 	Path     string
 	Old, New string // display renderings, secrets redacted
 	Mode     string // ModeLive or ModeRestart
-	Risk     string // why the key is security-sensitive; "" when it is not
+	// InDatabase: saved as a runtime setting in the gateway database, not
+	// in the config file.
+	InDatabase bool
+	Risk       string // why the key is security-sensitive; "" when it is not
 }
 
 // Result describes a planned or applied update.
@@ -50,6 +53,10 @@ type Backend interface {
 type FileBackend struct {
 	Path     string
 	StateDir string // where the approved-config hash record lives
+	// Lock, when set, says why the key at path cannot be edited in the
+	// file ("" = it can): a key that a runtime setting in the gateway
+	// database overrides, so an edit here would have no effect.
+	Lock func(path []string) string
 }
 
 // Snapshot reads the file.
@@ -64,6 +71,7 @@ func (b *FileBackend) Snapshot(context.Context) (*Snapshot, error) {
 		return nil, err
 	}
 	s.Source = "file"
+	s.Locked = b.Lock
 	if perr != nil {
 		s.Notice = "This file does not load as it is: " + perr.Error()
 	} else if _, err := os.Stat(b.StateDir); err == nil {

@@ -279,6 +279,9 @@ func (g *Gateway) stopAll(shutdownCtx context.Context, server *http.Server) {
 	// Stop the housekeeping scheduler (bounded): its run releases the
 	// housekeeping lease before gateway.db closes.
 	g.stopHousekeeping()
+	if g.settingsWatch != nil {
+		g.settingsWatch()
+	}
 
 	// Stop rate limiting middleware.
 	if g.rateLimitMiddleware != nil {
@@ -428,6 +431,10 @@ func (g *Gateway) Start(ctx context.Context) error {
 	// Housekeeping: the report endpoint, and the in-process scheduler of
 	// non-destructive tasks when maintenance.scheduler.enabled.
 	g.initHousekeeping(g.lifecycleCtx(), g.config)
+
+	// Runtime settings changed from the host CLI are applied within a few
+	// seconds (settings_runtime.go).
+	g.startSettingsWatch(g.lifecycleCtx())
 
 	// Home tiles own their refresh jobs: restore any the scheduler's file
 	// lost (after Start, so existing jobs are loaded first).

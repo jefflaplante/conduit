@@ -46,8 +46,13 @@ func (m Model) reviewPane(w, h int) string {
 		}
 		for _, c := range m.review.Changes {
 			when := m.st.restart.Render("after restart")
-			if c.Mode == ModeLive {
+			switch {
+			case c.Mode == ModeLive && c.InDatabase:
+				when = m.st.live.Render("live, in db  ")
+			case c.Mode == ModeLive:
 				when = m.st.live.Render("live         ")
+			case c.InDatabase:
+				when = m.st.restart.Render("restart, db  ")
 			}
 			key := clip(c.Path, keyW)
 			old := clip(c.Old, valW)

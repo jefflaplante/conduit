@@ -2,11 +2,15 @@ package gateway
 
 import (
 	"context"
+	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"conduit/internal/approval"
 	"conduit/internal/config"
 	"conduit/internal/configui"
+	"conduit/internal/settings"
 	toolstypes "conduit/internal/tools/types"
 )
 
@@ -17,9 +21,13 @@ import (
 // in, the file recorded as the approved config. The editor's review screen
 // is the owner's approval, so no approval ticket is raised.
 //
-// The keys update_config refuses (tool_policy, home safety, thread
-// deletion, backup target, retention) stay refused here: the editor shows
-// them locked. They change only in the config file, by hand or with
+// Runtime settings (internal/settings) are saved in gateway.db, not the
+// file, and the editor may change the owner tier too (the tool policy
+// class table): it is the owner's own screen.
+//
+// The other keys update_config refuses (the rest of tool_policy, home
+// safety, thread deletion, backup target, retention) stay refused here:
+// the editor shows them locked. They change only in the config file, by hand or with
 // `conduit config edit`, which the agent's shell cannot run.
 
 type configEditorBackend struct{ g *Gateway }
@@ -27,8 +35,9 @@ type configEditorBackend struct{ g *Gateway }
 // ConfigEditor returns the config editor backend of the running gateway.
 func (g *Gateway) ConfigEditor() configui.Backend { return configEditorBackend{g: g} }
 
-func (b configEditorBackend) Snapshot(context.Context) (*configui.Snapshot, error) {
-	data, err := b.g.readConfigFile()
+func (b configEditorBackend) Snapshot(ctx context.Context) (*configui.Snapshot, error) {
+	// The file with the runtime settings over it: what a restart loads.
+	data, err := b.g.effectiveFile(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -46,8 +55,34 @@ func (b configEditorBackend) Snapshot(context.Context) (*configui.Snapshot, erro
 		return nil, err
 	}
 	s.Source = "running gateway"
-	s.Locked = configEditorLock
-	s.Live = func(p []string) bool { return liveHint(p, running) }
+	inDB := b.g.settingsUsable()
+	fileLock := ""
+	if !configFileWritable(path) {
+		fileLock = "The config file is read-only here, so this key cannot be saved. Runtime settings (marked live) are kept in the gateway database and stay editable."
+		s.Notice = "The config file is read-only: only runtime settings can be changed."
+	}
+	s.Locked = func(p []string) string {
+		if _, runtime := settings.Classify(p); runtime && inDB {
+			// Saved in the database. The editor is the owner's own, so
+			// the owner tier (the tool policy table) is open here.
+			return ""
+		}
+		if why := configEditorLock(p); why != "" {
+			return why
+		}
+		return fileLock
+	}
+	s.Live = func(p []string) bool {
+		if len(p) > 0 && p[0] == "tool_policy" {
+			_, runtime := settings.Classify(p)
+			return runtime && inDB && b.g.policyEng != nil
+		}
+		return liveHint(p, running)
+	}
+	if shadowed := b.g.settingsShadowedNow(ctx); len(shadowed) > 0 && s.Notice == "" {
+		s.Notice = fmt.Sprintf("%d runtime %s in the database override a different value in the config file (see `conduit settings list`).",
+			len(shadowed), map[bool]string{true: "setting", false: "settings"}[len(shadowed) == 1])
+	}
 	if perr != nil {
 		s.Notice = "The config file no longer loads (" + perr.Error() + "); values shown are the running gateway's."
 	}
@@ -68,9 +103,32 @@ func (b configEditorBackend) Apply(ctx context.Context, patch map[string]interfa
 	return editorResult(res), err
 }
 
-// editorOrigin labels the editor's updates in the config reload audit log.
+// editorOrigin labels the editor's updates in the config reload audit log
+// and marks them as the owner's own: the in-process editor is reached only
+// over the SSH TUI, never by a model turn.
 func editorOrigin(ctx context.Context) context.Context {
-	return approval.WithInteractiveOrigin(ctx, approval.Origin{Source: "tui-config-editor"})
+	return withOwnerSettings(approval.WithInteractiveOrigin(ctx, approval.Origin{Source: "tui-config-editor"}))
+}
+
+// configFileWritable reports whether the config file can be replaced: its
+// directory takes a new file (config.ReplaceFile writes a temp file and
+// renames it). A read-only mount or a ConfigMap fails this.
+func configFileWritable(path string) bool {
+	if path == "" {
+		return false
+	}
+	target := path
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		target = resolved
+	}
+	f, err := os.CreateTemp(filepath.Dir(target), ".conduit-writable-*")
+	if err != nil {
+		return false
+	}
+	name := f.Name()
+	_ = f.Close()
+	_ = os.Remove(name)
+	return true
 }
 
 func editorResult(res *toolstypes.ConfigUpdateResult) *configui.Result {
@@ -86,7 +144,8 @@ func editorResult(res *toolstypes.ConfigUpdateResult) *configui.Result {
 		if c.Mode == toolstypes.ConfigChangeLive {
 			mode = configui.ModeLive
 		}
-		out.Changes = append(out.Changes, configui.Change{Path: c.Path, Old: c.OldValue, New: c.Value, Mode: mode, Risk: c.Risk})
+		out.Changes = append(out.Changes, configui.Change{Path: c.Path, Old: c.OldValue, New: c.Value, Mode: mode, Risk: c.Risk,
+			InDatabase: c.Store == toolstypes.ConfigStoreDatabase})
 	}
 	return out
 }

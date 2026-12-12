@@ -132,6 +132,7 @@ func init() {
 	rootCmd.AddCommand(CronRootCmd())   // conduit-31jg.60
 	rootCmd.AddCommand(PolicyRootCmd()) // conduit-25lt.2
 	rootCmd.AddCommand(ConfigRootCmd())
+	rootCmd.AddCommand(SettingsRootCmd()) // runtime settings in gateway.db
 	rootCmd.AddCommand(TLSRootCmd())
 	rootCmd.AddCommand(MemberRootCmd()) // multi-user phase 1
 	rootCmd.AddCommand(ThreadRootCmd()) // thread sync (docs/rich-client.md, "Threads")
@@ -230,6 +231,14 @@ func runServer() error {
 		fmt.Fprintf(os.Stderr, "ERROR: %v\n", err)
 		os.Exit(1)
 	}
+
+	// Runtime settings kept in gateway.db overlay the file: for a
+	// registered runtime key the database wins (internal/settings).
+	dbOverride := ""
+	if rootCmd.PersistentFlags().Changed("database") && dbPath != "" {
+		dbOverride = dbPath
+	}
+	cfg = overlayRuntimeSettings(cfgFile, cfg, dbOverride)
 
 	// Wire data_dir into SSH key resolution
 	internalssh.DataDirConfig = cfg.DataDir
