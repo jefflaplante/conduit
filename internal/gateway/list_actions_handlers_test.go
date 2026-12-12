@@ -573,3 +573,33 @@ func TestListActionsRetention(t *testing.T) {
 		}
 	}
 }
+
+// The hub a real gateway builds takes the allowlist from the config: a
+// tile naming a listed chain is written, another is refused. (The harness
+// above installs the list by hand, which hid a start-up order mistake.)
+func TestInitSurfaceInstallsTapChains(t *testing.T) {
+	gw, _, _ := newTestGatewayWithRouter(t)
+	cfg := *gw.config
+	cfg.Surface.Enabled = true
+	cfg.Surface.List.TapChains = []string{"file-mail"}
+	gw.config = &cfg
+	hub := gw.initSurface(&cfg)
+	if hub == nil {
+		t.Fatal("no hub")
+	}
+	put := func(chain string) error {
+		var node surface.Node
+		raw := strings.Replace(handlerTile, `"chain":"file-mail"`, `"chain":"`+chain+`"`, 1)
+		if err := json.Unmarshal([]byte(raw), &node); err != nil {
+			t.Fatal(err)
+		}
+		_, err := hub.ApplyHome(&surface.Op{Op: surface.OpWidgetPut, Widget: &surface.Widget{ID: "inbox", Title: "Inbox", Root: node}})
+		return err
+	}
+	if err := put("file-mail"); err != nil {
+		t.Fatalf("a listed chain was refused: %v", err)
+	}
+	if err := put("purge-all"); err == nil || !strings.Contains(err.Error(), "surface.list.tap_chains") {
+		t.Fatalf("an unlisted chain: %v", err)
+	}
+}
