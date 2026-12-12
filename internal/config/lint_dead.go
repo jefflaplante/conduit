@@ -24,6 +24,7 @@ var deadKeys = map[string]string{
 	"mqtt.tls.client_cert":                    "the MQTT client presents no certificate",
 	"mqtt.tls.client_key":                     "the MQTT client presents no certificate",
 	"mqtt.events.rules[].action.counter":      "",
+	"surface.list.tap_chains":                 "the owner approves a chain a tap may run with `conduit chain approve`",
 }
 
 // deadKeysStillNamed are dead keys some code still mentions without acting
@@ -32,6 +33,8 @@ var deadKeys = map[string]string{
 var deadKeysStillNamed = map[string]bool{
 	"mqtt.tls.client_cert": true,
 	"mqtt.tls.client_key":  true,
+	// TapChainAllowed and TapChainsChanged remain for update_config's refusal.
+	"surface.list.tap_chains": true,
 }
 
 var lintIndex = regexp.MustCompile(`\[\d+\]`)

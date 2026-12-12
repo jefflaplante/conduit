@@ -1,6 +1,7 @@
 package config
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -66,6 +67,10 @@ func TestDeadKeysAreUnread(t *testing.T) {
 			b, err := os.ReadFile(p)
 			if err != nil {
 				return err
+			}
+			// Generated tables name fields in strings without reading them.
+			if bytes.HasPrefix(b, []byte("// Code generated")) {
+				return nil
 			}
 			src.Write(b)
 			src.WriteByte('\n')

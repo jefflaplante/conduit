@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,13 +11,15 @@ import (
 	"os"
 
 	"conduit/internal/config"
+	"conduit/internal/settings"
 
 	"github.com/spf13/cobra"
 )
 
 // `conduit config lint` and `conduit config fmt`: check and lay out the
 // config file from its text. Both work on any file (default: --config), and
-// neither needs the gateway or its databases.
+// neither needs the gateway or its databases (lint reads the runtime
+// settings of the file's gateway.db when there is one).
 
 func configLintCmd() *cobra.Command {
 	var asJSON, strict bool
@@ -34,7 +37,8 @@ load (with the nearest known key when it looks like a typo); deprecated keys
 that are accepted but no longer honoured; AI routing the router refuses;
 ${VAR} references that are unset here or sit in a key that is never expanded;
 a config file readable by other users; a file that differs from the approved
-snapshot (the gateway will not start until ` + "`conduit config accept`" + `).
+snapshot (the gateway will not start until ` + "`conduit config accept`" + `); a key
+whose value a runtime setting in gateway.db overrides (docs/settings.md).
 
 Info: disabled sections that still carry settings, and layout that
 ` + "`conduit config fmt`" + ` would change.
@@ -106,6 +110,7 @@ func runConfigLint(out io.Writer, path string, asJSON, strict bool) error {
 	quietly(func() {
 		rep = config.Lint(raw)
 		lintFileState(rep, path, raw)
+		lintRuntimeSettings(rep, path)
 	})
 	if asJSON {
 		enc := json.NewEncoder(out)
@@ -146,6 +151,47 @@ func lintFileState(rep *config.LintReport, path string, raw []byte) {
 		rep.Add(config.LintFinding{Severity: config.LintWarning, Code: "unapproved",
 			Message: "the file differs from the approved snapshot: the gateway will not start with it until it is approved",
 			Fix:     "conduit config accept"})
+	}
+}
+
+// LintRuntimeOverride: the file sets a runtime key that a row in gateway.db
+// overrides with another value, so the file's value has no effect.
+const lintRuntimeOverride = "runtime_override"
+
+// lintRuntimeSettings adds one warning per config key left in the file
+// that a stored runtime setting overrides (internal/settings: the database
+// wins). A missing database or settings table means there is nothing to
+// say; a database that cannot be read is named under "not checked".
+func lintRuntimeSettings(rep *config.LintReport, path string) {
+	if rep.Errors > 0 {
+		return // the file does not load, so its database is not known
+	}
+	env, err := openSettings(path, false)
+	if err != nil {
+		rep.NotChecked = append(rep.NotChecked, "runtime settings that override this file: "+err.Error())
+		return
+	}
+	defer env.close()
+	ctx := context.Background()
+	if env.store == nil || !settings.HasSchema(ctx, env.db) {
+		return
+	}
+	rows, err := env.rows(ctx)
+	if err != nil {
+		rep.NotChecked = append(rep.NotChecked, "runtime settings that override this file: "+err.Error())
+		return
+	}
+	res, err := settings.Overlay(env.file, rows)
+	if err != nil {
+		return
+	}
+	for _, r := range res.Shadowed {
+		msg := "a runtime setting in gateway.db overrides this key with a different value: the value in the file has no effect"
+		if r.Deleted {
+			msg = "a runtime setting in gateway.db removes this key: the value in the file has no effect"
+		}
+		rep.Add(config.LintFinding{Severity: config.LintWarning, Code: lintRuntimeOverride, Path: r.Key(), Message: msg,
+			Fix: "remove the key from the file, or `conduit settings unset " + r.Key() + "` so the file's value applies again"})
 	}
 }
 

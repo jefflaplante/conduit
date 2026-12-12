@@ -26,7 +26,8 @@ import (
 // class table): it is the owner's own screen.
 //
 // The other keys update_config refuses (the rest of tool_policy, home
-// safety, thread deletion, backup target, retention) stay refused here:
+// safety, thread deletion, backup target, retention, the list row action
+// limits under surface.list) stay refused here:
 // the editor shows them locked. They change only in the config file, by hand or with
 // `conduit config edit`, which the agent's shell cannot run.
 
@@ -167,6 +168,10 @@ func configEditorLock(path []string) string {
 		return "This decides where backup archives holding secrets are written." + editorLockHint
 	case config.IsRetentionKey(path):
 		return "This decides what data is deleted for good by age." + editorLockHint
+	case len(path) >= 3 && config.IsTapChainsKey(path):
+		return "This old list no longer decides which chains a tap may run; the owner approves a chain with `conduit chain approve`." + editorLockHint
+	case len(path) >= 3 && config.IsListAgentKey(path):
+		return "This limits how soon and how often swipes on list rows run the agent, and so what they may cost." + editorLockHint
 	}
 	return ""
 }

@@ -301,13 +301,9 @@ func installOptions(env *maintenanceEnv) (installinv.Options, []string, error) {
 	const big = 4 << 20
 	src("the config file", configPath, false, big)
 	src("cron_jobs.json", filepath.Join(ws, "cron_jobs.json"), false, big)
-	hb := cfg.AgentHeartbeat.HeartbeatTaskPath
-	if hb == "" {
-		hb = "HEARTBEAT.md"
-	}
-	if !filepath.IsAbs(hb) {
-		hb = filepath.Join(ws, hb)
-	}
+	// The heartbeat reads HEARTBEAT.md in the workspace whatever
+	// agent_heartbeat.heartbeat_task_path says (a dead key, config lint).
+	hb := filepath.Join(ws, "HEARTBEAT.md")
 	src("HEARTBEAT.md", hb, false, big)
 	for _, name := range core {
 		if p := filepath.Join(ws, name); p != hb {

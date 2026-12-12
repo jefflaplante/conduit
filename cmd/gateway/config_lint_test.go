@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"testing"
 
 	"conduit/internal/config"
+	"conduit/internal/settings"
 )
 
 const lintTestConfig = `{"port": 19999, "data_dir": %q,
@@ -154,5 +156,53 @@ func TestConfigFmt(t *testing.T) {
 	os.WriteFile(broken, []byte("{\n\"a\": }"), 0o600)
 	if err := runConfigFmt(&out, broken, true, false, ""); err == nil || !strings.Contains(err.Error(), "line 2") {
 		t.Fatalf("broken file: %v", err)
+	}
+}
+
+// A key left in the file that a runtime setting overrides is a warning;
+// once the row is dropped, the file's value applies and lint is quiet.
+func TestConfigLintRuntimeOverride(t *testing.T) {
+	path, _ := newSettingsCLIEnv(t)
+	var out bytes.Buffer
+	if err := runConfigLint(&out, path, false, false); err != nil {
+		t.Fatalf("lint: %v\n%s", err, out.String())
+	}
+	if strings.Contains(out.String(), lintRuntimeOverride) {
+		t.Fatalf("no rows, yet:\n%s", out.String())
+	}
+
+	ctx := context.Background()
+	env, err := openSettings(path, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := []string{"ai", "providers", "alpha", "timeout_seconds"}
+	if _, _, err := applySetting(ctx, env, settings.Change{Path: key, Value: 45.0}); err != nil {
+		t.Fatal(err)
+	}
+	env.close()
+
+	out.Reset()
+	if err := runConfigLint(&out, path, false, false); err != nil {
+		t.Fatalf("a warning must exit 0: %v\n%s", err, out.String())
+	}
+	if !strings.Contains(out.String(), "warning [runtime_override] ai.providers.alpha.timeout_seconds") {
+		t.Fatalf("output:\n%s", out.String())
+	}
+	if err := runConfigLint(&out, path, false, true); err == nil {
+		t.Fatal("--strict must fail on the override")
+	}
+
+	env, err = openSettings(path, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := applySetting(ctx, env, settings.Change{Path: key, Unset: true}); err != nil {
+		t.Fatal(err)
+	}
+	env.close()
+	out.Reset()
+	if err := runConfigLint(&out, path, false, false); err != nil || strings.Contains(out.String(), lintRuntimeOverride) {
+		t.Fatalf("after unset: %v\n%s", err, out.String())
 	}
 }
