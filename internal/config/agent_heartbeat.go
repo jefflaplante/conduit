@@ -168,6 +168,9 @@ func (q QuietHoursConfig) Validate() error {
 }
 
 // Validate validates alert target configuration
+// alertSeverities are the levels an alert target's severity list may name.
+var alertSeverities = []string{"critical", "warning", "info"}
+
 func (a AlertTarget) Validate() error {
 	if a.Name == "" {
 		return fmt.Errorf("name cannot be empty")
@@ -181,7 +184,7 @@ func (a AlertTarget) Validate() error {
 	}
 
 	// Validate severity levels ([]string can't use enum tags)
-	validSeverities := []string{"critical", "warning", "info"}
+	validSeverities := alertSeverities
 	for _, severity := range a.Severity {
 		valid := false
 		for _, validSeverity := range validSeverities {
