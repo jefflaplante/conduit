@@ -395,7 +395,7 @@ func (g *Gateway) log() *slog.Logger {
 // home.control or home.home_assistant.
 // listAgentRefusal: surface.list.agent bounds what swipes on list rows may
 // spend on agent turns.
-const listAgentRefusal = "surface.list.agent cannot be changed through update_config: its deadlines and turns_per_hour limit what swipes on list rows may cost, so only the owner sets them, by editing the config file and running `conduit config accept`. Tell the user what you would change and why."
+const listAgentRefusal = "surface.list.agent cannot be changed through update_config: its deadlines and turns_per_hour limit what swipes on list rows may cost, so only the owner sets them, by editing the config file and running `conduit config accept`. Tell the user what you would change and why"
 
 const tapChainsRefusal = "surface.list.tap_chains cannot be changed through update_config, and it no longer decides which chains a tap may run: the owner approves a chain's content (the prompt a home tile put raises in their live conversation, or `conduit chain approve <name>`)"
 

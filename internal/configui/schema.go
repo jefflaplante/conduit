@@ -353,11 +353,7 @@ func groupTitle(path []string) string {
 	if len(path) <= 1 {
 		return "Settings"
 	}
-	parts := make([]string, 0, len(path)-1)
-	for _, p := range path[1:] {
-		parts = append(parts, p)
-	}
-	return strings.Join(parts, " › ")
+	return strings.Join(path[1:], " › ")
 }
 
 var acronyms = map[string]string{
