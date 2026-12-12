@@ -345,6 +345,8 @@ func (b *builder) opaqueKind(n *node, entries []fs.DirEntry) string {
 		return "dependency tree"
 	case strings.HasPrefix(name, "conduit-pre-upgrade-") || strings.HasSuffix(name, ".failed-upgrade"):
 		return "upgrade leftover"
+	case name == QuarantineDir && filepath.Dir(n.path) == b.roots[n.root].Path:
+		return quarantineKind
 	}
 	for _, e := range entries {
 		if e.Name() == ".git" {

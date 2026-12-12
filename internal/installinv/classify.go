@@ -391,6 +391,8 @@ func (b *builder) cruft(n *node) string {
 		return "pre-upgrade cold backup: a full copy of the state, secrets included"
 	case n.kind == "upgrade leftover":
 		return "state set aside by a rollback (.failed-upgrade)"
+	case n.kind == quarantineKind:
+		return "files moved aside by `conduit install quarantine`: delete the directory once nothing is missed"
 	case n.kind == "empty directory":
 		n.kind = ""
 		return "empty directory"

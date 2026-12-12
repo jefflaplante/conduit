@@ -367,5 +367,12 @@ func configAcceptDenial(command string) string {
 			return "`conduit " + c + "` can delete conversations (or lets the retention clock move) and only the owner may run it"
 		}
 	}
+	// Moving install files aside (or back) is the owner's step; the dry
+	// runs are not refused.
+	for _, c := range []string{"install quarantine", "install restore"} {
+		if strings.Contains(words, " "+c+" ") && strings.Contains(words, " --apply") {
+			return "`conduit " + c + " --apply` moves files of the install and only the owner may run it"
+		}
+	}
 	return ""
 }

@@ -207,6 +207,27 @@ in a usual place. `--all` or `--class unknown` lists every entry;
 the three roots). Credential-looking files readable by group or other are
 listed as warnings.
 
+### Moving leftovers aside
+
+`conduit install quarantine` takes a fresh inventory and moves its `cruft` entries into
+`<root>/.conduit-quarantine/<UTC stamp>/`, each at its path below the root, with a `manifest.json`
+per root. Without `--apply` it prints the plan and moves nothing. With `--apply` it asks for a typed
+`yes` (or takes `--yes`).
+
+- Nothing is deleted or overwritten. A move is a rename inside the same root, so it never copies,
+  never crosses a file system, and frees no space: delete the quarantine directory yourself once
+  nothing was missed.
+- `--path P` (repeatable) moves only the named entries. A path must be an entry as
+  `conduit install inventory --all` lists it, of class `cruft` or `unknown`. `owned`, `referenced`
+  and `workspace` entries, group entries (`<dir>/*`) and an earlier quarantine are never moved.
+- `conduit install restore` lists the runs; `conduit install restore <stamp>` prints what would go
+  back and `--apply` moves it. A file whose old place is taken stays in the quarantine. A manifest
+  whose entries do not match its own root and run directory is refused.
+- `--apply` (both commands) is refused from the agent's shell and by the Bash tool.
+- The next inventory lists a quarantine directory as one `cruft` entry. The workspace indexer does
+  not index or watch `.conduit-quarantine`; add it to the workspace's `.gitignore` when the
+  workspace is a git repository.
+
 ## Scheduled backups
 
 ```json

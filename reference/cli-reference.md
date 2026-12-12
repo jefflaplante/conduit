@@ -272,6 +272,11 @@ conduit install inventory --json
 conduit install inventory --root tools=/srv/conduit-tools --unit-file /etc/systemd/system/conduit-agent.service
 ```
 
+`conduit install quarantine [--apply [--yes]] [--path P]... [--json]` moves the inventory's cruft
+entries (or only the named cruft/unknown entries) into `<root>/.conduit-quarantine/<stamp>/`. Dry run
+without `--apply`; nothing is deleted. `conduit install restore [stamp] [--apply]` lists the runs or
+moves one back. See docs/housekeeping.md "Moving leftovers aside".
+
 ### tools
 
 Discover and inspect available tools.

@@ -101,6 +101,9 @@ func (w *Watcher) addRecursive(root string) error {
 			return nil
 		}
 		if d.IsDir() {
+			if d.Name() == quarantineDir {
+				return filepath.SkipDir
+			}
 			return w.fsw.Add(path)
 		}
 		return nil

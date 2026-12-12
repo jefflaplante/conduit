@@ -259,6 +259,7 @@ func installOptions(env *maintenanceEnv) (installinv.Options, []string, error) {
 	wsClaim("core context file", core...)
 	wsClaim("memory notes", "memory")
 	wsClaim("version control data of the workspace", ".git", ".gitignore")
+	wsClaim("beads issue tracker of the workspace", ".beads")
 	wsClaim("vector index ignore list", ".vectorignore")
 	stateFile := cfg.Workspace.Files.StateFile
 	if stateFile == "" {
