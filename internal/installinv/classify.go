@@ -94,7 +94,12 @@ func (b *builder) classify() {
 		// A directory being named says little about each file in it (a
 		// scripts directory a cron job changes into): that is evidence on
 		// an unknown file, and never shelters a leftover.
-		if reason := b.cruft(n); reason != "" {
+		if n.kind == "empty directory" && (inDir[n] != "" || strings.HasSuffix(filepath.Base(n.path), ".lock")) {
+			// An empty directory inside a tree a live source names is
+			// most likely that program's (a metrics store's snapshot
+			// directory), and a .lock directory is a lock.
+			n.class, n.reason = ClassUnknown, inDir[n]
+		} else if reason := b.cruft(n); reason != "" {
 			n.class, n.reason = ClassCruft, reason
 		} else {
 			n.class, n.reason = ClassUnknown, inDir[n]
@@ -399,6 +404,10 @@ func (b *builder) cruft(n *node) string {
 		if base := strings.TrimSuffix(n.path, sfx); base != n.path && strings.HasSuffix(base, ".db") {
 			if _, err := os.Lstat(base); err != nil {
 				return "SQLite sidecar without its database"
+			}
+			if b.dbNames[filepath.Base(base)] {
+				// Live databases' sidecars were claimed before this.
+				return "SQLite sidecar of a database with a live database's name in a place no config path names"
 			}
 		}
 	}

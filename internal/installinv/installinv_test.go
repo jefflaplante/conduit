@@ -53,6 +53,12 @@ func synthetic(t *testing.T) (Options, string) {
 		t.Fatal(err)
 	}
 	write(t, filepath.Join(inst, "tooldir", "gateway.db"), sqliteHead) // a named directory shelters no leftover
+	write(t, filepath.Join(inst, "tooldir", "gateway.db-wal"), "w")    // follows its stray database
+	for _, d := range []string{filepath.Join(inst, "tooldir", "snapshots"), filepath.Join(ws, "state.lock")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
 	write(t, filepath.Join(inst, "sessions.db"), "")
 	write(t, filepath.Join(inst, "conduit-backup-20260101T000000Z.tar.gz"), "archive")
 	write(t, filepath.Join(inst, "gateway.db.bak-20260101-pre-change"), sqliteHead)
@@ -155,6 +161,9 @@ func TestBuildClassifies(t *testing.T) {
 		{"install:tooldir/a.py", ClassUnknown, "its directory tooldir/ is named by install:scripts/helper.sh"},
 		{"install:tooldir/b.py", ClassUnknown, "its directory tooldir/ is named by"},
 		{"install:tooldir/gateway.db", ClassCruft, "live database's name"},
+		{"install:tooldir/gateway.db-wal", ClassCruft, "sidecar of a database with a live database's name"},
+		{"install:tooldir/snapshots", ClassUnknown, "its directory tooldir/ is named by"},
+		{"workspace:state.lock", ClassUnknown, ""},
 		{"install:sessions.db", ClassCruft, "empty database file"},
 		{"install:conduit-backup-20260101T000000Z.tar.gz", ClassCruft, "backup archive"},
 		{"install:gateway.db.bak-20260101-pre-change", ClassCruft, "copy of gateway.db"},
