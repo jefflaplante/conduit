@@ -151,3 +151,40 @@ func TestHomePutAsksToApproveChain(t *testing.T) {
 		t.Fatalf("member: %+v, prompts %d", res, ap.calls)
 	}
 }
+
+// The owner is asked only for a put their yes would save: a tile that
+// fails any other check is refused first, with no prompt, and the same
+// tile fixed then asks.
+func TestHomePutChecksTheTileBeforeAskingToApproveChain(t *testing.T) {
+	widget, hub, ap, gate := chainTools(t)
+	live := principal.With(approval.WithInteractiveOrigin(sessionCtx(), approval.Origin{Source: "websocket"}), principal.Owner)
+
+	bad := chainTile("inbox", "file-mail")
+	bad["root"] = map[string]interface{}{"type": "stack", "title": 7, "children": []interface{}{bad["root"]}}
+	lost := chainTile("inbox", "file-mail")
+	lost["page"] = "no such page"
+	for name, args := range map[string]map[string]interface{}{"scene": bad, "page": lost} {
+		res, _ := widget.Execute(live, args)
+		if res.Success || ap.calls != 0 {
+			t.Fatalf("%s: an invalid tile prompted (%d) or was saved: %+v", name, ap.calls, res)
+		}
+		if !strings.Contains(res.Error+res.Content, "was not asked") {
+			t.Errorf("%s: the refusal does not say nobody was asked: %+v", name, res)
+		}
+	}
+	if _, ok := hub.HomeWidget("inbox"); ok || len(gate.approved) != 0 {
+		t.Fatal("the check wrote the tile or approved a chain")
+	}
+
+	// Fixed, it asks, and the yes saves it.
+	if res, _ := widget.Execute(live, chainTile("inbox", "file-mail")); ap.calls != 1 {
+		t.Fatalf("valid tile: prompts %d, %+v", ap.calls, res)
+	}
+	if _, ok := hub.HomeWidget("inbox"); ok {
+		t.Fatal("the check stored the tile before the owner answered")
+	}
+	ap.approve(t)
+	if _, ok := hub.HomeWidget("inbox"); !ok {
+		t.Fatal("not saved after approval")
+	}
+}

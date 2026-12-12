@@ -29,14 +29,16 @@ STATICCHECK=GOTOOLCHAIN=local $(GOCMD) run honnef.co/go/tools/cmd/staticcheck@$(
 
 # Version information
 # A build is dirty when a tracked file that goes into it differs from HEAD.
-# Two tracked paths never go into it and change on a live checkout: a
+# Some tracked paths never go into it and change on a live checkout: a
 # running gateway rewrites .mcp.json in its claude-code working_dir (and
-# puts it back when it stops), and the issue tracker rewrites .beads/. A
-# build made beside a running gateway used to report "-dirty" for that
-# alone. `git status` refreshes the index first, so a file that was only
-# touched does not count either.
-NOT_SOURCE := ':(exclude).mcp.json' ':(exclude).beads'
-GIT_DIRTY := $(shell git status --porcelain --untracked-files=no -- . $(NOT_SOURCE) 2>/dev/null | head -1 | grep -q . && echo "true")
+# puts it back when it stops), the issue tracker rewrites .beads/, and the
+# coding agent's own settings live in .claude/. A build made beside a
+# running gateway used to report "-dirty" for those alone. `git status`
+# refreshes the index first, so a file that was only touched does not count
+# either. A dirty build names the files (DIRTY_FILES) so the cause shows.
+NOT_SOURCE := ':(exclude).mcp.json' ':(exclude).beads' ':(exclude).claude'
+DIRTY_FILES := $(shell git status --porcelain --untracked-files=no -- . $(NOT_SOURCE) 2>/dev/null | cut -c4- | head -20)
+GIT_DIRTY := $(if $(strip $(DIRTY_FILES)),true)
 VERSION := $(shell git describe --tags --always)$(if $(GIT_DIRTY),-dirty)
 GIT_COMMIT := $(shell git rev-parse --short HEAD)
 GIT_TAG := $(shell git describe --tags --exact-match 2>/dev/null || echo "")
@@ -81,6 +83,7 @@ leak-check:
 build: hooks
 	@echo "Building $(BINARY_NAME)..."
 	@echo "Version: $(VERSION)"
+	@$(if $(GIT_DIRTY),echo "Dirty because these tracked files differ from HEAD: $(DIRTY_FILES)")
 	@echo "Tags: $(if $(BUILD_TAGS),$(BUILD_TAGS),none (set TOOLS or local.mk to add optional tools))"
 	@mkdir -p $(BUILD_DIR)
 	$(GOBUILD) -buildvcs=false -tags "$(BUILD_TAGS)" -ldflags="$(LDFLAGS)" -o $(BUILD_DIR)/$(BINARY_NAME) $(MAIN_PATH)
@@ -90,6 +93,7 @@ build: hooks
 build-prod:
 	@echo "Building $(BINARY_NAME) for production..."
 	@echo "Version: $(VERSION)"
+	@$(if $(GIT_DIRTY),echo "Dirty because these tracked files differ from HEAD: $(DIRTY_FILES)")
 	@echo "Tags: $(if $(BUILD_TAGS),$(BUILD_TAGS),none)"
 	@mkdir -p $(BUILD_DIR)
 	$(GOBUILD) -buildvcs=false -tags "$(BUILD_TAGS)" -ldflags="$(LDFLAGS) -s -w" -o $(BUILD_DIR)/$(BINARY_NAME) $(MAIN_PATH)
