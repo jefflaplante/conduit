@@ -256,6 +256,22 @@ Before deleting anything a `VACUUM INTO` backup is written next to the database 
 
 The four existing tasks run only when invoked: to run maintenance periodically, call `conduit maintenance run` from a system timer (cron, systemd). With `maintenance.scheduler.enabled` the gateway also runs the housekeeping tasks bound to it (the Phase A tasks, and the report-first prune and retention tasks marked "CLI and scheduler" in docs/housekeeping.md) inside its window; its own sweeps and REM run whatever that switch says; both take the same lease in gateway.db, so they never run at the same time. Every run except a dry run is recorded in `housekeeping_runs`; `report` shows the last run of each task. `run` exits non-zero when one of the four existing tasks failed or was not run (lease not obtained, budget exhausted); a failing housekeeping task prints a warning and the run exits 0 unless `--strict`. `run-task` exits non-zero when its task failed. `maintenance.housekeeping.cli_tasks: false` makes `run` run only the four existing tasks.
 
+### install
+
+What every file in the install is: owned by Conduit, workspace content, referenced, a leftover, or unknown. Read-only (see [docs/housekeeping.md](../docs/housekeeping.md#install-inventory)).
+
+```bash
+# Classify the install directory, data directory and workspace
+conduit install inventory
+
+# Every unknown entry, or the whole inventory as JSON
+conduit install inventory --class unknown
+conduit install inventory --json
+
+# Another directory, and a unit file in an unusual place
+conduit install inventory --root tools=/srv/conduit-tools --unit-file /etc/systemd/system/conduit-agent.service
+```
+
 ### tools
 
 Discover and inspect available tools.

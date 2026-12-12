@@ -174,6 +174,36 @@ many removed members still have a directory (a count, no ids). Tile
 refresh jobs without a tile and stale client declarations are not checked
 yet.
 
+## Install inventory
+
+`conduit install inventory [--json]` answers a different question from the
+report: not how large Conduit's own state is, but what every file in the
+install is. It walks the install directory (where the config file is), the
+data directory and the workspace and puts each file in one class:
+
+| Class | Meaning |
+|---|---|
+| `owned` | Conduit creates and manages it: databases and their sidecars, credentials, logs, media, the config and its approval snapshot, the installed binary |
+| `workspace` | content the prompt loads: core files, `memory/`, skills |
+| `referenced` | named by the config, a cron job, `HEARTBEAT.md`, a skill, the systemd unit or the crontab, or by a script one of those runs (followed through small text files) |
+| `cruft` | matches a leftover pattern: config copies, `<db>.backup.*` beyond `keep_backups`, a database with a live database's name elsewhere, a sidecar without its database, `conduit-pre-upgrade-*` and `*.failed-upgrade` directories, conduit binaries other than the installed one, unfinished or failed backup archives, `nohup.out`, editor leftovers, empty directories |
+| `unknown` | none of the above, with the evidence there is: size, newest modification and access time, kind (script, sqlite, executable, git checkout), and which core files or memory notes mention it |
+
+It changes nothing: no file is written, moved or deleted, no database is
+opened, no file content is printed, and files are read without updating
+their access time where the system allows it. `cruft` is a candidate list
+and `unknown` is not "unused": a script only the agent remembers has no
+reference this command can see. Access times are only as good as the mount
+(`relatime`, `noatime`). Paths with spaces, saved chains, Brain entries
+and stored messages are not searched for references.
+
+Run it as the service user, from the service's working directory when
+`database.path` is relative, and pass `--unit-file` when the unit is not
+in a usual place. `--all` or `--class unknown` lists every entry;
+`--root name=path` adds a directory (a tools or scripts directory outside
+the three roots). Credential-looking files readable by group or other are
+listed as warnings.
+
 ## Scheduled backups
 
 ```json
