@@ -1,0 +1,28 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "conduit.name" . }}
+  labels:
+    {{- include "conduit.labels" . | nindent 4 }}
+  {{- with .Values.service.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ .Values.service.type }}
+  selector:
+    {{- include "conduit.selector" . | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ .Values.service.port }}
+      targetPort: http
+    {{- if .Values.service.https.enabled }}
+    - name: https
+      port: {{ .Values.service.https.port }}
+      targetPort: https
+    {{- end }}
+    {{- if .Values.service.ssh.enabled }}
+    - name: ssh
+      port: {{ .Values.service.ssh.port }}
+      targetPort: ssh
+    {{- end }}

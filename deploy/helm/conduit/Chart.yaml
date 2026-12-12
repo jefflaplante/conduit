@@ -1,0 +1,7 @@
+apiVersion: v2
+name: conduit
+description: Conduit gateway as a single-replica StatefulSet (SQLite on ReadWriteOnce volumes)
+type: application
+version: 0.1.0
+appVersion: "latest"
+home: https://github.com/jefflaplante/conduit
