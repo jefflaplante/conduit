@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -14,6 +15,131 @@ type SurfaceConfig struct {
 	MaxNodes    int `json:"max_nodes,omitempty"`
 	MaxWidgets  int `json:"max_widgets,omitempty"`
 	MaxSessions int `json:"max_sessions,omitempty"`
+	// List holds what the rows of a list node may do.
+	List SurfaceListConfig `json:"list,omitempty"`
+}
+
+// SurfaceListConfig is surface.list.
+type SurfaceListConfig struct {
+	// TapChains was the name-only allowlist of chains a swipe on a list
+	// row may run. It no longer decides anything: the owner approves a
+	// chain's content instead (internal/tapchain, `conduit chain
+	// approve`). The key is still parsed, so an existing config loads, and
+	// update_config still refuses it (IsTapChainsKey).
+	TapChains []string `json:"tap_chains,omitempty"`
+	// Agent bounds the row actions the agent handles (`agent: true`).
+	Agent SurfaceListAgentConfig `json:"agent,omitempty"`
+}
+
+// SurfaceListAgentConfig is surface.list.agent. A zero field means its
+// default.
+type SurfaceListAgentConfig struct {
+	// NowSeconds, SoonSeconds and LazySeconds are how long after the undo
+	// window an action of that urgency may wait before the agent is run
+	// for its tile. Defaults 5, 300 and 86400.
+	NowSeconds  int `json:"now_seconds,omitempty"`
+	SoonSeconds int `json:"soon_seconds,omitempty"`
+	LazySeconds int `json:"lazy_seconds,omitempty"`
+	// TurnsPerHour caps the agent turns row actions may start in an hour,
+	// over all tiles; what is over waits. Default 12.
+	TurnsPerHour int `json:"turns_per_hour,omitempty"`
+}
+
+// TapChainAllowed reports whether name is in surface.list.tap_chains
+// (case-sensitive, exact).
+func (c *SurfaceConfig) TapChainAllowed(name string) bool {
+	if c == nil || name == "" {
+		return false
+	}
+	for _, n := range c.List.TapChains {
+		if n == name {
+			return true
+		}
+	}
+	return false
+}
+
+// IsTapChainsKey reports whether a config key path is, contains or lies
+// under surface.list.tap_chains: an update at any of them can change the
+// list.
+func IsTapChainsKey(path []string) bool {
+	return underOrHolds(path, []string{"surface", "list", "tap_chains"})
+}
+
+// IsListAgentKey reports whether a config key path is, contains or lies
+// under surface.list.agent: the deadlines and the hourly cap of the turns
+// row actions start. They bound what swipes may cost, so only the owner
+// sets them.
+func IsListAgentKey(path []string) bool {
+	return underOrHolds(path, []string{"surface", "list", "agent"})
+}
+
+// ListAgentChanged reports whether next has different surface.list.agent
+// settings than old.
+func ListAgentChanged(old, next *Config) bool {
+	if old == nil || next == nil {
+		return old != next
+	}
+	return old.Surface.List.Agent != next.Surface.List.Agent
+}
+
+// Bounds of surface.list.agent (0 = the default).
+const (
+	MaxListAgentNowSeconds   = 600
+	MinListAgentSoonSeconds  = 10
+	MaxListAgentSoonSeconds  = 24 * 3600
+	MinListAgentLazySeconds  = 60
+	MaxListAgentLazySeconds  = 7 * 24 * 3600
+	MaxListAgentTurnsPerHour = 120
+)
+
+// Problems lists what is out of bounds, one line each.
+func (a SurfaceListAgentConfig) Problems() []string {
+	var out []string
+	check := func(key string, v, min, max int) {
+		if v != 0 && (v < min || v > max) {
+			out = append(out, fmt.Sprintf("surface.list.agent.%s is %d: use %d to %d, or leave it out for the default", key, v, min, max))
+		}
+	}
+	check("now_seconds", a.NowSeconds, 1, MaxListAgentNowSeconds)
+	check("soon_seconds", a.SoonSeconds, MinListAgentSoonSeconds, MaxListAgentSoonSeconds)
+	check("lazy_seconds", a.LazySeconds, MinListAgentLazySeconds, MaxListAgentLazySeconds)
+	check("turns_per_hour", a.TurnsPerHour, 1, MaxListAgentTurnsPerHour)
+	return out
+}
+
+// underOrHolds reports whether path is want, lies under it, or is a
+// parent object that holds it (case-insensitive).
+func underOrHolds(path, want []string) bool {
+	if len(path) == 0 {
+		return false
+	}
+	for i, seg := range path {
+		if i >= len(want) {
+			return true // under the key (an index)
+		}
+		if !strings.EqualFold(seg, want[i]) {
+			return false
+		}
+	}
+	return true // the key itself, or a parent object that holds it
+}
+
+// TapChainsChanged reports whether next has a different allowlist than old.
+func TapChainsChanged(old, next *Config) bool {
+	if old == nil || next == nil {
+		return old != next
+	}
+	a, b := old.Surface.List.TapChains, next.Surface.List.TapChains
+	if len(a) != len(b) {
+		return true
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return true
+		}
+	}
+	return false
 }
 
 // VoiceConfig controls the gateway's voice endpoints for rich clients.

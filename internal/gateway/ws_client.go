@@ -54,15 +54,17 @@ type Client struct {
 	// exits so the send-pump stops instead of leaking until shutdown.
 	mu                sync.Mutex
 	sessionKey        string
-	watched           []string           // sessions this connection has open, newest last (Watches)
-	surface           bool               // declared surface.v1 in client_hello (rich_client.go)
-	templates         []surface.Template // layouts the client offered in client_hello (rich_client.go)
-	home              bool               // owner client that declared surface.home.v1 (rich_client_home.go)
-	homePages         bool               // it also declared surface.home.pages.v1 (rich_client_home.go)
-	views             bool               // owner surface client that declared surface.views.v1 (rich_client_views.go)
-	entities          bool               // owner surface client that declared "entities" (rich_client_entities.go)
-	memberHome        bool               // member surface client with home on that declared surface.home.v1 (rich_client_member_home.go)
-	memberHomeEmptied bool               // the member's home went off and the client was sent an empty home (watchMembers)
+	watched           []string                // sessions this connection has open, newest last (Watches)
+	surface           bool                    // declared surface.v1 in client_hello (rich_client.go)
+	templates         []surface.Template      // layouts the client offered in client_hello (rich_client.go)
+	home              bool                    // owner client that declared surface.home.v1 (rich_client_home.go)
+	homePages         bool                    // it also declared surface.home.pages.v1 (rich_client_home.go)
+	views             bool                    // owner surface client that declared surface.views.v1 (rich_client_views.go)
+	list              bool                    // home client that declared surface.list.v1 (list_actions.go)
+	itemLimit         *ratelimit.TokenBuckets // bounds its surface_item_action frames; made on first use
+	entities          bool                    // owner surface client that declared "entities" (rich_client_entities.go)
+	memberHome        bool                    // member surface client with home on that declared surface.home.v1 (rich_client_member_home.go)
+	memberHomeEmptied bool                    // the member's home went off and the client was sent an empty home (watchMembers)
 	// roleUntagged: the token has no explicit role and counts as owner by
 	// default (auth.TokenRole). Set at connect, never changed.
 	roleUntagged bool
@@ -533,6 +535,10 @@ func (g *Gateway) handleClientRead(ctx context.Context, client *Client) {
 			g.runSafe("client_result", client, func() { g.handleClientResult(client, msg) })
 		case *protocol.SurfaceDismiss:
 			g.runControl("surface_dismiss", client, func() { g.handleSurfaceDismiss(client, msg) })
+		case *protocol.SurfaceItemAction:
+			g.runControl("surface_item_action", client, func() { g.handleSurfaceItemAction(client, msg) })
+		case *protocol.SurfaceItemUndo:
+			g.runControl("surface_item_undo", client, func() { g.handleSurfaceItemUndo(client, msg) })
 		case *protocol.SurfacePlace:
 			g.runControl("surface_place", client, func() { g.handleSurfacePlace(client, msg) })
 		case *protocol.SurfaceViewShow:

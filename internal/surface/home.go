@@ -184,7 +184,7 @@ func (h *Hub) DismissHome(id string) (res *Result, kept bool, err error) {
 	}
 	closed := *w
 	closed.Dismissed = true
-	res, err = h.applyHome(&Op{Op: OpWidgetPut, Widget: &closed}, true)
+	res, err = h.applyHome(&Op{Op: OpWidgetPut, Widget: &closed, Restated: true}, true)
 	return res, true, err
 }
 
@@ -211,7 +211,7 @@ func (h *Hub) CheckHome(widgetID, itemID string, done bool) (*Result, bool, erro
 	}
 	next := *w
 	next.Root = root
-	res, err := h.applyHome(&Op{Op: OpWidgetPut, Widget: &next}, w.Dismissed)
+	res, err := h.applyHome(&Op{Op: OpWidgetPut, Widget: &next, Restated: true}, w.Dismissed)
 	return res, err == nil, err
 }
 

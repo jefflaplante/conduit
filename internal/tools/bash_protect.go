@@ -367,5 +367,12 @@ func configAcceptDenial(command string) string {
 			return "`conduit " + c + "` can delete conversations (or lets the retention clock move) and only the owner may run it"
 		}
 	}
+	// Chains a tap may run are approved by the owner alone
+	// (internal/tapchain).
+	for _, c := range []string{"chain approve", "chain revoke"} {
+		if strings.Contains(words, " "+c+" ") {
+			return "`conduit " + c + "` decides which chains a swipe may run without asking and only the owner may run it"
+		}
+	}
 	return ""
 }

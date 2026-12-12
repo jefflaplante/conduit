@@ -81,6 +81,11 @@ func (g *Gateway) gatewayInfo(client *Client) *protocol.GatewayInfo {
 	if g.threadsOffered(client) {
 		info.Supports = []string{protocol.CapabilityThreadsV1, protocol.CapabilityThreadMemosV1, protocol.CapabilityThreadsLiveV1}
 	}
+	// Row actions on home tile lists (list_actions.go): the owner's
+	// connections, when the queue is there to take them.
+	if client.Owner && g.surface != nil && g.itemActions.q != nil {
+		info.Supports = append(info.Supports, protocol.CapabilitySurfaceListV1)
+	}
 	return info
 }
 

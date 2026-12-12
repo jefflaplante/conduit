@@ -92,9 +92,21 @@ type Op struct {
 	WidgetID string    `json:"widget_id,omitempty"` // widget.patch, widget.remove
 	NodeID   string    `json:"node_id,omitempty"`   // *.patch
 	Node     Node      `json:"node,omitempty"`      // *.patch replacement
+	// ItemID and State are the row and its overlay on an item.state op;
+	// ItemStates the overlay of every row that has one, on a home snapshot
+	// (all tiles) and a home widget.put (that tile), for clients that
+	// declared surface.list.v1 (list_items.go). Never stored.
+	ItemID     string      `json:"item_id,omitempty"`
+	State      *ItemState  `json:"state,omitempty"`
+	ItemStates []ItemState `json:"item_states,omitempty"`
 	// BuiltinOnly validates the op's scene against the built-in node types
 	// only (Limits.BuiltinOnly): a household member's writes. Never sent.
 	BuiltinOnly bool `json:"-"`
+	// Restated marks a widget.put the gateway made itself to store a small
+	// change by the user (a tile closed, moved, a checklist ticked): the
+	// rows of its lists are the stored ones, not a new version from the
+	// agent, so it says nothing about which rows still exist. Never sent.
+	Restated bool `json:"-"`
 }
 
 type sessionState struct {
@@ -126,6 +138,35 @@ type Store struct {
 	now         func() time.Time
 	persist     Persister
 	entityGen   uint64 // last generation handed out (entity_node.go)
+	// tapChain decides whether a tap may run the chain a list action
+	// names (list_handlers.go). Nil allows none. Asked when a scene is
+	// written, never when one is loaded or restated by the gateway.
+	tapChain TapChainGate
+	// itemResolver is the agent's side of the row action queue
+	// (list_items.go); set on the home store only.
+	itemResolver ItemActionResolver
+}
+
+// SetTapChains installs the gate for list actions that name a chain.
+func (s *Store) SetTapChains(gate TapChainGate) {
+	s.mu.Lock()
+	s.tapChain = gate
+	s.mu.Unlock()
+}
+
+func (s *Store) tapChainGate() TapChainGate {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.tapChain
+}
+
+// checkWritten is the part of validating a written scene that depends on
+// the owner's config.
+func (s *Store) checkWritten(op *Op, root Node) error {
+	if op.Restated {
+		return nil
+	}
+	return checkListChains(root, s.tapChain)
 }
 
 // NewStore creates a store. maxSessions bounds memory; the least recently
@@ -249,6 +290,9 @@ func (s *Store) Apply(sessionKey string, op *Op) (*Stats, error) {
 		if err != nil {
 			return nil, err
 		}
+		if err := s.checkWritten(op, op.Canvas.Root); err != nil {
+			return nil, err
+		}
 		stats = vs
 		st.canvas = &Canvas{Title: op.Canvas.Title, Root: op.Canvas.Root}
 
@@ -258,6 +302,9 @@ func (s *Store) Apply(sessionKey string, op *Op) (*Stats, error) {
 		}
 		root, vs, err := s.patched(st.canvas.Root, op.NodeID, op.Node, lim)
 		if err != nil {
+			return nil, err
+		}
+		if err := s.checkWritten(op, root); err != nil {
 			return nil, err
 		}
 		stats = vs
@@ -287,6 +334,9 @@ func (s *Store) Apply(sessionKey string, op *Op) (*Stats, error) {
 		if err != nil {
 			return nil, err
 		}
+		if err := s.checkWritten(op, w.Root); err != nil {
+			return nil, err
+		}
 		stats = vs
 		st.widgets[w.ID] = &Widget{
 			ID: w.ID, Title: w.Title, Slot: w.Slot, Order: w.Order, Page: w.Page, Hidden: w.Hidden, Span: w.Span,
@@ -301,6 +351,9 @@ func (s *Store) Apply(sessionKey string, op *Op) (*Stats, error) {
 		}
 		root, vs, err := s.patched(w.Root, op.NodeID, op.Node, lim)
 		if err != nil {
+			return nil, err
+		}
+		if err := s.checkWritten(op, root); err != nil {
 			return nil, err
 		}
 		stats = vs

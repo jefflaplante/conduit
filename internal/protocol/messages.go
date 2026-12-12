@@ -549,6 +549,20 @@ func ParseMessage(data []byte) (interface{}, error) {
 		}
 		return &msg, nil
 
+	case TypeSurfaceItemAction:
+		var msg SurfaceItemAction
+		if err := json.Unmarshal(data, &msg); err != nil {
+			return nil, err
+		}
+		return &msg, nil
+
+	case TypeSurfaceItemUndo:
+		var msg SurfaceItemUndo
+		if err := json.Unmarshal(data, &msg); err != nil {
+			return nil, err
+		}
+		return &msg, nil
+
 	case TypeSurfacePlace:
 		var msg SurfacePlace
 		if err := json.Unmarshal(data, &msg); err != nil {

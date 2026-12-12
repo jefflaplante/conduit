@@ -208,7 +208,7 @@ func (g *Gateway) sendSurfaceSnapshot(client *Client, sessionKey string) {
 // handleClientHello records a rich client's capabilities and, when it
 // names a session it may see, attaches it and sends the current surface.
 func (g *Gateway) handleClientHello(client *Client, msg *protocol.ClientHello) {
-	capable, home, pages, views, info := false, false, false, false, false
+	capable, home, pages, views, info, list := false, false, false, false, false, false
 	for _, c := range msg.Capabilities {
 		switch c {
 		case protocol.CapabilitySessionInfoV1:
@@ -221,6 +221,8 @@ func (g *Gateway) handleClientHello(client *Client, msg *protocol.ClientHello) {
 			pages = true
 		case protocol.CapabilitySurfaceViewsV1:
 			views = true
+		case protocol.CapabilitySurfaceListV1:
+			list = true
 		}
 	}
 	client.setSurfaceCapable(capable && g.surface != nil)
@@ -230,6 +232,8 @@ func (g *Gateway) handleClientHello(client *Client, msg *protocol.ClientHello) {
 	// A member's own home screen (phase 4), only while their home is on;
 	// pages and saved views stay the owner's.
 	client.setMemberHomeCapable(home && client.SurfaceCapable() && g.memberHomeOn(client.TurnPrincipal()))
+	// Row actions on lists are the owner's home screen's (list_actions.go).
+	client.setListCapable(list)
 	// Pages only add to the home screen: they mean nothing without it.
 	client.setHomePagesCapable(pages)
 	// Saved views are the owner's, like the home screen.

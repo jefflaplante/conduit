@@ -101,6 +101,9 @@ func (g *Gateway) handleStatus(w http.ResponseWriter, r *http.Request) {
 	if home, ok := g.homeCheck(time.Now()); ok {
 		checks = append(checks, home)
 	}
+	if items, ok := g.itemActionsCheck(time.Now()); ok {
+		checks = append(checks, items)
+	}
 
 	resp := StatusResponse{
 		Status: "healthy",
