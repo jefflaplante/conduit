@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log"
 	"sync"
+	"sync/atomic"
 )
 
 // Deprecated config keys are still accepted so existing configs keep
@@ -12,7 +13,15 @@ import (
 
 var deprecationOnce sync.Map // key -> *sync.Once
 
+// deprecationSink, when set, receives the deprecations instead of the log:
+// `conduit config lint` (Lint) reports them as findings.
+var deprecationSink atomic.Pointer[func(key, msg string)]
+
 func warnDeprecatedOnce(key, msg string) {
+	if sink := deprecationSink.Load(); sink != nil {
+		(*sink)(key, msg)
+		return
+	}
 	o, _ := deprecationOnce.LoadOrStore(key, &sync.Once{})
 	o.(*sync.Once).Do(func() { log.Printf("[Config] %s", msg) })
 }
