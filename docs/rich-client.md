@@ -288,9 +288,16 @@ A `list` node is rows the user reads and opens, like a mail list
 
 On the owner's home screen the user runs a declared action on a row: a
 swipe, or the same action from the row's menu or detail sheet. No agent
-turn is involved (`gateway/list_actions*.go`). Anywhere else (a session
-canvas, a pinned widget, a household member's tile) a list is read-only
-and its actions are drawn but not offered.
+turn is involved (`gateway/list_actions*.go`). Row actions work only on a home tile
+(`Widget` `put`, slot `home`). Anywhere else (a session canvas drawn with
+the `Canvas` tool, a pinned session widget, a household member's tile) a
+list is read-only: rows show and a click opens the detail sheet, but no
+action is offered, there is no swipe and no undo. An agent that expects
+the user to act on rows must put the list as a home tile; the node's
+`describe` text, the index line and the `lists` guide say so, and a
+`Canvas` or session `Widget` write whose scene holds a list with
+`actions` succeeds with a note in the tool result saying the actions are
+ignored there.
 
 **Handlers.** Every action carries exactly one handler. None of them
 starts an agent turn or raises an approval prompt: what would need one

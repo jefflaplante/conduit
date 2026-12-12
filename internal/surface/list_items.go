@@ -332,3 +332,19 @@ func applyListEffect(root Node, nodeID, itemID, effect string, flags map[string]
 	}
 	return next, changed, nil
 }
+
+// HasListActions reports whether root holds a list node that declares
+// actions. The display tools use it to tell the agent that such a list is
+// read-only outside a home tile.
+func HasListActions(root Node) bool {
+	found := false
+	walkNodes(root, func(n Node) {
+		if found || n["type"] != "list" {
+			return
+		}
+		if acts, _ := n["actions"].([]interface{}); len(acts) > 0 {
+			found = true
+		}
+	})
+	return found
+}
