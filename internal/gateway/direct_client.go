@@ -15,6 +15,7 @@ import (
 	"conduit/internal/ai"
 	"conduit/internal/approval"
 	"conduit/internal/channels"
+	"conduit/internal/configui"
 	"conduit/internal/monitoring"
 	"conduit/internal/principal"
 	"conduit/internal/protocol"
@@ -43,7 +44,14 @@ type DirectClientConfig struct {
 	// builds a private runner over Sessions/AI whose running-turn registry
 	// is this client's activeRequests map.
 	Turns *TurnRunner
+	// ConfigEditor backs the TUI's /config screen (internal/configui). nil
+	// = the screen is not offered.
+	ConfigEditor configui.Backend
 }
+
+// ConfigBackend implements tui.ConfigEditing: the in-process TUI is the
+// owner's, so it may edit the gateway's config.
+func (c *DirectClient) ConfigBackend() configui.Backend { return c.config.ConfigEditor }
 
 // DirectClient implements tui.GatewayClient for in-process communication.
 // It bypasses the WebSocket layer entirely, calling gateway services directly.
@@ -420,6 +428,7 @@ func (c *DirectClient) handleCommand(sessionKey, text string) {
 			"/cost - Show detailed cost breakdown\n" +
 			"/stop - Stop current operation\n" +
 			"/stop <label> - Stop one sub-agent\n" +
+			"/config - Edit the gateway configuration\n" +
 			"/quit - Exit TUI\n\n" +
 			"Alt+Enter: Insert new line"
 		sendResponse(help)
