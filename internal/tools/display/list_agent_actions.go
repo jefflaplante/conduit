@@ -21,7 +21,7 @@ const maxResolveResults = 100
 func resolveParams(props map[string]interface{}) {
 	props["results"] = map[string]interface{}{
 		"type":        "array",
-		"description": "resolve only: one entry per row action you were handed. status \"done\": carried out. status \"failed\": not carried out, with `reason`, one short sentence the owner reads on the row.",
+		"description": "resolve only: one entry per row action you were handed. status \"done\": carried out; an optional `reason` says in one short sentence what you did, and the owner reads it on the row when the row stays in view. status \"failed\": not carried out, with `reason`, one short sentence the owner reads on the row.",
 		"items": map[string]interface{}{
 			"type": "object",
 			"properties": map[string]interface{}{

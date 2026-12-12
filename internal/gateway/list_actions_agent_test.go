@@ -209,8 +209,9 @@ func TestListAgentUrgencyDeadlines(t *testing.T) {
 	if n := h.pass(); n != 1 || h.state(lazy) != surface.ItemDone {
 		t.Fatalf("lazy after the refresh hastened it: %d, %s", n, h.state(lazy))
 	}
-	if st := h.overlay("m2"); !st.Empty() {
-		t.Fatalf("a finished keep still marks its row: %+v", st)
+	// The wait is over; what is left on the row is that it was done.
+	if st := h.overlay("m2"); st.Pending != "" || st.Done != "later" {
+		t.Fatalf("a finished keep = %+v", st)
 	}
 }
 

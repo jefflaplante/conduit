@@ -407,8 +407,10 @@ envelope.
 
 The agent ends each action with `Widget` action `resolve` and
 `results: [{op_id, status: "done"}]` or `{op_id, status: "failed",
-reason}`. `done` writes the effect into the stored tile and settles the
-row. `failed` brings the row back with the failed mark, the agent's
+reason}`. `done` writes the effect into the stored tile and ends the
+wait; with a `reason` (optional, one line, 120 characters) it also says
+what was done, and a row that stays in view shows it (`done` and `note`
+in its item state, below). `failed` brings the row back with the failed mark, the agent's
 reason (one line, 120 characters) and Retry, like a failed chain.
 `resolve` is idempotent ("already done"), refuses an op that is not an
 agent action, and works from any owner turn that may write the home
@@ -492,7 +494,9 @@ A refusal has `ok: false`, a `code` and no other effect:
 | `draining` | The gateway is restarting. An undo, and a resend of a known `op_id`, are still answered. |
 | `too_late` | Undo only: the action has started or finished. |
 | `unknown_op` | Undo only: no such `op_id`. |
-| `unavailable` | The queue cannot be read or written. |
+| `unavailable` | The queue cannot be read or written, or the action's chain cannot be run (its file is gone or invalid). |
+| `not_allowed` | The owner's config or tool policy does not let this action run from a tap. |
+| `needs_approval` | The action's chain is not approved for taps as it now stands: the approval was revoked or the chain's file changed. Approving the chain again cures it. An action already taken when that happened fails on its row with the reason "Its chain needs your approval again". |
 
 Frames are bounded like `surface_dismiss` (the connection's control
 slots) and validated before anything is read.
@@ -517,14 +521,22 @@ derives an item state:
 ```json
 {"widget_id": "inbox", "node_id": "inbox", "item_id": "m1",
  "hidden": true, "flags": {"unread": false},
- "pending": "remind", "failed": "archive", "reason": "It did not go through", "op_id": "…"}
+ "pending": "remind", "failed": "archive", "reason": "It did not go through", "op_id": "…",
+ "done": "triage", "note": "Replied and filed under Receipts"}
 ```
 
 `hidden`: do not show the row (a remove waits or was done). `flags`:
 show these instead of the tile's. `pending`: the id of a `keep` action
 the row waits on. `failed`, `reason`, `op_id`: the action that failed,
-a short generic sentence (never the handler's error) and its op. A row
-with no state is as the tile has it.
+a short generic sentence (never the handler's error) and its op.
+`done`, `note`, `op_id`: an action that was carried out away from the
+tile and left the row in view (the agent's, whatever but a remove; a
+`keep` run by a chain or a publish), with what the agent said it did
+(`note`, the agent's actions only, may be absent). The row shows it for
+an hour, or until its next action or the agent's next put settles it;
+it is never sent together with `failed`, and a client that does not know
+the fields shows the row as the tile has it. A row with no state is as
+the tile has it.
 
 List clients get the states in two ways, both on the home revision
 sequence:
