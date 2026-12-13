@@ -60,11 +60,11 @@ func claimEngine(t *testing.T, bashOK bool) (*ExecutionEngine, *int) {
 
 func claimReq(tool string, args map[string]interface{}) (*ai.GenerateRequest, *ai.GenerateResponse) {
 	return &ai.GenerateRequest{
-			Messages: []ai.ChatMessage{{Role: "user", Content: "delete a.json"}},
-			Model:    "test-model",
-		}, &ai.GenerateResponse{
-			ToolCalls: []ai.ToolCall{{ID: "call_1", Name: tool, Args: args}},
-		}
+		Messages: []ai.ChatMessage{{Role: "user", Content: "delete a.json"}},
+		Model:    "test-model",
+	}, &ai.GenerateResponse{
+		ToolCalls: []ai.ToolCall{{ID: "call_1", Name: tool, Args: args}},
+	}
 }
 
 // The model lists the directory, then reports a delete it never made. The
