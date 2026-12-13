@@ -28,6 +28,8 @@ var entityNodeSpec = nodeSpec{props: map[string]propSpec{
 	"entity": {kind: kindEntity, required: true},
 	"label":  str(false),
 	"show":   enum(EntityShowModes...),
+	// Rounds a sensor's numeric state on screen (source_binding.go).
+	"sig_digits": sigDigitsProp,
 }}
 
 // validateEntityRef checks an entity node's "entity" property against the

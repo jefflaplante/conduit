@@ -72,6 +72,7 @@ const (
 	kindText            // a string allowed to be long (prose)
 	kindHTML            // markup for the client's sandboxed web view
 	kindNumber
+	kindInt // a whole number, always with a range (intRng)
 	kindBool
 	kindEnum
 	kindNumbers
@@ -95,7 +96,7 @@ type propSpec struct {
 	required bool
 	enum     []string
 	item     map[string]propSpec // for kindObjects
-	min, max float64             // for kindNumber when hasRange
+	min, max float64             // for kindNumber when hasRange, and for kindInt
 	hasRange bool
 }
 
@@ -129,6 +130,9 @@ func reqEnum(vals ...string) propSpec {
 }
 func rng(required bool, lo, hi float64) propSpec {
 	return propSpec{kind: kindNumber, required: required, min: lo, max: hi, hasRange: true}
+}
+func intRng(lo, hi int) propSpec {
+	return propSpec{kind: kindInt, min: float64(lo), max: float64(hi), hasRange: true}
 }
 func objects(required bool, item map[string]propSpec) propSpec {
 	return propSpec{kind: kindObjects, required: required, item: item}
@@ -216,14 +220,15 @@ var specs = map[string]nodeSpec{
 		"detail": str(false), // a second, quieter line: the source, a date
 	}},
 	"metric": {sourceValue: "value", props: map[string]propSpec{
-		"label":  str(true),
-		"value":  str(true),
-		"source": sourceProp,
-		"unit":   str(false),
-		"delta":  str(false),
-		"trend":  enum("up", "down", "flat"),
-		"icon":   enum(WeatherIcons...), // drawn beside the value
-		"size":   enum("s", "m"),        // s: a compact reading, for a grid of several
+		"label":      str(true),
+		"value":      str(true),
+		"source":     sourceProp,
+		"unit":       str(false),
+		"delta":      str(false),
+		"trend":      enum("up", "down", "flat"),
+		"icon":       enum(WeatherIcons...), // drawn beside the value
+		"size":       enum("s", "m"),        // s: a compact reading, for a grid of several
+		"sig_digits": sigDigitsProp,
 	}},
 	// The days (or hours) ahead, side by side: a label, a symbol, the
 	// high and low, and one more line. The client lays them out in equal
@@ -244,22 +249,24 @@ var specs = map[string]nodeSpec{
 		"label": str(false), // what it means, for a caption and for assistive technology
 	}},
 	"gauge": {sourceValue: "value", props: map[string]propSpec{
-		"label":  str(false),
-		"value":  num(true),
-		"source": sourceProp,
-		"min":    num(false),
-		"max":    num(false),
-		"unit":   str(false),
-		"style":  enum("arc", "ring", "bar"),
+		"label":      str(false),
+		"value":      num(true),
+		"source":     sourceProp,
+		"min":        num(false),
+		"max":        num(false),
+		"unit":       str(false),
+		"style":      enum("arc", "ring", "bar"),
+		"sig_digits": sigDigitsProp,
 	}},
 	"progress": {props: map[string]propSpec{
 		"label": str(false),
 		"value": rng(true, 0, 1),
 	}},
 	"spark": {sourceValue: "values", props: map[string]propSpec{
-		"label":  str(false),
-		"values": {kind: kindNumbers, required: true},
-		"source": sourceProp,
+		"label":      str(false),
+		"values":     {kind: kindNumbers, required: true},
+		"source":     sourceProp,
+		"sig_digits": sigDigitsProp,
 	}},
 	"chart": {props: map[string]propSpec{
 		"kind":     enum("line", "area", "bar"),

@@ -84,6 +84,11 @@ func (v *validator) prop(ps propSpec, val interface{}, path string) error {
 		if ps.hasRange && (f < ps.min || f > ps.max) {
 			return verr(path, "must be between %g and %g", ps.min, ps.max)
 		}
+	case kindInt:
+		f, ok := asNumber(val)
+		if !ok || f != math.Trunc(f) || f < ps.min || f > ps.max {
+			return verr(path, "must be a whole number from %g to %g", ps.min, ps.max)
+		}
 	case kindEnum:
 		s, ok := val.(string)
 		if !ok || !contains(ps.enum, s) {
