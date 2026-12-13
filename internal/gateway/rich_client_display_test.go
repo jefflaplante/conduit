@@ -108,3 +108,23 @@ func TestMemberDisplayPrompt_NoOwnerDeclarations(t *testing.T) {
 		t.Fatal("no client attached must give no note")
 	}
 }
+
+func TestDisplayPromptCameras(t *testing.T) {
+	none := renderDisplayPrompt(attachedDisplays{count: 1, home: true})
+	if strings.Contains(none, "Cameras") {
+		t.Errorf("no camera client: no cameras line:\n%s", none)
+	}
+	on := renderDisplayPrompt(attachedDisplays{count: 1, home: true, cameras: true})
+	if !strings.Contains(on, "- Cameras: available. A `camera` node shows a camera's current picture and opens its live view on a tap (Canvas/Widget describe, node camera).\n") ||
+		strings.Contains(on, "UniFi tool") {
+		t.Errorf("camera client, UniFi tool off: %s", on)
+	}
+	tool := renderDisplayPrompt(attachedDisplays{count: 1, home: true, cameras: true, camerasTool: true})
+	if !strings.Contains(tool, "node camera); the UniFi tool lists the cameras (action=cameras) and shows one (action=show).\n") {
+		t.Errorf("camera client, UniFi tool on: %s", tool)
+	}
+	member := renderDisplayPrompt(memberDisplays(attachedDisplays{count: 1, cameras: true, camerasTool: true}))
+	if strings.Contains(member, "Cameras") {
+		t.Errorf("a member's note names cameras:\n%s", member)
+	}
+}

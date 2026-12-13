@@ -15,6 +15,7 @@ import (
 // nodeSummaries is the index: what each node type is for, in a few words.
 var nodeSummaries = map[string]string{
 	"action":      "a button that sends its action_id back to you as a user turn, or publishes a fixed MQTT message",
+	"camera":      "one of the owner's cameras: its current picture, live view on a tap",
 	"chart":       "a line, bar or area chart of number series",
 	"checklist":   "a to-do list the user ticks off on a home tile",
 	"divider":     "a thin rule between sections",
@@ -48,6 +49,7 @@ var nodeSummaries = map[string]string{
 // nodeNotes is what the property list alone does not say about a node.
 var nodeNotes = map[string]string{
 	"action":    "It emits its action_id back to you as a user turn when the user activates it. With `mqtt` {topic, payload} (one exact topic, no + or #, no control characters or surrounding spaces, up to 256 bytes; payload a non-empty string up to 4096 bytes, JSON written as a string) a tap on a connection of the owner publishes that payload directly and produces no turn, so you are not told; this happens only while the owner's MQTT config allows publishing and exempts that exact topic from approval, and the owner's tool policy does not ask about home.mqtt.publish. Otherwise the tap is an ordinary turn as before, and you publish with the MQTT tool, where approval applies. QoS comes from the owner's config (at least 1) and the message is never retained. Use the same mqtt on every visible node that shares an action_id, or the tap falls back to a turn.",
+	"camera":    "Names one of the owner's cameras by its id (`camera`; the UniFi tool's cameras action lists ids and names, and its show action builds this node for you). The client fetches the camera's current picture from the gateway and refreshes it every `refresh_seconds` (2-3600, default 10) while the node is on screen; a tap opens the live view, which starts on demand and runs a few seconds behind. `label` is the caption (give the camera's name). Works on the canvas, on a home tile and in saved views; a tile with one camera node reads well at span 2. Only the owner's clients that support cameras draw it (the Display note says \"Cameras: available\"); elsewhere it is skipped, so pair it with a line of text when that matters. Never put a snapshot into an image node instead: this node stays current by itself.",
 	"checklist": "Items: id, label, done, optional detail and href; ids unique within the tile. On a home tile the user ticks items off themselves and the gateway records it at once without a turn, so you are not told: when you update such a tile, read it first (Widget list) and keep each item's `done` as you find it unless the user asked you to change it. Elsewhere a checklist is shown but cannot be ticked.",
 	"entity":    "Names one home device by its entity id (`entity`, e.g. \"light.kitchen_ceiling\"); the client draws its live state and, where the owner's safety policy allows, controls for it, and keeps it up to date without you. `label` replaces the device's name on screen (the client still shows the real name beside a label that differs); `show` picks the control: auto (default, from what the device can do), toggle, slider, value (state only) or buttons. A tap goes to the device directly, with no turn, so you are not told; locks, alarms, covers and other guarded devices ask the user to confirm (or for a code) on the device, never through you. Only owner connections receive device state or may control. An id the gateway does not know is still a valid scene: it shows as unavailable until the device appears. Home Assistant scenes and scripts are entities too (e.g. \"scene.movie_night\", \"script.goodnight\"): the client draws one button (Activate or Run) and asks the user to confirm by default; the user's ok means Home Assistant accepted the call, not that everything the scene or script does has finished. See guide home.",
 	"forecast":  "days: label \"Mon\", icon, high \"48°\", low \"42°\", detail such as \"45%\" for rain. The client lines the days up in equal columns. See guide weather.",
@@ -280,6 +282,8 @@ func describeKind(ps propSpec) string {
 		return "{topic*=string, payload*=string}"
 	case kindEntity:
 		return "entity id"
+	case kindCamera:
+		return "camera id"
 	case kindSource:
 		return "{entity*=entity id, attribute=string}"
 	case kindListFlags:

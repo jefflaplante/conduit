@@ -52,7 +52,7 @@ func (t *UniFiTool) Name() string {
 }
 
 func (t *UniFiTool) Description() string {
-	return "Interact with UniFi Network and Protect systems (cameras, devices, etc.)"
+	return "Interact with UniFi Network and Protect systems (cameras, devices, etc.). action=cameras lists the cameras; action=show puts a camera's live picture in front of the user, on the conversation's canvas (target=chat) or as a home tile (target=tile); action=snapshot saves one still image to a file."
 }
 
 func (t *UniFiTool) Parameters() map[string]interface{} {
@@ -61,12 +61,25 @@ func (t *UniFiTool) Parameters() map[string]interface{} {
 		"properties": map[string]interface{}{
 			"action": map[string]interface{}{
 				"type":        "string",
-				"enum":        []string{"snapshot", "devices", "cameras", "status"},
+				"enum":        []string{"snapshot", "devices", "cameras", "status", "show"},
 				"description": "Action to perform",
 			},
 			"camera": map[string]interface{}{
 				"type":        "string",
-				"description": "Camera name or ID for snapshot actions (optional)",
+				"description": "Camera name or ID for the snapshot and show actions (optional when there is only one camera)",
+			},
+			"target": map[string]interface{}{
+				"type":        "string",
+				"enum":        showTargets,
+				"description": "show: where the camera goes. chat (default) = the conversation's canvas; tile = a tile on the home screen",
+			},
+			"label": map[string]interface{}{
+				"type":        "string",
+				"description": "show: caption instead of the camera's name (optional)",
+			},
+			"refresh_seconds": map[string]interface{}{
+				"type":        "number",
+				"description": "show: how often the client refreshes the still picture, 2-3600 (default 10)",
 			},
 			"system": map[string]interface{}{
 				"type":        "string",
@@ -87,7 +100,14 @@ func (t *UniFiTool) Execute(ctx context.Context, args map[string]interface{}) (*
 	case "snapshot":
 		return t.getSnapshot(ctx, camera)
 	case "cameras":
+		// With the camera relay on, the list comes from it (the official
+		// integration API); the environment-variable path is the fallback.
+		if svc := t.cameraService(); svc != nil && svc.CameraStatus().Enabled {
+			return t.relayCameras(ctx, svc)
+		}
 		return t.getCameras(ctx)
+	case "show":
+		return t.showCamera(ctx, args)
 	case "devices":
 		return t.getDevices(ctx, system)
 	case "status":
@@ -96,7 +116,7 @@ func (t *UniFiTool) Execute(ctx context.Context, args map[string]interface{}) (*
 		return types.NewErrorResult("invalid_action",
 			fmt.Sprintf("Unknown action: %s", action)).
 			WithParameter("action", action).
-			WithAvailableValues([]string{"snapshot", "devices", "cameras", "status"}), nil
+			WithAvailableValues([]string{"snapshot", "devices", "cameras", "status", "show"}), nil
 	}
 }
 
@@ -367,6 +387,69 @@ func (t *UniFiTool) SelfTest(ctx context.Context, opts *types.SelfTestOptions) *
 		tlsDep.Message = "TLS verification enabled"
 	}
 	deps = append(deps, tlsDep)
+
+	// The camera relay (config `cameras`) behind the show action. It has
+	// its own credentials in the config, so show does not need the
+	// environment variables above.
+	relayDep := types.DependencyStatus{Name: "camera_relay", Required: false}
+	showOK := false
+	if svc := t.cameraService(); svc == nil {
+		relayDep.Status = "off"
+		relayDep.Message = "cameras are off (config cameras.enabled)"
+	} else if st := svc.CameraStatus(); !st.Enabled {
+		relayDep.Status = "not_running"
+		relayDep.Message = st.Reason
+	} else {
+		relayDep.Available = true
+		relayDep.Status = "running"
+		relayDep.Message = fmt.Sprintf("%d live stream(s) running", st.ActiveStreams)
+		showOK = true
+		if opts.CheckDependencies {
+			if _, err := svc.CameraList(ctx); err != nil {
+				relayDep.Available = false
+				relayDep.Status = "unreachable"
+				relayDep.Message = err.Error()
+				showOK = false
+			}
+		}
+	}
+	deps = append(deps, relayDep)
+	defer func() {
+		// Whatever the environment-variable path concluded, show (and the
+		// camera list) work exactly when the relay does.
+		drop := func(list []string, name string) []string {
+			out := list[:0:0]
+			for _, v := range list {
+				if v != name {
+					out = append(out, v)
+				}
+			}
+			return out
+		}
+		if showOK {
+			result.Capabilities = append(drop(drop(result.Capabilities, "show"), "cameras"), "cameras", "show")
+			result.UnavailableCapabilities = drop(drop(result.UnavailableCapabilities, "show"), "cameras")
+			if result.Status == types.SelfTestStatusFailed {
+				result.Status = types.SelfTestStatusDegraded
+				result.Message = "Camera relay running (cameras, show); UNVR_URL/UNVR_API_KEY not set, so snapshot is unavailable"
+			}
+			if opts.IncludeExamples {
+				result.Examples = append(result.Examples, types.ToolExample{
+					Name:        "Show a camera",
+					Description: "Put a camera's live picture on the conversation's canvas",
+					Args:        map[string]interface{}{"action": "show", "camera": "Front Door"},
+					Expected:    "The client draws the camera and opens the live view on a tap",
+				}, types.ToolExample{
+					Name:        "Camera as a home tile",
+					Description: "Keep a camera on the home screen",
+					Args:        map[string]interface{}{"action": "show", "camera": "Front Door", "target": "tile"},
+					Expected:    "A home tile with the camera's current picture",
+				})
+			}
+		} else {
+			result.UnavailableCapabilities = append(drop(result.UnavailableCapabilities, "show"), "show")
+		}
+	}()
 
 	result.Dependencies = deps
 

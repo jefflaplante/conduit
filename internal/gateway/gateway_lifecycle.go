@@ -139,6 +139,12 @@ func (g *Gateway) buildHTTPServer() *http.Server {
 	mux.Handle("/api/media", mediaHandler)
 	mux.Handle("/api/media/", mediaHandler)
 
+	// Cameras for rich clients (cameras.go): list, snapshot and live HLS.
+	// Owner tokens only; 503 when the relay is off.
+	camerasHandler := protect(g.camerasGate(http.HandlerFunc(g.handleCameras)))
+	mux.Handle("/api/cameras", camerasHandler)
+	mux.Handle("/api/cameras/", camerasHandler)
+
 	// Inject request_id into every HTTP request so auth and rate-limit logs
 	// can be correlated across the entire request lifecycle.
 	requestIDMiddleware := middleware.NewRequestIDMiddleware()
@@ -317,6 +323,8 @@ func (g *Gateway) stopAll(shutdownCtx context.Context, server *http.Server) {
 	// Home devices: no messages arrive now either; stop the pusher, the
 	// stale sweep and the registry's dispatcher.
 	g.stopHomeEntities()
+	// Camera relays: the HTTP server is down, so nobody is watching.
+	g.stopCameras()
 
 	// Stop vector indexer before closing the service it references, then
 	// close the vector search service (no-op when disabled).

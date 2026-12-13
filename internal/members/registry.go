@@ -99,6 +99,14 @@ type Limits struct {
 	// EntityCommandsPerHour caps the member's device commands (taps and
 	// the agent's), on top of the gateway's per-device and global limits.
 	EntityCommandsPerHour int `json:"entity_commands_per_hour,omitempty"`
+
+	// Cameras lets the member see the owner's cameras through the camera
+	// relay (config `cameras`): the list, stills and the live view. Off
+	// unless `conduit member set <name> --cameras on`; never for a guest
+	// (CamerasOn). It is its own switch: a home area grant never covers a
+	// camera. Off refuses the member's very next camera request, a
+	// running live view included, and deletes nothing.
+	Cameras bool `json:"cameras,omitempty"`
 }
 
 // Default limits, applied to every zero field (design 5.7 proposal).
@@ -425,6 +433,24 @@ func (f *File) SetSharing(id string, on bool) error {
 	for i := range f.Members {
 		if f.Members[i].ID == id {
 			f.Members[i].Limits.Sharing = on
+			return nil
+		}
+	}
+	return fmt.Errorf("%w: %s", ErrNotFound, id)
+}
+
+// ErrGuestCameras refuses turning cameras on for a guest.
+var ErrGuestCameras = errors.New("a guest never sees the cameras")
+
+// SetCameras turns member id's camera access on or off (Limits.Cameras).
+// A guest never has it.
+func (f *File) SetCameras(id string, on bool) error {
+	for i := range f.Members {
+		if f.Members[i].ID == id {
+			if on && f.Members[i].Kind == KindGuest {
+				return fmt.Errorf("%w: %s", ErrGuestCameras, id)
+			}
+			f.Members[i].Limits.Cameras = on
 			return nil
 		}
 	}

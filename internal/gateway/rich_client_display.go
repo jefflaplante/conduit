@@ -62,8 +62,13 @@ type attachedDisplays struct {
 	entities bool
 	// homeTool: the Home tool is registered and enabled.
 	homeTool bool
-	nodes    []string // "type: summary" of node types those clients declared
-	tools    []string // "name: summary" of tools those clients declared
+	// cameras: the camera relay is on and at least one of them declared
+	// cameras.v1 (CamerasCapable).
+	cameras bool
+	// camerasTool: the UniFi tool is registered and enabled.
+	camerasTool bool
+	nodes       []string // "type: summary" of node types those clients declared
+	tools       []string // "name: summary" of tools those clients declared
 	// member: the note is for a member's turn (memberDisplays), whose
 	// home screen is their own and whose devices are only those granted.
 	member bool
@@ -93,6 +98,9 @@ func (g *Gateway) displaysFor(sessionKey string) attachedDisplays {
 		if c.EntitiesCapable() && g.homeEntities != nil {
 			out.entities = true
 		}
+		if c.CamerasCapable() && g.cameras != nil {
+			out.cameras = true
+		}
 		if name := c.ClientName(); name != "" {
 			if _, dup := seen[name]; !dup {
 				seen[name] = struct{}{}
@@ -101,6 +109,7 @@ func (g *Gateway) displaysFor(sessionKey string) attachedDisplays {
 		}
 	}
 	g.ws.ClientMu.RUnlock()
+	out.camerasTool = out.cameras && g.tools != nil && g.tools.IsToolEnabled("UniFi")
 	out.homeTool = out.entities && g.tools != nil && g.tools.IsToolEnabled("Home")
 	if out.home {
 		// A load error leaves the default single page: no line.
@@ -185,6 +194,13 @@ func renderDisplayPrompt(d attachedDisplays) string {
 		b.WriteString("- Home devices: available. Draw live controls with `entity` nodes (Canvas/Widget describe, guide home)")
 		if d.homeTool {
 			b.WriteString("; the Home tool lists devices and operates them with the owner's approval")
+		}
+		b.WriteString(".\n")
+	}
+	if d.cameras && !d.member {
+		b.WriteString("- Cameras: available. A `camera` node shows a camera's current picture and opens its live view on a tap (Canvas/Widget describe, node camera)")
+		if d.camerasTool {
+			b.WriteString("; the UniFi tool lists the cameras (action=cameras) and shows one (action=show)")
 		}
 		b.WriteString(".\n")
 	}

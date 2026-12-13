@@ -63,6 +63,7 @@ type Client struct {
 	views             bool                    // owner surface client that declared surface.views.v1 (rich_client_views.go)
 	list              bool                    // home client that declared surface.list.v1 (list_actions.go)
 	itemLimit         *ratelimit.TokenBuckets // bounds its surface_item_action frames; made on first use
+	cameras           bool                    // owner surface client that declared "cameras.v1" (cameras.go)
 	entities          bool                    // owner surface client that declared "entities" (rich_client_entities.go)
 	memberHome        bool                    // member surface client with home on that declared surface.home.v1 (rich_client_member_home.go)
 	memberHomeEmptied bool                    // the member's home went off and the client was sent an empty home (watchMembers)

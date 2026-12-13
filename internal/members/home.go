@@ -198,6 +198,10 @@ func validArea(a string) error {
 // are turned on.
 func (m Member) HomeOn() bool { return m.Limits.Home }
 
+// CamerasOn reports whether the member may see the owner's cameras: the
+// switch, and never for a guest whatever the file says.
+func (m Member) CamerasOn() bool { return m.Limits.Cameras && m.Kind != KindGuest }
+
 // MemoryOn reports whether the member's own memory is on. A guest never
 // has memory (design 6.4), whatever the entry says.
 func (m Member) MemoryOn() bool { return m.Limits.Memory && m.Kind != KindGuest }

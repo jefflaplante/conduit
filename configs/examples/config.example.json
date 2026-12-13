@@ -87,6 +87,16 @@
     "buffer_max_topics": 500,
     "publish_allowed": false
   },
+  "cameras": {
+    "enabled": false,
+    "url": "https://nvr.example.com",
+    "api_key": "${UNVR_API_KEY}",
+    "insecure_tls": false,
+    "quality": "medium",
+    "max_streams": 3,
+    "idle_timeout_seconds": 30,
+    "snapshot_cache_seconds": 2
+  },
   "home": {
     "enabled": false,
     "zigbee2mqtt": {"base_topic": "zigbee2mqtt", "max_devices_bytes": 0},

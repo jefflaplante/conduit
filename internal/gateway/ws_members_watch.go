@@ -25,9 +25,11 @@ import (
 //
 //   - gateway_info is sent again to a connection when what it says the
 //     connection may use changed (infoKey): a member's features and tool
-//     count (memory, sharing, home, grants none <-> some); for the owner,
+//     count (memory, sharing, home, grants none <-> some) and whether
+//     they may see cameras; for the owner,
 //     whether there is a household. Nothing else (a guest's expiry coming
-//     closer, a renamed member) re-sends it.
+//     closer, a renamed member) re-sends it. A member's home screen is
+//     sent again with it.
 //   - A registry change is acted on once it has been quiet for a whole
 //     tick, so a burst of CLI commands sends one frame.
 //   - A shared.v1 connection whose person may now share is started
@@ -90,6 +92,10 @@ func (g *Gateway) gatewayInfo(client *Client) *protocol.GatewayInfo {
 	if client.Owner && g.policyEng != nil && g.settingsUsable() {
 		info.Supports = append(info.Supports, protocol.CapabilityToolPolicyV1)
 	}
+	// Cameras (cameras.go): owner connections, when the relay is on.
+	if g.camerasOffered(client) {
+		info.Supports = append(info.Supports, protocol.CapabilityCamerasV1)
+	}
 	return info
 }
 
@@ -136,6 +142,12 @@ func (g *Gateway) resendGatewayInfo(client *Client) {
 	client.infoKey = key
 	client.mu.Unlock()
 	g.sendToClient(client, info)
+	// What a member's home screen shows follows the same switches (a
+	// camera tile with the cameras switch, "Unavailable" without), so it
+	// goes out again with them.
+	if client.TurnPrincipal().IsMember() {
+		g.sendMemberHome(client)
+	}
 }
 
 // wireTargets returns the connections a household change can affect: every

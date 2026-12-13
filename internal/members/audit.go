@@ -65,6 +65,11 @@ const (
 	// Item the entity id, Action the area id. For the owner's review: a
 	// device moved into a granted area is now the member's to control.
 	EventAreaGrant = "area_grant_covers"
+	// EventCamera is a member's camera request the owner would want to
+	// know of: Item the camera id, Action "live" (a live view opened;
+	// stills and the list are not logged, a tile asks every few seconds),
+	// Reason "ok" or why it was refused ("off": no cameras switch).
+	EventCamera = "camera"
 )
 
 // isRefusal reports whether e is a line a member can produce at will: a
@@ -75,7 +80,7 @@ func isRefusal(e Event) bool {
 	switch e.Event {
 	case EventToolRefused, EventTurnRefused, EventIngressRefused:
 		return true
-	case EventEntity:
+	case EventEntity, EventCamera:
 		return e.Reason != "ok"
 	}
 	return false
