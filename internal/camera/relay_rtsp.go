@@ -249,7 +249,8 @@ func (r *rtspRelay) setupVideo(desc *description.Session, synced *atomic.Bool, f
 		if err != nil {
 			return trackSetup{}, err
 		}
-		sps, pps := f264.SafeParams()
+		// Read once, before any packet flows: nothing else holds the format yet.
+		sps, pps := f264.SPS, f264.PPS
 		return trackSetup{medi: medi, codec: &codecs.H264{SPS: sps, PPS: pps}, clock: 90000, install: func(track *gohlslib.Track) {
 			failed := false
 			c.OnPacketRTP(medi, f264, func(pkt *rtp.Packet) {
@@ -281,7 +282,7 @@ func (r *rtspRelay) setupVideo(desc *description.Session, synced *atomic.Bool, f
 		if err != nil {
 			return trackSetup{}, err
 		}
-		vps, sps, pps := f265.SafeParams()
+		vps, sps, pps := f265.VPS, f265.SPS, f265.PPS
 		return trackSetup{medi: medi, codec: &codecs.H265{VPS: vps, SPS: sps, PPS: pps}, clock: 90000, install: func(track *gohlslib.Track) {
 			failed := false
 			c.OnPacketRTP(medi, f265, func(pkt *rtp.Packet) {

@@ -426,7 +426,7 @@ func (n *NVR) audioTrack() (func(), error) {
 		}
 		f := &format.MPEG4Audio{
 			PayloadTyp:       97,
-			Config:           &mpeg4audio.AudioSpecificConfig{Type: pkts[0].Type, SampleRate: pkts[0].SampleRate, ChannelCount: pkts[0].ChannelCount, ChannelConfig: pkts[0].ChannelConfig},
+			Config:           &mpeg4audio.AudioSpecificConfig{Type: pkts[0].Type, SampleRate: pkts[0].SampleRate, ChannelConfig: pkts[0].ChannelConfig},
 			SizeLength:       13,
 			IndexLength:      3,
 			IndexDeltaLength: 3,
