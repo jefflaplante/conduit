@@ -3,7 +3,8 @@
 // Package cameratest is a fake UniFi Protect NVR for tests and local
 // runs: the integration API's camera list, snapshot and RTSPS stream
 // routes over HTTPS, and an RTSPS server that plays an H.264 elementary
-// stream in a loop. Everything it serves is synthetic.
+// stream in a loop, with a beeping AAC (or silent Opus) audio track beside
+// it. Everything it serves is synthetic.
 package cameratest
 
 import (
@@ -24,10 +25,15 @@ import (
 	"github.com/bluenviron/gortsplib/v5/pkg/description"
 	"github.com/bluenviron/gortsplib/v5/pkg/format"
 	"github.com/bluenviron/mediacommon/v2/pkg/codecs/h264"
+	"github.com/bluenviron/mediacommon/v2/pkg/codecs/mpeg4audio"
+	"github.com/pion/rtp"
 )
 
 //go:embed testdata/sample.h264
 var sampleH264 []byte
+
+//go:embed testdata/sample.aac
+var sampleAAC []byte
 
 //go:embed testdata/snapshot.jpg
 var sampleJPEG []byte
@@ -60,7 +66,19 @@ type Options struct {
 	RTSPAddr string
 	// PlainRTSP serves rtsp:// instead of rtsps://.
 	PlainRTSP bool
+	// Audio is the audio track beside the video: AudioAAC (the default, a
+	// beep every second), AudioOpus (silence), AudioG711 (a codec the
+	// relay cannot pass on) or AudioNone (a camera without a microphone).
+	Audio string
 }
+
+// The audio tracks a fake can serve.
+const (
+	AudioAAC  = "aac"
+	AudioOpus = "opus"
+	AudioG711 = "g711"
+	AudioNone = "none"
+)
 
 // NVR is a running fake.
 type NVR struct {
@@ -72,6 +90,7 @@ type NVR struct {
 	rtsp    *gortsplib.Server
 	stream  *gortsplib.ServerStream
 	media   *description.Media
+	audio   *description.Media // nil without an audio track
 	stop    chan struct{}
 	wg      sync.WaitGroup
 	mu      sync.Mutex
@@ -146,7 +165,17 @@ func Start(opt Options) (*NVR, error) {
 		Type:    description.MediaTypeVideo,
 		Formats: []format.Format{&format.H264{PayloadTyp: 96, PacketizationMode: 1}},
 	}
-	n.stream = &gortsplib.ServerStream{Server: n.rtsp, Desc: &description.Session{Medias: []*description.Media{n.media}}}
+	medias := []*description.Media{n.media}
+	audioPlay, err := n.audioTrack()
+	if err != nil {
+		n.rtsp.Close()
+		n.http.Close()
+		return nil, err
+	}
+	if n.audio != nil {
+		medias = append(medias, n.audio)
+	}
+	n.stream = &gortsplib.ServerStream{Server: n.rtsp, Desc: &description.Session{Medias: medias}}
 	if err := n.stream.Initialize(); err != nil {
 		n.rtsp.Close()
 		n.http.Close()
@@ -154,6 +183,10 @@ func Start(opt Options) (*NVR, error) {
 	}
 	n.wg.Add(1)
 	go n.play(aus)
+	if audioPlay != nil {
+		n.wg.Add(1)
+		go audioPlay()
+	}
 	return n, nil
 }
 
@@ -374,6 +407,103 @@ func (n *NVR) play(aus [][][]byte) {
 		for _, p := range pkts {
 			p.Timestamp = ts
 			_ = n.stream.WritePacketRTP(n.media, p)
+		}
+		ts += step
+	}
+}
+
+// opusSilence is one 20 ms Opus frame of silence.
+var opusSilence = []byte{0xf8, 0xff, 0xfe}
+
+// audioTrack sets n.audio for the configured track and returns the
+// function that plays it until the fake stops (nil without a track).
+func (n *NVR) audioTrack() (func(), error) {
+	switch n.opt.Audio {
+	case "", AudioAAC:
+		var pkts mpeg4audio.ADTSPackets
+		if err := pkts.Unmarshal(sampleAAC); err != nil || len(pkts) == 0 {
+			return nil, fmt.Errorf("cameratest: the embedded AAC clip is not ADTS: %v", err)
+		}
+		f := &format.MPEG4Audio{
+			PayloadTyp:       97,
+			Config:           &mpeg4audio.AudioSpecificConfig{Type: pkts[0].Type, SampleRate: pkts[0].SampleRate, ChannelCount: pkts[0].ChannelCount, ChannelConfig: pkts[0].ChannelConfig},
+			SizeLength:       13,
+			IndexLength:      3,
+			IndexDeltaLength: 3,
+		}
+		enc, err := f.CreateEncoder()
+		if err != nil {
+			return nil, err
+		}
+		n.audio = &description.Media{Type: description.MediaTypeAudio, Formats: []format.Format{f}}
+		rate := pkts[0].SampleRate
+		return func() {
+			n.playAudio(time.Second*1024/time.Duration(rate), 1024, func(i int) []*rtp.Packet {
+				out, err := enc.Encode([][]byte{pkts[i%len(pkts)].AU})
+				if err != nil {
+					return nil
+				}
+				return out
+			})
+		}, nil
+	case AudioOpus:
+		f := &format.Opus{PayloadTyp: 97, ChannelCount: 2}
+		enc, err := f.CreateEncoder()
+		if err != nil {
+			return nil, err
+		}
+		n.audio = &description.Media{Type: description.MediaTypeAudio, Formats: []format.Format{f}}
+		return func() {
+			n.playAudio(20*time.Millisecond, 960, func(int) []*rtp.Packet {
+				p, err := enc.Encode(opusSilence)
+				if err != nil {
+					return nil
+				}
+				return []*rtp.Packet{p}
+			})
+		}, nil
+	case AudioG711:
+		f := &format.G711{PayloadTyp: 0, MULaw: true, SampleRate: 8000, ChannelCount: 1}
+		enc, err := f.CreateEncoder()
+		if err != nil {
+			return nil, err
+		}
+		n.audio = &description.Media{Type: description.MediaTypeAudio, Formats: []format.Format{f}}
+		quiet := make([]byte, 160)
+		for i := range quiet {
+			quiet[i] = 0xff
+		}
+		return func() {
+			n.playAudio(20*time.Millisecond, 160, func(int) []*rtp.Packet {
+				out, err := enc.Encode(quiet)
+				if err != nil {
+					return nil
+				}
+				return out
+			})
+		}, nil
+	case AudioNone:
+		return nil, nil
+	}
+	return nil, fmt.Errorf("cameratest: unknown audio track %q", n.opt.Audio)
+}
+
+// playAudio sends one audio frame every interval, `step` clock ticks
+// apart, until the fake stops.
+func (n *NVR) playAudio(interval time.Duration, step uint32, frame func(i int) []*rtp.Packet) {
+	defer n.wg.Done()
+	tick := time.NewTicker(interval)
+	defer tick.Stop()
+	var ts uint32
+	for i := 0; ; i++ {
+		select {
+		case <-n.stop:
+			return
+		case <-tick.C:
+		}
+		for _, p := range frame(i) {
+			p.Timestamp = ts
+			_ = n.stream.WritePacketRTP(n.audio, p)
 		}
 		ts += step
 	}

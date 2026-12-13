@@ -30,6 +30,9 @@ type CamerasConfig struct {
 	IdleTimeoutSeconds int `json:"idle_timeout_seconds,omitempty"`
 	// SnapshotCacheSeconds is how long one snapshot is reused (default 2).
 	SnapshotCacheSeconds int `json:"snapshot_cache_seconds,omitempty"`
+	// NoAudio relays the picture without the camera's sound. Sound is
+	// relayed by default when the camera sends AAC or Opus.
+	NoAudio bool `json:"no_audio,omitempty"`
 }
 
 // Validate checks the section. An enabled section without its address or

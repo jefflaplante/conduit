@@ -92,6 +92,7 @@ type Options struct {
 	MaxStreams    int
 	IdleTimeout   time.Duration
 	SnapshotCache time.Duration
+	NoAudio       bool // relay the picture only
 	Logger        *slog.Logger
 }
 
@@ -198,7 +199,7 @@ func newService(opt Options, start relayStarter) (*Service, error) {
 		if created {
 			logger.Info("camera: created an RTSPS stream on the NVR", "camera", id, "quality", quality)
 		}
-		return start(ctx, url, relayOptions{TLS: tlsCfg.Clone(), Logger: logger, Camera: id})
+		return start(ctx, url, relayOptions{TLS: tlsCfg.Clone(), Logger: logger, Camera: id, NoAudio: opt.NoAudio})
 	})
 	return s, nil
 }

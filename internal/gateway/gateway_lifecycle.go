@@ -141,7 +141,7 @@ func (g *Gateway) buildHTTPServer() *http.Server {
 
 	// Cameras for rich clients (cameras.go): list, snapshot and live HLS.
 	// Owner tokens only; 503 when the relay is off.
-	camerasHandler := ownerOnly(http.HandlerFunc(g.handleCameras))
+	camerasHandler := protect(g.camerasGate(http.HandlerFunc(g.handleCameras)))
 	mux.Handle("/api/cameras", camerasHandler)
 	mux.Handle("/api/cameras/", camerasHandler)
 

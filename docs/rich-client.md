@@ -1551,7 +1551,8 @@ in a chat canvas, a home tile and a saved view.
 
 The gateway is the only party that talks to the NVR. A client talks to
 these routes with its token, on whichever listener it already uses (plain,
-TLS or tailnet). All three need an owner token.
+TLS or tailnet). All three need an owner token, or the token of a household
+member the owner gave the cameras switch (below).
 
 | Route | Response |
 |---|---|
@@ -1564,7 +1565,15 @@ camera's RTSPS stream from the NVR and repackages it, without transcoding,
 as HLS with segments of about a second, so a player is two to five seconds
 behind the camera. The relay stops once nothing has asked for it for
 `idle_timeout_seconds`, and all relays stop with the gateway. The video is
-H.264 or H.265 as the camera sends it; audio is not relayed.
+H.264 or H.265 as the camera sends it.
+
+The camera's sound is relayed with it when the camera sends AAC or Opus
+(AAC is preferred when it sends both). Other audio codecs (G.711, for one)
+would need transcoding, which the gateway does not do: such a camera, one
+without a microphone and one with its microphone off in Protect play as
+video only. The multivariant playlist's `CODECS` says which it is.
+`cameras.no_audio` relays every camera without sound. Clients should start
+a live view muted.
 
 | Status | Meaning |
 |---|---|
@@ -1587,8 +1596,42 @@ tool: `action=cameras` lists them, `action=show` with `camera` (id or name)
 and `target` `chat` (the default) or `tile` puts one on the canvas or the
 home screen.
 
-Cameras are the owner's. A member token is refused on all three routes, and
-a shared home tile shows a camera node as "Unavailable".
+Cameras are the owner's, and security devices: an automation token is
+always refused, and so is a household member unless the owner turns the
+member's cameras switch on:
+
+```
+conduit member set <name> --cameras on|off
+```
+
+It is off for every member until then, `conduit member list` shows it, and
+a guest can never have it. No home entity or area grant covers a camera;
+this switch is the only way. With it on, the member's token is served all
+three routes (every camera the gateway relays, with sound), the member's
+`gateway_info.supports` lists `cameras.v1`, and a `camera` node is drawn on
+the owner's shared tiles and on the member's own home screen. Without it
+the routes answer 403 and the node is shown as "Unavailable".
+
+The switch is read from the registry on every request. Turning it off, or
+disabling the member, refuses their next still and the next file of a live
+view they have open, within a second or two; `gateway_info` and their home
+screen are sent again without cameras. The relay itself runs on until it is
+idle.
+
+Members share `max_streams` with the owner but leave one stream free: a
+member cannot start the last one (with `max_streams` 1 there is nothing to
+leave), and is answered 503 with `Retry-After`. Joining a stream that
+already runs is always allowed.
+
+Each live view a member opens is one line in
+`<data_dir>/logs/principals.jsonl` (`event` `camera`, `action` `live`, the
+camera id); stills and the list are not logged, a tile asks for them every
+few seconds. Refused requests are logged with `reason` `off`, within the
+per-member refusal budget.
+
+The assistant places cameras for the owner only: the UniFi tool is not a
+member tool. A member sees cameras on tiles the owner shares, or on a tile
+of their own home screen that names the camera's id.
 
 Configuration is the [`cameras`](../CONFIG.md#cameras) section. The first
 live view of a camera may create an RTSPS stream for it on the NVR (the

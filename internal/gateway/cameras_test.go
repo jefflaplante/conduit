@@ -7,12 +7,15 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"conduit/internal/auth"
 	"conduit/internal/camera"
 	"conduit/internal/camera/cameratest"
+	"conduit/internal/members"
 	"conduit/internal/protocol"
 )
 
@@ -115,7 +118,8 @@ func TestCameraRoutesServeOwnerTokens(t *testing.T) {
 	}
 }
 
-// Cameras are security devices: only owner tokens reach them.
+// Cameras are security devices: automation tokens and members without the
+// cameras switch never reach them.
 func TestCameraRoutesRefuseEveryoneElse(t *testing.T) {
 	gw, nvr := cameraGateway(t)
 	store := auth.NewTokenStorage(gw.sessions.DB(), "test-secret")
@@ -207,6 +211,20 @@ func TestCamerasCapability(t *testing.T) {
 	if guest.CamerasCapable() || has(guest) {
 		t.Fatal("a non-owner connection is camera capable or offered cameras.v1")
 	}
+	// A member is offered cameras.v1 exactly while their switch is on; the
+	// agent's side (CamerasCapable) stays the owner's.
+	root := enableTestMembers(t, h.gw, "m_kid")
+	kid := newMemberWSClient("kid", "m_kid")
+	hello(kid, protocol.CapabilitySurfaceV1, protocol.CapabilityCamerasV1)
+	if kid.CamerasCapable() || has(kid) {
+		t.Fatal("a member without the switch is offered cameras.v1")
+	}
+	if err := setMemberCameras(t, root, "m_kid", true); err != nil {
+		t.Fatal(err)
+	}
+	if kid.CamerasCapable() || !has(kid) {
+		t.Fatal("a member with the switch is not offered cameras.v1, or is camera capable for the agent")
+	}
 	noSurface := newTestWSClient("plain")
 	hello(noSurface, protocol.CapabilityCamerasV1)
 	if noSurface.CamerasCapable() {
@@ -217,5 +235,162 @@ func TestCamerasCapability(t *testing.T) {
 	hello(owner, protocol.CapabilitySurfaceV1, protocol.CapabilityCamerasV1)
 	if owner.CamerasCapable() || has(owner) {
 		t.Fatal("cameras.v1 honoured or offered with the relay off")
+	}
+}
+
+// setMemberCameras rewrites the registry as `conduit member set --cameras`
+// in another process would.
+func setMemberCameras(t *testing.T, root, id string, on bool) error {
+	t.Helper()
+	f, err := members.Load(members.Path(root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.SetCameras(id, on); err != nil {
+		return err
+	}
+	if err := members.Save(members.Path(root), f); err != nil {
+		t.Fatal(err)
+	}
+	future := time.Now().Add(time.Duration(time.Now().UnixNano()%1000+5) * time.Second)
+	_ = os.Chtimes(members.Path(root), future, future)
+	return nil
+}
+
+func memberToken(t *testing.T, gw *Gateway, client, id string) string {
+	t.Helper()
+	tok, err := auth.NewTokenStorage(gw.sessions.DB(), "test-secret").CreateToken(auth.CreateTokenRequest{
+		ClientName: client, Metadata: map[string]string{auth.MetadataKeyRole: auth.RoleMember, auth.MetadataKeyPrincipal: id},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tok.Token
+}
+
+// A member sees cameras exactly while their switch is on, and the switch
+// is read on every request: a live view already open is refused its next
+// file.
+func TestCameraRoutesFollowTheMemberSwitch(t *testing.T) {
+	gw, _ := cameraGateway(t)
+	root := enableTestMembers(t, gw, "m_kid", "m_other")
+	kid, other := memberToken(t, gw, "kid-phone", "m_kid"), memberToken(t, gw, "other-phone", "m_other")
+	srv := httptest.NewServer(gw.buildHTTPServer().Handler)
+	defer srv.Close()
+	live := "/api/cameras/" + testCam + "/live/index.m3u8"
+
+	if status, _, _ := cameraGet(t, srv.URL, "/api/cameras", kid); status != http.StatusForbidden {
+		t.Fatalf("list before the switch = %d, want 403", status)
+	}
+	if err := setMemberCameras(t, root, "m_kid", true); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/api/cameras", "/api/cameras/" + testCam + "/snapshot", live} {
+		if status, _, body := cameraGet(t, srv.URL, path, kid); status != http.StatusOK {
+			t.Fatalf("member with cameras on: GET %s = %d %s", path, status, body)
+		}
+		if status, _, _ := cameraGet(t, srv.URL, path, other); status != http.StatusForbidden {
+			t.Fatalf("another member: GET %s = %d, want 403", path, status)
+		}
+	}
+
+	if err := setMemberCameras(t, root, "m_kid", false); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/api/cameras/" + testCam + "/snapshot", live} {
+		if status, _, _ := cameraGet(t, srv.URL, path, kid); status != http.StatusForbidden {
+			t.Fatalf("after the switch went off: GET %s = %d, want 403", path, status)
+		}
+	}
+
+	// On again, then disabled: refused like any other member request.
+	if err := setMemberCameras(t, root, "m_kid", true); err != nil {
+		t.Fatal(err)
+	}
+	if status, _, _ := cameraGet(t, srv.URL, live, kid); status != http.StatusOK {
+		t.Fatalf("switch back on = %d", status)
+	}
+	setMemberDisabled(t, root, "m_kid")
+	if status, _, _ := cameraGet(t, srv.URL, live, kid); status == http.StatusOK {
+		t.Fatal("a disabled member still watches")
+	}
+
+	raw, err := os.ReadFile(root + "/logs/principals.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := string(raw)
+	if !strings.Contains(log, `"event":"camera"`) || !strings.Contains(log, `"reason":"ok"`) || !strings.Contains(log, `"reason":"off"`) {
+		t.Fatalf("audit log lacks the camera lines:\n%s", log)
+	}
+}
+
+// A guest never gets the switch, in the registry or at the gate.
+func TestGuestsNeverSeeCameras(t *testing.T) {
+	gw, _ := cameraGateway(t)
+	root := t.TempDir()
+	exp := time.Now().Add(time.Hour)
+	f := &members.File{}
+	if _, err := f.Add("m_guest", "Guest", members.KindGuest, time.Now(), &exp); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.SetCameras("m_guest", true); err == nil {
+		t.Fatal("SetCameras accepted a guest")
+	}
+	f.Members[0].Limits.Cameras = true // a hand-edited file
+	if err := members.Save(members.Path(root), f); err != nil {
+		t.Fatal(err)
+	}
+	gw.members = members.NewStore(root)
+	srv := httptest.NewServer(gw.buildHTTPServer().Handler)
+	defer srv.Close()
+	if status, _, _ := cameraGet(t, srv.URL, "/api/cameras", memberToken(t, gw, "guest-phone", "m_guest")); status != http.StatusForbidden {
+		t.Fatalf("guest list = %d, want 403", status)
+	}
+}
+
+// Members leave the owner a stream: with a cap of two, a member starts
+// one and is told the streams are in use for a second camera, which the
+// owner can still open.
+func TestMembersLeaveTheOwnerAStream(t *testing.T) {
+	nvr, err := cameratest.Start(cameratest.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(nvr.Close)
+	gw, _ := createTestGatewayWithDiagnosticsConfig(t, true, nil)
+	gw.search = &SearchService{}
+	svc, err := camera.New(camera.Options{URL: nvr.URL, APIKey: nvr.APIKey, InsecureTLS: true, MaxStreams: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(svc.Close)
+	gw.cameras = svc
+	root := enableTestMembers(t, gw, "m_kid")
+	if err := setMemberCameras(t, root, "m_kid", true); err != nil {
+		t.Fatal(err)
+	}
+	kid := memberToken(t, gw, "kid-phone", "m_kid")
+	owner, err := auth.NewTokenStorage(gw.sessions.DB(), "test-secret").CreateToken(auth.CreateTokenRequest{ClientName: "aegis-test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(gw.buildHTTPServer().Handler)
+	defer srv.Close()
+	const cam2 = "cam0000000000000000000002"
+
+	if status, _, body := cameraGet(t, srv.URL, "/api/cameras/"+testCam+"/live/index.m3u8", kid); status != http.StatusOK {
+		t.Fatalf("member's first stream = %d %s", status, body)
+	}
+	status, hdr, _ := cameraGet(t, srv.URL, "/api/cameras/"+cam2+"/live/index.m3u8", kid)
+	if status != http.StatusServiceUnavailable || hdr.Get("Retry-After") == "" {
+		t.Fatalf("member's second stream = %d (Retry-After %q), want 503 busy", status, hdr.Get("Retry-After"))
+	}
+	if status, _, body := cameraGet(t, srv.URL, "/api/cameras/"+cam2+"/live/index.m3u8", owner.Token); status != http.StatusOK {
+		t.Fatalf("owner's stream = %d %s", status, body)
+	}
+	// Both run now: the member may join the one the owner started.
+	if status, _, _ := cameraGet(t, srv.URL, "/api/cameras/"+cam2+"/live/index.m3u8", kid); status != http.StatusOK {
+		t.Fatalf("member joining a running stream = %d", status)
 	}
 }

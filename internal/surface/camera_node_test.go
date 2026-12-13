@@ -46,18 +46,25 @@ func TestCameraNodeIsBuiltInAndDescribed(t *testing.T) {
 	}
 }
 
-// A camera is a security device: a member never sees one, on a shared
-// tile or anywhere else, whatever their grants say.
-func TestViewForMemberHidesCameras(t *testing.T) {
+// A camera is a security device: a member sees one only with the cameras
+// switch (CameraGrant), never because of an entity or area grant.
+func TestViewForMemberHidesCamerasWithoutTheSwitch(t *testing.T) {
 	root := Node{"type": "stack", "children": []interface{}{
 		map[string]interface{}{"type": "camera", "camera": "camSECRET01", "label": "Nursery"},
 		map[string]interface{}{"type": "text", "value": "kept"},
 	}}
-	s := string(mustJSON(t, ViewForMember(root, func(string) bool { return true })))
-	if strings.Contains(s, "camSECRET01") || strings.Contains(s, "Nursery") || strings.Contains(s, `"camera"`) {
-		t.Fatalf("a member's view names a camera: %s", s)
+	entitiesOnly := func(id string) bool { return id != CameraGrant }
+	for name, allowed := range map[string]func(string) bool{"no grants": nil, "every entity granted": entitiesOnly} {
+		s := string(mustJSON(t, ViewForMember(root, allowed)))
+		if strings.Contains(s, "camSECRET01") || strings.Contains(s, "Nursery") || strings.Contains(s, `"camera"`) {
+			t.Fatalf("%s: a member's view names a camera: %s", name, s)
+		}
+		if !strings.Contains(s, UnavailableText) || !strings.Contains(s, "kept") {
+			t.Fatalf("%s: view = %s, want the camera replaced and the rest kept", name, s)
+		}
 	}
-	if !strings.Contains(s, UnavailableText) || !strings.Contains(s, "kept") {
-		t.Fatalf("view = %s, want the camera replaced and the rest kept", s)
+	s := string(mustJSON(t, ViewForMember(root, func(id string) bool { return id == CameraGrant })))
+	if !strings.Contains(s, "camSECRET01") || !strings.Contains(s, "Nursery") {
+		t.Fatalf("with the cameras switch the camera node is gone: %s", s)
 	}
 }

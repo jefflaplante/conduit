@@ -53,6 +53,7 @@ var fieldDocs = map[string]string{
 	"config.CamerasConfig.IdleTimeoutSeconds":              "IdleTimeoutSeconds stops a relay nobody has asked for this long (default 30).",
 	"config.CamerasConfig.InsecureTLS":                     "InsecureTLS skips certificate verification for the console and its RTSPS streams (a console with its factory self-signed certificate).",
 	"config.CamerasConfig.MaxStreams":                      "MaxStreams caps concurrent live relays (default 3, at most 8).",
+	"config.CamerasConfig.NoAudio":                         "NoAudio relays the picture without the camera's sound. Sound is relayed by default when the camera sends AAC or Opus.",
 	"config.CamerasConfig.Quality":                         "Quality of the relayed stream: high, medium (default) or low.",
 	"config.CamerasConfig.SnapshotCacheSeconds":            "SnapshotCacheSeconds is how long one snapshot is reused (default 2).",
 	"config.CamerasConfig.URL":                             "URL is the console's address, e.g. \"${UNVR_URL}\".",

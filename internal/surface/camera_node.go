@@ -11,8 +11,9 @@ import "regexp"
 //
 // Only clients that declared cameras.v1 draw it; others skip it like any
 // node type they do not know. Cameras are security devices: the routes
-// take owner tokens only, and a member is shown "Unavailable" in its
-// place on a shared tile (shared_view.go).
+// take owner tokens, and a member's only while the owner's cameras switch
+// for them is on; without it the member is shown "Unavailable" in the
+// node's place (shared_view.go).
 
 // Camera node refresh bounds, in seconds.
 const (

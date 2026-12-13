@@ -10,6 +10,9 @@ import (
 
 	"conduit/internal/camera"
 	"conduit/internal/config"
+	"conduit/internal/members"
+	"conduit/internal/middleware"
+	"conduit/internal/principal"
 	"conduit/internal/tools/types"
 )
 
@@ -21,8 +24,13 @@ import (
 //	GET /api/cameras/<id>/snapshot         a fresh JPEG (cached about 2 s)
 //	GET /api/cameras/<id>/live/index.m3u8  live fMP4 HLS, started on demand
 //
-// Owner tokens only: cameras are security devices, so member and
-// automation tokens are refused whatever a member's home grants say.
+// Owner tokens, and the tokens of household members the owner gave the
+// cameras switch (`conduit member set <name> --cameras on`; never a
+// guest). Cameras are security devices: automation tokens are refused, and
+// so is a member without the switch whatever their home grants say. The
+// switch is read from the registry on every request, so turning it off, or
+// disabling the member, refuses their next still and the next file of a
+// live view they have open.
 
 // camerasOffReason says why g.cameras is nil; "" while it runs.
 func camerasOffReason(cfg *config.Config) string {
@@ -55,6 +63,7 @@ func (g *Gateway) initCameras(cfg *config.Config) {
 		MaxStreams:    c.MaxStreams,
 		IdleTimeout:   time.Duration(c.IdleTimeoutSeconds) * time.Second,
 		SnapshotCache: time.Duration(c.SnapshotCacheSeconds) * time.Second,
+		NoAudio:       c.NoAudio,
 		Logger:        g.logger,
 	})
 	if err != nil {
@@ -76,7 +85,85 @@ func (g *Gateway) stopCameras() {
 	}
 }
 
-// handleCameras serves the three camera routes. It sits behind ownerOnly.
+// camerasGate lets through the tokens that may see cameras (see the top of
+// this file) and marks a member's request, so it leaves the owner a live
+// stream (camera.WithReserve).
+func (g *Gateway) camerasGate(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// No auth info means the auth middleware was told to skip this
+		// path: cameras are never public, so that is refused too.
+		info := middleware.GetAuthInfo(r.Context())
+		if info == nil {
+			writeJSONError(w, http.StatusUnauthorized, "authentication required")
+			return
+		}
+		p := httpPrincipal(info)
+		switch {
+		case p.IsOwner():
+		case p.IsMember() && g.memberCamerasOn(p):
+			if isLivePlaylist(r.URL.Path) {
+				g.auditMember(members.Event{Event: members.EventCamera, Principal: p.ID, Channel: "http",
+					Action: "live", Item: cameraIDOf(r.URL.Path), Reason: "ok"})
+			}
+			r = r.WithContext(camera.WithReserve(r.Context(), memberStreamReserve))
+		default:
+			if p.IsMember() {
+				g.auditMember(members.Event{Event: members.EventCamera, Principal: p.ID, Channel: "http",
+					Action: cameraAction(r.URL.Path), Item: cameraIDOf(r.URL.Path), Reason: "off"})
+			}
+			writeJSONError(w, http.StatusForbidden, "cameras are not available to this token")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// memberStreamReserve is how many live streams members leave free for the
+// owner: a member cannot start the last one (unless the cap is one).
+const memberStreamReserve = 1
+
+// memberCamerasOn reports whether member p may see cameras now: active in
+// the registry, not a guest, with the cameras switch on.
+func (g *Gateway) memberCamerasOn(p principal.Principal) bool {
+	if !p.IsMember() || g.members == nil {
+		return false
+	}
+	m, err := g.members.Check(p.ID)
+	return err == nil && m.CamerasOn()
+}
+
+func cameraParts(path string) []string {
+	return strings.Split(strings.Trim(strings.TrimPrefix(path, "/api/cameras"), "/"), "/")
+}
+
+// cameraIDOf is the camera a route names ("" for the list, or for an id
+// that is not one: the audit log holds no text a member chose).
+func cameraIDOf(path string) string {
+	if parts := cameraParts(path); camera.ValidID(parts[0]) {
+		return parts[0]
+	}
+	return ""
+}
+
+// isLivePlaylist reports whether path opens a live view: the player asks
+// for index.m3u8 once, then for the media playlist and its segments.
+func isLivePlaylist(path string) bool {
+	parts := cameraParts(path)
+	return len(parts) == 3 && parts[1] == "live" && parts[2] == "index.m3u8"
+}
+
+func cameraAction(path string) string {
+	parts := cameraParts(path)
+	switch {
+	case len(parts) == 3 && parts[1] == "live":
+		return "live"
+	case len(parts) == 2 && parts[1] == "snapshot":
+		return "snapshot"
+	}
+	return "list"
+}
+
+// handleCameras serves the three camera routes. It sits behind camerasGate.
 func (g *Gateway) handleCameras(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
@@ -87,7 +174,7 @@ func (g *Gateway) handleCameras(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusServiceUnavailable, "cameras are not available on this gateway")
 		return
 	}
-	parts := strings.Split(strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/cameras"), "/"), "/")
+	parts := cameraParts(r.URL.Path)
 	switch {
 	case len(parts) == 1 && parts[0] == "":
 		list, err := svc.Cameras(r.Context())
@@ -157,9 +244,14 @@ func (g *Gateway) helloCameras(client *Client, declared bool) {
 	client.setCamerasCapable(declared && client.Owner && client.SurfaceCapable() && g.cameras != nil)
 }
 
-// camerasOffered: gateway_info.supports lists cameras.v1 for this client.
+// camerasOffered: gateway_info.supports lists cameras.v1 for this client:
+// the owner's, and a member's while their cameras switch is on (the member
+// watcher sends gateway_info again when that changes, ws_members_watch.go).
 func (g *Gateway) camerasOffered(client *Client) bool {
-	return client.Owner && g.surface != nil && g.cameras != nil
+	if g.surface == nil || g.cameras == nil {
+		return false
+	}
+	return client.Owner || g.memberCamerasOn(client.TurnPrincipal())
 }
 
 // The gateway is the tools' types.CameraService.

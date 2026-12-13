@@ -1334,6 +1334,7 @@ the `with_unifi` tag. See [Rich client: Cameras](docs/rich-client.md#cameras).
 | `max_streams` | int | `3` | Live streams relayed at once, at most 8. One more viewer of a running stream costs nothing |
 | `idle_timeout_seconds` | int | `30` | A relay stops this long after its last request |
 | `snapshot_cache_seconds` | int | `2` | How long one snapshot is reused for every client |
+| `no_audio` | bool | `false` | Relay the picture without the camera's sound. By default sound is relayed when the camera sends AAC or Opus |
 
 ---
 

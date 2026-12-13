@@ -331,3 +331,49 @@ func TestCloseStopsEveryStream(t *testing.T) {
 		t.Fatalf("after Close = %d, want 503", status)
 	}
 }
+
+// liveCodecs starts cam1's stream against a fake with the given audio
+// track and returns the multivariant playlist, once a media playlist with
+// at least one segment exists.
+func liveCodecs(t *testing.T, audio string, mod func(*camera.Options)) string {
+	t.Helper()
+	nvr, err := cameratest.Start(cameratest.Options{Audio: audio})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(nvr.Close)
+	srv := liveServer(t, newService(t, nvr, mod))
+	base := srv.URL + "/" + cam1
+	if _, body := mediaPlaylist(t, base); !strings.Contains(body, "#EXTINF") {
+		t.Fatalf("media playlist has no segment:\n%s", body)
+	}
+	_, index := get(t, base+"/index.m3u8")
+	return index
+}
+
+func TestLiveStreamCarriesAudio(t *testing.T) {
+	for _, tc := range []struct {
+		name, audio, want string
+		mod               func(*camera.Options)
+	}{
+		{name: "AAC is passed through", audio: cameratest.AudioAAC, want: "mp4a.40.2"},
+		{name: "Opus is passed through", audio: cameratest.AudioOpus, want: "opus"},
+		{name: "G.711 plays without sound", audio: cameratest.AudioG711},
+		{name: "no microphone", audio: cameratest.AudioNone},
+		{name: "no_audio turns it off", audio: cameratest.AudioAAC, mod: func(o *camera.Options) { o.NoAudio = true }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			index := liveCodecs(t, tc.audio, tc.mod)
+			if !strings.Contains(index, "avc1.") {
+				t.Fatalf("no video in the playlist:\n%s", index)
+			}
+			hasAudio := strings.Contains(index, "mp4a.") || strings.Contains(strings.ToLower(index), "opus")
+			if tc.want == "" && hasAudio {
+				t.Fatalf("audio is relayed, want video only:\n%s", index)
+			}
+			if tc.want != "" && !strings.Contains(strings.ToLower(index), strings.ToLower(tc.want)) {
+				t.Fatalf("playlist does not list %s:\n%s", tc.want, index)
+			}
+		})
+	}
+}

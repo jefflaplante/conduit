@@ -7,7 +7,8 @@ package surface
 // id, label, entity id, value or area: the owner's node ids and labels may
 // name the device, and a value written by a refresh is its state). An
 // action node loses its `mqtt` binding (owner infrastructure; members
-// never publish). A node type an owner's client declared becomes
+// never publish). A camera node stays only when allowed(CameraGrant).
+// A node type an owner's client declared becomes
 // unavailable too: a member's client draws built-in types only. A nil allowed refuses every entity. The input is not
 // changed; a scene that cannot be copied becomes one unavailable node.
 func ViewForMember(root Node, allowed func(entity string) bool) Node {
@@ -23,6 +24,11 @@ func ViewForMember(root Node, allowed func(entity string) bool) Node {
 	}
 	return unavailableNode()
 }
+
+// CameraGrant is what ViewForMember asks its allowed function to learn
+// whether the member may see camera nodes. It is not an entity id (those
+// hold no colon), so a test of entity grants refuses it.
+const CameraGrant = "camera:*"
 
 // UnavailableText is what a member sees in place of a device they were
 // not granted.
@@ -53,8 +59,12 @@ func filterForMember(v interface{}, allowed func(string) bool, depth int) interf
 				return unavailableNode()
 			}
 		case "camera":
-			// Cameras are security devices: never shown to a member.
-			return unavailableNode()
+			// Cameras are security devices: shown only to a member the
+			// owner gave the cameras switch, which allowed answers for
+			// CameraGrant. No entity or area grant covers one.
+			if allowed == nil || !allowed(CameraGrant) {
+				return unavailableNode()
+			}
 		case "action":
 			delete(t, "mqtt")
 		}

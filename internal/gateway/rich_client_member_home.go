@@ -160,6 +160,22 @@ func (g *Gateway) memberEntityAllowed(p principal.Principal) func(string) bool {
 	}
 }
 
+// memberViewAllowed is what member p's home view asks about each node:
+// memberEntityAllowed for devices, and the member's cameras switch for
+// camera nodes (surface.CameraGrant). Nil when they may see neither.
+func (g *Gateway) memberViewAllowed(p principal.Principal) func(string) bool {
+	entity := g.memberEntityAllowed(p)
+	if !g.memberCamerasOn(p) {
+		return entity
+	}
+	return func(id string) bool {
+		if id == surface.CameraGrant {
+			return true
+		}
+		return entity != nil && entity(id)
+	}
+}
+
 // noteAreaGrant reports, once per member and device, that an area grant
 // covers a device it did not cover before (a device moved into the area,
 // or a new one): an owner-visible audit line and a warning. The record is
@@ -206,7 +222,7 @@ func (g *Gateway) memberAdmit(p principal.Principal, entity string) func() error
 func (g *Gateway) memberHomeOp(p principal.Principal) *surface.Op {
 	op := &surface.Op{Op: surface.OpSnapshot}
 	if g.surface != nil && g.memberHomeOn(p) {
-		view, err := g.surface.MemberHomeView(p.ID, g.memberEntityAllowed(p))
+		view, err := g.surface.MemberHomeView(p.ID, g.memberViewAllowed(p))
 		if err != nil {
 			g.logger.Warn("member home: the owner's shared tiles are unavailable", "principal", p.ID, "error", err)
 		}

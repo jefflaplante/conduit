@@ -25,6 +25,26 @@ type relayOptions struct {
 	TLS    *tls.Config
 	Logger *slog.Logger
 	Camera string
+	// NoAudio relays the picture only (config cameras.no_audio).
+	NoAudio bool
+}
+
+type reserveKey struct{}
+
+// WithReserve marks a request that must leave n live streams free: it may
+// start a stream only while more than n of the cap are unused (but always
+// one, whatever n). The gateway sets it for household members, so they
+// cannot take the owner's last stream.
+func WithReserve(ctx context.Context, n int) context.Context {
+	return context.WithValue(ctx, reserveKey{}, n)
+}
+
+func reserveOf(ctx context.Context) int {
+	n, _ := ctx.Value(reserveKey{}).(int)
+	if n < 0 {
+		return 0
+	}
+	return n
 }
 
 // relayStarter opens the stream at url and returns once the relay can
@@ -97,7 +117,13 @@ func (s *streams) acquire(ctx context.Context, id string) (*stream, error) {
 		st = nil
 	}
 	if st == nil {
-		if s.running() >= s.max {
+		// A request that leaves streams free for others (WithReserve)
+		// starts none of the last ones; it can always join a running one.
+		limit := s.max - reserveOf(ctx)
+		if limit < 1 {
+			limit = 1
+		}
+		if s.running() >= limit {
 			s.mu.Unlock()
 			return nil, ErrBusy
 		}
