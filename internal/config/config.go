@@ -39,7 +39,8 @@ type Config struct {
 	Vector         VectorConfig                 `json:"vector,omitempty"`
 	RemoteSSH      RemoteSSHConfig              `json:"remote_ssh,omitempty"`
 	MQTT           MQTTConfig                   `json:"mqtt,omitempty"`
-	Home           HomeConfig                   `json:"home,omitempty"` // home devices for rich clients (home.go)
+	Home           HomeConfig                   `json:"home,omitempty"`    // home devices for rich clients (home.go)
+	Cameras        CamerasConfig                `json:"cameras,omitempty"` // UniFi Protect cameras for rich clients (cameras.go)
 	Kubernetes     KubernetesConfig             `json:"kubernetes,omitempty"`
 	PagerDuty      PagerDutyConfig              `json:"pagerduty,omitempty"`
 	Datadog        DatadogConfig                `json:"datadog,omitempty"`
@@ -354,6 +355,11 @@ func (c *Config) Validate() error {
 	// Validate home devices (needs MQTT; the policy must build)
 	if err := c.Home.Validate(c.MQTT); err != nil {
 		return fmt.Errorf("invalid home configuration: %w", err)
+	}
+
+	// Validate cameras
+	if err := c.Cameras.Validate(); err != nil {
+		return fmt.Errorf("invalid cameras configuration: %w", err)
 	}
 
 	// Validate Kubernetes configuration

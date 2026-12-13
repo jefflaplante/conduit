@@ -36,6 +36,7 @@ var riskSections = map[string]string{
 	"maintenance":     "data retention",
 	"threads":         "how long archived conversations are kept and what summarising them may cost",
 	"home":            "device control",
+	"cameras":         "security cameras and where their pictures come from",
 }
 
 // riskKeySubstrings mark a key anywhere in a path.
