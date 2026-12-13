@@ -38,6 +38,21 @@ const MaxSourceAttributeLen = 40
 // sourceProp is the `source` property of metric, gauge and spark.
 var sourceProp = propSpec{kind: kindSource}
 
+// MinSigDigits and MaxSigDigits bound `sig_digits`. Fifteen is the most
+// decimal digits a float64 reading carries exactly.
+const (
+	MinSigDigits = 1
+	MaxSigDigits = 15
+)
+
+// sigDigitsProp is the `sig_digits` property of metric, gauge, spark and
+// entity: the number of significant digits the client rounds a numeric
+// value to when it draws it, for live readings with noisy precision
+// (17.4375 shown as "17.4" at 3). The gateway only validates it: readings
+// reach the client as they are in entity_state, and the scene's own value
+// is stored as written. Without it nothing is rounded.
+var sigDigitsProp = intRng(MinSigDigits, MaxSigDigits)
+
 // validSourceAttribute reports whether s is usable as source.attribute:
 // 1 to MaxSourceAttributeLen characters of a-z, 0-9 and _.
 func validSourceAttribute(s string) bool {

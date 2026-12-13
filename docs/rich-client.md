@@ -899,6 +899,34 @@ value written into the scene (home contract v1.3):
 - The entity's `unit` describes its `state` only; a node bound to an
   attribute shows no unit unless the node sets `unit`.
 
+Rounding (home contract v1.7). `metric`, `gauge`, `spark` and `entity`
+take an optional `sig_digits`: a whole number from 1 to 15 (a fraction, a
+string or a number outside the range is refused). The client rounds any
+value that is a finite number to that many significant digits when it
+draws it; the gateway only validates the property, sends readings in
+`entity_state` as they are and stores the scene's own value as written.
+
+```json
+{"type": "metric", "label": "Attic", "sig_digits": 3, "source": {"entity": "sensor.attic_temperature"}}
+```
+
+- What is rounded: a live `source` reading (state or attribute, sent as a
+  number or as a numeric string) and the node's own value. A metric's
+  `value` is a string and is rounded only when the whole string is a
+  number; `"SW 18"`, `"85%"` and `"16:16"` are left as they are.
+- How: half away from zero, never in scientific notation, and digits left
+  of the decimal point are never dropped (12345 at 3 is `12300`). Zeros
+  are kept so the width holds while a reading ticks: 1.5 at 3 is `1.50`,
+  11 at 3 is `11.0`, 9.996 at 3 is `10.0`, 0.0123456 at 2 is `0.012`, and
+  0 at 3 is `0.00`.
+- `metric`: the value text. `gauge`: the number drawn, not the dial, which
+  follows the exact value. `spark`: the latest value shown beside the
+  line; the line uses the readings as they are. `entity`: a sensor's
+  numeric state in the row's readout. What assistive technology reads is
+  what is drawn.
+- Without `sig_digits` nothing changes. A client older than v1.7 ignores
+  the property and shows the value unrounded.
+
 History. For an entity a visible `spark` is bound to by its state (no
 `attribute`), a snapshot's entry carries `"history": [numbers]`, oldest
 first, at most 120 points: the numeric readings of the state the gateway
