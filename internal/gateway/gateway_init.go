@@ -134,6 +134,13 @@ func (g *Gateway) buildToolServices(
 		home = g
 	}
 
+	// Cameras: the UniFi tool's `show` action asks the relay which cameras
+	// exist. The relay itself is built later (initCameras).
+	var cameras types.CameraService
+	if cfg.Cameras.Enabled {
+		cameras = g
+	}
+
 	// Multi-user phase 2: members' own stores, reached only through
 	// ToolServices.For. Assigned only when set, so a nil *memberStores
 	// never becomes a non-nil interface.
@@ -152,6 +159,7 @@ func (g *Gateway) buildToolServices(
 		Household:     householdSvc,
 		Members:       memberStoresSvc,
 		Home:          home,
+		Cameras:       cameras,
 		Approvals:     approvals,
 		SessionStore:  sessionStore,
 		ConfigMgr:     cfg,

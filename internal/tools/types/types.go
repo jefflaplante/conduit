@@ -45,6 +45,7 @@ type ToolServices struct {
 	Vision        VisionAnalyzer    // Optional multimodal image analysis (Anthropic vision, etc.)
 	Surface       *surface.Hub      // Optional rich-client canvas/widget surface (nil = disabled)
 	Home          HomeService       // Optional home device registry (nil = home.enabled off)
+	Cameras       CameraService     // Optional camera relay (nil = cameras.enabled off; cameras.go)
 
 	// Approvals gates risky tool operations behind a human "YES <code>"
 	// reply on the originating channel (conduit-c8ct, conduit-w3l7). Nil

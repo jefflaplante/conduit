@@ -52,6 +52,9 @@ func filterForMember(v interface{}, allowed func(string) bool, depth int) interf
 			if allowed == nil || !allowed(id) {
 				return unavailableNode()
 			}
+		case "camera":
+			// Cameras are security devices: never shown to a member.
+			return unavailableNode()
 		case "action":
 			delete(t, "mqtt")
 		}

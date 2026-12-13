@@ -14,6 +14,7 @@ import (
 	"conduit/internal/ai"
 	"conduit/internal/approval"
 	"conduit/internal/auth"
+	"conduit/internal/camera"
 	"conduit/internal/channels"
 	"conduit/internal/channels/telegram"
 	tuiAdapter "conduit/internal/channels/tui"
@@ -159,6 +160,9 @@ type Gateway struct {
 	// entity_state and entity_command (rich_client_entities*.go); nil
 	// unless home.enabled.
 	homeEntities *homeEntities
+	// cameras relays UniFi Protect cameras to rich clients (cameras.go);
+	// nil unless config `cameras` is enabled in a with_unifi build.
+	cameras *camera.Service
 
 	// Cognition (optional): Brain cognitive architecture, REM cycle and SPAR
 	// reflection (session-end detection and metrics). Held by value so a
@@ -518,6 +522,9 @@ func New(cfg *config.Config) (*Gateway, error) {
 	// Home devices (home.enabled): sources fed by the same MQTT service,
 	// commands through the same broker connection and policy engine.
 	gw.initHomeEntities(cfg)
+	// Cameras (cameras.enabled): snapshots and live streams for rich
+	// clients. Nothing is contacted until a client asks.
+	gw.initCameras(cfg)
 
 	// Register MCP tools now that the registry is fully populated.
 	if mcpServer != nil {

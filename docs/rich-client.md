@@ -1533,6 +1533,68 @@ content) and sends the client a node carrying `media` (the store id),
 - Stored files that are older than 7 days and not used by a saved home
   tile are deleted when the gateway starts.
 
+### Cameras
+
+A `camera` node shows one UniFi Protect camera: its current picture,
+refreshed while the node is on screen, and its live view on a tap. It works
+in a chat canvas, a home tile and a saved view.
+
+```json
+{"type": "camera", "camera": "cam0000000000000000000001", "label": "Front door", "refresh_seconds": 10}
+```
+
+| Property | | |
+|---|---|---|
+| `camera` | required | The camera's id, as `GET /api/cameras` and the UniFi tool's `cameras` action give it |
+| `label` | optional | The caption. Without it the client shows the camera's name |
+| `refresh_seconds` | optional | How often the picture is fetched again while visible, 2 to 3600. The client's default is 10 |
+
+The gateway is the only party that talks to the NVR. A client talks to
+these routes with its token, on whichever listener it already uses (plain,
+TLS or tailnet). All three need an owner token.
+
+| Route | Response |
+|---|---|
+| `GET /api/cameras` | `{"cameras": [{"id", "name", "state", "online", "model"}]}`, by name. `state` is the NVR's word (`CONNECTED`, `CONNECTING`, `DISCONNECTED`) |
+| `GET /api/cameras/<id>/snapshot` | A JPEG of the current picture, `Cache-Control: no-store`. The gateway reuses one for `snapshot_cache_seconds` |
+| `GET /api/cameras/<id>/live/index.m3u8` | The live stream as HLS (fMP4). The playlist names the other files under the same path |
+
+The live route starts a relay on its first request: the gateway pulls the
+camera's RTSPS stream from the NVR and repackages it, without transcoding,
+as HLS with segments of about a second, so a player is two to five seconds
+behind the camera. The relay stops once nothing has asked for it for
+`idle_timeout_seconds`, and all relays stop with the gateway. The video is
+H.264 or H.265 as the camera sends it; audio is not relayed.
+
+| Status | Meaning |
+|---|---|
+| 404 | No camera with this id |
+| 409 | The camera is offline |
+| 502 | The NVR did not answer, or the stream ended |
+| 503 | Cameras are off in this gateway, the gateway is stopping, or `max_streams` relays are already running (`Retry-After`) |
+
+A token goes in the `Authorization` header, never in the address. A player
+that cannot set headers on its own requests (AVPlayer among them) has to
+fetch through the client's own HTTP stack.
+
+A client that can draw the node declares the capability `cameras.v1` in
+`client_hello`. The gateway lists `cameras.v1` in `gateway_info.supports`
+when cameras are configured and the binary has the relay (build tag
+`with_unifi`), and tells the agent about the node only while such a client
+is attached. A client without the capability shows the node as an unknown
+type. The agent places a camera with the node directly or with the UniFi
+tool: `action=cameras` lists them, `action=show` with `camera` (id or name)
+and `target` `chat` (the default) or `tile` puts one on the canvas or the
+home screen.
+
+Cameras are the owner's. A member token is refused on all three routes, and
+a shared home tile shows a camera node as "Unavailable".
+
+Configuration is the [`cameras`](../CONFIG.md#cameras) section. The first
+live view of a camera may create an RTSPS stream for it on the NVR (the
+integration API has no stream until one is asked for); the gateway logs
+when it does.
+
 ### Images from the user
 
 A rich client sends a picture in two steps:

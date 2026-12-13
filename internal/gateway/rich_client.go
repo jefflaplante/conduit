@@ -241,6 +241,9 @@ func (g *Gateway) handleClientHello(client *Client, msg *protocol.ClientHello) {
 	// Home device state (rich_client_entities.go): owner surface clients
 	// that declared it, when home devices are on.
 	g.helloEntities(client, hasCapability(msg.Capabilities, protocol.CapabilityEntities))
+	// Camera nodes (cameras.go): owner surface clients that declared it,
+	// when the relay is on.
+	g.helloCameras(client, hasCapability(msg.Capabilities, protocol.CapabilityCamerasV1))
 	if client.SurfaceCapable() {
 		client.setTemplates(surface.SanitizeTemplates(msg.Templates))
 	} else {

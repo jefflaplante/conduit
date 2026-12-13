@@ -27,6 +27,7 @@ Complete reference for every `config.json` option, how each option behaves, how 
 - [brain](#brain)
 - [mqtt](#mqtt)
 - [home](#home)
+- [cameras](#cameras)
 - [kubernetes](#kubernetes)
 - [pagerduty](#pagerduty)
 - [datadog](#datadog)
@@ -1301,6 +1302,38 @@ everything under `home.home_assistant` are refused outright, even with the
 owner's approval, like `tool_policy`. Other `home` keys can be changed with
 approval and are flagged security-sensitive. Edit the refused keys in the
 file and run `conduit config accept`.
+
+---
+
+## `cameras`
+
+UniFi Protect cameras for rich clients: a camera list, snapshots and an
+on-demand live stream the gateway relays as HLS. Needs a binary built with
+the `with_unifi` tag. See [Rich client: Cameras](docs/rich-client.md#cameras).
+
+```json
+{
+  "cameras": {
+    "enabled": true,
+    "url": "https://nvr.example.com",
+    "api_key": "${UNVR_API_KEY}",
+    "quality": "medium",
+    "max_streams": 3
+  }
+}
+```
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `enabled` | bool | `false` | Turn the camera relay on |
+| `url` | string | — | Address of the UniFi console. Required. Supports `${ENV_VAR}` |
+| `api_key` | string | — | Protect integration API key. Required. Supports `${ENV_VAR}` |
+| `insecure_tls` | bool | `false` | Skip certificate verification, for a console with a self-signed certificate |
+| `ca_file` | string | `""` | PEM bundle that signs the console's certificate, instead of `insecure_tls` |
+| `quality` | string | `"medium"` | Stream quality to relay: `high`, `medium` or `low` |
+| `max_streams` | int | `3` | Live streams relayed at once, at most 8. One more viewer of a running stream costs nothing |
+| `idle_timeout_seconds` | int | `30` | A relay stops this long after its last request |
+| `snapshot_cache_seconds` | int | `2` | How long one snapshot is reused for every client |
 
 ---
 
