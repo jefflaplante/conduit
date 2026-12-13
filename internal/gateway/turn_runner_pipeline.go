@@ -234,6 +234,16 @@ func (r *TurnRunner) runLocked(ctx, parentCtx context.Context, req TurnRequest, 
 	res.AwaitingUser = awaiting && !res.Empty && !res.Silent
 	content := raw
 
+	// Claim check (ai/claim_check.go): a reply that still reports an action
+	// no tool call of the turn did, after one challenge, is delivered and
+	// stored with the gateway's note. The turn's tool record goes into the
+	// stored reply's metadata below.
+	ledgerRecs, unverified, ledgerKnown := ai.LedgerOf(conv)
+	if unverified != "" && !res.Empty && !res.Silent {
+		r.logger.Warn("turn: reply reports an action no tool call backs", "session_key", key, "tool_calls", len(ledgerRecs))
+		content += ai.UnverifiedNote
+	}
+
 	// 5b. Path-independent accounting: context warning, session cost,
 	// auto-compaction (conduit-31jg.49 — previously WS-only).
 	if u := res.Usage; u != nil {
@@ -297,6 +307,9 @@ func (r *TurnRunner) runLocked(ctx, parentCtx context.Context, req TurnRequest, 
 			var md map[string]string
 			if src := untrusted.List(); len(src) > 0 {
 				md = map[string]string{types.MetaUntrustedSources: strings.Join(src, ",")}
+			}
+			if ledgerKnown {
+				md = sessions.WithToolLedger(md, ai.FormatLedger(ledgerRecs), unverified != "")
 			}
 			if m, aerr := r.sessions.AddMessage(key, "assistant", stored, md); aerr != nil {
 				r.logger.Error("turn: error saving AI message", "session_key", key, "error", aerr)

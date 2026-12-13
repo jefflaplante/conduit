@@ -176,7 +176,7 @@ func (p *pingPongProvider) GenerateResponse(ctx context.Context, _ *ai.GenerateR
 		p.refused++
 	}
 	p.mu.Unlock()
-	return &ai.GenerateResponse{Content: "sent", FinishReason: "stop"}, nil
+	return &ai.GenerateResponse{Content: "ok", FinishReason: "stop"}, nil // not "sent": the claim check would ask again
 }
 
 // drainWakes runs queued wakes like the gateway's wake listener; it gives up

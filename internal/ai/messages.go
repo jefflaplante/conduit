@@ -114,21 +114,39 @@ func (r *Router) buildChatMessagesWithSystemPrompt(ctx context.Context, session 
 	// transcript ID when the TurnRunner supplied one.
 	recentMessages = dropCurrentUserRow(ctx, recentMessages, userMessage)
 
+	// pendingRecord is the gateway's tool record of the last assistant
+	// reply (claim_check.go). It is put in front of the user message that
+	// follows the reply, so stored history, which is text only, still says
+	// what the reply's turn actually ran. A reply without a stored record
+	// adds nothing, so older history is sent byte for byte as before.
+	pendingRecord := ""
 	for _, msg := range recentMessages {
 		// Skip messages with empty content - Anthropic API requires non-empty content
 		if msg.Content == "" {
 			continue
 		}
+		content := msg.Content
+		switch msg.Role {
+		case "assistant":
+			if ledger, unverified, has := sessions.ToolLedgerOf(msg); has {
+				pendingRecord = HistoryRecordLine(ledger, unverified)
+			} else {
+				pendingRecord = ""
+			}
+		case "user":
+			content = withHistoryRecord(pendingRecord, content)
+			pendingRecord = ""
+		}
 		messages = append(messages, ChatMessage{
 			Role:    msg.Role,
-			Content: msg.Content,
+			Content: content,
 		})
 	}
 
 	// Add current user message with any attachments from context
 	userMsg := ChatMessage{
 		Role:    "user",
-		Content: userMessage,
+		Content: withHistoryRecord(pendingRecord, userMessage),
 	}
 	if attachments := AttachmentsFromContext(ctx); len(attachments) > 0 {
 		userMsg.Attachments = attachments
@@ -302,4 +320,13 @@ func (r *Router) getHistoryConfig() HistoryConfig {
 		return *r.historyConfig
 	}
 	return config.DefaultHistoryConfig()
+}
+
+// withHistoryRecord puts a reply's tool record line in front of the user
+// message that follows it.
+func withHistoryRecord(record, userText string) string {
+	if record == "" {
+		return userText
+	}
+	return record + "\n\n" + userText
 }

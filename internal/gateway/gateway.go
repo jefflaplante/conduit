@@ -329,6 +329,9 @@ func New(cfg *config.Config) (*Gateway, error) {
 		maxToolChains = 25 // Default fallback
 	}
 	executionEngine := tools.NewExecutionEngine(toolsRegistry, 4, 60*time.Second, maxToolChains)
+	// Claim check (ai/claim_check.go): replies are checked against the
+	// turn's own tool calls unless the owner turned it off.
+	ai.SetClaimCheck(!cfg.Tools.ClaimCheckOff)
 	if cfg.Tools.MaxToolResultChars > 0 {
 		executionEngine.SetMaxResultChars(cfg.Tools.MaxToolResultChars)
 	}

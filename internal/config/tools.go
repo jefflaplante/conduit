@@ -77,6 +77,7 @@ type ToolsConfig struct {
 	EnabledTools       []string                          `json:"enabled_tools"`
 	MaxToolChains      int                               `json:"max_tool_chains,omitempty"`       // Maximum tool calls in a chain before stopping
 	MaxToolResultChars int                               `json:"max_tool_result_chars,omitempty"` // Maximum chars in tool result content (default 8192)
+	ClaimCheckOff      bool                              `json:"claim_check_off,omitempty"`       // Turn off the claim check: by default a reply that reports a finished action no tool call of the turn did is sent back to the model once, and marked unverified if it still says so
 	Sandbox            SandboxConfig                     `json:"sandbox"`
 	Web                WebToolsConfig                    `json:"web,omitempty"` // conduit-31jg.7: outbound fetch (SSRF) policy
 	Services           map[string]map[string]interface{} `json:"services,omitempty"`
