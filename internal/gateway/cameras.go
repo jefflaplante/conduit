@@ -65,7 +65,7 @@ func (g *Gateway) initCameras(cfg *config.Config) {
 		g.logger.Warn("cameras: certificate verification for the NVR is off (cameras.insecure_tls)")
 	}
 	g.cameras = svc
-	g.logger.Info("cameras: relay ready", "quality", c.Quality, "max_streams", c.MaxStreams)
+	g.logger.Info("cameras: relay ready", "quality", svc.Quality(), "max_streams", svc.MaxStreams())
 }
 
 // stopCameras ends every live relay. Called from stopAll after the HTTP

@@ -323,6 +323,12 @@ func publicError(err error) string {
 // PublicError is publicError for the HTTP layer.
 func PublicError(err error) string { return publicError(err) }
 
+// MaxStreams is the cap on concurrent live relays in effect.
+func (s *Service) MaxStreams() int { return s.streams.max }
+
+// Quality is the stream quality relayed.
+func (s *Service) Quality() string { return s.quality }
+
 // ActiveStreams is the number of running live relays.
 func (s *Service) ActiveStreams() int { return s.streams.count() }
 
