@@ -33,6 +33,11 @@ type ItemState struct {
 	Failed string `json:"failed,omitempty"`
 	Reason string `json:"reason,omitempty"`
 	OpID   string `json:"op_id,omitempty"`
+	// Done is the id of the action that was carried out on the row and
+	// left it in view, and Note what the agent said it did (may be empty).
+	// OpID is then that action's op. Never set together with Failed.
+	Done string `json:"done,omitempty"`
+	Note string `json:"note,omitempty"`
 	// Commit, on an item.state op only: the gateway wrote Hidden or Flags
 	// into the stored tile, and the client does the same to its copy (takes
 	// the row out, sets the flags) without being sent the tile again.
@@ -41,7 +46,7 @@ type ItemState struct {
 
 // Empty reports whether the row has no overlay.
 func (s ItemState) Empty() bool {
-	return !s.Hidden && len(s.Flags) == 0 && s.Pending == "" && s.Failed == ""
+	return !s.Hidden && len(s.Flags) == 0 && s.Pending == "" && s.Failed == "" && s.Done == ""
 }
 
 // Item entry states, as stored.
@@ -64,17 +69,27 @@ type ItemEntry struct {
 	// Wait: the entry waits for the agent, which may take a while, so a
 	// row that stays in view is marked as waiting.
 	Wait bool
+	// Outcome: when done, the row says so (Done) with Note, until the entry
+	// is settled. For actions that leave the row in view and were carried
+	// out away from it, so nothing else on the row shows they ran.
+	Outcome bool
+	Note    string
 }
 
 // ComposeItemState is the overlay of one row given its entries that still
 // count (not cancelled, not settled), oldest first. A waiting or finished
 // remove hides the row, a set shows its flags, a waiting keep marks the
-// row, and a failure marks it failed with the reason.
+// row, and a failure marks it failed with the reason. The outcome of a
+// finished action (Done, Note) is shown until a later action on the row
+// waits or fails.
 func ComposeItemState(entries []ItemEntry) ItemState {
 	var out ItemState
 	for _, e := range entries {
 		switch e.State {
 		case ItemQueued, ItemClaimed:
+			if out.Done != "" {
+				out.Done, out.Note, out.OpID = "", "", ""
+			}
 			switch e.Effect {
 			case "remove":
 				out.Hidden = true
@@ -93,8 +108,13 @@ func ComposeItemState(entries []ItemEntry) ItemState {
 			case "set":
 				out.Flags = mergeFlags(out.Flags, e.Flags)
 			}
+			if e.Outcome && e.Effect != "remove" {
+				out.Done, out.Note, out.OpID = e.Action, e.Note, e.OpID
+				out.Failed, out.Reason = "", ""
+			}
 		case ItemFailed:
 			out.Failed, out.Reason, out.OpID = e.Action, e.Reason, e.OpID
+			out.Done, out.Note = "", ""
 		}
 	}
 	return out
@@ -191,6 +211,31 @@ func stringsOf(v interface{}) ([]string, bool) {
 	return out, true
 }
 
+// listSide is the action ids a list shows on one side. A list that
+// declares actions and names neither side would offer none of them, on no
+// client: its first ListMaxPerEdge actions are then on the trailing side,
+// in the order declared. Clients apply the same rule.
+func listSide(list map[string]interface{}, side string) []string {
+	if ids, ok := stringsOf(list[side]); ok {
+		return ids
+	}
+	if _, other := list["leading"]; other {
+		return nil
+	}
+	if _, other := list["trailing"]; other || side != "trailing" {
+		return nil
+	}
+	var ids []string
+	actions, _ := list["actions"].([]interface{})
+	for _, raw := range actions {
+		a, _ := raw.(map[string]interface{})
+		if id, _ := a["id"].(string); id != "" && len(ids) < ListMaxPerEdge {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
 // ListAction looks up actionID as the row itemID of the list nodeID under
 // root offers it. shown are the row's flags as the user sees them (the
 // overlay's, where it has any); nil means the tile's own. code is empty
@@ -221,7 +266,7 @@ func ListAction(root Node, nodeID, itemID, actionID string, shown map[string]boo
 	for _, side := range []string{"leading", "trailing"} {
 		ids, own := stringsOf(item[side])
 		if !own {
-			ids, _ = stringsOf(list[side])
+			ids = listSide(list, side)
 		}
 		if contains(ids, actionID) {
 			offered = true
@@ -402,7 +447,8 @@ type ItemActionResolver interface {
 	// (widgetID "": on all), oldest first.
 	PendingItemActions(widgetID string) ([]PendingItemAction, error)
 	// ResolveItemAction ends one waiting action: done applies its effect
-	// for good, otherwise it failed and reason is shown on the row. It
+	// for good and reason, when given, is shown on the row as what was
+	// done; otherwise it failed and reason is shown on the row. It
 	// returns how the entry stands: "done", "failed", or "already ..." when
 	// it had ended before.
 	ResolveItemAction(opID string, done bool, reason string) (string, error)

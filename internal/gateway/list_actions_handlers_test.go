@@ -350,7 +350,7 @@ func TestListActionChainRefusedAtTheDoor(t *testing.T) {
 
 	// Taken off the list after the tile was saved.
 	h.revoke("file-mail")
-	h.refused("m1", "file", protocol.ItemCodeNotAllowed)
+	h.refused("m1", "file", protocol.ItemCodeNeedsApproval)
 	h.approve("file-mail")
 
 	// The chain file is gone, names a tool that does not exist, or runs
@@ -675,7 +675,7 @@ func TestTapChainPinnedToContent(t *testing.T) {
 		t.Fatalf("reason shown = %q", got)
 	}
 	// Swipe arrival and put are refused the same way.
-	h.refused("m2", "file", protocol.ItemCodeNotAllowed)
+	h.refused("m2", "file", protocol.ItemCodeNeedsApproval)
 	if err := put(); err == nil || !strings.Contains(err.Error(), "changed since the owner approved") {
 		t.Fatalf("put after the edit: %v", err)
 	}

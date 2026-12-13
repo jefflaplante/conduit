@@ -166,6 +166,31 @@ type SimpleConversationResponse struct {
 	Content string `json:"content"`
 	Usage   *Usage `json:"usage"`
 	Steps   int    `json:"steps"`
+	// Unverified is the claim the reply still makes after the claim check
+	// challenged it (claim_check.go); the turn ran no tool.
+	Unverified string `json:"unverified,omitempty"`
+	// noLedger marks a response that does not know what the turn ran (a
+	// reply made silent after a tool chain).
+	noLedger bool
+}
+
+// ToolRecords implements ToolLedger: a simple response ran no tool.
+func (s *SimpleConversationResponse) ToolRecords() []ToolRecord { return nil }
+
+// UnverifiedClaim implements ToolLedger.
+func (s *SimpleConversationResponse) UnverifiedClaim() string { return s.Unverified }
+
+// LedgerOf returns the tool record of a turn's response: the calls, the
+// claim still unverified, and whether the response knows them at all.
+func LedgerOf(resp ConversationResponse) (recs []ToolRecord, unverified string, known bool) {
+	if s, ok := resp.(*SimpleConversationResponse); ok && s.noLedger {
+		return nil, "", false
+	}
+	l, ok := resp.(ToolLedger)
+	if !ok {
+		return nil, "", false
+	}
+	return l.ToolRecords(), l.UnverifiedClaim(), true
 }
 
 func (s *SimpleConversationResponse) GetContent() string {

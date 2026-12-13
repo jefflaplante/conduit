@@ -2,6 +2,7 @@ package surface
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -162,6 +163,26 @@ const MaxHomeSpan = 4
 
 func (h *Hub) ApplyHome(op *Op) (*Result, error) {
 	return h.applyHome(op, false)
+}
+
+// CheckHomeOp reports why a put or patch on the home screen would not be
+// saved, leaving aside whether the chains its list actions name are
+// approved: the same checks as ApplyHome, with nothing stored or sent. It
+// is asked before the owner is prompted to approve a chain, so that an
+// approval is never spent on a tile that is then refused.
+func (h *Hub) CheckHomeOp(op *Op) error {
+	if op == nil {
+		return fmt.Errorf("surface: nil op")
+	}
+	if op.Op != OpWidgetPut && op.Op != OpWidgetPatch {
+		return nil
+	}
+	check := *op // the check fills in a copy, never the op to apply
+	check.CheckOnly = true
+	if _, err := h.applyHome(&check, false); err != nil && !errors.Is(err, errCheckOnly) {
+		return err
+	}
+	return nil
 }
 
 // DismissHome closes a home tile on the user's behalf, without an agent

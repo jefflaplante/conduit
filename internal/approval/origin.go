@@ -15,7 +15,10 @@
 // all import it.
 package approval
 
-import "context"
+import (
+	"context"
+	"time"
+)
 
 // Choice is an optional quick-reply button offered alongside a prompt. Reply
 // is the exact text the button sends back as if the human typed it.
@@ -67,6 +70,10 @@ type Notice struct {
 	// result, answered), so a rich client can attach it to the card
 	// without parsing Text.
 	Code string
+	// ExpiresAt, on a prompt, is when the ticket stops taking an answer,
+	// so a rich client can count down instead of showing the fixed
+	// "Expires in ..." words of Text.
+	ExpiresAt time.Time
 	// Decision, Resolving, By and Reason describe the ticket's state on a
 	// result or answered notice: Resolving is true while an approved
 	// action is still running; By is the answering client's name ("" when

@@ -298,6 +298,10 @@ type CommandResponse struct {
 	MessageID string `json:"message_id,omitempty"`
 	// ApprovalCode ("approval" on live connections): the code to answer.
 	ApprovalCode string `json:"approval_code,omitempty"`
+	// ApprovalExpiresAt (an approval prompt on live connections): when the
+	// prompt stops taking an answer, RFC 3339 UTC. The response text says
+	// the same in words fixed when it was written.
+	ApprovalExpiresAt string `json:"approval_expires_at,omitempty"`
 	// Truncated (a prompt in a catch-up): its text was cut to 4 KiB.
 	Truncated bool `json:"truncated,omitempty"`
 	// threads.live.v1 (messages_threads_live.go); omitted when empty.

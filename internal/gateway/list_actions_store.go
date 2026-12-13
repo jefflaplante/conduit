@@ -58,9 +58,37 @@ const (
 	itemChainGateReason = "Its chain needs your approval again"
 )
 
+// showsOutcome reports whether a row says that this entry was carried out
+// once it is done: the action leaves the row in view and something away
+// from the tile did the work (the agent, a chain, a publish). A local
+// action, and any remove, shows on the row by itself.
+func (e itemEntry) showsOutcome() bool {
+	switch e.Tier {
+	case itemTierAgent:
+		return e.Effect != "remove"
+	case itemTierChain, itemTierMQTT:
+		return e.Effect != "remove" && e.Effect != "set"
+	}
+	return false
+}
+
+// settledWhenDone reports whether a done entry has nothing left to say
+// about its row: a keep that shows no outcome.
+func (e itemEntry) settledWhenDone() bool {
+	return e.Effect != "remove" && e.Effect != "set" && !e.showsOutcome()
+}
+
 func (e itemEntry) overlay() surface.ItemEntry {
 	out := surface.ItemEntry{OpID: e.OpID, Action: e.Action, Effect: e.Effect, Flags: e.Flags, State: e.State}
 	out.Wait = e.Tier == itemTierAgent
+	if e.State == surface.ItemDone && e.showsOutcome() {
+		out.Outcome = true
+		if e.Tier == itemTierAgent {
+			// The agent's own note, written for the owner and bounded
+			// (cleanAgentNote). Other tiers keep no text for a success.
+			out.Note = e.Error
+		}
+	}
 	if e.State == surface.ItemFailed {
 		out.Reason = itemFailedReason
 		switch {
@@ -159,6 +187,7 @@ func (q *itemQueue) get(opID string) (*itemEntry, error) {
 // stored entry is returned and nothing changes. code is busy when the row
 // has a remove waiting, unknown_item when a remove on it was done (the row
 // is hidden). An earlier failure on the row is settled: this is the retry.
+// So is the outcome a finished action left on the row.
 func (q *itemQueue) enqueue(e itemEntry) (existing *itemEntry, code string, err error) {
 	db, err := q.handle()
 	if err != nil {
@@ -198,7 +227,8 @@ func (q *itemQueue) enqueue(e itemEntry) (existing *itemEntry, code string, err 
 		return nil, code, nil
 	}
 	if _, err := tx.Exec(`UPDATE surface_item_actions SET settled = 1
-		WHERE widget_id = ? AND node_id = ? AND item_id = ? AND state = 'failed'`, e.WidgetID, e.NodeID, e.ItemID); err != nil {
+		WHERE widget_id = ? AND node_id = ? AND item_id = ? AND settled = 0
+		AND (state = 'failed' OR (state = 'done' AND effect NOT IN ('remove', 'set')))`, e.WidgetID, e.NodeID, e.ItemID); err != nil {
 		return nil, "", err
 	}
 	flags := ""
@@ -282,7 +312,9 @@ func (q *itemQueue) claimDue() ([]itemEntry, error) {
 }
 
 // finish records how a claimed entry ended: done or failed. A finished
-// keep changes nothing about its row any more and is settled at once.
+// keep that shows no outcome changes nothing about its row any more and is
+// settled at once; one that does is settled like a finished remove, when
+// its time is up (expireItemTombstones).
 func (q *itemQueue) finish(e itemEntry, state, errText string) error {
 	db, err := q.handle()
 	if err != nil {
@@ -291,7 +323,7 @@ func (q *itemQueue) finish(e itemEntry, state, errText string) error {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	settled := 0
-	if state == surface.ItemDone && e.Effect != "remove" && e.Effect != "set" {
+	if state == surface.ItemDone && e.settledWhenDone() {
 		settled = 1
 	}
 	_, err = db.Exec(`UPDATE surface_item_actions

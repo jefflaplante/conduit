@@ -192,3 +192,31 @@ func TestSetup_CustomPort(t *testing.T) {
 		t.Errorf("expected port 19999 in URL, got %q", content.MCPServers["conduit"].URL)
 	}
 }
+
+// The repository's own .mcp.json is the file a gateway with the default MCP
+// port and auth on writes. A gateway whose claude-code working_dir is its
+// checkout merges its entry into that tracked file at every start; were the
+// two to differ, the checkout would be modified for as long as it runs.
+func TestSetup_LeavesTheRepositoryFileUnchanged(t *testing.T) {
+	tracked, err := os.ReadFile(filepath.Join("..", "..", ".mcp.json"))
+	if err != nil {
+		t.Skipf("no .mcp.json at the repository root: %v", err)
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, ".mcp.json")
+	if err := os.WriteFile(path, tracked, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mgr := NewMCPConfigManager(dir, 18791)
+	mgr.SetAuthHeader(true)
+	if err := mgr.Setup(); err != nil {
+		t.Fatalf("Setup() error: %v", err)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != string(tracked) {
+		t.Fatalf(".mcp.json at the repository root is not what Setup writes.\nSetup wrote:\n%s\ntracked:\n%s", got, tracked)
+	}
+}

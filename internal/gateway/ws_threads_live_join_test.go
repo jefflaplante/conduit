@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"conduit/internal/ai"
 	"conduit/internal/approval"
@@ -199,11 +200,15 @@ func TestLiveJoin_StarterGone(t *testing.T) {
 	if lf[1]["approval_code"] != tk.Code {
 		t.Fatalf("live heir prompt = %v", lf[1])
 	}
+	// The prompt says when it stops taking an answer, for a countdown.
+	if at, _ := lf[1]["approval_expires_at"].(string); at == "" || at != tk.ExpiresAt.UTC().Format(time.RFC3339) {
+		t.Fatalf("live heir prompt expires at %q, ticket at %v", at, tk.ExpiresAt)
+	}
 	of := turnFrames(t, old)
 	if types := liveTypes(of); types != "stream_delta,command_response,stream_delta,stream_end" {
 		t.Fatalf("non-live heir frames = %s", types)
 	}
-	if of[1]["approval_code"] != nil || of[1]["seq"] != nil || !strings.HasPrefix(of[1]["response"].(string), "APPROVAL NEEDED") {
+	if of[1]["approval_code"] != nil || of[1]["approval_expires_at"] != nil || of[1]["seq"] != nil || !strings.HasPrefix(of[1]["response"].(string), "APPROVAL NEEDED") {
 		t.Fatalf("non-live heir prompt = %v", of[1])
 	}
 	for _, f := range turnFrames(t, bot) {

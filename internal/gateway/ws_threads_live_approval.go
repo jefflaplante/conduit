@@ -114,6 +114,9 @@ func (g *Gateway) wsApprovalNotifier(client *Client, sessionKey string) approval
 		switch {
 		case n.Kind == approval.NoticePrompt && n.Code != "":
 			msg.ApprovalCode = n.Code
+			if !n.ExpiresAt.IsZero() {
+				msg.ApprovalExpiresAt = n.ExpiresAt.UTC().Format(time.RFC3339)
+			}
 			if lt := g.liveTurns().get(sessionKey); lt != nil && lt.starter == client && lt.deliver(msg) {
 				return nil // numbered with the turn, mirrored and kept for catch-up
 			}

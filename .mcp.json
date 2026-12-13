@@ -4,7 +4,7 @@
       "type": "http",
       "url": "http://127.0.0.1:18791/mcp",
       "headers": {
-        "Authorization": "Bearer ${CONDUIT_MCP_TOKEN}"
+        "Authorization": "Bearer ${CONDUIT_MCP_TOKEN:-}"
       }
     }
   }

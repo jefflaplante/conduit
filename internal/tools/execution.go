@@ -90,6 +90,11 @@ type ConversationResponse struct {
 	Steps       int                `json:"steps"`
 	ToolResults []*ExecutionResult `json:"tool_results,omitempty"`
 	ChainDepth  int                `json:"chain_depth"`
+	// Ledger is every tool call of the turn as the gateway saw it, and
+	// Unverified the claim the final reply still makes that no call in it
+	// backs (quoted; "" when none). See turn_ledger.go.
+	Ledger     []ai.ToolRecord `json:"ledger,omitempty"`
+	Unverified string          `json:"unverified,omitempty"`
 }
 
 // NewExecutionEngine creates a new tool execution engine.

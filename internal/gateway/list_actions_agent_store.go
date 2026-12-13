@@ -111,7 +111,7 @@ func (q *itemQueue) resolveAgent(opID, state, reason string) (*itemEntry, bool, 
 		return e, false, errNotAgentAction
 	}
 	settled := 0
-	if state == surface.ItemDone && e.Effect != "remove" && e.Effect != "set" {
+	if state == surface.ItemDone && e.settledWhenDone() {
 		settled = 1
 	}
 	res, err := db.Exec(`UPDATE surface_item_actions
@@ -154,6 +154,15 @@ func cleanAgentReason(s string) string {
 		return itemFailedReason
 	}
 	return s
+}
+
+// cleanAgentNote is what the agent said it did, as a row shows it: one
+// line, bounded, and empty when it said nothing.
+func cleanAgentNote(s string) string {
+	if strings.TrimSpace(s) == "" {
+		return ""
+	}
+	return cleanAgentReason(s)
 }
 
 // itemResolver is the agent's side of the queue (surface.ItemActionResolver).
@@ -205,7 +214,7 @@ func (r itemResolver) ResolveItemAction(opID string, done bool, reason string) (
 	}
 	state, text := surface.ItemFailed, cleanAgentReason(reason)
 	if done {
-		state, text = surface.ItemDone, ""
+		state, text = surface.ItemDone, cleanAgentNote(reason)
 		if known.State == surface.ItemQueued || known.State == surface.ItemClaimed {
 			// As the worker does for the other tiers: the effect goes
 			// into the stored tile before the entry is marked.

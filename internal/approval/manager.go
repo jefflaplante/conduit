@@ -495,9 +495,10 @@ func promptNotice(t Ticket, a Action, ttl time.Duration, requestText string) Not
 		t.Code, t.Code, ttl.Round(time.Second), t.ExpiresAt.Format("15:04:05"))
 	b.WriteString("\nOnly you can approve this; the agent cannot.")
 	return Notice{
-		Text: b.String(),
-		Kind: NoticePrompt,
-		Code: t.Code,
+		Text:      b.String(),
+		Kind:      NoticePrompt,
+		Code:      t.Code,
+		ExpiresAt: t.ExpiresAt,
 		Choices: []Choice{
 			{Label: "Approve", Reply: "YES " + t.Code},
 			{Label: "Deny", Reply: "NO " + t.Code},

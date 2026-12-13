@@ -17,8 +17,9 @@ import (
 // A tap runs a chain with nobody to ask, so the owner approves each chain
 // once and the approval is bound to the chain's content
 // (internal/tapchain). A put or patch in the owner's own live turn that
-// names a chain without a matching approval asks for one here; the tile is
-// written when the owner says yes. Any other turn (a scheduled refresh, a
+// names a chain without a matching approval asks for one here, once the
+// rest of the tile has passed every other check; the tile is written when
+// the owner says yes. Any other turn (a scheduled refresh, a
 // wake) is never prompted: its put succeeds when every chain is approved
 // and is refused by the scene check otherwise.
 
@@ -65,6 +66,11 @@ func applyHomeChains(ctx context.Context, hub *surface.Hub, approvals approval.R
 	if !principal.IsOwner(ctx) || !shareLiveTurn(ctx) {
 		// Nobody to ask: the scene check refuses it with the reason.
 		return applyHome(ctx, hub, what, op)
+	}
+	// Everything else about the tile first: a prompt is raised only for a
+	// put that the owner's yes would save.
+	if err := hub.CheckHomeOp(op); err != nil {
+		return failure("invalid_scene", err.Error()+" (the owner was not asked to approve "+strings.Join(names, ", ")+": fix the tile and put it again)")
 	}
 	sorted := make([]string, 0, len(need))
 	for name := range need {
