@@ -353,6 +353,7 @@ var fieldDocs = map[string]string{
 	"config.ToolPolicyConfig.Mode":                         "Mode is \"shadow\" (record decisions, block nothing; the default) or \"off\". Enforcement arrives with phase 2.",
 	"config.ToolPolicyConfig.OwnerTargets":                 "OwnerTargets are the owner's own chats as \"channel:id\" (\"telegram:123456789\"); a message to one is message.self. Empty means the telegram chat IDs of agent_heartbeat.alert_targets.",
 	"config.ToolPolicyConfig.Recipients":                   "Recipients lists targets an ask-class action may reach without asking, per class or prefix, e.g. {\"email.send.agent\": [\"owner@example.com\"]}.",
+	"config.ToolsConfig.ClaimCheckOff":                     "Turn off the claim check: by default a reply that reports a finished action no tool call of the turn did is sent back to the model once, and marked unverified if it still says so",
 	"config.ToolsConfig.MaxToolChains":                     "Maximum tool calls in a chain before stopping",
 	"config.ToolsConfig.MaxToolResultChars":                "Maximum chars in tool result content (default 8192)",
 	"config.ToolsConfig.Web":                               "conduit-31jg.7: outbound fetch (SSRF) policy",

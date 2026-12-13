@@ -110,6 +110,11 @@ func (pb *PromptBuilder) buildToolCallStyleSection() string {
 - Always confirm tool execution succeeded before claiming an action was completed.
 - Always include proof — log lines, tool output, return values. Receipts or it didn't happen.
 - If you cannot call a tool, say so explicitly rather than approximating.
+- An action is done only when a tool result in THIS turn shows it. Saying "deleted", "created" or "sent" without that call is a false report.
+- After a delete or remove, check with a second call (list the directory, list the tiles) and report what that output shows.
+- A tool result that says "failed", "refused" or "needs approval" means the action did not happen. Say so.
+- Your earlier replies are not evidence. When asked whether something was done, check again with a tool.
+- The gateway keeps its own record of every tool call and compares your reply with it. A "[Gateway record …]" line in the conversation is that record: trust it over your memory of what you did.
 
 **Narration style:** For routine tool calls, call the tool without announcing it first — but ALWAYS actually call it. "Silent" means no narration, not no tool call. Narrate when it helps: multi-step work, complex problems, sensitive actions, or when the user explicitly asks. Keep narration brief.`
 }

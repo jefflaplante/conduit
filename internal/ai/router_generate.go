@@ -217,6 +217,14 @@ func (r *Router) generateResponseWithToolsLocked(ctx context.Context, session *s
 		response.Usage.PromptTokens, response.Usage.CompletionTokens,
 		len(response.Content), len(response.ToolCalls))
 
+	// Claim check: a first reply without tool calls that reports a finished
+	// action is sent back once (claim_check.go).
+	var challenged bool
+	response, challenged = challengeFirstReply(ctx, provider, req, response, "initial")
+	if challenged {
+		ctx = WithClaimChallenged(ctx)
+	}
+
 	// Process response through agent system
 	if r.agentSystem != nil {
 		processed, err := r.agentSystem.ProcessResponse(ctx, response)
@@ -260,9 +268,10 @@ func (r *Router) generateResponseWithToolsLocked(ctx context.Context, session *s
 
 	// No tools called or no execution engine - return simple response
 	simple := &SimpleConversationResponse{
-		Content: response.Content,
-		Usage:   &response.Usage,
-		Steps:   1,
+		Content:    response.Content,
+		Usage:      &response.Usage,
+		Steps:      1,
+		Unverified: unverifiedAfterChallenge(challenged, response.Content),
 	}
 	r.recordUsageToStore(session, simple)
 	return simple, nil
@@ -344,9 +353,10 @@ func (r *Router) processSilentPatterns(response ConversationResponse) Conversati
 	if silent {
 		log.Printf("[Router] Silent response pattern detected (suppressing)")
 		return &SimpleConversationResponse{
-			Content: "",
-			Usage:   response.GetUsage(),
-			Steps:   response.GetSteps(),
+			Content:  "",
+			Usage:    response.GetUsage(),
+			Steps:    response.GetSteps(),
+			noLedger: true,
 		}
 	}
 

@@ -31,6 +31,12 @@ type turnState struct {
 	depth      int
 	chainStart time.Time
 	budget     *turnBudget // trackers (budget.chain), usage, extensions, deep-chain telemetry
+
+	// ledger is the gateway's record of every tool call of the turn, and
+	// claimChallenged whether the reply was already sent back once for
+	// reporting an action the ledger does not back (turn_ledger.go).
+	ledger          []ai.ToolRecord
+	claimChallenged bool
 }
 
 // request builds the round's provider request over the current history.
@@ -102,6 +108,8 @@ func (e *ExecutionEngine) HandleToolCallFlow(
 		resp:       initialResp,
 		chainStart: time.Now(),
 		budget:     tb,
+		// The router challenges a first reply without tool calls itself.
+		claimChallenged: ai.ClaimChallenged(ctx),
 	}
 	return e.runToolLoop(withChainState(ctx, tb.chain), ts)
 }
@@ -129,7 +137,7 @@ func (e *ExecutionEngine) runToolLoop(ctx context.Context, ts *turnState) (*Conv
 		}
 		// A member whose spend reached a cap during this turn stops here.
 		if msg := roundGuardStop(ctx); msg != "" {
-			return &ConversationResponse{Content: msg, Usage: ts.budget.usageSnapshot(), Steps: depth + 1, ChainDepth: depth}, nil
+			return &ConversationResponse{Content: msg, Usage: ts.budget.usageSnapshot(), Steps: depth + 1, ChainDepth: depth, Ledger: ts.ledger}, nil
 		}
 
 		e.logChainDepth(depth, tb) // conduit-8ba7 sunset: log-only telemetry
@@ -154,6 +162,7 @@ func (e *ExecutionEngine) runToolLoop(ctx context.Context, ts *turnState) (*Conv
 			}
 		}
 		tb.markRound(ts.resp.ToolCalls, anySuccess, time.Now())
+		ts.ledger = appendLedger(ts.ledger, toolResults)
 
 		for _, result := range toolResults {
 			ts.history = append(ts.history, ai.ChatMessage{
@@ -199,6 +208,30 @@ func (e *ExecutionEngine) runToolLoop(ctx context.Context, ts *turnState) (*Conv
 		}
 
 		if len(resp.ToolCalls) == 0 {
+			// Claim check: a final reply that reports an action no call of
+			// the turn backs goes back to the model once, with the ledger.
+			// It may then make the calls (the loop goes on) or correct
+			// itself. The challenge stays in the turn's history.
+			if phrase := ts.claimVerdict(resp.Content); phrase != "" {
+				log.Printf("[ExecutionEngine] claim check: final reply reports %q, not backed by this turn's %d tool calls; challenging once", phrase, len(ts.ledger))
+				rejected := resp.Content
+				ts.advance(req, guidanceAt, resp) // settle history (drops the guidance slot)
+				ts.challengeClaim(rejected, phrase)
+				creq := ts.request()
+				cresp, cerr := e.roundTrip(ctx, ts.provider, creq, ts.depth, tb)
+				switch {
+				case cerr != nil:
+					// The challenge call failed: deliver the reply we have,
+					// marked, instead of failing a turn whose tools ran.
+					log.Printf("[ExecutionEngine] claim check: challenge call failed (%v); delivering the reply with a note", cerr)
+				case len(cresp.ToolCalls) > 0:
+					ts.advance(creq, -1, cresp)
+					continue
+				default:
+					resp = cresp
+				}
+				depth = ts.depth
+			}
 			// conduit-31jg.15: usage is the whole turn, not the last two calls.
 			return &ConversationResponse{
 				Content:     resp.Content,
@@ -206,6 +239,8 @@ func (e *ExecutionEngine) runToolLoop(ctx context.Context, ts *turnState) (*Conv
 				Steps:       2 + depth, // Initial + final + any chained steps
 				ToolResults: toolResults,
 				ChainDepth:  depth,
+				Ledger:      ts.ledger,
+				Unverified:  ts.unverified(resp.Content),
 			}, nil
 		}
 		ts.advance(req, guidanceAt, resp)
@@ -275,6 +310,7 @@ func (e *ExecutionEngine) chainLimitResponse(ts *turnState, limit int) *Conversa
 		Usage:      ts.budget.usageSnapshot(), // conduit-31jg.15
 		Steps:      depth + 1,
 		ChainDepth: depth,
+		Ledger:     ts.ledger,
 	}
 }
 

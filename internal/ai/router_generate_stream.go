@@ -116,6 +116,14 @@ func (r *Router) GenerateResponseStreaming(ctx context.Context, session *session
 	// with the final content).
 	response = ContinueLengthTruncated(ctx, provider, req, response, "streaming")
 
+	// Claim check, as on the non-streaming path. The second reply is not
+	// streamed: the gateway replaces the streamed text with the final content.
+	var challenged bool
+	response, challenged = challengeFirstReply(ctx, provider, req, response, "streaming")
+	if challenged {
+		ctx = WithClaimChallenged(ctx)
+	}
+
 	// Process response through agent system (same as non-streaming path)
 	if r.agentSystem != nil {
 		processed, err := r.agentSystem.ProcessResponse(ctx, response)
@@ -149,9 +157,10 @@ func (r *Router) GenerateResponseStreaming(ctx context.Context, session *session
 
 	// No tool calls - return simple streaming response
 	simple := &SimpleConversationResponse{
-		Content: response.Content,
-		Usage:   &response.Usage,
-		Steps:   1,
+		Content:    response.Content,
+		Usage:      &response.Usage,
+		Steps:      1,
+		Unverified: unverifiedAfterChallenge(challenged, response.Content),
 	}
 	r.recordUsageToStore(session, simple)
 	return simple, nil
