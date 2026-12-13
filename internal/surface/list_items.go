@@ -211,6 +211,31 @@ func stringsOf(v interface{}) ([]string, bool) {
 	return out, true
 }
 
+// listSide is the action ids a list shows on one side. A list that
+// declares actions and names neither side would offer none of them, on no
+// client: its first ListMaxPerEdge actions are then on the trailing side,
+// in the order declared. Clients apply the same rule.
+func listSide(list map[string]interface{}, side string) []string {
+	if ids, ok := stringsOf(list[side]); ok {
+		return ids
+	}
+	if _, other := list["leading"]; other {
+		return nil
+	}
+	if _, other := list["trailing"]; other || side != "trailing" {
+		return nil
+	}
+	var ids []string
+	actions, _ := list["actions"].([]interface{})
+	for _, raw := range actions {
+		a, _ := raw.(map[string]interface{})
+		if id, _ := a["id"].(string); id != "" && len(ids) < ListMaxPerEdge {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
 // ListAction looks up actionID as the row itemID of the list nodeID under
 // root offers it. shown are the row's flags as the user sees them (the
 // overlay's, where it has any); nil means the tile's own. code is empty
@@ -241,7 +266,7 @@ func ListAction(root Node, nodeID, itemID, actionID string, shown map[string]boo
 	for _, side := range []string{"leading", "trailing"} {
 		ids, own := stringsOf(item[side])
 		if !own {
-			ids, _ = stringsOf(list[side])
+			ids = listSide(list, side)
 		}
 		if contains(ids, actionID) {
 			offered = true
