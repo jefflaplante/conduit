@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"log"
+	"slices"
 	"sync"
 	"sync/atomic"
 )
@@ -52,7 +53,7 @@ func (c *Config) warnDeprecatedKeys() {
 	if unroutedAlertTargets(c.AgentHeartbeat.AlertTargets) {
 		warnDeprecatedOnce("agent_heartbeat.alert_targets",
 			"agent_heartbeat.alert_targets: only the first target's telegram chat_id is used (as the heartbeat "+
-				"job's delivery target); further targets, non-telegram types and severity filters are reserved "+
+				"job's delivery target); further targets, non-telegram types and severity lists that leave a level out are reserved "+
 				"and do not route alerts (conduit-31jg.73)")
 	}
 }
@@ -64,8 +65,24 @@ func unroutedAlertTargets(targets []AlertTarget) bool {
 	if len(targets) == 0 {
 		return false
 	}
-	if len(targets) > 1 || targets[0].Type != "telegram" || len(targets[0].Severity) > 0 {
+	if len(targets) > 1 || targets[0].Type != "telegram" {
 		return true
+	}
+	return filtersSeverity(targets[0].Severity)
+}
+
+// filtersSeverity reports whether a target's severity list leaves a level
+// out. AlertTarget.Validate requires at least one level, so a non-empty
+// list alone says nothing: only a list that omits a level asks for a filter,
+// and no filter is applied.
+func filtersSeverity(levels []string) bool {
+	if len(levels) == 0 {
+		return false
+	}
+	for _, want := range alertSeverities {
+		if !slices.Contains(levels, want) {
+			return true
+		}
 	}
 	return false
 }
