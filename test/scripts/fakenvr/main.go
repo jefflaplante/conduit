@@ -31,11 +31,25 @@ func main() {
 	rtspAddr := flag.String("rtsp", "127.0.0.1:19441", "address of the RTSPS server")
 	clip := flag.String("clip", "", "Annex B H.264 file to loop instead of the built-in clip")
 	fps := flag.Int("fps", 0, "frames per second of -clip (default: the built-in clip's)")
+	audio := flag.String("audio", "aac", "audio track of every camera: aac, opus, g711 or none")
 	flag.Parse()
 
 	// Snapshots show the time they were taken, so a client's refresh can
 	// be seen.
 	opt := cameratest.Options{HTTPAddr: *httpAddr, RTSPAddr: *rtspAddr, FPS: *fps, Snapshot: clockJPEG}
+	switch *audio {
+	case "aac":
+		opt.Audio = cameratest.AudioAAC
+	case "opus":
+		opt.Audio = cameratest.AudioOpus
+	case "g711":
+		opt.Audio = cameratest.AudioG711
+	case "none":
+		opt.Audio = cameratest.AudioNone
+	default:
+		fmt.Fprintln(os.Stderr, "fakenvr: -audio must be aac, opus, g711 or none")
+		os.Exit(2)
+	}
 	if *clip != "" {
 		data, err := os.ReadFile(*clip)
 		if err != nil {

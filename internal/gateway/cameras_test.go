@@ -17,6 +17,7 @@ import (
 	"conduit/internal/camera/cameratest"
 	"conduit/internal/members"
 	"conduit/internal/protocol"
+	"conduit/internal/surface"
 )
 
 const testCam = "cam0000000000000000000001"
@@ -392,5 +393,63 @@ func TestMembersLeaveTheOwnerAStream(t *testing.T) {
 	// Both run now: the member may join the one the owner started.
 	if status, _, _ := cameraGet(t, srv.URL, "/api/cameras/"+cam2+"/live/index.m3u8", kid); status != http.StatusOK {
 		t.Fatalf("member joining a running stream = %d", status)
+	}
+}
+
+// A camera on a tile the owner shares is drawn for a member with the
+// cameras switch and is "Unavailable" without it, and the member's home
+// screen is sent again when the switch changes.
+func TestMemberHomeCameraTilesFollowTheSwitch(t *testing.T) {
+	cam, _ := cameraGateway(t)
+	ph := newPagesHarness(t)
+	wireMemberHome(ph)
+	ph.gw.cameras = cam.cameras
+	root := enableTestMembers(t, ph.gw, "m_kid")
+	setMemberHome(t, root, "m_kid", true, nil)
+	if _, err := ph.hub.ApplyHome(&surface.Op{Op: surface.OpWidgetPut, Widget: &surface.Widget{ID: "door", Title: "Front door",
+		Root: surface.Node{"type": "camera", "camera": testCam, "label": "Front door"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ph.hub.ShareHome("door", true); err != nil {
+		t.Fatal(err)
+	}
+	kid := memberHomeClient(ph.gw, "kid-conn", "m_kid", true)
+	ph.gw.sendGatewayInfo(kid)
+	lastHome := func() string {
+		t.Helper()
+		deadline := time.Now().Add(2 * time.Second)
+		last := ""
+		for time.Now().Before(deadline) {
+			for _, f := range frames(kid) {
+				if strings.Contains(f, `"surface_op"`) && strings.Contains(f, `"scope":"home"`) {
+					last = f
+				}
+			}
+			if last != "" {
+				return last
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatal("no home frame was sent")
+		return ""
+	}
+
+	ph.gw.sendMemberHome(kid)
+	if home := lastHome(); strings.Contains(home, testCam) || !strings.Contains(home, surface.UnavailableText) {
+		t.Fatalf("without the switch the home names the camera: %s", home)
+	}
+	if err := setMemberCameras(t, root, "m_kid", true); err != nil {
+		t.Fatal(err)
+	}
+	ph.gw.resendGatewayInfo(kid)
+	if home := lastHome(); !strings.Contains(home, `"type":"camera"`) || !strings.Contains(home, testCam) {
+		t.Fatalf("with the switch the home lacks the camera: %s", home)
+	}
+	if err := setMemberCameras(t, root, "m_kid", false); err != nil {
+		t.Fatal(err)
+	}
+	ph.gw.resendGatewayInfo(kid)
+	if home := lastHome(); strings.Contains(home, testCam) || !strings.Contains(home, surface.UnavailableText) {
+		t.Fatalf("after the switch went off the home still names the camera: %s", home)
 	}
 }
