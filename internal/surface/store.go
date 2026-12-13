@@ -2,6 +2,7 @@ package surface
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -107,6 +108,10 @@ type Op struct {
 	// rows of its lists are the stored ones, not a new version from the
 	// agent, so it says nothing about which rows still exist. Never sent.
 	Restated bool `json:"-"`
+	// CheckOnly stops the op once everything about it but the chains its
+	// list actions name has been validated: nothing is stored
+	// (Hub.CheckHomeOp).
+	CheckOnly bool `json:"-"`
 }
 
 type sessionState struct {
@@ -160,9 +165,15 @@ func (s *Store) tapChainGate() TapChainGate {
 	return s.tapChain
 }
 
+// errCheckOnly ends a CheckOnly op that would otherwise have been stored.
+var errCheckOnly = errors.New("surface: checked only")
+
 // checkWritten is the part of validating a written scene that depends on
 // the owner's config.
 func (s *Store) checkWritten(op *Op, root Node) error {
+	if op.CheckOnly {
+		return errCheckOnly
+	}
 	if op.Restated {
 		return nil
 	}

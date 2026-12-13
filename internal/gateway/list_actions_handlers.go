@@ -157,9 +157,9 @@ func (g *Gateway) planItemHandler(decl surface.ListActionDecl, itemID, opID stri
 		case v.Chain == nil:
 			return itemTierChain, "", protocol.ItemCodeUnavailable, "chain_invalid"
 		case v.Changed:
-			return itemTierChain, "", protocol.ItemCodeNotAllowed, "chain_changed"
+			return itemTierChain, "", protocol.ItemCodeNeedsApproval, "chain_changed"
 		case v.Reason != "":
-			return itemTierChain, "", protocol.ItemCodeNotAllowed, "chain_not_approved"
+			return itemTierChain, "", protocol.ItemCodeNeedsApproval, "chain_not_approved"
 		}
 		raw, _ := json.Marshal(map[string]string{"chain": decl.Chain})
 		return itemTierChain, string(raw), "", ""

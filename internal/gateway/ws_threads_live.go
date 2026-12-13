@@ -302,6 +302,7 @@ func plain(msg interface{}) interface{} {
 	if cr, ok := msg.(*protocol.CommandResponse); ok && cr.ApprovalCode != "" {
 		cp := *cr
 		cp.ApprovalCode = ""
+		cp.ApprovalExpiresAt = ""
 		return &cp
 	}
 	return msg

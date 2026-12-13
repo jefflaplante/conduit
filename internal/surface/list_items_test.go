@@ -1,6 +1,7 @@
 package surface
 
 import (
+	"fmt"
 	"reflect"
 	"testing"
 )
@@ -147,3 +148,30 @@ type countingHome struct {
 
 func (c *countingHome) LoadHome() ([]*Widget, error) { return nil, nil }
 func (c *countingHome) SaveHome([]*Widget) error     { c.saves++; return nil }
+
+// A list that declares actions and names neither side would offer none:
+// its first actions are on the trailing side. Naming either side, even as
+// an empty list, turns that off, and a row's own sides still replace it.
+func TestListActionsWithNoSideNamedAreTrailing(t *testing.T) {
+	const tile = `{"type":"list","id":"rows","actions":[
+	  {"id":"a","label":"A","local":true},{"id":"b","label":"B","local":true},
+	  {"id":"c","label":"C","local":true},{"id":"d","label":"D","local":true}]%s,
+	 "items":[{"id":"r1","title":"Acme"},{"id":"r2","title":"Rex","trailing":["d"]}]}`
+	bare := mustNode(t, fmt.Sprintf(tile, ""))
+	for action, code := range map[string]string{"a": "", "c": "", "d": ItemCodeNotOffered} {
+		if _, got := ListAction(bare, "rows", "r1", action, nil); got != code {
+			t.Errorf("no side named, %s: %q, want %q", action, got, code)
+		}
+	}
+	if _, got := ListAction(bare, "rows", "r2", "a", nil); got != ItemCodeNotOffered {
+		t.Errorf("the row's own side did not replace the default: %q", got)
+	}
+	if _, got := ListAction(bare, "rows", "r2", "d", nil); got != "" {
+		t.Errorf("the row's own side: %q", got)
+	}
+	for name, sides := range map[string]string{"leading only": `,"leading":["b"]`, "empty trailing": `,"trailing":[]`} {
+		if _, got := ListAction(mustNode(t, fmt.Sprintf(tile, sides)), "rows", "r1", "a", nil); got != ItemCodeNotOffered {
+			t.Errorf("%s: a side was named, yet the default applied: %q", name, got)
+		}
+	}
+}

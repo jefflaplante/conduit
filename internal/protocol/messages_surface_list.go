@@ -63,6 +63,10 @@ const (
 	// this action run from a tap (a publish that would need approval, a
 	// chain not in surface.list.tap_chains).
 	ItemCodeNotAllowed = "not_allowed"
+	// ItemCodeNeedsApproval: the action's chain is not approved for taps as
+	// it now stands (the approval was revoked, or the chain's file changed
+	// since). The owner can cure it: approve the chain again.
+	ItemCodeNeedsApproval = "needs_approval"
 )
 
 // SurfaceItemResult answers a surface_item_action or surface_item_undo.
