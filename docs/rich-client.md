@@ -2205,6 +2205,15 @@ same user's), so a client that reconnects mid-turn picks the stream up
 where it is. `stream_end` carries the whole reply, so deltas missed in
 between do not matter.
 
+A `stream_delta` is not one model token. The gateway holds reply text for
+up to 25 ms, so a fast stream arrives as at most one `stream_delta` per
+interval, each carrying everything the model wrote since the last one;
+the first text after a pause is sent at once. Its `t_ms` is the time the
+frame was sent, not the time its first token arrived. On a turn that
+calls tools, the text of every model round is streamed, each later
+round's set off from the earlier text by a blank line. The `stream_end`
+content is the reply and replaces whatever was streamed.
+
 A client that does not read fast enough loses `stream_delta` frames
 quietly. If any other frame cannot be queued for it, the gateway closes
 the connection (close code 1013) instead of leaving it with a hole it
