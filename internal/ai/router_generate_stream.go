@@ -77,13 +77,19 @@ func (r *Router) GenerateResponseStreaming(ctx context.Context, session *session
 		Tools:     tools,
 		MaxTokens: r.chainMaxTokens(),
 	}
+	// The turn's rounds share one stream, so the tool loop can stream the
+	// rounds after a tool call too (turn_stream.go).
+	turnStream := NewTurnStream(onDelta)
+	if turnStream == nil {
+		turnStream = NewTurnStream(func(string, bool) {})
+	}
 	// Call streaming API via the provider-agnostic interface.
 	// conduit-31jg.18: recovery attempts carry (provider, model) as a pair,
 	// and the stream tracker mutes retry deltas once text has reached the
 	// client, so a replayed generation never duplicates streamed text.
 	response, served, _, err := r.callWithRecovery(ctx,
 		providerRoute{name: providerName, provider: streamingProvider, model: req.Model},
-		req, recoveryOpts{phase: "streaming", quotaFallbackNeedsModel: true, stream: newStreamTracker(onDelta)})
+		req, recoveryOpts{phase: "streaming", quotaFallbackNeedsModel: true, stream: newStreamTracker(turnStream.Deliver)})
 	if err != nil {
 		// conduit-31jg.64: each failed attempt was recorded by the metering
 		// hook (conduit-31jg.12 streaming parity preserved there).
@@ -144,7 +150,11 @@ func (r *Router) GenerateResponseStreaming(ctx context.Context, session *session
 
 	// Check if tool calls were detected during streaming
 	if len(response.ToolCalls) > 0 && r.executionEngine != nil {
-		convResponse, err := r.executionEngine.HandleToolCallFlow(ctx, provider, req, response)
+		flowCtx := ctx
+		if onDelta != nil {
+			flowCtx = WithTurnStream(ctx, turnStream)
+		}
+		convResponse, err := r.executionEngine.HandleToolCallFlow(flowCtx, provider, req, response)
 		if err != nil {
 			chainErr = err
 			return nil, chainErr

@@ -255,7 +255,14 @@ func (e *ExecutionEngine) roundTrip(ctx context.Context, provider ai.Provider, r
 	stopThinking := startThinkingIndicator(ctx, depth)
 	e.recordLLMRequest(ctx, provider, req, depth) // conduit-3kgo
 	rtStart := time.Now()
-	resp, err := provider.GenerateResponse(ctx, req)
+	// A streamed turn streams this round too (ai/turn_stream.go); the
+	// thinking ticks stop at its first text. Only this call: the guards
+	// below make theirs whole.
+	callCtx := ctx
+	if ts := ai.TurnStreamFrom(ctx); ts != nil {
+		callCtx = ai.WithRoundStream(ctx, ts.Round(stopThinking))
+	}
+	resp, err := provider.GenerateResponse(callCtx, req)
 	stopThinking()
 	if err != nil {
 		e.recordLLMResponse(ctx, provider, req.Model, "post_tools", depth, nil, err, time.Since(rtStart))

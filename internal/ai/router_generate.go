@@ -254,7 +254,8 @@ func (r *Router) generateResponseWithToolsLocked(ctx context.Context, session *s
 				onProgress(msg)
 			}
 		}
-		convResponse, err := r.executionEngine.HandleToolCallFlow(ctx, provider, req, response)
+		// Not a streamed turn, whatever the context it was started from.
+		convResponse, err := r.executionEngine.HandleToolCallFlow(WithTurnStream(ctx, nil), provider, req, response)
 		if err != nil {
 			chainErr = err
 			return nil, chainErr
