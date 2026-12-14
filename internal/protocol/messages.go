@@ -43,6 +43,10 @@ type BaseMessage struct {
 	Timestamp time.Time   `json:"timestamp"`
 }
 
+// FrameType returns the message's wire type. Every message struct embeds
+// BaseMessage, so each has it.
+func (b BaseMessage) FrameType() MessageType { return b.Type }
+
 // Attachment represents a media attachment (image, document, etc.) carried in-memory.
 // Data is excluded from JSON serialization and is never persisted to the database.
 type Attachment struct {
@@ -188,6 +192,15 @@ type StreamStart struct {
 	Truncated bool `json:"truncated,omitempty"`
 	// UserMessage (mirrors): the user message the turn answers.
 	UserMessage *ThreadMessage `json:"user_message,omitempty"`
+	// TraceID names the turn in the gateway's logs and call log: random,
+	// opaque, the same on every connection the turn is sent to. Omitted
+	// when the turn has none.
+	TraceID string `json:"trace_id,omitempty"`
+	// TMs is the gateway's monotonic clock when the frame was sent, in
+	// milliseconds since the gateway process started (docs/rich-client.md
+	// "Trace id and frame times"). Only differences between two values of
+	// one gateway run mean anything. Omitted when zero.
+	TMs int64 `json:"t_ms,omitempty"`
 }
 
 // StreamDelta delivers a text chunk during streaming
@@ -201,6 +214,8 @@ type StreamDelta struct {
 	Mirror  bool   `json:"mirror,omitempty"`
 	By      string `json:"by,omitempty"`
 	Catchup bool   `json:"catchup,omitempty"`
+	// TMs: see StreamStart.TMs.
+	TMs int64 `json:"t_ms,omitempty"`
 }
 
 // StreamEnd signals the completion of a streaming response
@@ -236,6 +251,8 @@ type StreamEnd struct {
 	Catchup bool   `json:"catchup,omitempty"`
 	// Cancelled (live connections): the turn was stopped; By says who.
 	Cancelled bool `json:"cancelled,omitempty"`
+	// TMs: see StreamStart.TMs.
+	TMs int64 `json:"t_ms,omitempty"`
 }
 
 // ToolEvent represents a tool execution lifecycle event

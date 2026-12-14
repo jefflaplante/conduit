@@ -11,6 +11,7 @@ import (
 
 	"conduit/internal/ai"
 	"conduit/internal/approval"
+	"conduit/internal/logging"
 	"conduit/internal/monitoring"
 	"conduit/internal/principal"
 	"conduit/internal/sessions"
@@ -435,6 +436,17 @@ func (r *TurnRunner) Run(ctx context.Context, req TurnRequest, sink TurnSink) *T
 		}
 	}
 
+	// The turn's trace id (docs/performance.md): made here, where a message
+	// becomes a turn, unless the caller's context already carries one (a
+	// turn started from inside another turn stays in its trace). Everything
+	// the turn does logs it, the call log records it and the WebSocket
+	// stream_start carries it.
+	if logging.TraceIDFromContext(ctx) == "" {
+		ctx = logging.WithTraceID(ctx, logging.NewTraceID())
+	}
+	turnLog := logging.With(ctx, r.logger)
+	accepted := time.Now()
+
 	reqCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
@@ -519,12 +531,20 @@ func (r *TurnRunner) Run(ctx context.Context, req TurnRequest, sink TurnSink) *T
 	}
 	r.mu.Unlock()
 	if lockErr != nil {
-		r.logger.Info("turn dropped before it started", "session_key", key, "reason", lockErr)
+		turnLog.Info("turn dropped before it started", "session_key", key, "reason", lockErr)
 		rec.Finish(ctx, &TurnResult{Dropped: true, Err: lockErr})
 		return rec.res
 	}
 	r.updateActiveMetric(running)
 	r.setTurnState(key, sessions.SessionStateProcessing, nil) // conduit-3kgo
+	started := time.Now()
+	turnLog.Info("turn started", "session_key", key, "kind", ts.snap.Kind,
+		"queued_ms", started.Sub(accepted).Milliseconds())
+	defer func() {
+		turnLog.Info("turn finished", "session_key", key,
+			"outcome", monitoring.OutcomeLabel.Values[turnOutcome(rec.res)],
+			"duration_ms", time.Since(started).Milliseconds())
+	}()
 
 	var afterUnlock func()
 	func() {

@@ -12,6 +12,7 @@ import (
 
 	"conduit/internal/ai"
 	"conduit/internal/approval"
+	"conduit/internal/monitoring"
 	"conduit/internal/protocol"
 	"conduit/internal/sessions"
 	"conduit/internal/threads"
@@ -25,9 +26,8 @@ func (g *Gateway) sendToClient(client *Client, msg interface{}) {
 		return
 	}
 
-	select {
-	case client.Send <- data:
-	default:
+	ft := frameTypeIndex(msg)
+	if !queueFrame(client, ft, data) {
 		// The client is not keeping up. A streaming delta can be lost
 		// without harm: stream_end carries the whole reply. Any other
 		// frame leaves a hole the client cannot see (a missing stream_end
@@ -35,6 +35,7 @@ func (g *Gateway) sendToClient(client *Client, msg interface{}) {
 		// instead: the client reconnects and reads the session's state
 		// afresh.
 		if _, delta := msg.(*protocol.StreamDelta); delta {
+			monitoring.Perf().WSDroppedDeltas.Inc()
 			return
 		}
 		g.dropSlowClient(client)
@@ -45,6 +46,7 @@ func (g *Gateway) sendToClient(client *Client, msg interface{}) {
 // full. Once per client; later frames for it are discarded quietly.
 func (g *Gateway) dropSlowClient(client *Client) {
 	client.overflowOnce.Do(func() {
+		monitoring.Perf().WSSlowClientCloses.Inc()
 		g.logger.Warn("websocket client is not reading; closing the connection",
 			"client_id", client.ID, "buffered", len(client.Send))
 		closeClient(client, websocket.CloseTryAgainLater, "send buffer full")

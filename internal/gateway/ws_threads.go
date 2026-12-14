@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"time"
 
+	"conduit/internal/monitoring"
 	"conduit/internal/principal"
 	"conduit/internal/protocol"
 	"conduit/internal/threads"
@@ -166,23 +167,25 @@ func encodeThreadFrame(v interface{}) ([]byte, error) {
 // is ever written: such a frame is a bug in a budget, so it is logged and
 // the client gets an unavailable error instead. Otherwise the frame is
 // queued like sendToClient queues a non-delta frame.
-func (g *Gateway) sendThreadFrame(client *Client, v interface{}, requestID string) {
+//
+// It returns the encoded size of the frame it queued, 0 when none was.
+func (g *Gateway) sendThreadFrame(client *Client, v interface{}, requestID string) int {
 	data, err := encodeThreadFrame(v)
 	if err != nil {
 		g.logger.Error("threads: frame not encoded", "client_id", client.ID, "error", err)
-		return
+		return 0
 	}
 	if len(data) > threads.MaxFrameBytes {
 		g.logger.Error("threads: frame over the size limit was not sent", "client_id", client.ID,
 			"bytes", len(data), "limit", threads.MaxFrameBytes)
 		g.sendThreadError(client, requestID, "unavailable", "The answer is too large")
-		return
+		return 0
 	}
-	select {
-	case client.Send <- data:
-	default:
+	if !queueFrame(client, frameTypeIndex(v), data) {
 		g.dropSlowClient(client)
+		return 0
 	}
+	return len(data)
 }
 
 // threadInfo renders a thread for the wire. days is the principal's
@@ -236,13 +239,17 @@ func (g *Gateway) sendThreadSnapshot(client *Client) {
 		snap *protocol.ThreadSnapshot
 		err  error
 	)
+	perf := monitoring.Perf()
 	for attempt := 1; attempt <= threadSnapshotAttempts; attempt++ {
+		buildStart := time.Now()
 		if err = g.prepareThreadSnapshotLocked(ctx, client, attempt); err == nil {
 			// Read, queued and marked synced with busyMu held: a
 			// thread.busy read after this snapshot reaches the
 			// connection after it, and none read before it does.
 			svc.busyMu.Lock()
 			if snap, err = g.readThreadSnapshotLocked(ctx, client); err == nil {
+				perf.ThreadSnapshotBuild.At(monitoring.OutcomeOK).ObserveSince(buildStart)
+				perf.ThreadSnapshotThreads.Observe(int64(len(snap.Threads)))
 				g.sendThreadFrame(client, snap, "")
 				client.markThreadsSynced()
 				svc.busyMu.Unlock()
@@ -250,6 +257,7 @@ func (g *Gateway) sendThreadSnapshot(client *Client) {
 			}
 			svc.busyMu.Unlock()
 		}
+		perf.ThreadSnapshotBuild.At(monitoring.OutcomeError).ObserveSince(buildStart)
 		g.logger.Warn("threads: snapshot not built", "client_id", client.ID, "attempt", attempt, "error", err)
 	}
 	g.sendThreadFrame(client, &protocol.ThreadOp{
