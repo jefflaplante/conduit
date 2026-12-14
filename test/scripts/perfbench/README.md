@@ -90,3 +90,22 @@ Micro-benchmarks on the same machine:
 | live turn, 4000 deltas, 8 watchers | 58.9 µs/delta, 222 MB per reply |
 | one frame to one connection | 3.6 µs, 257 B |
 | SSE parse | 5.1 µs and 22 allocations per delta, 26 MB/s |
+
+## After the first fixes
+
+`baseline/2026-12-14-fixes-70ccd6c1.json`, same machine, same day. The fixes:
+history defaults for unset fields, a linear live catch-up buffer, mirror
+frames encoded once, reply deltas coalesced (25 ms), and streamed rounds
+after a tool call.
+
+| scenario | turn p50 ms (before → after) | CPU ms/turn | KB/turn | note |
+|---|---|---|---|---|
+| stream | 9.1 → 9.3 | 16.2 → 14.1 | 2,540 → 1,840 | |
+| stream-paced | 351 → 340 | | | relay p50 0.28 → 22 ms: text is held up to 25 ms |
+| stream-long | 207 → 81 | 430 → 114 | 218,477 → 14,438 | the quadratic buffer |
+| tools | 15.6 → 16.0 | | | first text 13 ms into the turn; before, none until the end |
+| concurrent (16) | 74.1 → 71.6 | | | 194 → 206 turns/s |
+| fanout (8 mirrors) | 14.3 → 9.3 | 33.6 → 15.4 | | 200 deltas reach a watcher as about 16 frames |
+
+Numbers from one run each on a shared 4-vCPU machine: differences of
+10% or less are noise.
