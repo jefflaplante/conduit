@@ -143,6 +143,7 @@ func (r *Router) generateResponseWithToolsLocked(ctx context.Context, session *s
 
 	contextWindow := r.contextWindowForProvider(providerName)
 	log.Printf("[Router] WithTools: provider=%q model=%q context_window=%d", providerName, modelOverride, contextWindow)
+	logRoute(ctx, providerName, modelOverride, false)
 	ctx = r.withCallTurn(ctx, session) // conduit-2lzv
 
 	// Build system prompt using agent system
@@ -254,7 +255,8 @@ func (r *Router) generateResponseWithToolsLocked(ctx context.Context, session *s
 				onProgress(msg)
 			}
 		}
-		convResponse, err := r.executionEngine.HandleToolCallFlow(ctx, provider, req, response)
+		// Not a streamed turn, whatever the context it was started from.
+		convResponse, err := r.executionEngine.HandleToolCallFlow(WithTurnStream(ctx, nil), provider, req, response)
 		if err != nil {
 			chainErr = err
 			return nil, chainErr

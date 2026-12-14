@@ -330,6 +330,9 @@ type StreamEvent struct {
 
 // UnmarshalJSON fails only when the payload is not a JSON object (or null).
 func (e *StreamEvent) UnmarshalJSON(data []byte) error {
+	if e.decodeTextDelta(data) {
+		return nil
+	}
 	f, err := decodeFields(data)
 	if err != nil {
 		return err
@@ -362,6 +365,46 @@ func (e *StreamEvent) UnmarshalJSON(data []byte) error {
 		e.Error = &ae
 	}
 	return nil
+}
+
+// textDeltaPrefix starts a content_block_delta event as the API writes it.
+var textDeltaPrefix = []byte(`{"type":"content_block_delta"`)
+
+// textDeltaEvent is the one event shape that makes up nearly all of a
+// stream: {"type":"content_block_delta","index":N,"delta":{"type":
+// "text_delta","text":"..."}}.
+type textDeltaEvent struct {
+	Type  string `json:"type"`
+	Index int    `json:"index"`
+	Delta *struct {
+		Type string  `json:"type"`
+		Text *string `json:"text"`
+	} `json:"delta"`
+}
+
+// decodeTextDelta decodes a text delta event in one pass instead of the
+// field-by-field lenient decode (a map of raw fields, then one Unmarshal
+// per field). It reports false, leaving e untouched, for anything that is
+// not exactly that shape: another event or delta type, an unknown field,
+// a field of the wrong JSON type. Those take the lenient path, so what
+// each event decodes to is unchanged (but for a key that differs from
+// "delta", "type" or "text" only in letter case, which this path reads
+// and the lenient one ignores; the API does not send one).
+func (e *StreamEvent) decodeTextDelta(data []byte) bool {
+	if !bytes.HasPrefix(data, textDeltaPrefix) {
+		return false
+	}
+	var ev textDeltaEvent
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if dec.Decode(&ev) != nil || dec.More() {
+		return false
+	}
+	if ev.Type != EventContentBlockDelta || ev.Delta == nil || ev.Delta.Type != DeltaText || ev.Delta.Text == nil {
+		return false
+	}
+	*e = StreamEvent{Type: ev.Type, Delta: &StreamDelta{Type: DeltaText, Text: *ev.Delta.Text, hasText: true}}
+	return true
 }
 
 // StreamDelta is the "delta" of content_block_delta (text_delta,

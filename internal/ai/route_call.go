@@ -398,7 +398,15 @@ func (g *contextGuardProvider) call(ctx context.Context, name string, p Provider
 	}
 	defer release()
 	start := time.Now()
-	resp, err := p.GenerateResponse(ctx, fitRequestToWindow(req, window))
+	var resp *GenerateResponse
+	var err error
+	sp, canStream := p.(StreamingProvider)
+	if st := roundStreamFrom(ctx); st != nil && canStream {
+		// A later round of a streamed turn (turn_stream.go).
+		resp, err = sp.GenerateResponseStreaming(ctx, fitRequestToWindow(req, window), obs.stream(st.callback()))
+	} else {
+		resp, err = p.GenerateResponse(ctx, fitRequestToWindow(req, window))
+	}
 	if g.router != nil {
 		g.router.meterCall(ctx, name, reqModel(req), resp, err, time.Since(start).Milliseconds(), obs)
 	}
@@ -544,6 +552,7 @@ func (r *Router) meterCall(ctx context.Context, providerName, model string, resp
 		r.mu.RUnlock()
 	}
 	defer r.logCall(ctx, providerName, model, resp, err, latencyMs, obs) // conduit-2lzv: after cost is stamped
+	observeCall(ctx, providerName, model, err, latencyMs, obs)
 	if err != nil {
 		if r.usageTracker != nil {
 			r.usageTracker.RecordError(providerName, model)

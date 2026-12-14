@@ -1,10 +1,13 @@
 package gateway
 
 import (
+	"encoding/json"
 	"fmt"
+	"log"
 	"sync"
 	"time"
 
+	"conduit/internal/monitoring"
 	"conduit/internal/principal"
 	"conduit/internal/protocol"
 )
@@ -89,10 +92,21 @@ func (g *Gateway) liveTurnEnding(key string) bool {
 	return lt != nil && lt.isEnded()
 }
 
-// liveOut is one queued send.
+// liveOut is one queued send. Frames that are the same for several
+// connections (a turn's mirror frames) share one liveEnc, so they are
+// encoded once however many connections get them.
 type liveOut struct {
 	c   *Client
 	msg interface{}
+	enc *liveEnc
+}
+
+// liveEnc is a frame encoded at most once, by whichever send comes first.
+// Only the flusher (one goroutine at a time, unlockAndFlush) touches it.
+type liveEnc struct {
+	done bool
+	data []byte
+	err  error
 }
 
 // wsLiveTurn is one running turn's delivery state.
@@ -113,6 +127,7 @@ type wsLiveTurn struct {
 	startSeq  int
 	frames    []liveFrame // catch-up buffer (ws_threads_live_buffer.go)
 	bytes     int         // encoded size of frames
+	peakBytes int         // the largest bytes has been (reported when the turn ends)
 	thinking  *liveFrame  // latest "thinking" tick, kept out of frames
 	truncated bool
 	seen      map[*Client]bool // mirrors sent the turn so far
@@ -178,7 +193,21 @@ func (lt *wsLiveTurn) unlockAndFlush() {
 			if liveSendObserver != nil {
 				liveSendObserver(lt, o.c)
 			}
-			lt.g.sendToClient(o.c, o.msg)
+			if o.enc == nil {
+				lt.g.sendToClient(o.c, o.msg)
+				continue
+			}
+			if !o.enc.done {
+				o.enc.data, o.enc.err = json.Marshal(o.msg)
+				o.enc.done = true
+				if o.enc.err != nil {
+					log.Printf("Failed to marshal live frame: %v", o.enc.err)
+				}
+			}
+			if o.enc.err == nil {
+				_, delta := o.msg.(*protocol.StreamDelta)
+				lt.g.sendEncoded(o.c, frameTypeIndex(o.msg), o.enc.data, delta)
+			}
 		}
 		lt.mu.Lock()
 		lt.sentN += len(batch)
@@ -246,16 +275,27 @@ func (lt *wsLiveTurn) deliver(msg interface{}) bool {
 	}
 	code := promptCode(msg)
 	lt.toStarterLocked(msg, seq, code)
-	for _, c := range lt.liveRecipientsLocked() {
+	// Every mirror gets the same frame: stamped and encoded once.
+	var mirror interface{}
+	var enc *liveEnc
+	mirrors := lt.liveRecipientsLocked()
+	for _, c := range mirrors {
 		if !lt.seen[c] {
 			lt.catchUpLocked(c)
 			if isStart {
 				continue // the catch-up was this very frame
 			}
 		}
-		lt.enqueueLocked(c, lt.st(msg, seq, true, false))
+		if mirror == nil {
+			mirror, enc = lt.st(msg, seq, true, false), &liveEnc{}
+		}
+		lt.outq = append(lt.outq, liveOut{c: c, msg: mirror, enc: enc})
+		lt.queuedN++
 		lt.g.approvalAudience().add(code, c)
 	}
+	perf := monitoring.Perf()
+	perf.LiveMirrorRecipients.Observe(int64(len(mirrors)))
+	perf.LiveMirrorFrames.Add(int64(len(mirrors)))
 	_, isEnd := msg.(*protocol.StreamEnd)
 	if isEnd {
 		lt.endLocked()
@@ -329,6 +369,7 @@ func (lt *wsLiveTurn) cancelled() {
 		Cancelled:   true,
 		By:          by,
 	}
+	stampFrameTime(end)
 	lt.preCheck()
 	lt.mu.Lock()
 	if lt.ended {
@@ -402,6 +443,9 @@ func (lt *wsLiveTurn) end() {
 // endLocked marks the turn ended and frees what a joiner would need.
 // Callers hold lt.mu.
 func (lt *wsLiveTurn) endLocked() {
+	if !lt.ended && lt.peakBytes > 0 {
+		monitoring.Perf().LiveCatchupBufferBytes.Observe(int64(lt.peakBytes))
+	}
 	lt.ended = true
 	lt.frames, lt.thinking, lt.start, lt.bytes = nil, nil, nil, 0
 	lt.seen, lt.resolving = nil, nil

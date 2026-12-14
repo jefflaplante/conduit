@@ -12,6 +12,7 @@ import (
 	"conduit/internal/config"
 	"conduit/internal/members"
 	"conduit/internal/middleware"
+	"conduit/internal/monitoring"
 	"conduit/internal/principal"
 	"conduit/internal/tools/types"
 )
@@ -184,7 +185,9 @@ func (g *Gateway) handleCameras(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, http.StatusOK, map[string]interface{}{"cameras": list})
 	case len(parts) == 2 && parts[1] == "snapshot":
+		start := time.Now()
 		data, err := svc.Snapshot(r.Context(), parts[0])
+		monitoring.Perf().CameraSnapshotDuration.At(monitoring.OutcomeOf(err)).ObserveSince(start)
 		if err != nil {
 			g.cameraError(w, r, err)
 			return

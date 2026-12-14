@@ -20,6 +20,7 @@ import (
 	"conduit/internal/httpsafe"
 	"conduit/internal/media"
 	"conduit/internal/middleware"
+	"conduit/internal/monitoring"
 	"conduit/internal/principal"
 	"conduit/internal/sandbox"
 	"conduit/internal/surface"
@@ -324,7 +325,11 @@ func (g *Gateway) handleMedia(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		g.serveMedia(w, r, id)
+		start := time.Now()
+		n, err := g.serveMedia(w, r, id)
+		perf := monitoring.Perf()
+		perf.MediaGetDuration.At(monitoring.OutcomeOf(err)).ObserveSince(start)
+		perf.MediaGetBytes.Add(int64(n))
 	case r.Method == http.MethodPost && id == "":
 		g.requireOwnerRole(http.HandlerFunc(g.acceptUpload)).ServeHTTP(w, r)
 	default:
@@ -332,11 +337,13 @@ func (g *Gateway) handleMedia(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (g *Gateway) serveMedia(w http.ResponseWriter, r *http.Request, id string) {
+// serveMedia writes the stored image id. It returns the image bytes it
+// wrote (0 for a 304) and the store's error when there is no such image.
+func (g *Gateway) serveMedia(w http.ResponseWriter, r *http.Request, id string) (int, error) {
 	item, data, err := g.media.Read(id)
 	if err != nil {
 		writeJSONError(w, http.StatusNotFound, "no such image")
-		return
+		return 0, err
 	}
 	h := w.Header()
 	h.Set("Content-Type", item.MediaType)
@@ -350,11 +357,12 @@ func (g *Gateway) serveMedia(w http.ResponseWriter, r *http.Request, id string) 
 	h.Set("ETag", `"`+item.ID+`"`)
 	if match := r.Header.Get("If-None-Match"); match == `"`+item.ID+`"` {
 		w.WriteHeader(http.StatusNotModified)
-		return
+		return 0, nil
 	}
 	h.Set("Content-Length", fmt.Sprint(len(data)))
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(data)
+	n, _ := w.Write(data)
+	return n, nil
 }
 
 // acceptUpload stores one image sent as the raw request body. The type is

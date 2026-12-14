@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"fmt"
+	"sync"
 	"time"
 )
 
@@ -65,7 +66,8 @@ func startThinkingIndicator(ctx context.Context, depth int) func() {
 			}
 		}
 	}()
-	return func() { close(done) }
+	var once sync.Once
+	return func() { once.Do(func() { close(done) }) }
 }
 
 func thinkingMessage(depth int) string {

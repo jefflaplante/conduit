@@ -2205,6 +2205,15 @@ same user's), so a client that reconnects mid-turn picks the stream up
 where it is. `stream_end` carries the whole reply, so deltas missed in
 between do not matter.
 
+A `stream_delta` is not one model token. The gateway holds reply text for
+up to 25 ms, so a fast stream arrives as at most one `stream_delta` per
+interval, each carrying everything the model wrote since the last one;
+the first text after a pause is sent at once. Its `t_ms` is the time the
+frame was sent, not the time its first token arrived. On a turn that
+calls tools, the text of every model round is streamed, each later
+round's set off from the earlier text by a blank line. The `stream_end`
+content is the reply and replaces whatever was streamed.
+
 A client that does not read fast enough loses `stream_delta` frames
 quietly. If any other frame cannot be queued for it, the gateway closes
 the connection (close code 1013) instead of leaving it with a hole it
@@ -2337,8 +2346,12 @@ before.
   gateway, or this principal may not keep threads) keeps its local
   behavior at once. No thread op or `thread.busy` ever reaches the
   connection before its snapshot.
-- A connection without `threads.v1` gets byte-identical frames to before;
-  `session_switch` keeps working alongside.
+- A connection without `threads.v1` gets the frames it got before, with
+  only the additive optional fields every connection receives (the
+  message ids, and `trace_id` on `stream_start` and `t_ms` on
+  `stream_start`, `stream_delta` and `stream_end`; see "Message ids" and
+  "Trace id and frame times"). A reader that ignores unknown keys is
+  unaffected; `session_switch` keeps working alongside.
 
 ##### What a `threads.v1` connection receives for threads it has not opened
 Only `thread_op` frames (`thread.put`, `thread.remove`, `thread.order`,
@@ -2355,7 +2368,7 @@ opening every thread never closes one it shows.
 {"id":"t-beta","title":"Rollout notes","title_auto":false,
  "session_key":"tui_aegis-ios_1767261600000000000_aegis-ios_0a0b0c0d",
  "position":2,"busy":false,"keep":false,"stop_on_disconnect":true,"grace_seconds":60,
- "epoch":0,"message_count":12,
+ "epoch":0,"message_count":12,"last_message_id":"77aa…",
  "created_at":"2026-01-01T10:00:00Z","updated_at":"2026-01-01T10:05:00Z",
  "last_activity_at":"2026-01-01T10:04:59Z"}
 ```
@@ -2373,8 +2386,70 @@ opening every thread never closes one it shows.
 | `stop_on_disconnect`, `grace_seconds` | the stored policy. `grace_seconds` is present only when on, as stored: 60 when 0 or less was asked, at most 3600. Survives restarts. |
 | `epoch` | transcript epoch; +1 on `/reset`, `/new`, `/goodbye` and every compaction. |
 | `message_count` | from the session (includes tool/system rows, which history never sends). |
+| `last_message_id` | id of the **last stored `user` or `assistant` message** of the thread's session, read in the same statement as `epoch` and `message_count`. Omitted when the session has no such message, and by a gateway that does not send it (see below). |
 | `last_activity_at` | the session's last activity (a message or a turn), omitted when unknown. |
 | `archived_at`, `expires_at`, `retention_state` | archived entries only (§5). |
+
+##### `last_message_id`
+
+An optional string on `ThreadInfo` (so in the snapshot, in `thread.put`,
+and in the `ThreadInfo` of a `thread_ack` and of `thread_archived`
+entries) and on `thread.busy`, next to `message_count`. A client that
+just ran a turn can compare it with the ids it was given for that turn
+instead of inferring from counts whether anything else was written.
+
+- **Id space.** A message id, the same ids `thread_history` returns in
+  `messages[].id` and takes as `before`/`after`, `stream_start` names as
+  `user_message_id`, `stream_end` and `steered` as `message_id`, and
+  `thread_message` as `message.id`.
+- **Which message.** The last one **inserted** (not the one with the
+  latest timestamp) among the session's `user` and `assistant` rows: the
+  message a newest `thread_history` page read at the same moment names as
+  `after_cursor`. A message written outside a turn with an older timestamp
+  is still the last.
+- **Tool and system rows are passed over**, as `thread_history` passes
+  over them: when the newest row is one of those, `last_message_id` stays
+  the id of the last `user`/`assistant` message before it (while
+  `message_count` counts it). It is therefore always an id a history page
+  can show, and one a client can hold: a row a client can never be sent
+  never makes its own reply look superseded.
+- **Absent** (never `""` or `null`) when the session has no `user` or
+  `assistant` message: a new thread, a thread just reset, a session that
+  holds only tool/system rows. A gateway older than this field never
+  sends it; **no capability is advertised for it**, the field's presence
+  is the signal. So: present → compare ids; absent with `message_count`
+  0 → nothing stored; absent with `message_count` above 0 → fall back to
+  whatever you did before (counting, or reading a page).
+- **Reset** (`/reset`, `/new`, `/goodbye`): the `thread.put` that carries
+  the new `epoch` carries no `last_message_id` (and `message_count` 0).
+- **Compaction:** the summary is inserted last, so the `thread.put` that
+  carries the new `epoch` names the **summary's** id, whatever messages
+  were kept. An id you held from the old epoch is never a reason to skip
+  a read in the new one: on an epoch change, reset as §4 says.
+- **A folded (steered) message** is stored before the reply, so after
+  such a turn `last_message_id` is still the reply's id and
+  `message_count` is one more than for a plain turn.
+- **Scope.** Only ever a message of that thread's own session, which
+  belongs to the connection's principal.
+
+**Consistency and order.** `epoch` (on `ThreadInfo`), `message_count`
+and `last_message_id` of one frame come from one read. The `thread_op`
+frames that carry them (snapshot, `thread.put`, `thread.busy`) are read
+and queued under one lock, so on a connection **a later one of these
+frames never describes an older state of a session than an earlier
+one**: the last one you received is the newest the gateway had sent you.
+(`thread_ack` and `thread_archived` answers are read when answered and
+are outside that order: do not let them replace what a `thread_op` said.)
+
+What a client may conclude after its own turn, from the `thread.busy`
+(`busy:false`) that follows its `stream_end`: if `last_message_id` equals
+that `stream_end`'s `message_id`, nothing was written **after** the
+reply. That alone does not say nothing was written **between** the
+user's line and the reply (a note written outside the turn while it ran
+would be older than the reply); `message_count` of the same frame says
+it: it grew by exactly the lines the client knows of (2, plus one per
+`steered`/`thread_message` it was told of). Both from one frame are one
+consistent read. Anything else: read `thread_history` `after`.
 
 #### Gateway → client: `thread_op`
 
@@ -2385,7 +2460,7 @@ after it, +1 per change, persisted (survives restarts).
 ```json
 {"type":"thread_op","op":"snapshot","rev":42,"max_open":24,"threads":[
   {"id":"main","main":true,"title":"Main","title_auto":false,"session_key":"tui_aegis-ios_aegis-ios_1a2b3c4d",
-   "position":0,"busy":false,"keep":false,"stop_on_disconnect":false,"epoch":3,"message_count":40,
+   "position":0,"busy":false,"keep":false,"stop_on_disconnect":false,"epoch":3,"message_count":40,"last_message_id":"77aa…",
    "created_at":"2026-01-01T09:00:00Z","updated_at":"2026-01-01T10:00:00Z","last_activity_at":"2026-01-01T09:58:00Z"},
   {"id":"t-alpha","title":"Thread alpha","title_auto":true,"session_key":"tui_aegis-ios_1767261600000000000_aegis-ios_9f8e7d6c",
    "position":1,"busy":true,"keep":false,"stop_on_disconnect":false,"epoch":0,"message_count":4,
@@ -2436,15 +2511,20 @@ The whole open list in its new order; positions are 0..n in that order.
 
 ##### thread.busy (no `rev`)
 ```json
-{"type":"thread_op","op":"thread.busy","id":"t-alpha","busy":true,"message_count":5,"last_activity_at":"2026-01-01T10:02:00Z"}
+{"type":"thread_op","op":"thread.busy","id":"t-alpha","busy":true,"message_count":5,"last_message_id":"77aa…","last_activity_at":"2026-01-01T10:02:00Z"}
 ```
 At every turn start and end of an open thread, to every `threads.v1`
 connection of the principal. Also whenever a message is written to an
 open thread's session **outside a turn** (a message from another session,
 an approval outcome note, a restart notice): `busy` is then whether a turn
-is running, `message_count` and `last_activity_at` include the new
-message. Apply without rev checks; ignore unknown ids. On `busy:false`,
-fetch new messages with `thread_history` `after`.
+is running, `message_count`, `last_message_id` and `last_activity_at`
+include the new message. `message_count` and `last_message_id` (omitted
+when the session has no user/assistant message) are one read, made when
+the frame is sent; see `last_message_id` above for what they mean and
+the order these frames keep. Apply without rev checks; ignore unknown
+ids. On `busy:false`, fetch new messages with `thread_history` `after`
+(not needed when `last_message_id` and `message_count` show that only
+your own turn's lines were written).
 
 ##### Cause (`request_id`, `by`)
 Every op caused by a `thread_update` carries that update's `request_id`;
@@ -3082,13 +3162,16 @@ Client-visible changes, in the order of the subsections below:
    ("Cancelled (K7Q2MX): … too many unmatched approval codes …") to the
    prompt's audience.
 
-Everything here is behind `threads.live.v1`, except three optional id
-fields that every connection gets (Message ids, below) and the approval
+Everything here is behind `threads.live.v1`, except the additive optional
+fields that every connection gets (three id fields, Message ids below;
+`trace_id` on `stream_start` and `t_ms` on `stream_start`, `stream_delta`
+and `stream_end`, Trace id and frame times below) and the approval
 changes that are not frames of their own (who receives a prompt when the
 starter is gone, the result notice's audience, a second answer never being
 a wrong code, a stopped turn's approvals being revoked). A connection that
-does not negotiate `threads.live.v1` otherwise receives exactly the frames
-it receives today.
+does not negotiate `threads.live.v1` otherwise receives the frames it
+received before those fields were added; a reader that ignores unknown
+keys is unaffected.
 
 ##### Negotiation
 
@@ -3126,6 +3209,40 @@ it receives today.
   stored reply can also differ from `stream_end.content` (for example a
   context warning appended to the stored row); the stored row is what
   history returns.
+
+##### Trace id and frame times (every connection; optional fields, old clients ignore them)
+
+- `stream_start.trace_id` (string): the turn's trace id, 32 hex digits,
+  random and opaque. The same id is on the gateway's log lines for the
+  turn and on its LLM call log records (docs/performance.md), so a client
+  that shows or logs it gives the operator something to search for.
+  Absent when the turn has none.
+- `t_ms` (integer) on `stream_start`, every `stream_delta` and
+  `stream_end`: the gateway's monotonic clock in milliseconds since the
+  gateway process started, read as the frame is handed to the
+  connection's send buffer. Absent when zero; other frames never carry
+  it.
+- Use `t_ms` only as differences between frames of the same connection's
+  lifetime: `t_ms` of the first delta minus `t_ms` of `stream_start` is
+  how long the gateway waited for the model; the same difference between
+  the client's own arrival times, minus that, is what the network and the
+  client added. It is not a wall-clock time, it cannot be compared with a
+  client clock, and it starts again when the gateway restarts (a client
+  that reconnects to a restarted gateway sees smaller values).
+- Mirrors and catch-up: the value is decided once per frame, so a
+  mirrored frame carries the same `t_ms` and `trace_id` as the starter's.
+  A catch-up replays `stream_start` with its original `t_ms` and
+  `trace_id`; a merged catch-up `stream_delta` carries the `t_ms` of the
+  last delta merged into it (as its `seq` does), so those frames are
+  older than their arrival and tell a late joiner nothing about its own
+  network. The `stream_end` of a turn stopped from another connection is
+  stamped like any other.
+
+```json
+{"type":"stream_start","session_key":"tui_acme_1","request_id":"req_9","user_message_id":"m-0046","trace_id":"0123456789abcdef0123456789abcdef","t_ms":734021}
+{"type":"stream_delta","session_key":"tui_acme_1","request_id":"req_9","delta":"Job B ","t_ms":735310}
+{"type":"stream_end","session_key":"tui_acme_1","request_id":"req_9","content":"Job B …","message_id":"m-0047","t_ms":738890}
+```
 
 ##### Sequence numbers (live connections)
 

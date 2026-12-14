@@ -49,3 +49,35 @@ func ContextWithRequestID(ctx context.Context, requestID string) (context.Contex
 	}
 	return context.WithValue(ctx, requestIDKey{}, requestID), requestID
 }
+
+// traceIDKey is the context key for a turn's trace id.
+type traceIDKey struct{}
+
+// NewTraceID returns a random, opaque trace id: 16 bytes as 32 hex digits
+// (the size of a W3C trace id). It names one turn and nothing else: it is
+// not derived from the session, the user or the time.
+func NewTraceID() string {
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		return ""
+	}
+	return hex.EncodeToString(b)
+}
+
+// WithTraceID adds a turn's trace id to the context. An empty id leaves the
+// context as it is.
+func WithTraceID(ctx context.Context, traceID string) context.Context {
+	if traceID == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, traceIDKey{}, traceID)
+}
+
+// TraceIDFromContext returns the trace id of the turn ctx belongs to, or "".
+func TraceIDFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	id, _ := ctx.Value(traceIDKey{}).(string)
+	return id
+}

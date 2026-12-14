@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"conduit/internal/entities"
+	"conduit/internal/monitoring"
 	"conduit/internal/protocol"
 )
 
@@ -278,6 +279,7 @@ type entityWork struct {
 // tick sends each client at most one frame. Called by the loop (and by
 // tests directly).
 func (p *entityPusher) tick() {
+	defer monitoring.Perf().EntityPushTick.ObserveSince(time.Now())
 	p.mu.Lock()
 	pending, resync := p.pending, p.resync
 	p.pending, p.resync = map[string]entities.Entity{}, false
@@ -340,6 +342,7 @@ func (p *entityPusher) serve(w entityWork, pending map[string]entities.Entity) {
 
 	// Headroom: leave the client's buffer to its other frames.
 	if len(c.Send)*2 > cap(c.Send) {
+		monitoring.Perf().EntityPushSkippedClients.Inc()
 		ec.owed, ec.recheck = forced, check
 		if !ec.stale && p.hasShown(ec, pending) {
 			ec.stale = true
@@ -403,7 +406,7 @@ func (p *entityPusher) serve(w entityWork, pending map[string]entities.Entity) {
 		return
 	}
 	data, err := p.frame(false, list)
-	if err != nil || len(data) > p.maxBytes || !trySend(c, data) {
+	if err != nil || len(data) > p.maxBytes || !sendEntityState(c, monitoring.EntityFrameDelta, data) {
 		ec.stale = true
 	}
 }
@@ -454,7 +457,7 @@ func (p *entityPusher) sendSnapshot(ec *entityClient, shown stateShown) bool {
 		p.g.logger.Error("entity_state not sent", "component", "home", "client_id", ec.client.ID, "error", err)
 		return false
 	}
-	return trySend(ec.client, data)
+	return sendEntityState(ec.client, monitoring.EntityFrameSnapshot, data)
 }
 
 func (p *entityPusher) frame(snapshot bool, list []entities.Entity) ([]byte, error) {
@@ -469,14 +472,17 @@ func (p *entityPusher) frame(snapshot bool, list []entities.Entity) ([]byte, err
 	})
 }
 
-// trySend queues data without blocking and reports whether it was queued.
-func trySend(c *Client, data []byte) bool {
-	select {
-	case c.Send <- data:
-		return true
-	default:
+// sendEntityState queues an encoded entity_state frame of the given kind
+// (monitoring.EntityFrameSnapshot or EntityFrameDelta) without blocking and
+// reports whether it was queued.
+func sendEntityState(c *Client, kind int, data []byte) bool {
+	if !queueFrame(c, frameEntityState, data) {
 		return false
 	}
+	p := monitoring.Perf()
+	p.EntityPushFrames.At(kind).Inc()
+	p.EntityPushBytes.At(kind).Add(int64(len(data)))
+	return true
 }
 
 func idSet(ids []string) map[string]struct{} {

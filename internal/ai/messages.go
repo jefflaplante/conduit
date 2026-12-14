@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"log/slog"
 	"strings"
 
 	"conduit/internal/config"
@@ -207,8 +208,9 @@ func (r *Router) getRecentMessagesTokenAware(session *sessions.Session) ([]sessi
 		usedChars += historyMsgChars(m)
 	}
 	estimatedTokens := usedChars / charsPerToken
-	fmt.Printf("[Router] Token-aware retrieval: %d messages (~%d tokens) from session %s\n",
-		len(selected), estimatedTokens, session.Key)
+	// Per turn, so at debug level; it used to go to stdout past the log
+	// writer and its redaction.
+	slog.Debug("token-aware retrieval", "messages", len(selected), "estimated_tokens", estimatedTokens, "session_key", session.Key)
 
 	return selected, nil
 }
@@ -314,12 +316,29 @@ func trimRequestToFitContext(req *GenerateRequest, contextWindowOverride int) {
 	}
 }
 
-// getHistoryConfig returns the history configuration, with defaults if not set
+// getHistoryConfig returns the history configuration. A field left at zero
+// takes its default: a config file is parsed into a zero struct, so a file
+// without agent.history (or with only some of its keys) used to mean a zero
+// budget, and the model was sent no history at all.
 func (r *Router) getHistoryConfig() HistoryConfig {
-	if r.historyConfig != nil {
-		return *r.historyConfig
+	def := config.DefaultHistoryConfig()
+	if r.historyConfig == nil {
+		return def
 	}
-	return config.DefaultHistoryConfig()
+	cfg := *r.historyConfig
+	if cfg.MaxTokens <= 0 {
+		cfg.MaxTokens = def.MaxTokens
+	}
+	if cfg.MinMessages <= 0 {
+		cfg.MinMessages = def.MinMessages
+	}
+	if cfg.MaxMessages <= 0 {
+		cfg.MaxMessages = def.MaxMessages
+	}
+	if cfg.CharsPerToken <= 0 {
+		cfg.CharsPerToken = def.CharsPerToken
+	}
+	return cfg
 }
 
 // withHistoryRecord puts a reply's tool record line in front of the user

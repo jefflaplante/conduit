@@ -226,9 +226,7 @@ func (sm *ShutdownManager) notifyClients() {
 
 	msg := fmt.Sprintf(`{"type":"system","content":"Gateway is restarting (%s). Please wait..."}`, sm.reason)
 	for _, client := range clients {
-		select {
-		case client.Send <- []byte(msg):
-		default:
+		if !queueFrame(client, frameSystem, []byte(msg)) {
 			sm.logger.Warn("failed to notify client (send buffer full)", "client_id", client.ID)
 		}
 	}

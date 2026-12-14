@@ -47,6 +47,12 @@ type MetricsResponse struct {
 	// ConfigUpdates counts Gateway update_config plans/applies by outcome
 	// (conduit-2qes). Counts only; never key paths or values.
 	ConfigUpdates monitoring.ConfigUpdateSnapshot `json:"config_updates"`
+	// Performance is the compact form of the performance metrics
+	// (docs/performance.md): counters as numbers, histograms as count, sum,
+	// mean, max and estimated p50/p95/p99, families keyed by their one fixed
+	// label.
+	// Metrics that have recorded nothing are left out.
+	Performance map[string]interface{} `json:"performance"`
 }
 
 // DiagnosticEvent represents a real-time diagnostic event for the diagnostics endpoint
@@ -146,6 +152,7 @@ func (g *Gateway) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	}
 
 	response.ConfigUpdates = g.ConfigUpdateMetrics()
+	response.Performance = monitoring.Perf().Registry().Snapshot()
 
 	// Check database health
 	response.Database.Connected = true
@@ -350,6 +357,9 @@ func (g *Gateway) handlePrometheusMetrics(w http.ResponseWriter, r *http.Request
 	fmt.Fprintf(w, "# TYPE conduit_goroutines gauge\n")
 	fmt.Fprintf(w, "conduit_goroutines %d\n", metrics.GoroutineCount)
 
+	// WebhookConnections is the WebSocket connection count: the field keeps
+	// an old name (monitoring.GatewayMetrics), the collector fills it from
+	// UpdateWebSocketConnections.
 	fmt.Fprintf(w, "# HELP conduit_websocket_connections Number of WebSocket connections\n")
 	fmt.Fprintf(w, "# TYPE conduit_websocket_connections gauge\n")
 	fmt.Fprintf(w, "conduit_websocket_connections %d\n", metrics.WebhookConnections)
@@ -368,6 +378,11 @@ func (g *Gateway) handlePrometheusMetrics(w http.ResponseWriter, r *http.Request
 	fmt.Fprintf(w, "conduit_status{status=\"%s\"} %d\n", metrics.Status, statusValue)
 
 	writePrometheusConfigUpdates(w, g.ConfigUpdateMetrics())
+
+	// Performance counters and histograms (docs/performance.md).
+	if err := monitoring.Perf().Registry().WritePrometheus(w); err != nil {
+		log.Printf("[Prometheus] Failed to write performance metrics: %v", err)
+	}
 }
 
 // writePrometheusConfigUpdates writes the update_config counters

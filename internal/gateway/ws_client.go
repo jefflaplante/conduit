@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"conduit/internal/auth"
+	"conduit/internal/monitoring"
 	"conduit/internal/principal"
 	"conduit/internal/protocol"
 	"conduit/internal/ratelimit"
@@ -301,6 +302,14 @@ func (c *Client) markDone() {
 // skills, and the channel manager for the initial GatewayInfo frame. It
 // hands off to WebSocketService for connection-state bookkeeping.
 func (g *Gateway) handleWebSocket(w http.ResponseWriter, r *http.Request) {
+	// The handshake is timed from here to the first gateway_info being
+	// queued; a refusal on the way counts as an error.
+	handshakeStart := time.Now()
+	handshake := monitoring.OutcomeError
+	defer func() {
+		monitoring.Perf().WSHandshake.At(handshake).ObserveSince(handshakeStart)
+	}()
+
 	// Check WebSocket connection limit before doing any work
 	if g.ws.WSConnCount.Load() >= MaxWebSocketConnections {
 		http.Error(w, "Too many WebSocket connections", http.StatusServiceUnavailable)
@@ -387,6 +396,7 @@ func (g *Gateway) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 	// Send enriched gateway info to client (ws_members_watch.go sends it
 	// again when what a member may use changes).
 	g.sendGatewayInfo(client)
+	handshake = monitoring.OutcomeOK
 
 	// Handle client in separate goroutines.
 	// Use g.lifecycleCtx() (gateway lifecycle) instead of r.Context() because the HTTP request
@@ -492,9 +502,11 @@ func (g *Gateway) handleClientRead(ctx context.Context, client *Client) {
 
 		parsed, err := protocol.ParseMessage(message)
 		if err != nil {
+			countFrameReceived(nil, len(message))
 			g.logger.Warn("failed to parse message", "client_id", client.ID, "error", err)
 			continue
 		}
+		countFrameReceived(parsed, len(message))
 		// A member disabled since the last frame loses the connection now,
 		// before the frame is handled (multi-user phase 1).
 		if g.wsMemberGone(client) {

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"conduit/internal/media"
+	"conduit/internal/monitoring"
 	"conduit/internal/principal"
 	"conduit/internal/protocol"
 	"conduit/internal/threads"
@@ -101,22 +102,29 @@ func (g *Gateway) handleThreadHistory(client *Client, msg *protocol.ThreadHistor
 		reset, req.Before, req.After = true, "", ""
 	}
 	store := g.threadsSvc.store
+	perf := monitoring.Perf()
+	queryStart := time.Now()
 	page, err := store.Page(ctx, t.SessionKey, req)
 	if errors.Is(err, threads.ErrAnchorGone) {
 		reset, req.Before, req.After = true, "", ""
 		page, err = store.Page(ctx, t.SessionKey, req)
 	}
+	perf.ThreadHistoryQuery.At(monitoring.OutcomeOf(err)).ObserveSince(queryStart)
 	if err != nil {
 		g.logger.Warn("threads: history unavailable", "thread", t.ID, "error", err)
 		g.sendThreadError(client, msg.RequestID, "unavailable", "History is unavailable")
 		return
 	}
-	g.sendThreadFrame(client, &protocol.ThreadHistory{
+	perf.ThreadHistoryRows.Observe(int64(len(page.Messages)))
+	size := g.sendThreadFrame(client, &protocol.ThreadHistory{
 		BaseMessage: threadBase(protocol.TypeThreadHistory),
 		RequestID:   msg.RequestID, ThreadID: t.ID, SessionKey: t.SessionKey, Epoch: t.Epoch,
 		Reset: reset, HasMore: page.More, Archived: t.Archived(), AfterCursor: page.AfterCursor,
 		Messages: g.threadMessages(client.TurnPrincipal(), page.Messages),
 	}, msg.RequestID)
+	if size > 0 {
+		perf.ThreadHistoryBytes.Observe(int64(size))
+	}
 }
 
 // handleThreadMessageGet answers one message, or the range of it from

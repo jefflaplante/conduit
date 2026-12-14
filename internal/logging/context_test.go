@@ -1,7 +1,10 @@
 package logging
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -86,4 +89,72 @@ func TestContextWithRequestID(t *testing.T) {
 			t.Errorf("expected stored ID '%s', got: %s", id, storedID)
 		}
 	})
+}
+
+func TestTraceID_NewIsRandomAndOpaque(t *testing.T) {
+	a, b := NewTraceID(), NewTraceID()
+	if len(a) != 32 || len(b) != 32 || a == b {
+		t.Fatalf("trace ids %q and %q: want two different 32-digit ids", a, b)
+	}
+	for _, r := range a {
+		if !strings.ContainsRune("0123456789abcdef", r) {
+			t.Fatalf("trace id %q is not lower-case hex", a)
+		}
+	}
+}
+
+func TestTraceID_Context(t *testing.T) {
+	if got := TraceIDFromContext(context.Background()); got != "" {
+		t.Fatalf("a bare context has trace id %q", got)
+	}
+	ctx := WithTraceID(context.Background(), "abc123")
+	if got := TraceIDFromContext(ctx); got != "abc123" {
+		t.Fatalf("trace id = %q", got)
+	}
+	if WithTraceID(ctx, "") != ctx {
+		t.Fatal("an empty trace id replaced the context")
+	}
+	// A context derived from the turn's keeps it.
+	child, cancel := context.WithCancel(ctx)
+	defer cancel()
+	if TraceIDFromContext(child) != "abc123" {
+		t.Fatal("a derived context lost the trace id")
+	}
+}
+
+func TestWith_AddsTraceAndRequestID(t *testing.T) {
+	var buf bytes.Buffer
+	logger := NewWithWriter("info", "json", &buf)
+	ctx := WithTraceID(WithRequestID(context.Background(), "req-1"), "trace-1")
+	With(ctx, logger).Info("hello")
+	With(context.Background(), logger).Info("bare")
+
+	lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("lines = %q", lines)
+	}
+	var first, second map[string]interface{}
+	if err := json.Unmarshal([]byte(lines[0]), &first); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(lines[1]), &second); err != nil {
+		t.Fatal(err)
+	}
+	if first["trace_id"] != "trace-1" || first["request_id"] != "req-1" {
+		t.Fatalf("annotated line = %v", first)
+	}
+	if _, has := second["trace_id"]; has {
+		t.Fatalf("a context without a trace id logged one: %v", second)
+	}
+}
+
+func TestFromContext_AddsTraceID(t *testing.T) {
+	var buf bytes.Buffer
+	prev := Default()
+	SetDefault(NewWithWriter("info", "json", &buf))
+	defer SetDefault(prev)
+	FromContext(WithTraceID(context.Background(), "trace-2")).Info("hello")
+	if !strings.Contains(buf.String(), `"trace_id":"trace-2"`) {
+		t.Fatalf("log line = %s", buf.String())
+	}
 }

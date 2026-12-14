@@ -13,6 +13,17 @@ import (
 
 // AddMessage adds a message to a session
 func (s *Store) AddMessage(sessionKey, role, content string, metadata map[string]string) (*Message, error) {
+	return s.AddMessageWithContext(sessionKey, role, content, metadata, nil)
+}
+
+// AddMessageWithContext is AddMessage that also sets session context keys
+// (as SetSessionContextBatch does) in the same transaction: the end of a
+// turn stores its reply and its accounting with one write lock and one
+// commit instead of two. An empty kvPairs is plain AddMessage.
+func (s *Store) AddMessageWithContext(sessionKey, role, content string, metadata, kvPairs map[string]string) (*Message, error) {
+	if _, ok := kvPairs[ContextPrincipal]; ok {
+		return nil, errPrincipalKey
+	}
 	message := &Message{
 		ID:         uuid.New().String(),
 		SessionKey: sessionKey,
@@ -57,6 +68,12 @@ func (s *Store) AddMessage(sessionKey, role, content string, metadata map[string
 
 		if err := incrementMessageCountTx(tx, sessionKey); err != nil {
 			return err
+		}
+		if len(kvPairs) > 0 {
+			query, args := contextBatchUpdate(sessionKey, kvPairs)
+			if _, err := tx.Exec(query, args...); err != nil {
+				return fmt.Errorf("failed to batch update session context: %w", err)
+			}
 		}
 		return tx.Commit()
 	})
