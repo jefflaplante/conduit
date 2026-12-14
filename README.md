@@ -221,6 +221,7 @@ Use `/model <alias>` to switch models. The provider auto-resolves based on the m
 | [API & Protocol](reference/api-protocol.md) | HTTP endpoints and WebSocket protocol |
 | [Rich Clients & Tailnet](docs/rich-client.md) | Surface, voice, TLS and the embedded Tailscale listener. Step-by-step tailnet setup for the gateway and the Mac client: [Aegis README](https://github.com/jefflaplante/aegis#over-the-tailnet) |
 | [Skills System](reference/skills.md) | Creating and using skills |
+| [Plugins](docs/plugins.md) | Standalone programs that add tools: config, security model, the JSON protocol |
 | [Authentication](reference/authentication.md) | Token and OAuth setup |
 | [Brain & REM Sleep](reference/brain.md) | Cognitive memory system with tiered storage and offline consolidation |
 | [Vecgo (Semantic Search)](reference/vecgo.md) | Vector search with Ollama/OpenAI embeddings — batteries-included setup |

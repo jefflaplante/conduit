@@ -37,6 +37,7 @@ var riskSections = map[string]string{
 	"threads":         "how long archived conversations are kept and what summarising them may cost",
 	"home":            "device control",
 	"cameras":         "security cameras and where their pictures come from",
+	"plugins":         "programs the gateway runs as agent tools (the owner edits it in the config file)",
 }
 
 // riskKeySubstrings mark a key anywhere in a path.

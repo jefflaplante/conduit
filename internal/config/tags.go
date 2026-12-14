@@ -138,6 +138,11 @@ func (c *Config) expandEnvMaps() {
 	for i := range c.Channels {
 		expandEnvInMap(c.Channels[i].Config)
 	}
+	for i := range c.Plugins.Entries {
+		for k, v := range c.Plugins.Entries[i].Env {
+			c.Plugins.Entries[i].Env[k] = expandEnvBraced(v)
+		}
+	}
 	for _, serviceConfig := range c.Tools.Services {
 		expandEnvInMap(serviceConfig)
 	}

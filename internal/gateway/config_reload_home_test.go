@@ -183,3 +183,24 @@ func TestConfigUpdate_RefusesListAgent(t *testing.T) {
 		t.Fatalf("another surface key refused: %v", err)
 	}
 }
+
+// A plugin entry names a program the gateway runs, so the plugins section
+// is the owner's alone: refused in any form, and locked in the editor.
+func TestConfigUpdate_RefusesPlugins(t *testing.T) {
+	f := newReloadFixture(t)
+	for _, patch := range []map[string]interface{}{
+		{"plugins.entries": []interface{}{map[string]interface{}{"name": "acme", "path": "/opt/acme"}}},
+		{"Plugins": map[string]interface{}{"entries": []interface{}{}}},
+		{"plugins": map[string]interface{}{"entries": []interface{}{map[string]interface{}{"name": "acme", "path": "/opt/acme"}}}},
+	} {
+		if _, err := f.gw.PlanConfigUpdate(context.Background(), patch); err == nil || !strings.Contains(err.Error(), "plugins cannot be changed") {
+			t.Errorf("plan %v: err = %v, want the plugins refusal", patch, err)
+		}
+	}
+	if f.file(t) != f.orig {
+		t.Fatal("config file changed")
+	}
+	if configEditorLock([]string{"plugins", "entries"}) == "" {
+		t.Error("config editor does not lock plugins")
+	}
+}

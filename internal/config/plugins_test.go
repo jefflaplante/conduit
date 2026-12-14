@@ -1,0 +1,81 @@
+package config
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestPluginsValidate(t *testing.T) {
+	ok := PluginEntry{Name: "acme", Path: "/opt/acme/bin/acme"}
+	if err := (&PluginsConfig{Entries: []PluginEntry{ok}}).Validate(); err != nil {
+		t.Fatalf("valid entry refused: %v", err)
+	}
+	for name, e := range map[string]PluginEntry{
+		"upper name":    {Name: "Acme", Path: "/x"},
+		"underscore":    {Name: "ac_me", Path: "/x"},
+		"empty name":    {Name: "", Path: "/x"},
+		"relative path": {Name: "acme", Path: "bin/acme"},
+		"relative dir":  {Name: "acme", Path: "/x", Dir: "work"},
+		"timeout":       {Name: "acme", Path: "/x", TimeoutSeconds: PluginMaxTimeoutSeconds + 1},
+		"tool name":     {Name: "acme", Path: "/x", Tools: []string{"Add"}},
+		"env name":      {Name: "acme", Path: "/x", Env: map[string]string{"A-B": "1"}},
+	} {
+		if err := (&PluginsConfig{Entries: []PluginEntry{e}}).Validate(); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	dup := PluginsConfig{Entries: []PluginEntry{ok, ok}}
+	if err := dup.Validate(); err == nil || !strings.Contains(err.Error(), "twice") {
+		t.Errorf("duplicate: %v", err)
+	}
+}
+
+func TestPluginEntryDefaults(t *testing.T) {
+	e := PluginEntry{}
+	if e.Timeout() != PluginDefaultTimeoutSeconds || strings.Join(e.CommandArgs(), " ") != "conduit" {
+		t.Errorf("defaults = %d %v", e.Timeout(), e.CommandArgs())
+	}
+	e.Args = []string{}
+	if len(e.CommandArgs()) != 0 {
+		t.Errorf("explicit empty args = %v", e.CommandArgs())
+	}
+}
+
+func TestPluginsKeyAndChanged(t *testing.T) {
+	for path, want := range map[string]bool{
+		"plugins": true, "Plugins.entries": true, "plugins.entries.0.path": true,
+		"plugin": false, "tools.enabled_tools": false,
+	} {
+		if got := IsPluginsKey(strings.Split(path, ".")); got != want {
+			t.Errorf("IsPluginsKey(%s) = %v", path, got)
+		}
+	}
+	a := &Config{Plugins: PluginsConfig{Entries: []PluginEntry{{Name: "acme", Path: "/x"}}}}
+	b := &Config{Plugins: PluginsConfig{Entries: []PluginEntry{{Name: "acme", Path: "/x"}}}}
+	if PluginsChanged(a, b) {
+		t.Error("equal sections reported changed")
+	}
+	b.Plugins.Entries[0].Env = map[string]string{"K": "v"}
+	if !PluginsChanged(a, b) {
+		t.Error("env change missed")
+	}
+	if KeyRisk([]string{"plugins", "entries"}) == "" {
+		t.Error("KeyRisk does not flag plugins")
+	}
+}
+
+func TestPluginsParse(t *testing.T) {
+	t.Setenv("TEST_PLUGIN_TOKEN", "abc")
+	cfg, err := Parse([]byte(`{"ai":{},"port":19999,"tools":{"max_tool_chains":25,"enabled_tools":["Read"]},
+		"plugins":{"entries":[{"name":"acme","path":"/opt/acme","env":{"ACME_TOKEN":"${TEST_PLUGIN_TOKEN}"}}]}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.Plugins.Entries[0].Env["ACME_TOKEN"]; got != "abc" {
+		t.Errorf("env = %q", got)
+	}
+	if _, err := Parse([]byte(`{"ai":{},"port":19999,"tools":{"max_tool_chains":25,"enabled_tools":["Read"]},
+		"plugins":{"entries":[{"name":"Bad","path":"/opt/acme"}]}}`)); err == nil {
+		t.Error("invalid plugin name accepted")
+	}
+}

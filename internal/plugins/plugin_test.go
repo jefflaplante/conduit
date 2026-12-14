@@ -1,0 +1,302 @@
+package plugins
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"conduit/internal/approval"
+	"conduit/internal/config"
+	"conduit/internal/principal"
+	"conduit/internal/tools/types"
+)
+
+// The test binary doubles as the plugin: the runner always sets
+// CONDUIT_PLUGIN, and FAKE_MODE picks a behaviour.
+func TestMain(m *testing.M) {
+	if os.Getenv("CONDUIT_PLUGIN") != "" {
+		os.Exit(fakePlugin(os.Args[1:]))
+	}
+	os.Exit(m.Run())
+}
+
+func fakeManifest(name string) Manifest {
+	return Manifest{
+		Protocol: 1, Name: name, Version: "1.0.0", Description: "A fake plugin for tests.",
+		Guide: "Use fake_echo to echo text.",
+		Tools: []Tool{
+			{Name: "echo", Description: "Echo the text back.", Effect: "read",
+				InputSchema: map[string]any{"type": "object", "properties": map[string]any{"text": map[string]any{"type": "string"}}}},
+			{Name: "store", Description: "Store a value.", Effect: "write", Changes: []string{"items"},
+				InputSchema: map[string]any{"type": "object"}},
+		},
+		Views: []View{{Name: "items", Description: "The items."}},
+	}
+}
+
+func fakePlugin(args []string) int {
+	mode := os.Getenv("FAKE_MODE")
+	name := os.Getenv("CONDUIT_PLUGIN")
+	if len(args) < 2 || args[0] != "conduit" {
+		fmt.Fprintln(os.Stderr, "usage: conduit manifest|call|view")
+		return 2
+	}
+	out := json.NewEncoder(os.Stdout)
+	switch args[1] {
+	case "manifest":
+		switch mode {
+		case "badjson":
+			fmt.Print("{not json")
+			return 0
+		case "exit":
+			fmt.Fprintln(os.Stderr, "boom: token=abcdef")
+			return 3
+		case "sleep":
+			time.Sleep(30 * time.Second)
+		case "big":
+			fmt.Print(strings.Repeat("x", MaxManifestBytes+10))
+			return 0
+		}
+		m := fakeManifest(name)
+		if mode == "wrongname" {
+			m.Name = "other"
+		}
+		_ = out.Encode(m)
+	case "call":
+		var req CallRequest
+		data, _ := io.ReadAll(os.Stdin)
+		if err := json.Unmarshal(data, &req); err != nil || len(args) < 3 || req.Tool != args[2] {
+			fmt.Fprintln(os.Stderr, "bad request")
+			return 1
+		}
+		switch req.Tool {
+		case "echo":
+			text, _ := req.Args["text"].(string)
+			if text == "" {
+				_ = out.Encode(CallResult{OK: false, Error: "text is required"})
+				return 0
+			}
+			env := ""
+			if mode == "env" {
+				env = " SECRET=" + os.Getenv("FAKE_SECRET_PARENT") + " PATH_SET=" + fmt.Sprint(os.Getenv("PATH") != "") +
+					" SHELL=" + os.Getenv("CONDUIT_TOOL_SHELL")
+			}
+			_ = out.Encode(CallResult{OK: true, Content: "echo: " + text + " origin=" + req.Context.Origin +
+				" principal=" + req.Context.Principal + env, Data: json.RawMessage(`{"n":1}`)})
+		case "store":
+			_ = out.Encode(CallResult{OK: true, Changed: []string{"items"}})
+		}
+	case "view":
+		_ = out.Encode(ViewResult{OK: true, Title: "Items", Root: json.RawMessage(`{"type":"text","text":"hi"}`)})
+	default:
+		return 2
+	}
+	return 0
+}
+
+// fakeEntry is an entry that runs this test binary as the plugin.
+func fakeEntry(t *testing.T, mode string) config.PluginEntry {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Copy it to a private 0700 path: the build cache's mode is not ours
+	// to rely on.
+	dir := t.TempDir()
+	path := filepath.Join(dir, "fake")
+	src, err := os.ReadFile(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, src, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return config.PluginEntry{Name: "fake", Path: path, Env: map[string]string{"FAKE_MODE": mode}, TimeoutSeconds: 5}
+}
+
+func loaded(t *testing.T, e config.PluginEntry) *Plugin {
+	t.Helper()
+	p := New(e)
+	if err := p.LoadManifest(context.Background()); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	return p
+}
+
+func TestLoadAndCall(t *testing.T) {
+	p := loaded(t, fakeEntry(t, ""))
+	ts := p.Tools()
+	if len(ts) != 2 || ts[0].Name() != "fake_echo" || ts[1].Name() != "fake_store" {
+		t.Fatalf("tools = %v", ts)
+	}
+	ctx := principal.With(context.Background(), principal.Owner)
+	res, err := ts[0].Execute(ctx, map[string]any{"text": "hello"})
+	if err != nil || !res.Success {
+		t.Fatalf("execute: %v %+v", err, res)
+	}
+	if res.Content != "echo: hello origin=agent principal=owner" {
+		t.Errorf("content = %q", res.Content)
+	}
+	data := res.Data
+	if data["plugin"] != "fake" || data["result"].(map[string]any)["n"] != float64(1) {
+		t.Errorf("data = %v", data)
+	}
+
+	// A tool failure is an unsuccessful result, not an error.
+	res, err = ts[0].Execute(ctx, map[string]any{})
+	if err != nil || res.Success || res.Error != "text is required" {
+		t.Fatalf("failure: %v %+v", err, res)
+	}
+
+	// A write reports its changed views and a policy class.
+	res, _ = ts[1].Execute(ctx, nil)
+	if !res.Success || res.Content != "Done." || fmt.Sprint(res.Data["changed"]) != "[items]" {
+		t.Errorf("store = %+v", res)
+	}
+	pt := ts[1].(*PluginTool)
+	if acts := pt.ClassifyActions(ctx, nil); len(acts) != 1 || acts[0].Class != "plugin.fake.store" {
+		t.Errorf("actions = %v", acts)
+	}
+	if acts := ts[0].(*PluginTool).ClassifyActions(ctx, nil); acts != nil {
+		t.Errorf("read tool has actions %v", acts)
+	}
+	if !ts[0].(*PluginTool).ReadOnly() || pt.ReadOnly() || !pt.UntrustedOutput() {
+		t.Error("traits wrong")
+	}
+	if st := pt.SelfTest(ctx, nil); st.Status != types.SelfTestStatusOK {
+		t.Errorf("selftest = %+v", st)
+	}
+}
+
+func TestCallContextTap(t *testing.T) {
+	p := loaded(t, fakeEntry(t, ""))
+	ctx := approval.WithNonInteractive(context.Background(), "tap")
+	res, _ := p.Tools()[0].Execute(ctx, map[string]any{"text": "x"})
+	if !strings.Contains(res.Content, "origin=tap principal=system") {
+		t.Errorf("content = %q", res.Content)
+	}
+}
+
+func TestEnvironmentIsScrubbed(t *testing.T) {
+	t.Setenv("FAKE_SECRET_PARENT", "leak")
+	p := loaded(t, fakeEntry(t, "env"))
+	res, _ := p.Tools()[0].Execute(context.Background(), map[string]any{"text": "x"})
+	if !strings.Contains(res.Content, "SECRET= PATH_SET=true SHELL=1") {
+		t.Errorf("content = %q", res.Content)
+	}
+}
+
+func TestLoadFailures(t *testing.T) {
+	for mode, want := range map[string]string{
+		"badjson":   "not valid JSON",
+		"exit":      "exited with status 3",
+		"wrongname": `names the plugin "other"`,
+		"big":       "printed more than",
+	} {
+		t.Run(mode, func(t *testing.T) {
+			err := New(fakeEntry(t, mode)).LoadManifest(context.Background())
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Fatalf("err = %v, want %q", err, want)
+			}
+			if mode == "exit" && !strings.Contains(err.Error(), "boom") {
+				t.Errorf("stderr missing: %v", err)
+			}
+		})
+	}
+}
+
+func TestManifestTimeout(t *testing.T) {
+	e := fakeEntry(t, "sleep")
+	e.TimeoutSeconds = 1
+	start := time.Now()
+	err := New(e).LoadManifest(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "timed out") {
+		t.Fatalf("err = %v", err)
+	}
+	if time.Since(start) > 10*time.Second {
+		t.Errorf("took %s", time.Since(start))
+	}
+}
+
+func TestExecutableChecks(t *testing.T) {
+	e := fakeEntry(t, "")
+	if err := os.Chmod(e.Path, 0o722); err != nil {
+		t.Fatal(err)
+	}
+	if err := New(e).LoadManifest(context.Background()); err == nil || !strings.Contains(err.Error(), "group or others") {
+		t.Errorf("writable: %v", err)
+	}
+	e.Path = filepath.Dir(e.Path)
+	if err := New(e).LoadManifest(context.Background()); err == nil || !strings.Contains(err.Error(), "not a regular file") {
+		t.Errorf("dir: %v", err)
+	}
+}
+
+func TestToolFilterAndLoad(t *testing.T) {
+	e := fakeEntry(t, "")
+	e.Tools = []string{"echo"}
+	bad := fakeEntry(t, "exit")
+	bad.Name = "bad"
+	off := fakeEntry(t, "")
+	off.Name, off.Disabled = "off", true
+	ps := Load(context.Background(), config.PluginsConfig{Entries: []config.PluginEntry{e, bad, off}}, nil)
+	if len(ps) != 3 || !ps[0].Loaded() || ps[1].Loaded() || ps[1].Err == nil || ps[2].Loaded() || ps[2].Err != nil {
+		t.Fatalf("load = %+v", ps)
+	}
+	if ts := ps[0].Tools(); len(ts) != 1 || ts[0].Name() != "fake_echo" {
+		t.Errorf("filtered tools = %v", ts)
+	}
+	g := Guides(ps)
+	if !strings.HasPrefix(g, "### fake (tools fake_*)") || !strings.Contains(g, "Use fake_echo") || strings.Contains(g, "bad") {
+		t.Errorf("guides = %q", g)
+	}
+
+	e.Tools = []string{"missing"}
+	if err := New(e).LoadManifest(context.Background()); err == nil || !strings.Contains(err.Error(), "does not declare") {
+		t.Errorf("filter: %v", err)
+	}
+}
+
+func TestView(t *testing.T) {
+	p := loaded(t, fakeEntry(t, ""))
+	v, err := p.View(context.Background(), "items")
+	if err != nil || !v.OK || v.Title != "Items" || string(v.Root) != `{"type":"text","text":"hi"}` {
+		t.Fatalf("view = %+v %v", v, err)
+	}
+}
+
+func TestManifestValidate(t *testing.T) {
+	mut := func(f func(*Manifest)) error {
+		m := fakeManifest("fake")
+		f(&m)
+		return m.Validate("fake")
+	}
+	cases := map[string]func(*Manifest){
+		"protocol":       func(m *Manifest) { m.Protocol = 2 },
+		"no tools":       func(m *Manifest) { m.Tools = nil },
+		"dup tool":       func(m *Manifest) { m.Tools = append(m.Tools, m.Tools[0]) },
+		"bad tool name":  func(m *Manifest) { m.Tools[0].Name = "Echo" },
+		"effect":         func(m *Manifest) { m.Tools[0].Effect = "delete" },
+		"schema type":    func(m *Manifest) { m.Tools[0].InputSchema = map[string]any{"type": "string"} },
+		"no schema":      func(m *Manifest) { m.Tools[0].InputSchema = nil },
+		"unknown view":   func(m *Manifest) { m.Tools[1].Changes = []string{"nope"} },
+		"control chars":  func(m *Manifest) { m.Guide = "hi\x1b[31m" },
+		"no description": func(m *Manifest) { m.Description = " " },
+		"long guide":     func(m *Manifest) { m.Guide = strings.Repeat("a", MaxGuideChars+1) },
+	}
+	if err := mut(func(*Manifest) {}); err != nil {
+		t.Fatalf("valid manifest refused: %v", err)
+	}
+	for name, f := range cases {
+		if err := mut(f); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}

@@ -1,0 +1,207 @@
+package plugins
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"conduit/internal/config"
+)
+
+// ManifestTimeout bounds `manifest` at load, whatever the entry's timeout.
+const ManifestTimeout = 10 * time.Second
+
+// Plugin is one configured plugin and, once loaded, its manifest.
+type Plugin struct {
+	Entry config.PluginEntry
+	// Manifest is nil when the plugin did not load.
+	Manifest *Manifest
+	// Err says why the plugin did not load.
+	Err error
+	r   runner
+}
+
+// New returns an unloaded plugin for entry.
+func New(entry config.PluginEntry) *Plugin {
+	return &Plugin{Entry: entry, r: runner{entry: entry}}
+}
+
+// Name is the plugin's configured name.
+func (p *Plugin) Name() string { return p.Entry.Name }
+
+// Loaded reports whether the manifest was read and accepted.
+func (p *Plugin) Loaded() bool { return p.Manifest != nil }
+
+func (p *Plugin) timeout() time.Duration {
+	return time.Duration(p.Entry.Timeout()) * time.Second
+}
+
+// LoadManifest runs `manifest` and checks the result. It also applies the
+// entry's tools list: a name there the manifest does not declare fails.
+func (p *Plugin) LoadManifest(ctx context.Context) error {
+	p.Manifest, p.Err = nil, nil
+	t := p.timeout()
+	if t > ManifestTimeout {
+		t = ManifestTimeout
+	}
+	out, err := p.r.run(ctx, t, nil, MaxManifestBytes, "manifest")
+	if err == nil {
+		var m *Manifest
+		if m, err = ParseManifest(p.Entry.Name, out); err == nil {
+			err = p.checkToolFilter(m)
+			if err == nil {
+				p.Manifest = m
+			}
+		}
+	}
+	if err != nil {
+		p.Err = err
+	}
+	return err
+}
+
+func (p *Plugin) checkToolFilter(m *Manifest) error {
+	for _, want := range p.Entry.Tools {
+		found := false
+		for _, t := range m.Tools {
+			found = found || t.Name == want
+		}
+		if !found {
+			return fmt.Errorf("config tools names %q, which the plugin does not declare", want)
+		}
+	}
+	return nil
+}
+
+// EnabledTools is the manifest's tools the entry registers.
+func (p *Plugin) EnabledTools() []Tool {
+	if p.Manifest == nil {
+		return nil
+	}
+	if len(p.Entry.Tools) == 0 {
+		return p.Manifest.Tools
+	}
+	var out []Tool
+	for _, t := range p.Manifest.Tools {
+		for _, want := range p.Entry.Tools {
+			if t.Name == want {
+				out = append(out, t)
+			}
+		}
+	}
+	return out
+}
+
+// Load builds a Plugin for every entry and reads the enabled ones'
+// manifests in parallel. A plugin that fails to load is kept with Err set
+// and logged; it never stops the gateway.
+func Load(ctx context.Context, cfg config.PluginsConfig, logger *slog.Logger) []*Plugin {
+	if logger == nil {
+		logger = slog.Default()
+	}
+	out := make([]*Plugin, len(cfg.Entries))
+	var wg sync.WaitGroup
+	for i, e := range cfg.Entries {
+		out[i] = New(e)
+		if e.Disabled {
+			continue
+		}
+		wg.Add(1)
+		go func(p *Plugin) {
+			defer wg.Done()
+			if err := p.LoadManifest(ctx); err != nil {
+				logger.Warn("plugin not loaded", "plugin", p.Name(), "error", err)
+				return
+			}
+			logger.Info("plugin loaded", "plugin", p.Name(), "version", p.Manifest.Version,
+				"tools", len(p.EnabledTools()), "views", len(p.Manifest.Views))
+		}(out[i])
+	}
+	wg.Wait()
+	return out
+}
+
+// Call runs one of the plugin's tools. A tool failure is a CallResult with
+// OK false; an error is a protocol failure (*Error).
+func (p *Plugin) Call(ctx context.Context, tool string, args map[string]any, cc CallContext) (*CallResult, error) {
+	if args == nil {
+		args = map[string]any{}
+	}
+	req, err := json.Marshal(CallRequest{Protocol: ProtocolVersion, Tool: tool, Args: args, Context: cc})
+	if err != nil {
+		return nil, &Error{Plugin: p.Name(), Verb: "call", Msg: "arguments cannot be encoded: " + err.Error()}
+	}
+	out, err := p.r.run(ctx, p.timeout(), req, MaxResultBytes, "call", tool)
+	if err != nil {
+		return nil, err
+	}
+	var res CallResult
+	if err := json.Unmarshal(out, &res); err != nil {
+		return nil, &Error{Plugin: p.Name(), Verb: "call", Msg: "result is not valid JSON: " + err.Error()}
+	}
+	if !res.OK && strings.TrimSpace(res.Error) == "" {
+		res.Error = "the plugin reported a failure without a reason"
+	}
+	res.Error = clip(res.Error, MaxErrorChars)
+	return &res, nil
+}
+
+// View runs `view <name>`. The scene is returned as the plugin wrote it;
+// the caller validates it before drawing it.
+func (p *Plugin) View(ctx context.Context, name string) (*ViewResult, error) {
+	out, err := p.r.run(ctx, p.timeout(), nil, MaxResultBytes, "view", name)
+	if err != nil {
+		return nil, err
+	}
+	var res ViewResult
+	if err := json.Unmarshal(out, &res); err != nil {
+		return nil, &Error{Plugin: p.Name(), Verb: "view", Msg: "result is not valid JSON: " + err.Error()}
+	}
+	res.Error = clip(res.Error, MaxErrorChars)
+	return &res, nil
+}
+
+// Find returns the plugin called name, or nil.
+func Find(ps []*Plugin, name string) *Plugin {
+	for _, p := range ps {
+		if p.Name() == name {
+			return p
+		}
+	}
+	return nil
+}
+
+// Guides is the agent's guide to the loaded plugins: one subsection per
+// plugin with tools, from its manifest. "" when there is none.
+func Guides(ps []*Plugin) string {
+	var b strings.Builder
+	loaded := make([]*Plugin, 0, len(ps))
+	for _, p := range ps {
+		if p.Loaded() && len(p.EnabledTools()) > 0 {
+			loaded = append(loaded, p)
+		}
+	}
+	sort.Slice(loaded, func(i, j int) bool { return loaded[i].Name() < loaded[j].Name() })
+	for _, p := range loaded {
+		if b.Len() > 0 {
+			b.WriteString("\n\n")
+		}
+		fmt.Fprintf(&b, "### %s (tools %s_*)\n%s", p.Name(), p.Name(), strings.TrimSpace(p.Manifest.Description))
+		if g := strings.TrimSpace(p.Manifest.Guide); g != "" {
+			b.WriteString("\n\n" + g)
+		}
+	}
+	return b.String()
+}
+
+func clip(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n]) + "…"
+	}
+	return s
+}

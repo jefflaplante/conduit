@@ -6,6 +6,8 @@ Complete reference for all built-in AI tools available in Conduit Go Gateway.
 
 Tools extend the AI's capabilities by allowing it to interact with files, execute commands, search the web, and manage the gateway. All tools respect sandbox configuration and only operate within allowed paths.
 
+Besides the built-in tools below, each configured plugin adds tools named `<plugin>_<tool>` (for example `acme_add`), described by the plugin itself; `conduit plugins describe <name>` lists them. See [docs/plugins.md](../docs/plugins.md).
+
 ## File Operations
 
 ### Read
