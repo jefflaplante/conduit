@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"strings"
+	"sync"
 	"time"
 
 	"conduit/internal/ai"
@@ -27,6 +29,14 @@ type wsTurnSink struct {
 	userText string
 	media    []string
 	lt       *wsLiveTurn
+
+	// Reply text held for coalescing (delta, flushLocked). mu also orders
+	// the turn's frames: the timer's flush and the next frame cannot
+	// interleave.
+	mu        sync.Mutex
+	pending   strings.Builder
+	lastFlush time.Time
+	timer     *time.Timer
 }
 
 // send delivers one of the turn's frames. The turn belongs to the session,
@@ -34,7 +44,72 @@ type wsTurnSink struct {
 // (the app was restarted, the network changed) the frame goes to whichever
 // connections have the session open now and may see it, so a client that
 // reconnects mid-turn picks the stream back up.
+// deltaCoalesce is how long reply text is held so that deltas arriving in
+// a burst leave as one frame. The first delta after a pause goes out at
+// once, so time to first token and a slowly streamed reply are unchanged;
+// a fast stream becomes at most one frame per interval instead of one
+// frame (JSON encoding, WebSocket write, about 230 bytes of envelope) per
+// model token. 0 sends every delta as its own frame.
+var deltaCoalesce = 25 * time.Millisecond
+
+// send delivers a frame of the turn, after any reply text still held: a
+// frame never overtakes text that came before it.
 func (s *wsTurnSink) send(msg interface{}) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.flushLocked()
+	s.sendNow(msg)
+}
+
+// delta takes reply text from the model. Called from the provider's
+// stream; the held remainder is sent by the timer, by the next frame of
+// the turn or at the end of the model's message (done).
+func (s *wsTurnSink) delta(text string, done bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.pending.WriteString(text)
+	wait := deltaCoalesce - time.Since(s.lastFlush)
+	if done || wait <= 0 {
+		s.flushLocked()
+		return
+	}
+	if s.timer == nil && s.pending.Len() > 0 {
+		s.timer = time.AfterFunc(wait, func() {
+			s.mu.Lock()
+			s.timer = nil
+			s.flushLocked()
+			s.mu.Unlock()
+		})
+	}
+}
+
+// flushLocked sends the held reply text as one stream_delta. Callers hold
+// s.mu.
+func (s *wsTurnSink) flushLocked() {
+	if s.timer != nil {
+		s.timer.Stop()
+		s.timer = nil
+	}
+	if s.pending.Len() == 0 {
+		return
+	}
+	text := s.pending.String()
+	s.pending.Reset()
+	now := time.Now()
+	s.lastFlush = now
+	s.sendNow(&protocol.StreamDelta{
+		BaseMessage: protocol.BaseMessage{
+			Type:      protocol.TypeStreamDelta,
+			ID:        fmt.Sprintf("sd_%d", now.UnixNano()),
+			Timestamp: now,
+		},
+		SessionKey: s.sessionKey,
+		RequestID:  s.requestID,
+		Delta:      text,
+	})
+}
+
+func (s *wsTurnSink) sendNow(msg interface{}) {
 	if s.lt != nil {
 		s.lt.deliver(msg) // numbered, mirrored and buffered
 		return
@@ -120,19 +195,10 @@ func (s *wsTurnSink) Begin(ctx context.Context) ai.StreamCallback {
 		if done {
 			delta += marker.Flush()
 		}
-		if delta == "" {
+		if delta == "" && !done {
 			return
 		}
-		s.send(&protocol.StreamDelta{
-			BaseMessage: protocol.BaseMessage{
-				Type:      protocol.TypeStreamDelta,
-				ID:        fmt.Sprintf("sd_%d", time.Now().UnixNano()),
-				Timestamp: time.Now(),
-			},
-			SessionKey: s.sessionKey,
-			RequestID:  s.requestID,
-			Delta:      delta,
-		})
+		s.delta(delta, done)
 	}
 }
 

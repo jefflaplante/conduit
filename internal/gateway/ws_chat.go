@@ -24,7 +24,13 @@ func (g *Gateway) sendToClient(client *Client, msg interface{}) {
 		log.Printf("Failed to marshal message for client %s: %v", client.ID, err)
 		return
 	}
+	_, delta := msg.(*protocol.StreamDelta)
+	g.sendEncoded(client, data, delta)
+}
 
+// sendEncoded queues an encoded frame for a client (non-blocking). The
+// same bytes may be queued for several clients: nothing writes to them.
+func (g *Gateway) sendEncoded(client *Client, data []byte, delta bool) {
 	select {
 	case client.Send <- data:
 	default:
@@ -34,7 +40,7 @@ func (g *Gateway) sendToClient(client *Client, msg interface{}) {
 		// shows a turn as running for ever), so the connection is closed
 		// instead: the client reconnects and reads the session's state
 		// afresh.
-		if _, delta := msg.(*protocol.StreamDelta); delta {
+		if delta {
 			return
 		}
 		g.dropSlowClient(client)
