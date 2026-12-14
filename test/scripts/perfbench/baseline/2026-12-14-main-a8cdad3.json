@@ -1,0 +1,272 @@
+{
+  "arch": "amd64",
+  "cpus": 4,
+  "go": "go1.27.5",
+  "idle_cpu_ms_per_sec": 0.382,
+  "logs": "file",
+  "os": "linux",
+  "results": [
+    {
+      "scenario": "stream",
+      "about": "1 client, 200 deltas of 24 B as fast as the model sends them",
+      "turns": 300,
+      "errors": 0,
+      "wall_seconds": 2.9561883350000002,
+      "turns_per_sec": 101.48203226706798,
+      "deltas_per_sec": 20296.406453413598,
+      "turn_ms": {
+        "p50": 9.135,
+        "p95": 15.803,
+        "p99": 19.875,
+        "max": 29.377
+      },
+      "ttft_ms": {
+        "p50": 4.109,
+        "p95": 6.919,
+        "p99": 11.132,
+        "max": 16.071
+      },
+      "delta_relay_ms": {
+        "p50": 1.394,
+        "p95": 3.226,
+        "p99": 4.37,
+        "max": 7.139
+      },
+      "cpu_ms_per_turn": 16.18063,
+      "allocs_per_turn": 10575.75,
+      "alloc_kb_per_turn": 2539.5915104166666,
+      "gc_cycles": 208,
+      "gc_pause_ms": 50.41986,
+      "log_bytes_per_turn": 596.1433333333333,
+      "model_calls_per_turn": 1,
+      "model_request_kb_per_call": 78.51275390625,
+      "deltas_delivered": 60000,
+      "db_size_kb": 8660
+    },
+    {
+      "scenario": "stream-paced",
+      "about": "1 client, 60 deltas 5 ms apart (a realistic token rate)",
+      "turns": 30,
+      "errors": 0,
+      "wall_seconds": 10.580162376,
+      "turns_per_sec": 2.835495234747236,
+      "deltas_per_sec": 170.12971408483418,
+      "turn_ms": {
+        "p50": 350.785,
+        "p95": 368.107,
+        "p99": 368.901,
+        "max": 368.901
+      },
+      "ttft_ms": {
+        "p50": 9.055,
+        "p95": 12.674,
+        "p99": 17.874,
+        "max": 17.874
+      },
+      "delta_relay_ms": {
+        "p50": 0.28,
+        "p95": 0.648,
+        "p99": 1.539,
+        "max": 5.089
+      },
+      "cpu_ms_per_turn": 41.68946666666667,
+      "allocs_per_turn": 4207.233333333334,
+      "alloc_kb_per_turn": 1076.1356770833333,
+      "gc_cycles": 10,
+      "gc_pause_ms": 1.553424,
+      "log_bytes_per_turn": 565.7666666666667,
+      "model_calls_per_turn": 1,
+      "model_request_kb_per_call": 50.10875651041667,
+      "deltas_delivered": 1800,
+      "db_size_kb": 8868
+    },
+    {
+      "scenario": "stream-long",
+      "about": "1 client, 4000 deltas of 24 B (a ~96 KB reply)",
+      "turns": 40,
+      "errors": 0,
+      "wall_seconds": 8.189955992,
+      "turns_per_sec": 4.8840311277706805,
+      "deltas_per_sec": 19536.124511082722,
+      "turn_ms": {
+        "p50": 206.86,
+        "p95": 235.31,
+        "p99": 257.528,
+        "max": 257.528
+      },
+      "ttft_ms": {
+        "p50": 10.479,
+        "p95": 18.654,
+        "p99": 27.66,
+        "max": 27.66
+      },
+      "delta_relay_ms": {
+        "p50": 52.203,
+        "p95": 137.403,
+        "p99": 158.292,
+        "max": 181.57
+      },
+      "cpu_ms_per_turn": 429.6607,
+      "allocs_per_turn": 159924.5,
+      "alloc_kb_per_turn": 218476.590234375,
+      "gc_cycles": 1168,
+      "gc_pause_ms": 364.517855,
+      "log_bytes_per_turn": 719.725,
+      "model_calls_per_turn": 1,
+      "model_request_kb_per_call": 211.9163818359375,
+      "deltas_delivered": 160000,
+      "db_size_kb": 20566
+    },
+    {
+      "scenario": "tools",
+      "about": "1 client, 3 tool rounds (Read) then a 50-delta reply",
+      "turns": 200,
+      "errors": 0,
+      "wall_seconds": 3.2547932729999998,
+      "turns_per_sec": 61.4478350004873,
+      "deltas_per_sec": 0,
+      "turn_ms": {
+        "p50": 15.562,
+        "p95": 22.792,
+        "p99": 27.154,
+        "max": 29.222
+      },
+      "ttft_ms": {
+        "p50": 0,
+        "p95": 0,
+        "p99": 0,
+        "max": 0
+      },
+      "delta_relay_ms": {
+        "p50": 0,
+        "p95": 0,
+        "p99": 0,
+        "max": 0
+      },
+      "cpu_ms_per_turn": 25.237,
+      "allocs_per_turn": 7247.63,
+      "alloc_kb_per_turn": 5013.6805859375,
+      "gc_cycles": 276,
+      "gc_pause_ms": 73.594048,
+      "log_bytes_per_turn": 1505.805,
+      "model_calls_per_turn": 4,
+      "model_request_kb_per_call": 86.92119384765626,
+      "deltas_delivered": 0,
+      "db_size_kb": 21158
+    },
+    {
+      "scenario": "concurrent",
+      "about": "16 clients in their own sessions, 200 deltas each",
+      "turns": 960,
+      "errors": 0,
+      "wall_seconds": 4.943370856,
+      "turns_per_sec": 194.19946994970107,
+      "deltas_per_sec": 38839.89398994022,
+      "turn_ms": {
+        "p50": 74.133,
+        "p95": 129.773,
+        "p99": 175.299,
+        "max": 263.498
+      },
+      "ttft_ms": {
+        "p50": 36.812,
+        "p95": 77.088,
+        "p99": 131.368,
+        "max": 219.9
+      },
+      "delta_relay_ms": {
+        "p50": 3.841,
+        "p95": 11.008,
+        "p99": 15.651,
+        "max": 21.69
+      },
+      "cpu_ms_per_turn": 14.073121875,
+      "allocs_per_turn": 10030.255208333334,
+      "alloc_kb_per_turn": 2376.5741048177083,
+      "gc_cycles": 324,
+      "gc_pause_ms": 164.450629,
+      "log_bytes_per_turn": 595.1791666666667,
+      "model_calls_per_turn": 1,
+      "model_request_kb_per_call": 74.98284505208333,
+      "deltas_delivered": 192000,
+      "db_size_kb": 42810
+    },
+    {
+      "scenario": "fanout",
+      "about": "1 session mirrored to 8 other live connections, 200 deltas",
+      "turns": 150,
+      "errors": 0,
+      "wall_seconds": 2.226044661,
+      "turns_per_sec": 67.3840927938148,
+      "deltas_per_sec": 13476.81855876296,
+      "turn_ms": {
+        "p50": 14.28,
+        "p95": 20.401,
+        "p99": 28.582,
+        "max": 49.687
+      },
+      "ttft_ms": {
+        "p50": 4.676,
+        "p95": 7.246,
+        "p99": 13.001,
+        "max": 14.943
+      },
+      "delta_relay_ms": {
+        "p50": 3.327,
+        "p95": 7.689,
+        "p99": 9.667,
+        "max": 17.818
+      },
+      "cpu_ms_per_turn": 33.62018666666667,
+      "allocs_per_turn": 20462.97333333333,
+      "alloc_kb_per_turn": 4460.7930729166665,
+      "gc_cycles": 143,
+      "gc_pause_ms": 40.41462,
+      "log_bytes_per_turn": 606.3466666666667,
+      "model_calls_per_turn": 1,
+      "model_request_kb_per_call": 77.628046875,
+      "deltas_delivered": 30000,
+      "mirror_deltas_delivered": 241600,
+      "db_size_kb": 45230
+    },
+    {
+      "scenario": "session-growth",
+      "about": "1 session, many short turns: does a turn slow as history grows?",
+      "turns": 1500,
+      "errors": 0,
+      "wall_seconds": 7.396614086,
+      "turns_per_sec": 202.79549298632966,
+      "deltas_per_sec": 1013.9774649316482,
+      "turn_ms": {
+        "p50": 4.332,
+        "p95": 8.498,
+        "p99": 14.462,
+        "max": 43.815
+      },
+      "ttft_ms": {
+        "p50": 3.332,
+        "p95": 5.278,
+        "p99": 10.182,
+        "max": 17.051
+      },
+      "delta_relay_ms": {
+        "p50": 0.509,
+        "p95": 1.179,
+        "p99": 1.741,
+        "max": 4.422
+      },
+      "first_tenth_turn_ms_p50": 4.146,
+      "last_tenth_turn_ms_p50": 4.679,
+      "cpu_ms_per_turn": 7.015671333333333,
+      "allocs_per_turn": 3347.832,
+      "alloc_kb_per_turn": 751.5902916666666,
+      "gc_cycles": 302,
+      "gc_pause_ms": 60.574783,
+      "log_bytes_per_turn": 575.8653333333333,
+      "model_calls_per_turn": 1,
+      "model_request_kb_per_call": 36.25544401041667,
+      "deltas_delivered": 7500,
+      "db_size_kb": 49394
+    }
+  ]
+}
