@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"log/slog"
 	"strings"
 
 	"conduit/internal/config"
@@ -207,8 +208,9 @@ func (r *Router) getRecentMessagesTokenAware(session *sessions.Session) ([]sessi
 		usedChars += historyMsgChars(m)
 	}
 	estimatedTokens := usedChars / charsPerToken
-	fmt.Printf("[Router] Token-aware retrieval: %d messages (~%d tokens) from session %s\n",
-		len(selected), estimatedTokens, session.Key)
+	// Per turn, so at debug level; it used to go to stdout past the log
+	// writer and its redaction.
+	slog.Debug("token-aware retrieval", "messages", len(selected), "estimated_tokens", estimatedTokens, "session_key", session.Key)
 
 	return selected, nil
 }

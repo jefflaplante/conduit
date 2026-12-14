@@ -252,8 +252,8 @@ func (s *wsTurnSink) streamEnd(content string, res *TurnResult) {
 		if s.g.ai != nil {
 			// The model's window, so a client can show how full the
 			// context is without asking (the TUI path already sends it).
-			provider := ""
-			if s.g.sessions != nil {
+			provider := res.SessionProvider
+			if !res.sessionRead && s.g.sessions != nil {
 				if session, err := s.g.sessions.GetSession(s.sessionKey); err == nil && session != nil {
 					provider = session.Context["provider"]
 				}

@@ -280,6 +280,11 @@ type TurnResult struct {
 	Model       string
 	RequestCost float64
 	SessionCost float64
+	// SessionProvider is the session's pinned provider ("" = none) as the
+	// turn read it at its start, so a sink need not read the session
+	// again; sessionRead says it was read.
+	SessionProvider string
+	sessionRead     bool
 
 	Err error
 	// Cancelled: the running turn was cancelled (/stop, shutdown).

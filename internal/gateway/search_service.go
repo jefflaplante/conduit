@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"time"
 
 	"conduit/internal/config"
@@ -133,7 +135,7 @@ func NewSearchService(cfg *config.Config, logger *slog.Logger, sessionStore *ses
 			// Initialize beads indexer
 			beadsDir := cfg.Search.BeadsDir
 			if beadsDir == "" {
-				beadsDir = ".beads"
+				beadsDir = defaultBeadsDir(workspaceDir)
 			}
 			svc.BeadsIndexer = searchdb.NewBeadsIndexer(sdb.DB(), beadsDir)
 
@@ -367,4 +369,18 @@ func (s *SearchService) StopVector() {
 			s.logger.Error("error closing vector service", "error", err)
 		}
 	}
+}
+
+// defaultBeadsDir is the beads directory when search.beads_dir is not set:
+// the workspace's .beads when it holds an issues file, else .beads in the
+// working directory as before. The working directory alone made the
+// gateway index whatever checkout it happened to be started from.
+func defaultBeadsDir(workspaceDir string) string {
+	if workspaceDir != "" {
+		ws := filepath.Join(workspaceDir, ".beads")
+		if _, err := os.Stat(filepath.Join(ws, "issues.jsonl")); err == nil {
+			return ws
+		}
+	}
+	return ".beads"
 }

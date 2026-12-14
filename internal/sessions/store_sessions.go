@@ -283,21 +283,7 @@ func (s *Store) SetSessionContextBatch(sessionKey string, kvPairs map[string]str
 		return errPrincipalKey
 	}
 
-	// Build nested json_set: json_set(json_set(context, '$.k1', ?), '$.k2', ?)
-	expr := "context"
-	args := make([]interface{}, 0, len(kvPairs)*2+1)
-	for key, value := range kvPairs {
-		expr = fmt.Sprintf("json_set(%s, '$.'||?, ?)", expr)
-		args = append(args, key, value)
-	}
-	args = append(args, nowUpdatedAt(), sessionKey)
-
-	query := fmt.Sprintf(`
-		UPDATE sessions
-		SET context = %s,
-		    updated_at = ?
-		WHERE key = ?
-	`, expr)
+	query, args := contextBatchUpdate(sessionKey, kvPairs)
 
 	var result sql.Result
 	err := database.RetryOnBusy(5, func() error {
@@ -318,6 +304,24 @@ func (s *Store) SetSessionContextBatch(sessionKey string, kvPairs map[string]str
 	}
 
 	return nil
+}
+
+// contextBatchUpdate builds the one UPDATE that sets every key of kvPairs
+// in a session's context: json_set(json_set(context, '$.k1', ?), '$.k2', ?).
+func contextBatchUpdate(sessionKey string, kvPairs map[string]string) (string, []interface{}) {
+	expr := "context"
+	args := make([]interface{}, 0, len(kvPairs)*2+2)
+	for key, value := range kvPairs {
+		expr = fmt.Sprintf("json_set(%s, '$.'||?, ?)", expr)
+		args = append(args, key, value)
+	}
+	args = append(args, nowUpdatedAt(), sessionKey)
+	return fmt.Sprintf(`
+		UPDATE sessions
+		SET context = %s,
+		    updated_at = ?
+		WHERE key = ?
+	`, expr), args
 }
 
 // GetSessionContext gets a value from the session's context

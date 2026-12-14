@@ -209,7 +209,7 @@ func (r *TurnRunner) runLocked(ctx, parentCtx context.Context, req TurnRequest, 
 		conv, err = r.ai.GenerateResponseWithToolsAndProgress(ctx, session, messageForAI, providerOverride, modelOverride, sink.Progress)
 	}
 
-	res := &TurnResult{Response: conv, Model: modelOverride}
+	res := &TurnResult{Response: conv, Model: modelOverride, SessionProvider: session.Context["provider"], sessionRead: true}
 	if err != nil {
 		if ctx.Err() == context.Canceled {
 			r.logger.Debug("turn cancelled", "session_key", key)
@@ -243,6 +243,10 @@ func (r *TurnRunner) runLocked(ctx, parentCtx context.Context, req TurnRequest, 
 		r.logger.Warn("turn: reply reports an action no tool call backs", "session_key", key, "tool_calls", len(ledgerRecs))
 		content += ai.UnverifiedNote
 	}
+
+	// The accounting below is written with the reply (4c), in one
+	// transaction.
+	var pendingCtx map[string]string
 
 	// 5b. Path-independent accounting: context warning, session cost,
 	// auto-compaction (conduit-31jg.49 — previously WS-only).
@@ -285,7 +289,7 @@ func (r *TurnRunner) runLocked(ctx, parentCtx context.Context, req TurnRequest, 
 			prevUnpriced, _ := strconv.Atoi(session.Context["session_unpriced_requests"])
 			batch["session_unpriced_requests"] = strconv.Itoa(prevUnpriced + 1)
 		}
-		_ = r.sessions.SetSessionContextBatch(key, batch)
+		pendingCtx = batch
 
 		// Members: no compaction summaries in phase 1 (the summary call
 		// would be built from the owner's prompt).
@@ -311,15 +315,25 @@ func (r *TurnRunner) runLocked(ctx, parentCtx context.Context, req TurnRequest, 
 			if ledgerKnown {
 				md = sessions.WithToolLedger(md, ai.FormatLedger(ledgerRecs), unverified != "")
 			}
-			if m, aerr := r.sessions.AddMessage(key, "assistant", stored, md); aerr != nil {
+			// One transaction for the reply and the turn's accounting.
+			if m, aerr := r.sessions.AddMessageWithContext(key, "assistant", stored, md, pendingCtx); aerr != nil {
 				r.logger.Error("turn: error saving AI message", "session_key", key, "error", aerr)
-			} else if m != nil {
-				res.ReplyMessageID = m.ID
+			} else {
+				pendingCtx = nil
+				if m != nil {
+					res.ReplyMessageID = m.ID
+				}
 			}
 		}
-	} else if res.Silent {
+	}
+	// No reply stored (silent, empty, or the insert failed): the
+	// accounting is still written.
+	if len(pendingCtx) > 0 {
+		_ = r.sessions.SetSessionContextBatch(key, pendingCtx)
+	}
+	if res.Silent {
 		r.logger.Debug("silent response detected, suppressing", "session_key", key, "response_chars", len(raw))
-	} else {
+	} else if res.Empty {
 		r.logger.Warn("empty response content, not delivering", "session_key", key)
 	}
 
