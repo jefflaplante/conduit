@@ -109,3 +109,18 @@ after a tool call.
 
 Numbers from one run each on a shared 4-vCPU machine: differences of
 10% or less are noise.
+
+## After the cleanup (findings 6 to 9)
+
+`baseline/2026-12-14-fixes-abf3f900.json`: the reply and the turn's accounting
+in one transaction, no session read at stream end, a one-pass decode of
+text delta events.
+
+| scenario | turn p50 ms (previous → now) | CPU ms/turn | allocs/turn |
+|---|---|---|---|
+| stream | 9.3 → 7.2 | 14.1 → 11.6 | 8,611 → 6,938 |
+| stream-long | 81 → 61 | 114 → 89 | 114,780 → 82,588 |
+| tools | 16.0 → 12.8 | 26.3 → 22.2 | 9,054 → 8,632 |
+| fanout (8 mirrors) | 9.3 → 7.1 | 15.4 → 12.2 | 8,793 → 7,111 |
+
+`BenchmarkPerfParseSSEStream`: 5.1 → 3.7 µs and 22 → 14 allocations per delta.
