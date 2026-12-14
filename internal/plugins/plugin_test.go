@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -76,7 +77,10 @@ func fakePlugin(args []string) int {
 			return 1
 		}
 		if mode == "slow" {
-			time.Sleep(300 * time.Millisecond)
+			if msg := slowCall(req.Tool); msg != "" {
+				_ = out.Encode(CallResult{OK: false, Error: msg})
+				return 0
+			}
 		}
 		switch req.Tool {
 		case "echo":
@@ -101,6 +105,37 @@ func fakePlugin(args []string) int {
 		return 2
 	}
 	return 0
+}
+
+// slowCall is the "slow" mode's call, in $FAKE_DIR. A read waits until
+// three reads have started, so it fails unless they run at the same time.
+// A write logs when it starts and ends, around a short sleep, so the test
+// can see whether two writes overlapped. Neither depends on how fast the
+// machine starts processes.
+func slowCall(tool string) string {
+	dir := os.Getenv("FAKE_DIR")
+	switch tool {
+	case "echo":
+		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("read-%d", os.Getpid())), nil, 0o600); err != nil {
+			return err.Error()
+		}
+		for deadline := time.Now().Add(4 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+			if m, _ := filepath.Glob(filepath.Join(dir, "read-*")); len(m) >= 3 {
+				return ""
+			}
+		}
+		return "the other read calls never started: reads do not run in parallel"
+	case "store":
+		f, err := os.OpenFile(filepath.Join(dir, "writes"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+		if err != nil {
+			return err.Error()
+		}
+		defer f.Close()
+		fmt.Fprintf(f, "%d start\n", time.Now().UnixNano())
+		time.Sleep(100 * time.Millisecond)
+		fmt.Fprintf(f, "%d end\n", time.Now().UnixNano())
+	}
+	return ""
 }
 
 // fakeEntry is an entry that runs this test binary as the plugin.
@@ -307,10 +342,12 @@ func TestManifestValidate(t *testing.T) {
 // A model's parallel tool calls: write calls to one plugin run one at a
 // time, read calls together.
 func TestWriteCallsSerialized(t *testing.T) {
-	p := loaded(t, fakeEntry(t, "slow"))
+	e := fakeEntry(t, "slow")
+	dir := t.TempDir()
+	e.Env["FAKE_DIR"] = dir
+	p := loaded(t, e)
 	ctx := context.Background()
-	run := func(tool string) time.Duration {
-		start := time.Now()
+	run := func(tool string) {
 		errs := make(chan error, 3)
 		for i := 0; i < 3; i++ {
 			go func() {
@@ -326,13 +363,33 @@ func TestWriteCallsSerialized(t *testing.T) {
 				t.Fatalf("%s: %v", tool, err)
 			}
 		}
-		return time.Since(start)
 	}
-	if d := run("store"); d < 900*time.Millisecond {
-		t.Errorf("3 write calls took %v; want them one after another (>= 900ms)", d)
+	run("echo") // fails unless the three reads run together
+	run("store")
+	log, err := os.ReadFile(filepath.Join(dir, "writes"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	if d := run("echo"); d >= 850*time.Millisecond {
-		t.Errorf("3 read calls took %v; want them in parallel", d)
+	// Ordered by time, the log must alternate start, end, start, end...
+	lines := strings.Fields(strings.ReplaceAll(string(log), "\n", " "))
+	type event struct {
+		at   int64
+		kind string
+	}
+	var evs []event
+	for i := 0; i+1 < len(lines); i += 2 {
+		var at int64
+		fmt.Sscan(lines[i], &at)
+		evs = append(evs, event{at, lines[i+1]})
+	}
+	sort.Slice(evs, func(a, b int) bool { return evs[a].at < evs[b].at })
+	if len(evs) != 6 {
+		t.Fatalf("write log = %q", log)
+	}
+	for i, ev := range evs {
+		if want := map[bool]string{true: "start", false: "end"}[i%2 == 0]; ev.kind != want {
+			t.Fatalf("write calls overlapped: %q", log)
+		}
 	}
 
 	// A call waiting for the write slot gives up with its context.
