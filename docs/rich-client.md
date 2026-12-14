@@ -3194,6 +3194,40 @@ it receives today.
   context warning appended to the stored row); the stored row is what
   history returns.
 
+##### Trace id and frame times (every connection; optional fields, old clients ignore them)
+
+- `stream_start.trace_id` (string): the turn's trace id, 32 hex digits,
+  random and opaque. The same id is on the gateway's log lines for the
+  turn and on its LLM call log records (docs/performance.md), so a client
+  that shows or logs it gives the operator something to search for.
+  Absent when the turn has none.
+- `t_ms` (integer) on `stream_start`, every `stream_delta` and
+  `stream_end`: the gateway's monotonic clock in milliseconds since the
+  gateway process started, read as the frame is handed to the
+  connection's send buffer. Absent when zero; other frames never carry
+  it.
+- Use `t_ms` only as differences between frames of the same connection's
+  lifetime: `t_ms` of the first delta minus `t_ms` of `stream_start` is
+  how long the gateway waited for the model; the same difference between
+  the client's own arrival times, minus that, is what the network and the
+  client added. It is not a wall-clock time, it cannot be compared with a
+  client clock, and it starts again when the gateway restarts (a client
+  that reconnects to a restarted gateway sees smaller values).
+- Mirrors and catch-up: the value is decided once per frame, so a
+  mirrored frame carries the same `t_ms` and `trace_id` as the starter's.
+  A catch-up replays `stream_start` with its original `t_ms` and
+  `trace_id`; a merged catch-up `stream_delta` carries the `t_ms` of the
+  last delta merged into it (as its `seq` does), so those frames are
+  older than their arrival and tell a late joiner nothing about its own
+  network. The `stream_end` of a turn stopped from another connection is
+  stamped like any other.
+
+```json
+{"type":"stream_start","session_key":"tui_acme_1","request_id":"req_9","user_message_id":"m-0046","trace_id":"0123456789abcdef0123456789abcdef","t_ms":734021}
+{"type":"stream_delta","session_key":"tui_acme_1","request_id":"req_9","delta":"Job B ","t_ms":735310}
+{"type":"stream_end","session_key":"tui_acme_1","request_id":"req_9","content":"Job B …","message_id":"m-0047","t_ms":738890}
+```
+
 ##### Sequence numbers (live connections)
 
 Every frame of a turn sent to a live connection carries `seq` (int, from
