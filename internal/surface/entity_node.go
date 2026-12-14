@@ -23,11 +23,37 @@ import (
 // capabilities.
 var EntityShowModes = []string{"auto", "toggle", "slider", "value", "buttons"}
 
+// EntityIcons are the names an entity node can carry as its "icon": the
+// picture the client draws in place of the one it picks from the device's
+// kind. A closed list like ListIcons, and separate from it: these are
+// things in a home. The client owns the artwork, and still colours it by
+// the device's state.
+var EntityIcons = []string{
+	"bulb", "pendant", "plug", "cup", "tv", "speaker", "sofa", "bed", "car", "garage",
+	"door", "lock", "shield", "thermo", "fan", "blinds", "drop", "bolt", "washer", "tree",
+	"gauge", "sparkles", "play",
+}
+
+// EntityStyles are the values of an entity node's "style": how much room
+// the device takes. rows is a full row, dense one short line, tile a
+// square for a wall display, pill a chip; auto lets the client pick rows,
+// dense or pill from the room the node gets (never tile).
+var EntityStyles = []string{"auto", "rows", "dense", "tile", "pill"}
+
+// EntityControlSets are the values of an entity node's "control": which
+// set of controls a full row draws. default is the row-as-slider, the
+// thermostat drag scale and the cover's icon buttons; classic is the bar
+// under the row, the − / + stepper and the OPEN / STOP / CLOSE chips.
+var EntityControlSets = []string{"default", "classic"}
+
 // entityNodeSpec is the built-in "entity" node (listed in specs).
 var entityNodeSpec = nodeSpec{props: map[string]propSpec{
-	"entity": {kind: kindEntity, required: true},
-	"label":  str(false),
-	"show":   enum(EntityShowModes...),
+	"entity":  {kind: kindEntity, required: true},
+	"label":   str(false),
+	"show":    enum(EntityShowModes...),
+	"icon":    enum(EntityIcons...),
+	"style":   enum(EntityStyles...),
+	"control": enum(EntityControlSets...),
 	// Rounds a sensor's numeric state on screen (source_binding.go).
 	"sig_digits": sigDigitsProp,
 }}
