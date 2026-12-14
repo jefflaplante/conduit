@@ -11,14 +11,17 @@ func TestPluginsValidate(t *testing.T) {
 		t.Fatalf("valid entry refused: %v", err)
 	}
 	for name, e := range map[string]PluginEntry{
-		"upper name":    {Name: "Acme", Path: "/x"},
-		"underscore":    {Name: "ac_me", Path: "/x"},
-		"empty name":    {Name: "", Path: "/x"},
-		"relative path": {Name: "acme", Path: "bin/acme"},
-		"relative dir":  {Name: "acme", Path: "/x", Dir: "work"},
-		"timeout":       {Name: "acme", Path: "/x", TimeoutSeconds: PluginMaxTimeoutSeconds + 1},
-		"tool name":     {Name: "acme", Path: "/x", Tools: []string{"Add"}},
-		"env name":      {Name: "acme", Path: "/x", Env: map[string]string{"A-B": "1"}},
+		"upper name":     {Name: "Acme", Path: "/x"},
+		"underscore":     {Name: "ac_me", Path: "/x"},
+		"empty name":     {Name: "", Path: "/x"},
+		"relative path":  {Name: "acme", Path: "bin/acme"},
+		"relative dir":   {Name: "acme", Path: "/x", Dir: "work"},
+		"timeout":        {Name: "acme", Path: "/x", TimeoutSeconds: PluginMaxTimeoutSeconds + 1},
+		"tool name":      {Name: "acme", Path: "/x", Tools: []string{"Add"}},
+		"env name":       {Name: "acme", Path: "/x", Env: map[string]string{"A-B": "1"}},
+		"tile name":      {Name: "acme", Path: "/x", Tiles: []string{"To-day"}},
+		"tile twice":     {Name: "acme", Path: "/x", Tiles: []string{"today", "today"}},
+		"too many tiles": {Name: "acme", Path: "/x", Tiles: []string{"a", "b", "c", "d", "e", "f", "g", "h", "i"}},
 	} {
 		if err := (&PluginsConfig{Entries: []PluginEntry{e}}).Validate(); err == nil {
 			t.Errorf("%s: accepted", name)

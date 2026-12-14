@@ -93,7 +93,7 @@ func fakePlugin(args []string) int {
 			_ = out.Encode(CallResult{OK: true, Content: "echo: " + text + " origin=" + req.Context.Origin +
 				" principal=" + req.Context.Principal + env, Data: json.RawMessage(`{"n":1}`)})
 		case "store":
-			_ = out.Encode(CallResult{OK: true, Changed: []string{"items"}})
+			_ = out.Encode(CallResult{OK: true, Changed: []string{"items", "undeclared"}})
 		}
 	case "view":
 		_ = out.Encode(ViewResult{OK: true, Title: "Items", Root: json.RawMessage(`{"type":"text","text":"hi"}`)})
@@ -342,5 +342,28 @@ func TestWriteCallsSerialized(t *testing.T) {
 	defer cancel()
 	if _, err := p.Call(wctx, "store", nil, CallContext{}); err == nil || !strings.Contains(err.Error(), "waiting for another write call") {
 		t.Fatalf("blocked write: err = %v", err)
+	}
+}
+
+// A successful call's declared changed views reach the OnChanged hook;
+// views the manifest does not declare are dropped.
+func TestOnChanged(t *testing.T) {
+	p := loaded(t, fakeEntry(t, ""))
+	var got []string
+	p.OnChanged(func(plugin string, views []string) { got = append(got, plugin+":"+strings.Join(views, ",")) })
+	if _, err := p.Call(context.Background(), "store", nil, CallContext{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Call(context.Background(), "echo", map[string]any{"text": "x"}, CallContext{}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(got, ";") != "fake:items" {
+		t.Fatalf("OnChanged calls = %v", got)
+	}
+	if !p.HasView("items") || p.HasView("undeclared") {
+		t.Error("HasView")
+	}
+	if _, ok := p.EnabledTool("store"); !ok {
+		t.Error("EnabledTool(store)")
 	}
 }

@@ -81,6 +81,10 @@ func (g *Gateway) pluginsCheck() (hoststat.Check, bool) {
 		c.State = hoststat.Warn
 		c.Detail += "; not loaded: " + strings.Join(failed, ", ")
 	}
+	if bad := g.pluginTileProblems(); len(bad) > 0 {
+		c.State = hoststat.Warn
+		c.Detail += "; tiles showing an error: " + strings.Join(bad, ", ")
+	}
 	if g.tools != nil {
 		if n := len(g.tools.PluginToolRejections()); n > 0 {
 			c.State = hoststat.Warn

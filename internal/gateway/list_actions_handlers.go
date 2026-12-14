@@ -132,7 +132,7 @@ func (g *Gateway) itemMQTTGate(b surface.MQTTBinding, spend bool) (types.MQTTSer
 // planItemHandler decides, when an action arrives, who handles it and
 // with what. code is empty when it may be queued; result is the audit
 // word of a refusal.
-func (g *Gateway) planItemHandler(decl surface.ListActionDecl, itemID, opID string) (tier, binding, code, result string) {
+func (g *Gateway) planItemHandler(decl surface.ListActionDecl, widgetID, itemID, opID string) (tier, binding, code, result string) {
 	switch {
 	case decl.Local:
 		return itemTierLocal, "", "", ""
@@ -163,6 +163,8 @@ func (g *Gateway) planItemHandler(decl surface.ListActionDecl, itemID, opID stri
 		}
 		raw, _ := json.Marshal(map[string]string{"chain": decl.Chain})
 		return itemTierChain, string(raw), "", ""
+	case decl.Plugin != nil:
+		return g.planItemPlugin(decl, widgetID, itemID, opID)
 	}
 	// A tile saved by a later version may carry a handler this one lacks.
 	return "", "", protocol.ItemCodeUnavailable, "no_handler"

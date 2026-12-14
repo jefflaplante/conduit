@@ -77,9 +77,16 @@ type CallRequest struct {
 	Context  CallContext    `json:"context"`
 }
 
+// The origins of a call.
+const (
+	OriginAgent = "agent" // a model turn
+	OriginTap   = "tap"   // a swipe on a row of the plugin's home tile
+	OriginCLI   = "cli"   // conduit plugins call
+)
+
 // CallContext tells the plugin who is calling and from where.
 type CallContext struct {
-	// Origin is "agent", "tap" or "cli".
+	// Origin is OriginAgent, OriginTap or OriginCLI.
 	Origin    string `json:"origin"`
 	Principal string `json:"principal,omitempty"`
 }

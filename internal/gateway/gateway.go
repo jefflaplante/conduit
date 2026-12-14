@@ -98,6 +98,7 @@ type Gateway struct {
 	workspaceContext *workspace.WorkspaceContext
 	skillsManager    *skills.Manager
 	plugins          []*plugins.Plugin // configured plugins, loaded or not (gateway_plugins.go)
+	pluginTiles      pluginTileSet     // home tiles drawn from plugin views (plugin_tiles.go)
 	channelManager   *channels.Manager
 	scheduler        scheduler.SchedulerInterface
 	compactionEngine *ai.CompactionEngine
@@ -550,6 +551,8 @@ func New(cfg *config.Config) (*Gateway, error) {
 	// Plugins' guides, for the tools that were registered.
 	gw.plugins = loadedPlugins
 	agentSystem.SetPluginGuide(pluginGuide(loadedPlugins, toolsRegistry))
+	// Their home tiles, drawn once the home screen runs (plugin_tiles.go).
+	gw.initPluginTiles()
 
 	// Wire brain service into agent for Situation Awareness prompt section
 	if gw.cognition.BrainEnabled() {

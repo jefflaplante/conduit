@@ -41,6 +41,12 @@ type PluginEntry struct {
 	TimeoutSeconds int `json:"timeout_seconds,omitempty"`
 	// Tools lists the plugin tools to register; empty registers them all.
 	Tools []string `json:"tools,omitempty"`
+	// Tiles lists the plugin's views to keep on the owner's home screen,
+	// in order. The gateway draws each from the plugin (tile id
+	// plugin.<name>.<view>), redraws it when a call reports the view
+	// changed and every few minutes, and runs the plugin's own tools for
+	// the swipes its rows offer, with no agent turn.
+	Tiles []string `json:"tiles,omitempty"`
 	// TrustedOutput skips the untrusted-content envelope around the
 	// plugin's results. Leave it off unless every word the plugin returns
 	// was written by the owner.
@@ -54,6 +60,7 @@ const (
 	PluginDefaultTimeoutSeconds = 30
 	PluginMaxTimeoutSeconds     = 300
 	PluginMaxEntries            = 32
+	PluginMaxTiles              = 8
 )
 
 var (
@@ -114,6 +121,19 @@ func (c *PluginsConfig) Validate() error {
 			if !ValidPluginToolName(t) {
 				return fmt.Errorf("%s (%s): tools: %q is not a valid tool name", at, e.Name, t)
 			}
+		}
+		if len(e.Tiles) > PluginMaxTiles {
+			return fmt.Errorf("%s (%s): tiles: at most %d", at, e.Name, PluginMaxTiles)
+		}
+		tiles := map[string]bool{}
+		for _, v := range e.Tiles {
+			if !ValidPluginToolName(v) {
+				return fmt.Errorf("%s (%s): tiles: %q is not a valid view name", at, e.Name, v)
+			}
+			if tiles[v] {
+				return fmt.Errorf("%s (%s): tiles: %q is listed twice", at, e.Name, v)
+			}
+			tiles[v] = true
 		}
 		for k := range e.Env {
 			if !pluginEnvNameRe.MatchString(k) {

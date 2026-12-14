@@ -147,6 +147,8 @@ func (g *Gateway) runItemEntry(ctx context.Context, e itemEntry) {
 		err = g.runItemMQTT(hctx, e)
 	case itemTierChain:
 		err = g.runItemChain(hctx, e)
+	case itemTierPlugin:
+		err = g.runItemPlugin(hctx, e)
 	default:
 		err = finalf("no handler for tier %s", e.Tier)
 	}

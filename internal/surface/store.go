@@ -112,6 +112,10 @@ type Op struct {
 	// list actions name has been validated: nothing is stored
 	// (Hub.CheckHomeOp).
 	CheckOnly bool `json:"-"`
+	// PluginDraw names the plugin whose view the gateway is drawing into
+	// one of its tiles (list_plugin.go): only such an op writes a plugin
+	// tile, and only its scene may call the plugin's tools. Never sent.
+	PluginDraw string `json:"-"`
 }
 
 type sessionState struct {
@@ -176,6 +180,9 @@ func (s *Store) checkWritten(op *Op, root Node) error {
 	}
 	if op.Restated {
 		return nil
+	}
+	if err := checkListPlugins(root, op.PluginDraw); err != nil {
+		return err
 	}
 	return checkListChains(root, s.tapChain)
 }

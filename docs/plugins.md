@@ -46,6 +46,7 @@ A plugin that fails to load is logged, reported by the `plugins` check of
 | `timeout_seconds` | 30 | Bound on one call, at most 300. `manifest` is bounded at 10 s. |
 | `tools` | all | Register only these of the plugin's tools. Naming one the plugin does not declare fails the load. |
 | `trusted_output` | false | Skip the untrusted-content envelope around results (see Security). |
+| `tiles` | none | Views to show as home tiles, at most 8 (see Home tiles). Each must be a view the manifest declares. |
 | `disabled` | false | Keep the entry without loading it. |
 
 ## Security model
@@ -90,7 +91,7 @@ The gateway runs:
 ```
 <path> <args...> manifest
 <path> <args...> call <tool>      (request JSON on stdin)
-<path> <args...> view <name>      (phase 3, see below)
+<path> <args...> view <name>      (draws a home tile)
 ```
 
 Each run prints exactly one JSON document on stdout. Exit status 0 means
@@ -152,8 +153,8 @@ stdin:
 }
 ```
 
-`origin` is `agent` (a model turn), `tap` (a swipe on a home tile row,
-phase 3) or `cli` (`conduit plugins call`). `principal` is `owner` or
+`origin` is `agent` (a model turn), `tap` (a swipe on a row of the
+plugin's home tile) or `cli` (`conduit plugins call`). `principal` is `owner` or
 `system`.
 
 stdout:
@@ -173,23 +174,65 @@ stdout:
 | `content` | markdown shown to the model (and to the person, through it) |
 | `data` | optional structured result, kept in the tool result's data |
 | `error` | the reason, when `ok` is false (≤ 2000 characters kept) |
-| `changed` | views the call changed (phase 3 redraws their tiles) |
+| `changed` | views the call changed: their tiles are redrawn (views the manifest does not declare are ignored) |
 
-### `view <name>` (phase 3, draft)
+### `view <name>`
 
 Prints `{"ok": true, "title": "...", "root": <surface node>}`: a scene for
 rich clients in the surface vocabulary (`Canvas describe`), typically a
-`list` node. Phase 3 will let a home tile show a plugin view, redrawn when a
-call reports it `changed`, and add a `plugin` row-action handler so a swipe
-calls one of the view's plugin's own tools with no model turn:
+`list` node, or `{"ok": false, "error": "..."}`. Views are read-only: the
+gateway may draw one at any time.
+
+## Home tiles
+
+An entry's `tiles` lists views to show on the owner's home screen:
+
+```json
+{ "name": "acme", "path": "~/.local/bin/acme", "tiles": ["today"] }
+```
+
+Each becomes the tile `plugin.<plugin>.<view>` (`plugin.acme.today`). The
+gateway draws it by running `view`: when it starts, after every successful
+call that reports the view in `changed` (from the agent, a tap or the CLI),
+and every 5 minutes. A drawing whose title and scene are what the tile
+already shows writes nothing, so a tile the user closed stays closed until
+its content changes. A view that fails, or whose scene does not validate,
+is drawn as a short note saying why, and the `plugins` status check warns.
+A tile whose view is no longer listed is removed at the next start.
+
+The tile belongs to the gateway: the agent cannot put, patch or remove it,
+share it with members or save it as a view (it can move it to another page).
+`Widget list` shows it without its content, with a note to read it through
+the plugin's tools, so plugin text reaches the model only inside the
+untrusted envelope.
+
+### Row actions on a plugin tile
+
+A `list` in a plugin's tile may declare row actions (rich-client.md, List
+row actions) with the `plugin` handler, which calls one of the same
+plugin's tools with no model turn:
 
 ```json
 {"id": "done", "label": "Done", "icon": "check", "tone": "ok", "effect": "remove",
  "plugin": {"tool": "complete", "args": {"id": "{{item.ref}}"}}}
 ```
 
-The gateway does not serve views or accept the `plugin` handler yet;
-`conduit plugins view` prints a view for plugin authors to check.
+- `tool` is the plugin's own tool name (without the `<plugin>_` prefix); it
+  must be registered (not left out by the entry's `tools`), or the tile is
+  drawn as an error.
+- `args` holds at most 16 strings, numbers, booleans or nulls. Strings may
+  use `{{item.id}}`, `{{item.ref}}` and `{{op_id}}`; a template using
+  `{{item.ref}}` needs every row offering the action to carry a `ref`.
+- In a plugin's tile every action is `local` or `plugin`: `mqtt`, `chain`
+  and `agent` are refused there, and `plugin` is refused in any other tile.
+- A write tool is judged by the tool policy table as a non-interactive tap
+  (class `plugin.<plugin>.<tool>`): anything but `allow` refuses the swipe
+  (`not_allowed`), when it arrives and again when it runs.
+- The call is made once, with origin `tap` and principal `owner`, after the
+  5 s undo window. It is never retried: a call that timed out may have done
+  its work. A tool failure (`ok: false`) marks the row failed with the
+  plugin's `error` as the reason; any other failure with the generic reason.
+- A success that reports the view `changed` redraws the tile.
 
 ## Writing a plugin
 

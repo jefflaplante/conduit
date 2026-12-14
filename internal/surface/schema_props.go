@@ -72,6 +72,8 @@ func (v *validator) prop(ps propSpec, val interface{}, path string) error {
 		return validateListMQTT(val, path)
 	case kindListChain:
 		return validateListChain(val, path)
+	case kindListPlugin:
+		return validateListPlugin(val, path)
 	case kindBool:
 		if _, ok := val.(bool); !ok {
 			return verr(path, "must be true or false")

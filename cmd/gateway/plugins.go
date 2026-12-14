@@ -224,7 +224,7 @@ func runPluginsCall(name, tool, raw string, asJSON bool) error {
 	if !declared {
 		return fmt.Errorf("plugin %s has no enabled tool %q (see conduit plugins describe %s)", name, tool, name)
 	}
-	res, err := p.Call(context.Background(), tool, args, plugins.CallContext{Origin: "cli", Principal: "owner"})
+	res, err := p.Call(context.Background(), tool, args, plugins.CallContext{Origin: plugins.OriginCLI, Principal: "owner"})
 	if err != nil {
 		return err
 	}

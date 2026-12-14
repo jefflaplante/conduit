@@ -227,6 +227,7 @@ var fieldDocs = map[string]string{
 	"config.PluginEntry.Env":                               "Env is added to the plugin's environment, which otherwise holds only PATH, HOME, USER, LANG, TZ and TMPDIR. Values expand ${VAR}.",
 	"config.PluginEntry.Name":                              "Name is the plugin's name, also the prefix of its tool names (<name>_<tool>): 1-24 lower-case letters and digits, starting with a letter. It must match the name in the plugin's manifest.",
 	"config.PluginEntry.Path":                              "Path is the executable's absolute path (\"~/\" allowed). It must be a regular file that only its owner may write.",
+	"config.PluginEntry.Tiles":                             "Tiles lists the plugin's views to keep on the owner's home screen, in order. The gateway draws each from the plugin (tile id plugin.<name>.<view>), redraws it when a call reports the view changed and every few minutes, and runs the plugin's own tools for the swipes its rows offer, with no agent turn.",
 	"config.PluginEntry.TimeoutSeconds":                    "TimeoutSeconds bounds one call (default 30, at most 300).",
 	"config.PluginEntry.Tools":                             "Tools lists the plugin tools to register; empty registers them all.",
 	"config.PluginEntry.TrustedOutput":                     "TrustedOutput skips the untrusted-content envelope around the plugin's results. Leave it off unless every word the plugin returns was written by the owner.",

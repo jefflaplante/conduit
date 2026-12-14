@@ -248,7 +248,7 @@ func (g *Gateway) handleSurfaceItemAction(client *Client, msg *protocol.SurfaceI
 		refuse(code)
 		return
 	}
-	tier, binding, code, why := g.planItemHandler(decl, msg.ItemID, opID)
+	tier, binding, code, why := g.planItemHandler(decl, msg.WidgetID, msg.ItemID, opID)
 	audit.tier = tier
 	if code != "" {
 		g.recordItem(client, audit, "refused_"+why)

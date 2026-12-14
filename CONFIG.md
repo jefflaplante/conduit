@@ -1369,6 +1369,7 @@ Protocol, security model and authoring guide: [docs/plugins.md](docs/plugins.md)
 | `entries[].timeout_seconds` | 30 | Per-call bound, 1-300 |
 | `entries[].tools` | all | Only register these tools |
 | `entries[].trusted_output` | false | Skip the untrusted-content envelope around results |
+| `entries[].tiles` | none | Views shown as home tiles `plugin.<name>.<view>`, at most 8, each declared by the manifest ([docs/plugins.md](docs/plugins.md), Home tiles) |
 | `entries[].disabled` | false | Keep the entry, do not load it |
 
 At most 32 entries. A plugin that cannot be loaded (missing file, bad

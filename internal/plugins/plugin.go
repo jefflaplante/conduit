@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"conduit/internal/config"
@@ -26,6 +27,38 @@ type Plugin struct {
 	r   runner
 	// writing admits one write call at a time (see Call).
 	writing chan struct{}
+	// onChanged is told the views a successful call reports changed.
+	onChanged atomic.Pointer[func(plugin string, views []string)]
+}
+
+// OnChanged sets the function told, after each successful call that
+// reports `changed`, which of the plugin's declared views it changed (the
+// gateway redraws their tiles). It must not block.
+func (p *Plugin) OnChanged(fn func(plugin string, views []string)) {
+	p.onChanged.Store(&fn)
+}
+
+// HasView reports whether the manifest declares view name.
+func (p *Plugin) HasView(name string) bool {
+	if p.Manifest == nil {
+		return false
+	}
+	for _, v := range p.Manifest.Views {
+		if v.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+// EnabledTool returns the manifest's tool name when the entry registers it.
+func (p *Plugin) EnabledTool(name string) (Tool, bool) {
+	for _, t := range p.EnabledTools() {
+		if t.Name == name {
+			return t, true
+		}
+	}
+	return Tool{}, false
 }
 
 // New returns an unloaded plugin for entry.
@@ -175,6 +208,17 @@ func (p *Plugin) Call(ctx context.Context, tool string, args map[string]any, cc 
 		res.Error = "the plugin reported a failure without a reason"
 	}
 	res.Error = clip(res.Error, MaxErrorChars)
+	// Only views the manifest declares count as changed.
+	var views []string
+	for _, v := range res.Changed {
+		if p.HasView(v) && !contains(views, v) {
+			views = append(views, v)
+		}
+	}
+	res.Changed = views
+	if fn := p.onChanged.Load(); fn != nil && res.OK && len(views) > 0 {
+		(*fn)(p.Name(), views)
+	}
 	return &res, nil
 }
 
@@ -231,4 +275,13 @@ func clip(s string, n int) string {
 		return string(r[:n]) + "…"
 	}
 	return s
+}
+
+func contains(list []string, s string) bool {
+	for _, x := range list {
+		if x == s {
+			return true
+		}
+	}
+	return false
 }

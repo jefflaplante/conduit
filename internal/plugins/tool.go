@@ -77,9 +77,9 @@ func (t *PluginTool) ClassifyActions(context.Context, map[string]interface{}) []
 
 // callContext describes the caller to the plugin.
 func callContext(ctx context.Context) CallContext {
-	cc := CallContext{Origin: "agent"}
-	if o, ok := approval.OriginFrom(ctx); ok && o.Source == "tap" {
-		cc.Origin = "tap"
+	cc := CallContext{Origin: OriginAgent}
+	if o, ok := approval.OriginFrom(ctx); ok && o.Source == OriginTap {
+		cc.Origin = OriginTap
 	}
 	// No principal on the context means the system (principal.From).
 	p, _ := principal.From(ctx)

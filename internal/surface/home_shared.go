@@ -99,6 +99,11 @@ func (h *Hub) ShareHome(id string, on bool) (*ShareInfo, error) {
 	if w.PlacementOnly() {
 		return nil, fmt.Errorf("surface: home tile %q is a built-in tile with no content of its own and cannot be shared", id)
 	}
+	if on && IsPluginTile(id) {
+		// A plugin's tile shows the owner's own data (a journal, a task
+		// list) and its rows call the plugin: never members'.
+		return nil, fmt.Errorf("surface: home tile %q is drawn from a plugin and cannot be shared with members", id)
+	}
 	if on && !ValidID(SharedTilePrefix+id) {
 		return nil, fmt.Errorf("surface: home tile id %q is too long to share (at most %d characters)", id, 64-len(SharedTilePrefix))
 	}

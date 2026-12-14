@@ -75,6 +75,7 @@ var listNodeSpec = nodeSpec{props: map[string]propSpec{
 		"undo":      boolean(),
 		"mqtt":      {kind: kindListMQTT},
 		"chain":     {kind: kindListChain},
+		"plugin":    {kind: kindListPlugin},
 		"agent":     boolean(),
 		"urgency":   enum(ListUrgencies...),
 	}),
@@ -176,9 +177,10 @@ func validateList(n Node, path string) error {
 		local, _ := a["local"].(bool)
 		_, hasMQTT := a["mqtt"]
 		_, hasChain := a["chain"]
+		_, hasPlugin := a["plugin"]
 		byAgent, _ := a["agent"].(bool)
 		handlers := 0
-		for _, on := range []bool{local, hasMQTT, hasChain, byAgent} {
+		for _, on := range []bool{local, hasMQTT, hasChain, byAgent, hasPlugin} {
 			if on {
 				handlers++
 			}
@@ -187,12 +189,14 @@ func validateList(n Node, path string) error {
 		case handlers == 0:
 			return verr(apath, "needs a handler, one of: `agent: true` (you are run for it, with no step by the owner), `local: true` (the gateway applies the effect itself), `mqtt` {topic, payload}, or `chain` (a saved chain the owner approved)")
 		case handlers > 1:
-			return verr(apath, "has more than one handler: give exactly one of `agent: true`, `local: true`, `mqtt` and `chain`")
+			return verr(apath, "has more than one handler: give exactly one of `agent: true`, `local: true`, `mqtt` and `chain` (or `plugin`, in a plugin's tile)")
 		}
 		if _, has := a["urgency"]; has && !byAgent {
 			return verr(apath+".urgency", "is only for an action with `agent: true`")
 		}
 		if b := listActionMQTT(a); b != nil && (strings.Contains(b.Topic, "{{item.ref}}") || strings.Contains(b.Payload, "{{item.ref}}")) {
+			usesRef = append(usesRef, id)
+		} else if c := listActionPlugin(a); c != nil && c.usesRef() {
 			usesRef = append(usesRef, id)
 		}
 		effect, _ := a["effect"].(string)
@@ -255,7 +259,7 @@ func validateList(n Node, path string) error {
 			return err
 		}
 		if _, hasRef := it["ref"]; !hasRef && len(usesRef) > 0 {
-			return verr(ipath+".ref", "is required: action %q publishes {{item.ref}}", usesRef[0])
+			return verr(ipath+".ref", "is required: action %q uses {{item.ref}}", usesRef[0])
 		}
 	}
 	return nil
