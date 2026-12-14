@@ -156,6 +156,7 @@ a container: [deploy/MIGRATION.md](deploy/MIGRATION.md).
 | `conduit member set <name> --home on` | A member's own home screen and granted devices | [docs/rich-client.md](docs/rich-client.md#member-home-screen-and-devices) |
 | `home.enabled` | Home devices for rich clients and the `Home` tool | [reference/home.md](reference/home.md) |
 | `plugins.entries` | Standalone programs whose tools the agent can call (`<plugin>_<tool>`); `conduit plugins list` checks them | [docs/plugins.md](docs/plugins.md) |
+| `plugins.entries[].tiles` | Home tiles `plugin.<plugin>.<view>` drawn from a plugin's views, with swipes that call its tools (allowed by the tool policy as taps) | [docs/plugins.md](docs/plugins.md#home-tiles) |
 | `tls.enabled` | HTTPS listener on 18790; the plain listener becomes loopback-only unless `tls.keep_plain` | [docs/rich-client.md](docs/rich-client.md#tls) |
 
 Thread sync itself needs no switch: it is inert until a client declares

@@ -61,11 +61,12 @@ func (g *Gateway) itemPluginPolicy(p *plugins.Plugin, t plugins.Tool, opID strin
 	ctx := itemRunContext(context.Background())
 	// The same action as the agent's call of the tool (PluginTool.ClassifyActions).
 	actions := []policy.Action{{Class: plugins.ClassPrefix + "." + p.Name() + "." + t.Name, Target: p.Name()}}
-	var res []policy.Result
+	// Decided by Evaluate whatever the mode, as a direct publish is
+	// (rich_client_action_mqtt.go); Observe only records it, and records
+	// nothing with tool_policy.mode off.
+	res := eng.Evaluate(ctx, actions)
 	if record {
-		res = eng.Observe(ctx, itemActionTool, "plugin "+p.Name()+" "+t.Name+" op="+opID, actions)
-	} else {
-		res = eng.Evaluate(ctx, actions)
+		eng.Observe(ctx, itemActionTool, "plugin "+p.Name()+" "+t.Name+" op="+opID, actions)
 	}
 	if len(res) > 0 && res[0].Decision != policy.Allow {
 		return protocol.ItemCodeNotAllowed, "plugin_policy_" + string(res[0].Policy)

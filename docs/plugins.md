@@ -8,7 +8,8 @@ that misbehaves costs one failed tool call.
 Code: `internal/plugins` (protocol, runner, tool adapter), `internal/config/plugins.go`
 (the `plugins` section), `internal/tools/registry_plugins.go` (registration),
 `internal/gateway/gateway_plugins.go` (loading at start), `cmd/gateway/plugins.go`
-(`conduit plugins`).
+(`conduit plugins`); home tiles and swipes: `internal/gateway/plugin_tiles.go`,
+`internal/gateway/list_actions_plugin.go`, `internal/surface/list_plugin.go`.
 
 ## Installing a plugin
 
@@ -238,7 +239,9 @@ plugin's tools with no model turn:
 
 Any language works. In Go, a `conduit` subcommand with three verbs is
 enough; see the bujo bullet-journal CLI for a complete example
-(`bujo conduit manifest|call|view`). Keep in mind:
+(`bujo conduit manifest|call|view`, [plugin-bujo.md](plugin-bujo.md)).
+Try a plugin in a sandbox install before giving it to your real gateway
+([sandbox.md](sandbox.md)). Keep in mind:
 
 - One call is one process: open state, do the work, write the answer, exit.
   Models often call several tools at once. The gateway runs one write call

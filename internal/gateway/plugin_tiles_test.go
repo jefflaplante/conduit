@@ -214,3 +214,20 @@ func TestPluginTileErrorsAndStaleTiles(t *testing.T) {
 		t.Errorf("rows = %q", h.titles())
 	}
 }
+
+// A deny made after the swipe was queued stops the call when it runs, even
+// with the policy mode off (the decision is never shadow-only for a tap).
+func TestPluginTileSwipeDeniedAtRun(t *testing.T) {
+	h := newPluginTileHarness(t, []string{"today"}, nil)
+	wantResult(t, h.swipe("t1", "done"), true, surface.ItemQueued, "")
+	h.gw.actionMQTT.audit = policy.New(config.ToolPolicyConfig{Mode: policy.ModeOff,
+		Classes: map[string]string{"plugin.acme.complete": "deny"}}.Resolve(nil), h.audit)
+	h.now = h.now.Add(time.Minute)
+	h.run()
+	if _, err := os.Stat(filepath.Join(h.dir, "calls")); err == nil {
+		t.Fatal("the plugin was called after a deny")
+	}
+	if st := h.gw.itemActions.q.stateOf(itemKey{acmeToday, "today", "t1"}); st.Failed != "done" {
+		t.Fatalf("row state = %+v", st)
+	}
+}
