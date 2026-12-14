@@ -35,6 +35,10 @@ import (
 // against their retention.
 const threadRetentionInterval = 24 * time.Hour
 
+// threadBusyReadTimeout bounds a store read made with busyMu held, so a
+// stuck read cannot hold up every thread.busy and thread.put behind it.
+const threadBusyReadTimeout = 5 * time.Second
+
 type threadsService struct {
 	store  *threads.Store
 	active atomic.Bool
@@ -258,7 +262,9 @@ func (g *Gateway) threadBusyChanged(sessionKey string) {
 	if len(targets) == 0 {
 		return
 	}
-	t, err := svc.store.BySession(context.Background(), sessionKey)
+	ctx, cancel := context.WithTimeout(context.Background(), threadBusyReadTimeout)
+	defer cancel()
+	t, err := svc.store.BySession(ctx, sessionKey)
 	if err != nil || t.Archived() {
 		return
 	}

@@ -66,8 +66,11 @@ const threadCols = `t.id, t.principal, t.session_key, t.home_session_key, t.main
 // trims, purges) would have to maintain it; read here it cannot drift.
 // The cost per thread is one seek to the end of the session's entries in
 // idx_messages_session_key (they end in the rowid), then a step back over
-// any tool or system rows written after the last user or assistant one:
-// never a scan of the session (storetest pins the plan).
+// any tool or system rows written after the last user or assistant one.
+// That step is one index entry per such row, so it is short for a session
+// that ends in a reply and as long as the tail for one that ends in many
+// tool or system rows; it never sorts and never reads the session from its
+// start (storetest pins the plan).
 const lastMessageSub = `SELECT lm.id FROM messages lm INDEXED BY idx_messages_session_key
 	WHERE lm.session_key = t.session_key AND lm.role IN ('user', 'assistant')
 	ORDER BY lm.rowid DESC LIMIT 1`

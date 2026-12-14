@@ -246,16 +246,24 @@ func (g *Gateway) sendThreadSnapshot(client *Client) {
 			// Read, queued and marked synced with busyMu held: a
 			// thread.busy read after this snapshot reaches the
 			// connection after it, and none read before it does.
-			svc.busyMu.Lock()
-			if snap, err = g.readThreadSnapshotLocked(ctx, client); err == nil {
+			err = func() error {
+				svc.busyMu.Lock()
+				defer svc.busyMu.Unlock()
+				readCtx, cancel := context.WithTimeout(ctx, threadBusyReadTimeout)
+				defer cancel()
+				var readErr error
+				if snap, readErr = g.readThreadSnapshotLocked(readCtx, client); readErr != nil {
+					return readErr
+				}
 				perf.ThreadSnapshotBuild.At(monitoring.OutcomeOK).ObserveSince(buildStart)
 				perf.ThreadSnapshotThreads.Observe(int64(len(snap.Threads)))
 				g.sendThreadFrame(client, snap, "")
 				client.markThreadsSynced()
-				svc.busyMu.Unlock()
+				return nil
+			}()
+			if err == nil {
 				return
 			}
-			svc.busyMu.Unlock()
 		}
 		perf.ThreadSnapshotBuild.At(monitoring.OutcomeError).ObserveSince(buildStart)
 		g.logger.Warn("threads: snapshot not built", "client_id", client.ID, "attempt", attempt, "error", err)
@@ -394,7 +402,12 @@ func (g *Gateway) deliverThreadPutByLocked(t threads.Thread, rev int64, cause th
 	svc := g.threadsSvc
 	svc.busyMu.Lock()
 	defer svc.busyMu.Unlock()
-	if cur, err := svc.store.Get(context.Background(), t.Principal, t.ID); err == nil && cur.SessionKey == t.SessionKey {
+	ctx, cancel := context.WithTimeout(context.Background(), threadBusyReadTimeout)
+	defer cancel()
+	if cur, err := svc.store.Get(ctx, t.Principal, t.ID); err != nil {
+		// The put still goes out, with what t held when the list changed.
+		g.logger.Warn("threads: put sent without a fresh read", "thread_id", t.ID, "error", err)
+	} else if cur.SessionKey == t.SessionKey {
 		t.MessageCount, t.LastMessageID, t.LastActivityAt = cur.MessageCount, cur.LastMessageID, cur.LastActivityAt
 	}
 	info := g.threadInfo(t, 0)

@@ -15,8 +15,9 @@ import (
 
 // stampFrameTime sets t_ms on a stream frame: the gateway's monotonic
 // clock as the frame is handed to the send path. One reading per frame, so
-// the starting connection and every mirror see the same value, and a
-// catch-up copy keeps the time the frame was first sent.
+// the starting connection and every mirror see the same value. A catch-up
+// replays stream_start with the time it was first sent; a merged catch-up
+// delta carries the time of the last delta merged into it.
 func stampFrameTime(msg interface{}) {
 	switch m := msg.(type) {
 	case *protocol.StreamDelta:
