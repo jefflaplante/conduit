@@ -145,7 +145,7 @@ func isAncestorPID(candidate int) bool {
 // so a stale config.json port cannot mask a healthy gateway on its sidecar
 // port. Returns the winning port (0 if every probe failed), its decoded
 // health body, the last probe error, and every port that was tried.
-func probeStatusPorts(cmd *cobra.Command) (port int, health map[string]interface{}, lastErr error, tried []int) {
+func probeStatusPorts(cmd *cobra.Command) (port int, health map[string]interface{}, tried []int, lastErr error) {
 	cands := statusPortCandidates(cmd)
 	client := &http.Client{Timeout: 2 * time.Second}
 	for _, p := range cands {
@@ -156,7 +156,7 @@ func probeStatusPorts(cmd *cobra.Command) (port int, health map[string]interface
 			if isDialFailure(err) {
 				continue // transport failure: the next candidate may answer
 			}
-			return 0, nil, err, tried // unexpected client error: do not spin through ports
+			return 0, nil, tried, err // unexpected client error: do not spin through ports
 		}
 		var h map[string]interface{}
 		decodeErr := json.NewDecoder(resp.Body).Decode(&h)
@@ -165,9 +165,9 @@ func probeStatusPorts(cmd *cobra.Command) (port int, health map[string]interface
 			lastErr = fmt.Errorf("health endpoint on port %d returned invalid JSON: %w", p, decodeErr)
 			continue
 		}
-		return p, h, nil, tried
+		return p, h, tried, nil
 	}
-	return 0, nil, lastErr, tried
+	return 0, nil, tried, lastErr
 }
 
 var restartCmd = &cobra.Command{
@@ -227,7 +227,7 @@ var processStatusCmd = &cobra.Command{
 		}
 		fmt.Printf("Conduit is running (PID %d, pidfile %s)\n", pid, pidpath)
 
-		statusPort, health, lastErr, tried := probeStatusPorts(cmd)
+		statusPort, health, tried, lastErr := probeStatusPorts(cmd)
 		if statusPort == 0 {
 			fmt.Println(probeFailureMessage(lastErr, tried))
 			return nil
