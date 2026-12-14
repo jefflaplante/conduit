@@ -155,6 +155,8 @@ a container: [deploy/MIGRATION.md](deploy/MIGRATION.md).
 | `conduit member add` | Household members with their own tokens, sessions and limits; nothing changes until the first member exists. Existing Telegram pairings stay the owner's | [docs/rich-client.md](docs/rich-client.md#household-members) |
 | `conduit member set <name> --home on` | A member's own home screen and granted devices | [docs/rich-client.md](docs/rich-client.md#member-home-screen-and-devices) |
 | `home.enabled` | Home devices for rich clients and the `Home` tool | [reference/home.md](reference/home.md) |
+| `plugins.entries` | Standalone programs whose tools the agent can call (`<plugin>_<tool>`); `conduit plugins list` checks them | [docs/plugins.md](docs/plugins.md) |
+| `plugins.entries[].tiles` | Home tiles `plugin.<plugin>.<view>` drawn from a plugin's views, with swipes that call its tools (allowed by the tool policy as taps) | [docs/plugins.md](docs/plugins.md#home-tiles) |
 | `tls.enabled` | HTTPS listener on 18790; the plain listener becomes loopback-only unless `tls.keep_plain` | [docs/rich-client.md](docs/rich-client.md#tls) |
 
 Thread sync itself needs no switch: it is inert until a client declares
@@ -169,5 +171,6 @@ Thread sync itself needs no switch: it is inert until a client declares
 `threads.summary_review_days`, a shorter `threads.archive_retention_days`;
 `maintenance.backups.dir` and `maintenance.backups.no_secrets`; every
 `maintenance.retention.*` key and the policy of a retention task;
-`home.enabled`, `home.control.*` and `home.home_assistant.*`. Edit the
+`home.enabled`, `home.control.*` and `home.home_assistant.*`; every
+`plugins` key. Edit the
 file and run `conduit config accept`.

@@ -199,7 +199,9 @@ func (h *Hub) DismissHome(id string) (res *Result, kept bool, err error) {
 		// placement would move it back to page 1 on every device.
 		return nil, false, fmt.Errorf("surface: home tile %q is a placement of a built-in tile and is not dismissed", id)
 	}
-	if w.Refresh == nil || w.Hidden {
+	// A plugin tile is redrawn by the gateway, so it is kept like a
+	// scheduled one: removing it would only bring it back at the next draw.
+	if (w.Refresh == nil && !IsPluginTile(w.ID)) || w.Hidden {
 		res, err = h.ApplyHome(&Op{Op: OpWidgetRemove, WidgetID: id})
 		return res, false, err
 	}
@@ -313,6 +315,11 @@ func (h *Hub) applyHome(op *Op, dismissed bool) (*Result, error) {
 // applyHomeLocked is applyHome with the home lock held and the home
 // screen loaded.
 func (h *Hub) applyHomeLocked(op *Op, dismissed bool) (*Result, error) {
+	// Every write to the home screen passes here: only the gateway's
+	// plugin drawer writes a plugin tile (list_plugin.go).
+	if err := checkPluginTileOp(op); err != nil {
+		return nil, err
+	}
 	// What the op is about to replace, to see whether a schedule changes.
 	before := map[string]*Widget{}
 	for _, w := range h.home.store.Snapshot(homeKey).Widgets {

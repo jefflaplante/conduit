@@ -28,6 +28,7 @@ Complete reference for every `config.json` option, how each option behaves, how 
 - [mqtt](#mqtt)
 - [home](#home)
 - [cameras](#cameras)
+- [plugins](#plugins)
 - [kubernetes](#kubernetes)
 - [pagerduty](#pagerduty)
 - [datadog](#datadog)
@@ -1335,6 +1336,50 @@ the `with_unifi` tag. See [Rich client: Cameras](docs/rich-client.md#cameras).
 | `idle_timeout_seconds` | int | `30` | A relay stops this long after its last request |
 | `snapshot_cache_seconds` | int | `2` | How long one snapshot is reused for every client |
 | `no_audio` | bool | `false` | Relay the picture without the camera's sound. By default sound is relayed when the camera sends AAC or Opus |
+
+---
+
+## `plugins`
+
+External programs that add tools to the agent. Each entry names an
+executable that speaks the Conduit plugin protocol; its tools are
+registered as `<name>_<tool>` and enabled without `tools.enabled_tools`.
+Protocol, security model and authoring guide: [docs/plugins.md](docs/plugins.md).
+
+```json
+"plugins": {
+  "entries": [
+    {
+      "name": "acme",
+      "path": "~/.local/bin/acme",
+      "env": { "ACME_HOME": "${HOME}/acme" },
+      "timeout_seconds": 30
+    }
+  ]
+}
+```
+
+| Key | Default | Meaning |
+|-----|---------|---------|
+| `entries[].name` | required | 1-24 lower-case letters and digits; must match the plugin's manifest |
+| `entries[].path` | required | Absolute path (`~/` allowed); a regular file that group/others cannot write |
+| `entries[].args` | `["conduit"]` | Arguments before the protocol verb |
+| `entries[].env` | none | Extra environment (`${VAR}` expanded); the gateway's own environment is not passed on beyond PATH, HOME, USER, LANG, TZ, TMPDIR |
+| `entries[].dir` | executable's directory | Working directory |
+| `entries[].timeout_seconds` | 30 | Per-call bound, 1-300 |
+| `entries[].tools` | all | Only register these tools |
+| `entries[].trusted_output` | false | Skip the untrusted-content envelope around results |
+| `entries[].tiles` | none | Views shown as home tiles `plugin.<name>.<view>`, at most 8, each declared by the manifest ([docs/plugins.md](docs/plugins.md), Home tiles) |
+| `entries[].disabled` | false | Keep the entry, do not load it |
+
+At most 32 entries. A plugin that cannot be loaded (missing file, bad
+manifest, timeout) is logged and skipped, and the `plugins` check of
+`GET /api/status` warns; the gateway still starts. `conduit plugins list`
+shows each plugin's state.
+
+**update_config.** Every `plugins` key is refused outright, even with the
+owner's approval: an entry names a program the gateway runs. Edit the file
+and run `conduit config accept`.
 
 ---
 

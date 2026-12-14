@@ -1,0 +1,145 @@
+package plugins
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"conduit/internal/config"
+	"conduit/internal/procutil"
+	"conduit/internal/redact"
+)
+
+// passEnv are the gateway's variables a plugin inherits. Everything else
+// (API keys, tokens) stays in the gateway.
+var passEnv = []string{"PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TZ", "TMPDIR"}
+
+// Error is a protocol failure: the plugin could not be run, timed out,
+// exited non-zero or printed something that is not the protocol.
+type Error struct {
+	Plugin string
+	Verb   string
+	Msg    string
+	// Stderr is the end of what the plugin wrote to stderr, scrubbed.
+	Stderr string
+}
+
+func (e *Error) Error() string {
+	s := fmt.Sprintf("plugin %s %s: %s", e.Plugin, e.Verb, e.Msg)
+	if e.Stderr != "" {
+		s += ": " + e.Stderr
+	}
+	return s
+}
+
+// runner runs one plugin's executable.
+type runner struct {
+	entry config.PluginEntry
+}
+
+// checkExecutable refuses a path that is not a regular executable file, or
+// that someone other than its owner may write: whoever can replace the file
+// can run code as the gateway.
+func checkExecutable(path string) error {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	if !fi.Mode().IsRegular() {
+		return fmt.Errorf("%s is not a regular file", path)
+	}
+	if fi.Mode().Perm()&0o111 == 0 {
+		return fmt.Errorf("%s is not executable", path)
+	}
+	if fi.Mode().Perm()&0o022 != 0 {
+		return fmt.Errorf("%s may be written by group or others (mode %04o); run chmod go-w on it", path, fi.Mode().Perm())
+	}
+	return nil
+}
+
+// env builds the plugin's environment.
+func (r *runner) env() []string {
+	out := make([]string, 0, len(passEnv)+len(r.entry.Env)+3)
+	for _, k := range passEnv {
+		if v, ok := os.LookupEnv(k); ok {
+			out = append(out, k+"="+v)
+		}
+	}
+	for k, v := range r.entry.Env {
+		out = append(out, k+"="+v)
+	}
+	return append(out,
+		"CONDUIT_PLUGIN="+r.entry.Name,
+		fmt.Sprintf("CONDUIT_PLUGIN_PROTOCOL=%d", ProtocolVersion),
+		// Conduit's own owner-only commands refuse to run under this,
+		// as they do in the agent's shell.
+		config.ToolShellEnv+"=1",
+	)
+}
+
+// run executes <path> <args...> <verb...>, writing stdin, and returns the
+// plugin's stdout. A run that times out, exits non-zero or prints more
+// than limit bytes is an *Error.
+func (r *runner) run(ctx context.Context, timeout time.Duration, stdin []byte, limit int, verb ...string) ([]byte, error) {
+	fail := func(msg string, stderr *procutil.CappedBuffer) *Error {
+		e := &Error{Plugin: r.entry.Name, Verb: verb[0], Msg: msg}
+		if stderr != nil {
+			e.Stderr = tail(redact.String(stderr.String()), 500)
+		}
+		return e
+	}
+	if err := checkExecutable(r.entry.Path); err != nil {
+		return nil, fail(err.Error(), nil)
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	args := append(append([]string{}, r.entry.CommandArgs()...), verb...)
+	cmd := exec.CommandContext(ctx, r.entry.Path, args...)
+	cmd.Dir = r.entry.Dir
+	if cmd.Dir == "" {
+		cmd.Dir = filepath.Dir(r.entry.Path)
+	}
+	cmd.Env = r.env()
+	cmd.Stdin = bytes.NewReader(stdin)
+	stdout := procutil.NewCappedBuffer(limit + 1)
+	stderr := procutil.NewCappedBuffer(MaxStderrBytes)
+	cmd.Stdout, cmd.Stderr = stdout, stderr
+	procutil.ConfigureGroupKill(cmd, 0, 0)
+
+	err := cmd.Run()
+	if err != nil && procutil.IsWaitDelayOnly(err) && ctx.Err() == nil {
+		err = nil
+	}
+	switch {
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+		return nil, fail(fmt.Sprintf("timed out after %s", timeout), stderr)
+	case ctx.Err() != nil:
+		return nil, fail("cancelled", stderr)
+	case err != nil:
+		var ee *exec.ExitError
+		if errors.As(err, &ee) {
+			return nil, fail(fmt.Sprintf("exited with status %d", ee.ExitCode()), stderr)
+		}
+		return nil, fail(err.Error(), stderr)
+	}
+	if stdout.Truncated() || stdout.Total() > int64(limit) {
+		return nil, fail(fmt.Sprintf("printed more than %d bytes", limit), stderr)
+	}
+	return stdout.Bytes(), nil
+}
+
+// tail returns the last n characters of s on one line.
+func tail(s string, n int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if r := []rune(s); len(r) > n {
+		return "…" + string(r[len(r)-n:])
+	}
+	return s
+}

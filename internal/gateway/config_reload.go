@@ -405,6 +405,9 @@ const backupTargetRefusal = "maintenance.backups.dir and maintenance.backups.no_
 
 const retentionRefusal = "maintenance.retention.* and the policy of a retention task (brain_archive_retention, alert_history_retention, dlq_retention, session_retention_human) decide what is deleted for good and cannot be changed through update_config; the owner edits them in the config file and runs `conduit config accept`"
 
+// pluginsRefusal: a plugin entry names a program the gateway runs.
+const pluginsRefusal = "plugins cannot be changed through update_config: each entry names a program the gateway runs as agent tools, so only the owner adds, changes or removes one, by editing the config file and running `conduit config accept`. Tell the user what you would change and why"
+
 const homeSafetyRefusal = "home.enabled, home.control and home.home_assistant cannot be changed through update_config; the owner edits them in the config file"
 
 // toolPolicyRefusal is update_config's answer to a tool_policy change.
@@ -507,6 +510,9 @@ func (g *Gateway) planConfigUpdate(ctx context.Context, patch map[string]interfa
 		if config.IsBackupTargetKey(op.Path) {
 			return nil, rejectInvalid(errors.New(backupTargetRefusal))
 		}
+		if config.IsPluginsKey(op.Path) {
+			return nil, rejectInvalid(errors.New(pluginsRefusal))
+		}
 		// And for deleting data by age (Phase C retention).
 		if config.IsRetentionKey(op.Path) {
 			return nil, rejectInvalid(errors.New(retentionRefusal))
@@ -580,6 +586,9 @@ func (g *Gateway) planConfigUpdate(ctx context.Context, patch map[string]interfa
 		}
 		if config.BackupTargetChanged(base, candidate) {
 			return nil, rejectInvalid(errors.New(backupTargetRefusal))
+		}
+		if config.PluginsChanged(base, candidate) {
+			return nil, rejectInvalid(errors.New(pluginsRefusal))
 		}
 		if config.RetentionChanged(base, candidate) {
 			return nil, rejectInvalid(errors.New(retentionRefusal))

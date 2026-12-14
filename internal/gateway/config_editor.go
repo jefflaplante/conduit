@@ -168,6 +168,8 @@ func configEditorLock(path []string) string {
 		return "This decides where backup archives holding secrets are written." + editorLockHint
 	case config.IsRetentionKey(path):
 		return "This decides what data is deleted for good by age." + editorLockHint
+	case config.IsPluginsKey(path):
+		return "Plugins are programs the gateway runs as agent tools." + editorLockHint
 	case len(path) >= 3 && config.IsTapChainsKey(path):
 		return "This old list no longer decides which chains a tap may run; the owner approves a chain with `conduit chain approve`." + editorLockHint
 	case len(path) >= 3 && config.IsListAgentKey(path):

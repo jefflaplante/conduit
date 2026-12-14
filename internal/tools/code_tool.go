@@ -390,7 +390,7 @@ func (r *codeRun) record(thread *starlark.Thread, res *ExecutionResult) (starlar
 	ok := res.Error == nil && res.Result != nil && res.Result.Success
 	r.calls = append(r.calls, codeCallRecord{Tool: name, OK: ok})
 	r.used[name]++
-	if untrustedOutputTools[name] && !containsString(r.untrusted, name) {
+	if isUntrustedOutput(name) && !containsString(r.untrusted, name) {
 		r.untrusted = append(r.untrusted, name)
 	}
 

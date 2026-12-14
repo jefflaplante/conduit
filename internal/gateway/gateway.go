@@ -27,6 +27,7 @@ import (
 	"conduit/internal/middleware"
 	"conduit/internal/mqtt"
 	"conduit/internal/mqttevents"
+	"conduit/internal/plugins"
 	"conduit/internal/policy"
 	"conduit/internal/scheduler"
 	"conduit/internal/sessions"
@@ -96,6 +97,8 @@ type Gateway struct {
 	tools            *tools.Registry
 	workspaceContext *workspace.WorkspaceContext
 	skillsManager    *skills.Manager
+	plugins          []*plugins.Plugin // configured plugins, loaded or not (gateway_plugins.go)
+	pluginTiles      pluginTileSet     // home tiles drawn from plugin views (plugin_tiles.go)
 	channelManager   *channels.Manager
 	scheduler        scheduler.SchedulerInterface
 	compactionEngine *ai.CompactionEngine
@@ -281,6 +284,9 @@ func New(cfg *config.Config) (*Gateway, error) {
 
 	// Initialize tools registry (tools will be registered after SetServices)
 	toolsRegistry := tools.NewRegistry(cfg.Tools)
+	// Plugins: read every enabled plugin's manifest now, so its tools are
+	// registered with the rest by SetServices (gateway_plugins.go).
+	loadedPlugins := loadPlugins(cfg, toolsRegistry, logger)
 
 	// Initialize agent config (tools will be set after gateway is created)
 	agentCfg := agent.AgentConfig{
@@ -542,6 +548,11 @@ func New(cfg *config.Config) (*Gateway, error) {
 	agentSystem.SetMemberMemory(gw.memberStores)
 	// Phase 3: members with sharing on see the owner's published notes.
 	agentSystem.SetHouseholdNotes(gw.household)
+	// Plugins' guides, for the tools that were registered.
+	gw.plugins = loadedPlugins
+	agentSystem.SetPluginGuide(pluginGuide(loadedPlugins, toolsRegistry))
+	// Their home tiles, drawn once the home screen runs (plugin_tiles.go).
+	gw.initPluginTiles()
 
 	// Wire brain service into agent for Situation Awareness prompt section
 	if gw.cognition.BrainEnabled() {

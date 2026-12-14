@@ -80,15 +80,16 @@ const (
 	kindObjects
 	kindRows
 	kindID
-	kindLink      // an http or https address the client opens in the user's browser
-	kindMQTT      // an action's fixed MQTT publish (action_mqtt.go)
-	kindEntity    // a home entity id (entity_node.go)
-	kindCamera    // a camera id (camera_node.go)
-	kindSource    // a live reading of a home entity (source_binding.go)
-	kindListFlags // the row flags a list action sets (list_node.go)
-	kindListRef   // a list item's handle for the object behind it (list_node.go)
-	kindListMQTT  // a list action's publish, with row templates (list_handlers.go)
-	kindListChain // a list action's saved chain (list_handlers.go)
+	kindLink       // an http or https address the client opens in the user's browser
+	kindMQTT       // an action's fixed MQTT publish (action_mqtt.go)
+	kindEntity     // a home entity id (entity_node.go)
+	kindCamera     // a camera id (camera_node.go)
+	kindSource     // a live reading of a home entity (source_binding.go)
+	kindListFlags  // the row flags a list action sets (list_node.go)
+	kindListRef    // a list item's handle for the object behind it (list_node.go)
+	kindListMQTT   // a list action's publish, with row templates (list_handlers.go)
+	kindListChain  // a list action's saved chain (list_handlers.go)
+	kindListPlugin // a list action's plugin tool call (list_plugin.go)
 )
 
 type propSpec struct {

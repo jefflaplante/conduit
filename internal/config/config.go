@@ -41,6 +41,7 @@ type Config struct {
 	MQTT           MQTTConfig                   `json:"mqtt,omitempty"`
 	Home           HomeConfig                   `json:"home,omitempty"`    // home devices for rich clients (home.go)
 	Cameras        CamerasConfig                `json:"cameras,omitempty"` // UniFi Protect cameras for rich clients (cameras.go)
+	Plugins        PluginsConfig                `json:"plugins,omitempty"` // external tool programs (plugins.go, docs/plugins.md)
 	Kubernetes     KubernetesConfig             `json:"kubernetes,omitempty"`
 	PagerDuty      PagerDutyConfig              `json:"pagerduty,omitempty"`
 	Datadog        DatadogConfig                `json:"datadog,omitempty"`
@@ -360,6 +361,11 @@ func (c *Config) Validate() error {
 	// Validate cameras
 	if err := c.Cameras.Validate(); err != nil {
 		return fmt.Errorf("invalid cameras configuration: %w", err)
+	}
+
+	// Validate plugins (shape only; files are checked when loaded)
+	if err := c.Plugins.Validate(); err != nil {
+		return fmt.Errorf("invalid plugins configuration: %w", err)
 	}
 
 	// Validate Kubernetes configuration

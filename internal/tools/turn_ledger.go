@@ -47,7 +47,7 @@ var (
 
 // classifyCall says what a call could have changed.
 func classifyCall(name string, args map[string]interface{}) ai.ToolKind {
-	if readOnlyTools[name] {
+	if readOnlyTools[name] || isDeclaredReadOnly(name) {
 		return ai.ToolKindRead
 	}
 	if name == "Bash" {

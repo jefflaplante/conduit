@@ -99,6 +99,8 @@ func (h *Hub) SaveTileView(tileID string, in ViewInput) (*View, string, error) {
 		return nil, "", fmt.Errorf("surface: home tile %q is a built-in tile drawn by the client; only a tile with a scene can be saved", tileID)
 	case w.Hidden:
 		return nil, "", fmt.Errorf("surface: home tile %q is hidden; only a shown tile can be saved", tileID)
+	case IsPluginTile(w.ID):
+		return nil, "", fmt.Errorf("surface: home tile %q is drawn from a plugin, which keeps it up to date; it cannot be saved as a view", tileID)
 	}
 	root, err := deepCloneNode(w.Root)
 	if err != nil {
@@ -150,7 +152,9 @@ func (h *Hub) SavePageView(pageRef string, in ViewInput) (*View, string, error) 
 	page := snap.Pages[i]
 	var tiles []*Widget
 	for _, w := range snap.Widgets {
-		if w.Page == page.ID && !w.PlacementOnly() && !w.Hidden && !w.Dismissed {
+		// A plugin's tile stays where it is, drawn by the gateway: a view
+		// neither saves nor replaces it.
+		if w.Page == page.ID && !w.PlacementOnly() && !w.Hidden && !w.Dismissed && !IsPluginTile(w.ID) {
 			tiles = append(tiles, w)
 		}
 	}
@@ -349,7 +353,7 @@ func (h *Hub) putPageView(v *View, pageRef string) (*Result, Page, error) {
 	var remove []string
 	for _, w := range current {
 		stored[w.ID] = true
-		if !create && effectivePage(w, pages) == target.ID && !w.PlacementOnly() && !inView[w.ID] {
+		if !create && effectivePage(w, pages) == target.ID && !w.PlacementOnly() && !inView[w.ID] && !IsPluginTile(w.ID) {
 			remove = append(remove, w.ID)
 		}
 	}

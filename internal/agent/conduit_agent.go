@@ -50,6 +50,7 @@ type ConduitAgentWithIntegration struct {
 	brainService     BrainLister
 	memberMemory     MemberMemory
 	householdNotes   HouseholdNotes
+	pluginGuide      string // Plugins section body (prompt_plugins.go)
 	// quietHours drives the "quiet hours" hint in the Time Context line;
 	// nil keeps the legacy 23:00-08:00 heuristic. conduit-31jg.60
 	quietHours *config.AgentHeartbeatConfig
@@ -122,6 +123,7 @@ func (a *ConduitAgentWithIntegration) newPromptBuilder() *PromptBuilder {
 	pb.sectionParams.QuietHours = a.quietHours // conduit-31jg.60
 	pb.memberMemory = a.memberMemory           // multi-user phase 2
 	pb.householdNotes = a.householdNotes       // multi-user phase 3
+	pb.pluginGuide = a.pluginGuide             // plugins (prompt_plugins.go)
 	if a.now != nil {
 		pb.SetClock(a.now) // conduit-31jg.65: every rebuild keeps the injected clock
 	}

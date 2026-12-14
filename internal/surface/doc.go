@@ -295,6 +295,8 @@ func describeKind(ps propSpec) string {
 		return "{topic*=string, payload*=string}"
 	case kindListChain:
 		return "chain name"
+	case kindListPlugin:
+		return "{tool*=string, args=object}"
 	case kindBool:
 		return "bool"
 	case kindNumber:

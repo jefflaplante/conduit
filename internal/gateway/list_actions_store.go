@@ -22,6 +22,9 @@ const (
 	itemTierLocal = "local"
 	itemTierMQTT  = "mqtt"
 	itemTierChain = "chain"
+	// itemTierPlugin calls a tool of the plugin whose tile it is
+	// (list_actions_plugin.go).
+	itemTierPlugin = "plugin"
 )
 
 // itemEntry is one row of surface_item_actions.
@@ -66,7 +69,7 @@ func (e itemEntry) showsOutcome() bool {
 	switch e.Tier {
 	case itemTierAgent:
 		return e.Effect != "remove"
-	case itemTierChain, itemTierMQTT:
+	case itemTierChain, itemTierMQTT, itemTierPlugin:
 		return e.Effect != "remove" && e.Effect != "set"
 	}
 	return false
@@ -98,6 +101,10 @@ func (e itemEntry) overlay() surface.ItemEntry {
 			out.Reason = e.Error
 		case strings.Contains(e.Error, itemChainGateMark):
 			out.Reason = itemChainGateReason
+		case e.Tier == itemTierPlugin && strings.HasPrefix(e.Error, itemPluginReasonMark):
+			// The plugin's own reason for a tool failure (ok false), such
+			// as "no entry found": one line, bounded.
+			out.Reason = cleanAgentReason(strings.TrimPrefix(e.Error, itemPluginReasonMark))
 		}
 	}
 	return out

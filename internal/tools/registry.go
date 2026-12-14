@@ -56,6 +56,11 @@ type Registry struct {
 	resultChars  int            // tools.max_tool_result_chars (conduit-31jg.39)
 	policy       *policy.Engine // tool action policy, shadow mode (conduit-25lt.2); guarded by mu
 	memberGate   MemberToolGate // member quotas and audit (registry_principal.go); guarded by mu
+
+	// Plugin tools (registry_plugins.go); guarded by mu.
+	pluginTools      []types.Tool // handed over by SetPluginTools
+	pluginRegistered []string     // names registered from pluginTools
+	pluginRejected   []string     // why the others were not
 }
 
 // Type aliases for backward compatibility
@@ -292,6 +297,9 @@ func (r *Registry) registerAllTools() {
 
 	// Register skill-based tools (written directly to r.tools/r.enabledTools)
 	r.registerSkillTools()
+
+	// Plugin tools last: a name that collides with any tool above is refused.
+	r.registerPluginTools()
 
 	// Warn about config/build mismatches
 	r.warnMismatchedOptionalTools()

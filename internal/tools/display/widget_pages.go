@@ -139,6 +139,13 @@ func (t *WidgetTool) whereIs(id string) string {
 }
 
 // homeListEntry is one home tile as the list action shows it.
+// pluginTileNote describes a plugin tile in the home list.
+type pluginTileNote struct {
+	Plugin string `json:"plugin"`
+	View   string `json:"view"`
+	Note   string `json:"note"`
+}
+
 type homeListEntry struct {
 	*surface.Widget
 	PageNumber int    `json:"page_number"`
@@ -152,6 +159,11 @@ type homeListEntry struct {
 	// SharedWithMembers marks a tile the owner shares with the
 	// household's members (phase 4, Widget share).
 	SharedWithMembers bool `json:"shared_with_members,omitempty"`
+	// Plugin is set on a tile the gateway draws from a plugin's view: its
+	// scene is left out (the plugin's text is read through the plugin's
+	// own tools, whose results are marked as untrusted) and the tile
+	// cannot be written.
+	Plugin *pluginTileNote `json:"plugin,omitempty"`
 }
 
 // homePageEntry is one page as the list and pages actions show it.
@@ -187,7 +199,15 @@ func (t *WidgetTool) homeList() ([]homeListEntry, []homePageEntry, error) {
 	home := make([]homeListEntry, 0, len(snap.Widgets))
 	for _, w := range snap.Widgets {
 		i := index[w.Page]
-		home = append(home, homeListEntry{Widget: w, PageNumber: i + 1, PageName: pages[i].Name, PlacementOnly: w.PlacementOnly(), Fields: w.Fields, SharedWithMembers: w.Shared})
+		entry := homeListEntry{Widget: w, PageNumber: i + 1, PageName: pages[i].Name, PlacementOnly: w.PlacementOnly(), Fields: w.Fields, SharedWithMembers: w.Shared}
+		if plugin, view, ok := surface.ParsePluginTileID(w.ID); ok {
+			stub := *w
+			stub.Root = nil
+			entry.Widget = &stub
+			entry.Plugin = &pluginTileNote{Plugin: plugin, View: view,
+				Note: "drawn by the gateway from the plugin's view and redrawn when it changes; read its content with the " + plugin + "_* tools. You cannot put, patch or remove it; place moves it"}
+		}
+		home = append(home, entry)
 	}
 	for _, w := range sorted {
 		i := index[w.Page]

@@ -158,6 +158,9 @@ type ListActionDecl struct {
 	// Chain the saved chain it runs. At most one is set; neither with Local.
 	MQTT  *MQTTBinding
 	Chain string
+	// Plugin is the plugin tool the action calls, with its templates as
+	// written (only in a plugin's tile, list_plugin.go).
+	Plugin *ListPluginCall
 	// Agent: the action waits for the agent (gateway/list_actions_agent.go),
 	// and Urgency is how long it may wait: now, soon or lazy.
 	Agent   bool
@@ -288,6 +291,7 @@ func ListAction(root Node, nodeID, itemID, actionID string, shown map[string]boo
 	decl.Ref, _ = item["ref"].(string)
 	decl.MQTT = listActionMQTT(action)
 	decl.Chain, _ = action["chain"].(string)
+	decl.Plugin = listActionPlugin(action)
 	if decl.Agent, _ = action["agent"].(bool); decl.Agent {
 		if decl.Urgency, _ = action["urgency"].(string); decl.Urgency == "" {
 			decl.Urgency = ListUrgencySoon

@@ -28,7 +28,9 @@ import (
 // only the opening bracket of a match changes, and content with nothing
 // marker-like is returned byte for byte.
 
-// untrustedOutputTools lists the tools whose results carry third-party text.
+// untrustedOutputTools lists the built-in tools whose results carry
+// third-party text. Plugin tools add themselves (isUntrustedOutput,
+// registry_plugins.go).
 var untrustedOutputTools = map[string]bool{
 	"WebFetch":         true, // fetched web pages
 	"WebSearch":        true, // search result titles/snippets
@@ -54,7 +56,7 @@ var untrustedMarkerRe = regexp.MustCompile(`(?i)\[(\s*(?:END\s+)?UNTRUSTED\s+EXT
 
 // wrapUntrusted envelopes s when tool returns third-party content.
 func wrapUntrusted(tool, s string) string {
-	if !untrustedOutputTools[tool] {
+	if !isUntrustedOutput(tool) {
 		return s
 	}
 	return envelopeUntrusted(tool, s)
@@ -77,7 +79,7 @@ func chainUntrustedSources(res *types.ToolResult) []string {
 	steps, _ := res.Data["step_results"].([]chain.StepResult)
 	var out []string
 	for _, st := range steps {
-		if st.Output == "" && st.Error == "" || !(untrustedOutputTools[st.ToolName] || st.ToolName == chainToolName) {
+		if st.Output == "" && st.Error == "" || !(isUntrustedOutput(st.ToolName) || st.ToolName == chainToolName) {
 			continue
 		}
 		if !containsString(out, st.ToolName) {

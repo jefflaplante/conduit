@@ -146,6 +146,20 @@ conduit chain run build --dry-run                  # Validate without executing
 
 Chains are JSON files stored in `workspace/chains/` that define tool sequences with variable substitution and dependency ordering.
 
+### plugins
+
+Inspect and try the plugins the config declares ([docs/plugins.md](../docs/plugins.md)). Reads the config only; does not need the gateway running.
+
+```bash
+conduit plugins list [--json]                     # each plugin: loaded, disabled or error (with the reason)
+conduit plugins describe acme [--json]            # tools, arguments, views and the guide the agent sees
+conduit plugins call acme list                    # run one tool (args default {})
+conduit plugins call acme add '{"text":"Water plants"}' [--json]
+conduit plugins view acme today                   # print a view's scene JSON
+```
+
+`call` runs the tool with origin `cli` and principal `owner`; a tool failure exits non-zero with the plugin's reason.
+
 ### briefing
 
 Generate and manage session briefings.

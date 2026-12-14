@@ -98,6 +98,7 @@ See [Getting Started](reference/getting-started.md) for detailed setup instructi
 - **Cron Scheduling** — Recurring task execution
 - **[Agent Heartbeat](reference/agent-heartbeat.md)** — Automated HEARTBEAT.md task processing with quiet-hours deferral and audited, circuit-broken alert delivery
 - **Skills System** — Extensible AI capabilities via SKILL.md files
+- **[Plugins](docs/plugins.md)** — Standalone programs, in any language, that add agent tools over a small JSON protocol, declared only in the owner-approved config. A plugin's views can be home tiles with swipe actions that call its tools without a model turn. Example: the [bujo bullet journal](docs/plugin-bujo.md)
 
 ### IoT & Home Automation
 - **[MQTT Integration](reference/mqtt.md)** — Subscribe to MQTT topics (zigbee2mqtt, Home Assistant) for real-time device data
@@ -221,6 +222,8 @@ Use `/model <alias>` to switch models. The provider auto-resolves based on the m
 | [API & Protocol](reference/api-protocol.md) | HTTP endpoints and WebSocket protocol |
 | [Rich Clients & Tailnet](docs/rich-client.md) | Surface, voice, TLS and the embedded Tailscale listener. Step-by-step tailnet setup for the gateway and the Mac client: [Aegis README](https://github.com/jefflaplante/aegis#over-the-tailnet) |
 | [Skills System](reference/skills.md) | Creating and using skills |
+| [Plugins](docs/plugins.md) | Standalone programs that add tools: config, security model, the JSON protocol, home tiles and swipe actions |
+| [The bujo plugin](docs/plugin-bujo.md) | A bullet journal for the agent and the home screen: install, tools, tiles, policy |
 | [Authentication](reference/authentication.md) | Token and OAuth setup |
 | [Brain & REM Sleep](reference/brain.md) | Cognitive memory system with tiered storage and offline consolidation |
 | [Vecgo (Semantic Search)](reference/vecgo.md) | Vector search with Ollama/OpenAI embeddings — batteries-included setup |
@@ -242,6 +245,7 @@ Use `/model <alias>` to switch models. The provider auto-resolves based on the m
 
 ### Development
 - [Tool Execution Integration](reference/development/TOOL_EXECUTION_INTEGRATION.md) — Tool execution system details
+- [Sandbox installs](docs/sandbox.md) — Test a branch as a second, isolated install on the same machine (`scripts/sandbox/new-sandbox.sh`)
 
 ## Project Structure
 
