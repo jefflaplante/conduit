@@ -24,11 +24,26 @@ type Plugin struct {
 	// Err says why the plugin did not load.
 	Err error
 	r   runner
+	// writing admits one write call at a time (see Call).
+	writing chan struct{}
 }
 
 // New returns an unloaded plugin for entry.
 func New(entry config.PluginEntry) *Plugin {
-	return &Plugin{Entry: entry, r: runner{entry: entry}}
+	return &Plugin{Entry: entry, r: runner{entry: entry}, writing: make(chan struct{}, 1)}
+}
+
+// writes reports whether tool changes state: declared "write", or not
+// declared at all (the plugin answers for an unknown tool itself).
+func (p *Plugin) writes(tool string) bool {
+	if p.Manifest != nil {
+		for _, t := range p.Manifest.Tools {
+			if t.Name == tool {
+				return t.Effect != "read"
+			}
+		}
+	}
+	return true
 }
 
 // Name is the plugin's configured name.
@@ -135,6 +150,18 @@ func (p *Plugin) Call(ctx context.Context, tool string, args map[string]any, cc 
 	req, err := json.Marshal(CallRequest{Protocol: ProtocolVersion, Tool: tool, Args: args, Context: cc})
 	if err != nil {
 		return nil, &Error{Plugin: p.Name(), Verb: "call", Msg: "arguments cannot be encoded: " + err.Error()}
+	}
+	// A model often calls several tools at once. Write calls to one plugin
+	// run one after another, so a plugin that reads, changes and rewrites a
+	// file without a lock of its own cannot lose an update; read calls run
+	// in parallel. Waiting counts against the caller's context.
+	if p.writes(tool) {
+		select {
+		case p.writing <- struct{}{}:
+			defer func() { <-p.writing }()
+		case <-ctx.Done():
+			return nil, &Error{Plugin: p.Name(), Verb: "call", Msg: "waiting for another write call: " + ctx.Err().Error()}
+		}
 	}
 	out, err := p.r.run(ctx, p.timeout(), req, MaxResultBytes, "call", tool)
 	if err != nil {

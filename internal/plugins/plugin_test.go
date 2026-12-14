@@ -75,6 +75,9 @@ func fakePlugin(args []string) int {
 			fmt.Fprintln(os.Stderr, "bad request")
 			return 1
 		}
+		if mode == "slow" {
+			time.Sleep(300 * time.Millisecond)
+		}
 		switch req.Tool {
 		case "echo":
 			text, _ := req.Args["text"].(string)
@@ -298,5 +301,46 @@ func TestManifestValidate(t *testing.T) {
 		if err := mut(f); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
+	}
+}
+
+// A model's parallel tool calls: write calls to one plugin run one at a
+// time, read calls together.
+func TestWriteCallsSerialized(t *testing.T) {
+	p := loaded(t, fakeEntry(t, "slow"))
+	ctx := context.Background()
+	run := func(tool string) time.Duration {
+		start := time.Now()
+		errs := make(chan error, 3)
+		for i := 0; i < 3; i++ {
+			go func() {
+				res, err := p.Call(ctx, tool, map[string]any{"text": "x"}, CallContext{Origin: "agent"})
+				if err == nil && !res.OK {
+					err = fmt.Errorf("%s", res.Error)
+				}
+				errs <- err
+			}()
+		}
+		for i := 0; i < 3; i++ {
+			if err := <-errs; err != nil {
+				t.Fatalf("%s: %v", tool, err)
+			}
+		}
+		return time.Since(start)
+	}
+	if d := run("store"); d < 900*time.Millisecond {
+		t.Errorf("3 write calls took %v; want them one after another (>= 900ms)", d)
+	}
+	if d := run("echo"); d >= 850*time.Millisecond {
+		t.Errorf("3 read calls took %v; want them in parallel", d)
+	}
+
+	// A call waiting for the write slot gives up with its context.
+	p.writing <- struct{}{}
+	defer func() { <-p.writing }()
+	wctx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+	defer cancel()
+	if _, err := p.Call(wctx, "store", nil, CallContext{}); err == nil || !strings.Contains(err.Error(), "waiting for another write call") {
+		t.Fatalf("blocked write: err = %v", err)
 	}
 }

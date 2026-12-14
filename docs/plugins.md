@@ -198,7 +198,13 @@ enough; see the bujo bullet-journal CLI for a complete example
 (`bujo conduit manifest|call|view`). Keep in mind:
 
 - One call is one process: open state, do the work, write the answer, exit.
-  Calls for one plugin can run concurrently; protect shared files yourself.
+  Models often call several tools at once. The gateway runs one write call
+  (`effect: "write"`, or a tool the manifest does not declare) per plugin at
+  a time, but read calls run in parallel with each other and with a write,
+  and the `conduit plugins` CLI or your own CLI may run beside the gateway.
+  So write files atomically (a temp file of your own, then rename) and hold
+  a lock (for example `flock` on your data directory) across any
+  read-change-write.
 - Return ids the model can pass back verbatim, and say in `guide` how to
   use them.
 - Resolve dates in the user's timezone from your own config: the gateway
