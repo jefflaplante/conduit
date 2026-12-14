@@ -148,7 +148,9 @@ func (e *ExecutionEngine) runToolLoop(ctx context.Context, ts *turnState) (*Conv
 			Content:   ts.resp.Content,
 			ToolCalls: ts.resp.ToolCalls,
 		})
+		roundStart := time.Now()
 		toolResults, err := e.ExecuteToolCalls(ctx, ts.resp.ToolCalls)
+		observeToolRound(ctx, depth, toolResults, err, time.Since(roundStart))
 		if err != nil {
 			return nil, fmt.Errorf("tool execution failed: %w", err)
 		}

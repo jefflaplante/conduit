@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"unicode/utf8"
 
+	"conduit/internal/monitoring"
 	"conduit/internal/protocol"
 )
 
@@ -58,6 +59,7 @@ func (lt *wsLiveTurn) catchUpLocked(c *Client) {
 	if lt.start == nil {
 		return
 	}
+	monitoring.Perf().LiveCatchups.Inc()
 	late := len(lt.frames) > 0 || lt.seq > lt.startSeq
 	start := lt.st(lt.start, lt.startSeq, true, late).(*protocol.StreamStart)
 	start.Truncated = lt.truncated
@@ -84,12 +86,14 @@ func (lt *wsLiveTurn) bufferLocked(msg interface{}, seq int) {
 	switch m := msg.(type) {
 	case *protocol.StreamDelta:
 		if n := len(lt.frames); n > 0 {
-			if _, ok := lt.frames[n-1].msg.(*protocol.StreamDelta); ok {
+			if last, ok := lt.frames[n-1].msg.(*protocol.StreamDelta); ok {
 				lt.frames[n-1].text = append(lt.frames[n-1].text, m.Delta...)
+				last.TMs = m.TMs // like seq: the merged frame is as new as its last delta
 				add := jsonEscLen(m.Delta)
 				lt.frames[n-1].seq = seq
 				lt.frames[n-1].size += add
 				lt.bytes += add
+				lt.notePeakLocked()
 				lt.trimLocked()
 				return
 			}
@@ -133,6 +137,24 @@ func (lt *wsLiveTurn) appendLocked(seq int, msg interface{}) {
 	}
 	lt.frames = append(lt.frames, liveFrame{seq: seq, msg: msg, size: size})
 	lt.bytes += size
+	lt.notePeakLocked()
+}
+
+// notePeakLocked remembers the buffer's largest size, before any trim.
+// Callers hold lt.mu.
+func (lt *wsLiveTurn) notePeakLocked() {
+	if lt.bytes > lt.peakBytes {
+		lt.peakBytes = lt.bytes
+	}
+}
+
+// markTruncatedLocked records that the catch-up no longer holds the whole
+// turn; the first time for a turn is counted. Callers hold lt.mu.
+func (lt *wsLiveTurn) markTruncatedLocked() {
+	if !lt.truncated {
+		lt.truncated = true
+		monitoring.Perf().LiveCatchupTruncations.Inc()
+	}
 }
 
 // capPromptsLocked keeps at most livePromptsMax open prompts in the
@@ -152,7 +174,7 @@ func (lt *wsLiveTurn) capPromptsLocked() {
 		}
 		lt.bytes -= lt.frames[i].size
 		lt.frames = append(lt.frames[:i:i], lt.frames[i+1:]...)
-		lt.truncated = true
+		lt.markTruncatedLocked()
 		n--
 	}
 }
@@ -181,7 +203,7 @@ func (lt *wsLiveTurn) trimLocked() {
 		if i < 0 {
 			return // only open prompts left: they stay
 		}
-		lt.truncated = true
+		lt.markTruncatedLocked()
 		f := &lt.frames[i]
 		if _, ok := f.msg.(*protocol.StreamDelta); ok {
 			over := lt.bytes - liveMaxBytes

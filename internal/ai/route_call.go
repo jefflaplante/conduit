@@ -552,6 +552,7 @@ func (r *Router) meterCall(ctx context.Context, providerName, model string, resp
 		r.mu.RUnlock()
 	}
 	defer r.logCall(ctx, providerName, model, resp, err, latencyMs, obs) // conduit-2lzv: after cost is stamped
+	observeCall(ctx, providerName, model, err, latencyMs, obs)
 	if err != nil {
 		if r.usageTracker != nil {
 			r.usageTracker.RecordError(providerName, model)

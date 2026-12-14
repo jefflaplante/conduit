@@ -19,12 +19,17 @@ import (
 // threads.v1 gets exactly the frames it got before thread sync existed,
 // whether or not other devices of the same principal use threads.
 
-var volatileFields = regexp.MustCompile(`"(id|timestamp|created_at|last_message|message_id|user_message_id)":"[^"]*"`)
+var volatileFields = regexp.MustCompile(`"(id|timestamp|created_at|last_message|message_id|user_message_id|trace_id)":"[^"]*"`)
+
+// frameTime is t_ms on a stream frame: the gateway's clock, never the same
+// twice.
+var frameTime = regexp.MustCompile(`"t_ms":\d+`)
 
 // normalizeFrame replaces values that differ between runs (ids, times,
 // session keys) and keeps everything else, field order included.
 func normalizeFrame(raw string, keys []string) string {
 	raw = volatileFields.ReplaceAllString(raw, `"$1":"X"`)
+	raw = frameTime.ReplaceAllString(raw, `"t_ms":"X"`)
 	for i, k := range keys {
 		raw = strings.ReplaceAll(raw, k, "KEY"+string(rune('A'+i)))
 	}

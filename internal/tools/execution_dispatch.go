@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"conduit/internal/ai"
+	"conduit/internal/monitoring"
 	"conduit/internal/tools/debuglog"
 )
 
@@ -171,6 +172,8 @@ func (e *ExecutionEngine) executeSingle(ctx context.Context, call ai.ToolCall) (
 		// with Success=false counts as a failure even with a nil error.
 		chainStateFrom(ctx).recordOutcome(call, result, nil)
 	}
+
+	monitoring.Perf().ToolCallDuration.At(toolCallOutcome(ctx, execResult)).ObserveDuration(execResult.Duration)
 
 	if draining {
 		addDrainHint(execResult, timeout) // conduit-31jg.88

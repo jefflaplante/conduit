@@ -101,6 +101,12 @@ type Thread struct {
 	LastActivityAt time.Time
 	MessageCount   int
 	SessionGone    bool // the session no longer exists
+	// LastMessageID is the id of the session's last inserted user or
+	// assistant message ("" when it has none), read in the statement that
+	// read Epoch and MessageCount. Tool and system rows are passed over,
+	// as in history, so it is always an id a history page can show; it is
+	// what a newest Page returns as AfterCursor.
+	LastMessageID string
 }
 
 // Who archived a thread.

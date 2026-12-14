@@ -86,6 +86,7 @@ type CallRecord struct {
 	AgentKind    string `json:"agent_kind,omitempty"` // main | subagent
 	Channel      string `json:"channel,omitempty"`    // channel kind (telegram, tui, cron, ...)
 	TurnID       string `json:"turn_id,omitempty"`    // one per router turn entry
+	TraceID      string `json:"trace_id,omitempty"`   // the gateway turn's trace id (logging.TraceIDFromContext), when the call ran inside one
 	RequestID    string `json:"request_id,omitempty"` // logging request ID, when present
 
 	Provider     string `json:"provider"`
@@ -538,6 +539,7 @@ func (r *Router) logCall(ctx context.Context, providerName, model string, resp *
 			rec.Attempt = int(st.attempts.Add(1))
 		}
 		rec.RequestID = logging.RequestIDFromContext(ctx)
+		rec.TraceID = logging.TraceIDFromContext(ctx)
 	}
 	if t := callTurnFrom(ctx); t != nil {
 		rec.SessionKey, rec.SessionLabel, rec.AgentKind = t.sessionKey, t.sessionLabel, t.agentKind

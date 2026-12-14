@@ -72,9 +72,15 @@ type ThreadInfo struct {
 	GraceSeconds     int    `json:"grace_seconds,omitempty"`
 	Epoch            int64  `json:"epoch"`
 	MessageCount     int    `json:"message_count"`
-	CreatedAt        string `json:"created_at"`
-	UpdatedAt        string `json:"updated_at"`
-	LastActivityAt   string `json:"last_activity_at,omitempty"`
+	// LastMessageID is the id of the last user or assistant message
+	// stored in the thread's session (the id thread_history names as a
+	// newest page's after_cursor, and stream_end as a turn's message_id),
+	// read together with Epoch and MessageCount. Omitted when the session
+	// has no such message.
+	LastMessageID  string `json:"last_message_id,omitempty"`
+	CreatedAt      string `json:"created_at"`
+	UpdatedAt      string `json:"updated_at"`
+	LastActivityAt string `json:"last_activity_at,omitempty"`
 	// Archived threads only.
 	ArchivedAt     string `json:"archived_at,omitempty"`
 	ExpiresAt      string `json:"expires_at,omitempty"`
@@ -132,9 +138,11 @@ type ThreadOp struct {
 	Reason  string       `json:"reason,omitempty"`
 	Order   []string     `json:"order,omitempty"`
 	MaxOpen int          `json:"max_open,omitempty"`
-	// thread.busy only.
+	// thread.busy only. MessageCount and LastMessageID (as on ThreadInfo)
+	// come from one read.
 	Busy           *bool  `json:"busy,omitempty"`
 	MessageCount   *int   `json:"message_count,omitempty"`
+	LastMessageID  string `json:"last_message_id,omitempty"`
 	LastActivityAt string `json:"last_activity_at,omitempty"`
 	// unavailable only: when to send thread_sync again.
 	RetryAfterMs int `json:"retry_after_ms,omitempty"`

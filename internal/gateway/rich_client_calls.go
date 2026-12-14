@@ -132,13 +132,11 @@ func (d clientDispatcher) Send(target surface.ClientTarget, call surface.Outgoin
 		return false
 	default:
 	}
-	select {
-	case client.Send <- data:
-		return true
-	default:
+	if !queueFrame(client, frameClientCall, data) {
 		g.dropSlowClient(client)
 		return false
 	}
+	return true
 }
 
 // failClientCalls ends the calls waiting on a connection that has closed.

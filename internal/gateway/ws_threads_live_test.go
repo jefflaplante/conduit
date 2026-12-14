@@ -123,7 +123,8 @@ func TestLive_MirrorAndSequence(t *testing.T) {
 }
 
 // A starter without threads.live.v1 gets byte-identical frames except
-// the two optional ids (no seq, no mirror fields).
+// the two optional ids and the frame time on stream frames (no seq, no
+// mirror fields).
 func TestLive_StarterWithoutLiveUnchanged(t *testing.T) {
 	gw, store := newTestGatewayWithSessions(t)
 	sess, _ := store.GetOrCreateSession("u-a", "tui_a")
@@ -139,11 +140,11 @@ func TestLive_StarterWithoutLiveUnchanged(t *testing.T) {
 		}
 	}
 	want := []string{
-		`{"type":"stream_start","id":"X","timestamp":"X","session_key":"KEYA","request_id":"r1","user_message_id":"X"}`,
-		`{"type":"stream_delta","id":"X","timestamp":"X","session_key":"KEYA","request_id":"r1","delta":"Acme "}`,
+		`{"type":"stream_start","id":"X","timestamp":"X","session_key":"KEYA","request_id":"r1","user_message_id":"X","t_ms":"X"}`,
+		`{"type":"stream_delta","id":"X","timestamp":"X","session_key":"KEYA","request_id":"r1","delta":"Acme ","t_ms":"X"}`,
 		`{"type":"tool_event","id":"X","timestamp":"X","session_key":"KEYA","request_id":"r1","tool_name":"WebSearch","event_type":"start"}`,
-		`{"type":"stream_delta","id":"X","timestamp":"X","session_key":"KEYA","request_id":"r1","delta":"quotes"}`,
-		`{"type":"stream_end","id":"X","timestamp":"X","session_key":"KEYA","request_id":"r1","content":"Acme quotes","message_id":"X"}`,
+		`{"type":"stream_delta","id":"X","timestamp":"X","session_key":"KEYA","request_id":"r1","delta":"quotes","t_ms":"X"}`,
+		`{"type":"stream_end","id":"X","timestamp":"X","session_key":"KEYA","request_id":"r1","content":"Acme quotes","message_id":"X","t_ms":"X"}`,
 	}
 	if strings.Join(raw, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("frames:\n%s\nwant:\n%s", strings.Join(raw, "\n"), strings.Join(want, "\n"))

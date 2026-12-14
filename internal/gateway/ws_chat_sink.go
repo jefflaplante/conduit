@@ -7,10 +7,12 @@ import (
 	"log"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"conduit/internal/ai"
 	"conduit/internal/channels"
+	"conduit/internal/logging"
 	"conduit/internal/protocol"
 	"conduit/internal/tools"
 	"conduit/internal/tui"
@@ -37,6 +39,12 @@ type wsTurnSink struct {
 	pending   strings.Builder
 	lastFlush time.Time
 	timer     *time.Timer
+	// What the streamed reply is measured by (ws_chat_sink_perf.go): set
+	// by Begin, read once by Finish.
+	began      time.Time
+	deltas     atomic.Int64
+	firstDelta atomic.Int64 // nanoseconds after began; 0 = none yet
+	observed   bool
 }
 
 // send delivers one of the turn's frames. The turn belongs to the session,
@@ -110,6 +118,7 @@ func (s *wsTurnSink) flushLocked() {
 }
 
 func (s *wsTurnSink) sendNow(msg interface{}) {
+	stampFrameTime(msg)
 	if s.lt != nil {
 		s.lt.deliver(msg) // numbered, mirrored and buffered
 		return
@@ -172,6 +181,7 @@ func (s *wsTurnSink) noticeID(command, text, messageID string) {
 
 func (s *wsTurnSink) Begin(ctx context.Context) ai.StreamCallback {
 	now := time.Now()
+	s.began = now
 	userID := ai.CurrentUserMessageID(ctx)
 	if s.client != nil && s.g != nil {
 		s.lt = newLiveTurn(s.g, s.client, s.sessionKey, s.requestID, turnIDFrom(ctx),
@@ -187,6 +197,7 @@ func (s *wsTurnSink) Begin(ctx context.Context) ai.StreamCallback {
 		SessionKey:    s.sessionKey,
 		RequestID:     s.requestID,
 		UserMessageID: userID,
+		TraceID:       logging.TraceIDFromContext(ctx),
 	})
 	// The model's "waiting on the user" marker is not text for the user.
 	var marker protocol.AwaitingUserFilter
@@ -197,6 +208,9 @@ func (s *wsTurnSink) Begin(ctx context.Context) ai.StreamCallback {
 		}
 		if delta == "" && !done {
 			return
+		}
+		if delta != "" {
+			s.countDelta()
 		}
 		s.delta(delta, done)
 	}
@@ -277,7 +291,8 @@ func (s *wsTurnSink) streamEnd(content string, res *TurnResult) {
 	s.send(end)
 }
 
-func (s *wsTurnSink) Finish(_ context.Context, res *TurnResult) {
+func (s *wsTurnSink) Finish(ctx context.Context, res *TurnResult) {
+	s.observeTurn(ctx, res)
 	if s.lt != nil {
 		defer s.lt.end() // after the last frame below
 	}

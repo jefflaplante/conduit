@@ -1,0 +1,248 @@
+package monitoring
+
+import (
+	"context"
+	"errors"
+	"time"
+)
+
+// The gateway's performance metrics (docs/performance.md says which one
+// answers which question). They live in one process-wide set, Perf(),
+// because the places that record them (the WebSocket send path, the AI
+// router, the tool loop) share no object to hang them on, and because a
+// recording is a few atomic adds whether or not anything ever reads them.
+//
+// Label rules, enforced by how the families are built and checked by
+// TestPerfLabelHygiene: every label is one of the fixed sets below. No
+// session key, principal, user, thread, client name, topic, entity id,
+// model name or error text is ever a label value; a WebSocket frame type
+// outside FrameTypes counts as "other".
+
+// Outcome label values, as indexes into OutcomeLabel.
+const (
+	OutcomeOK = iota
+	OutcomeError
+	OutcomeCancelled
+)
+
+// OutcomeLabel is how a timed operation ended.
+var OutcomeLabel = LabelSet{Key: "outcome", Values: []string{"ok", "error", "cancelled"}}
+
+// OutcomeOf maps an operation's error to an outcome index: nil is ok, a
+// cancelled context is cancelled, anything else is error.
+func OutcomeOf(err error) int {
+	switch {
+	case err == nil:
+		return OutcomeOK
+	case errors.Is(err, context.Canceled):
+		return OutcomeCancelled
+	}
+	return OutcomeError
+}
+
+// Entity push frame kinds, as indexes into EntityFrameKindLabel.
+const (
+	EntityFrameSnapshot = iota
+	EntityFrameDelta
+)
+
+// EntityFrameKindLabel is whether an entity_state frame was a snapshot or
+// a delta.
+var EntityFrameKindLabel = LabelSet{Key: "kind", Values: []string{"snapshot", "delta"}}
+
+// FrameTypeOther is the frame type every unlisted type is counted under.
+const FrameTypeOther = "other"
+
+// FrameTypes is the allow-list of WebSocket frame types a frame counter
+// may be labelled with: the protocol's message types (a test in
+// internal/gateway keeps it in step with internal/protocol), "system" for
+// the plain notices the gateway sends, and "other".
+var FrameTypes = []string{
+	"agent_request", "agent_response", "approval_resolved",
+	"channel_command", "channel_status", "chat_message", "client_call",
+	"client_hello", "client_result", "command_message", "command_response",
+	"entity_command", "entity_result", "entity_state", "error_response",
+	"gateway_info", "health_check", "incoming_message", "outgoing_message",
+	"relay_mute", "relay_mutes", "relay_notice", "session_info",
+	"session_list", "session_switch", "shared_changed", "shared_delete",
+	"shared_get", "shared_item", "shared_items", "shared_list",
+	"shared_result", "stream_delta", "stream_end", "stream_start",
+	"surface_ack", "surface_check", "surface_dismiss", "surface_event",
+	"surface_item_action", "surface_item_result", "surface_item_undo",
+	"surface_op", "surface_place", "surface_sync", "surface_view_show",
+	"surface_view_shown", "surface_views", "system", "thread_ack",
+	"thread_archived", "thread_history", "thread_memo_delete",
+	"thread_memo_get", "thread_memos", "thread_message",
+	"thread_message_get", "thread_op", "thread_settings", "thread_sync",
+	"thread_update", "tool_event", "tool_policy", "tool_policy_set",
+	FrameTypeOther,
+}
+
+// FrameTypeLabel is the frame type label of the WebSocket frame counters.
+var FrameTypeLabel = LabelSet{Key: "type", Values: FrameTypes}
+
+var (
+	frameTypeIndex = func() map[string]int {
+		m := make(map[string]int, len(FrameTypes))
+		for i, t := range FrameTypes {
+			m[t] = i
+		}
+		return m
+	}()
+	frameTypeOtherIndex = frameTypeIndex[FrameTypeOther]
+)
+
+// FrameTypeIndex returns the index of a frame type in FrameTypeLabel;
+// anything not on the allow-list is "other".
+func FrameTypeIndex(frameType string) int {
+	if i, ok := frameTypeIndex[frameType]; ok {
+		return i
+	}
+	return frameTypeOtherIndex
+}
+
+// PerfMetrics is the set of performance metrics. Fields are recorded
+// through directly: monitoring.Perf().WSDroppedDeltas.Inc().
+type PerfMetrics struct {
+	registry *Registry
+
+	// WebSocket frames (gateway: queueFrame, the read loop).
+	WSFramesSent         *CounterVec // by type
+	WSFrameSentBytes     *CounterVec // by type
+	WSFramesReceived     *CounterVec // by type
+	WSFrameReceivedBytes *CounterVec // by type
+	WSSendBufferDepth    *Histogram  // frames waiting in a connection's buffer, sampled at each enqueue
+	WSDroppedDeltas      *Counter    // stream deltas dropped for a full buffer
+	WSSlowClientCloses   *Counter    // connections closed for a full buffer
+	WSHandshake          *HistogramVec
+
+	// One streamed reply on the WebSocket sink, by how the turn ended.
+	WSTurnDeltas     *HistogramVec
+	WSTurnFirstDelta *HistogramVec
+	WSTurnDuration   *HistogramVec
+
+	// Provider calls (ai.Router.meterCall) and tools (tools.ExecutionEngine).
+	ProviderCallDuration *HistogramVec
+	ProviderTTFT         *HistogramVec
+	ToolRoundDuration    *HistogramVec
+	ToolCallDuration     *HistogramVec
+
+	// Live-turn mirror (threads.live.v1).
+	LiveMirrorRecipients   *Histogram // mirror connections per turn frame
+	LiveMirrorFrames       *Counter
+	LiveCatchups           *Counter
+	LiveCatchupBufferBytes *Histogram // a turn's largest catch-up buffer
+	LiveCatchupTruncations *Counter   // turns whose buffer had to drop frames
+
+	// Thread sync.
+	ThreadSnapshotBuild   *HistogramVec
+	ThreadSnapshotThreads *Histogram
+	ThreadHistoryQuery    *HistogramVec
+	ThreadHistoryRows     *Histogram
+	ThreadHistoryBytes    *Histogram
+
+	// entity_state pusher.
+	EntityPushTick           *Histogram
+	EntityPushFrames         *CounterVec // by kind
+	EntityPushBytes          *CounterVec // by kind
+	EntityPushSkippedClients *Counter
+
+	// HTTP media and cameras.
+	MediaGetDuration       *HistogramVec
+	MediaGetBytes          *Counter
+	CameraSnapshotDuration *HistogramVec
+}
+
+// Registry returns the registry the set is registered in.
+func (p *PerfMetrics) Registry() *Registry { return p.registry }
+
+// Bucket sets. Durations are exposed in seconds.
+var (
+	// ioBuckets: database reads, HTTP handlers, handshakes.
+	ioBuckets = DurationBuckets(time.Millisecond, 2500*time.Microsecond, 5*time.Millisecond,
+		10*time.Millisecond, 25*time.Millisecond, 50*time.Millisecond, 100*time.Millisecond,
+		250*time.Millisecond, 500*time.Millisecond, time.Second, 2500*time.Millisecond,
+		5*time.Second, 10*time.Second)
+	// modelBuckets: provider calls, tool rounds, whole turns.
+	modelBuckets = DurationBuckets(100*time.Millisecond, 250*time.Millisecond, 500*time.Millisecond,
+		time.Second, 2*time.Second, 5*time.Second, 10*time.Second, 20*time.Second,
+		30*time.Second, time.Minute, 2*time.Minute, 5*time.Minute, 10*time.Minute)
+	// tickBuckets: the entity pusher's tick.
+	tickBuckets = DurationBuckets(50*time.Microsecond, 100*time.Microsecond, 250*time.Microsecond,
+		500*time.Microsecond, time.Millisecond, 2500*time.Microsecond, 5*time.Millisecond,
+		10*time.Millisecond, 25*time.Millisecond, 50*time.Millisecond, 100*time.Millisecond)
+	// A connection's send buffer holds 256 frames: a full one lands in +Inf.
+	sendDepthBuckets = CountBuckets(0, 1, 2, 4, 8, 16, 32, 64, 128, 192, 255)
+	deltaBuckets     = CountBuckets(0, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000)
+	fanoutBuckets    = CountBuckets(0, 1, 2, 3, 4, 8, 16)
+	byteBuckets      = CountBuckets(1<<10, 4<<10, 16<<10, 64<<10, 128<<10, 256<<10, 512<<10, 1<<20)
+	rowBuckets       = CountBuckets(0, 1, 5, 10, 25, 50, 100, 200, 500)
+)
+
+// NewPerfMetrics builds a fresh set in its own registry (tests; the gateway
+// uses Perf()).
+func NewPerfMetrics() *PerfMetrics {
+	r := NewRegistry()
+	return &PerfMetrics{
+		registry: r,
+
+		WSFramesSent:         r.NewCounterVec("conduit_ws_frames_sent_total", "WebSocket frames queued to clients, by frame type", FrameTypeLabel),
+		WSFrameSentBytes:     r.NewCounterVec("conduit_ws_frame_sent_bytes_total", "Encoded bytes of WebSocket frames queued to clients, by frame type", FrameTypeLabel),
+		WSFramesReceived:     r.NewCounterVec("conduit_ws_frames_received_total", "WebSocket frames read from clients, by frame type", FrameTypeLabel),
+		WSFrameReceivedBytes: r.NewCounterVec("conduit_ws_frame_received_bytes_total", "Bytes of WebSocket frames read from clients, by frame type", FrameTypeLabel),
+		WSSendBufferDepth:    r.NewHistogram("conduit_ws_send_buffer_depth", "Frames waiting in a connection's send buffer, sampled at each enqueue (a full buffer is above the last bucket)", sendDepthBuckets),
+		WSDroppedDeltas:      r.NewCounter("conduit_ws_dropped_deltas_total", "Stream deltas dropped because a connection's send buffer was full"),
+		WSSlowClientCloses:   r.NewCounter("conduit_ws_slow_client_closes_total", "Connections closed because the client was not reading"),
+		WSHandshake:          r.NewHistogramVec("conduit_ws_handshake_duration_seconds", "WebSocket connect: authentication, upgrade and the first gateway_info, by outcome", ioBuckets, OutcomeLabel),
+
+		WSTurnDeltas:     r.NewHistogramVec("conduit_ws_turn_deltas", "Stream deltas sent in one streamed reply, by how the turn ended", deltaBuckets, OutcomeLabel),
+		WSTurnFirstDelta: r.NewHistogramVec("conduit_ws_turn_first_delta_seconds", "Time from stream_start to the first stream delta, by how the turn ended", modelBuckets, OutcomeLabel),
+		WSTurnDuration:   r.NewHistogramVec("conduit_ws_turn_duration_seconds", "Time from stream_start to the end of the turn, by how the turn ended", modelBuckets, OutcomeLabel),
+
+		ProviderCallDuration: r.NewHistogramVec("conduit_provider_call_duration_seconds", "One model provider call, by outcome", modelBuckets, OutcomeLabel),
+		ProviderTTFT:         r.NewHistogramVec("conduit_provider_ttft_seconds", "Time to the first text of a streaming provider call, by outcome", modelBuckets, OutcomeLabel),
+		ToolRoundDuration:    r.NewHistogramVec("conduit_tool_round_duration_seconds", "Running the tool calls of one round of the tool loop, by outcome", modelBuckets, OutcomeLabel),
+		ToolCallDuration:     r.NewHistogramVec("conduit_tool_call_duration_seconds", "One tool call, by outcome", modelBuckets, OutcomeLabel),
+
+		LiveMirrorRecipients:   r.NewHistogram("conduit_live_mirror_recipients", "Mirror connections one frame of a live turn was sent to", fanoutBuckets),
+		LiveMirrorFrames:       r.NewCounter("conduit_live_mirror_frames_total", "Frames of live turns sent to mirror connections"),
+		LiveCatchups:           r.NewCounter("conduit_live_catchups_total", "Catch-ups sent to connections that opened a session mid-turn"),
+		LiveCatchupBufferBytes: r.NewHistogram("conduit_live_catchup_buffer_bytes", "Largest size a live turn's catch-up buffer reached", byteBuckets),
+		LiveCatchupTruncations: r.NewCounter("conduit_live_catchup_truncations_total", "Live turns whose catch-up buffer dropped frames"),
+
+		ThreadSnapshotBuild:   r.NewHistogramVec("conduit_thread_snapshot_build_seconds", "Building one thread list snapshot, by outcome", ioBuckets, OutcomeLabel),
+		ThreadSnapshotThreads: r.NewHistogram("conduit_thread_snapshot_threads", "Threads in a thread list snapshot", rowBuckets),
+		ThreadHistoryQuery:    r.NewHistogramVec("conduit_thread_history_query_seconds", "Reading one page of thread history, by outcome", ioBuckets, OutcomeLabel),
+		ThreadHistoryRows:     r.NewHistogram("conduit_thread_history_rows", "Messages in a thread history page", rowBuckets),
+		ThreadHistoryBytes:    r.NewHistogram("conduit_thread_history_bytes", "Encoded size of a thread history page", byteBuckets),
+
+		EntityPushTick:           r.NewHistogram("conduit_entity_push_tick_seconds", "One tick of the entity_state pusher over every client", tickBuckets),
+		EntityPushFrames:         r.NewCounterVec("conduit_entity_push_frames_total", "entity_state frames queued, by kind", EntityFrameKindLabel),
+		EntityPushBytes:          r.NewCounterVec("conduit_entity_push_bytes_total", "Encoded bytes of entity_state frames queued, by kind", EntityFrameKindLabel),
+		EntityPushSkippedClients: r.NewCounter("conduit_entity_push_skipped_clients_total", "Clients a pusher tick skipped because their send buffer was over half full"),
+
+		MediaGetDuration:       r.NewHistogramVec("conduit_media_get_duration_seconds", "Serving GET /api/media/<id>, by outcome", ioBuckets, OutcomeLabel),
+		MediaGetBytes:          r.NewCounter("conduit_media_get_bytes_total", "Image bytes served by GET /api/media/<id>"),
+		CameraSnapshotDuration: r.NewHistogramVec("conduit_camera_snapshot_duration_seconds", "Fetching one camera snapshot, by outcome", ioBuckets, OutcomeLabel),
+	}
+}
+
+var perf = NewPerfMetrics()
+
+// Perf returns the process-wide performance metrics.
+func Perf() *PerfMetrics { return perf }
+
+// processStart is the origin of the gateway's monotonic clock: the moment
+// this package was initialised.
+var processStart = time.Now()
+
+// MonoMs is the gateway's monotonic clock: milliseconds since the process
+// started, never 0 (the first millisecond reads 1) and never going back
+// when the wall clock is set. It is what stream frames carry as t_ms; it
+// means nothing across a restart.
+func MonoMs() int64 {
+	if ms := time.Since(processStart).Milliseconds(); ms > 0 {
+		return ms
+	}
+	return 1
+}

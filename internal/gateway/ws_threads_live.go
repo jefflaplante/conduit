@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"conduit/internal/monitoring"
 	"conduit/internal/principal"
 	"conduit/internal/protocol"
 )
@@ -126,6 +127,7 @@ type wsLiveTurn struct {
 	startSeq  int
 	frames    []liveFrame // catch-up buffer (ws_threads_live_buffer.go)
 	bytes     int         // encoded size of frames
+	peakBytes int         // the largest bytes has been (reported when the turn ends)
 	thinking  *liveFrame  // latest "thinking" tick, kept out of frames
 	truncated bool
 	seen      map[*Client]bool // mirrors sent the turn so far
@@ -204,7 +206,7 @@ func (lt *wsLiveTurn) unlockAndFlush() {
 			}
 			if o.enc.err == nil {
 				_, delta := o.msg.(*protocol.StreamDelta)
-				lt.g.sendEncoded(o.c, o.enc.data, delta)
+				lt.g.sendEncoded(o.c, frameTypeIndex(o.msg), o.enc.data, delta)
 			}
 		}
 		lt.mu.Lock()
@@ -276,7 +278,8 @@ func (lt *wsLiveTurn) deliver(msg interface{}) bool {
 	// Every mirror gets the same frame: stamped and encoded once.
 	var mirror interface{}
 	var enc *liveEnc
-	for _, c := range lt.liveRecipientsLocked() {
+	mirrors := lt.liveRecipientsLocked()
+	for _, c := range mirrors {
 		if !lt.seen[c] {
 			lt.catchUpLocked(c)
 			if isStart {
@@ -290,6 +293,9 @@ func (lt *wsLiveTurn) deliver(msg interface{}) bool {
 		lt.queuedN++
 		lt.g.approvalAudience().add(code, c)
 	}
+	perf := monitoring.Perf()
+	perf.LiveMirrorRecipients.Observe(int64(len(mirrors)))
+	perf.LiveMirrorFrames.Add(int64(len(mirrors)))
 	_, isEnd := msg.(*protocol.StreamEnd)
 	if isEnd {
 		lt.endLocked()
@@ -363,6 +369,7 @@ func (lt *wsLiveTurn) cancelled() {
 		Cancelled:   true,
 		By:          by,
 	}
+	stampFrameTime(end)
 	lt.preCheck()
 	lt.mu.Lock()
 	if lt.ended {
@@ -436,6 +443,9 @@ func (lt *wsLiveTurn) end() {
 // endLocked marks the turn ended and frees what a joiner would need.
 // Callers hold lt.mu.
 func (lt *wsLiveTurn) endLocked() {
+	if !lt.ended && lt.peakBytes > 0 {
+		monitoring.Perf().LiveCatchupBufferBytes.Observe(int64(lt.peakBytes))
+	}
 	lt.ended = true
 	lt.frames, lt.thinking, lt.start, lt.bytes = nil, nil, nil, 0
 	lt.seen, lt.resolving = nil, nil

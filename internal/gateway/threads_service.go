@@ -35,6 +35,10 @@ import (
 // against their retention.
 const threadRetentionInterval = 24 * time.Hour
 
+// threadBusyReadTimeout bounds a store read made with busyMu held, so a
+// stuck read cannot hold up every thread.busy and thread.put behind it.
+const threadBusyReadTimeout = 5 * time.Second
+
 type threadsService struct {
 	store  *threads.Store
 	active atomic.Bool
@@ -42,8 +46,13 @@ type threadsService struct {
 	// sees revisions in order and a snapshot is never older than an op
 	// already sent.
 	mu sync.Mutex
-	// busyMu orders thread.busy frames: whoever sends last read the
-	// latest state.
+	// busyMu orders the thread_op frames that say what a thread's session
+	// holds (thread.busy, thread.put, snapshot: message_count,
+	// last_message_id, last_activity_at): each reads the session and
+	// queues its frames with busyMu held, so a connection never gets a
+	// frame whose read is older than that of a frame it got before. It is
+	// taken after mu (list changes) or alone (the busy hook), and nothing
+	// holding it takes mu.
 	busyMu sync.Mutex
 	policy threads.RetentionPolicy
 
@@ -223,8 +232,9 @@ func (g *Gateway) removeOrphanThread(ctx context.Context, t threads.Thread) {
 }
 
 // threadBusyChanged is the turn runner's start/end hook: it sends
-// thread.busy to the thread's principal's connections. A session that is
-// not a thread costs one map lookup. It never panics into the turn.
+// thread.busy to the thread's principal's connections, with the session's
+// count and last message from one read made under busyMu. A session that
+// is not a thread costs one map lookup. It never panics into the turn.
 func (g *Gateway) threadBusyChanged(sessionKey string) {
 	defer func() {
 		if p := recover(); p != nil {
@@ -239,22 +249,31 @@ func (g *Gateway) threadBusyChanged(sessionKey string) {
 	if !ok || ref.Archived || !g.anyThreadClient() {
 		return
 	}
+	if len(g.threadClients(ref.Principal)) == 0 {
+		return
+	}
+	// The read is inside the lock: read before it, two hooks racing (a
+	// turn's end and a message written outside a turn) could send the
+	// older count last. The connections are listed inside it too, so one
+	// whose snapshot was just read gets this newer state.
+	svc.busyMu.Lock()
+	defer svc.busyMu.Unlock()
 	targets := g.threadClients(ref.Principal)
 	if len(targets) == 0 {
 		return
 	}
-	t, err := svc.store.BySession(context.Background(), sessionKey)
+	ctx, cancel := context.WithTimeout(context.Background(), threadBusyReadTimeout)
+	defer cancel()
+	t, err := svc.store.BySession(ctx, sessionKey)
 	if err != nil || t.Archived() {
 		return
 	}
-	svc.busyMu.Lock()
-	defer svc.busyMu.Unlock()
 	busy := g.sessionBusy(sessionKey)
 	count := t.MessageCount
 	op := &protocol.ThreadOp{
 		BaseMessage: threadBase(protocol.TypeThreadOp),
 		Op:          protocol.ThreadOpBusy, ID: t.ID, Busy: &busy, MessageCount: &count,
-		LastActivityAt: rfc3339(t.LastActivityAt),
+		LastMessageID: t.LastMessageID, LastActivityAt: rfc3339(t.LastActivityAt),
 	}
 	for _, c := range targets {
 		g.sendThreadFrame(c, op, "")
