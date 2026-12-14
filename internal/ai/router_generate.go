@@ -143,6 +143,7 @@ func (r *Router) generateResponseWithToolsLocked(ctx context.Context, session *s
 
 	contextWindow := r.contextWindowForProvider(providerName)
 	log.Printf("[Router] WithTools: provider=%q model=%q context_window=%d", providerName, modelOverride, contextWindow)
+	logRoute(ctx, providerName, modelOverride, false)
 	ctx = r.withCallTurn(ctx, session) // conduit-2lzv
 
 	// Build system prompt using agent system

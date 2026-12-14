@@ -81,18 +81,28 @@ func Default() *slog.Logger {
 }
 
 // FromContext returns the default logger, annotated with the request ID
-// when ctx carries one.
+// and the turn's trace id when ctx carries them.
 func FromContext(ctx context.Context) *slog.Logger {
+	return With(ctx, Default())
+}
+
+// With returns logger annotated with the request ID and the turn's trace
+// id that ctx carries (logger itself when it carries neither). A nil
+// logger means the default one.
+func With(ctx context.Context, logger *slog.Logger) *slog.Logger {
+	if logger == nil {
+		logger = Default()
+	}
 	if ctx == nil {
-		return Default()
+		return logger
 	}
-
-	// If there's a request ID in the context, add it to the default logger
 	if reqID := RequestIDFromContext(ctx); reqID != "" {
-		return Default().With("request_id", reqID)
+		logger = logger.With("request_id", reqID)
 	}
-
-	return Default()
+	if traceID := TraceIDFromContext(ctx); traceID != "" {
+		logger = logger.With("trace_id", traceID)
+	}
+	return logger
 }
 
 // Debug logs a debug message using the logger from context

@@ -46,6 +46,7 @@ func (r *Router) GenerateResponseStreaming(ctx context.Context, session *session
 		return r.generateResponseWithToolsLocked(ctx, session, userMessage, providerName, modelOverride, nil)
 	}
 	ctx = r.withCallTurn(ctx, session) // conduit-2lzv
+	logRoute(ctx, providerName, modelOverride, true)
 
 	// Build system prompt
 	var systemBlocks []SystemBlock
