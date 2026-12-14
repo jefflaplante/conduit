@@ -49,13 +49,43 @@ func NewStore(db *sql.DB) *Store {
 func (s *Store) SetClock(now func() time.Time) { s.now = now }
 
 // threadCols selects a thread with what the client list shows of its
-// session (message count and last activity: the session's updated_at,
-// which moves with every message and turn; no per-thread scan of
-// messages); it is used with "FROM threads t LEFT JOIN sessions s".
+// session: message count and last activity (the session's updated_at,
+// which moves with every message and turn) from the session row, and the
+// id of its last inserted user or assistant message (lastMessageSub). One
+// statement reads the epoch, the count and that id, so the three describe
+// the same moment. It is used with "FROM threads t LEFT JOIN sessions s".
 const threadCols = `t.id, t.principal, t.session_key, t.home_session_key, t.main, t.title, t.title_auto,
 	t.position, COALESCE(t.archived_at, ''), t.keep, t.stop_on_disconnect, t.grace_seconds, t.epoch,
 	t.created_at, t.updated_at, s.key IS NULL, COALESCE(s.message_count, 0), COALESCE(s.updated_at, ''),
-	COALESCE(t.archived_by, '')`
+	COALESCE(t.archived_by, ''), COALESCE((` + lastMessageSub + `), '')`
+
+// lastMessageSub is the id of the last inserted user or assistant message
+// of the thread's session: the same row lastInserted (page.go) names as a
+// newest page's after cursor. It is not kept on the session row, because
+// then every writer that deletes messages (compaction, reset, retention
+// trims, purges) would have to maintain it; read here it cannot drift.
+// The cost per thread is one seek to the end of the session's entries in
+// idx_messages_session_key (they end in the rowid), then a step back over
+// any tool or system rows written after the last user or assistant one:
+// never a scan of the session (storetest pins the plan).
+const lastMessageSub = `SELECT lm.id FROM messages lm INDEXED BY idx_messages_session_key
+	WHERE lm.session_key = t.session_key AND lm.role IN ('user', 'assistant')
+	ORDER BY lm.rowid DESC LIMIT 1`
+
+// ListQueries returns the statements that read threads with their
+// session's count and last message, with sample arguments, for plan
+// checks.
+func ListQueries() map[string][]any {
+	return map[string][]any{
+		`SELECT ` + threadCols + threadFrom + openWhere:                            {"p"},
+		`SELECT ` + threadCols + threadFrom + `WHERE t.principal = ? AND t.id = ?`: {"p", "t-1"},
+		`SELECT ` + threadCols + threadFrom + `WHERE t.session_key = ?`:            {"k"},
+	}
+}
+
+// openWhere selects a principal's open threads in list order.
+const openWhere = `WHERE t.principal = ? AND t.archived_at IS NULL
+	ORDER BY t.main DESC, t.position, t.created_at, t.id`
 
 const threadFrom = ` FROM threads t LEFT JOIN sessions s ON s.key = t.session_key `
 
@@ -67,7 +97,7 @@ func scanThread(r scanner) (Thread, error) {
 	var main, auto, keep, stop, gone int
 	if err := r.Scan(&t.ID, &t.Principal, &t.SessionKey, &t.HomeSessionKey, &main, &t.Title, &auto,
 		&t.Position, &archived, &keep, &stop, &t.GraceSeconds, &t.Epoch, &created, &updated, &gone,
-		&t.MessageCount, &last, &t.ArchivedBy); err != nil {
+		&t.MessageCount, &last, &t.ArchivedBy, &t.LastMessageID); err != nil {
 		return t, err
 	}
 	t.Main, t.TitleAuto, t.Keep, t.StopOnDisconnect, t.SessionGone = main != 0, auto != 0, keep != 0, stop != 0, gone != 0
@@ -141,8 +171,7 @@ func (s *Store) Open(ctx context.Context, principalID string) ([]Thread, int64, 
 		return nil, 0, err
 	}
 	defer tx.Rollback() //nolint:errcheck // nothing is written
-	list, err := queryThreads(ctx, tx, `WHERE t.principal = ? AND t.archived_at IS NULL
-		ORDER BY t.main DESC, t.position, t.created_at, t.id`, principalID)
+	list, err := queryThreads(ctx, tx, openWhere, principalID)
 	if err != nil {
 		return nil, 0, err
 	}
