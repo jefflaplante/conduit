@@ -2337,8 +2337,12 @@ before.
   gateway, or this principal may not keep threads) keeps its local
   behavior at once. No thread op or `thread.busy` ever reaches the
   connection before its snapshot.
-- A connection without `threads.v1` gets byte-identical frames to before;
-  `session_switch` keeps working alongside.
+- A connection without `threads.v1` gets the frames it got before, with
+  only the additive optional fields every connection receives (the
+  message ids, and `trace_id` on `stream_start` and `t_ms` on
+  `stream_start`, `stream_delta` and `stream_end`; see "Message ids" and
+  "Trace id and frame times"). A reader that ignores unknown keys is
+  unaffected; `session_switch` keeps working alongside.
 
 ##### What a `threads.v1` connection receives for threads it has not opened
 Only `thread_op` frames (`thread.put`, `thread.remove`, `thread.order`,
@@ -3149,13 +3153,16 @@ Client-visible changes, in the order of the subsections below:
    ("Cancelled (K7Q2MX): … too many unmatched approval codes …") to the
    prompt's audience.
 
-Everything here is behind `threads.live.v1`, except three optional id
-fields that every connection gets (Message ids, below) and the approval
+Everything here is behind `threads.live.v1`, except the additive optional
+fields that every connection gets (three id fields, Message ids below;
+`trace_id` on `stream_start` and `t_ms` on `stream_start`, `stream_delta`
+and `stream_end`, Trace id and frame times below) and the approval
 changes that are not frames of their own (who receives a prompt when the
 starter is gone, the result notice's audience, a second answer never being
 a wrong code, a stopped turn's approvals being revoked). A connection that
-does not negotiate `threads.live.v1` otherwise receives exactly the frames
-it receives today.
+does not negotiate `threads.live.v1` otherwise receives the frames it
+received before those fields were added; a reader that ignores unknown
+keys is unaffected.
 
 ##### Negotiation
 

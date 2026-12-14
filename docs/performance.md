@@ -106,15 +106,17 @@ own monotonic time as each frame arrives can compare intervals:
 
 Only differences mean anything: the two clocks have different origins,
 and `t_ms` starts again when the gateway restarts. Mirrored frames carry
-the same `t_ms` and `trace_id` as the starter's; a catch-up replays frames
-with the times they were first sent. The fields are described in
+the same `t_ms` and `trace_id` as the starter's. A catch-up replays
+`stream_start` with the time it was first sent, and a merged catch-up
+`stream_delta` carries the `t_ms` of the last delta merged into it. The
+fields are described in
 docs/rich-client.md ("Trace id and frame times").
 
 ## Cost
 
 Recording is a few atomic adds and no allocation. On the path of one
 stream delta (`go test ./internal/gateway/ -run '^$' -bench
-BenchmarkStreamDelta -benchmem`, Apple M3 Pro):
+BenchmarkStreamDelta -benchmem`, an arm64 laptop):
 
 | Path | ns/op | allocs/op |
 |---|---|---|
