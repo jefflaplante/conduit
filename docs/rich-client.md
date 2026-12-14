@@ -802,6 +802,51 @@ the common props (`id`, `tone`, layout). An id the gateway does not know is
 still a valid scene; it is sent as unavailable. The agent's guide `home`
 says when to use `entity` rather than an `action` with `mqtt`.
 
+Icon, style and controls (home contract v1.8). Three optional properties
+say how the client draws the device. The gateway only validates them (each
+is one of a closed list, anything else is refused) and stores the scene as
+written; what they look like is the client's.
+
+```json
+{"type": "entity", "entity": "switch.coffee_machine", "label": "Coffee", "icon": "cup", "style": "tile"}
+```
+
+- `icon` replaces the picture the client picks from the device's kind. One
+  of `bulb`, `pendant`, `plug`, `cup`, `tv`, `speaker`, `sofa`, `bed`,
+  `car`, `garage`, `door`, `lock`, `shield`, `thermo`, `fan`, `blinds`,
+  `drop`, `bolt`, `washer`, `tree`, `gauge`, `sparkles`, `play`
+  (`surface.EntityIcons`). The client owns the artwork and still colours
+  it by the device's state. A client that does not know a name draws its
+  automatic icon.
+- `style` is how much room the device takes: `auto` (default), `rows`,
+  `dense`, `tile` or `pill`.
+  - `rows`: a full row with the device's controls.
+  - `dense`: one short line: icon, name, state and a small control (a
+    switch, a lock chip, a thermostat's − and +, a cover's up, stop and
+    down, a scene's play button, an alarm's HOME and AWAY, a binary
+    sensor's dot). A light's or fan's line is itself the level slider.
+  - `tile`: a square for a wall display: icon, state, name, and a level
+    bar for a dimmable device. A tap is the device's primary action;
+    press and hold opens a card with the full controls. Put tiles in a
+    `grid`.
+  - `pill`: a chip: icon, short label, value. A tap is the primary action
+    (toggle, run, lock or unlock, open or close); press and hold opens the
+    card when the device has more than one option. A sensor does nothing
+    on a tap. Put pills in a `stack` with `axis` `"h"`.
+  - `auto`: the client picks `rows`, `dense` or `pill` from the room the
+    node gets. It never picks `tile`.
+- `control` picks the controls of a full row: `default` (the row is the
+  level slider; a thermostat is a drag scale from its lowest to its
+  highest setting with the reading and the target marked; a cover has up,
+  stop and down buttons) or `classic` (a bar under the row, a − / +
+  stepper, OPEN / STOP / CLOSE).
+
+None of them changes what a tap sends or who may send it: every style
+sends the same `entity_command` frames as a row, the tiers, confirmations
+and codes below apply unchanged, and a thermostat drag sends one command
+when it is released. A client older than v1.8 ignores the three properties
+and draws its usual row.
+
 #### Who is shown what
 
 A client gets entity state only when it is an owner connection, renders the

@@ -25,6 +25,15 @@ func TestEntityNodeValidation(t *testing.T) {
 		{"empty object", `{"type":"entity","entity":"light."}`, "root.entity"},
 		{"space", `{"type":"entity","entity":"light.kitchen ceiling"}`, "root.entity"},
 		{"not a string", `{"type":"entity","entity":42}`, "root.entity"},
+		{"icon", `{"type":"entity","entity":"switch.coffee_machine","icon":"cup"}`, ""},
+		{"style and control", `{"type":"entity","entity":"light.a","style":"dense","control":"classic","icon":"pendant"}`, ""},
+		{"bad icon", `{"type":"entity","entity":"light.a","icon":"lamp"}`, "root.icon"},
+		{"list icon is not an entity icon", `{"type":"entity","entity":"light.a","icon":"archive"}`, "root.icon"},
+		{"icon not string", `{"type":"entity","entity":"light.a","icon":3}`, "root.icon"},
+		{"bad style", `{"type":"entity","entity":"light.a","style":"card"}`, "root.style"},
+		{"style upper case", `{"type":"entity","entity":"light.a","style":"Tile"}`, "root.style"},
+		{"bad control", `{"type":"entity","entity":"light.a","control":"modern"}`, "root.control"},
+		{"control null", `{"type":"entity","entity":"light.a","control":null}`, "root.control"},
 		{"bad show", `{"type":"entity","entity":"light.a","show":"dial"}`, "root.show"},
 		{"label not string", `{"type":"entity","entity":"light.a","label":7}`, "root.label"},
 		{"label too long", `{"type":"entity","entity":"light.a","label":"` + strings.Repeat("x", 2001) + `"}`, "root.label"},
@@ -221,5 +230,70 @@ func TestDescribeEntityAndHomeGuide(t *testing.T) {
 	}
 	if !strings.Contains(SchemaIndex(), "- entity: ") {
 		t.Error("SchemaIndex lacks entity")
+	}
+}
+
+// Every name in the three closed lists validates, and the lists are what
+// the contract says (docs/rich-client.md, home contract v1.8): a client
+// draws from the same names.
+func TestEntityIconStyleControlLists(t *testing.T) {
+	wantIcons := "bulb pendant plug cup tv speaker sofa bed car garage door lock shield thermo fan blinds drop bolt washer tree gauge sparkles play"
+	if got := strings.Join(EntityIcons, " "); got != wantIcons {
+		t.Errorf("EntityIcons = %s", got)
+	}
+	if got := strings.Join(EntityStyles, " "); got != "auto rows dense tile pill" {
+		t.Errorf("EntityStyles = %s", got)
+	}
+	if got := strings.Join(EntityControlSets, " "); got != "default classic" {
+		t.Errorf("EntityControlSets = %s", got)
+	}
+	for prop, list := range map[string][]string{"icon": EntityIcons, "style": EntityStyles, "control": EntityControlSets} {
+		for _, v := range list {
+			n := Node{"type": "entity", "entity": "light.guest_room", prop: v}
+			if _, err := Validate(n, DefaultLimits()); err != nil {
+				t.Errorf("%s %q: %v", prop, v, err)
+			}
+		}
+	}
+	// The props are the entity node's own: a metric's icon is still a
+	// weather symbol, and no other node takes style or control.
+	for _, node := range []string{
+		`{"type":"metric","label":"x","value":"1","icon":"bulb"}`,
+		`{"type":"metric","label":"x","value":"1","style":"dense"}`,
+		`{"type":"action","id":"a","label":"x","control":"classic"}`,
+	} {
+		if _, err := Validate(mustNode(t, node), DefaultLimits()); err == nil {
+			t.Errorf("accepted %s", node)
+		}
+	}
+}
+
+// Describe tells the agent the three props and their values, and the home
+// guide says when to use them.
+func TestDescribeEntityIconStyleControl(t *testing.T) {
+	d := Describe([]string{"entity"}, "")
+	for _, want := range []string{"icon=", "style=", "control=", "`icon` replaces", "`style` is how much room", "`control` picks", "sparkles", "classic", "pill"} {
+		if !strings.Contains(d, want) {
+			t.Errorf("Describe(entity) lacks %q:\n%s", want, d)
+		}
+	}
+	if g := Describe(nil, "home"); !strings.Contains(g, "`style`") || !strings.Contains(g, "`icon`") {
+		t.Errorf("guide home lacks style or icon:\n%s", g)
+	}
+}
+
+// The props stay on the node in the copy a household member is shown, which
+// validates again.
+func TestEntityStylePropsSurviveMemberView(t *testing.T) {
+	root := Node{"type": "stack", "children": []interface{}{
+		Node{"type": "entity", "id": "row", "entity": "sensor.guest_temp", "icon": "thermo", "style": "pill", "control": "classic"},
+	}}
+	member := ViewForMember(root, grantsGuest)
+	if _, err := Validate(member, DefaultLimits()); err != nil {
+		t.Fatalf("member copy does not validate: %v", err)
+	}
+	row := findNode(member, "row")
+	if row["icon"] != "thermo" || row["style"] != "pill" || row["control"] != "classic" {
+		t.Fatalf("member copy = %+v", row)
 	}
 }
