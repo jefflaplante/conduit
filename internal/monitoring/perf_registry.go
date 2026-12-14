@@ -186,12 +186,15 @@ func writeHistogram(w io.Writer, name, label string, s HistogramSnapshot) {
 
 func formatFloat(f float64) string { return strconv.FormatFloat(f, 'g', -1, 64) }
 
-// HistogramSummary is a histogram in the compact JSON form: no buckets,
-// three estimated quantiles (HistogramSnapshot.Quantile) in the exposed
-// unit.
+// HistogramSummary is a histogram in the compact JSON form: no buckets.
+// Count, Sum, Mean and Max are exact; the three quantiles are estimates
+// (HistogramSnapshot.Quantile), no finer than the bucket they fall in. All
+// are in the exposed unit.
 type HistogramSummary struct {
 	Count uint64  `json:"count"`
 	Sum   float64 `json:"sum"`
+	Mean  float64 `json:"mean"`
+	Max   float64 `json:"max"`
 	P50   float64 `json:"p50"`
 	P95   float64 `json:"p95"`
 	P99   float64 `json:"p99"`
@@ -199,10 +202,11 @@ type HistogramSummary struct {
 
 func summarize(s HistogramSnapshot) HistogramSummary {
 	return HistogramSummary{Count: s.Count, Sum: roundSig(s.Sum),
+		Mean: roundSig(s.Mean()), Max: roundSig(s.Max),
 		P50: roundSig(s.Quantile(0.5)), P95: roundSig(s.Quantile(0.95)), P99: roundSig(s.Quantile(0.99))}
 }
 
-// roundSig keeps six significant digits: the estimates are no finer.
+// roundSig keeps six significant digits, enough for any of the above.
 func roundSig(f float64) float64 {
 	out, err := strconv.ParseFloat(strconv.FormatFloat(f, 'g', 6, 64), 64)
 	if err != nil {

@@ -156,27 +156,44 @@ type PerfMetrics struct {
 // Registry returns the registry the set is registered in.
 func (p *PerfMetrics) Registry() *Registry { return p.registry }
 
-// Bucket sets. Durations are exposed in seconds.
+// Bucket sets (docs/performance.md lists them by metric). A quantile read
+// from a histogram is only as fine as the bucket it falls in, so each set
+// is dense where its metric's values are; durations are exposed in seconds.
 var (
-	// ioBuckets: database reads, HTTP handlers, handshakes.
-	ioBuckets = DurationBuckets(time.Millisecond, 2500*time.Microsecond, 5*time.Millisecond,
-		10*time.Millisecond, 25*time.Millisecond, 50*time.Millisecond, 100*time.Millisecond,
-		250*time.Millisecond, 500*time.Millisecond, time.Second, 2500*time.Millisecond,
-		5*time.Second, 10*time.Second)
-	// modelBuckets: provider calls, tool rounds, whole turns.
-	modelBuckets = DurationBuckets(100*time.Millisecond, 250*time.Millisecond, 500*time.Millisecond,
-		time.Second, 2*time.Second, 5*time.Second, 10*time.Second, 20*time.Second,
-		30*time.Second, time.Minute, 2*time.Minute, 5*time.Minute, 10*time.Minute)
+	// ioBuckets: database reads, HTTP handlers, handshakes. Most are under
+	// a millisecond on a quiet gateway, so they start at 100 µs.
+	ioBuckets = DurationBuckets(100*time.Microsecond, 250*time.Microsecond, 500*time.Microsecond,
+		time.Millisecond, 2500*time.Microsecond, 5*time.Millisecond, 10*time.Millisecond,
+		25*time.Millisecond, 50*time.Millisecond, 100*time.Millisecond, 250*time.Millisecond,
+		500*time.Millisecond, time.Second, 2500*time.Millisecond, 5*time.Second, 10*time.Second)
+	// latencyBuckets: waits that are a millisecond against a local model or
+	// a cached tool and many seconds against a remote one: the first delta,
+	// time to first token, a tool call, a tool round.
+	latencyBuckets = DurationBuckets(100*time.Microsecond, 250*time.Microsecond, 500*time.Microsecond,
+		time.Millisecond, 2500*time.Microsecond, 5*time.Millisecond, 10*time.Millisecond,
+		25*time.Millisecond, 50*time.Millisecond, 100*time.Millisecond, 250*time.Millisecond,
+		500*time.Millisecond, time.Second, 2*time.Second, 5*time.Second, 10*time.Second,
+		20*time.Second, 30*time.Second, time.Minute, 2*time.Minute, 5*time.Minute)
+	// turnBuckets: whole provider calls and whole turns, seconds to minutes.
+	turnBuckets = DurationBuckets(250*time.Millisecond, 500*time.Millisecond, time.Second,
+		2*time.Second, 3*time.Second, 5*time.Second, 7500*time.Millisecond, 10*time.Second,
+		15*time.Second, 20*time.Second, 30*time.Second, 45*time.Second, time.Minute,
+		90*time.Second, 2*time.Minute, 3*time.Minute, 5*time.Minute, 10*time.Minute)
 	// tickBuckets: the entity pusher's tick.
 	tickBuckets = DurationBuckets(50*time.Microsecond, 100*time.Microsecond, 250*time.Microsecond,
 		500*time.Microsecond, time.Millisecond, 2500*time.Microsecond, 5*time.Millisecond,
-		10*time.Millisecond, 25*time.Millisecond, 50*time.Millisecond, 100*time.Millisecond)
+		10*time.Millisecond, 25*time.Millisecond, 50*time.Millisecond, 100*time.Millisecond,
+		250*time.Millisecond, 500*time.Millisecond, time.Second, 2500*time.Millisecond)
+	// Counts have a bound for each of the small values, so 0, 1, 2 and 3
+	// are told apart exactly.
 	// A connection's send buffer holds 256 frames: a full one lands in +Inf.
-	sendDepthBuckets = CountBuckets(0, 1, 2, 4, 8, 16, 32, 64, 128, 192, 255)
-	deltaBuckets     = CountBuckets(0, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000)
-	fanoutBuckets    = CountBuckets(0, 1, 2, 3, 4, 8, 16)
-	byteBuckets      = CountBuckets(1<<10, 4<<10, 16<<10, 64<<10, 128<<10, 256<<10, 512<<10, 1<<20)
-	rowBuckets       = CountBuckets(0, 1, 5, 10, 25, 50, 100, 200, 500)
+	// Sampled for every frame sent, so the set is kept short.
+	sendDepthBuckets = CountBuckets(0, 1, 2, 3, 4, 8, 16, 32, 64, 128, 192, 255)
+	deltaBuckets     = CountBuckets(0, 1, 2, 3, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000)
+	fanoutBuckets    = CountBuckets(0, 1, 2, 3, 4, 5, 6, 8, 12, 16, 32)
+	rowBuckets       = CountBuckets(0, 1, 2, 3, 4, 5, 10, 15, 20, 25, 50, 75, 100, 150, 200, 300, 500)
+	byteBuckets      = CountBuckets(256, 1<<10, 4<<10, 16<<10, 64<<10, 128<<10, 256<<10, 512<<10,
+		1<<20, 2<<20, 4<<20)
 )
 
 // NewPerfMetrics builds a fresh set in its own registry (tests; the gateway
@@ -196,13 +213,13 @@ func NewPerfMetrics() *PerfMetrics {
 		WSHandshake:          r.NewHistogramVec("conduit_ws_handshake_duration_seconds", "WebSocket connect: authentication, upgrade and the first gateway_info, by outcome", ioBuckets, OutcomeLabel),
 
 		WSTurnDeltas:     r.NewHistogramVec("conduit_ws_turn_deltas", "Stream deltas sent in one streamed reply, by how the turn ended", deltaBuckets, OutcomeLabel),
-		WSTurnFirstDelta: r.NewHistogramVec("conduit_ws_turn_first_delta_seconds", "Time from stream_start to the first stream delta, by how the turn ended", modelBuckets, OutcomeLabel),
-		WSTurnDuration:   r.NewHistogramVec("conduit_ws_turn_duration_seconds", "Time from stream_start to the end of the turn, by how the turn ended", modelBuckets, OutcomeLabel),
+		WSTurnFirstDelta: r.NewHistogramVec("conduit_ws_turn_first_delta_seconds", "Time from stream_start to the first stream delta, by how the turn ended", latencyBuckets, OutcomeLabel),
+		WSTurnDuration:   r.NewHistogramVec("conduit_ws_turn_duration_seconds", "Time from stream_start to the end of the turn, by how the turn ended", turnBuckets, OutcomeLabel),
 
-		ProviderCallDuration: r.NewHistogramVec("conduit_provider_call_duration_seconds", "One model provider call, by outcome", modelBuckets, OutcomeLabel),
-		ProviderTTFT:         r.NewHistogramVec("conduit_provider_ttft_seconds", "Time to the first text of a streaming provider call, by outcome", modelBuckets, OutcomeLabel),
-		ToolRoundDuration:    r.NewHistogramVec("conduit_tool_round_duration_seconds", "Running the tool calls of one round of the tool loop, by outcome", modelBuckets, OutcomeLabel),
-		ToolCallDuration:     r.NewHistogramVec("conduit_tool_call_duration_seconds", "One tool call, by outcome", modelBuckets, OutcomeLabel),
+		ProviderCallDuration: r.NewHistogramVec("conduit_provider_call_duration_seconds", "One model provider call, by outcome", turnBuckets, OutcomeLabel),
+		ProviderTTFT:         r.NewHistogramVec("conduit_provider_ttft_seconds", "Time to the first text of a streaming provider call, by outcome", latencyBuckets, OutcomeLabel),
+		ToolRoundDuration:    r.NewHistogramVec("conduit_tool_round_duration_seconds", "Running the tool calls of one round of the tool loop, by outcome", latencyBuckets, OutcomeLabel),
+		ToolCallDuration:     r.NewHistogramVec("conduit_tool_call_duration_seconds", "One tool call, by outcome", latencyBuckets, OutcomeLabel),
 
 		LiveMirrorRecipients:   r.NewHistogram("conduit_live_mirror_recipients", "Mirror connections one frame of a live turn was sent to", fanoutBuckets),
 		LiveMirrorFrames:       r.NewCounter("conduit_live_mirror_frames_total", "Frames of live turns sent to mirror connections"),

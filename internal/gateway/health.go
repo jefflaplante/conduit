@@ -48,8 +48,9 @@ type MetricsResponse struct {
 	// (conduit-2qes). Counts only; never key paths or values.
 	ConfigUpdates monitoring.ConfigUpdateSnapshot `json:"config_updates"`
 	// Performance is the compact form of the performance metrics
-	// (docs/performance.md): counters as numbers, histograms as count, sum
-	// and estimated p50/p95/p99, families keyed by their one fixed label.
+	// (docs/performance.md): counters as numbers, histograms as count, sum,
+	// mean, max and estimated p50/p95/p99, families keyed by their one fixed
+	// label.
 	// Metrics that have recorded nothing are left out.
 	Performance map[string]interface{} `json:"performance"`
 }

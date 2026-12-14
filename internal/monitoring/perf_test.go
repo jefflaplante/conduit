@@ -61,11 +61,13 @@ func TestHistogram_Quantile(t *testing.T) {
 	if got := s.Quantile(0.5); got != 10 {
 		t.Errorf("p50 = %v, want 10 (the top of the first bucket)", got)
 	}
+	// The second bucket of whole numbers holds 11..20; half way through it
+	// is 15.5, and nothing above 15 was observed.
 	if got := s.Quantile(0.75); got != 15 {
-		t.Errorf("p75 = %v, want 15 (half way through the second bucket)", got)
+		t.Errorf("p75 = %v, want 15 (the largest value observed)", got)
 	}
-	if got := s.Quantile(1); got != 20 {
-		t.Errorf("p100 = %v, want 20", got)
+	if got := s.Quantile(1); got != 15 {
+		t.Errorf("p100 = %v, want 15 (the largest value observed, not the bucket's bound)", got)
 	}
 	h.Observe(1000) // above every bound: reported as the last bound
 	if got := h.Snapshot().Quantile(1); got != 40 {
@@ -73,6 +75,157 @@ func TestHistogram_Quantile(t *testing.T) {
 	}
 	if got := (HistogramSnapshot{}).Quantile(0.5); got != 0 {
 		t.Errorf("empty quantile = %v", got)
+	}
+}
+
+// A duration bucket is interpolated from its lower bound: the estimate is
+// inside the bucket and never above the largest observation.
+func TestHistogram_QuantileOfDurations(t *testing.T) {
+	h := newHistogram(DurationBuckets(time.Second, 2*time.Second, 4*time.Second))
+	for i := 0; i < 4; i++ {
+		h.ObserveDuration(3 * time.Second)
+	}
+	s := h.Snapshot()
+	if got := s.Quantile(0.5); got != 3 {
+		t.Errorf("p50 = %v, want 3 (half way from 2 to 4)", got)
+	}
+	if got := s.Quantile(0.99); got != 3 {
+		t.Errorf("p99 = %v, want 3 (the largest value observed)", got)
+	}
+	if s.Max != 3 || s.Mean() != 3 {
+		t.Errorf("max %v mean %v, want 3 and 3", s.Max, s.Mean())
+	}
+}
+
+// A histogram of whole numbers with a bound for each small value reports
+// those values exactly, where interpolating from the bound below would
+// report a point between two of them.
+func TestHistogram_QuantileOfWholeNumbers(t *testing.T) {
+	ones := newHistogram(rowBuckets)
+	for i := 0; i < 8; i++ {
+		ones.Observe(1)
+	}
+	s := ones.Snapshot()
+	for _, q := range []float64{0.01, 0.5, 0.95, 0.99, 1} {
+		if got := s.Quantile(q); got != 1 {
+			t.Errorf("pages of one row: q%v = %v, want 1", q, got)
+		}
+	}
+	zeros := newHistogram(rowBuckets)
+	zeros.Observe(0)
+	zeros.Observe(0)
+	if got := zeros.Snapshot().Quantile(0.5); got != 0 {
+		t.Errorf("empty pages: p50 = %v, want 0", got)
+	}
+	// A wider bucket: (5, 10] holds 6..10, so the estimate starts at 6.
+	wide := newHistogram(rowBuckets)
+	for i := 0; i < 4; i++ {
+		wide.Observe(10)
+	}
+	if got := wide.Snapshot().Quantile(0.01); got < 6 || got > 10 {
+		t.Errorf("pages of ten rows: p1 = %v, want within 6..10", got)
+	}
+	// Without a bound at 0 the first bucket holds 0 as well.
+	first := newHistogram(CountBuckets(4, 8))
+	first.Observe(4)
+	first.Observe(4)
+	if got := first.Snapshot().Quantile(0.5); got != 2 {
+		t.Errorf("first bucket: p50 = %v, want 2 (half way from 0 to 4)", got)
+	}
+}
+
+func TestHistogram_MaxAndMean(t *testing.T) {
+	h := newHistogram(CountBuckets(1, 5, 10))
+	if s := h.Snapshot(); s.Max != 0 || s.Mean() != 0 {
+		t.Fatalf("empty: max %v mean %v", s.Max, s.Mean())
+	}
+	for _, v := range []int64{3, 100, 7, -2} {
+		h.Observe(v)
+	}
+	s := h.Snapshot()
+	if s.Max != 100 {
+		t.Errorf("max = %v, want 100", s.Max)
+	}
+	if s.Mean() != 27.5 {
+		t.Errorf("mean = %v, want 27.5", s.Mean())
+	}
+}
+
+// The values of one real run, against the sets the metrics use: the
+// quantiles land next to what was measured.
+func TestPerfBuckets_QuantilesNearTheValues(t *testing.T) {
+	p := NewPerfMetrics()
+	near := func(name string, h *Histogram, lo, hi float64) {
+		t.Helper()
+		s := h.Snapshot()
+		for _, q := range []float64{0.5, 0.95, 0.99} {
+			if got := s.Quantile(q); got < lo || got > hi {
+				t.Errorf("%s: q%v = %v, want within %v..%v", name, q, got, lo, hi)
+			}
+		}
+	}
+	for i := 0; i < 4; i++ {
+		p.WSTurnDuration.At(OutcomeOK).ObserveDuration(9990 * time.Millisecond)
+		p.ProviderCallDuration.At(OutcomeOK).ObserveDuration(9990 * time.Millisecond)
+		p.WSTurnFirstDelta.At(OutcomeOK).ObserveDuration(2600 * time.Microsecond)
+		p.ProviderTTFT.At(OutcomeOK).ObserveDuration(1500 * time.Microsecond)
+		p.ThreadHistoryQuery.At(OutcomeOK).ObserveDuration(300 * time.Microsecond)
+		p.ThreadHistoryRows.Observe(1)
+		p.ThreadSnapshotThreads.Observe(1)
+		p.LiveMirrorRecipients.Observe(1)
+		p.WSSendBufferDepth.Observe(1)
+	}
+	near("turn duration", p.WSTurnDuration.At(OutcomeOK), 7.5, 9.99)
+	near("provider call", p.ProviderCallDuration.At(OutcomeOK), 7.5, 9.99)
+	near("first delta", p.WSTurnFirstDelta.At(OutcomeOK), 0.0025, 0.0026)
+	near("ttft", p.ProviderTTFT.At(OutcomeOK), 0.001, 0.0015)
+	near("history query", p.ThreadHistoryQuery.At(OutcomeOK), 0.00025, 0.0003)
+	near("history rows", p.ThreadHistoryRows, 1, 1)
+	near("snapshot threads", p.ThreadSnapshotThreads, 1, 1)
+	near("mirror recipients", p.LiveMirrorRecipients, 1, 1)
+	near("send buffer depth", p.WSSendBufferDepth, 1, 1)
+}
+
+// Every histogram keeps to a modest number of buckets (each is a line per
+// series on /prometheus and a comparison on the recording path), a count
+// has a bound for each of 0, 1 and 2, and a duration that can be under a
+// millisecond has bounds there.
+func TestPerfBuckets_Shape(t *testing.T) {
+	const most = 24
+	p := NewPerfMetrics()
+	for _, m := range p.registry.metrics {
+		h := m.histogram
+		if m.histogramVec != nil {
+			h = m.histogramVec.hists[0]
+		}
+		if h == nil {
+			continue
+		}
+		name := m.desc.Name
+		if len(h.bounds) > most {
+			t.Errorf("%s has %d buckets, more than %d", name, len(h.bounds), most)
+		}
+		switch {
+		case strings.HasSuffix(name, "_bytes"):
+			if !h.whole {
+				t.Errorf("%s is not a histogram of whole numbers", name)
+			}
+		case !strings.HasSuffix(name, "_seconds"):
+			if !h.whole || h.bounds[0] != 0 || h.bounds[1] != 1 || h.bounds[2] != 2 {
+				t.Errorf("%s: a count needs bounds at 0, 1 and 2, has %v", name, h.bounds)
+			}
+		case name == "conduit_ws_turn_duration_seconds" || name == "conduit_provider_call_duration_seconds":
+			if last := time.Duration(h.bounds[len(h.bounds)-1]); last < 5*time.Minute {
+				t.Errorf("%s ends at %v, want minutes", name, last)
+			}
+		default:
+			if first := time.Duration(h.bounds[0]); first > 100*time.Microsecond {
+				t.Errorf("%s starts at %v, want 100µs or less", name, first)
+			}
+			if last := time.Duration(h.bounds[len(h.bounds)-1]); last < 2*time.Second {
+				t.Errorf("%s ends at %v, want seconds", name, last)
+			}
+		}
 	}
 }
 
@@ -93,6 +246,26 @@ func TestHistogram_ConcurrentObserve(t *testing.T) {
 	s := h.Snapshot()
 	if s.Count != workers*each || s.Sum != 2*workers*each || s.Cumulative[0] != 0 || s.Cumulative[1] != workers*each {
 		t.Fatalf("count %d sum %v buckets %v", s.Count, s.Sum, s.Cumulative)
+	}
+}
+
+// The largest value survives recordings that race to set it.
+func TestHistogram_ConcurrentMax(t *testing.T) {
+	h := newHistogram(CountBuckets(1, 2, 3))
+	const workers, each = 8, 5000
+	var wg sync.WaitGroup
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func(w int) {
+			defer wg.Done()
+			for i := 0; i < each; i++ {
+				h.Observe(int64(w*each + i))
+			}
+		}(w)
+	}
+	wg.Wait()
+	if got := h.Snapshot().Max; got != workers*each-1 {
+		t.Fatalf("max = %v, want %d", got, workers*each-1)
 	}
 }
 
@@ -248,8 +421,23 @@ func TestRegistry_CompactJSON(t *testing.T) {
 		t.Fatalf("counters: %s", raw)
 	}
 	ok := got.First["ok"]
-	if ok.Count != 4 || math.Abs(ok.Sum-1.6) > 1e-9 || ok.P50 <= 0.25 || ok.P50 > 0.5 || ok.P99 > 0.5 {
+	if ok.Count != 4 || math.Abs(ok.Sum-1.6) > 1e-9 || ok.P50 <= 0.25 || ok.P50 > 0.4 || ok.P99 > 0.4 {
 		t.Fatalf("histogram summary: %+v (%s)", ok, raw)
+	}
+	if ok.Mean != 0.4 || ok.Max != 0.4 {
+		t.Fatalf("mean %v max %v, want 0.4 and 0.4 (%s)", ok.Mean, ok.Max, raw)
+	}
+	// The keys a reader of /metrics may rely on.
+	var keys struct {
+		First map[string]map[string]float64 `json:"ws_turn_first_delta_seconds"`
+	}
+	if err := json.Unmarshal(raw, &keys); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"count", "sum", "mean", "max", "p50", "p95", "p99"} {
+		if _, has := keys.First["ok"][k]; !has {
+			t.Errorf("histogram summary has no %q: %s", k, raw)
+		}
 	}
 	if _, has := got.First["error"]; has {
 		t.Fatalf("an empty series is in the compact form: %s", raw)
@@ -390,6 +578,17 @@ func BenchmarkHistogramObserve(b *testing.B) {
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
 		h.Observe(int64(i & 63))
+	}
+}
+
+// The longest scan a recording makes: a value in the last bucket of the
+// largest set.
+func BenchmarkHistogramObserveLastBucket(b *testing.B) {
+	h := newHistogram(latencyBuckets)
+	v := int64(4 * time.Minute)
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		h.Observe(v)
 	}
 }
 
