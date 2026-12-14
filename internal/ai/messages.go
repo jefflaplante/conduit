@@ -314,12 +314,29 @@ func trimRequestToFitContext(req *GenerateRequest, contextWindowOverride int) {
 	}
 }
 
-// getHistoryConfig returns the history configuration, with defaults if not set
+// getHistoryConfig returns the history configuration. A field left at zero
+// takes its default: a config file is parsed into a zero struct, so a file
+// without agent.history (or with only some of its keys) used to mean a zero
+// budget, and the model was sent no history at all.
 func (r *Router) getHistoryConfig() HistoryConfig {
-	if r.historyConfig != nil {
-		return *r.historyConfig
+	def := config.DefaultHistoryConfig()
+	if r.historyConfig == nil {
+		return def
 	}
-	return config.DefaultHistoryConfig()
+	cfg := *r.historyConfig
+	if cfg.MaxTokens <= 0 {
+		cfg.MaxTokens = def.MaxTokens
+	}
+	if cfg.MinMessages <= 0 {
+		cfg.MinMessages = def.MinMessages
+	}
+	if cfg.MaxMessages <= 0 {
+		cfg.MaxMessages = def.MaxMessages
+	}
+	if cfg.CharsPerToken <= 0 {
+		cfg.CharsPerToken = def.CharsPerToken
+	}
+	return cfg
 }
 
 // withHistoryRecord puts a reply's tool record line in front of the user

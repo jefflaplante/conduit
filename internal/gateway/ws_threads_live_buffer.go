@@ -29,6 +29,22 @@ type liveFrame struct {
 	seq  int
 	msg  interface{} // a copy: *StreamDelta, *ToolEvent, *CommandResponse (prompt), *ThreadLiveMessage
 	size int
+	// text is a *StreamDelta frame's reply text: consecutive deltas are
+	// appended here (amortised constant per delta; appending to the
+	// frame's Delta string copied the whole reply so far on every delta).
+	// The frame's own Delta is not kept up to date: read message().
+	text []byte
+}
+
+// message is the frame as a joiner is sent it: a delta frame with the text
+// merged so far.
+func (f *liveFrame) message() interface{} {
+	if d, ok := f.msg.(*protocol.StreamDelta); ok && f.text != nil {
+		cp := *d
+		cp.Delta = string(f.text)
+		return &cp
+	}
+	return f.msg
 }
 
 // catchUpLocked queues for c the turn so far: its stream_start, the
@@ -47,8 +63,9 @@ func (lt *wsLiveTurn) catchUpLocked(c *Client) {
 	start.Truncated = lt.truncated
 	lt.enqueueLocked(c, start)
 	last := lt.startSeq
-	for _, f := range lt.frames {
-		lt.enqueueLocked(c, lt.st(f.msg, f.seq, true, true))
+	for i := range lt.frames {
+		f := &lt.frames[i]
+		lt.enqueueLocked(c, lt.st(f.message(), f.seq, true, true))
 		lt.g.approvalAudience().add(promptCode(f.msg), c)
 		last = f.seq
 	}
@@ -67,8 +84,8 @@ func (lt *wsLiveTurn) bufferLocked(msg interface{}, seq int) {
 	switch m := msg.(type) {
 	case *protocol.StreamDelta:
 		if n := len(lt.frames); n > 0 {
-			if last, ok := lt.frames[n-1].msg.(*protocol.StreamDelta); ok {
-				last.Delta += m.Delta
+			if _, ok := lt.frames[n-1].msg.(*protocol.StreamDelta); ok {
+				lt.frames[n-1].text = append(lt.frames[n-1].text, m.Delta...)
 				add := jsonEscLen(m.Delta)
 				lt.frames[n-1].seq = seq
 				lt.frames[n-1].size += add
@@ -79,6 +96,7 @@ func (lt *wsLiveTurn) bufferLocked(msg interface{}, seq int) {
 		}
 		cp := *m
 		lt.appendLocked(seq, &cp)
+		lt.frames[len(lt.frames)-1].text = append(make([]byte, 0, 4*len(m.Delta)+64), m.Delta...)
 	case *protocol.ToolEvent:
 		cp := *m
 		if a, cut := cutRunes(cp.Args, liveToolFieldMax); cut {
@@ -165,10 +183,10 @@ func (lt *wsLiveTurn) trimLocked() {
 		}
 		lt.truncated = true
 		f := &lt.frames[i]
-		if d, ok := f.msg.(*protocol.StreamDelta); ok {
+		if _, ok := f.msg.(*protocol.StreamDelta); ok {
 			over := lt.bytes - liveMaxBytes
-			if rest, removed := cutEscapedPrefix(d.Delta, over); rest != "" {
-				d.Delta = rest
+			if cut, removed := escapedPrefixLen(f.text, over); cut < len(f.text) {
+				f.text = f.text[cut:]
 				f.size -= removed
 				lt.bytes -= removed
 				continue
@@ -282,21 +300,18 @@ func jsonEscLen(s string) int {
 	return n
 }
 
-// cutEscapedPrefix drops at least n encoded bytes from the start of s, on
-// a rune start; it returns the rest and the encoded bytes removed ("" when
-// all of s must go).
-func cutEscapedPrefix(s string, n int) (string, int) {
+// escapedPrefixLen finds the shortest prefix of b, ending on a rune
+// boundary, that holds at least n encoded bytes; it returns the prefix's
+// length and its encoded size (len(b) when all of b must go).
+func escapedPrefixLen(b []byte, n int) (int, int) {
 	removed := 0
 	i := 0
-	for i < len(s) && removed < n {
-		_, size := utf8.DecodeRuneInString(s[i:])
-		removed += jsonEscLen(s[i : i+size])
+	for i < len(b) && removed < n {
+		_, size := utf8.DecodeRune(b[i:])
+		removed += jsonEscLen(string(b[i : i+size]))
 		i += size
 	}
-	if i >= len(s) {
-		return "", removed
-	}
-	return s[i:], removed
+	return i, removed
 }
 
 // cutRunes shortens s to at most max bytes on a rune start.
