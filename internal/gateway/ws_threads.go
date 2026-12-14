@@ -191,7 +191,8 @@ func (g *Gateway) threadInfo(t threads.Thread, days int) protocol.ThreadInfo {
 	info := protocol.ThreadInfo{
 		ID: t.ID, Main: t.Main, Title: t.Title, TitleAuto: t.TitleAuto, SessionKey: t.SessionKey,
 		Position: t.Position, Keep: t.Keep, StopOnDisconnect: t.StopOnDisconnect, Epoch: t.Epoch,
-		MessageCount: t.MessageCount, CreatedAt: rfc3339(t.CreatedAt), UpdatedAt: rfc3339(t.UpdatedAt),
+		MessageCount: t.MessageCount, LastMessageID: t.LastMessageID,
+		CreatedAt: rfc3339(t.CreatedAt), UpdatedAt: rfc3339(t.UpdatedAt),
 		LastActivityAt: rfc3339(t.LastActivityAt),
 	}
 	if t.StopOnDisconnect {
@@ -236,20 +237,25 @@ func (g *Gateway) sendThreadSnapshot(client *Client) {
 		err  error
 	)
 	for attempt := 1; attempt <= threadSnapshotAttempts; attempt++ {
-		if snap, err = g.buildThreadSnapshotLocked(ctx, client, attempt); err == nil {
-			break
+		if err = g.prepareThreadSnapshotLocked(ctx, client, attempt); err == nil {
+			// Read, queued and marked synced with busyMu held: a
+			// thread.busy read after this snapshot reaches the
+			// connection after it, and none read before it does.
+			svc.busyMu.Lock()
+			if snap, err = g.readThreadSnapshotLocked(ctx, client); err == nil {
+				g.sendThreadFrame(client, snap, "")
+				client.markThreadsSynced()
+				svc.busyMu.Unlock()
+				return
+			}
+			svc.busyMu.Unlock()
 		}
 		g.logger.Warn("threads: snapshot not built", "client_id", client.ID, "attempt", attempt, "error", err)
 	}
-	if err != nil {
-		g.sendThreadFrame(client, &protocol.ThreadOp{
-			BaseMessage: threadBase(protocol.TypeThreadOp),
-			Op:          protocol.ThreadOpUnavailable, RetryAfterMs: threadRetryAfterMs,
-		}, "")
-		return
-	}
-	g.sendThreadFrame(client, snap, "")
-	client.markThreadsSynced()
+	g.sendThreadFrame(client, &protocol.ThreadOp{
+		BaseMessage: threadBase(protocol.TypeThreadOp),
+		Op:          protocol.ThreadOpUnavailable, RetryAfterMs: threadRetryAfterMs,
+	}, "")
 }
 
 // threadSnapshotAttempts is how many times a snapshot is built before the
@@ -266,17 +272,23 @@ var threadSnapshotFault func(attempt int) error
 // errNoMain is a snapshot build that found no Main after repairing it.
 var errNoMain = errors.New("the thread list has no Main thread")
 
-// buildThreadSnapshotLocked chooses or repairs Main, then reads the open
-// list. svc.mu is held.
-func (g *Gateway) buildThreadSnapshotLocked(ctx context.Context, client *Client, attempt int) (*protocol.ThreadSnapshot, error) {
+// prepareThreadSnapshotLocked chooses or repairs Main (which may send a
+// thread.put, so busyMu is not held yet). svc.mu is held.
+func (g *Gateway) prepareThreadSnapshotLocked(ctx context.Context, client *Client, attempt int) error {
 	if threadSnapshotFault != nil {
 		if err := threadSnapshotFault(attempt); err != nil {
-			return nil, err
+			return err
 		}
 	}
 	if err := g.ensureMainLocked(ctx, client); err != nil {
-		return nil, fmt.Errorf("main: %w", err)
+		return fmt.Errorf("main: %w", err)
 	}
+	return nil
+}
+
+// readThreadSnapshotLocked reads the open list. svc.mu and busyMu are
+// held.
+func (g *Gateway) readThreadSnapshotLocked(ctx context.Context, client *Client) (*protocol.ThreadSnapshot, error) {
 	list, rev, err := g.threadsSvc.store.Open(ctx, client.TurnPrincipal().ID)
 	if err != nil {
 		return nil, err
@@ -366,6 +378,16 @@ func (g *Gateway) deliverThreadPutByLocked(t threads.Thread, rev int64, cause th
 	if t.Archived() {
 		g.deliverThreadOpLocked(t.Principal, cause.stamp(&protocol.ThreadOp{Op: protocol.ThreadOpRemove, Rev: rev, ID: t.ID, Reason: "archived"}))
 		return
+	}
+	// What the session holds is read again with busyMu held, and the put
+	// is queued before it is released, so the put never names an older
+	// count or last message than a thread.busy sent before it (t was read
+	// when the list changed, outside busyMu).
+	svc := g.threadsSvc
+	svc.busyMu.Lock()
+	defer svc.busyMu.Unlock()
+	if cur, err := svc.store.Get(context.Background(), t.Principal, t.ID); err == nil && cur.SessionKey == t.SessionKey {
+		t.MessageCount, t.LastMessageID, t.LastActivityAt = cur.MessageCount, cur.LastMessageID, cur.LastActivityAt
 	}
 	info := g.threadInfo(t, 0)
 	g.deliverThreadOpLocked(t.Principal, cause.stamp(&protocol.ThreadOp{Op: protocol.ThreadOpPut, Rev: rev, Thread: &info}))
