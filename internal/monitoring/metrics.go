@@ -33,7 +33,11 @@ type GatewayMetrics struct {
 	SessionWakeDrops     int64 `json:"session_wake_drops,omitempty"`
 	SessionWakeCoalesced int64 `json:"session_wake_coalesced,omitempty"`
 
-	// WebHook metrics (like TS Conduit)
+	// WebSocket connections. The names are historical (the JSON keys are
+	// part of /metrics): both hold the number of open WebSocket
+	// connections, which the collector sets from
+	// UpdateWebSocketConnections, and /prometheus exposes
+	// WebhookConnections as conduit_websocket_connections.
 	WebhookConnections int `json:"webhook_connections"`
 	ActiveWebhooks     int `json:"active_webhooks"`
 
