@@ -105,7 +105,7 @@ after a tool call.
 | stream-long | 207 → 81 | 430 → 114 | 218,477 → 14,438 | the quadratic buffer |
 | tools | 15.6 → 16.0 | | | first text 13 ms into the turn; before, none until the end |
 | concurrent (16) | 74.1 → 71.6 | | | 194 → 206 turns/s |
-| fanout (8 mirrors) | 14.3 → 9.3 | 33.6 → 15.4 | | 200 deltas reach a watcher as about 16 frames |
+| fanout (8 mirrors) | 14.3 → 9.3 | 33.6 → 15.4 | | 200 back-to-back deltas reach a watcher as 2 frames |
 
 Numbers from one run each on a shared 4-vCPU machine: differences of
 10% or less are noise.
