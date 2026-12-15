@@ -1805,6 +1805,67 @@ live view of a camera may create an RTSPS stream for it on the NVR (the
 integration API has no stream until one is asked for); the gateway logs
 when it does.
 
+### Split-flap boards
+
+A `flapboard` node is a split-flap message board, drawn flap by flap. It is
+display only: nothing in it reaches a board. It works in a chat canvas, a
+home tile, a pinned widget and a saved view, for the owner and for members.
+
+```json
+{"type": "flapboard", "rows": 3, "cols": 15, "device": "note",
+ "cells": [[8, 5, 12, 12, 15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+           [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+           [63, 64, 65, 66, 67, 68, 69, 0, 0, 0, 0, 0, 0, 0, 62]],
+ "caption": "You · since 9:41 AM"}
+```
+
+| Property | |
+|---|---|
+| `rows` | Required, 1 to 6. |
+| `cols` | Required, 1 to 22. |
+| `cells` | Required: `rows` arrays of `cols` character codes, whole numbers 0 to 71. |
+| `device` | `note` (default) or `flagship`: what code 62 draws. |
+| `caption` | A line under the board. |
+| `detail` | Markdown for the sheet a tap opens. |
+
+The scene carries character codes, never text, so every client draws
+exactly what the board shows and no client has to wrap anything to draw
+it. The codes are the board maker's:
+
+| Code | Flap |
+|---|---|
+| 0 | blank |
+| 1-26 | A-Z |
+| 27-35, 36 | 1-9, then 0 |
+| 37-42 | `!` `@` `#` `$` `(` `)` |
+| 43, 44, 46, 47, 48 | `*` `-` `+` `&` `=` |
+| 49, 50, 52, 53, 54 | `;` `:` `'` `"` `%` |
+| 55, 56, 59, 60 | `,` `.` `/` `?` |
+| 62 | a heart (`note`) or a degree sign (`flagship`) |
+| 63-69 | a flap filled red, orange, yellow, green, blue, violet, white |
+| 70, 71 | black, filled |
+
+Codes 45, 51, 57, 58 and 61 are unused and drawn blank.
+
+**Drawing it.** A client that draws the node declares the capability
+`surface.flap.v1` in `client_hello`; the gateway lists it in
+`gateway_info.supports` whenever the surface is on. When a put or patch
+changes the cells, each changed cell flips through the codes in ascending
+order, wrapping from 71 to 0, until it reaches its new code; cells stop
+independently. A client animates only a node that is on screen: a change
+that arrived off screen flips when the node next appears. With Reduce
+Motion the client cross-fades instead.
+
+**Older clients.** A client that did not declare `surface.flap.v1` would
+skip the node, so it is sent the board as text instead
+(`surface.LegacyFlapOp`): one `text` node of style `mono` with a line per
+row (a filled square for a color, a heart or degree sign for 62), in a
+`stack` with the caption under it when there is one. The text keeps the
+node's `id` and layout properties, so a later patch by id still lands. The
+stored scene is never changed, and the same rule applies to every op that
+carries a scene: canvas, pinned widgets, the home screen and a member's
+home screen.
+
 ### Images from the user
 
 A rich client sends a picture in two steps:
