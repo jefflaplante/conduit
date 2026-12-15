@@ -284,6 +284,7 @@ func (g *Gateway) stopAll(shutdownCtx context.Context, server *http.Server) {
 
 	// Stop the row action worker: what is still queued stays in gateway.db.
 	g.stopItemActions(shutdownCtx)
+	g.stopPluginTimers(shutdownCtx)
 	g.stopPluginTiles(shutdownCtx)
 
 	// Stop the housekeeping scheduler (bounded): its run releases the
@@ -469,6 +470,8 @@ func (g *Gateway) Start(ctx context.Context) error {
 		// Home tiles drawn from plugin views (plugin_tiles.go).
 		g.startPluginTiles(g.lifecycleCtx())
 	}
+	// Plugin tools called on a timer (plugin_timer.go).
+	g.startPluginTimers(g.lifecycleCtx())
 	if schedulerReady && g.surface != nil {
 		if err := g.surface.ReconcileRefresh(); err != nil {
 			g.logger.Warn("home tile refresh jobs not fully restored", "error", err)
