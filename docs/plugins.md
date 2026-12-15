@@ -277,7 +277,9 @@ buttons):
 - A list's `compose` is a text field under the rows. What the owner
   types is given to the tool as `{{input.text}}` (required in one
   argument; `{{op_id}}` may be used too, the row templates may not). The
-  call is queued at once, with no undo window, and made once.
+  call is queued at once, with no undo window, and made once. `icon`
+  names the bullet every line becomes (a note, say), when the tool does
+  not read one from how the line starts.
 - An action's `input` asks for a line of text before the action runs;
   its `plugin` args must use `{{input.text}}`.
 - An `action` node with `plugin` is a button that calls the tool with

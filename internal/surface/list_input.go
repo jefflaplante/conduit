@@ -153,12 +153,19 @@ func validateListCompose(val interface{}, path string) error {
 		return verr(path, `must be an object {"placeholder": ..., "plugin": {"tool": ..., "args": {...}}}`)
 	}
 	for k := range obj {
-		if k != "placeholder" && k != "plugin" {
-			return verr(path+"."+k, "unknown field (allowed: placeholder, plugin)")
+		if k != "placeholder" && k != "plugin" && k != "icon" {
+			return verr(path+"."+k, "unknown field (allowed: placeholder, icon, plugin)")
 		}
 	}
 	if err := validatePlaceholder(obj, path); err != nil {
 		return err
+	}
+	// The bullet every line typed here becomes, for a client that would
+	// otherwise guess it from how the line starts.
+	if raw, has := obj["icon"]; has {
+		if icon, _ := raw.(string); !contains(ListIcons, icon) {
+			return verr(path+".icon", "must be one of the list icons")
+		}
 	}
 	raw, present := obj["plugin"]
 	if !present {

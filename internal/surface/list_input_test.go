@@ -30,7 +30,7 @@ func TestCleanListInput(t *testing.T) {
 }
 
 const composeList = `{"type":"list","id":"today",
- "compose":{"placeholder":"Log a task","plugin":{"tool":"log","args":{"text":"{{input.text}}","scope":"day"}}},
+ "compose":{"placeholder":"Log a task","icon":"bujo-note","plugin":{"tool":"log","args":{"text":"{{input.text}}","scope":"day"}}},
  "actions":[{"id":"rewrite","label":"Rewrite","input":{"placeholder":"Again"},
              "plugin":{"tool":"migrate","args":{"id":"{{item.ref}}","rewrite":"{{input.text}}"}}}],
  "items":[{"id":"e1","ref":"7d1f","title":"Renew the Acme certificate"}]}`
@@ -50,6 +50,7 @@ func TestListInputValidation(t *testing.T) {
 		"compose without the text":   {`"text":"{{input.text}}"`, `"text":"fixed"`, "{{input.text}}"},
 		"compose naming a row":       {`"scope":"day"`, `"scope":"{{item.id}}"`, "no row"},
 		"compose without a plugin":   {`,"plugin":{"tool":"log","args":{"text":"{{input.text}}","scope":"day"}}`, ``, "is required"},
+		"compose with an odd icon":   {`"icon":"bujo-note"`, `"icon":"sparkle-pony"`, "list icons"},
 		"compose with more":          {`"placeholder":"Log a task"`, `"placeholder":"Log a task","mqtt":{}`, "unknown field"},
 		"a long placeholder":         {`"Log a task"`, `"` + strings.Repeat("x", ListMaxPlaceholder+1) + `"`, "placeholder"},
 		"input without the text":     {`"rewrite":"{{input.text}}"`, `"rewrite":"x"`, "only for an action"},

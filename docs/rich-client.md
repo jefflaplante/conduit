@@ -288,7 +288,7 @@ A `list` node is rows the user reads and opens, like a mail list
 | `actions[].pending_icon` | With effect `keep` only: the icon the row shows in place of its own while the action waits and runs. |
 | `actions[].options` | 1 to 8 choices `{label, args?}` the user is given after the gesture, for an action with a `plugin` handler. The chosen `args` are laid over the plugin's. |
 | `actions[].input` | `{placeholder?}`: the user is asked for a line of text before the action runs, for a `plugin` action whose args use `{{input.text}}` (see Typed text and buttons). |
-| `compose` | `{placeholder?, plugin: {tool, args}}`: a line the user types into under the rows, in a plugin's tile only (see Typed text and buttons). |
+| `compose` | `{placeholder?, icon?, plugin: {tool, args}}`: a line the user types into under the rows, in a plugin's tile only (see Typed text and buttons). |
 | `empty` | Shown when there are no rows. |
 | `max_rows` | 1 to 50 (default 6; the client uses 4 on a phone). A longer list scrolls inside its own box, as it does past the layout prop `height`. |
 
@@ -337,7 +337,9 @@ a button, still with no agent turn (`surface/list_input.go`,
   line's `pending`, and its `failed` with the plugin's reason, reach the
   client as that row's `item.state`. There is no undo window. A client
   clears its field when the line is sent and puts the text back if it
-  fails.
+  fails. `icon` (one of the list icons) is the bullet every line typed
+  there becomes: a client that shows a bullet beside the field, guessed
+  from how the line starts, shows this one instead.
 - **An action that asks for text.** For an action with `input`, the
   client asks the user for a line and sends it as `text` in
   `surface_item_action`.
