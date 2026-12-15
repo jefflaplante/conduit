@@ -339,14 +339,14 @@ func (g *Gateway) handleSurfaceEvent(ctx context.Context, client *Client, msg *p
 	onHome := client.HomeCapable() && g.surface.HomeHasAction(msg.ActionID) ||
 		client.MemberHomeCapable() && g.memberHomeOn(client.TurnPrincipal()) &&
 			g.surface.MemberHomeHasAction(client.TurnPrincipal().ID, msg.ActionID)
-	if key == "" || !(onHome || g.surface.Store().HasAction(key, msg.ActionID)) {
-		g.sendErrorToClient(client, key, "stale_action", "That control is no longer on screen")
+	// A button of a plugin's tile that calls one of the plugin's tools is
+	// answered here, with no turn (list_actions_input.go), so it needs no
+	// session: the home screen is shown before any chat is open.
+	if onHome && g.runPluginButton(ctx, client, key, msg) {
 		return
 	}
-
-	// A button of a plugin's tile that calls one of the plugin's tools is
-	// answered here, with no turn (list_actions_input.go).
-	if g.runPluginButton(ctx, client, key, msg) {
+	if key == "" || !(onHome || g.surface.Store().HasAction(key, msg.ActionID)) {
+		g.sendErrorToClient(client, key, "stale_action", "That control is no longer on screen")
 		return
 	}
 

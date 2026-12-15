@@ -229,6 +229,22 @@ func TestPluginTileButton(t *testing.T) {
 	}
 }
 
+// The tap arrives as a surface_event, and the home screen is shown before
+// any chat is open: a button there runs without a session.
+func TestPluginTileButtonWithoutSession(t *testing.T) {
+	h := newPluginTileHarnessWith(t, notesPlugin, []string{"today"}, nil)
+	h.owner.Owner = true
+	if h.owner.SessionKey() != "" {
+		t.Fatal("the test client has a session")
+	}
+	h.gw.handleSurfaceEvent(context.Background(), h.owner,
+		&protocol.SurfaceEvent{ActionID: "clear", WidgetID: acmeToday, RequestID: "r2"})
+	ack := waitFrameOf(t, h.owner, string(protocol.TypeSurfaceAck))
+	if ok, _ := ack["ok"].(bool); !ok || ack["request_id"] != "r2" {
+		t.Fatalf("ack = %v", ack)
+	}
+}
+
 // The tool policy judges a button like a swipe.
 func TestPluginTileButtonPolicy(t *testing.T) {
 	h := newPluginTileHarnessWith(t, notesPlugin, []string{"today"}, map[string]string{"plugin.acme.clear": "deny"})

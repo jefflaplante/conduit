@@ -103,16 +103,28 @@ go build -o ~/conduit-sandbox/bin/conduit ./cmd/gateway
 
 **Rich-client home screen.** `scripts/sandbox/ws-home.py` connects the way
 a rich client's home screen does (`surface.v1`, `surface.home.v1`,
-`surface.list.v1`). It needs `pip install websocket-client`.
+`surface.home.pages.v1`, `surface.list.v1`, `surface.list.v2`). It needs
+`pip install websocket-client`.
 
 ```sh
-scripts/sandbox/ws-home.py --dir ~/conduit-sandbox tiles          # plugin tiles and their rows
+scripts/sandbox/ws-home.py --dir ~/conduit-sandbox tiles          # plugin tiles, their page, rows and buttons
 scripts/sandbox/ws-home.py --dir ~/conduit-sandbox tiles --all    # every tile
+scripts/sandbox/ws-home.py --dir ~/conduit-sandbox --v1 tiles     # as a client without surface.list.v2
 scripts/sandbox/ws-home.py --dir ~/conduit-sandbox swipe plugin.bujo.today 49c86e4d done
+scripts/sandbox/ws-home.py --dir ~/conduit-sandbox swipe plugin.bujo.today 49c86e4d later --option 0
+scripts/sandbox/ws-home.py --dir ~/conduit-sandbox swipe plugin.bujo.stale 49c86e4d rewrite --text "the task, written again"
+scripts/sandbox/ws-home.py --dir ~/conduit-sandbox compose plugin.bujo.today ". call Acme"
+scripts/sandbox/ws-home.py --dir ~/conduit-sandbox button plugin.bujo.trackers trk.walk-rex.2026-01-01
 ```
 
-`swipe` sends one row action on the tile's first list. Then it prints the
-result, the row's `item.state` ops and the tile's redraw.
+`swipe` sends one row action on the list that holds the row, `compose`
+one typed line to the tile's compose line and `button` one tap on an action
+node. Each prints the result (or the `surface_ack` or error of a button),
+the row's `item.state` ops and the tile's redraw.
+
+None of these needs a model. The gateway does not start without some value
+for the provider key, so a sandbox made only for gestures can hold a
+placeholder in its own `.secrets`; turns then fail and taps still work.
 
 **Remove it.** Run `./stop`, then delete the directory. Nothing outside it
 was created.
