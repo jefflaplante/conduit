@@ -4,8 +4,10 @@
 daily log of tasks, events and notes, a future log, monthly pages and
 collections, stored as JSON files in a git repository. It speaks the Conduit
 plugin protocol ([plugins.md](plugins.md)) through `bujo conduit`, so the
-agent can read and change your journal, and a rich client can show today's
-log as a home tile you swipe.
+agent can read and change your journal, and a rich client shows the
+journal as a home page of its own: eight tiles you tap, swipe and type
+into, each gesture one bujo call with no model turn. This page covers
+bujo v0.2.0 with Conduit v0.33.0 or later.
 
 ## Install
 
@@ -36,19 +38,22 @@ log as a home tile you swipe.
          "name": "bujo",
          "path": "~/.local/bin/bujo",
          "env": { "BUJO_DIR": "/home/you/journal" },
-         "tiles": ["today", "stale"]
+         "page": "Journal",
+         "tiles": ["ritual", "today", "month", "future", "migration", "trackers", "collections", "stale"]
        }
      ]
    }
    ```
 
    `env.BUJO_DIR` names the journal; without it bujo uses its own default
-   (`~/.bujo`). `tiles` is optional (see Home tiles).
+   (`~/.bujo`). `tiles` lists the views to show as home tiles, in order;
+   without it there are none. `page` puts them on a home page of that
+   name; without it they go on the first page. See Home tiles.
 
 4. Check it, approve the config and restart:
 
    ```sh
-   conduit plugins list                  # bujo  loaded  …  14  today,stale
+   conduit plugins list                  # bujo  loaded  …  30  ritual,today,…,stale
    conduit plugins describe bujo         # tools, views and the agent's guide
    conduit plugins call bujo list '{"date":"today"}'
    conduit config accept
@@ -57,27 +62,12 @@ log as a home tile you swipe.
 
 ## What the agent gets
 
-Fourteen tools, named `bujo_<tool>`, and a short guide in its prompt.
-The guide says to use these tools for anything about your tasks and plans,
-never to read the journal's files directly, and to take ids from `list` or
-`search` instead of guessing them.
-
-| Tool | Effect | What it does |
-|---|---|---|
-| `bujo_list` | read | Entries for a day or a date range, optionally filtered |
-| `bujo_search` | read | Text search over the daily log, the future log or both |
-| `bujo_stale` | read | Open tasks that keep being put off |
-| `bujo_future_list` | read | The future log |
-| `bujo_monthly_show` | read | A month's theme, goals, focus and reflection |
-| `bujo_collection_show` | read | The list of collections, or one collection's entries |
-| `bujo_add` | write | Add a task, event or note to a day |
-| `bujo_complete` | write | Mark an open task done |
-| `bujo_cancel` | write | Cancel an open task |
-| `bujo_migrate` | write | Move an open task to another day (default tomorrow) or to the future log |
-| `bujo_future_add` | write | Add an item to the future log |
-| `bujo_future_complete` | write | Mark a future-log item done |
-| `bujo_monthly_set` | write | Set a month's theme, goals, focus or reflection |
-| `bujo_collection_add` | write | Add an entry to a collection |
+30 tools, named `bujo_<tool>`, and a short guide in its prompt. The guide
+says to use these tools for anything about your tasks and plans, never to
+read the journal's files directly, and to take ids from `list` or `search`
+instead of guessing them. bujo's
+[docs/conduit.md](https://github.com/jefflaplante/bujo/blob/main/docs/conduit.md)
+lists every tool and its arguments.
 
 Entries have 8-character ids; a unique prefix works. Dates take
 `YYYY-MM-DD`, `today`, `tomorrow` or `yesterday`, resolved in the journal's
@@ -91,36 +81,55 @@ undoes it.
 
 ## Home tiles
 
-With `"tiles": ["today", "stale"]`, the owner's home screen gets two tiles:
+With the entry above, the owner's home screen gets a page named Journal
+with eight tiles, `plugin.bujo.<view>`, in the order of a day:
 
-- **`plugin.bujo.today`**: today's log. Open tasks come first, then events
-  and notes. The title counts the open and done tasks.
-- **`plugin.bujo.stale`**: open tasks that keep being put off (open for many
-  days or migrated many times), oldest first, each with how long it has been
-  open and how often it was moved.
+| View | Shows |
+|---|---|
+| `ritual` | In the morning what today is for and "Day is set"; in the evening a mark for every open task, a line about the day and "Close the day" |
+| `today` | Today's log, with a line to type a new task, event or note |
+| `month` | The month's theme and focus, the events to come, the month's tasks |
+| `future` | The months ahead and someday |
+| `migration` | Last month's tasks that still have no mark |
+| `trackers` | A row of squares per tracker for the last 15 days, and a "New tracker" line |
+| `collections` | The index of collections with a "New collection" line (`records:` or `tracker:` before the name for those kinds); each row opens to the collection. Then a line to add to each bullets or records collection (a record typed as `key: value; key: value`) |
+| `stale` | Open tasks that keep being put off |
 
-The gateway draws them:
+Rows are drawn as journal bullets. Tap a task's bullet to complete it (or
+reopen it), hold a row for its signifiers, drag the bullet along the row
+through done, tomorrow, later and strike, or swipe. Each gesture is one
+bujo call with no model turn, and can be undone for 5 seconds before it
+runs. bujo's docs/conduit.md lists which call each gesture makes.
+
+The gateway draws a tile:
 
 - when it starts;
-- right after any `bujo_*` call that changed them, whether from the agent,
-  a swipe or `conduit plugins call`;
+- right after any `bujo_*` call that reports the view changed, from the
+  agent, a tap or `conduit plugins call`, and the tile a tap came from
+  in any case;
 - every 5 minutes.
 
 Changes made with the `bujo` CLI directly show at the next 5-minute
-redraw.
+redraw. A client that does not declare `surface.list.v2` is sent the
+tiles' lists without the journal gestures.
 
-Task rows offer three swipes. Each runs one bujo call with no model turn:
+## Upgrading from Conduit v0.32 and bujo v0.1
 
-| Swipe | Side | Calls |
-|---|---|---|
-| Done | leading | `complete` with the row's id |
-| Tomorrow | trailing | `migrate` with the row's id (to tomorrow) |
-| Cancel | trailing | `cancel` with the row's id |
-
-Event and note rows have no swipes. A swipe can be undone for 5 seconds.
-Then the call runs once and the row disappears from the redrawn tile. If
-bujo refuses (for example, the task was already completed elsewhere), the
-row shows bujo's reason.
+1. Install bujo v0.2.0 (step 1 of Install) and run `bujo upgrade` once on
+   the journal: bujo v0.2.0 refuses to use the old layout until then, and
+   bujo v0.1.0 cannot read the new one. `bujo upgrade` also takes off the
+   text of each entry a bullet or time typed into it in the old layout
+   (`o Standup @09:30` becomes the event `Standup`). Running it again is
+   harmless.
+2. A v0.32 entry has `"tiles": ["today", "stale"]` and no `page`, so
+   those two tiles stay on the first page. Edit the entry in the config
+   file to the one in Install (`page` and all eight `tiles`): the
+   gateway's `update_config` tool refuses `plugins` keys.
+3. `conduit config accept`, then `conduit restart`. The Journal page is
+   made at the start, and the today and stale tiles already on the first
+   page move to it; the other six are drawn there. A tile you had moved
+   by hand stays where it is, as do the tiles when a page named Journal
+   already exists: move those yourself.
 
 ## Policy
 
@@ -143,8 +152,8 @@ bujo's write tools are the policy classes `plugin.bujo.<tool>` in
   shadow mode for every tool. Each decision goes to the policy log
   (`conduit policy report`), and the call still runs. To keep a tool away
   from the agent, leave it out with the entry's `tools` list.
-  Leaving out `complete`, `migrate` or `cancel` also breaks the tiles,
-  whose swipes call them: each tile then shows an error note instead.
+  Leaving out a write tool also breaks the tiles whose gestures call
+  it: each such tile then shows an error note instead.
 
 ## Running beside your own use
 
@@ -163,6 +172,8 @@ used at once.
 | `… is writable by group or others` | `chmod 755` the binary (and keep its directory yours) |
 | A tile shows only "bujo: …" | The view could not be drawn; the reason follows. The `plugins` check in `/api/status` warns until the next good drawing |
 | A swipe is refused with `not_allowed` | The tool policy does not allow that tool from a tap |
+| Two tiles on the first page, no Journal page | The entry is a v0.32 one: see Upgrading |
+| Every tool answers "run `bujo upgrade`" | The journal is in the old layout: run `bujo upgrade` once |
 | `journal … is busy` | Another bujo command held the lock for more than 10 s |
 
 To try changes to bujo or Conduit without touching your real journal or

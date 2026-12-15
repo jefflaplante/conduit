@@ -438,6 +438,123 @@ func TestBujoJournalTiles(t *testing.T) {
 		assert.Zero(t, h.provider.GetCallCount(), "the AI provider was called")
 	})
 
+	t.Run("a strike from the stale tile", func(t *testing.T) {
+		h := newBujoHarness(t, bin, map[string]string{"plugin.bujo": "allow"}, renew)
+		// Moved once is stale here; the move puts an open copy in the
+		// future log, which the Stale tile lists.
+		h.cli("config", "set", "--nag-migrations", "1")
+		h.cli("schedule", h.entry(renew, "list").ID, "--month", "next")
+		h.gw.markAllPluginTiles()
+		h.gw.drawDirtyPluginTiles(context.Background())
+		item, _ := h.wantRow("stale", "bujo-stale", renew)["id"].(string)
+		require.NotEmpty(t, item)
+
+		send := func(op string) map[string]interface{} {
+			drain(h.owner)
+			h.gw.handleSurfaceItemAction(h.owner, &protocol.SurfaceItemAction{
+				Scope: "home", WidgetID: bujoTile("stale"), NodeID: "bujo-stale", ItemID: item, Action: "strike", OpID: op,
+			})
+			return nextOfType(h.t, h.owner, string(protocol.TypeSurfaceItemResult))
+		}
+		op := h.opID()
+		wantResult(t, send(op), true, surface.ItemQueued, "")
+		// While the strike waits out its undo window the row takes no
+		// other gesture: a done made now would run after the strike and
+		// fail in bujo.
+		drain(h.owner)
+		h.gw.handleSurfaceItemAction(h.owner, &protocol.SurfaceItemAction{
+			Scope: "home", WidgetID: bujoTile("stale"), NodeID: "bujo-stale", ItemID: item, Action: "done", OpID: h.opID(),
+		})
+		wantResult(t, nextOfType(h.t, h.owner, string(protocol.TypeSurfaceItemResult)), false, "", "busy")
+		h.finish(op, func() map[string]interface{} { return send(op) })
+
+		// The task is struck in the journal, and the tile the tap came
+		// from was drawn again without it, so it cannot be struck twice.
+		var struck []bujoEntry
+		for _, e := range h.entries("future", "list", "--status", "cancelled") {
+			if e.Text == renew {
+				struck = append(struck, e)
+			}
+		}
+		require.Len(t, struck, 1, "the future copy is not cancelled")
+		assert.Nil(t, h.row("stale", "bujo-stale", renew), "the struck task is still on the Stale tile")
+		assert.Zero(t, h.provider.GetCallCount(), "the AI provider was called")
+	})
+
+	t.Run("trackers and collections from their tiles", func(t *testing.T) {
+		h := newBujoHarness(t, bin, map[string]string{"plugin.bujo": "allow"})
+		// composeOn types a line into a list's compose line on a tile and
+		// runs it to the end.
+		composeOn := func(view, node, text string) map[string]interface{} {
+			op := h.opID()
+			send := func() map[string]interface{} {
+				drain(h.owner)
+				h.gw.handleSurfaceCompose(h.owner, &protocol.SurfaceCompose{
+					Scope: "home", WidgetID: bujoTile(view), NodeID: node, Text: text, OpID: op,
+				})
+				return nextOfType(h.t, h.owner, string(protocol.TypeSurfaceItemResult))
+			}
+			res := send()
+			if res["ok"] != true {
+				return res
+			}
+			h.now = h.now.Add(time.Minute)
+			require.Equal(t, 1, h.run(), "queue entries run")
+			var state, failure string
+			require.NoError(t, h.db.QueryRow(`SELECT state, error FROM surface_item_actions WHERE op_id = ?`, op).Scan(&state, &failure))
+			return map[string]interface{}{"ok": true, "state": state, "error": failure}
+		}
+		done := func(res map[string]interface{}) {
+			t.Helper()
+			require.Equal(t, true, res["ok"], "refused: %v", res)
+			require.Equal(t, "done", res["state"], "failed: %v", res["error"])
+		}
+
+		// A tracker, made from its tile and ticked for today.
+		done(composeOn("trackers", "bujo-trackers-new", "Walk Rex"))
+		// Today's square is the accented one (bujo's own clock decides it).
+		w, _ := h.hub.HomeWidget(bujoTile("trackers"))
+		square := findNode(w.Root, func(n map[string]interface{}) bool {
+			id, _ := n["action_id"].(string)
+			return strings.HasPrefix(id, "trk.walk-rex.") && n["tone"] == "accent"
+		})
+		require.NotNil(t, square, "the trackers tile has no square for today")
+		today := strings.TrimPrefix(square["action_id"].(string), "trk.walk-rex.")
+		drain(h.owner)
+		h.gw.handleSurfaceEvent(context.Background(), h.owner,
+			&protocol.SurfaceEvent{ActionID: "trk.walk-rex." + today, WidgetID: bujoTile("trackers"), RequestID: "tick-1"})
+		ack := waitFrameOf(t, h.owner, string(protocol.TypeSurfaceAck))
+		require.Equal(t, true, ack["ok"], "tick: %v", ack)
+		w, _ = h.hub.HomeWidget(bujoTile("trackers"))
+		square = findNode(w.Root, func(n map[string]interface{}) bool { return n["action_id"] == "trk.walk-rex."+today })
+		assert.Equal(t, true, square["on"], "today is not filled")
+
+		// A collection of each kind, from the index's compose line.
+		for _, line := range []string{"Packing list", "records: Gifts", "tracker: Stretch"} {
+			done(composeOn("collections", "bujo-collections", line))
+		}
+		for title, kind := range map[string]string{"Packing list": "bullets", "Gifts": "records", "Stretch": "tracker", "Walk Rex": "tracker"} {
+			assert.Equal(t, kind, h.wantRow("collections", "bujo-collections", title)["meta"], title)
+		}
+		// The first line of the empty bullets collection.
+		done(composeOn("collections", "bujo-col-packing-list", ". Pack the charger"))
+		h.wantRow("collections", "bujo-col-packing-list", "Pack the charger")
+		assert.Contains(t, h.wantRow("collections", "bujo-collections", "Packing list")["detail"], "Pack the charger")
+		// A record, seen in the collection's detail.
+		done(composeOn("collections", "bujo-rec-gifts", "who: Rex; what: A ball"))
+		h.wantRow("collections", "bujo-rec-gifts", "what: A ball; who: Rex")
+		assert.Contains(t, h.wantRow("collections", "bujo-collections", "Gifts")["detail"], "**what**: A ball · **who**: Rex")
+		// A line that is no record fails with bujo's reason, kept on the
+		// compose line's row for the client to show.
+		bad := composeOn("collections", "bujo-rec-gifts", "who: Rex; a ball")
+		require.Equal(t, true, bad["ok"])
+		assert.Equal(t, "failed", bad["state"])
+		assert.Contains(t, bad["error"], "has no colon")
+		assert.Nil(t, h.row("collections", "bujo-rec-gifts", "who: Rex; a ball"))
+
+		assert.Zero(t, h.provider.GetCallCount(), "the AI provider was called")
+	})
+
 	t.Run("a tool the policy refuses", func(t *testing.T) {
 		h := newBujoHarness(t, bin, map[string]string{"plugin.bujo": "allow", "plugin.bujo.complete": "deny"}, renew)
 		head := h.head()

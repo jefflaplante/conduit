@@ -212,9 +212,16 @@ func (q *itemQueue) enqueue(e itemEntry) (existing *itemEntry, code string, err 
 		return nil, "", err
 	}
 	defer func() { _ = tx.Rollback() }()
+	// A row is busy while a remove of it waits or runs (and gone once it
+	// is done), and while a plugin's keep on it waits or runs: that call
+	// changes what the row is, so a second gesture made before it has run
+	// would act on the row as it was (a strike after a done fails in the
+	// plugin). Compose lines share one item id and are never busy.
 	rows, err := tx.Query(`SELECT state FROM surface_item_actions
-		WHERE widget_id = ? AND node_id = ? AND item_id = ? AND settled = 0 AND effect = 'remove'
-		AND state IN ('queued', 'claimed', 'done')`, e.WidgetID, e.NodeID, e.ItemID)
+		WHERE widget_id = ? AND node_id = ? AND item_id = ? AND settled = 0
+		AND ((effect = 'remove' AND state IN ('queued', 'claimed', 'done'))
+		  OR (tier = ? AND effect = 'keep' AND action != ? AND state IN ('queued', 'claimed')))`,
+		e.WidgetID, e.NodeID, e.ItemID, itemTierPlugin, surface.ComposeAction)
 	if err != nil {
 		return nil, "", err
 	}
