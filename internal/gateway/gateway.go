@@ -99,6 +99,7 @@ type Gateway struct {
 	skillsManager    *skills.Manager
 	plugins          []*plugins.Plugin // configured plugins, loaded or not (gateway_plugins.go)
 	pluginTiles      pluginTileSet     // home tiles drawn from plugin views (plugin_tiles.go)
+	pluginTimers     pluginTimerSet    // plugin tools called on a timer (plugin_timer.go)
 	channelManager   *channels.Manager
 	scheduler        scheduler.SchedulerInterface
 	compactionEngine *ai.CompactionEngine

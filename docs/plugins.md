@@ -49,6 +49,7 @@ A plugin that fails to load is logged, reported by the `plugins` check of
 | `trusted_output` | false | Skip the untrusted-content envelope around results (see Security). |
 | `tiles` | none | Views to show as home tiles, at most 8 (see Home tiles). Each must be a view the manifest declares. |
 | `page` | first page | The name of the home page the tiles are put on, in the order of `tiles`. The page is made when it is missing. |
+| `tick` | none | `{"tool": "tick", "every_seconds": 60}`: call this tool of the plugin on a timer, every 30 to 3600 seconds (see A timer). |
 | `disabled` | false | Keep the entry without loading it. |
 
 ## Security model
@@ -156,8 +157,15 @@ stdin:
 ```
 
 `origin` is `agent` (a model turn), `tap` (a swipe on a row of the
-plugin's home tile) or `cli` (`conduit plugins call`). `principal` is `owner` or
-`system`.
+plugin's home tile), `cli` (`conduit plugins call`) or `timer` (the
+entry's `tick`). `principal` is `owner` or `system`.
+
+For origin `agent` the context also carries `"interactive": true` when a
+person is in the turn now. It is absent (false) for a scheduled turn, a
+heartbeat, a wake, a turn resumed after a restart and the sub-agents of
+any of those, and for every other origin. A plugin can use it to refuse
+or defer what nobody is there to see: the test is the gateway's own, the
+one that decides whether a turn may change the household space.
 
 stdout:
 
@@ -184,6 +192,29 @@ Prints `{"ok": true, "title": "...", "root": <surface node>}`: a scene for
 rich clients in the surface vocabulary (`Canvas describe`), typically a
 `list` node, or `{"ok": false, "error": "..."}`. Views are read-only: the
 gateway may draw one at any time.
+
+## A timer
+
+A plugin with work that comes due with nobody asking (a schedule, a hold
+that ends) names one of its tools in the entry's `tick`:
+
+```json
+{"name": "acme", "path": "/opt/acme/bin/acme", "tick": {"tool": "tick", "every_seconds": 60}}
+```
+
+The gateway calls the tool every `every_seconds` (30 to 3600) with no
+arguments, origin `timer` and principal `system`.
+
+- A round is skipped, not queued, while any other call of the plugin is
+  running or waiting, and while the gateway is draining. The tool should
+  do whatever is due when it is next called, not count calls.
+- The views the call reports in `changed` are redrawn, like any call's.
+- A failed round (`ok: false`, or a protocol failure) is logged and warns
+  in the `plugins` check of `GET /api/status` until a round succeeds. So
+  does a `tick` naming a tool the plugin does not declare or the entry's
+  `tools` leaves out: that timer never starts.
+- The call does not go through the tool policy table: the owner put it in
+  the config, and the `plugins` section is the owner's alone.
 
 ## Home tiles
 

@@ -49,13 +49,7 @@ var (
 // turn resumed after a restart (review M1). Turns without one (cron,
 // heartbeat, wakes, resumes) may read the household space but never
 // change it, publish, send or unmute.
-func liveTurn(ctx context.Context) bool {
-	o, ok := approval.OriginFrom(ctx)
-	if !ok || !o.Interactive || o.Source == types.WakeSourceRestartResume {
-		return false
-	}
-	return types.WakeSource(ctx) == ""
-}
+func liveTurn(ctx context.Context) bool { return types.LiveTurn(ctx) }
 
 type clientActionKey struct{}
 
