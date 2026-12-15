@@ -68,7 +68,7 @@ var FrameTypes = []string{
 	"shared_get", "shared_item", "shared_items", "shared_list",
 	"shared_result", "stream_delta", "stream_end", "stream_start",
 	"surface_ack", "surface_check", "surface_dismiss", "surface_event",
-	"surface_item_action", "surface_item_result", "surface_item_undo", "surface_compose",
+	"surface_item_action", "surface_item_result", "surface_item_undo", "surface_compose", "surface_board_action",
 	"surface_op", "surface_place", "surface_sync", "surface_view_show",
 	"surface_view_shown", "surface_views", "system", "thread_ack",
 	"thread_archived", "thread_history", "thread_memo_delete",

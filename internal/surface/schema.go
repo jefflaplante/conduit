@@ -96,6 +96,8 @@ const (
 	kindListInput    // the text a list action asks for (list_input.go)
 	kindListCompose  // a list's compose line (list_input.go)
 	kindActionPlugin // an action node's plugin tool call (list_input.go)
+	kindForm         // the fields asked for before a plugin call (action_form.go)
+	kindFlapCompose  // a flapboard's compose field (flapboard_compose.go)
 )
 
 type propSpec struct {
@@ -372,8 +374,11 @@ var specs = map[string]nodeSpec{
 		// and may be drawn as a small square, filled in when on
 		// (list_input.go).
 		"plugin": {kind: kindActionPlugin},
-		"style":  enum(ActionStyleSquare),
-		"on":     boolean(),
+		// Fields the user fills in first, given to the tool as
+		// {{form.<name>}} (action_form.go).
+		"form":  {kind: kindForm},
+		"style": enum(ActionStyleSquare),
+		"on":    boolean(),
 	}},
 	// A home device's state and controls (entity_node.go).
 	"entity": entityNodeSpec,
@@ -618,6 +623,11 @@ func (v *validator) node(n Node, path string, depth int) error {
 	}
 	if typ == "list" {
 		if err := validateList(n, path); err != nil {
+			return err
+		}
+	}
+	if typ == "action" {
+		if err := validateFormUse(n, path); err != nil {
 			return err
 		}
 	}

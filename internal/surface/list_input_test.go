@@ -88,7 +88,7 @@ func TestComposeAndInputExpand(t *testing.T) {
 	if code != "" || !d.Input {
 		t.Fatalf("rewrite: code %q, input %v", code, d.Input)
 	}
-	got, err := ExpandListPlugin(*d.Plugin, "e1", d.Ref, "op-1", "Renew {{item.ref}} now")
+	got, err := ExpandListPlugin(*d.Plugin, "e1", d.Ref, "op-1", "Renew {{item.ref}} now", nil)
 	if err != nil || got["id"] != "7d1f" || got["rewrite"] != "Renew {{item.ref}} now" {
 		t.Fatalf("rewrite args = %v, %v", got, err)
 	}

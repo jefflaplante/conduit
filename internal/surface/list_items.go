@@ -157,6 +157,10 @@ type ListActionDecl struct {
 	// gateway once it has it.
 	Input     bool
 	InputText string
+	// Form is the fields the action asks for first (action_form.go), and
+	// FormValues what the user gave, cleaned, set by the gateway.
+	Form       []FormField
+	FormValues map[string]string
 	// Ref is the row's ref.
 	Ref string
 	// MQTT is the action's publish with its templates as written, and
@@ -292,6 +296,7 @@ func ListAction(root Node, nodeID, itemID, actionID string, shown map[string]boo
 	decl.Plugin = listActionPlugin(action)
 	decl.Options = listOptions(action["options"])
 	_, decl.Input = action["input"]
+	decl.Form = formFields(action)
 	if decl.Agent, _ = action["agent"].(bool); decl.Agent {
 		if decl.Urgency, _ = action["urgency"].(string); decl.Urgency == "" {
 			decl.Urgency = ListUrgencySoon

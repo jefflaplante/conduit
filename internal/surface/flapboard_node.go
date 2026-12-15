@@ -45,6 +45,9 @@ var flapboardNodeSpec = nodeSpec{props: map[string]propSpec{
 	"device":  enum(FlapDevices...),
 	"caption": str(false),
 	"detail":  longText(false),
+	// In a plugin's tile: a field to write a message in, and the buttons
+	// that give it to the plugin (flapboard_compose.go).
+	"compose": {kind: kindFlapCompose},
 }}
 
 func reqIntRng(lo, hi int) propSpec {
@@ -96,6 +99,11 @@ func validateFlapboard(n Node, path string) error {
 	for i, raw := range cells {
 		if row, _ := raw.([]interface{}); len(row) != int(cols) {
 			return verr(fmt.Sprintf("%s.cells[%d]", path, i), "has %d cells, expected %d (`cols`)", len(row), int(cols))
+		}
+	}
+	if _, has := n["compose"]; has {
+		if id, _ := n["id"].(string); id == "" {
+			return verr(path+".id", "is required on a flapboard with `compose`: the client names the board when it sends what was typed")
 		}
 	}
 	return nil

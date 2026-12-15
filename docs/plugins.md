@@ -295,6 +295,45 @@ buttons):
 - Every tool named this way must be registered, or the tile is drawn as
   an error, as for a row action.
 
+### A board to write on, and forms
+
+A `flapboard` node of a tile may carry `compose`: a field under the board
+and up to four buttons, each calling one tool with what was written
+(rich-client.md, Split-flap boards):
+
+```json
+{"type": "flapboard", "id": "draft", "rows": 3, "cols": 15, "cells": [],
+ "compose": {"placeholder": "Write a message", "text": "", "align": "left", "rev": 4,
+   "actions": [
+     {"id": "send", "label": "Send", "style": "primary",
+      "plugin": {"tool": "send", "args": {"text": "{{input.text}}", "align": "{{input.align}}"}}},
+     {"id": "later", "label": "Schedule",
+      "form": {"fields": [{"name": "at", "label": "Time", "kind": "time", "default": "07:00"}]},
+      "plugin": {"tool": "schedule_add", "args": {"text": "{{input.text}}", "at": "{{form.at}}"}}}]}}
+```
+
+- `{{input.text}}` is the message on one line: its lines are joined with
+  the two characters `\n` (a backslash and an n), each cleaned like any
+  typed text, at most 500 characters in all. `{{input.align}}` is `left`
+  or `center`.
+- `text`, `align` and `rev` are your draft. The client shows it when the
+  tile first appears and again whenever `rev` changes; between those it
+  keeps what the owner is typing and does not send it to you. Raise `rev`
+  when a tool changed or emptied the draft, and only then.
+- The client wraps the text to show it on the board as the owner types.
+  Your tool is still the judge: answer `ok: false` with a reason when a
+  message does not fit, and the reason is shown under the field.
+- `form` on an action (a compose action, a row action of a list, or an
+  `action` node) asks for up to six values first: `time` (given to you as
+  24-hour `HH:MM`), `choice` (one of your `options`' values) or `text`.
+  Use each as `{{form.<name>}}` in one argument. The gateway checks every
+  value before it calls you.
+- A list item's `title_style: "mono"` draws its title in the monospaced
+  face, for a row that is board text.
+- A client that cannot draw boards is shown the board as text, without
+  the field, and without the actions that need a form. Keep a tool for
+  each so the assistant can do the same by asking.
+
 ## Writing a plugin
 
 Any language works. In Go, a `conduit` subcommand with three verbs is

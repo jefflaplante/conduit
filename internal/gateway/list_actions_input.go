@@ -170,10 +170,13 @@ func (g *Gateway) runPluginButton(ctx context.Context, client *Client, sessionKe
 		refuse("plugin_refused", text, why)
 		return true
 	}
-	args := make(map[string]interface{}, len(call.Args))
-	for k, v := range call.Args {
-		args[k] = v
+	// A button with a form runs only with every field filled in.
+	form, ok := surface.CleanForm(surface.ActionForm(w.Root, msg.ActionID), msg.Form)
+	if !ok {
+		refuse("bad_input", "Something in the form is missing or not a value it takes; nothing was done", "bad_input")
+		return true
 	}
+	args := surface.ExpandActionPlugin(*call, form)
 	// The call waits for the plugin: off the read loop. It finishes even
 	// if the connection goes away, since the tap was already made.
 	runCtx := context.WithoutCancel(ctx)
