@@ -438,6 +438,49 @@ func TestBujoJournalTiles(t *testing.T) {
 		assert.Zero(t, h.provider.GetCallCount(), "the AI provider was called")
 	})
 
+	t.Run("a strike from the stale tile", func(t *testing.T) {
+		h := newBujoHarness(t, bin, map[string]string{"plugin.bujo": "allow"}, renew)
+		// Moved once is stale here; the move puts an open copy in the
+		// future log, which the Stale tile lists.
+		h.cli("config", "set", "--nag-migrations", "1")
+		h.cli("schedule", h.entry(renew, "list").ID, "--month", "next")
+		h.gw.markAllPluginTiles()
+		h.gw.drawDirtyPluginTiles(context.Background())
+		item, _ := h.wantRow("stale", "bujo-stale", renew)["id"].(string)
+		require.NotEmpty(t, item)
+
+		send := func(op string) map[string]interface{} {
+			drain(h.owner)
+			h.gw.handleSurfaceItemAction(h.owner, &protocol.SurfaceItemAction{
+				Scope: "home", WidgetID: bujoTile("stale"), NodeID: "bujo-stale", ItemID: item, Action: "strike", OpID: op,
+			})
+			return nextOfType(h.t, h.owner, string(protocol.TypeSurfaceItemResult))
+		}
+		op := h.opID()
+		wantResult(t, send(op), true, surface.ItemQueued, "")
+		// While the strike waits out its undo window the row takes no
+		// other gesture: a done made now would run after the strike and
+		// fail in bujo.
+		drain(h.owner)
+		h.gw.handleSurfaceItemAction(h.owner, &protocol.SurfaceItemAction{
+			Scope: "home", WidgetID: bujoTile("stale"), NodeID: "bujo-stale", ItemID: item, Action: "done", OpID: h.opID(),
+		})
+		wantResult(t, nextOfType(h.t, h.owner, string(protocol.TypeSurfaceItemResult)), false, "", "busy")
+		h.finish(op, func() map[string]interface{} { return send(op) })
+
+		// The task is struck in the journal, and the tile the tap came
+		// from was drawn again without it, so it cannot be struck twice.
+		var struck []bujoEntry
+		for _, e := range h.entries("future", "list", "--status", "cancelled") {
+			if e.Text == renew {
+				struck = append(struck, e)
+			}
+		}
+		require.Len(t, struck, 1, "the future copy is not cancelled")
+		assert.Nil(t, h.row("stale", "bujo-stale", renew), "the struck task is still on the Stale tile")
+		assert.Zero(t, h.provider.GetCallCount(), "the AI provider was called")
+	})
+
 	t.Run("a tool the policy refuses", func(t *testing.T) {
 		h := newBujoHarness(t, bin, map[string]string{"plugin.bujo": "allow", "plugin.bujo.complete": "deny"}, renew)
 		head := h.head()

@@ -196,7 +196,10 @@ An entry's `tiles` lists views to show on the owner's home screen:
 Each becomes the tile `plugin.<plugin>.<view>` (`plugin.acme.today`). The
 gateway draws it by running `view`: when it starts, after every successful
 call that reports the view in `changed` (from the agent, a tap or the CLI),
-and every 5 minutes. A drawing whose title and scene are what the tile
+after a tap's call on the tile the tap came from (whatever `changed`
+says), and every 5 minutes. A call should still name in `changed` every
+view whose rows it changed: another tile showing the same entry is drawn
+again only then. A drawing whose title and scene are what the tile
 already shows writes nothing, so a tile the user closed stays closed until
 its content changes. A view that fails, or whose scene does not validate,
 is drawn as a short note saying why, and the `plugins` status check warns.

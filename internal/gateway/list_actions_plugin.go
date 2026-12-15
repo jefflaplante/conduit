@@ -127,6 +127,13 @@ func (g *Gateway) runItemPlugin(ctx context.Context, e itemEntry) error {
 	}
 	g.logger.Info("plugin tool run from a tap", "component", "plugins", "plugin", b.Plugin, "tool", b.Tool,
 		"op_id", e.OpID, "changed", fmt.Sprint(res.Changed))
+	// The tile the tap came from is drawn again too, whatever the call
+	// names in changed: a plugin that leaves it out would otherwise leave
+	// the row in its old look, offering the action it just ran, until the
+	// next refresh.
+	if _, view, ok := surface.ParsePluginTileID(e.WidgetID); ok {
+		g.pluginViewsChanged(b.Plugin, []string{view})
+	}
 	// The tiles the call changed are drawn before the row stops waiting,
 	// so a row that stays (effect keep, with its pending_icon) goes from
 	// its waiting look straight to the new one.
