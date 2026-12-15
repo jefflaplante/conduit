@@ -84,6 +84,7 @@ const (
 	kindMQTT         // an action's fixed MQTT publish (action_mqtt.go)
 	kindEntity       // a home entity id (entity_node.go)
 	kindCamera       // a camera id (camera_node.go)
+	kindFlapCells    // rows of character codes (flapboard_node.go)
 	kindSource       // a live reading of a home entity (source_binding.go)
 	kindListFlags    // the row flags a list action sets (list_node.go)
 	kindListRef      // a list item's handle for the object behind it (list_node.go)
@@ -378,6 +379,8 @@ var specs = map[string]nodeSpec{
 	"entity": entityNodeSpec,
 	// One of the owner's cameras: snapshot and live view (camera_node.go).
 	"camera": cameraNodeSpec,
+	// A split-flap message board, flap by flap (flapboard_node.go).
+	"flapboard": flapboardNodeSpec,
 	// Rows the user reads and opens, with named actions (list_node.go).
 	"list": listNodeSpec,
 }
@@ -615,6 +618,11 @@ func (v *validator) node(n Node, path string, depth int) error {
 	}
 	if typ == "list" {
 		if err := validateList(n, path); err != nil {
+			return err
+		}
+	}
+	if typ == "flapboard" {
+		if err := validateFlapboard(n, path); err != nil {
 			return err
 		}
 	}
