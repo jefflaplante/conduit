@@ -115,10 +115,11 @@ func (g *Gateway) deliverHomeOp(ch surface.HomeChange) int {
 	// A few forms of one op: with or without pages, with or without the
 	// rows' overlay, as stored or as a client that does not know the
 	// journal additions draws it. Each is built once.
-	type form struct{ paged, list, journal bool }
+	// The same for the health nodes (surface.LegacyHealthOp).
+	type form struct{ paged, list, journal, health bool }
 	built := map[form]interface{}{}
 	for _, c := range targets {
-		f := form{paged: c.HomePagesCapable(), list: c.ListCapable(), journal: c.JournalCapable()}
+		f := form{paged: c.HomePagesCapable(), list: c.ListCapable(), journal: c.JournalCapable(), health: c.HealthCapable()}
 		msg, ok := built[f]
 		if !ok {
 			op := ch.Legacy
@@ -130,6 +131,9 @@ func (g *Gateway) deliverHomeOp(ch surface.HomeChange) int {
 			}
 			if !f.journal {
 				op = surface.LegacyListOp(op)
+			}
+			if !f.health {
+				op = surface.LegacyHealthOp(op)
 			}
 			msg = homeOpMessage(op)
 			built[f] = msg
@@ -152,6 +156,9 @@ func (g *Gateway) sendHomeSnapshot(client *Client) {
 	}
 	if !client.JournalCapable() {
 		snap = surface.LegacyListOp(snap)
+	}
+	if !client.HealthCapable() {
+		snap = surface.LegacyHealthOp(snap)
 	}
 	g.sendToClient(client, homeOpMessage(snap))
 }

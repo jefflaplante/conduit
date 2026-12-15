@@ -130,6 +130,14 @@ const CapabilitySurfaceHomePagesV1 = "surface.home.pages.v1"
 // Other clients are sent nothing new.
 const CapabilitySurfaceViewsV1 = "surface.views.v1"
 
+// CapabilitySurfaceHealthV1 is declared by clients that draw the health
+// scene additions (surface/health_nodes.go): `rings`, `spans`, a chart of
+// kind "range" and a chart's `reference` line. Any connection that draws
+// surface ops may declare it. A client that does not is sent those nodes
+// as gauges, key and value pairs and line charts
+// (surface/health_legacy.go).
+const CapabilitySurfaceHealthV1 = "surface.health.v1"
+
 // ClientHello is the first frame a rich client sends. Clients that never
 // send it (the TUI) keep the plain chat protocol and receive no surface ops.
 type ClientHello struct {

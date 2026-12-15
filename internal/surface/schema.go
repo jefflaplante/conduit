@@ -78,6 +78,7 @@ const (
 	kindNumbers
 	kindStrings
 	kindObjects
+	kindObject // one object with the fields of item
 	kindRows
 	kindID
 	kindLink         // an http or https address the client opens in the user's browser
@@ -142,6 +143,9 @@ func intRng(lo, hi int) propSpec {
 }
 func objects(required bool, item map[string]propSpec) propSpec {
 	return propSpec{kind: kindObjects, required: required, item: item}
+}
+func object(required bool, item map[string]propSpec) propSpec {
+	return propSpec{kind: kindObject, required: required, item: item}
 }
 
 // specs is the single source of truth for node types. SchemaDoc and the
@@ -274,16 +278,26 @@ var specs = map[string]nodeSpec{
 		"source":     sourceProp,
 		"sig_digits": sigDigitsProp,
 	}},
+	// `range` and `reference` are the health additions (health_nodes.go).
 	"chart": {props: map[string]propSpec{
-		"kind":     enum("line", "area", "bar"),
+		"kind":     enum("line", "area", "bar", "range"),
 		"title":    str(false),
 		"x_labels": {kind: kindStrings},
 		"series": objects(true, map[string]propSpec{
 			"name":   str(false),
-			"values": {kind: kindNumbers, required: true},
+			"values": {kind: kindNumbers},
+			"low":    {kind: kindNumbers},
+			"high":   {kind: kindNumbers},
 			"tone":   tone(),
 		}),
+		"reference": object(false, map[string]propSpec{
+			"value": num(true),
+			"label": str(false),
+		}),
 	}},
+	// Goal rings and spans of time on lanes (health_nodes.go).
+	"rings": ringsNodeSpec,
+	"spans": spansNodeSpec,
 	"status_list": {props: map[string]propSpec{
 		"items": objects(true, map[string]propSpec{
 			"label":  str(true),
@@ -615,6 +629,20 @@ func (v *validator) node(n Node, path string, depth int) error {
 	}
 	if typ == "list" {
 		if err := validateList(n, path); err != nil {
+			return err
+		}
+	}
+	switch typ {
+	case "chart":
+		if err := validateChart(n, path); err != nil {
+			return err
+		}
+	case "rings":
+		if err := validateRings(n, path); err != nil {
+			return err
+		}
+	case "spans":
+		if err := validateSpans(n, path); err != nil {
 			return err
 		}
 	}

@@ -242,7 +242,11 @@ func (g *Gateway) sendMemberHome(client *Client) {
 	}
 	g.memberHome.mu.Lock()
 	defer g.memberHome.mu.Unlock()
-	g.sendToClient(client, homeOpMessage(g.memberHomeOp(client.TurnPrincipal())))
+	op := g.memberHomeOp(client.TurnPrincipal())
+	if !client.HealthCapable() {
+		op = surface.LegacyHealthOp(op)
+	}
+	g.sendToClient(client, homeOpMessage(op))
 }
 
 // deliverMemberHome sends member pid's home screen to every one of their
@@ -272,13 +276,22 @@ func (g *Gateway) sendMemberHomes(match func(principal.Principal) bool) int {
 	}
 	g.memberHome.mu.Lock()
 	defer g.memberHome.mu.Unlock()
-	msgs := map[string]interface{}{}
+	type form struct {
+		pid    string
+		health bool
+	}
+	msgs := map[form]interface{}{}
 	for _, c := range targets {
 		p := c.TurnPrincipal()
-		msg, ok := msgs[p.ID]
+		f := form{pid: p.ID, health: c.HealthCapable()}
+		msg, ok := msgs[f]
 		if !ok {
-			msg = homeOpMessage(g.memberHomeOp(p))
-			msgs[p.ID] = msg
+			op := g.memberHomeOp(p)
+			if !f.health {
+				op = surface.LegacyHealthOp(op)
+			}
+			msg = homeOpMessage(op)
+			msgs[f] = msg
 		}
 		g.sendToClient(c, msg)
 	}

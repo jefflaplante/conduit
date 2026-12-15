@@ -149,6 +149,25 @@ func (v *validator) prop(ps propSpec, val interface{}, path string) error {
 				return err
 			}
 		}
+	case kindObject:
+		obj, ok := val.(map[string]interface{})
+		if !ok {
+			return verr(path, "must be an object")
+		}
+		for k, iv := range obj {
+			ips, known := ps.item[k]
+			if !known {
+				return verr(path+"."+k, "unknown field (allowed: %s)", keysOf(ps.item))
+			}
+			if err := v.prop(ips, iv, path+"."+k); err != nil {
+				return err
+			}
+		}
+		for k, ips := range ps.item {
+			if _, present := obj[k]; ips.required && !present {
+				return verr(path+"."+k, "is required")
+			}
+		}
 	case kindObjects:
 		arr, ok := val.([]interface{})
 		if !ok {

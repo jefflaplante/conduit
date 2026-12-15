@@ -155,6 +155,21 @@ func (c *Client) setJournalCapable(v bool) {
 	c.mu.Unlock()
 }
 
+// HealthCapable reports whether the client draws the health scene
+// additions (surface.health.v1). The others are sent a form made of
+// nodes they know (surface.LegacyHealthOp).
+func (c *Client) HealthCapable() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.health
+}
+
+func (c *Client) setHealthCapable(v bool) {
+	c.mu.Lock()
+	c.health = v
+	c.mu.Unlock()
+}
+
 func (c *Client) allowItemAction() bool {
 	c.mu.Lock()
 	if c.itemLimit == nil {

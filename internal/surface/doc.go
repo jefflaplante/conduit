@@ -17,7 +17,7 @@ import (
 var nodeSummaries = map[string]string{
 	"action":      "a button that sends its action_id back to you as a user turn, or publishes a fixed MQTT message",
 	"camera":      "one of the owner's cameras: its current picture, live view on a tap",
-	"chart":       "a line, bar or area chart of number series",
+	"chart":       "a line, bar or area chart of number series, or a low-to-high range by point, with an optional reference line",
 	"checklist":   "a to-do list the user ticks off on a home tile",
 	"divider":     "a thin rule between sections",
 	"entity":      "a home device (light, switch, cover, lock, sensor, scene, script) with its live state and controls",
@@ -37,7 +37,9 @@ var nodeSummaries = map[string]string{
 	"panel":       "a titled box around children",
 	"path":        "a small vector drawing from SVG path data",
 	"progress":    "a bar for a fraction done",
+	"rings":       "one to three concentric rings, each a value against its goal",
 	"spacer":      "empty room between nodes",
+	"spans":       "stretches of time on labelled lanes (sleep stages, shifts, outages)",
 	"spark":       "a tiny trend line, or the recent trend of a live home device reading (source)",
 	"stack":       "children in a column or a row",
 	"status_list": "items each with a state: ok, warn, crit",
@@ -64,6 +66,9 @@ var nodeNotes = map[string]string{
 	"metric":    "`size` \"s\" is a compact reading drawn as one row (icon, label, value) for a grid of several, two to a row on a home tile; `icon` draws a weather symbol beside the value. With `source` {entity, attribute?} it shows a home device's live reading instead: `entity` is the device's entity id, `attribute` one of its attributes (a-z, 0-9, _; up to 40 characters), and without `attribute` its state. The gateway and the client keep it current without you; `value` is then optional and, when given, is what shows until the reading arrives or while the device is unavailable. A source is display only: it never makes the device controllable (use an entity node for a control). An attribute binding shows no unit unless you set `unit`. `sig_digits` N (a whole number, 1 to 15) rounds a numeric value to N significant digits on the client (17.4375 at 3 shows 17.4; zeros are kept, so 1.5 shows 1.50 and the width holds while a reading ticks); use it for live readings with noisy precision. It applies to the live reading and to a `value` that is a number; text such as \"SW 18\" or \"85%\" is left as it is. Example: {\"type\": \"metric\", \"label\": \"Flow\", \"source\": {\"entity\": \"sensor.water_flow\"}}.",
 	"gauge":     "Set min and max for the dial. With `source` {entity, attribute?} it shows a home device's live reading instead: `entity` is the device's entity id, `attribute` one of its attributes (a-z, 0-9, _; up to 40 characters), and without `attribute` its state. The gateway and the client keep it current without you; `value` is then optional and, when given, is what shows until the reading arrives or while the device is unavailable. A source is display only: it never makes the device controllable (use an entity node for a control). An attribute binding shows no unit unless you set `unit`. `sig_digits` N (a whole number, 1 to 15) rounds the number drawn in the dial to N significant digits on the client (the dial itself follows the exact value); use it for live readings with noisy precision. Example: {\"type\": \"gauge\", \"label\": \"Hallway\", \"min\": 10, \"max\": 30, \"source\": {\"entity\": \"climate.hallway\", \"attribute\": \"temperature\"}}.",
 	"spark":     "`values` is the series, oldest first. With `source` {entity, attribute?} it shows a home device's live reading instead: `entity` is the device's entity id, `attribute` one of its attributes (a-z, 0-9, _; up to 40 characters), and without `attribute` its state. The gateway and the client keep it current without you; `values` is then optional and, when given, is what shows until the reading arrives or while the device is unavailable. A source is display only: it never makes the device controllable (use an entity node for a control). Bound to the state, it starts with the readings the gateway has kept (up to 120) and grows as the reading changes; bound to an attribute, it starts from the current reading. `sig_digits` N (a whole number, 1 to 15) rounds the latest value shown beside the line to N significant digits on the client; the line itself uses the readings as they are. Example: {\"type\": \"spark\", \"label\": \"Power\", \"source\": {\"entity\": \"sensor.desk_plug_power\"}}.",
+	"chart":     "Each series gives `values`, one per x label. `kind` \"range\" draws a band instead: each series gives `low` and `high` (the same length), and may give `values` as the middle line. `reference` {value, label?} draws one horizontal line across the chart at that value (a goal, a baseline, a limit). A client that does not know them is sent the low, middle and high as three lines, without the reference line.",
+	"rings":     "`rings` lists one to three rings, outermost first: label, value and goal in the same unit, optional `unit` and `tone`. A ring fills to value/goal and goes round again past the goal; a goal of 0 draws an empty ring. `size` \"s\" for a row of several, \"m\" (default) for a tile's main figure. A client that does not know rings is sent one gauge per ring.",
+	"spans":     "`lanes` lists one to six rows (id, label, optional tone), top to bottom. `from` and `to` are the edges of the time axis and every span {lane, from, to} is a stretch on one lane; all times are RFC 3339 with an offset (2026-01-06T22:40:00-08:00). Up to 200 spans; a span outside the axis is cut to it. `ticks` (up to 8) are labels spread evenly under the axis, first at `from` and last at `to`. Display only: nothing in it can be tapped. A client that does not know spans is sent the total time on each lane as key and value pairs.",
 	"path":      "shapes[].d is SVG path data limited to the commands M L H V C Q Z (absolute or relative), drawn in a width x height box.",
 	"template":  "Optional: it asks the client for one of its own ready-made layouts by `name` and fills it with children that each carry `slot`; Canvas action=templates lists what the attached client offers. A client that lacks the template just stacks the children, so never depend on one.",
 	"text":      "For a single line or label, shaped with style, size, weight, italic and align. For prose use markdown.",
@@ -321,6 +326,8 @@ func describeKind(ps propSpec) string {
 		return "[string]"
 	case kindRows:
 		return "[[string]]"
+	case kindObject:
+		return "{" + describeProps(ps.item) + "}"
 	case kindObjects:
 		return "[{" + describeProps(ps.item) + "}]"
 	}

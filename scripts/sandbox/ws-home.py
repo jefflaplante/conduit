@@ -65,6 +65,19 @@ def buttons(node):
         yield from buttons(child)
 
 
+def node_types(node, out=None):
+    """Counts the node types under node: 'grid 2, gauge 3'."""
+    out = {} if out is None else out
+    if isinstance(node, dict):
+        name = node.get("type", "?")
+        if name == "chart":
+            name = "chart(" + node.get("kind", "line") + (", reference" if "reference" in node else "") + ")"
+        out[name] = out.get(name, 0) + 1
+        for child in node.get("children") or []:
+            node_types(child, out)
+    return out
+
+
 def rows(widget):
     found = list(lists(widget.get("root")))
     out = []
@@ -82,9 +95,11 @@ def main():
     ap.add_argument("--dir", required=True, help="the sandbox directory")
     ap.add_argument("--port", type=int, help="default: the port in DIR/config.json")
     ap.add_argument("--v1", action="store_true", help="do not declare surface.list.v2")
+    ap.add_argument("--no-health", action="store_true", help="do not declare surface.health.v1")
     sub = ap.add_subparsers(dest="cmd", required=True)
     t = sub.add_parser("tiles")
     t.add_argument("--all", action="store_true")
+    t.add_argument("--nodes", action="store_true", help="list each tile's node types in place of its rows")
     s = sub.add_parser("swipe")
     s.add_argument("widget")
     s.add_argument("item")
@@ -109,7 +124,8 @@ def main():
                                      header=[f"Authorization: Bearer {token}"], timeout=5)
     ws.send(json.dumps({"type": "client_hello", "client": "sandbox-test", "version": "1",
                         "capabilities": ["surface.v1", "surface.home.v1", "surface.home.pages.v1", "surface.list.v1"]
-                        + ([] if args.v1 else ["surface.list.v2"])}))
+                        + ([] if args.v1 else ["surface.list.v2"])
+                        + ([] if args.no_health else ["surface.health.v1"])}))
     tiles, pages = {}, {}
     for f in frames(ws, 3):
         if f.get("type") == "surface_op" and f.get("scope") == "home" and f.get("op") == "snapshot":
@@ -123,7 +139,10 @@ def main():
         for wid, w in sorted(tiles.items()):
             if args.all or wid.startswith("plugin."):
                 where = f'{pages.get(w.get("page"), w.get("page") or "-")} #{w.get("order", "-")}'
-                print(f'{wid} | {where} | {w.get("title", "")} | {rows(w)}')
+                shown = rows(w)
+                if args.nodes:
+                    shown = ", ".join(f"{k} {n}" for k, n in sorted(node_types(w.get("root")).items()))
+                print(f'{wid} | {where} | {w.get("title", "")} | {shown}')
         return
 
     w = tiles.get(args.widget)

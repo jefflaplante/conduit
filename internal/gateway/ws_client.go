@@ -64,6 +64,7 @@ type Client struct {
 	views             bool                    // owner surface client that declared surface.views.v1 (rich_client_views.go)
 	list              bool                    // home client that declared surface.list.v1 (list_actions.go)
 	listV2            bool                    // also declared surface.list.v2: lists go out as stored (surface/list_legacy.go)
+	health            bool                    // declared surface.health.v1: rings, spans and range charts go out as stored (surface/health_legacy.go)
 	itemLimit         *ratelimit.TokenBuckets // bounds its surface_item_action frames; made on first use
 	cameras           bool                    // owner surface client that declared "cameras.v1" (cameras.go)
 	entities          bool                    // owner surface client that declared "entities" (rich_client_entities.go)
