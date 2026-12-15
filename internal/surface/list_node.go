@@ -34,6 +34,9 @@ import (
 var ListIcons = []string{
 	"archive", "trash", "clock", "bell", "flag", "envelope", "envelope-open", "reply",
 	"pin", "check", "star", "folder", "mute", "eye", "more", "undo",
+	// The bullets and signifiers of a journal (list_gestures.go).
+	"bujo-task", "bujo-done", "bujo-migrated", "bujo-scheduled", "bujo-struck",
+	"bujo-event", "bujo-note", "bujo-priority", "bujo-inspiration", "bujo-explore",
 }
 
 // ListEffects are what an action does to its row: remove takes the row out,
@@ -78,9 +81,17 @@ var listNodeSpec = nodeSpec{props: map[string]propSpec{
 		"plugin":    {kind: kindListPlugin},
 		"agent":     boolean(),
 		"urgency":   enum(ListUrgencies...),
+		// The row's icon while a keep waits, and the choices the user is
+		// given after the gesture (list_gestures.go).
+		"pending_icon": enum(ListIcons...),
+		"options":      {kind: kindListOptions},
 	}),
 	"leading":  {kind: kindStrings},
 	"trailing": {kind: kindStrings},
+	// Action ids offered when a row is held, beside its sides, and the
+	// stops of the row's slider in order (list_gestures.go).
+	"menu":   {kind: kindStrings},
+	"slider": {kind: kindStrings},
 	"items": objects(true, map[string]propSpec{
 		"id":       {kind: kindID, required: true},
 		"title":    str(true),
@@ -97,6 +108,14 @@ var listNodeSpec = nodeSpec{props: map[string]propSpec{
 		"ref":      {kind: kindListRef},
 		"leading":  {kind: kindStrings},
 		"trailing": {kind: kindStrings},
+		// A journal row (list_gestures.go): marks before the icon, a line
+		// through the title, a nesting depth, the action a tap on the icon
+		// runs, and the row's own hold menu.
+		"signifiers": {kind: kindListIcons},
+		"struck":     boolean(),
+		"indent":     intRng(0, ListMaxIndent),
+		"tap":        {kind: kindID},
+		"menu":       {kind: kindStrings},
 	}),
 	"empty":    str(false),
 	"max_rows": rng(false, 1, 50),
@@ -242,6 +261,9 @@ func validateList(n Node, path string) error {
 	if err := edges(n, path); err != nil {
 		return err
 	}
+	if err := validateListGestures(n, path, declared); err != nil {
+		return err
+	}
 	if text, _ := n["action_instructions"].(string); len([]rune(text)) > MaxListActionInstructions {
 		return verr(path+".action_instructions", "is longer than %d characters", MaxListActionInstructions)
 	}
@@ -256,6 +278,9 @@ func validateList(n Node, path string) error {
 		}
 		seen[id] = struct{}{}
 		if err := edges(it, ipath); err != nil {
+			return err
+		}
+		if err := validateItemGestures(it, ipath, declared); err != nil {
 			return err
 		}
 		if _, hasRef := it["ref"]; !hasRef && len(usesRef) > 0 {

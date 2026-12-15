@@ -233,7 +233,17 @@ plugin's tools with no model turn:
   5 s undo window. It is never retried: a call that timed out may have done
   its work. A tool failure (`ok: false`) marks the row failed with the
   plugin's `error` as the reason; any other failure with the generic reason.
-- A success that reports the view `changed` redraws the tile.
+- A success that reports the view `changed` redraws the tile, before the
+  row stops waiting. With effect `keep` and a `pending_icon` the row
+  stays in place, shows that icon while the call runs, and then shows
+  whatever the new drawing gives it.
+- An action may carry `options`: 1 to 8 choices `{label, args?}` the user
+  is given after the gesture. The chosen `args` (checked like `args`) are
+  laid over the action's own, so one "Later" action can offer "Next
+  week", three months and "Someday".
+- A row runs an action by more than a swipe: an item's `tap` (a tap on
+  its icon), the list's `menu` (a held row's menu) and `slider` (drag the
+  icon to a stop). See rich-client.md, More gestures.
 
 ## Writing a plugin
 

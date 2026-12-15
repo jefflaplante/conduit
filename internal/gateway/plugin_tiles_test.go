@@ -59,9 +59,16 @@ type pluginTileHarness struct {
 // policy table classes, and draws its tiles once.
 func newPluginTileHarness(t *testing.T, tiles []string, classes map[string]string) *pluginTileHarness {
 	t.Helper()
+	return newPluginTileHarnessWith(t, taskPlugin, tiles, classes)
+}
+
+// newPluginTileHarnessWith is newPluginTileHarness with script as the
+// plugin.
+func newPluginTileHarnessWith(t *testing.T, script string, tiles []string, classes map[string]string) *pluginTileHarness {
+	t.Helper()
 	h := &pluginTileHarness{listHarness: newListHarness(t), dir: t.TempDir()}
 	path := filepath.Join(h.dir, "acme")
-	if err := os.WriteFile(path, []byte(taskPlugin), 0o700); err != nil {
+	if err := os.WriteFile(path, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	h.writeTasks("t1 Water plants\nt2 Call Rex\n")

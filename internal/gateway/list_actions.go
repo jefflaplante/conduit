@@ -248,6 +248,10 @@ func (g *Gateway) handleSurfaceItemAction(client *Client, msg *protocol.SurfaceI
 		refuse(code)
 		return
 	}
+	if !decl.Choose(msg.Option) {
+		refuse(surface.ItemCodeBadOption)
+		return
+	}
 	tier, binding, code, why := g.planItemHandler(decl, msg.WidgetID, msg.ItemID, opID)
 	audit.tier = tier
 	if code != "" {

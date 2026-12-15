@@ -83,15 +83,22 @@ func validateListPlugin(val interface{}, path string) error {
 	if !present {
 		return nil
 	}
+	return validatePluginArgs(raw, path+".args")
+}
+
+// validatePluginArgs checks the arguments of a plugin call: up to
+// maxListPluginArgs of them, each a string (which may carry the row
+// templates), a number, true, false or null.
+func validatePluginArgs(raw interface{}, path string) error {
 	args, ok := raw.(map[string]interface{})
 	if !ok {
-		return verr(path+".args", "must be an object")
+		return verr(path, "must be an object")
 	}
 	if len(args) > maxListPluginArgs {
-		return verr(path+".args", "has %d arguments, at most %d", len(args), maxListPluginArgs)
+		return verr(path, "has %d arguments, at most %d", len(args), maxListPluginArgs)
 	}
 	for k, v := range args {
-		apath := path + ".args." + k
+		apath := path + "." + k
 		if !pluginWordRe.MatchString(k) {
 			return verr(apath, "is not an argument name (lower-case letters, digits and _)")
 		}

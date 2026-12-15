@@ -34,6 +34,9 @@ type SurfaceItemAction struct {
 	ItemID   string `json:"item_id"`
 	Action   string `json:"action"`
 	OpID     string `json:"op_id"`
+	// Option is the index of the choice the user picked, for an action
+	// that declares `options` (and only for one).
+	Option *int `json:"option,omitempty"`
 }
 
 // SurfaceItemUndo takes back the action OpID while it is still waiting
@@ -85,8 +88,8 @@ type SurfaceItemResult struct {
 	// taken back with surface_item_undo. 0: it cannot.
 	UndoMS int64 `json:"undo_ms,omitempty"`
 	// Code when OK is false: invalid_request, forbidden, unknown_item,
-	// unknown_action, not_offered, busy, rate_limited, draining, too_late,
-	// unknown_op, unavailable.
+	// unknown_action, not_offered, bad_option, busy, rate_limited, draining,
+	// too_late, unknown_op, unavailable.
 	Code string `json:"code,omitempty"`
 }
 

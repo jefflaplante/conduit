@@ -281,8 +281,44 @@ A `list` node is rows the user reads and opens, like a mail list
 | `items[].ref` | The agent's handle for the object behind the row, such as a message id: 1 to 200 characters of letters, digits and `_ . : @ = -`. |
 | `actions[]` | `id` (unique), `label`, optional `icon`, `tone`, `effect` (`remove`, `keep` or `set`), `confirm`. `set` is `{unread?, flagged?}` (booleans), required with effect `set` and refused without it; `alt_label` and `alt_icon` name a `set` action on a row already in that state. Exactly one handler is required (see Row actions): `local: true`, `mqtt` `{topic, payload}`, `chain` `"name"`, `agent: true`, or, in a plugin's tile only, `plugin` `{tool, args}`. `undo: false` skips the 5 second undo window. A list with actions needs a node `id`. |
 | `leading`, `trailing` | Action ids shown by a swipe to the right and to the left, at most 3 each, the first being the full-swipe default. Every id must name a declared action. On an item they replace the list's for that row; `[]` means none. A list that declares actions and names neither side shows its first 3 actions on the trailing side, in the order declared. |
+| `items[].tap` | An action id run when the user taps the row's icon. |
+| `items[].signifiers`, `struck`, `indent` | A journal row: up to 3 icons drawn before the row's own, a line through the title, and a nesting depth of 0 to 2. |
+| `menu` | Up to 8 more action ids for the menu a held row shows, after those of its sides. On an item it replaces the list's for that row; `[]` means none. |
+| `slider` | Up to 5 action ids, in order: the stops of the row's slider (see More gestures). |
+| `actions[].pending_icon` | With effect `keep` only: the icon the row shows in place of its own while the action waits and runs. |
+| `actions[].options` | 1 to 8 choices `{label, args?}` the user is given after the gesture, for an action with a `plugin` handler. The chosen `args` are laid over the plugin's. |
 | `empty` | Shown when there are no rows. |
 | `max_rows` | 1 to 50 (default 6; the client uses 4 on a phone). A longer list scrolls inside its own box, as it does past the layout prop `height`. |
+
+#### More gestures
+
+A swipe is one way to run a row's action. A list may offer three more
+(`surface/list_gestures.go`); each runs a declared action through the
+same queue, with the same frame, undo window and refusals:
+
+- **Tap.** An item's `tap` names the action a tap on its icon runs.
+- **Hold.** The menu of a held row lists the actions of its sides, then
+  those of `menu` (the item's own, else the list's).
+- **Slider.** With `slider`, the user drags the row's icon along the row.
+  The stops are the slider's action ids that the row offers some other way
+  (a side, its tap, its menu), in the slider's order; letting go on a stop
+  runs it, letting go at the start runs nothing. A row with no stop has no
+  slider.
+
+A row offers an action when one of its sides, its `tap` or its hold menu
+names it; `slider` alone offers nothing. An action with `options` is sent
+with the index of the user's choice: `"option": 1` in
+`surface_item_action`. The gateway lays that choice's `args` over the
+action's plugin `args` before it fills the templates in. A frame without
+`option` for such an action, with one out of range, or with one for an
+action that has no options, is refused with `bad_option`.
+
+While a `keep` action waits and runs, its row shows the action's
+`pending_icon` in place of its own icon (the overlay's `pending` names
+the action). In a plugin's tile the gateway draws the tile again from the
+plugin before the row stops waiting, so the row goes from the waiting
+icon straight to its new look, and a finished plugin action leaves no
+`done` mark on the row: the tile itself shows what happened.
 
 #### Row actions
 
@@ -468,7 +504,7 @@ declared `surface.home.v1`) sends:
 
 | Frame | Direction | Meaning |
 |---|---|---|
-| `surface_item_action` | client → gateway | `{scope: "home", widget_id, node_id, item_id, action, op_id}`. `op_id` is a UUID the client makes for this one gesture; `node_id` is the list's `id`. |
+| `surface_item_action` | client → gateway | `{scope: "home", widget_id, node_id, item_id, action, op_id, option?}`. `op_id` is a UUID the client makes for this one gesture; `node_id` is the list's `id`; `option` is the index of the choice picked, for an action with `options`. |
 | `surface_item_undo` | client → gateway | `{op_id}`: take the action back. It works until the action starts. |
 | `surface_item_result` | gateway → client | `{op_id, ok, state?, entry_state?, undo_ms?, code?}`. Every action and undo frame is answered with one. |
 
@@ -489,7 +525,8 @@ A refusal has `ok: false`, a `code` and no other effect:
 | `invalid_request` | A malformed id, an `op_id` that is not a UUID, or a scope other than `home`. |
 | `unknown_item` | No such tile, list or row, or the row is already removed. |
 | `unknown_action` | The list declares no such action. |
-| `not_offered` | The action is declared but on neither side of this row. |
+| `not_offered` | The action is declared but on neither side of this row, and is not its `tap` or in its hold menu. |
+| `bad_option` | The action has `options` and the frame's `option` is missing or names none of them, or the action has none and the frame carries one. |
 | `busy` | A remove is already waiting on the row. |
 | `rate_limited` | Over 30 at once, then 10 a second, on this connection. |
 | `draining` | The gateway is restarting. An undo, and a resend of a known `op_id`, are still answered. |
@@ -586,7 +623,10 @@ action ids and a tap on one never becomes a turn. The usual limits apply
 node is built in, so a household member's tiles may use it. Icons for
 actions and items are a closed list of their own (`surface.ListIcons`):
 `archive`, `trash`, `clock`, `bell`, `flag`, `envelope`, `envelope-open`,
-`reply`, `pin`, `check`, `star`, `folder`, `mute`, `eye`, `more`, `undo`.
+`reply`, `pin`, `check`, `star`, `folder`, `mute`, `eye`, `more`, `undo`,
+and the bullets and marks of a journal: `bujo-task`, `bujo-done`,
+`bujo-migrated`, `bujo-scheduled`, `bujo-struck`, `bujo-event`,
+`bujo-note`, `bujo-priority`, `bujo-inspiration`, `bujo-explore`.
 
 ### Actions that publish MQTT directly
 

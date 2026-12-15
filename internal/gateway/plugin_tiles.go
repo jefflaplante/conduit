@@ -45,7 +45,10 @@ type pluginTileState struct {
 
 // pluginTileSet keeps the configured tiles and their redraw loop.
 type pluginTileSet struct {
-	mu     sync.Mutex
+	mu sync.Mutex
+	// drawMu makes draws one at a time: the loop's and the one a swipe
+	// waits for (list_actions_plugin.go).
+	drawMu sync.Mutex
 	tiles  []pluginTile
 	dirty  map[string]bool
 	state  map[string]pluginTileState
@@ -168,6 +171,8 @@ func (g *Gateway) markAllPluginTiles() {
 // config order.
 func (g *Gateway) drawDirtyPluginTiles(ctx context.Context) {
 	ts := &g.pluginTiles
+	ts.drawMu.Lock()
+	defer ts.drawMu.Unlock()
 	ts.mu.Lock()
 	var todo []pluginTile
 	for _, t := range ts.tiles {

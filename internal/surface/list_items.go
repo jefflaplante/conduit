@@ -161,6 +161,9 @@ type ListActionDecl struct {
 	// Plugin is the plugin tool the action calls, with its templates as
 	// written (only in a plugin's tile, list_plugin.go).
 	Plugin *ListPluginCall
+	// Options are the choices the user is given after the gesture
+	// (list_gestures.go); Choose lays the picked one over Plugin.
+	Options []ListOption
 	// Agent: the action waits for the agent (gateway/list_actions_agent.go),
 	// and Urgency is how long it may wait: now, soon or lazy.
 	Agent   bool
@@ -264,17 +267,7 @@ func ListAction(root Node, nodeID, itemID, actionID string, shown map[string]boo
 	if action == nil {
 		return decl, ItemCodeUnknownAction
 	}
-	// The row's own sides, where it names them, replace the list's.
-	offered := false
-	for _, side := range []string{"leading", "trailing"} {
-		ids, own := stringsOf(item[side])
-		if !own {
-			ids = listSide(list, side)
-		}
-		if contains(ids, actionID) {
-			offered = true
-		}
-	}
+	offered := rowOffers(list, item, actionID)
 	if !offered {
 		return decl, ItemCodeNotOffered
 	}
@@ -292,6 +285,7 @@ func ListAction(root Node, nodeID, itemID, actionID string, shown map[string]boo
 	decl.MQTT = listActionMQTT(action)
 	decl.Chain, _ = action["chain"].(string)
 	decl.Plugin = listActionPlugin(action)
+	decl.Options = listOptions(action["options"])
 	if decl.Agent, _ = action["agent"].(bool); decl.Agent {
 		if decl.Urgency, _ = action["urgency"].(string); decl.Urgency == "" {
 			decl.Urgency = ListUrgencySoon
