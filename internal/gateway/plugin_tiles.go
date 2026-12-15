@@ -209,9 +209,9 @@ func (g *Gateway) drawDirtyPluginTiles(ctx context.Context) {
 // drawPluginTile draws one tile: the plugin's view, or a short note of
 // why it cannot be shown. It returns that reason.
 func (g *Gateway) drawPluginTile(ctx context.Context, t pluginTile) error {
-	title, root, why := g.renderPluginView(ctx, t)
+	title, root, span, why := g.renderPluginView(ctx, t)
 	if why == nil {
-		why = g.putPluginTile(t, title, root)
+		why = g.putPluginTile(t, title, root, span)
 		if why == nil {
 			return nil
 		}
@@ -219,7 +219,7 @@ func (g *Gateway) drawPluginTile(ctx context.Context, t pluginTile) error {
 	}
 	note := surface.Node{"type": "text", "style": "caption",
 		"value": clipRunes(fmt.Sprintf("%s: %v", t.plugin, why), 1000)}
-	if err := g.putPluginTile(t, title, note); err != nil {
+	if err := g.putPluginTile(t, title, note, span); err != nil {
 		g.logger.Error("plugin tile could not be drawn", "component", "plugins", "tile", t.id, "error", err)
 	}
 	return why
@@ -228,10 +228,10 @@ func (g *Gateway) drawPluginTile(ctx context.Context, t pluginTile) error {
 // renderPluginView runs the view and checks what only the gateway knows:
 // the plugin is loaded, declares the view, and every tool the view's rows
 // call is one it registers.
-func (g *Gateway) renderPluginView(ctx context.Context, t pluginTile) (string, surface.Node, error) {
-	title := t.view
+func (g *Gateway) renderPluginView(ctx context.Context, t pluginTile) (title string, root surface.Node, span int, err error) {
+	title = t.view
 	if !t.p.Loaded() {
-		return title, nil, fmt.Errorf("the plugin is not loaded: %v", t.p.Err)
+		return title, nil, 0, fmt.Errorf("the plugin is not loaded: %v", t.p.Err)
 	}
 	for _, v := range t.p.Manifest.Views {
 		if v.Name == t.view && v.Title != "" {
@@ -239,42 +239,47 @@ func (g *Gateway) renderPluginView(ctx context.Context, t pluginTile) (string, s
 		}
 	}
 	if !t.p.HasView(t.view) {
-		return title, nil, fmt.Errorf("the plugin declares no view %q", t.view)
+		return title, nil, 0, fmt.Errorf("the plugin declares no view %q", t.view)
 	}
 	vctx, cancel := context.WithTimeout(ctx, time.Duration(t.p.Entry.Timeout())*time.Second+pluginTileDrawTimeout)
 	defer cancel()
 	res, err := t.p.View(vctx, t.view)
 	if err != nil {
-		return title, nil, err
+		return title, nil, 0, err
 	}
 	if !res.OK {
-		return title, nil, fmt.Errorf("%s", res.Error)
+		return title, nil, 0, fmt.Errorf("%s", res.Error)
 	}
 	if res.Title != "" {
 		title = clipRunes(res.Title, 120)
 	}
-	var root surface.Node
 	if err := json.Unmarshal(res.Root, &root); err != nil || root == nil {
-		return title, nil, fmt.Errorf("the view's root is not a JSON object")
+		return title, nil, 0, fmt.Errorf("the view's root is not a JSON object")
 	}
 	for _, c := range surface.ListPluginTools(root) {
 		if _, ok := t.p.EnabledTool(c.Tool); !ok {
-			return title, nil, fmt.Errorf("%s calls tool %q, which the plugin does not register", c.Path, c.Tool)
+			return title, nil, 0, fmt.Errorf("%s calls tool %q, which the plugin does not register", c.Path, c.Tool)
 		}
 	}
-	return title, root, nil
+	// A width the view asks for; anything else leaves the usual one.
+	if res.Span >= 1 && res.Span <= surface.MaxHomeSpan {
+		span = res.Span
+	}
+	return title, root, span, nil
 }
 
 // putPluginTile stores the tile unless it already shows exactly this.
-func (g *Gateway) putPluginTile(t pluginTile, title string, root surface.Node) error {
+func (g *Gateway) putPluginTile(t pluginTile, title string, root surface.Node, span int) error {
 	if w, ok := g.surface.HomeWidget(t.id); ok && w.Title == title && sameNode(w.Root, root) {
 		return nil
 	}
 	w := &surface.Widget{ID: t.id, Title: title, Root: root}
 	if _, exists := g.surface.HomeWidget(t.id); !exists {
-		// A new tile starts on the entry's page, in the entry's order.
-		// Afterwards its place is the owner's to change.
+		// A new tile starts on the entry's page, in the entry's order,
+		// as wide as its view asks. Afterwards its place and width are
+		// the owner's to change.
 		w.Page, w.Order = g.pluginTilePlace(t.id)
+		w.Span = span
 	}
 	_, err := g.surface.ApplyHome(&surface.Op{Op: surface.OpWidgetPut, PluginDraw: t.plugin, BuiltinOnly: true, Widget: w})
 	return err
