@@ -2,12 +2,17 @@
 """ws-home.py: act as a rich client's home screen against a sandbox gateway.
 
     ws-home.py --dir SANDBOX tiles [--all]
-    ws-home.py --dir SANDBOX swipe WIDGET_ID ITEM_ID ACTION_ID
+    ws-home.py --dir SANDBOX swipe WIDGET_ID ITEM_ID ACTION_ID [--option N] [--text LINE]
+    ws-home.py --dir SANDBOX compose WIDGET_ID LINE
+    ws-home.py --dir SANDBOX button WIDGET_ID ACTION_ID
 
 `tiles` prints the home tiles (plugin tiles only unless --all) with their
-rows. `swipe` sends one surface_item_action on the first list of the tile,
-then prints the result and the item.state / widget.put frames that follow
-for 12 seconds. Needs the websocket-client package (pip install
+rows. `swipe` sends one surface_item_action on the first list of the tile
+(--option for an action with options, --text for one with input),
+`compose` sends a line to the tile's first list with a compose line, and
+`button` taps an action node. Each then prints the result and the
+item.state / widget.put frames that follow for 12 seconds. --v1 connects
+as a client from before surface.list.v2, to see the form it is sent. Needs the websocket-client package (pip install
 websocket-client). See docs/sandbox.md.
 """
 import argparse
@@ -42,17 +47,41 @@ def first_list(node):
     return None
 
 
+def lists(node):
+    if not isinstance(node, dict):
+        return
+    if node.get("type") == "list":
+        yield node
+    for child in node.get("children") or []:
+        yield from lists(child)
+
+
+def buttons(node):
+    if not isinstance(node, dict):
+        return
+    if node.get("type") == "action":
+        yield node
+    for child in node.get("children") or []:
+        yield from buttons(child)
+
+
 def rows(widget):
-    lst = first_list(widget.get("root"))
-    if not lst:
-        return "(no list)"
-    return ", ".join(f'{i["id"]}:{i.get("title", "")[:40]}' for i in lst.get("items", [])) or "(empty)"
+    found = list(lists(widget.get("root")))
+    out = []
+    for lst in found:
+        out.append(", ".join(f'{i["id"]}:{i.get("icon", "")}:{i.get("title", "")[:40]}' for i in lst.get("items", []))
+                   or "(empty)")
+    marks = [f'{b.get("action_id")}{"*" if b.get("on") else ""}' for b in buttons(widget.get("root"))]
+    if marks:
+        out.append("buttons " + " ".join(marks))
+    return " || ".join(out) or "(no list)"
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dir", required=True, help="the sandbox directory")
     ap.add_argument("--port", type=int, help="default: the port in DIR/config.json")
+    ap.add_argument("--v1", action="store_true", help="do not declare surface.list.v2")
     sub = ap.add_subparsers(dest="cmd", required=True)
     t = sub.add_parser("tiles")
     t.add_argument("--all", action="store_true")
@@ -60,6 +89,14 @@ def main():
     s.add_argument("widget")
     s.add_argument("item")
     s.add_argument("action")
+    s.add_argument("--option", type=int)
+    s.add_argument("--text")
+    c = sub.add_parser("compose")
+    c.add_argument("widget")
+    c.add_argument("text")
+    b = sub.add_parser("button")
+    b.add_argument("widget")
+    b.add_argument("action")
     args = ap.parse_args()
 
     d = pathlib.Path(args.dir).expanduser()
@@ -71,11 +108,13 @@ def main():
     ws = websocket.create_connection(f"ws://127.0.0.1:{port}/ws",
                                      header=[f"Authorization: Bearer {token}"], timeout=5)
     ws.send(json.dumps({"type": "client_hello", "client": "sandbox-test", "version": "1",
-                        "capabilities": ["surface.v1", "surface.home.v1", "surface.list.v1"]}))
-    tiles = {}
+                        "capabilities": ["surface.v1", "surface.home.v1", "surface.home.pages.v1", "surface.list.v1"]
+                        + ([] if args.v1 else ["surface.list.v2"])}))
+    tiles, pages = {}, {}
     for f in frames(ws, 3):
         if f.get("type") == "surface_op" and f.get("scope") == "home" and f.get("op") == "snapshot":
             tiles = {w["id"]: w for w in f.get("widgets", [])}
+            pages = {p["id"]: p.get("name", "") for p in f.get("pages") or []}
             break
     if not tiles:
         raise SystemExit("no home snapshot: is surface.enabled true in the sandbox config?")
@@ -83,19 +122,42 @@ def main():
     if args.cmd == "tiles":
         for wid, w in sorted(tiles.items()):
             if args.all or wid.startswith("plugin."):
-                print(f'{wid} | {w.get("title", "")} | {rows(w)}')
+                where = f'{pages.get(w.get("page"), w.get("page") or "-")} #{w.get("order", "-")}'
+                print(f'{wid} | {where} | {w.get("title", "")} | {rows(w)}')
         return
 
     w = tiles.get(args.widget)
-    lst = first_list(w.get("root")) if w else None
-    if not lst:
-        raise SystemExit(f"no tile {args.widget} with a list")
-    ws.send(json.dumps({"type": "surface_item_action", "scope": "home", "widget_id": args.widget,
-                        "node_id": lst.get("id"), "item_id": args.item, "action": args.action,
-                        "op_id": str(uuid.uuid4())}))
+    if not w:
+        raise SystemExit(f"no tile {args.widget}")
+    if args.cmd == "button":
+        ws.send(json.dumps({"type": "surface_event", "action_id": args.action, "widget_id": args.widget,
+                            "request_id": "act_" + str(uuid.uuid4())}))
+    elif args.cmd == "compose":
+        lst = next((l for l in lists(w.get("root")) if l.get("compose")), None)
+        if not lst:
+            raise SystemExit(f"no list with a compose line on {args.widget}")
+        ws.send(json.dumps({"type": "surface_compose", "scope": "home", "widget_id": args.widget,
+                            "node_id": lst.get("id"), "text": args.text, "op_id": str(uuid.uuid4())}))
+    else:
+        lst = next((l for l in lists(w.get("root")) if any(i["id"] == args.item for i in l.get("items", []))),
+                   first_list(w.get("root")))
+        if not lst:
+            raise SystemExit(f"no tile {args.widget} with a list")
+        frame = {"type": "surface_item_action", "scope": "home", "widget_id": args.widget,
+                 "node_id": lst.get("id"), "item_id": args.item, "action": args.action,
+                 "op_id": str(uuid.uuid4())}
+        if args.option is not None:
+            frame["option"] = args.option
+        if args.text is not None:
+            frame["text"] = args.text
+        ws.send(json.dumps(frame))
     for f in frames(ws, 12):
         kind = f.get("type")
-        if kind == "surface_item_result":
+        if kind == "surface_ack":
+            print("ack:", {k: f.get(k) for k in ("ok", "action_id", "widget_id")})
+        elif kind == "error_response":
+            print("error:", {k: f.get(k) for k in ("code", "message", "widget_id")})
+        elif kind == "surface_item_result":
             print("result:", {k: f.get(k) for k in ("ok", "state", "code", "undo_ms") if f.get(k) is not None})
         elif kind == "surface_op" and f.get("scope") == "home" and f.get("op") == "item.state":
             print("item.state", f.get("item_id"), json.dumps(f.get("state")))

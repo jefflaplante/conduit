@@ -38,7 +38,9 @@ need go; need jq; need curl
 [ -n "$DIR" ] || die "--dir is required"
 case "$PORT" in ''|*[!0-9]*) die "--port must be a number" ;; esac
 case "$TOKEN_DAYS" in ''|*[!0-9]*) die "--token-days must be a number" ;; esac
-DIR=$(realpath -m "$DIR")
+# An absolute path for a directory that may not exist yet. `realpath -m`
+# is GNU only, so this also runs on a Mac.
+DIR=$(python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$DIR")
 if [ -e "$DIR" ] && [ -n "$(ls -A "$DIR" 2>/dev/null)" ]; then
   die "$DIR exists and is not empty; pick a new directory"
 fi
@@ -64,7 +66,10 @@ LITERAL=$(jq -r '[paths(strings) as $p | select(($p[-1]|tostring|ascii_downcase)
 [ -z "$LITERAL" ] || die "the ai section holds literal credentials at: $LITERAL (use \${VAR} references)"
 
 # The variables the AI section references, plus any --key.
-mapfile -t VARS < <({ grep -oE '\$\{[A-Za-z_][A-Za-z0-9_]*\}' <<<"$AI" | tr -d '${}'; printf '%s\n' "${KEYS[@]}"; } | grep . | sort -u)
+# (A read loop and the ${A[@]+...} form: bash 3.2, as on a Mac, has no
+# mapfile and treats an empty array as unset.)
+VARS=()
+while IFS= read -r v; do VARS+=("$v"); done < <({ grep -oE '\$\{[A-Za-z_][A-Za-z0-9_]*\}' <<<"$AI" | tr -d '${}'; printf '%s\n' ${KEYS[@]+"${KEYS[@]}"}; } | grep . | sort -u)
 
 umask 077
 mkdir -p "$DIR"/{bin,data,workspace,logs}
@@ -78,9 +83,9 @@ cp "$REPO"/configs/workspace-templates/*.md "$DIR/workspace/"
 # .secrets: only the referenced variables, last value wins, never printed.
 : > "$DIR/.secrets"
 MISSING=()
-for v in "${VARS[@]}"; do
+for v in ${VARS[@]+"${VARS[@]}"}; do
   line=""
-  for f in "${SECRETS[@]}"; do
+  for f in ${SECRETS[@]+"${SECRETS[@]}"}; do
     [ -r "$f" ] || die "cannot read $f"
     l=$(grep -E "^(export[[:space:]]+)?$v=" "$f" | tail -n 1 || true)
     [ -n "$l" ] && line="${l#export }"
@@ -88,7 +93,7 @@ for v in "${VARS[@]}"; do
   if [ -n "$line" ]; then printf '%s\n' "$line" >> "$DIR/.secrets"; else MISSING+=("$v"); fi
 done
 
-PLUGIN_JSON=$(printf '%s\n' "${PLUGINS[@]}" | jq -s 'map(select(. != null))') || die "a --plugin-entry is not JSON"
+PLUGIN_JSON=$(printf '%s\n' ${PLUGINS[@]+"${PLUGINS[@]}"} | jq -s 'map(select(. != null))') || die "a --plugin-entry is not JSON"
 
 jq -n --arg S "$DIR" --argjson port "$PORT" --argjson ai "$AI" --arg tz "$TZ_CFG" \
   --arg tools "$TOOLS" --argjson plugins "$PLUGIN_JSON" '

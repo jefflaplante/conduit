@@ -64,12 +64,14 @@ const (
 // showsOutcome reports whether a row says that this entry was carried out
 // once it is done: the action leaves the row in view and something away
 // from the tile did the work (the agent, a chain, a publish). A local
-// action, and any remove, shows on the row by itself.
+// action, and any remove, shows on the row by itself; so does a plugin's
+// call, whose tile is drawn again from the plugin before the row stops
+// waiting (list_actions_plugin.go).
 func (e itemEntry) showsOutcome() bool {
 	switch e.Tier {
 	case itemTierAgent:
 		return e.Effect != "remove"
-	case itemTierChain, itemTierMQTT, itemTierPlugin:
+	case itemTierChain, itemTierMQTT:
 		return e.Effect != "remove" && e.Effect != "set"
 	}
 	return false

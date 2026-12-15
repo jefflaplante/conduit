@@ -80,16 +80,21 @@ const (
 	kindObjects
 	kindRows
 	kindID
-	kindLink       // an http or https address the client opens in the user's browser
-	kindMQTT       // an action's fixed MQTT publish (action_mqtt.go)
-	kindEntity     // a home entity id (entity_node.go)
-	kindCamera     // a camera id (camera_node.go)
-	kindSource     // a live reading of a home entity (source_binding.go)
-	kindListFlags  // the row flags a list action sets (list_node.go)
-	kindListRef    // a list item's handle for the object behind it (list_node.go)
-	kindListMQTT   // a list action's publish, with row templates (list_handlers.go)
-	kindListChain  // a list action's saved chain (list_handlers.go)
-	kindListPlugin // a list action's plugin tool call (list_plugin.go)
+	kindLink         // an http or https address the client opens in the user's browser
+	kindMQTT         // an action's fixed MQTT publish (action_mqtt.go)
+	kindEntity       // a home entity id (entity_node.go)
+	kindCamera       // a camera id (camera_node.go)
+	kindSource       // a live reading of a home entity (source_binding.go)
+	kindListFlags    // the row flags a list action sets (list_node.go)
+	kindListRef      // a list item's handle for the object behind it (list_node.go)
+	kindListMQTT     // a list action's publish, with row templates (list_handlers.go)
+	kindListChain    // a list action's saved chain (list_handlers.go)
+	kindListPlugin   // a list action's plugin tool call (list_plugin.go)
+	kindListIcons    // a list item's signifiers (list_gestures.go)
+	kindListOptions  // the choices of a list action (list_gestures.go)
+	kindListInput    // the text a list action asks for (list_input.go)
+	kindListCompose  // a list's compose line (list_input.go)
+	kindActionPlugin // an action node's plugin tool call (list_input.go)
 )
 
 type propSpec struct {
@@ -362,6 +367,12 @@ var specs = map[string]nodeSpec{
 		"label":     str(true),
 		"confirm":   str(false),
 		"mqtt":      {kind: kindMQTT},
+		// In a plugin's tile: the button calls one of the plugin's tools,
+		// and may be drawn as a small square, filled in when on
+		// (list_input.go).
+		"plugin": {kind: kindActionPlugin},
+		"style":  enum(ActionStyleSquare),
+		"on":     boolean(),
 	}},
 	// A home device's state and controls (entity_node.go).
 	"entity": entityNodeSpec,

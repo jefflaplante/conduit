@@ -181,8 +181,8 @@ func TestListIconsAndDocs(t *testing.T) {
 			t.Errorf("the list note does not name icon %q", name)
 		}
 	}
-	if len(ListIcons) != 16 {
-		t.Errorf("%d list icons, want 16", len(ListIcons))
+	if len(ListIcons) != 26 {
+		t.Errorf("%d list icons, want 26", len(ListIcons))
 	}
 	for name, text := range map[string]string{"index": SchemaIndex(), "member index": SchemaIndexBuiltin()} {
 		if !strings.Contains(text, "- list: ") || !strings.Contains(text, "lists") {

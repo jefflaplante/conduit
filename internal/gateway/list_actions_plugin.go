@@ -86,7 +86,7 @@ func (g *Gateway) planItemPlugin(decl surface.ListActionDecl, widgetID, itemID, 
 	if code != "" {
 		return itemTierPlugin, "", code, result
 	}
-	args, err := surface.ExpandListPlugin(*decl.Plugin, itemID, decl.Ref, opID)
+	args, err := surface.ExpandListPlugin(*decl.Plugin, itemID, decl.Ref, opID, decl.InputText)
 	if err != nil {
 		return itemTierPlugin, "", protocol.ItemCodeNotAllowed, "plugin_binding"
 	}
@@ -127,5 +127,11 @@ func (g *Gateway) runItemPlugin(ctx context.Context, e itemEntry) error {
 	}
 	g.logger.Info("plugin tool run from a tap", "component", "plugins", "plugin", b.Plugin, "tool", b.Tool,
 		"op_id", e.OpID, "changed", fmt.Sprint(res.Changed))
+	// The tiles the call changed are drawn before the row stops waiting,
+	// so a row that stays (effect keep, with its pending_icon) goes from
+	// its waiting look straight to the new one.
+	if g.surface != nil && g.pluginTiles.wake != nil {
+		g.drawDirtyPluginTiles(ctx)
+	}
 	return nil
 }

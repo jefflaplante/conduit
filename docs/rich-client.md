@@ -281,8 +281,93 @@ A `list` node is rows the user reads and opens, like a mail list
 | `items[].ref` | The agent's handle for the object behind the row, such as a message id: 1 to 200 characters of letters, digits and `_ . : @ = -`. |
 | `actions[]` | `id` (unique), `label`, optional `icon`, `tone`, `effect` (`remove`, `keep` or `set`), `confirm`. `set` is `{unread?, flagged?}` (booleans), required with effect `set` and refused without it; `alt_label` and `alt_icon` name a `set` action on a row already in that state. Exactly one handler is required (see Row actions): `local: true`, `mqtt` `{topic, payload}`, `chain` `"name"`, `agent: true`, or, in a plugin's tile only, `plugin` `{tool, args}`. `undo: false` skips the 5 second undo window. A list with actions needs a node `id`. |
 | `leading`, `trailing` | Action ids shown by a swipe to the right and to the left, at most 3 each, the first being the full-swipe default. Every id must name a declared action. On an item they replace the list's for that row; `[]` means none. A list that declares actions and names neither side shows its first 3 actions on the trailing side, in the order declared. |
+| `items[].tap` | An action id run when the user taps the row's icon. |
+| `items[].signifiers`, `struck`, `indent` | A journal row: up to 3 icons drawn before the row's own, a line through the title, and a nesting depth of 0 to 2. |
+| `menu` | Up to 8 more action ids for the menu a held row shows, after those of its sides. On an item it replaces the list's for that row; `[]` means none. |
+| `slider` | Up to 5 action ids, in order: the stops of the row's slider (see More gestures). |
+| `actions[].pending_icon` | With effect `keep` only: the icon the row shows in place of its own while the action waits and runs. |
+| `actions[].options` | 1 to 8 choices `{label, args?}` the user is given after the gesture, for an action with a `plugin` handler. The chosen `args` are laid over the plugin's. |
+| `actions[].input` | `{placeholder?}`: the user is asked for a line of text before the action runs, for a `plugin` action whose args use `{{input.text}}` (see Typed text and buttons). |
+| `compose` | `{placeholder?, icon?, plugin: {tool, args}}`: a line the user types into under the rows, in a plugin's tile only (see Typed text and buttons). |
 | `empty` | Shown when there are no rows. |
 | `max_rows` | 1 to 50 (default 6; the client uses 4 on a phone). A longer list scrolls inside its own box, as it does past the layout prop `height`. |
+
+#### More gestures
+
+A swipe is one way to run a row's action. A list may offer three more
+(`surface/list_gestures.go`); each runs a declared action through the
+same queue, with the same frame, undo window and refusals:
+
+- **Tap.** An item's `tap` names the action a tap on its icon runs.
+- **Hold.** The menu of a held row lists the actions of its sides, then
+  those of `menu` (the item's own, else the list's).
+- **Slider.** With `slider`, the user drags the row's icon along the row.
+  The stops are the slider's action ids that the row offers some other way
+  (a side, its tap, its menu), in the slider's order; letting go on a stop
+  runs it, letting go at the start runs nothing. A row with no stop has no
+  slider.
+
+A row offers an action when one of its sides, its `tap` or its hold menu
+names it; `slider` alone offers nothing. An action with `options` is sent
+with the index of the user's choice: `"option": 1` in
+`surface_item_action`. The gateway lays that choice's `args` over the
+action's plugin `args` before it fills the templates in. A frame without
+`option` for such an action, with one out of range, or with one for an
+action that has no options, is refused with `bad_option`.
+
+While a `keep` action waits and runs, its row shows the action's
+`pending_icon` in place of its own icon (the overlay's `pending` names
+the action). In a plugin's tile the gateway draws the tile again from the
+plugin before the row stops waiting, so the row goes from the waiting
+icon straight to its new look, and a finished plugin action leaves no
+`done` mark on the row: the tile itself shows what happened.
+
+#### Typed text and buttons
+
+In a plugin's tile ([plugins.md](plugins.md), Home tiles) a tap can give
+one of the plugin's tools a line of the user's own text, or call it from
+a button, still with no agent turn (`surface/list_input.go`,
+`gateway/list_actions_input.go`):
+
+- **Compose line.** A list's `compose` is a text field under its rows.
+  The client sends the line in `surface_compose`
+  `{scope: "home", widget_id, node_id, text, op_id}` and is answered with
+  a `surface_item_result`, like a row action. The gateway queues the call
+  as the row `_compose` of that list (no real row can have that id): the
+  line's `pending`, and its `failed` with the plugin's reason, reach the
+  client as that row's `item.state`. There is no undo window. A client
+  clears its field when the line is sent and puts the text back if it
+  fails. `icon` (one of the list icons) is the bullet every line typed
+  there becomes: a client that shows a bullet beside the field, guessed
+  from how the line starts, shows this one instead.
+- **An action that asks for text.** For an action with `input`, the
+  client asks the user for a line and sends it as `text` in
+  `surface_item_action`.
+- **Buttons.** An `action` node with `plugin` `{tool, args}` (fixed
+  arguments, no templates) calls the tool when tapped. The tap is an
+  ordinary `surface_event`; it is answered with `surface_ack` once the
+  call has succeeded and the changed tiles are drawn, or with an
+  `error_response` that carries the tap's `request_id` and `widget_id`
+  (`plugin_refused`, `plugin_failed` with the plugin's own reason,
+  `rate_limited`). `style: "square"` asks for a small square
+  button (a tracker's day) and `on: true` draws it filled in.
+
+Typed text is cleaned before it is used: control and invisible format
+characters are dropped (a tab or line break becomes a space) and the ends
+trimmed. Empty text, or more than 500 characters, is refused with
+`bad_input`, as is `text` on an action without `input`. The text only
+ever becomes the value of a plugin argument that names `{{input.text}}`;
+braces in it are not expanded again.
+
+**Older clients.** A client declares `surface.list.v2` beside
+`surface.list.v1` when it knows everything in More gestures and in this
+section. A home client that does not is sent each list in a form it can
+draw and run (`surface/list_legacy.go`): the `bujo-*` icons become the
+nearest older icon (`check`, `reply`, `clock`, `trash`, `flag`, `star`,
+`eye`) or are left out, and an action with `options` or `input` is taken
+off the sides of the rows, so the client never offers a swipe that would
+be refused. The stored tile is not changed. Buttons with `plugin` work on
+any client, since the tap is a `surface_event`.
 
 #### Row actions
 
@@ -462,13 +547,16 @@ housekeeping task `list_actions_retention` deletes finished entries
 every new deletion (`maintenance.scheduler.tasks.list_actions_retention.policy: "on"`).
 
 **Frames.** `gateway_info.supports` lists `surface.list.v1` on an
-owner's connection to a gateway that takes row actions. A client that
+owner's connection to a gateway that takes row actions, and
+`surface.list.v2` when it also takes `option`, `text` and
+`surface_compose`. A client that
 declared `surface.list.v1` (it counts on an owner connection that also
 declared `surface.home.v1`) sends:
 
 | Frame | Direction | Meaning |
 |---|---|---|
-| `surface_item_action` | client → gateway | `{scope: "home", widget_id, node_id, item_id, action, op_id}`. `op_id` is a UUID the client makes for this one gesture; `node_id` is the list's `id`. |
+| `surface_item_action` | client → gateway | `{scope: "home", widget_id, node_id, item_id, action, op_id, option?, text?}`. `op_id` is a UUID the client makes for this one gesture; `node_id` is the list's `id`; `option` is the index of the choice picked, for an action with `options`; `text` is the line the user typed, for an action with `input`. |
+| `surface_compose` | client → gateway | `{scope: "home", widget_id, node_id, text, op_id}`: a line typed into the list's `compose` line (see Typed text and buttons). Answered with a `surface_item_result`. |
 | `surface_item_undo` | client → gateway | `{op_id}`: take the action back. It works until the action starts. |
 | `surface_item_result` | gateway → client | `{op_id, ok, state?, entry_state?, undo_ms?, code?}`. Every action and undo frame is answered with one. |
 
@@ -489,7 +577,9 @@ A refusal has `ok: false`, a `code` and no other effect:
 | `invalid_request` | A malformed id, an `op_id` that is not a UUID, or a scope other than `home`. |
 | `unknown_item` | No such tile, list or row, or the row is already removed. |
 | `unknown_action` | The list declares no such action. |
-| `not_offered` | The action is declared but on neither side of this row. |
+| `not_offered` | The action is declared but on neither side of this row, and is not its `tap` or in its hold menu. |
+| `bad_option` | The action has `options` and the frame's `option` is missing or names none of them, or the action has none and the frame carries one. |
+| `bad_input` | The action has `input`, or the frame is a `surface_compose`, and the text is missing, empty once cleaned or longer than 500 characters; or the action has no `input` and the frame carries `text`. |
 | `busy` | A remove is already waiting on the row. |
 | `rate_limited` | Over 30 at once, then 10 a second, on this connection. |
 | `draining` | The gateway is restarting. An undo, and a resend of a known `op_id`, are still answered. |
@@ -586,7 +676,10 @@ action ids and a tap on one never becomes a turn. The usual limits apply
 node is built in, so a household member's tiles may use it. Icons for
 actions and items are a closed list of their own (`surface.ListIcons`):
 `archive`, `trash`, `clock`, `bell`, `flag`, `envelope`, `envelope-open`,
-`reply`, `pin`, `check`, `star`, `folder`, `mute`, `eye`, `more`, `undo`.
+`reply`, `pin`, `check`, `star`, `folder`, `mute`, `eye`, `more`, `undo`,
+and the bullets and marks of a journal: `bujo-task`, `bujo-done`,
+`bujo-migrated`, `bujo-scheduled`, `bujo-struck`, `bujo-event`,
+`bujo-note`, `bujo-priority`, `bujo-inspiration`, `bujo-explore`.
 
 ### Actions that publish MQTT directly
 
@@ -2112,6 +2205,7 @@ All frames share the existing envelope (`type`, `id`, `timestamp`).
 | `surface_dismiss` | client → gateway | `{scope: "home", widget_id}`: the user closed a home tile. Applied at once, without an agent turn. A tile with a refresh schedule keeps it and is marked `dismissed` (a `widget.put` with `dismissed: true`): clients hide it until its next change, which clears the flag. A tile without a schedule is removed (`widget.remove`). A placement-only entry (see Pages) is not dismissed: the sender gets a home `snapshot`. Owner connections only. An unknown id is answered with a home `snapshot`. |
 | `surface_place` | client → gateway | `{scope: "home", widget_id, page}`: the user moved a home tile to the page with that id. Applied at once, without an agent turn: the tile goes to the end of that page (see End of a page), its content and content timestamp are kept, and every home client gets the `widget.put` (an older client a snapshot when the tile is placement-only). A built-in tile with no home widget gets a placement-only entry. A tile already on that page changes nothing and the sender gets a home `snapshot`, so every `surface_place` is answered by a put or a snapshot. Owner connections only, bounded like `surface_dismiss`. A malformed tile or page id is refused with an error; an unknown tile or page id (a page name or number is not an id) is answered with a home `snapshot`. |
 | `surface_item_action`, `surface_item_undo`, `surface_item_result` | both | Actions on the rows of a `list` on a home tile, for clients with `surface.list.v1`: see Row actions under Lists. |
+| `surface_compose` | client → gateway | A line typed into a list's compose line in a plugin's tile, for clients with `surface.list.v2`: see Typed text and buttons under Lists. |
 | `surface_views` | gateway → client | `{views: [{name, kind, description}]}`: the saved views, to owner clients that declare `surface.views.v1`, after `client_hello` and when the list changes. See Saved views. |
 | `surface_view_show` | client → gateway | `{request_id?, name, session_key}`: open a canvas view on a session's canvas with its latest saved data; never starts a turn. `session_key` required. Owner clients with `surface.views.v1` only. Answered by `surface_view_shown` or an `error_response` with `request_id` echoed. See Saved views. |
 | `surface_view_shown` | gateway → client | `{request_id?, name, session_key}`: the view was set on that session's canvas; sent after the `canvas.set` for it. See Saved views. |

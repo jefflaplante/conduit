@@ -65,11 +65,11 @@ func TestPluginTileWrites(t *testing.T) {
 	if code != "" || !reflect.DeepEqual(decl.Plugin, want) || decl.Ref != "a1b2c3d4" {
 		t.Fatalf("HomeListAction = %+v %q", decl, code)
 	}
-	args, err := ExpandListPlugin(*decl.Plugin, "e1", decl.Ref, "0f0e")
+	args, err := ExpandListPlugin(*decl.Plugin, "e1", decl.Ref, "0f0e", "")
 	if err != nil || args["id"] != "a1b2c3d4" || args["note"] != "op 0f0e" || args["n"] != float64(2) {
 		t.Fatalf("ExpandListPlugin = %v, %v", args, err)
 	}
-	if _, err := ExpandListPlugin(*decl.Plugin, "e1", "", "0f0e"); err == nil {
+	if _, err := ExpandListPlugin(*decl.Plugin, "e1", "", "0f0e", ""); err == nil {
 		t.Error("expanded {{item.ref}} for a row with no ref")
 	}
 

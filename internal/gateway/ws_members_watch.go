@@ -86,7 +86,7 @@ func (g *Gateway) gatewayInfo(client *Client) *protocol.GatewayInfo {
 	// Row actions on home tile lists (list_actions.go): the owner's
 	// connections, when the queue is there to take them.
 	if client.Owner && g.surface != nil && g.itemActions.q != nil {
-		info.Supports = append(info.Supports, protocol.CapabilitySurfaceListV1)
+		info.Supports = append(info.Supports, protocol.CapabilitySurfaceListV1, protocol.CapabilitySurfaceListV2)
 	}
 	// The tool policy table: owner tokens, when it can be changed live.
 	if client.Owner && g.policyEng != nil && g.settingsUsable() {

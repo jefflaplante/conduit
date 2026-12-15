@@ -34,6 +34,9 @@ import (
 var ListIcons = []string{
 	"archive", "trash", "clock", "bell", "flag", "envelope", "envelope-open", "reply",
 	"pin", "check", "star", "folder", "mute", "eye", "more", "undo",
+	// The bullets and signifiers of a journal (list_gestures.go).
+	"bujo-task", "bujo-done", "bujo-migrated", "bujo-scheduled", "bujo-struck",
+	"bujo-event", "bujo-note", "bujo-priority", "bujo-inspiration", "bujo-explore",
 }
 
 // ListEffects are what an action does to its row: remove takes the row out,
@@ -78,9 +81,21 @@ var listNodeSpec = nodeSpec{props: map[string]propSpec{
 		"plugin":    {kind: kindListPlugin},
 		"agent":     boolean(),
 		"urgency":   enum(ListUrgencies...),
+		// The row's icon while a keep waits, and the choices the user is
+		// given after the gesture (list_gestures.go).
+		"pending_icon": enum(ListIcons...),
+		"options":      {kind: kindListOptions},
+		// A line of text the user is asked for first (list_input.go).
+		"input": {kind: kindListInput},
 	}),
 	"leading":  {kind: kindStrings},
 	"trailing": {kind: kindStrings},
+	// Action ids offered when a row is held, beside its sides, and the
+	// stops of the row's slider in order (list_gestures.go).
+	"menu":   {kind: kindStrings},
+	"slider": {kind: kindStrings},
+	// A line the user types into under the rows (list_input.go).
+	"compose": {kind: kindListCompose},
 	"items": objects(true, map[string]propSpec{
 		"id":       {kind: kindID, required: true},
 		"title":    str(true),
@@ -97,6 +112,14 @@ var listNodeSpec = nodeSpec{props: map[string]propSpec{
 		"ref":      {kind: kindListRef},
 		"leading":  {kind: kindStrings},
 		"trailing": {kind: kindStrings},
+		// A journal row (list_gestures.go): marks before the icon, a line
+		// through the title, a nesting depth, the action a tap on the icon
+		// runs, and the row's own hold menu.
+		"signifiers": {kind: kindListIcons},
+		"struck":     boolean(),
+		"indent":     intRng(0, ListMaxIndent),
+		"tap":        {kind: kindID},
+		"menu":       {kind: kindStrings},
 	}),
 	"empty":    str(false),
 	"max_rows": rng(false, 1, 50),
@@ -166,6 +189,11 @@ func validateList(n Node, path string) error {
 			return verr(path+".id", "is required on a list with actions: a swipe names its list by it")
 		}
 	}
+	if _, has := n["compose"]; has {
+		if id, _ := n["id"].(string); !ValidID(id) {
+			return verr(path+".id", "is required on a list with a compose line")
+		}
+	}
 	for i, raw := range actions {
 		a, _ := raw.(map[string]interface{})
 		apath := fmt.Sprintf("%s.actions[%d]", path, i)
@@ -190,6 +218,9 @@ func validateList(n Node, path string) error {
 			return verr(apath, "needs a handler, one of: `agent: true` (you are run for it, with no step by the owner), `local: true` (the gateway applies the effect itself), `mqtt` {topic, payload}, or `chain` (a saved chain the owner approved)")
 		case handlers > 1:
 			return verr(apath, "has more than one handler: give exactly one of `agent: true`, `local: true`, `mqtt` and `chain` (or `plugin`, in a plugin's tile)")
+		}
+		if err := validateActionInput(a, apath); err != nil {
+			return err
 		}
 		if _, has := a["urgency"]; has && !byAgent {
 			return verr(apath+".urgency", "is only for an action with `agent: true`")
@@ -242,6 +273,9 @@ func validateList(n Node, path string) error {
 	if err := edges(n, path); err != nil {
 		return err
 	}
+	if err := validateListGestures(n, path, declared); err != nil {
+		return err
+	}
 	if text, _ := n["action_instructions"].(string); len([]rune(text)) > MaxListActionInstructions {
 		return verr(path+".action_instructions", "is longer than %d characters", MaxListActionInstructions)
 	}
@@ -256,6 +290,9 @@ func validateList(n Node, path string) error {
 		}
 		seen[id] = struct{}{}
 		if err := edges(it, ipath); err != nil {
+			return err
+		}
+		if err := validateItemGestures(it, ipath, declared); err != nil {
 			return err
 		}
 		if _, hasRef := it["ref"]; !hasRef && len(usesRef) > 0 {

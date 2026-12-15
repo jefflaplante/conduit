@@ -48,6 +48,7 @@ A plugin that fails to load is logged, reported by the `plugins` check of
 | `tools` | all | Register only these of the plugin's tools. Naming one the plugin does not declare fails the load. |
 | `trusted_output` | false | Skip the untrusted-content envelope around results (see Security). |
 | `tiles` | none | Views to show as home tiles, at most 8 (see Home tiles). Each must be a view the manifest declares. |
+| `page` | first page | The name of the home page the tiles are put on, in the order of `tiles`. The page is made when it is missing. |
 | `disabled` | false | Keep the entry without loading it. |
 
 ## Security model
@@ -201,6 +202,16 @@ its content changes. A view that fails, or whose scene does not validate,
 is drawn as a short note saying why, and the `plugins` status check warns.
 A tile whose view is no longer listed is removed at the next start.
 
+With `"page": "Journal"` the tiles go on a home page of that name, in
+the order of `tiles`, so a plugin with several views reads as one app.
+The gateway makes the page when it is missing and puts each tile there
+when the tile is first drawn (and, when the page is first made, the
+tiles that already exist). After that a tile's place is the owner's: one
+they move to another page stays there.
+
+A view's root may be a `stack` holding several lists, text and buttons;
+each list needs its own `id`.
+
 The tile belongs to the gateway: the agent cannot put, patch or remove it,
 share it with members or save it as a view (it can move it to another page).
 `Widget list` shows it without its content, with a note to read it through
@@ -233,7 +244,53 @@ plugin's tools with no model turn:
   5 s undo window. It is never retried: a call that timed out may have done
   its work. A tool failure (`ok: false`) marks the row failed with the
   plugin's `error` as the reason; any other failure with the generic reason.
-- A success that reports the view `changed` redraws the tile.
+- A success that reports the view `changed` redraws the tile, before the
+  row stops waiting. With effect `keep` and a `pending_icon` the row
+  stays in place, shows that icon while the call runs, and then shows
+  whatever the new drawing gives it.
+- An action may carry `options`: 1 to 8 choices `{label, args?}` the user
+  is given after the gesture. The chosen `args` (checked like `args`) are
+  laid over the action's own, so one "Later" action can offer "Next
+  week", three months and "Someday".
+- A row runs an action by more than a swipe: an item's `tap` (a tap on
+  its icon), the list's `menu` (a held row's menu) and `slider` (drag the
+  icon to a stop). See rich-client.md, More gestures.
+
+### Typed text and buttons on a plugin tile
+
+Three more ways a tap reaches a tool, all judged by the tool policy like
+a swipe and none making a model turn (rich-client.md, Typed text and
+buttons):
+
+```json
+{"type": "list", "id": "today",
+ "compose": {"placeholder": "Log a task",
+             "plugin": {"tool": "log", "args": {"text": "{{input.text}}"}}},
+ "actions": [{"id": "rewrite", "label": "Rewrite", "effect": "keep",
+              "input": {"placeholder": "Write it out again"},
+              "plugin": {"tool": "migrate", "args": {"id": "{{item.ref}}", "rewrite": "{{input.text}}"}}}],
+ "items": []}
+{"type": "action", "action_id": "day-close", "label": "Close the day",
+ "plugin": {"tool": "review_close", "args": {"kind": "day"}}}
+```
+
+- A list's `compose` is a text field under the rows. What the owner
+  types is given to the tool as `{{input.text}}` (required in one
+  argument; `{{op_id}}` may be used too, the row templates may not). The
+  call is queued at once, with no undo window, and made once. `icon`
+  names the bullet every line becomes (a note, say), when the tool does
+  not read one from how the line starts.
+- An action's `input` asks for a line of text before the action runs;
+  its `plugin` args must use `{{input.text}}`.
+- An `action` node with `plugin` is a button that calls the tool with
+  fixed arguments (no templates). `confirm` asks first. `style:
+  "square"` with `on` draws a small square that is filled in or not: a
+  row of them makes a tracker.
+- The text is the owner's own, at most 500 characters, with control and
+  invisible characters removed. It is passed as an argument value and is
+  never expanded again, so treat it as data, as you would a CLI argument.
+- Every tool named this way must be registered, or the tile is drawn as
+  an error, as for a row action.
 
 ## Writing a plugin
 

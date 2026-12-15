@@ -35,6 +35,10 @@ const (
 type pluginTile struct {
 	id, plugin, view string
 	p                *plugins.Plugin
+	// page is the id of the home page the entry asks for ("" for none)
+	// and order the tile's place on it, from 1 (plugin_tiles_page.go).
+	page  string
+	order int
 }
 
 // pluginTileState is how a tile's last draw went.
@@ -45,7 +49,10 @@ type pluginTileState struct {
 
 // pluginTileSet keeps the configured tiles and their redraw loop.
 type pluginTileSet struct {
-	mu     sync.Mutex
+	mu sync.Mutex
+	// drawMu makes draws one at a time: the loop's and the one a swipe
+	// waits for (list_actions_plugin.go).
+	drawMu sync.Mutex
 	tiles  []pluginTile
 	dirty  map[string]bool
 	state  map[string]pluginTileState
@@ -140,6 +147,7 @@ func (g *Gateway) stopPluginTiles(ctx context.Context) {
 func (g *Gateway) pluginTileLoop(ctx context.Context) {
 	ts := &g.pluginTiles
 	g.removeStalePluginTiles()
+	g.placePluginTiles()
 	g.markAllPluginTiles()
 	tick := time.NewTicker(ts.every)
 	defer tick.Stop()
@@ -168,6 +176,8 @@ func (g *Gateway) markAllPluginTiles() {
 // config order.
 func (g *Gateway) drawDirtyPluginTiles(ctx context.Context) {
 	ts := &g.pluginTiles
+	ts.drawMu.Lock()
+	defer ts.drawMu.Unlock()
 	ts.mu.Lock()
 	var todo []pluginTile
 	for _, t := range ts.tiles {
@@ -260,8 +270,13 @@ func (g *Gateway) putPluginTile(t pluginTile, title string, root surface.Node) e
 	if w, ok := g.surface.HomeWidget(t.id); ok && w.Title == title && sameNode(w.Root, root) {
 		return nil
 	}
-	_, err := g.surface.ApplyHome(&surface.Op{Op: surface.OpWidgetPut, PluginDraw: t.plugin, BuiltinOnly: true,
-		Widget: &surface.Widget{ID: t.id, Title: title, Root: root}})
+	w := &surface.Widget{ID: t.id, Title: title, Root: root}
+	if _, exists := g.surface.HomeWidget(t.id); !exists {
+		// A new tile starts on the entry's page, in the entry's order.
+		// Afterwards its place is the owner's to change.
+		w.Page, w.Order = g.pluginTilePlace(t.id)
+	}
+	_, err := g.surface.ApplyHome(&surface.Op{Op: surface.OpWidgetPut, PluginDraw: t.plugin, BuiltinOnly: true, Widget: w})
 	return err
 }
 
