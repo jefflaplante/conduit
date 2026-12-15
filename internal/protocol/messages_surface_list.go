@@ -12,6 +12,9 @@ const (
 	TypeSurfaceItemResult MessageType = "surface_item_result"
 	// client -> gateway: take back an action that has not started
 	TypeSurfaceItemUndo MessageType = "surface_item_undo"
+	// client -> gateway: the user sent a line typed into a list's compose
+	// line; answered with a surface_item_result
+	TypeSurfaceCompose MessageType = "surface_compose"
 )
 
 // CapabilitySurfaceListV1 is declared by clients that run row actions on
@@ -20,6 +23,15 @@ const (
 // and surface_item_undo. Owner connections that are shown the home screen
 // only; every other connection's frames are refused.
 const CapabilitySurfaceListV1 = "surface.list.v1"
+
+// CapabilitySurfaceListV2 is declared, with surface.list.v1, by clients
+// that know the journal additions to lists (surface/list_gestures.go,
+// list_input.go): the bujo-* icons, `tap`, `menu`, `slider`, `options`
+// (they send `option`), `input` (they send `text`), `compose` (they send
+// surface_compose) and action nodes with `plugin`. A list client that
+// does not declare it is sent lists it can draw and run
+// (surface/list_legacy.go).
+const CapabilitySurfaceListV2 = "surface.list.v2"
 
 // SurfaceItemAction says the user ran Action on the row ItemID of the list
 // NodeID on the home tile WidgetID. OpID is a UUID the client mints for
@@ -37,6 +49,23 @@ type SurfaceItemAction struct {
 	// Option is the index of the choice the user picked, for an action
 	// that declares `options` (and only for one).
 	Option *int `json:"option,omitempty"`
+	// Text is the line the user typed, for an action that declares
+	// `input` (and only for one).
+	Text string `json:"text,omitempty"`
+}
+
+// SurfaceCompose says the user sent Text from the compose line of the list
+// NodeID on the plugin tile WidgetID (surface/list_input.go). OpID is
+// minted and resent like a row action's. Always answered with a
+// SurfaceItemResult; how the line then stands is the item state of the row
+// "_compose" of that list.
+type SurfaceCompose struct {
+	BaseMessage
+	Scope    string `json:"scope,omitempty"` // "home"
+	WidgetID string `json:"widget_id"`
+	NodeID   string `json:"node_id"`
+	Text     string `json:"text"`
+	OpID     string `json:"op_id"`
 }
 
 // SurfaceItemUndo takes back the action OpID while it is still waiting
@@ -88,7 +117,7 @@ type SurfaceItemResult struct {
 	// taken back with surface_item_undo. 0: it cannot.
 	UndoMS int64 `json:"undo_ms,omitempty"`
 	// Code when OK is false: invalid_request, forbidden, unknown_item,
-	// unknown_action, not_offered, bad_option, busy, rate_limited, draining,
+	// unknown_action, not_offered, bad_option, bad_input, busy, rate_limited, draining,
 	// too_late, unknown_op, unavailable.
 	Code string `json:"code,omitempty"`
 }

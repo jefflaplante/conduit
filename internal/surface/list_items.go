@@ -152,6 +152,11 @@ type ListActionDecl struct {
 	Local bool
 	// Undo is false when the action opted out of the undo window.
 	Undo bool
+	// Input is true when the action asks the user for a line of text
+	// first (list_input.go); InputText is that text, cleaned, set by the
+	// gateway once it has it.
+	Input     bool
+	InputText string
 	// Ref is the row's ref.
 	Ref string
 	// MQTT is the action's publish with its templates as written, and
@@ -286,6 +291,7 @@ func ListAction(root Node, nodeID, itemID, actionID string, shown map[string]boo
 	decl.Chain, _ = action["chain"].(string)
 	decl.Plugin = listActionPlugin(action)
 	decl.Options = listOptions(action["options"])
+	_, decl.Input = action["input"]
 	if decl.Agent, _ = action["agent"].(bool); decl.Agent {
 		if decl.Urgency, _ = action["urgency"].(string); decl.Urgency == "" {
 			decl.Urgency = ListUrgencySoon

@@ -86,7 +86,7 @@ func (g *Gateway) planItemPlugin(decl surface.ListActionDecl, widgetID, itemID, 
 	if code != "" {
 		return itemTierPlugin, "", code, result
 	}
-	args, err := surface.ExpandListPlugin(*decl.Plugin, itemID, decl.Ref, opID)
+	args, err := surface.ExpandListPlugin(*decl.Plugin, itemID, decl.Ref, opID, decl.InputText)
 	if err != nil {
 		return itemTierPlugin, "", protocol.ItemCodeNotAllowed, "plugin_binding"
 	}

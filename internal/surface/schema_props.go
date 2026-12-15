@@ -78,6 +78,12 @@ func (v *validator) prop(ps propSpec, val interface{}, path string) error {
 		return validateListIcons(val, path)
 	case kindListOptions:
 		return validateListOptions(val, path)
+	case kindListInput:
+		return validateListInput(val, path)
+	case kindListCompose:
+		return validateListCompose(val, path)
+	case kindActionPlugin:
+		return validateActionPlugin(val, path)
 	case kindBool:
 		if _, ok := val.(bool); !ok {
 			return verr(path, "must be true or false")

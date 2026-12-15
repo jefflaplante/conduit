@@ -301,6 +301,12 @@ func describeKind(ps propSpec) string {
 		return "[icon]"
 	case kindListOptions:
 		return "[{label*=string, args=object}]"
+	case kindListInput:
+		return "{placeholder=string}"
+	case kindListCompose:
+		return "{placeholder=string, plugin*={tool*=string, args=object}}"
+	case kindActionPlugin:
+		return "{tool*=string, args=object}"
 	case kindBool:
 		return "bool"
 	case kindNumber:

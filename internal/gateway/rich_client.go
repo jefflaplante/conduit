@@ -234,6 +234,7 @@ func (g *Gateway) handleClientHello(client *Client, msg *protocol.ClientHello) {
 	client.setMemberHomeCapable(home && client.SurfaceCapable() && g.memberHomeOn(client.TurnPrincipal()))
 	// Row actions on lists are the owner's home screen's (list_actions.go).
 	client.setListCapable(list)
+	client.setJournalCapable(hasCapability(msg.Capabilities, protocol.CapabilitySurfaceListV2))
 	// Pages only add to the home screen: they mean nothing without it.
 	client.setHomePagesCapable(pages)
 	// Saved views are the owner's, like the home screen.
@@ -340,6 +341,12 @@ func (g *Gateway) handleSurfaceEvent(ctx context.Context, client *Client, msg *p
 			g.surface.MemberHomeHasAction(client.TurnPrincipal().ID, msg.ActionID)
 	if key == "" || !(onHome || g.surface.Store().HasAction(key, msg.ActionID)) {
 		g.sendErrorToClient(client, key, "stale_action", "That control is no longer on screen")
+		return
+	}
+
+	// A button of a plugin's tile that calls one of the plugin's tools is
+	// answered here, with no turn (list_actions_input.go).
+	if g.runPluginButton(ctx, client, key, msg) {
 		return
 	}
 

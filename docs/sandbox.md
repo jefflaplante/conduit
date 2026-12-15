@@ -132,7 +132,8 @@ scripts/sandbox/new-sandbox.sh --dir ~/conduit-sandbox \
   --ai-from /path/to/live/config.json --secrets /path/to/live/.secrets \
   --plugin-entry '{"name":"bujo","path":"'"$HOME"'/conduit-sandbox-bin/bujo",
                    "env":{"BUJO_DIR":"'"$HOME"'/conduit-sandbox-journal"},
-                   "tiles":["today","stale"]}'
+                   "tiles":["ritual","today","month","future","migration","trackers","collections","stale"],
+                   "page":"Journal"}'
 ~/conduit-sandbox/start
 ~/conduit-sandbox/sb plugins list
 ~/conduit-sandbox/ask "Add a task for today: Water plants"

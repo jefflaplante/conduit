@@ -5,7 +5,9 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"strconv"
 	"strings"
+	"unicode"
 )
 
 // PluginsConfig is the `plugins` section: external programs that add
@@ -47,6 +49,11 @@ type PluginEntry struct {
 	// changed and every few minutes, and runs the plugin's own tools for
 	// the swipes its rows offer, with no agent turn.
 	Tiles []string `json:"tiles,omitempty"`
+	// Page names the home page the tiles are put on, in the order of
+	// `tiles` (1-40 characters, not a number). The page is made when it is
+	// missing. A tile the owner later moves stays where they put it.
+	// Empty: the first page.
+	Page string `json:"page,omitempty"`
 	// TrustedOutput skips the untrusted-content envelope around the
 	// plugin's results. Leave it off unless every word the plugin returns
 	// was written by the owner.
@@ -61,6 +68,7 @@ const (
 	PluginMaxTimeoutSeconds     = 300
 	PluginMaxEntries            = 32
 	PluginMaxTiles              = 8
+	PluginMaxPageName           = 40
 )
 
 var (
@@ -135,11 +143,36 @@ func (c *PluginsConfig) Validate() error {
 			}
 			tiles[v] = true
 		}
+		if e.Page != "" {
+			if len(e.Tiles) == 0 {
+				return fmt.Errorf("%s (%s): page: is only for an entry with tiles", at, e.Name)
+			}
+			if err := validPluginPage(e.Page); err != nil {
+				return fmt.Errorf("%s (%s): page: %v", at, e.Name, err)
+			}
+		}
 		for k := range e.Env {
 			if !pluginEnvNameRe.MatchString(k) {
 				return fmt.Errorf("%s (%s): env: %q is not a valid variable name", at, e.Name, k)
 			}
 		}
+	}
+	return nil
+}
+
+// validPluginPage checks an entry's page name: what the home screen
+// accepts as a page name, written as it will be shown.
+func validPluginPage(name string) error {
+	if name != strings.TrimSpace(name) || len([]rune(name)) > PluginMaxPageName {
+		return fmt.Errorf("%q must be 1-%d characters with no space at either end", name, PluginMaxPageName)
+	}
+	for _, r := range name {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || (unicode.IsSpace(r) && r != ' ') {
+			return fmt.Errorf("%q has a character that cannot be shown", name)
+		}
+	}
+	if _, err := strconv.Atoi(name); err == nil {
+		return fmt.Errorf("%q is a number, which always means a page position: give the page a name with a letter in it", name)
 	}
 	return nil
 }

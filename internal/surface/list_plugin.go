@@ -107,7 +107,7 @@ func validatePluginArgs(raw interface{}, path string) error {
 			if len(x) > maxListPluginArgLen {
 				return verr(apath, "is longer than %d bytes", maxListPluginArgLen)
 			}
-			if _, err := listTemplateRefs(x); err != nil {
+			if _, err := pluginTemplateRefs(x); err != nil {
 				return verr(apath, "%s", err.Error())
 			}
 		case bool, nil:
@@ -118,6 +118,28 @@ func validatePluginArgs(raw interface{}, path string) error {
 		}
 	}
 	return nil
+}
+
+// pluginTemplateRefs is listTemplateRefs for a plugin argument, which may
+// also carry the user's typed text ({{input.text}}, list_input.go).
+func pluginTemplateRefs(s string) ([]string, error) {
+	var out []string
+	for {
+		start := strings.Index(s, "{{")
+		if start < 0 {
+			return out, nil
+		}
+		end := strings.Index(s[start:], "}}")
+		if end < 0 {
+			return nil, fmt.Errorf("has {{ with no closing }}")
+		}
+		name := s[start+2 : start+end]
+		if name != ListInputVar && !contains(ListTemplateVars, name) {
+			return nil, fmt.Errorf("uses {{%s}}: only {{item.id}}, {{item.ref}}, {{op_id}} and {{input.text}} are filled in, written exactly so", clipTemplateName(name))
+		}
+		out = append(out, name)
+		s = s[start+end+2:]
+	}
 }
 
 // listActionPlugin returns the plugin handler of a validated list action,
@@ -146,9 +168,9 @@ func (c *ListPluginCall) usesRef() bool {
 }
 
 // ExpandListPlugin is a plugin action's arguments for one row, with the
-// templates filled in. It fails when a value is not id-like or the row has
+// templates filled in; input is the user's typed text, already cleaned. It fails when a value is not id-like or the row has
 // no ref and an argument uses one.
-func ExpandListPlugin(c ListPluginCall, itemID, ref, opID string) (map[string]interface{}, error) {
+func ExpandListPlugin(c ListPluginCall, itemID, ref, opID, input string) (map[string]interface{}, error) {
 	if !ValidID(itemID) {
 		return nil, fmt.Errorf("item id is not an id")
 	}
@@ -161,7 +183,9 @@ func ExpandListPlugin(c ListPluginCall, itemID, ref, opID string) (map[string]in
 	out := make(map[string]interface{}, len(c.Args))
 	for k, v := range c.Args {
 		if s, ok := v.(string); ok {
-			v = expandListTemplate(s, itemID, ref, opID)
+			// One pass: typed text that looks like a template stays text.
+			v = strings.NewReplacer("{{item.id}}", itemID, "{{item.ref}}", ref, "{{op_id}}", opID,
+				listInputTemplate, input).Replace(s)
 		}
 		out[k] = v
 	}
@@ -174,11 +198,17 @@ type ListPluginTool struct {
 	Tool string
 }
 
-// ListPluginTools returns every plugin tool a list action under root calls.
+// ListPluginTools returns every plugin tool something under root calls: a
+// list action, a list's compose line, an action node.
 func ListPluginTools(root Node) []ListPluginTool {
 	var out []ListPluginTool
 	walkListActions(root, func(a map[string]interface{}, path string) {
 		if c := listActionPlugin(a); c != nil {
+			out = append(out, ListPluginTool{Path: path + ".plugin", Tool: c.Tool})
+		}
+	})
+	walkPluginCalls(root, func(holder map[string]interface{}, path string) {
+		if c := listActionPlugin(holder); c != nil {
 			out = append(out, ListPluginTool{Path: path + ".plugin", Tool: c.Tool})
 		}
 	})
@@ -229,6 +259,13 @@ func checkListPlugins(root Node, drawer string) error {
 			}
 		}
 	})
+	if err == nil && drawer == "" {
+		walkPluginCalls(root, func(_ map[string]interface{}, path string) {
+			if err == nil {
+				err = verr(path+".plugin", "is only for a tile the gateway draws from a plugin's view (plugins.entries[].tiles in the owner's config)")
+			}
+		})
+	}
 	return err
 }
 

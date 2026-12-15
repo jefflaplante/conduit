@@ -22,10 +22,19 @@ func TestPluginsValidate(t *testing.T) {
 		"tile name":      {Name: "acme", Path: "/x", Tiles: []string{"To-day"}},
 		"tile twice":     {Name: "acme", Path: "/x", Tiles: []string{"today", "today"}},
 		"too many tiles": {Name: "acme", Path: "/x", Tiles: []string{"a", "b", "c", "d", "e", "f", "g", "h", "i"}},
+		"page, no tiles": {Name: "acme", Path: "/x", Page: "Journal"},
+		"page a number":  {Name: "acme", Path: "/x", Tiles: []string{"today"}, Page: "2"},
+		"page padded":    {Name: "acme", Path: "/x", Tiles: []string{"today"}, Page: " Journal"},
+		"page too long":  {Name: "acme", Path: "/x", Tiles: []string{"today"}, Page: strings.Repeat("x", PluginMaxPageName+1)},
+		"page control":   {Name: "acme", Path: "/x", Tiles: []string{"today"}, Page: "Jour\tnal"},
 	} {
 		if err := (&PluginsConfig{Entries: []PluginEntry{e}}).Validate(); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
+	}
+	paged := PluginEntry{Name: "acme", Path: "/x", Tiles: []string{"today"}, Page: "My journal"}
+	if err := (&PluginsConfig{Entries: []PluginEntry{paged}}).Validate(); err != nil {
+		t.Errorf("an entry with a page refused: %v", err)
 	}
 	dup := PluginsConfig{Entries: []PluginEntry{ok, ok}}
 	if err := dup.Validate(); err == nil || !strings.Contains(err.Error(), "twice") {

@@ -140,6 +140,21 @@ func (c *Client) setListCapable(v bool) {
 	c.mu.Unlock()
 }
 
+// JournalCapable reports whether the client knows the journal additions
+// to lists (surface.list.v2). The others are sent lists they can draw and
+// run (surface.LegacyListOp).
+func (c *Client) JournalCapable() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.home && c.list && c.listV2
+}
+
+func (c *Client) setJournalCapable(v bool) {
+	c.mu.Lock()
+	c.listV2 = v
+	c.mu.Unlock()
+}
+
 func (c *Client) allowItemAction() bool {
 	c.mu.Lock()
 	if c.itemLimit == nil {
@@ -250,6 +265,18 @@ func (g *Gateway) handleSurfaceItemAction(client *Client, msg *protocol.SurfaceI
 	}
 	if !decl.Choose(msg.Option) {
 		refuse(surface.ItemCodeBadOption)
+		return
+	}
+	// An action that asks for a line of text runs only with one.
+	if decl.Input {
+		text, ok := surface.CleanListInput(msg.Text)
+		if !ok {
+			refuse(surface.ItemCodeBadInput)
+			return
+		}
+		decl.InputText = text
+	} else if msg.Text != "" {
+		refuse(surface.ItemCodeBadInput)
 		return
 	}
 	tier, binding, code, why := g.planItemHandler(decl, msg.WidgetID, msg.ItemID, opID)
