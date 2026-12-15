@@ -142,7 +142,12 @@ func (g *Gateway) runPluginButton(ctx context.Context, client *Client, sessionKe
 	audit := itemAudit{widget: msg.WidgetID, item: msg.ActionID, action: "button:" + call.Tool, tier: itemTierPlugin}
 	refuse := func(code, text, result string) {
 		g.recordItem(client, audit, "refused_"+result)
-		g.sendErrorToClient(client, sessionKey, code, text)
+		now := time.Now()
+		g.sendToClient(client, &protocol.ErrorResponse{
+			BaseMessage: protocol.BaseMessage{Type: protocol.TypeErrorResponse, ID: fmt.Sprintf("err_%d", now.UnixNano()), Timestamp: now},
+			SessionKey:  sessionKey, Code: code, Message: text,
+			RequestID: msg.RequestID, WidgetID: msg.WidgetID,
+		})
 	}
 	if g.draining() {
 		g.recordItem(client, audit, "refused_draining")

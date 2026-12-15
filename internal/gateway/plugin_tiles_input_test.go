@@ -233,11 +233,11 @@ func TestPluginTileButton(t *testing.T) {
 func TestPluginTileButtonPolicy(t *testing.T) {
 	h := newPluginTileHarnessWith(t, notesPlugin, []string{"today"}, map[string]string{"plugin.acme.clear": "deny"})
 	h.owner.Owner = true
-	if !h.gw.runPluginButton(context.Background(), h.owner, "", &protocol.SurfaceEvent{ActionID: "clear", WidgetID: acmeToday}) {
+	if !h.gw.runPluginButton(context.Background(), h.owner, "", &protocol.SurfaceEvent{ActionID: "clear", WidgetID: acmeToday, RequestID: "act_1"}) {
 		t.Fatal("the button was not taken as a plugin call")
 	}
 	res := waitFrameOf(t, h.owner, string(protocol.TypeErrorResponse))
-	if res["code"] != "plugin_refused" && res["error_code"] != "plugin_refused" {
+	if res["code"] != "plugin_refused" || res["request_id"] != "act_1" || res["widget_id"] != acmeToday {
 		t.Fatalf("refusal = %v", res)
 	}
 	if h.calls() != "" {

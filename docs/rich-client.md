@@ -345,8 +345,9 @@ a button, still with no agent turn (`surface/list_input.go`,
   arguments, no templates) calls the tool when tapped. The tap is an
   ordinary `surface_event`; it is answered with `surface_ack` once the
   call has succeeded and the changed tiles are drawn, or with an
-  `error_response` (`plugin_refused`, `plugin_failed` with the plugin's
-  own reason, `rate_limited`). `style: "square"` asks for a small square
+  `error_response` that carries the tap's `request_id` and `widget_id`
+  (`plugin_refused`, `plugin_failed` with the plugin's own reason,
+  `rate_limited`). `style: "square"` asks for a small square
   button (a tracker's day) and `on: true` draws it filled in.
 
 Typed text is cleaned before it is used: control and invisible format
