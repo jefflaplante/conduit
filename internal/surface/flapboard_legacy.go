@@ -8,7 +8,12 @@ import (
 // Flapboards for a client that did not declare surface.flap.v1. Such a
 // client skips a node type it does not know, which would leave a board's
 // tile empty, so it is sent the board as text instead: the rows in a
-// monospaced text node, one line per row, with the caption under it.
+// monospaced text node, one line per row, with the caption under it. The
+// compose field goes: the client could not send what was typed.
+//
+// The same capability covers forms (action_form.go). A client without it
+// would run a form's action with no values and be refused, so it is not
+// offered one: a button with a form is left out, and so is a row action.
 // The stored scene is never changed: the client is sent a copy.
 
 // flapChars is the character each code shows, for codes that are a
@@ -104,8 +109,19 @@ func hasFlapboard(n Node, depth int) bool {
 	if n == nil || depth > 64 {
 		return false
 	}
-	if t, _ := n["type"].(string); t == "flapboard" {
+	switch t, _ := n["type"].(string); t {
+	case "flapboard":
 		return true
+	case "action":
+		if _, has := n["form"]; has {
+			return true
+		}
+	case "list":
+		for _, a := range asObjects(n["actions"]) {
+			if _, has := a["form"]; has {
+				return true
+			}
+		}
 	}
 	for _, child := range asObjects(n["children"]) {
 		if hasFlapboard(child, depth+1) {
@@ -132,17 +148,75 @@ func legacyFlapNode(n Node, depth int) Node {
 	if n == nil || depth > 64 {
 		return n
 	}
-	if t, _ := n["type"].(string); t == "flapboard" {
+	switch t, _ := n["type"].(string); t {
+	case "flapboard":
 		return flapAsText(n)
+	case "list":
+		dropFormActions(n)
 	}
 	if kids, ok := n["children"].([]interface{}); ok {
-		for i, k := range kids {
-			if child, ok := k.(map[string]interface{}); ok {
-				kids[i] = map[string]interface{}(legacyFlapNode(child, depth+1))
+		kept := make([]interface{}, 0, len(kids))
+		for _, k := range kids {
+			child, ok := k.(map[string]interface{})
+			if !ok {
+				kept = append(kept, k)
+				continue
 			}
+			if t, _ := child["type"].(string); t == "action" {
+				if _, has := child["form"]; has {
+					continue
+				}
+			}
+			kept = append(kept, map[string]interface{}(legacyFlapNode(child, depth+1)))
 		}
+		n["children"] = kept
 	}
 	return n
+}
+
+// dropFormActions takes the actions that ask for a form out of a list:
+// the action itself, and its id wherever a row or the list offers it.
+func dropFormActions(list Node) {
+	gone := map[string]bool{}
+	var kept []interface{}
+	for _, raw := range asObjects(list["actions"]) {
+		if _, has := raw["form"]; has {
+			id, _ := raw["id"].(string)
+			gone[id] = true
+			continue
+		}
+		kept = append(kept, map[string]interface{}(raw))
+	}
+	if len(gone) == 0 {
+		return
+	}
+	if kept == nil {
+		delete(list, "actions")
+	} else {
+		list["actions"] = kept
+	}
+	strip := func(obj map[string]interface{}) {
+		for _, k := range []string{"leading", "trailing", "menu", "slider"} {
+			ids, ok := stringsOf(obj[k])
+			if !ok {
+				continue
+			}
+			out := []interface{}{}
+			for _, id := range ids {
+				if !gone[id] {
+					out = append(out, id)
+				}
+			}
+			obj[k] = out
+		}
+		if tap, _ := obj["tap"].(string); gone[tap] {
+			delete(obj, "tap")
+		}
+	}
+	strip(list)
+	for _, it := range asObjects(list["items"]) {
+		strip(it)
+	}
 }
 
 // flapAsText is the text form of one flapboard. The node keeps its id and

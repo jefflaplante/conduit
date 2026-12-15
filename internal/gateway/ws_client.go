@@ -557,6 +557,8 @@ func (g *Gateway) handleClientRead(ctx context.Context, client *Client) {
 			g.runControl("surface_item_undo", client, func() { g.handleSurfaceItemUndo(client, msg) })
 		case *protocol.SurfaceCompose:
 			g.runControl("surface_compose", client, func() { g.handleSurfaceCompose(client, msg) })
+		case *protocol.SurfaceBoardAction:
+			g.runControl("surface_board_action", client, func() { g.handleSurfaceBoardAction(client, msg) })
 		case *protocol.SurfacePlace:
 			g.runControl("surface_place", client, func() { g.handleSurfacePlace(client, msg) })
 		case *protocol.ToolPolicySet:

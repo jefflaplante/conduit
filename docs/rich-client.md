@@ -276,7 +276,7 @@ A `list` node is rows the user reads and opens, like a mail list
 
 | Property | Meaning |
 |---|---|
-| `items[]` (required) | `id` (unique in the list) and `title`, plus optional `subtitle`, `preview` (two lines), `meta` (short, right-aligned), `unread`, `flagged`, `badge`, `icon`, `tone`, `href`, `detail`, `ref`, `leading`, `trailing`. |
+| `items[]` (required) | `id` (unique in the list) and `title`, plus optional `title_style` (`mono`: the title in the monospaced face, for a row that is board text), `subtitle`, `preview` (two lines), `meta` (short, right-aligned), `unread`, `flagged`, `badge`, `icon`, `tone`, `href`, `detail`, `ref`, `leading`, `trailing`. |
 | `items[].detail` | Markdown the client shows in a sheet when the user holds a row (a click on the Mac). Up to the long-text limit (20,000 characters); it travels inline in the tile. |
 | `items[].ref` | The agent's handle for the object behind the row, such as a message id: 1 to 200 characters of letters, digits and `_ . : @ = -`. |
 | `actions[]` | `id` (unique), `label`, optional `icon`, `tone`, `effect` (`remove`, `keep` or `set`), `confirm`. `set` is `{unread?, flagged?}` (booleans), required with effect `set` and refused without it; `alt_label` and `alt_icon` name a `set` action on a row already in that state. Exactly one handler is required (see Row actions): `local: true`, `mqtt` `{topic, payload}`, `chain` `"name"`, `agent: true`, or, in a plugin's tile only, `plugin` `{tool, args}`. `undo: false` skips the 5 second undo window. A list with actions needs a node `id`. |
@@ -1866,6 +1866,89 @@ stored scene is never changed, and the same rule applies to every op that
 carries a scene: canvas, pinned widgets, the home screen and a member's
 home screen.
 
+**Compose.** In a plugin's tile a board may carry `compose`: a field
+under the board in which the owner writes a message, and up to four
+buttons that give it to one of the plugin's tools.
+
+```json
+{"type": "flapboard", "id": "draft", "rows": 3, "cols": 15, "cells": [[0, 0], "..."],
+ "compose": {"placeholder": "Write a message", "text": "DINNER AT 7", "align": "center", "rev": 12,
+   "actions": [
+     {"id": "send", "label": "Send", "style": "primary",
+      "plugin": {"tool": "send", "args": {"text": "{{input.text}}", "align": "{{input.align}}"}}},
+     {"id": "discard", "label": "Discard", "confirm": "Discard this draft?",
+      "plugin": {"tool": "draft_set", "args": {"text": ""}}}]}}
+```
+
+| Property | |
+|---|---|
+| `placeholder` | Shown in the empty field, at most 80 characters. |
+| `text`, `align` | The draft as the plugin holds it: at most 500 characters, and `left` (default) or `center`. |
+| `rev` | The draft's revision, a whole number. The client keeps what the user is typing to itself and takes `text` and `align` again only when `rev` changes. |
+| `actions[]` (required, 1 to 4) | `id`, `label`, `plugin` `{tool, args}`, and optional `style` (`primary` or `plain`), `confirm` (asked first) and `form` (see Forms). |
+
+The board must have an `id`. While the user types, the client draws what
+the board would show in the node's place: it wraps the text itself, by the
+plugin's own rules, and flips the flaps as the text changes. `cells` is
+what the client shows before anything is typed and when the draft is
+taken again. The plugin stays the authority: a tool may refuse a message
+the client thought would fit, and its reason is shown.
+
+A button sends `surface_board_action`
+`{scope: "home", widget_id, node_id, action, text, align, form?, op_id}`,
+with real line breaks between the lines of `text`. The gateway cleans each
+line as it does any typed text, drops empty lines at the end and joins the
+rest with the two characters `\n`, so the tool is given one line; the
+result is at most 500 characters. It becomes `{{input.text}}`, and `align`
+becomes `{{input.align}}`; `{{op_id}}` and a form's fields may be used
+too, the row templates may not. An action whose arguments do not use
+`{{input.text}}` runs whatever the field holds, empty included. The call
+is queued like a list's compose line: once, with no undo window, judged by
+the tool policy as a tap, answered with a `surface_item_result`. How it
+stands is the item state of the row `_compose` of the board's node, where
+a failure carries the plugin's reason. Refusals use the row action codes:
+`forbidden` for a client without `surface.list.v1` and `surface.flap.v1`,
+`unknown_item`, `unknown_action`, `bad_input` (text empty or too long, an
+`align` that is neither value, a form value that is missing or wrong),
+`not_allowed`.
+
+**Forms.** In a plugin's tile, an action that calls a tool with `plugin`
+may ask for a few values first with `form`: on an `action` node, a list's
+row action and a compose action.
+
+```json
+{"type": "action", "action_id": "quiet", "label": "Quiet hours",
+ "form": {"title": "Quiet hours", "fields": [
+   {"name": "from", "label": "From", "kind": "time", "default": "22:00"},
+   {"name": "repeat", "label": "Repeat", "kind": "choice", "default": "daily",
+    "options": [{"value": "once", "label": "Once"}, {"value": "daily", "label": "Every day"}]},
+   {"name": "note", "label": "Note", "kind": "text", "optional": true}]},
+ "plugin": {"tool": "settings_set",
+            "args": {"quiet_from": "{{form.from}}", "repeat": "{{form.repeat}}", "note": "{{form.note}}"}}}
+```
+
+`fields` is 1 to 6 of `{name, label, kind, options?, default?,
+placeholder?, optional?}`; `title` heads the sheet. `kind` is `time` (a
+time of day, sent as 24-hour `HH:MM`), `choice` (one of 1 to 8 `options`
+`{value, label}`, sent as the `value`) or `text` (a line; `optional: true`
+lets it be empty). Every field must be used as `{{form.<name>}}` in the
+arguments, and no argument may name a field the form lacks. On an `action`
+node these are the only templates allowed. A list action takes `form` or
+`options`, not both.
+
+The client shows the fields in a sheet and sends the values as `form`, an
+object of name to string: in `surface_item_action` for a row action, in
+`surface_event` for a button, in `surface_board_action` for a compose
+action. The gateway checks every value against its field and refuses
+`bad_input` when one is missing, wrong, or sent for an action without a
+form. A value only ever becomes the value of the argument that names it.
+
+**Older clients and these.** `compose` and `form` are covered by
+`surface.flap.v1`. A client without it is sent the board as text with no
+field, and is not offered an action it could not run: a button with a
+form is left out, and so is a row action with one, with its id taken out
+of every side, menu, slider and tap.
+
 ### Images from the user
 
 A rich client sends a picture in two steps:
@@ -2267,6 +2350,7 @@ All frames share the existing envelope (`type`, `id`, `timestamp`).
 | `surface_place` | client → gateway | `{scope: "home", widget_id, page}`: the user moved a home tile to the page with that id. Applied at once, without an agent turn: the tile goes to the end of that page (see End of a page), its content and content timestamp are kept, and every home client gets the `widget.put` (an older client a snapshot when the tile is placement-only). A built-in tile with no home widget gets a placement-only entry. A tile already on that page changes nothing and the sender gets a home `snapshot`, so every `surface_place` is answered by a put or a snapshot. Owner connections only, bounded like `surface_dismiss`. A malformed tile or page id is refused with an error; an unknown tile or page id (a page name or number is not an id) is answered with a home `snapshot`. |
 | `surface_item_action`, `surface_item_undo`, `surface_item_result` | both | Actions on the rows of a `list` on a home tile, for clients with `surface.list.v1`: see Row actions under Lists. |
 | `surface_compose` | client → gateway | A line typed into a list's compose line in a plugin's tile, for clients with `surface.list.v2`: see Typed text and buttons under Lists. |
+| `surface_board_action` | client → gateway | A button under a board's compose field in a plugin's tile, for clients with `surface.flap.v1`: see Compose under Split-flap boards. Answered with a `surface_item_result`. |
 | `surface_views` | gateway → client | `{views: [{name, kind, description}]}`: the saved views, to owner clients that declare `surface.views.v1`, after `client_hello` and when the list changes. See Saved views. |
 | `surface_view_show` | client → gateway | `{request_id?, name, session_key}`: open a canvas view on a session's canvas with its latest saved data; never starts a turn. `session_key` required. Owner clients with `surface.views.v1` only. Answered by `surface_view_shown` or an `error_response` with `request_id` echoed. See Saved views. |
 | `surface_view_shown` | gateway → client | `{request_id?, name, session_key}`: the view was set on that session's canvas; sent after the `canvas.set` for it. See Saved views. |
