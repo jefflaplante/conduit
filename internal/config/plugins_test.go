@@ -11,22 +11,28 @@ func TestPluginsValidate(t *testing.T) {
 		t.Fatalf("valid entry refused: %v", err)
 	}
 	for name, e := range map[string]PluginEntry{
-		"upper name":     {Name: "Acme", Path: "/x"},
-		"underscore":     {Name: "ac_me", Path: "/x"},
-		"empty name":     {Name: "", Path: "/x"},
-		"relative path":  {Name: "acme", Path: "bin/acme"},
-		"relative dir":   {Name: "acme", Path: "/x", Dir: "work"},
-		"timeout":        {Name: "acme", Path: "/x", TimeoutSeconds: PluginMaxTimeoutSeconds + 1},
-		"tool name":      {Name: "acme", Path: "/x", Tools: []string{"Add"}},
-		"env name":       {Name: "acme", Path: "/x", Env: map[string]string{"A-B": "1"}},
-		"tile name":      {Name: "acme", Path: "/x", Tiles: []string{"To-day"}},
-		"tile twice":     {Name: "acme", Path: "/x", Tiles: []string{"today", "today"}},
-		"too many tiles": {Name: "acme", Path: "/x", Tiles: []string{"a", "b", "c", "d", "e", "f", "g", "h", "i"}},
-		"page, no tiles": {Name: "acme", Path: "/x", Page: "Journal"},
-		"page a number":  {Name: "acme", Path: "/x", Tiles: []string{"today"}, Page: "2"},
-		"page padded":    {Name: "acme", Path: "/x", Tiles: []string{"today"}, Page: " Journal"},
-		"page too long":  {Name: "acme", Path: "/x", Tiles: []string{"today"}, Page: strings.Repeat("x", PluginMaxPageName+1)},
-		"page control":   {Name: "acme", Path: "/x", Tiles: []string{"today"}, Page: "Jour\tnal"},
+		"upper name":         {Name: "Acme", Path: "/x"},
+		"underscore":         {Name: "ac_me", Path: "/x"},
+		"empty name":         {Name: "", Path: "/x"},
+		"relative path":      {Name: "acme", Path: "bin/acme"},
+		"relative dir":       {Name: "acme", Path: "/x", Dir: "work"},
+		"timeout":            {Name: "acme", Path: "/x", TimeoutSeconds: PluginMaxTimeoutSeconds + 1},
+		"tool name":          {Name: "acme", Path: "/x", Tools: []string{"Add"}},
+		"env name":           {Name: "acme", Path: "/x", Env: map[string]string{"A-B": "1"}},
+		"tile name":          {Name: "acme", Path: "/x", Tiles: []string{"To-day"}},
+		"tile twice":         {Name: "acme", Path: "/x", Tiles: []string{"today", "today"}},
+		"too many tiles":     {Name: "acme", Path: "/x", Tiles: []string{"a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m"}},
+		"ingest tool name":   {Name: "acme", Path: "/x", Ingest: &PluginIngest{Tool: "In-gest"}},
+		"ingest no tool":     {Name: "acme", Path: "/x", Ingest: &PluginIngest{}},
+		"ingest not in list": {Name: "acme", Path: "/x", Tools: []string{"list"}, Ingest: &PluginIngest{Tool: "ingest"}},
+		"ingest too big":     {Name: "acme", Path: "/x", Ingest: &PluginIngest{Tool: "ingest", MaxBytes: PluginIngestMaxBytes + 1}},
+		"ingest negative":    {Name: "acme", Path: "/x", Ingest: &PluginIngest{Tool: "ingest", MaxBytes: -1}},
+		"data dir in env":    {Name: "acme", Path: "/x", Env: map[string]string{"CONDUIT_PLUGIN_DATA": "/tmp/x"}},
+		"page, no tiles":     {Name: "acme", Path: "/x", Page: "Journal"},
+		"page a number":      {Name: "acme", Path: "/x", Tiles: []string{"today"}, Page: "2"},
+		"page padded":        {Name: "acme", Path: "/x", Tiles: []string{"today"}, Page: " Journal"},
+		"page too long":      {Name: "acme", Path: "/x", Tiles: []string{"today"}, Page: strings.Repeat("x", PluginMaxPageName+1)},
+		"page control":       {Name: "acme", Path: "/x", Tiles: []string{"today"}, Page: "Jour\tnal"},
 	} {
 		if err := (&PluginsConfig{Entries: []PluginEntry{e}}).Validate(); err == nil {
 			t.Errorf("%s: accepted", name)
@@ -35,6 +41,19 @@ func TestPluginsValidate(t *testing.T) {
 	paged := PluginEntry{Name: "acme", Path: "/x", Tiles: []string{"today"}, Page: "My journal"}
 	if err := (&PluginsConfig{Entries: []PluginEntry{paged}}).Validate(); err != nil {
 		t.Errorf("an entry with a page refused: %v", err)
+	}
+	twelve := PluginEntry{Name: "acme", Path: "/x", Tiles: []string{"a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"}}
+	if err := (&PluginsConfig{Entries: []PluginEntry{twelve}}).Validate(); err != nil {
+		t.Errorf("twelve tiles refused: %v", err)
+	}
+	ingest := PluginEntry{Name: "acme", Path: "/x", Tools: []string{"ingest", "list"}, PrivateData: true,
+		Ingest: &PluginIngest{Tool: "ingest", MaxBytes: PluginIngestMaxBytes}}
+	if err := (&PluginsConfig{Entries: []PluginEntry{ingest}}).Validate(); err != nil {
+		t.Errorf("an entry with ingest refused: %v", err)
+	}
+	if (*PluginIngest)(nil).Limit() != PluginIngestDefaultBytes || (&PluginIngest{}).Limit() != PluginIngestDefaultBytes ||
+		(&PluginIngest{MaxBytes: 2048}).Limit() != 2048 {
+		t.Error("ingest limit defaults are wrong")
 	}
 	dup := PluginsConfig{Entries: []PluginEntry{ok, ok}}
 	if err := dup.Validate(); err == nil || !strings.Contains(err.Error(), "twice") {

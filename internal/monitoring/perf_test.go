@@ -490,6 +490,7 @@ func TestMonoMs(t *testing.T) {
 var allowedLabels = map[string][]string{
 	"outcome": {"ok", "error", "cancelled"},
 	"kind":    {"snapshot", "delta"},
+	"result":  {"ok", "invalid", "not_allowed", "too_large", "rate_limited", "plugin_failed", "draining"},
 	"type":    FrameTypes,
 }
 

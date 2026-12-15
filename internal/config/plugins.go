@@ -54,6 +54,17 @@ type PluginEntry struct {
 	// missing. A tile the owner later moves stays where they put it.
 	// Empty: the first page.
 	Page string `json:"page,omitempty"`
+	// Ingest lets the owner's devices post data to one of the plugin's
+	// tools over HTTP, with no agent turn: POST /api/plugins/<name>/ingest
+	// (owner tokens only) calls the tool once with the request body as its
+	// arguments and origin "device".
+	Ingest *PluginIngest `json:"ingest,omitempty"`
+	// PrivateData gives the plugin a directory of its own,
+	// <data_dir>/plugin-data/<name> (mode 0700), named to it as
+	// CONDUIT_PLUGIN_DATA. The agent's file tools refuse the directory,
+	// Bash refuses commands that name it, and `conduit backup` leaves it
+	// out unless asked.
+	PrivateData bool `json:"private_data,omitempty"`
 	// TrustedOutput skips the untrusted-content envelope around the
 	// plugin's results. Leave it off unless every word the plugin returns
 	// was written by the owner.
@@ -62,12 +73,35 @@ type PluginEntry struct {
 	Disabled bool `json:"disabled,omitempty"`
 }
 
+// PluginIngest is an entry's `ingest` setting.
+type PluginIngest struct {
+	// Tool is the plugin tool a posted body is handed to. It must be one
+	// the entry registers.
+	Tool string `json:"tool"`
+	// MaxBytes bounds one request body (default 1 MiB, at most 4 MiB).
+	MaxBytes int `json:"max_bytes,omitempty"`
+}
+
+// Limit is the largest body the endpoint accepts, in bytes.
+func (i *PluginIngest) Limit() int {
+	if i == nil || i.MaxBytes <= 0 {
+		return PluginIngestDefaultBytes
+	}
+	return i.MaxBytes
+}
+
+// PluginDataDirName is the directory under the data directory that holds
+// the private directories of plugins with `private_data`.
+const PluginDataDirName = "plugin-data"
+
 // Plugin limits shared with internal/plugins.
 const (
 	PluginDefaultTimeoutSeconds = 30
 	PluginMaxTimeoutSeconds     = 300
 	PluginMaxEntries            = 32
-	PluginMaxTiles              = 8
+	PluginMaxTiles              = 12
+	PluginIngestDefaultBytes    = 1 << 20
+	PluginIngestMaxBytes        = 4 << 20
 	PluginMaxPageName           = 40
 )
 
@@ -151,7 +185,27 @@ func (c *PluginsConfig) Validate() error {
 				return fmt.Errorf("%s (%s): page: %v", at, e.Name, err)
 			}
 		}
+		if in := e.Ingest; in != nil {
+			if !ValidPluginToolName(in.Tool) {
+				return fmt.Errorf("%s (%s): ingest: tool %q is not a valid tool name", at, e.Name, in.Tool)
+			}
+			if len(e.Tools) > 0 {
+				registered := false
+				for _, t := range e.Tools {
+					registered = registered || t == in.Tool
+				}
+				if !registered {
+					return fmt.Errorf("%s (%s): ingest: tool %q is not in the entry's tools", at, e.Name, in.Tool)
+				}
+			}
+			if in.MaxBytes < 0 || in.MaxBytes > PluginIngestMaxBytes {
+				return fmt.Errorf("%s (%s): ingest: max_bytes must be between 1 and %d", at, e.Name, PluginIngestMaxBytes)
+			}
+		}
 		for k := range e.Env {
+			if k == "CONDUIT_PLUGIN_DATA" {
+				return fmt.Errorf("%s (%s): env: CONDUIT_PLUGIN_DATA is set by the gateway (see private_data)", at, e.Name)
+			}
 			if !pluginEnvNameRe.MatchString(k) {
 				return fmt.Errorf("%s (%s): env: %q is not a valid variable name", at, e.Name, k)
 			}

@@ -47,8 +47,10 @@ A plugin that fails to load is logged, reported by the `plugins` check of
 | `timeout_seconds` | 30 | Bound on one call, at most 300. `manifest` is bounded at 10 s. |
 | `tools` | all | Register only these of the plugin's tools. Naming one the plugin does not declare fails the load. |
 | `trusted_output` | false | Skip the untrusted-content envelope around results (see Security). |
-| `tiles` | none | Views to show as home tiles, at most 8 (see Home tiles). Each must be a view the manifest declares. |
+| `tiles` | none | Views to show as home tiles, at most 12 (see Home tiles). Each must be a view the manifest declares. |
 | `page` | first page | The name of the home page the tiles are put on, in the order of `tiles`. The page is made when it is missing. |
+| `ingest` | none | `{"tool": "<tool>", "max_bytes": N}`: lets the owner's devices post data to that tool over HTTP (see Ingest). The tool must be one the entry registers. `max_bytes` bounds one body: 1 MiB when left out, at most 4 MiB. |
+| `private_data` | false | Give the plugin a directory of its own that the agent cannot read (see Private data). |
 | `disabled` | false | Keep the entry without loading it. |
 
 ## Security model
@@ -67,8 +69,9 @@ the owner's alone:
   child's environment holds only `PATH`, `HOME`, `USER`, `LOGNAME`, `LANG`,
   `LC_ALL`, `TZ`, `TMPDIR`, the entry's `env`, and `CONDUIT_PLUGIN=<name>`,
   `CONDUIT_PLUGIN_PROTOCOL=1`, `CONDUIT_TOOL_SHELL=1` (so Conduit's own
-  owner-only commands refuse to run from it). API keys and tokens in the
-  gateway's environment are not passed on.
+  owner-only commands refuse to run from it), and `CONDUIT_PLUGIN_DATA`
+  for an entry with `private_data`. API keys and tokens in the gateway's
+  environment are not passed on.
 - **Bounded.** The child runs in its own process group, killed whole at the
   timeout; stdout is capped at 1 MiB (256 KiB for the manifest), stderr at
   8 KiB, of which the scrubbed tail appears in error messages.
@@ -156,8 +159,14 @@ stdin:
 ```
 
 `origin` is `agent` (a model turn), `tap` (a swipe on a row of the
-plugin's home tile) or `cli` (`conduit plugins call`). `principal` is `owner` or
-`system`.
+plugin's home tile), `cli` (`conduit plugins call`) or `device` (a body
+posted to the plugin's ingest endpoint, see Ingest). `principal` is `owner`
+or `system`. A `device` call also carries `client`, the client name of the
+token the device posted with.
+
+The origin is the plugin's to enforce. A tool that only the owner's own
+hand should run (a setting, a wipe) refuses `agent`; a tool that takes
+uploads refuses everything but `device` and `cli`.
 
 stdout:
 
@@ -185,9 +194,87 @@ rich clients in the surface vocabulary (`Canvas describe`), typically a
 `list` node, or `{"ok": false, "error": "..."}`. Views are read-only: the
 gateway may draw one at any time.
 
+## Ingest
+
+An entry with `ingest` lets one of the owner's devices hand data to the
+plugin over HTTP, with no agent turn and no model call. It is for data a
+device collects and a plugin keeps: a phone's health figures, a sensor's
+readings.
+
+```json
+{ "name": "acme", "path": "/opt/acme/bin/acme", "ingest": {"tool": "ingest"}, "private_data": true }
+```
+
+```
+POST /api/plugins/acme/ingest
+Authorization: Bearer <owner token>
+Content-Type: application/json
+
+{ ...the tool's arguments... }
+```
+
+The body is a JSON object and becomes the tool's `args` unchanged. The
+gateway calls the tool once, with `"context": {"origin": "device",
+"principal": "owner", "client": "<token's client name>"}`, and answers:
+
+| Status | `code` | When |
+|--------|--------|------|
+| 200 | | The call succeeded. The body is the plugin's `data` (`{}` when it gave none). |
+| 400 | `invalid_request` | The body is not a JSON object. |
+| 403 | `not_allowed` | The token is not an owner token (member and automation tokens are refused), or the tool policy does not allow the call. |
+| 404 | `not_found` | No such plugin is loaded, or its entry has no `ingest`. |
+| 413 | `too_large` | The body is over the entry's `max_bytes`. Send smaller batches. |
+| 422 | `plugin_failed` | The plugin refused the body (`ok: false`); `error` is its reason. The same body will be refused again. |
+| 429 | `rate_limited` | More than 30 posts at once, then one a second, per token. `Retry-After` says when. |
+| 502 | `plugin_failed` | The plugin timed out, exited non-zero or printed something else. The call may or may not have done its work: make the tool safe to repeat. |
+| 503 | `draining` | The gateway is shutting down. Send it again later. |
+
+Every refusal is `{"error": "...", "code": "..."}`.
+
+- **Policy.** The call is the action `plugin.<plugin>.<tool>`, judged from
+  a non-interactive origin (`device`): `ask` refuses like `deny`. Nothing
+  can approve an upload.
+- **What is recorded.** The log line and the policy record name the plugin,
+  the tool, the client, the size of the body and the outcome. No value from
+  the body, and nothing the plugin answered, is logged by the gateway. The
+  plugin's reason for a refusal goes back to the device and nowhere else.
+- **Tiles.** A call that reports `changed` redraws those tiles, as any call
+  does.
+- **Once.** The gateway never repeats a call. A device that gets no answer
+  sends the body again, so an ingest tool has to treat a repeated body as
+  nothing new.
+- **Counted.** `conduit_plugin_ingest_total` by `result` and
+  `conduit_plugin_ingest_bytes_total` ([performance.md](performance.md)).
+
+## Private data
+
+An entry with `private_data: true` gets a directory of its own,
+`<data_dir>/plugin-data/<name>` (mode 0700, made when the plugin is
+loaded), and its path in `CONDUIT_PLUGIN_DATA` on every run, from the
+gateway and from `conduit plugins`. Without the setting the variable is
+absent and a plugin keeps its files wherever its own configuration says.
+
+The directory is for data the agent should reach only through the plugin's
+tools, where the plugin decides what each caller may see:
+
+- **File tools.** `<data_dir>/plugin-data` is a denied tree: Read, Write,
+  Edit, Glob and the other file tools refuse it whatever
+  `allowed_paths` says, and listings of the data directory leave it out.
+- **Bash.** A command that names the directory, or runs inside it, is
+  refused. This is a tripwire, not a wall: a shell can build a path at run
+  time. A plugin that needs more than that should encrypt what it keeps.
+- **Backups.** `conduit backup create` and the scheduled backup leave
+  `plugin-data/` out. `--include-plugin-data` keeps it; an archive made
+  with it holds whatever the plugins keep, in the clear.
+- **Install inventory.** `conduit install inventory` lists the directory
+  as owned.
+
+None of this hides the files from the owner or from another program
+running as the gateway's user.
+
 ## Home tiles
 
-An entry's `tiles` lists views to show on the owner's home screen:
+An entry's `tiles` lists views (at most 12) to show on the owner's home screen:
 
 ```json
 { "name": "acme", "path": "~/.local/bin/acme", "tiles": ["today"] }

@@ -1826,6 +1826,31 @@ file path only. Uploads are not cleaned out of the workspace.
 Both need `surface.enabled`; `GET /api/voice/capabilities` reports
 `media: true` and `max_image_bytes` when the store is up.
 
+### Data a device uploads to a plugin
+
+A client that collects data for a plugin (a phone reading its health
+store, say) posts it straight to the plugin, with no chat frame and no
+agent turn:
+
+```
+POST /api/plugins/<name>/ingest      (owner tokens only)
+```
+
+The body is a JSON object in whatever shape the plugin's ingest tool
+takes; the answer is the plugin's own `data`, or `{"error", "code"}`. A
+client should treat the codes this way:
+
+| Code | Do |
+|------|----|
+| `rate_limited`, `draining`, 502 `plugin_failed`, no answer | Keep the batch and send it again later (honour `Retry-After`). The plugin treats a repeated batch as nothing new. |
+| `too_large` | Split the batch. |
+| `invalid_request`, 422 `plugin_failed` | Do not send the same body again: it will be refused again. Report it. |
+| `not_allowed`, `not_found` | Stop uploading and tell the user: the token is not an owner token, the gateway's tool policy refuses uploads, or the plugin is not installed. |
+
+The plugin's tiles on the home screen are redrawn after an upload that
+changed them, and reach the client as ordinary home ops. The full
+contract is in [plugins.md](plugins.md), Ingest.
+
 ### Knowing whether a canvas is attached
 
 The `Canvas` and `Widget` tools are registered whenever the surface is

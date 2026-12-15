@@ -177,10 +177,11 @@ func CreateBackup(ctx context.Context, opts BackupOptions) (*BackupResult, error
 			searchDBPath(cfg, dbPath, resolve),
 			vectorDBPath(cfg, dbPath, resolve),
 		},
-		Archives:       []string{outPath, partial},
-		IncludeLogs:    opts.IncludeLogs,
-		IncludeSecrets: !opts.NoSecrets,
-		SecretPaths:    credentials,
+		Archives:          []string{outPath, partial},
+		IncludeLogs:       opts.IncludeLogs,
+		IncludePluginData: opts.IncludePluginData,
+		IncludeSecrets:    !opts.NoSecrets,
+		SecretPaths:       credentials,
 	})
 	switch {
 	case errors.Is(err, statedir.ErrNoDataDir):

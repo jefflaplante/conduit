@@ -82,13 +82,19 @@ const (
 	OriginAgent = "agent" // a model turn
 	OriginTap   = "tap"   // a swipe on a row of the plugin's home tile
 	OriginCLI   = "cli"   // conduit plugins call
+	// OriginDevice is a body one of the owner's devices posted to
+	// POST /api/plugins/<name>/ingest.
+	OriginDevice = "device"
 )
 
 // CallContext tells the plugin who is calling and from where.
 type CallContext struct {
-	// Origin is OriginAgent, OriginTap or OriginCLI.
+	// Origin is OriginAgent, OriginTap, OriginCLI or OriginDevice.
 	Origin    string `json:"origin"`
 	Principal string `json:"principal,omitempty"`
+	// Client names the device of an OriginDevice call: the client name of
+	// the token it posted with.
+	Client string `json:"client,omitempty"`
 }
 
 // CallResult is what `call` prints.

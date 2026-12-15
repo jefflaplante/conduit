@@ -110,7 +110,7 @@ func newBujoHarness(t *testing.T, bin string, classes map[string]string, seed ..
 	h.gw.actionMQTT.audit = policy.New(config.ToolPolicyConfig{Default: "deny", Classes: classes}.Resolve(nil), h.audit)
 	h.gw.plugins = plugins.Load(context.Background(), config.PluginsConfig{Entries: []config.PluginEntry{
 		{Name: "bujo", Path: bin, Env: h.env(), Page: "Journal", Tiles: bujoViews},
-	}}, nil)
+	}}, "", nil)
 	require.True(t, h.gw.plugins[0].Loaded(), "bujo did not load: %v", h.gw.plugins[0].Err)
 	h.gw.initPluginTiles()
 	h.gw.placePluginTiles()

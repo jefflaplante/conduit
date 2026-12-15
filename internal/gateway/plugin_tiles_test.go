@@ -75,7 +75,7 @@ func newPluginTileHarnessWith(t *testing.T, script string, tiles []string, class
 	h.gw.actionMQTT.audit = policy.New(config.ToolPolicyConfig{Classes: classes}.Resolve(nil), h.audit)
 	h.gw.plugins = plugins.Load(context.Background(), config.PluginsConfig{Entries: []config.PluginEntry{
 		{Name: "acme", Path: path, Env: map[string]string{"ACME_DIR": h.dir}, Tiles: tiles},
-	}}, nil)
+	}}, "", nil)
 	if !h.gw.plugins[0].Loaded() {
 		t.Fatalf("plugin not loaded: %v", h.gw.plugins[0].Err)
 	}

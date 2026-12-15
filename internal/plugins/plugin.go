@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -27,6 +29,10 @@ type Plugin struct {
 	r   runner
 	// writing admits one write call at a time (see Call).
 	writing chan struct{}
+	// private and dataRoot describe an entry with private_data; the
+	// directory is made when the manifest is loaded.
+	private  bool
+	dataRoot string
 	// onChanged is told the views a successful call reports changed.
 	onChanged atomic.Pointer[func(plugin string, views []string)]
 }
@@ -61,9 +67,71 @@ func (p *Plugin) EnabledTool(name string) (Tool, bool) {
 	return Tool{}, false
 }
 
-// New returns an unloaded plugin for entry.
-func New(entry config.PluginEntry) *Plugin {
-	return &Plugin{Entry: entry, r: runner{entry: entry}, writing: make(chan struct{}, 1)}
+// New returns an unloaded plugin for entry. dataRoot is the gateway's data
+// directory, where an entry with private_data gets its own directory; ""
+// for a caller that has none (such a plugin then does not load).
+func New(entry config.PluginEntry, dataRoot string) *Plugin {
+	p := &Plugin{Entry: entry, r: runner{entry: entry}, writing: make(chan struct{}, 1)}
+	if entry.PrivateData {
+		p.dataRoot = dataRoot
+		p.private = true
+	}
+	return p
+}
+
+// PrivateDataRoot is the directory that holds every plugin's private
+// directory: <dataRoot>/plugin-data.
+func PrivateDataRoot(dataRoot string) string {
+	return filepath.Join(dataRoot, config.PluginDataDirName)
+}
+
+// PrivateDir is the plugin's private directory, or "" when its entry does
+// not set private_data.
+func (p *Plugin) PrivateDir() string { return p.r.dataDir }
+
+// preparePrivateDir makes the private directory of an entry with
+// private_data: <dataRoot>/plugin-data/<name>, both owner-only. An existing
+// directory that others may enter is tightened; a symlink is refused.
+func (p *Plugin) preparePrivateDir() error {
+	if !p.private {
+		return nil
+	}
+	if p.dataRoot == "" {
+		return fmt.Errorf("private_data needs the gateway's data directory, which is not known")
+	}
+	root := PrivateDataRoot(p.dataRoot)
+	dir := filepath.Join(root, p.Entry.Name)
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		return fmt.Errorf("private_data: %w", err)
+	}
+	if err := os.Mkdir(dir, 0o700); err != nil && !os.IsExist(err) {
+		return fmt.Errorf("private_data: %w", err)
+	}
+	for _, d := range []string{root, dir} {
+		fi, err := os.Lstat(d)
+		if err != nil {
+			return fmt.Errorf("private_data: %w", err)
+		}
+		if !fi.IsDir() {
+			return fmt.Errorf("private_data: %s is not a directory", d)
+		}
+		if fi.Mode().Perm() != 0o700 {
+			if err := os.Chmod(d, 0o700); err != nil {
+				return fmt.Errorf("private_data: %w", err)
+			}
+		}
+	}
+	p.r.dataDir = dir
+	return nil
+}
+
+// IngestTool is the tool the entry's ingest endpoint calls, when the entry
+// has one and registers the tool.
+func (p *Plugin) IngestTool() (Tool, bool) {
+	if p.Entry.Ingest == nil {
+		return Tool{}, false
+	}
+	return p.EnabledTool(p.Entry.Ingest.Tool)
 }
 
 // writes reports whether tool changes state: declared "write", or not
@@ -93,6 +161,10 @@ func (p *Plugin) timeout() time.Duration {
 // entry's tools list: a name there the manifest does not declare fails.
 func (p *Plugin) LoadManifest(ctx context.Context) error {
 	p.Manifest, p.Err = nil, nil
+	if err := p.preparePrivateDir(); err != nil {
+		p.Err = err
+		return err
+	}
 	t := p.timeout()
 	if t > ManifestTimeout {
 		t = ManifestTimeout
@@ -101,7 +173,9 @@ func (p *Plugin) LoadManifest(ctx context.Context) error {
 	if err == nil {
 		var m *Manifest
 		if m, err = ParseManifest(p.Entry.Name, out); err == nil {
-			err = p.checkToolFilter(m)
+			if err = p.checkToolFilter(m); err == nil {
+				err = p.checkIngest(m)
+			}
 			if err == nil {
 				p.Manifest = m
 			}
@@ -126,6 +200,20 @@ func (p *Plugin) checkToolFilter(m *Manifest) error {
 	return nil
 }
 
+// checkIngest refuses an ingest setting that names a tool the manifest
+// does not declare.
+func (p *Plugin) checkIngest(m *Manifest) error {
+	if p.Entry.Ingest == nil {
+		return nil
+	}
+	for _, t := range m.Tools {
+		if t.Name == p.Entry.Ingest.Tool {
+			return nil
+		}
+	}
+	return fmt.Errorf("config ingest names the tool %q, which the plugin does not declare", p.Entry.Ingest.Tool)
+}
+
 // EnabledTools is the manifest's tools the entry registers.
 func (p *Plugin) EnabledTools() []Tool {
 	if p.Manifest == nil {
@@ -148,14 +236,14 @@ func (p *Plugin) EnabledTools() []Tool {
 // Load builds a Plugin for every entry and reads the enabled ones'
 // manifests in parallel. A plugin that fails to load is kept with Err set
 // and logged; it never stops the gateway.
-func Load(ctx context.Context, cfg config.PluginsConfig, logger *slog.Logger) []*Plugin {
+func Load(ctx context.Context, cfg config.PluginsConfig, dataRoot string, logger *slog.Logger) []*Plugin {
 	if logger == nil {
 		logger = slog.Default()
 	}
 	out := make([]*Plugin, len(cfg.Entries))
 	var wg sync.WaitGroup
 	for i, e := range cfg.Entries {
-		out[i] = New(e)
+		out[i] = New(e, dataRoot)
 		if e.Disabled {
 			continue
 		}

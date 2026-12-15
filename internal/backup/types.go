@@ -145,7 +145,11 @@ type BackupOptions struct {
 	NoSecrets bool
 	// IncludeLogs keeps <data_dir>/logs.
 	IncludeLogs bool
-	Verbose     bool
+	// IncludePluginData keeps <data_dir>/plugin-data, the private
+	// directories of plugins. Left out by default: what a plugin keeps
+	// there (health figures, say) should not travel with every archive.
+	IncludePluginData bool
+	Verbose           bool
 }
 
 // RestoreOptions configures backup restoration.

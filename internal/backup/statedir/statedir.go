@@ -35,6 +35,7 @@ const (
 	ReasonPidfile    = "transient: process id file"
 	ReasonBreadcrumb = "transient: restart breadcrumb"
 	ReasonLogs       = "transient: logs (use --include-logs to keep)"
+	ReasonPluginData = "plugins' private data (use --include-plugin-data to keep)"
 	ReasonSidecar    = "SQLite sidecar: the database is snapshotted consistently instead"
 	ReasonElsewhere  = "archived in its own section of the backup"
 	ReasonDerived    = "derived: index rebuilt by the gateway"
@@ -51,6 +52,7 @@ var Rules = []string{
 	"conduit.pid, *.pid.port: " + ReasonPidfile,
 	".conduit-restart.json: " + ReasonBreadcrumb,
 	"logs/: " + ReasonLogs,
+	"plugin-data/: " + ReasonPluginData,
 	"*-wal, *-shm, *-journal beside a database: " + ReasonSidecar,
 	"gateway.db, brain.db, config file, workspace, skills: " + ReasonElsewhere,
 	"search.db and vector index: " + ReasonDerived,
@@ -98,6 +100,10 @@ func IsPartialArchive(name string) bool {
 	return strings.HasPrefix(name, ".conduit-backup-") && strings.HasSuffix(name, ".partial")
 }
 
+// PluginDataDir is the data directory's subdirectory that holds plugins'
+// private data (config.PluginDataDirName; this package is stdlib only).
+const PluginDataDir = "plugin-data"
+
 // Options configures Scan. Paths may be relative or contain symlinks; they
 // are resolved before comparison.
 type Options struct {
@@ -113,6 +119,9 @@ type Options struct {
 	Archives []string
 	// IncludeLogs keeps logs/.
 	IncludeLogs bool
+	// IncludePluginData keeps plugin-data/, the private directories of
+	// plugins (config plugins.entries[].private_data).
+	IncludePluginData bool
 	// IncludeSecrets keeps credential files (IsSecret and SecretPaths).
 	IncludeSecrets bool
 	// SecretPaths are further credential files or directories (named by the
@@ -241,6 +250,8 @@ func Scan(opts Options) (*Plan, error) {
 				reason = ReasonDerived
 			case atTop && name == "logs" && !opts.IncludeLogs:
 				reason = ReasonLogs
+			case atTop && name == PluginDataDir && !opts.IncludePluginData:
+				reason = ReasonPluginData
 			case !opts.IncludeSecrets && isSecret(path, rel):
 				reason = ReasonSecret
 			}

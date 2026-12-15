@@ -10,6 +10,7 @@ import (
 	"text/tabwriter"
 
 	"conduit/internal/config"
+	"conduit/internal/datadir"
 	"conduit/internal/plugins"
 
 	"github.com/spf13/cobra"
@@ -84,17 +85,24 @@ func init() {
 	rootCmd.AddCommand(PluginsRootCmd())
 }
 
-func loadPluginsConfig() (config.PluginsConfig, error) {
+// loadPluginsConfig returns the plugins section and the data directory,
+// where a plugin with private_data keeps its own directory ("" when the
+// data directory cannot be resolved: such a plugin then does not load).
+func loadPluginsConfig() (config.PluginsConfig, string, error) {
 	cfg, err := loadExistingConfig(cfgFile)
 	if err != nil {
-		return config.PluginsConfig{}, fmt.Errorf("failed to load config: %w", err)
+		return config.PluginsConfig{}, "", fmt.Errorf("failed to load config: %w", err)
 	}
-	return cfg.Plugins, nil
+	root := ""
+	if dd, err := datadir.New(cfg.DataDir); err == nil {
+		root = dd.Root()
+	}
+	return cfg.Plugins, root, nil
 }
 
 // loadOnePlugin loads the named plugin, disabled or not.
 func loadOnePlugin(name string) (*plugins.Plugin, error) {
-	pc, err := loadPluginsConfig()
+	pc, dataRoot, err := loadPluginsConfig()
 	if err != nil {
 		return nil, err
 	}
@@ -102,7 +110,7 @@ func loadOnePlugin(name string) (*plugins.Plugin, error) {
 		if e.Name != name {
 			continue
 		}
-		p := plugins.New(e)
+		p := plugins.New(e, dataRoot)
 		if err := p.LoadManifest(context.Background()); err != nil {
 			return nil, err
 		}
@@ -123,12 +131,12 @@ type pluginListRow struct {
 }
 
 func runPluginsList(asJSON bool) error {
-	pc, err := loadPluginsConfig()
+	pc, dataRoot, err := loadPluginsConfig()
 	if err != nil {
 		return err
 	}
 	rows := []pluginListRow{}
-	for _, p := range plugins.Load(context.Background(), pc, nil) {
+	for _, p := range plugins.Load(context.Background(), pc, dataRoot, nil) {
 		row := pluginListRow{Name: p.Name(), Path: p.Entry.Path, Disabled: p.Entry.Disabled, Loaded: p.Loaded()}
 		if p.Err != nil {
 			row.Error = p.Err.Error()

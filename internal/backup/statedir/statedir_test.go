@@ -187,6 +187,35 @@ func TestScan_IncludeLogs(t *testing.T) {
 	}
 }
 
+func TestScan_PluginData(t *testing.T) {
+	root := t.TempDir()
+	write(t, filepath.Join(root, "plugin-data", "acme", "acme.db"), "x", 0o600)
+	// Only the top-level directory is the plugins': the name deeper down
+	// is ordinary data.
+	write(t, filepath.Join(root, "media", "plugin-data", "a.png"), "x", 0o600)
+	plan, err := Scan(Options{Root: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := excluded(plan)["plugin-data/"]; got != ReasonPluginData {
+		t.Errorf("plugin-data/ excluded as %q", got)
+	}
+	got := rels(plan)
+	if _, ok := got["plugin-data/acme/acme.db"]; ok {
+		t.Error("a plugin's private file was planned without IncludePluginData")
+	}
+	if _, ok := got["media/plugin-data/a.png"]; !ok {
+		t.Error("a deeper directory of the same name was left out")
+	}
+	plan, err = Scan(Options{Root: root, IncludePluginData: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := rels(plan)["plugin-data/acme/acme.db"]; !ok {
+		t.Error("IncludePluginData did not keep plugin-data/")
+	}
+}
+
 func TestScan_ElsewhereDirAndArchiveAndSymlink(t *testing.T) {
 	root := t.TempDir()
 	outside := t.TempDir()
