@@ -193,6 +193,10 @@ rich clients in the surface vocabulary (`Canvas describe`), typically a
 `list` node, or `{"ok": false, "error": "..."}`. Views are read-only: the
 gateway may draw one at any time.
 
+An optional `"span": 2` (1 to 4) is how many columns wide the tile starts
+on a wide layout. It applies when the tile is first put on the home
+screen; after that the width is the owner's to change.
+
 ## A timer
 
 A plugin with work that comes due with nobody asking (a schedule, a hold

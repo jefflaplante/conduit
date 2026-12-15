@@ -298,7 +298,7 @@ A swipe is one way to run a row's action. A list may offer three more
 (`surface/list_gestures.go`); each runs a declared action through the
 same queue, with the same frame, undo window and refusals:
 
-- **Tap.** An item's `tap` names the action a tap on its icon runs.
+- **Tap.** An item's `tap` names the action a tap on its icon runs. In a list with no journal bullets a client may take a tap anywhere on the row (a row that is a switch).
 - **Hold.** The menu of a held row lists the actions of its sides, then
   those of `menu` (the item's own, else the list's).
 - **Slider.** With `slider`, the user drags the row's icon along the row.
