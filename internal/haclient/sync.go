@@ -98,6 +98,10 @@ func (s *session) run(ctx context.Context, sink Sink) error {
 	if err := s.command(ctx, "get_states", nil, listOf(&states, &dropped)); err != nil {
 		return err
 	}
+	// The session takes calls before the sink is told its entities are
+	// available: a command sent the moment an entity shows as available
+	// must find the socket, not be refused as "websocket down".
+	c.setLive(s)
 	c.deliverMu.Lock()
 	if err := sink.SetConnected(true); err != nil {
 		c.log.Warn("home assistant: connected", "error", err.Error())
@@ -113,7 +117,7 @@ func (s *session) run(ctx context.Context, sink Sink) error {
 	c.gen++
 	c.via.Store(viaWebSocket)
 	c.deliverMu.Unlock()
-	c.setUp(s)
+	c.setUp()
 	c.log.Info("home assistant connected", "path", "/api/websocket", "entities", len(regs.Entries), "states", len(states))
 	return s.deliver(ctx, sink, time.Now())
 }

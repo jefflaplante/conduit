@@ -290,11 +290,17 @@ func (c *Client) Run(ctx context.Context, sink Sink) error {
 
 // setUp marks the socket synced: the poller stops delivering and any poll
 // in flight is discarded. Called with the first full state dump delivered.
-func (c *Client) setUp(s *session) {
+func (c *Client) setUp() {
+	c.connected.Store(true)
+}
+
+// setLive makes s the session CallService uses. Called before the sink
+// hears that the socket is up, so no entity is ever available while
+// calls are still refused.
+func (c *Client) setLive(s *session) {
 	c.mu.Lock()
 	c.ses = s
 	c.mu.Unlock()
-	c.connected.Store(true)
 }
 
 // setDown tells the sink the socket is gone and lets the poller run.
