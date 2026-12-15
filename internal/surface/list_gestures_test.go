@@ -132,7 +132,7 @@ func TestListActionChoose(t *testing.T) {
 	if !d.Choose(n(0)) {
 		t.Fatal("option 0 was refused")
 	}
-	args, err := ExpandListPlugin(*d.Plugin, "e1", d.Ref, "00000000-0000-0000-0000-000000000000", "")
+	args, err := ExpandListPlugin(*d.Plugin, "e1", d.Ref, "00000000-0000-0000-0000-000000000000", "", nil)
 	if err != nil || !reflect.DeepEqual(args, map[string]interface{}{"id": "7d1ff01f", "date": "2026-01-08"}) {
 		t.Fatalf("args = %v, %v", args, err)
 	}

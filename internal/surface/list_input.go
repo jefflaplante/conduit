@@ -168,11 +168,16 @@ func validateListCompose(val interface{}, path string) error {
 	case !input:
 		return verr(path+".plugin.args", "must give the typed line to the tool: use {{input.text}} in one argument")
 	}
+	for _, ref := range argRefs(obj) {
+		if ref == FlapAlignVar || strings.HasPrefix(ref, formVarPrefix) {
+			return verr(path+".plugin.args", "may not use {{%s}}: a compose line has only {{input.text}} and {{op_id}}", ref)
+		}
+	}
 	return nil
 }
 
 // validateActionPlugin checks an action node's `plugin`: a list action's,
-// with fixed arguments.
+// with fixed arguments, but for the values of the node's own `form`.
 func validateActionPlugin(val interface{}, path string) error {
 	if err := validateListPlugin(val, path); err != nil {
 		return err
@@ -180,8 +185,12 @@ func validateActionPlugin(val interface{}, path string) error {
 	obj, _ := val.(map[string]interface{})
 	args, _ := obj["args"].(map[string]interface{})
 	for k, v := range args {
-		if s, ok := v.(string); ok && strings.Contains(s, "{{") {
-			return verr(path+".args."+k, "may not use a template: a button's arguments are fixed")
+		s, _ := v.(string)
+		refs, _ := pluginTemplateRefs(s)
+		for _, ref := range refs {
+			if !strings.HasPrefix(ref, formVarPrefix) {
+				return verr(path+".args."+k, "may not use {{%s}}: a button's arguments are fixed, but for the fields of its `form` ({{form.<name>}})", ref)
+			}
 		}
 	}
 	return nil
@@ -198,10 +207,21 @@ func validateActionInput(a map[string]interface{}, apath string) error {
 	case uses && !hasInput:
 		return verr(apath+".plugin.args", "uses {{input.text}}: give the action an `input` so the user is asked for it")
 	}
+	for _, ref := range argRefs(a) {
+		if ref == FlapAlignVar {
+			return verr(apath+".plugin.args", "may not use {{%s}}: it is only for a flapboard's compose", ref)
+		}
+	}
 	opts, _ := a["options"].([]interface{})
+	if _, hasForm := a["form"]; hasForm && len(opts) > 0 {
+		return verr(apath+".form", "may not be given with `options`: an action asks for one or the other")
+	}
 	for i, o := range opts {
-		if _, in := argsUse(o); in {
-			return verr(fmt.Sprintf("%s.options[%d].args", apath, i), "may not use {{input.text}}")
+		obj, _ := o.(map[string]interface{})
+		for _, ref := range argRefs(map[string]interface{}{"plugin": obj}) {
+			if ref == ListInputVar || ref == FlapAlignVar || strings.HasPrefix(ref, formVarPrefix) {
+				return verr(fmt.Sprintf("%s.options[%d].args", apath, i), "may not use {{%s}}", ref)
+			}
 		}
 	}
 	return nil
@@ -302,6 +322,10 @@ func walkPluginCalls(root Node, fn func(holder map[string]interface{}, path stri
 		case "action":
 			if _, ok := n["plugin"]; ok {
 				fn(n, path)
+			}
+		case "flapboard":
+			for i, a := range flapComposeActions(n) {
+				fn(a, fmt.Sprintf("%s.compose.actions[%d]", path, i))
 			}
 		}
 		kids, _ := n["children"].([]interface{})

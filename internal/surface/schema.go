@@ -84,6 +84,7 @@ const (
 	kindMQTT         // an action's fixed MQTT publish (action_mqtt.go)
 	kindEntity       // a home entity id (entity_node.go)
 	kindCamera       // a camera id (camera_node.go)
+	kindFlapCells    // rows of character codes (flapboard_node.go)
 	kindSource       // a live reading of a home entity (source_binding.go)
 	kindListFlags    // the row flags a list action sets (list_node.go)
 	kindListRef      // a list item's handle for the object behind it (list_node.go)
@@ -95,6 +96,8 @@ const (
 	kindListInput    // the text a list action asks for (list_input.go)
 	kindListCompose  // a list's compose line (list_input.go)
 	kindActionPlugin // an action node's plugin tool call (list_input.go)
+	kindForm         // the fields asked for before a plugin call (action_form.go)
+	kindFlapCompose  // a flapboard's compose field (flapboard_compose.go)
 )
 
 type propSpec struct {
@@ -371,13 +374,18 @@ var specs = map[string]nodeSpec{
 		// and may be drawn as a small square, filled in when on
 		// (list_input.go).
 		"plugin": {kind: kindActionPlugin},
-		"style":  enum(ActionStyleSquare),
-		"on":     boolean(),
+		// Fields the user fills in first, given to the tool as
+		// {{form.<name>}} (action_form.go).
+		"form":  {kind: kindForm},
+		"style": enum(ActionStyleSquare),
+		"on":    boolean(),
 	}},
 	// A home device's state and controls (entity_node.go).
 	"entity": entityNodeSpec,
 	// One of the owner's cameras: snapshot and live view (camera_node.go).
 	"camera": cameraNodeSpec,
+	// A split-flap message board, flap by flap (flapboard_node.go).
+	"flapboard": flapboardNodeSpec,
 	// Rows the user reads and opens, with named actions (list_node.go).
 	"list": listNodeSpec,
 }
@@ -615,6 +623,16 @@ func (v *validator) node(n Node, path string, depth int) error {
 	}
 	if typ == "list" {
 		if err := validateList(n, path); err != nil {
+			return err
+		}
+	}
+	if typ == "action" {
+		if err := validateFormUse(n, path); err != nil {
+			return err
+		}
+	}
+	if typ == "flapboard" {
+		if err := validateFlapboard(n, path); err != nil {
 			return err
 		}
 	}

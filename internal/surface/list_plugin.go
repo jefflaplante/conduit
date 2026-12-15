@@ -134,8 +134,13 @@ func pluginTemplateRefs(s string) ([]string, error) {
 			return nil, fmt.Errorf("has {{ with no closing }}")
 		}
 		name := s[start+2 : start+end]
-		if name != ListInputVar && !contains(ListTemplateVars, name) {
-			return nil, fmt.Errorf("uses {{%s}}: only {{item.id}}, {{item.ref}}, {{op_id}} and {{input.text}} are filled in, written exactly so", clipTemplateName(name))
+		field, isForm := strings.CutPrefix(name, formVarPrefix)
+		switch {
+		case name == ListInputVar, name == FlapAlignVar, contains(ListTemplateVars, name):
+		case isForm && pluginWordRe.MatchString(field):
+			// Checked against the action's `form` by validateFormUse.
+		default:
+			return nil, fmt.Errorf("uses {{%s}}: only {{item.id}}, {{item.ref}}, {{op_id}}, {{input.text}} and a form's {{form.<name>}} are filled in, written exactly so", clipTemplateName(name))
 		}
 		out = append(out, name)
 		s = s[start+end+2:]
@@ -170,7 +175,7 @@ func (c *ListPluginCall) usesRef() bool {
 // ExpandListPlugin is a plugin action's arguments for one row, with the
 // templates filled in; input is the user's typed text, already cleaned. It fails when a value is not id-like or the row has
 // no ref and an argument uses one.
-func ExpandListPlugin(c ListPluginCall, itemID, ref, opID, input string) (map[string]interface{}, error) {
+func ExpandListPlugin(c ListPluginCall, itemID, ref, opID, input string, form map[string]string) (map[string]interface{}, error) {
 	if !ValidID(itemID) {
 		return nil, fmt.Errorf("item id is not an id")
 	}
@@ -180,16 +185,8 @@ func ExpandListPlugin(c ListPluginCall, itemID, ref, opID, input string) (map[st
 	if ref == "" && c.usesRef() {
 		return nil, fmt.Errorf("the row has no ref")
 	}
-	out := make(map[string]interface{}, len(c.Args))
-	for k, v := range c.Args {
-		if s, ok := v.(string); ok {
-			// One pass: typed text that looks like a template stays text.
-			v = strings.NewReplacer("{{item.id}}", itemID, "{{item.ref}}", ref, "{{op_id}}", opID,
-				listInputTemplate, input).Replace(s)
-		}
-		out[k] = v
-	}
-	return out, nil
+	// One pass: typed text that looks like a template stays text.
+	return expandArgs(c.Args, form, "item.id", itemID, "item.ref", ref, "op_id", opID, ListInputVar, input), nil
 }
 
 // ListPluginTool is one list action that calls a plugin tool.

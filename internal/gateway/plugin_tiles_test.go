@@ -31,7 +31,7 @@ JSON
 ;;
 view)
   if [ "$3" = broken ]; then echo "view broke" >&2; exit 1; fi
-  printf '{"ok":true,"title":"Acme today","root":{"type":"list","id":"today","actions":[{"id":"done","label":"Done","effect":"remove","plugin":{"tool":"complete","args":{"id":"{{item.ref}}"}}},{"id":"hide","label":"Hide","effect":"remove","local":true}],"trailing":["done","hide"],"items":['
+  printf '{"ok":true,"title":"Acme today","span":2,"root":{"type":"list","id":"today","actions":[{"id":"done","label":"Done","effect":"remove","plugin":{"tool":"complete","args":{"id":"{{item.ref}}"}}},{"id":"hide","label":"Hide","effect":"remove","local":true}],"trailing":["done","hide"],"items":['
   sep=""
   while read id title; do printf '%s{"id":"%s","title":"%s","ref":"%s"}' "$sep" "$id" "$title" "$id"; sep=","; done < "$D/tasks"
   printf ']}}\n'
@@ -129,6 +129,10 @@ func TestPluginTileDrawAndSwipe(t *testing.T) {
 	w, ok := h.hub.HomeWidget(acmeToday)
 	if !ok || w.Title != "Acme today" || h.titles() != "Water plants,Call Rex" {
 		t.Fatalf("tile = %+v, rows %q", w, h.titles())
+	}
+	// A new tile is as wide as its view asks.
+	if w.Span != 2 {
+		t.Fatalf("span = %d, want the view's 2", w.Span)
 	}
 
 	wantResult(t, h.swipe("t1", "done"), true, surface.ItemQueued, "")

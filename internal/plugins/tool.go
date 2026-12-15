@@ -80,6 +80,8 @@ func callContext(ctx context.Context) CallContext {
 	cc := CallContext{Origin: OriginAgent}
 	if o, ok := approval.OriginFrom(ctx); ok && o.Source == OriginTap {
 		cc.Origin = OriginTap
+	} else {
+		cc.Interactive = types.LiveTurn(ctx)
 	}
 	// No principal on the context means the system (principal.From).
 	p, _ := principal.From(ctx)

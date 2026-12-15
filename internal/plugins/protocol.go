@@ -82,13 +82,18 @@ const (
 	OriginAgent = "agent" // a model turn
 	OriginTap   = "tap"   // a swipe on a row of the plugin's home tile
 	OriginCLI   = "cli"   // conduit plugins call
+	OriginTimer = "timer" // the gateway's timer (config tick)
 )
 
 // CallContext tells the plugin who is calling and from where.
 type CallContext struct {
-	// Origin is OriginAgent, OriginTap or OriginCLI.
+	// Origin is OriginAgent, OriginTap, OriginCLI or OriginTimer.
 	Origin    string `json:"origin"`
 	Principal string `json:"principal,omitempty"`
+	// Interactive is set only for OriginAgent: a person is in the turn
+	// now (types.LiveTurn). A scheduled turn, a heartbeat, a wake, a turn
+	// resumed after a restart and their sub-agents are not interactive.
+	Interactive bool `json:"interactive,omitempty"`
 }
 
 // CallResult is what `call` prints.
@@ -105,7 +110,9 @@ type ViewResult struct {
 	OK    bool            `json:"ok"`
 	Title string          `json:"title,omitempty"`
 	Root  json.RawMessage `json:"root,omitempty"`
-	Error string          `json:"error,omitempty"`
+	// Span is how many columns wide the tile starts, 1 to 4. Optional.
+	Span  int    `json:"span,omitempty"`
+	Error string `json:"error,omitempty"`
 }
 
 // ParseManifest decodes and checks a manifest for the plugin called name.

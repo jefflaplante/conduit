@@ -65,6 +65,7 @@ type Client struct {
 	list              bool                    // home client that declared surface.list.v1 (list_actions.go)
 	listV2            bool                    // also declared surface.list.v2: lists go out as stored (surface/list_legacy.go)
 	itemLimit         *ratelimit.TokenBuckets // bounds its surface_item_action frames; made on first use
+	flap              bool                    // declared "surface.flap.v1": flapboard nodes go out as stored (rich_client_flap.go)
 	cameras           bool                    // owner surface client that declared "cameras.v1" (cameras.go)
 	entities          bool                    // owner surface client that declared "entities" (rich_client_entities.go)
 	memberHome        bool                    // member surface client with home on that declared surface.home.v1 (rich_client_member_home.go)
@@ -556,6 +557,8 @@ func (g *Gateway) handleClientRead(ctx context.Context, client *Client) {
 			g.runControl("surface_item_undo", client, func() { g.handleSurfaceItemUndo(client, msg) })
 		case *protocol.SurfaceCompose:
 			g.runControl("surface_compose", client, func() { g.handleSurfaceCompose(client, msg) })
+		case *protocol.SurfaceBoardAction:
+			g.runControl("surface_board_action", client, func() { g.handleSurfaceBoardAction(client, msg) })
 		case *protocol.SurfacePlace:
 			g.runControl("surface_place", client, func() { g.handleSurfacePlace(client, msg) })
 		case *protocol.ToolPolicySet:
