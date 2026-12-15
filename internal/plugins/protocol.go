@@ -85,16 +85,22 @@ const (
 	// OriginDevice is a body one of the owner's devices posted to
 	// POST /api/plugins/<name>/ingest.
 	OriginDevice = "device"
+	OriginTimer  = "timer" // the gateway's timer (config tick)
 )
 
 // CallContext tells the plugin who is calling and from where.
 type CallContext struct {
-	// Origin is OriginAgent, OriginTap, OriginCLI or OriginDevice.
+	// Origin is OriginAgent, OriginTap, OriginCLI, OriginDevice or
+	// OriginTimer.
 	Origin    string `json:"origin"`
 	Principal string `json:"principal,omitempty"`
 	// Client names the device of an OriginDevice call: the client name of
 	// the token it posted with.
 	Client string `json:"client,omitempty"`
+	// Interactive is set only for OriginAgent: a person is in the turn
+	// now (types.LiveTurn). A scheduled turn, a heartbeat, a wake, a turn
+	// resumed after a restart and their sub-agents are not interactive.
+	Interactive bool `json:"interactive,omitempty"`
 }
 
 // CallResult is what `call` prints.
@@ -111,7 +117,9 @@ type ViewResult struct {
 	OK    bool            `json:"ok"`
 	Title string          `json:"title,omitempty"`
 	Root  json.RawMessage `json:"root,omitempty"`
-	Error string          `json:"error,omitempty"`
+	// Span is how many columns wide the tile starts, 1 to 4. Optional.
+	Span  int    `json:"span,omitempty"`
+	Error string `json:"error,omitempty"`
 }
 
 // ParseManifest decodes and checks a manifest for the plugin called name.

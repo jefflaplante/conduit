@@ -95,7 +95,8 @@ func fakePlugin(args []string) int {
 					" SHELL=" + os.Getenv("CONDUIT_TOOL_SHELL")
 			}
 			_ = out.Encode(CallResult{OK: true, Content: "echo: " + text + " origin=" + req.Context.Origin +
-				" principal=" + req.Context.Principal + env, Data: json.RawMessage(`{"n":1}`)})
+				" principal=" + req.Context.Principal +
+				" interactive=" + fmt.Sprint(req.Context.Interactive) + env, Data: json.RawMessage(`{"n":1}`)})
 		case "store":
 			_ = out.Encode(CallResult{OK: true, Changed: []string{"items", "undeclared"}})
 		}
@@ -179,7 +180,7 @@ func TestLoadAndCall(t *testing.T) {
 	if err != nil || !res.Success {
 		t.Fatalf("execute: %v %+v", err, res)
 	}
-	if res.Content != "echo: hello origin=agent principal=owner" {
+	if res.Content != "echo: hello origin=agent principal=owner interactive=false" {
 		t.Errorf("content = %q", res.Content)
 	}
 	data := res.Data
@@ -219,6 +220,29 @@ func TestCallContextTap(t *testing.T) {
 	res, _ := p.Tools()[0].Execute(ctx, map[string]any{"text": "x"})
 	if !strings.Contains(res.Content, "origin=tap principal=system") {
 		t.Errorf("content = %q", res.Content)
+	}
+}
+
+// Only an agent turn a person is in is interactive: not a scheduled turn,
+// a wake, a turn resumed after a restart, or a tap.
+func TestCallContextInteractive(t *testing.T) {
+	p := loaded(t, fakeEntry(t, ""))
+	live := approval.WithInteractiveOrigin(context.Background(), approval.Origin{Source: "websocket"})
+	for name, tc := range map[string]struct {
+		ctx  context.Context
+		want string
+	}{
+		"live turn":      {live, "origin=agent principal=system interactive=true"},
+		"no origin":      {context.Background(), "origin=agent principal=system interactive=false"},
+		"cron":           {approval.WithNonInteractive(context.Background(), "cron"), "origin=agent principal=system interactive=false"},
+		"wake":           {types.WithWakeSource(live, "subagent"), "origin=agent principal=system interactive=false"},
+		"restart resume": {approval.WithInteractiveOrigin(context.Background(), approval.Origin{Source: types.WakeSourceRestartResume}), "origin=agent principal=system interactive=false"},
+		"tap":            {approval.WithNonInteractive(context.Background(), "tap"), "origin=tap principal=system interactive=false"},
+	} {
+		res, _ := p.Tools()[0].Execute(tc.ctx, map[string]any{"text": "x"})
+		if !strings.Contains(res.Content, tc.want) {
+			t.Errorf("%s: content = %q, want %q", name, res.Content, tc.want)
+		}
 	}
 }
 

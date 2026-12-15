@@ -33,6 +33,10 @@ func TestPluginsValidate(t *testing.T) {
 		"page padded":        {Name: "acme", Path: "/x", Tiles: []string{"today"}, Page: " Journal"},
 		"page too long":      {Name: "acme", Path: "/x", Tiles: []string{"today"}, Page: strings.Repeat("x", PluginMaxPageName+1)},
 		"page control":       {Name: "acme", Path: "/x", Tiles: []string{"today"}, Page: "Jour\tnal"},
+		"tick tool":          {Name: "acme", Path: "/x", Tick: &PluginTick{Tool: "Tick", EverySeconds: 60}},
+		"tick no tool":       {Name: "acme", Path: "/x", Tick: &PluginTick{EverySeconds: 60}},
+		"tick too fast":      {Name: "acme", Path: "/x", Tick: &PluginTick{Tool: "tick", EverySeconds: PluginMinTickSeconds - 1}},
+		"tick too slow":      {Name: "acme", Path: "/x", Tick: &PluginTick{Tool: "tick", EverySeconds: PluginMaxTickSeconds + 1}},
 	} {
 		if err := (&PluginsConfig{Entries: []PluginEntry{e}}).Validate(); err == nil {
 			t.Errorf("%s: accepted", name)
@@ -54,6 +58,12 @@ func TestPluginsValidate(t *testing.T) {
 	if (*PluginIngest)(nil).Limit() != PluginIngestDefaultBytes || (&PluginIngest{}).Limit() != PluginIngestDefaultBytes ||
 		(&PluginIngest{MaxBytes: 2048}).Limit() != 2048 {
 		t.Error("ingest limit defaults are wrong")
+	}
+	for _, every := range []int{PluginMinTickSeconds, 60, PluginMaxTickSeconds} {
+		ticked := PluginEntry{Name: "acme", Path: "/x", Tick: &PluginTick{Tool: "tick", EverySeconds: every}}
+		if err := (&PluginsConfig{Entries: []PluginEntry{ticked}}).Validate(); err != nil {
+			t.Errorf("a tick every %d s refused: %v", every, err)
+		}
 	}
 	dup := PluginsConfig{Entries: []PluginEntry{ok, ok}}
 	if err := dup.Validate(); err == nil || !strings.Contains(err.Error(), "twice") {

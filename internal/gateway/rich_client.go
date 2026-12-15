@@ -159,21 +159,18 @@ func (g *Gateway) deliverSurfaceOp(sessionKey string, op *surface.Op) int {
 	if len(targets) == 0 {
 		return 0
 	}
-	// As stored for the clients that draw the health nodes; the others
-	// get the form made of nodes they know. Each is built once.
-	var stored, legacy *protocol.SurfaceOp
+	// Four forms at most: as stored, with flapboards as text, with the
+	// health nodes as nodes every client knows, or both.
+	type form struct{ flap, health bool }
+	msgs := map[form]*protocol.SurfaceOp{}
 	for _, c := range targets {
-		if c.HealthCapable() {
-			if stored == nil {
-				stored = surfaceOpMessage(sessionKey, op)
-			}
-			g.sendToClient(c, stored)
-			continue
+		f := form{flap: c.FlapCapable(), health: c.HealthCapable()}
+		msg, ok := msgs[f]
+		if !ok {
+			msg = surfaceOpMessage(sessionKey, flapOp(c, healthOp(c, op)))
+			msgs[f] = msg
 		}
-		if legacy == nil {
-			legacy = surfaceOpMessage(sessionKey, surface.LegacyHealthOp(op))
-		}
-		g.sendToClient(c, legacy)
+		g.sendToClient(c, msg)
 	}
 	return len(targets)
 }
@@ -214,11 +211,7 @@ func (g *Gateway) sendSurfaceSnapshot(client *Client, sessionKey string) {
 		g.sendToClient(client, surfaceOpMessage(sessionKey, &surface.Op{Op: surface.OpSnapshot}))
 		return
 	}
-	snap := g.surface.Store().Snapshot(sessionKey)
-	if !client.HealthCapable() {
-		snap = surface.LegacyHealthOp(snap)
-	}
-	g.sendToClient(client, surfaceOpMessage(sessionKey, snap))
+	g.sendToClient(client, surfaceOpMessage(sessionKey, flapOp(client, healthOp(client, g.surface.Store().Snapshot(sessionKey)))))
 }
 
 // handleClientHello records a rich client's capabilities and, when it
@@ -252,6 +245,8 @@ func (g *Gateway) handleClientHello(client *Client, msg *protocol.ClientHello) {
 	client.setListCapable(list)
 	client.setJournalCapable(hasCapability(msg.Capabilities, protocol.CapabilitySurfaceListV2))
 	client.setHealthCapable(hasCapability(msg.Capabilities, protocol.CapabilitySurfaceHealthV1))
+	// Flapboard nodes as stored, not as text (rich_client_flap.go).
+	client.setFlapCapable(hasCapability(msg.Capabilities, protocol.CapabilitySurfaceFlapV1))
 	// Pages only add to the home screen: they mean nothing without it.
 	client.setHomePagesCapable(pages)
 	// Saved views are the owner's, like the home screen.

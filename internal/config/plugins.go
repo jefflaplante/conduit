@@ -65,6 +65,10 @@ type PluginEntry struct {
 	// Bash refuses commands that name it, and `conduit backup` leaves it
 	// out unless asked.
 	PrivateData bool `json:"private_data,omitempty"`
+	// Tick has the gateway call one of the plugin's tools on a timer, for
+	// a plugin with work that comes due (a schedule, a hold that ends).
+	// The call has origin "timer" and principal "system".
+	Tick *PluginTick `json:"tick,omitempty"`
 	// TrustedOutput skips the untrusted-content envelope around the
 	// plugin's results. Leave it off unless every word the plugin returns
 	// was written by the owner.
@@ -94,8 +98,18 @@ func (i *PluginIngest) Limit() int {
 // the private directories of plugins with `private_data`.
 const PluginDataDirName = "plugin-data"
 
+// PluginTick is an entry's timer: the tool to call and how often.
+type PluginTick struct {
+	// Tool is the plugin's tool name (without the plugin prefix).
+	Tool string `json:"tool"`
+	// EverySeconds is the time between calls, 30 to 3600.
+	EverySeconds int `json:"every_seconds"`
+}
+
 // Plugin limits shared with internal/plugins.
 const (
+	PluginMinTickSeconds        = 30
+	PluginMaxTickSeconds        = 3600
 	PluginDefaultTimeoutSeconds = 30
 	PluginMaxTimeoutSeconds     = 300
 	PluginMaxEntries            = 32
@@ -200,6 +214,14 @@ func (c *PluginsConfig) Validate() error {
 			}
 			if in.MaxBytes < 0 || in.MaxBytes > PluginIngestMaxBytes {
 				return fmt.Errorf("%s (%s): ingest: max_bytes must be between 1 and %d", at, e.Name, PluginIngestMaxBytes)
+			}
+		}
+		if t := e.Tick; t != nil {
+			if !ValidPluginToolName(t.Tool) {
+				return fmt.Errorf("%s (%s): tick: tool %q is not a valid tool name", at, e.Name, t.Tool)
+			}
+			if t.EverySeconds < PluginMinTickSeconds || t.EverySeconds > PluginMaxTickSeconds {
+				return fmt.Errorf("%s (%s): tick: every_seconds must be between %d and %d", at, e.Name, PluginMinTickSeconds, PluginMaxTickSeconds)
 			}
 		}
 		for k := range e.Env {

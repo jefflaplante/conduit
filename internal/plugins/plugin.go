@@ -33,6 +33,8 @@ type Plugin struct {
 	// directory is made when the manifest is loaded.
 	private  bool
 	dataRoot string
+	// running counts the calls in flight (see Busy).
+	running atomic.Int32
 	// onChanged is told the views a successful call reports changed.
 	onChanged atomic.Pointer[func(plugin string, views []string)]
 }
@@ -262,6 +264,10 @@ func Load(ctx context.Context, cfg config.PluginsConfig, dataRoot string, logger
 	return out
 }
 
+// Busy reports whether a call of the plugin is running or waiting to run.
+// The gateway's timer skips a round rather than queue behind one.
+func (p *Plugin) Busy() bool { return p.running.Load() > 0 }
+
 // Call runs one of the plugin's tools. A tool failure is a CallResult with
 // OK false; an error is a protocol failure (*Error).
 func (p *Plugin) Call(ctx context.Context, tool string, args map[string]any, cc CallContext) (*CallResult, error) {
@@ -272,6 +278,8 @@ func (p *Plugin) Call(ctx context.Context, tool string, args map[string]any, cc 
 	if err != nil {
 		return nil, &Error{Plugin: p.Name(), Verb: "call", Msg: "arguments cannot be encoded: " + err.Error()}
 	}
+	p.running.Add(1)
+	defer p.running.Add(-1)
 	// A model often calls several tools at once. Write calls to one plugin
 	// run one after another, so a plugin that reads, changes and rewrites a
 	// file without a lock of its own cannot lose an update; read calls run

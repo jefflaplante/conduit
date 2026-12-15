@@ -210,6 +210,9 @@ type SurfaceEvent struct {
 	RequestID  string `json:"request_id,omitempty"`
 	ActionID   string `json:"action_id"`
 	WidgetID   string `json:"widget_id,omitempty"` // empty when the action is on the canvas
+	// Form is the values of the action's `form`, by field name, for a
+	// button of a plugin's tile that declares one (surface/action_form.go).
+	Form map[string]string `json:"form,omitempty"`
 }
 
 // SurfaceAck tells the client that the action it activated was handled
