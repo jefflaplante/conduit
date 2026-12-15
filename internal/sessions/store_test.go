@@ -656,3 +656,49 @@ func TestGetIdleSessions(t *testing.T) {
 		t.Errorf("Expected 2 sessions with minMessages=2, got %d", len(allKeys))
 	}
 }
+
+func TestGetIdleSessionsSince(t *testing.T) {
+	store, err := NewStore(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatalf("Failed to create store: %v", err)
+	}
+	defer store.Close()
+
+	mk := func(user string, updated time.Time) string {
+		sess, err := store.GetOrCreateSession(user, "channel-"+user)
+		if err != nil {
+			t.Fatalf("create session: %v", err)
+		}
+		for i := 0; i < 8; i++ {
+			if _, err := store.AddMessage(sess.Key, "user", fmt.Sprintf("msg %d", i), nil); err != nil {
+				t.Fatalf("add message: %v", err)
+			}
+		}
+		if _, err := store.db.Exec(`UPDATE sessions SET updated_at = ? WHERE key = ?`,
+			formatUpdatedAt(updated), sess.Key); err != nil {
+			t.Fatalf("set updated_at: %v", err)
+		}
+		return sess.Key
+	}
+	now := time.Now()
+	recent := mk("user1", now.Add(-2*time.Hour))
+	old := mk("user2", now.Add(-30*24*time.Hour))
+	mk("user3", now) // still active
+
+	keys, err := store.GetIdleSessionsSince(now.Add(-7*24*time.Hour), now.Add(-30*time.Minute), 5)
+	if err != nil {
+		t.Fatalf("GetIdleSessionsSince: %v", err)
+	}
+	if len(keys) != 1 || keys[0] != recent {
+		t.Errorf("bounded: got %v, want only %s", keys, recent)
+	}
+
+	// A zero lower bound is GetIdleSessions.
+	keys, err = store.GetIdleSessionsSince(time.Time{}, now.Add(-30*time.Minute), 5)
+	if err != nil {
+		t.Fatalf("GetIdleSessionsSince: %v", err)
+	}
+	if len(keys) != 2 {
+		t.Errorf("unbounded: got %v, want %s and %s", keys, recent, old)
+	}
+}

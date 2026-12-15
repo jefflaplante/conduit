@@ -148,6 +148,26 @@ func (s *ReflectionStore) QueryBySession(ctx context.Context, sessionKey string)
 	return scanEntries(rows)
 }
 
+// HasSessionSummary reports whether a session summary that covers
+// messageCount messages is already stored for the session. The summary
+// writers ask before writing, so a session that has not changed since its
+// last summary is not summarised again (after a gateway restart, or when a
+// client reconnects and drops without a new message).
+func (s *ReflectionStore) HasSessionSummary(ctx context.Context, sessionKey string, messageCount int) (bool, error) {
+	var found int
+	err := s.db.QueryRowContext(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM brain_reflections
+			WHERE session_key = ? AND type = ?
+			  AND CASE WHEN json_valid(insight)
+			           THEN json_extract(insight, '$.message_count') END = ?
+		)`, sessionKey, string(TypeSessionSummary), messageCount).Scan(&found)
+	if err != nil {
+		return false, fmt.Errorf("query session summary: %w", err)
+	}
+	return found != 0, nil
+}
+
 // QueryUnprocessed returns all reflection entries that have not yet been
 // processed by a REM cycle, ordered by timestamp ascending.
 func (s *ReflectionStore) QueryUnprocessed(ctx context.Context) ([]*ReflectionEntry, error) {
