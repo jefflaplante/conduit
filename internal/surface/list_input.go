@@ -85,19 +85,6 @@ func CleanListInput(s string) (string, bool) {
 	return out, true
 }
 
-// usesInput reports whether the call's arguments name {{input.text}}.
-func (c *ListPluginCall) usesInput() bool {
-	if c == nil {
-		return false
-	}
-	for _, v := range c.Args {
-		if s, ok := v.(string); ok && strings.Contains(s, listInputTemplate) {
-			return true
-		}
-	}
-	return false
-}
-
 // argsUse reports which of the row templates the string arguments of a
 // plugin call under raw use: the row's (item.id, item.ref) and the typed
 // text.

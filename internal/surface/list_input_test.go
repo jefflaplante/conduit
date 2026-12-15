@@ -10,7 +10,7 @@ func TestCleanListInput(t *testing.T) {
 		"  Call Rex  ":        "Call Rex",
 		"a\tb\nc":             "a b c",
 		"bell\a and \x00 nul": "bell and  nul",
-		"rtl ‮ override":      "rtl  override",
+		"rtl \u202e override": "rtl  override",
 		"family 👨‍👩 stays":    "family 👨‍👩 stays",
 		"{{item.ref}}":        "{{item.ref}}",
 	} {
