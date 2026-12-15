@@ -1,10 +1,45 @@
 package surface
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 )
+
+// The fixture a rich client's tests read too (its copy is the same file):
+// a day of a journal as a plugin draws it.
+func TestListJournalFixture(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("testdata", "list_journal.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := mustNode(t, string(raw))
+	if _, err := Validate(root, DefaultLimits()); err != nil {
+		t.Fatalf("the journal fixture: %v", err)
+	}
+	if err := checkListPlugins(root, "bujo"); err != nil {
+		t.Fatalf("as a plugin's tile: %v", err)
+	}
+	for name, c := range map[string]struct{ item, action, code string }{
+		"an open task is done by a tap":      {"e1", "done", ""},
+		"and marked from its menu":           {"e1", "priority", ""},
+		"an event has no done":               {"e3", "done", ItemCodeNotOffered},
+		"a done task is reopened":            {"e5", "reopen", ""},
+		"and has no menu":                    {"e5", "priority", ItemCodeNotOffered},
+		"a migrated task offers nothing":     {"e6", "done", ItemCodeNotOffered},
+		"nor does its menu":                  {"e6", "explore", ItemCodeNotOffered},
+		"a struck task can come back":        {"e8", "reopen", ""},
+		"later is on an open task's side":    {"e2", "later", ""},
+		"but not on an event's":              {"e3", "later", ItemCodeNotOffered},
+		"a note can only be struck (strike)": {"e4", "strike", ""},
+	} {
+		if _, code := ListAction(root, "bujo-today", c.item, c.action, nil); code != c.code {
+			t.Errorf("%s: code = %q, want %q", name, code, c.code)
+		}
+	}
+}
 
 const journalList = `{"type":"list","id":"today",
  "actions":[
