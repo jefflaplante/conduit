@@ -359,6 +359,48 @@ trimmed. Empty text, or more than 500 characters, is refused with
 ever becomes the value of a plugin argument that names `{{input.text}}`;
 braces in it are not expanded again.
 
+#### Sheets
+
+A row of a plugin's tile may carry `sheet` `{view, args}`
+([plugins.md](plugins.md), Sheets): a tap on it opens another view of
+the same plugin over the home screen (`surface/list_sheet.go`,
+`gateway/plugin_sheets.go`). A client that draws sheets declares
+`surface.sheet.v1` beside `surface.list.v2`; `gateway_info.supports`
+lists it on a gateway that answers. Owner connections that are shown the
+home screen only.
+
+| Frame | Direction | Body |
+|-------|-----------|------|
+| `surface_sheet_open` | client → gateway | `{scope: "home", widget_id, node_id, item_id, request_id}`: the row, on one of a plugin's tiles or on a sheet this connection holds open. No view and no arguments: the gateway reads them from the row it stored. |
+| `surface_sheet` | gateway → client | Always sent in answer. `{request_id, ok: true, sheet_id, widget, item_states?}` with the sheet as it stands, encoded as in a home `widget.put`; or `{request_id, ok: false, code, message}`. |
+| `surface_sheet_close` | client → gateway | `{sheet_id}`. Not answered. |
+
+Codes: `forbidden` (the connection did not declare the capability or is
+not an owner home connection), `invalid_request`, `unknown_item` (the
+tile is gone or hidden, or the sheet is not open on this connection),
+`no_sheet` (the row opens nothing), `busy` (4 sheets are open already),
+`rate_limited` (the row-action bucket of the connection), `draining`,
+`unavailable` (the plugin is off, failed to load, or does not mark the
+view as a sheet).
+
+The sheet's id is `plugin.<plugin>.<view>.<12 hex>`, the same for the
+same view and arguments. While a connection holds it open the sheet is a
+home widget to that connection alone: later changes arrive as ordinary
+home ops (`widget.put`, `item.state`) for that id, its rows take
+`surface_item_action`, `surface_item_undo`, `surface_compose` and button
+taps exactly like a tile's, and a home `snapshot` sent to that connection
+holds its open sheets. A client must not draw a widget with a sheet id
+among the tiles. The op that removes a sheet is sent to the connection
+that closed it last. Connections that do not hold a sheet are not sent
+its ops and see a gap in the home revision, which they repair with a
+`surface_sync` as for a row state they were not sent. A sheet is closed
+for a connection when it disconnects; after a reconnect the client opens
+it again from the row.
+
+Clients with the capability also draw the `edit` icon, start the field
+of an action's `input` with the item's `input_text` when it has one
+(else the row's title), and ask an action's `confirm` before running it.
+
 **Older clients.** A client declares `surface.list.v2` beside
 `surface.list.v1` when it knows everything in More gestures and in this
 section. A home client that does not is sent each list in a form it can
@@ -2196,7 +2238,7 @@ All frames share the existing envelope (`type`, `id`, `timestamp`).
 | Frame | Direction | Purpose |
 |---|---|---|
 | `chat_message` | client → gateway | The existing chat frame; rich clients may add `attachments: [media id, ...]` (see Images from the user). |
-| `client_hello` | client → gateway | `{client, version, capabilities:["surface.v1"], session_key?, templates?, nodes?, tools?}`. Capabilities: `surface.v1` (the surface), `surface.home.v1` (the home screen), `surface.home.pages.v1` (the home screen as pages; see Pages), `surface.views.v1` (saved views; see Saved views), `surface.list.v1` (actions on list rows of home tiles; see Row actions), `session.info.v1` (`session_info`), `entities` (home device state and commands; owner connections, and a member's with home on, home devices running and at least one grant: see Member home screen and devices), `shared.v1` (the household space and Relay: see Household space and Relay), `threads.v1` (the synced thread list: see Threads). Clients that never send it get the plain chat protocol. |
+| `client_hello` | client → gateway | `{client, version, capabilities:["surface.v1"], session_key?, templates?, nodes?, tools?}`. Capabilities: `surface.v1` (the surface), `surface.home.v1` (the home screen), `surface.home.pages.v1` (the home screen as pages; see Pages), `surface.views.v1` (saved views; see Saved views), `surface.list.v1` (actions on list rows of home tiles; see Row actions), `surface.sheet.v1` (rows of a plugin's tile that open a sheet; see Sheets under Lists), `session.info.v1` (`session_info`), `entities` (home device state and commands; owner connections, and a member's with home on, home devices running and at least one grant: see Member home screen and devices), `shared.v1` (the household space and Relay: see Household space and Relay), `threads.v1` (the synced thread list: see Threads). Clients that never send it get the plain chat protocol. |
 | `surface_op` | gateway → client | `{session_key, scope?, op, rev, ...}`; `op` is `canvas.set`, `canvas.patch`, `canvas.clear`, `widget.put`, `widget.patch`, `widget.remove`, `widget.clear` or `snapshot`, and on the home scope `home.pages` (clients with `surface.home.pages.v1` only) and `item.state` (clients with `surface.list.v1` only; they also get `item_states` on a home `snapshot` and `widget.put`: see Row actions). |
 | `surface_sync` | client → gateway | Ask for a `snapshot` (`scope: "home"` for the home screen). Send it after learning the session key and whenever `rev` skips. |
 | `surface_event` | client → gateway | `{action_id, widget_id?, request_id?}`: the user activated an `action` node. |
@@ -2206,6 +2248,7 @@ All frames share the existing envelope (`type`, `id`, `timestamp`).
 | `surface_place` | client → gateway | `{scope: "home", widget_id, page}`: the user moved a home tile to the page with that id. Applied at once, without an agent turn: the tile goes to the end of that page (see End of a page), its content and content timestamp are kept, and every home client gets the `widget.put` (an older client a snapshot when the tile is placement-only). A built-in tile with no home widget gets a placement-only entry. A tile already on that page changes nothing and the sender gets a home `snapshot`, so every `surface_place` is answered by a put or a snapshot. Owner connections only, bounded like `surface_dismiss`. A malformed tile or page id is refused with an error; an unknown tile or page id (a page name or number is not an id) is answered with a home `snapshot`. |
 | `surface_item_action`, `surface_item_undo`, `surface_item_result` | both | Actions on the rows of a `list` on a home tile, for clients with `surface.list.v1`: see Row actions under Lists. |
 | `surface_compose` | client → gateway | A line typed into a list's compose line in a plugin's tile, for clients with `surface.list.v2`: see Typed text and buttons under Lists. |
+| `surface_sheet_open`, `surface_sheet`, `surface_sheet_close` | both | A row of a plugin's tile opens another view of the plugin, for clients with `surface.sheet.v1`: see Sheets under Lists. |
 | `surface_views` | gateway → client | `{views: [{name, kind, description}]}`: the saved views, to owner clients that declare `surface.views.v1`, after `client_hello` and when the list changes. See Saved views. |
 | `surface_view_show` | client → gateway | `{request_id?, name, session_key}`: open a canvas view on a session's canvas with its latest saved data; never starts a turn. `session_key` required. Owner clients with `surface.views.v1` only. Answered by `surface_view_shown` or an `error_response` with `request_id` echoed. See Saved views. |
 | `surface_view_shown` | gateway → client | `{request_id?, name, session_key}`: the view was set on that session's canvas; sent after the `canvas.set` for it. See Saved views. |

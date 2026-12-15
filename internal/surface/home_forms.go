@@ -36,7 +36,7 @@ func (h *Hub) changeLocked(op *Op, before map[string]*Widget) HomeChange {
 		(op.Op == OpWidgetPut && op.Widget.PlacementOnly()) ||
 		(op.Op == OpWidgetRemove && before[op.WidgetID].PlacementOnly())
 	if hiddenFromLegacy {
-		snap := legacyOp(h.home.store.Snapshot(homeKey))
+		snap := legacyOp(withoutSheets(h.home.store.Snapshot(homeKey)))
 		snap.Rev = op.Rev
 		ch.Legacy = snap
 	}
@@ -54,7 +54,7 @@ func (h *Hub) HomeSnapshotFor(paged bool) (*Op, error) {
 		}
 		return &Op{Op: OpSnapshot}, err
 	}
-	snap := h.home.store.Snapshot(homeKey)
+	snap := withoutSheets(h.home.store.Snapshot(homeKey))
 	if paged {
 		return pagedOp(snap, h.pagesLocked()), nil
 	}

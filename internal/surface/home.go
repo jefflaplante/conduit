@@ -515,7 +515,7 @@ func (h *Hub) HomeSnapshot() (*Op, error) {
 	if err := h.loadLocked(); err != nil {
 		return &Op{Op: OpSnapshot}, err
 	}
-	return h.home.store.Snapshot(homeKey), nil
+	return withoutSheets(h.home.store.Snapshot(homeKey)), nil
 }
 
 // HomeWidget returns one home tile, if present.

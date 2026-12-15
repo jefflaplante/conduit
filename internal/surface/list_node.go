@@ -37,6 +37,8 @@ var ListIcons = []string{
 	// The bullets and signifiers of a journal (list_gestures.go).
 	"bujo-task", "bujo-done", "bujo-migrated", "bujo-scheduled", "bujo-struck",
 	"bujo-event", "bujo-note", "bujo-priority", "bujo-inspiration", "bujo-explore",
+	// Change the row's text; drawn by clients that open sheets (list_sheet.go).
+	"edit",
 }
 
 // ListEffects are what an action does to its row: remove takes the row out,
@@ -120,6 +122,10 @@ var listNodeSpec = nodeSpec{props: map[string]propSpec{
 		"indent":     intRng(0, ListMaxIndent),
 		"tap":        {kind: kindID},
 		"menu":       {kind: kindStrings},
+		// The sheet a tap on the row opens, in a plugin's tile, and the
+		// text an action's input starts with (list_sheet.go).
+		"sheet":      {kind: kindListSheet},
+		"input_text": {kind: kindListInputText},
 	}),
 	"empty":    str(false),
 	"max_rows": rng(false, 1, 50),

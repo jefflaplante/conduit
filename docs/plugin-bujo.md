@@ -92,7 +92,7 @@ with eight tiles, `plugin.bujo.<view>`, in the order of a day:
 | `future` | The months ahead and someday |
 | `migration` | Last month's tasks that still have no mark |
 | `trackers` | A row of squares per tracker for the last 15 days, and a "New tracker" line |
-| `collections` | The index of collections with a "New collection" line (`records:` or `tracker:` before the name for those kinds); each row opens to the collection. Then a line to add to each bullets or records collection (a record typed as `key: value; key: value`) |
+| `collections` | The index of collections as folders (name, description, kind, count) with a "New collection" line (`records:` or `tracker:` before the name for those kinds), and nothing else: no entry or record is drawn on the tile. A tap on a folder opens the collection as a sheet (the `collection` view, [plugins.md](plugins.md), Sheets): its entries or records with a line to add one, a held or right-clicked row's menu to edit or remove it, and rename, edit description and delete for the collection. Needs a client with `surface.sheet.v1` |
 | `stale` | Open tasks that keep being put off |
 
 Rows are drawn as journal bullets. Tap a task's bullet to complete it (or

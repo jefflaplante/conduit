@@ -307,6 +307,10 @@ func describeKind(ps propSpec) string {
 		return "{placeholder=string, plugin*={tool*=string, args=object}}"
 	case kindActionPlugin:
 		return "{tool*=string, args=object}"
+	case kindListSheet:
+		return "{view*=string, args=object}"
+	case kindListInputText:
+		return "string"
 	case kindBool:
 		return "bool"
 	case kindNumber:

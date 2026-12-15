@@ -38,6 +38,7 @@ const (
 )
 
 // bujoViews are the plugin's views in ritual order, all kept as tiles.
+// The ninth view, `collection`, is a sheet: never a tile.
 var bujoViews = []string{"ritual", "today", "month", "future", "migration", "trackers", "collections", "stale"}
 
 // bujoBinary returns the path of a bujo executable, or skips the test.
@@ -441,9 +442,10 @@ func TestBujoJournalTiles(t *testing.T) {
 	t.Run("a strike from the stale tile", func(t *testing.T) {
 		h := newBujoHarness(t, bin, map[string]string{"plugin.bujo": "allow"}, renew)
 		// Moved once is stale here; the move puts an open copy in the
-		// future log, which the Stale tile lists.
+		// future log under someday, which the Stale tile lists (a copy on
+		// a later day or month is left off it until then).
 		h.cli("config", "set", "--nag-migrations", "1")
-		h.cli("schedule", h.entry(renew, "list").ID, "--month", "next")
+		h.cli("schedule", h.entry(renew, "list").ID)
 		h.gw.markAllPluginTiles()
 		h.gw.drawDirtyPluginTiles(context.Background())
 		item, _ := h.wantRow("stale", "bujo-stale", renew)["id"].(string)
@@ -481,37 +483,10 @@ func TestBujoJournalTiles(t *testing.T) {
 		assert.Zero(t, h.provider.GetCallCount(), "the AI provider was called")
 	})
 
-	t.Run("trackers and collections from their tiles", func(t *testing.T) {
+	t.Run("a tracker from its tile", func(t *testing.T) {
 		h := newBujoHarness(t, bin, map[string]string{"plugin.bujo": "allow"})
-		// composeOn types a line into a list's compose line on a tile and
-		// runs it to the end.
-		composeOn := func(view, node, text string) map[string]interface{} {
-			op := h.opID()
-			send := func() map[string]interface{} {
-				drain(h.owner)
-				h.gw.handleSurfaceCompose(h.owner, &protocol.SurfaceCompose{
-					Scope: "home", WidgetID: bujoTile(view), NodeID: node, Text: text, OpID: op,
-				})
-				return nextOfType(h.t, h.owner, string(protocol.TypeSurfaceItemResult))
-			}
-			res := send()
-			if res["ok"] != true {
-				return res
-			}
-			h.now = h.now.Add(time.Minute)
-			require.Equal(t, 1, h.run(), "queue entries run")
-			var state, failure string
-			require.NoError(t, h.db.QueryRow(`SELECT state, error FROM surface_item_actions WHERE op_id = ?`, op).Scan(&state, &failure))
-			return map[string]interface{}{"ok": true, "state": state, "error": failure}
-		}
-		done := func(res map[string]interface{}) {
-			t.Helper()
-			require.Equal(t, true, res["ok"], "refused: %v", res)
-			require.Equal(t, "done", res["state"], "failed: %v", res["error"])
-		}
-
 		// A tracker, made from its tile and ticked for today.
-		done(composeOn("trackers", "bujo-trackers-new", "Walk Rex"))
+		h.done(h.composeOn(bujoTile("trackers"), "bujo-trackers-new", "Walk Rex"))
 		// Today's square is the accented one (bujo's own clock decides it).
 		w, _ := h.hub.HomeWidget(bujoTile("trackers"))
 		square := findNode(w.Root, func(n map[string]interface{}) bool {
@@ -529,29 +504,215 @@ func TestBujoJournalTiles(t *testing.T) {
 		square = findNode(w.Root, func(n map[string]interface{}) bool { return n["action_id"] == "trk.walk-rex."+today })
 		assert.Equal(t, true, square["on"], "today is not filled")
 
+		assert.Zero(t, h.provider.GetCallCount(), "the AI provider was called")
+	})
+
+	t.Run("collections open as sheets", func(t *testing.T) {
+		h := newBujoHarness(t, bin, map[string]string{"plugin.bujo": "allow"})
+		h.owner.setSheetCapable(true)
+		other := h.listClient("other")
+		other.setJournalCapable(true)
+		other.setSheetCapable(true)
+		tile := bujoTile("collections")
+
 		// A collection of each kind, from the index's compose line.
 		for _, line := range []string{"Packing list", "records: Gifts", "tracker: Stretch"} {
-			done(composeOn("collections", "bujo-collections", line))
+			h.done(h.composeOn(tile, "bujo-collections", line))
 		}
-		for title, kind := range map[string]string{"Packing list": "bullets", "Gifts": "records", "Stretch": "tracker", "Walk Rex": "tracker"} {
+		for title, kind := range map[string]string{"Packing list": "bullets", "Gifts": "records", "Stretch": "tracker"} {
 			assert.Equal(t, kind, h.wantRow("collections", "bujo-collections", title)["meta"], title)
 		}
-		// The first line of the empty bullets collection.
-		done(composeOn("collections", "bujo-col-packing-list", ". Pack the charger"))
-		h.wantRow("collections", "bujo-col-packing-list", "Pack the charger")
-		assert.Contains(t, h.wantRow("collections", "bujo-collections", "Packing list")["detail"], "Pack the charger")
-		// A record, seen in the collection's detail.
-		done(composeOn("collections", "bujo-rec-gifts", "who: Rex; what: A ball"))
-		h.wantRow("collections", "bujo-rec-gifts", "what: A ball; who: Rex")
-		assert.Contains(t, h.wantRow("collections", "bujo-collections", "Gifts")["detail"], "**what**: A ball · **who**: Rex")
-		// A line that is no record fails with bujo's reason, kept on the
-		// compose line's row for the client to show.
-		bad := composeOn("collections", "bujo-rec-gifts", "who: Rex; a ball")
+		// The tile is the index and nothing else: one list.
+		w, _ := h.hub.HomeWidget(tile)
+		lists := 0
+		var count func(n map[string]interface{})
+		count = func(n map[string]interface{}) {
+			if n["type"] == "list" {
+				lists++
+			}
+			kids, _ := n["children"].([]interface{})
+			for _, k := range kids {
+				if c, ok := k.(map[string]interface{}); ok {
+					count(c)
+				}
+			}
+		}
+		count(w.Root)
+		assert.Equal(t, 1, lists, "lists on the collections tile")
+
+		// A row that opens nothing, and a connection that cannot open.
+		taskless := h.open(h.owner, bujoTile("trackers"), "bujo-trackers-new", "nope")
+		assert.Equal(t, false, taskless["ok"])
+		plain := h.listClient("plain")
+		refused := h.open(plain, tile, "bujo-collections", "gifts")
+		assert.Equal(t, protocol.ItemCodeForbidden, refused["code"])
+
+		// Bullets: open, add a line, edit it, strike it.
+		res := h.open(h.owner, tile, "bujo-collections", "packing-list")
+		require.Equal(t, true, res["ok"], "open: %v", res)
+		packing, _ := res["sheet_id"].(string)
+		require.True(t, surface.IsPluginSheet(packing), "sheet id %q", packing)
+		sent, _ := res["widget"].(map[string]interface{})
+		assert.Equal(t, packing, sent["id"])
+		assert.Equal(t, "Packing list", sent["title"])
+		// The sheet is no tile: the home screen does not hold it, a
+		// snapshot for the connection that opened it does.
+		snap, err := h.hub.HomeSnapshotFor(true)
+		require.NoError(t, err)
+		for _, sw := range snap.Widgets {
+			assert.NotEqual(t, packing, sw.ID, "the sheet is on the home screen")
+		}
+		ids := func(c *Client) []string {
+			drain(c)
+			h.gw.sendHomeSnapshot(c)
+			var out []string
+			ws, _ := nextOfType(t, c, string(protocol.TypeSurfaceOp))["widgets"].([]interface{})
+			for _, raw := range ws {
+				m, _ := raw.(map[string]interface{})
+				id, _ := m["id"].(string)
+				out = append(out, id)
+			}
+			return out
+		}
+		assert.Contains(t, ids(h.owner), packing)
+		assert.NotContains(t, ids(other), packing)
+
+		drain(other)
+		h.done(h.composeOn(packing, "bujo-col-packing-list", ". Pack the charger"))
+		row := h.sheetRow(packing, "bujo-col-packing-list", "Pack the charger")
+		require.NotNil(t, row)
+		// Nothing about the sheet went to the connection that has not
+		// opened it; the tile's new count did.
+		for _, f := range itemFrames(t, other) {
+			raw, _ := json.Marshal(f)
+			assert.NotContains(t, string(raw), packing, "a sheet op reached another connection")
+			assert.NotContains(t, string(raw), "Pack the charger")
+		}
+		assert.Equal(t, "1", h.wantRow("collections", "bujo-collections", "Packing list")["badge"])
+		raw, _ := json.Marshal(mustWidget(t, h, tile).Root)
+		assert.NotContains(t, string(raw), "Pack the charger", "the tile shows what a collection holds")
+
+		item, _ := row["id"].(string)
+		assert.Equal(t, "Pack the charger", row["input_text"])
+		h.done(h.actOn(packing, "bujo-col-packing-list", item, "edit", "Pack both chargers"))
+		row = h.sheetRow(packing, "bujo-col-packing-list", "Pack both chargers")
+		require.NotNil(t, row, "the edited line is not on the sheet")
+		h.done(h.actOn(packing, "bujo-col-packing-list", item, "strike", ""))
+		assert.Equal(t, true, h.sheetRow(packing, "bujo-col-packing-list", "Pack both chargers")["struck"])
+		assert.Equal(t, "0", h.wantRow("collections", "bujo-collections", "Packing list")["badge"])
+
+		// Records: add, edit, a refused edit, remove.
+		res = h.open(h.owner, tile, "bujo-collections", "gifts")
+		require.Equal(t, true, res["ok"], "open: %v", res)
+		gifts, _ := res["sheet_id"].(string)
+		h.done(h.composeOn(gifts, "bujo-rec-gifts", "who: Rex; what: A ball"))
+		row = h.sheetRow(gifts, "bujo-rec-gifts", "A ball")
+		require.NotNil(t, row, "the record is not on the sheet")
+		assert.Equal(t, "who: Rex", row["subtitle"])
+		assert.Equal(t, "what: A ball; who: Rex", row["input_text"])
+		item, _ = row["id"].(string)
+		h.done(h.actOn(gifts, "bujo-rec-gifts", item, "edit", "who: Rex; what: A kite"))
+		require.NotNil(t, h.sheetRow(gifts, "bujo-rec-gifts", "A kite"))
+		assert.Nil(t, h.sheetRow(gifts, "bujo-rec-gifts", "A ball"))
+		bad := h.actOn(gifts, "bujo-rec-gifts", item, "edit", "who: Rex; a kite")
 		require.Equal(t, true, bad["ok"])
 		assert.Equal(t, "failed", bad["state"])
 		assert.Contains(t, bad["error"], "has no colon")
-		assert.Nil(t, h.row("collections", "bujo-rec-gifts", "who: Rex; a ball"))
+		require.NotNil(t, h.sheetRow(gifts, "bujo-rec-gifts", "A kite"), "a refused edit changed the record")
+		// A line that is no record fails with bujo's reason, too.
+		bad = h.composeOn(gifts, "bujo-rec-gifts", "who: Rex; a ball")
+		assert.Equal(t, "failed", bad["state"])
+		assert.Contains(t, bad["error"], "has no colon")
+		assert.Equal(t, "1", h.wantRow("collections", "bujo-collections", "Gifts")["badge"])
+		h.done(h.actOn(gifts, "bujo-rec-gifts", item, "remove", ""))
+		assert.Nil(t, h.sheetRow(gifts, "bujo-rec-gifts", "A kite"), "the removed record is still on the sheet")
+		assert.Equal(t, "0", h.wantRow("collections", "bujo-collections", "Gifts")["badge"])
+		assert.NotContains(t, h.cli("collection", "show", "Gifts"), "A kite")
 
+		// A tracker opens too; a fifth sheet would be one too many, and
+		// the same sheet is shared by the connections that open it.
+		res = h.open(h.owner, tile, "bujo-collections", "stretch")
+		require.Equal(t, true, res["ok"], "open: %v", res)
+		stretch, _ := res["sheet_id"].(string)
+		res = h.open(other, tile, "bujo-collections", "gifts")
+		require.Equal(t, true, res["ok"], "open: %v", res)
+		assert.Equal(t, gifts, res["sheet_id"])
+
+		// Renamed from its sheet: the sheet and the tile both follow.
+		h.done(h.actOn(gifts, "bujo-col-manage", "rename", "rename", "Presents"))
+		assert.Equal(t, "Presents", mustWidget(t, h, gifts).Title)
+		h.wantRow("collections", "bujo-collections", "Presents")
+
+		// Closed: the sheet goes when the last connection lets go, by a
+		// frame or by going away.
+		h.gw.handleSurfaceSheetClose(h.owner, &protocol.SurfaceSheetClose{SheetID: gifts})
+		_, still := h.hub.HomeWidget(gifts)
+		assert.True(t, still, "a sheet another connection holds was removed")
+		h.gw.releaseClientSheets(other)
+		_, still = h.hub.HomeWidget(gifts)
+		assert.False(t, still, "a sheet nobody holds is still stored")
+		h.gw.handleSurfaceSheetClose(h.owner, &protocol.SurfaceSheetClose{SheetID: packing})
+		h.gw.handleSurfaceSheetClose(h.owner, &protocol.SurfaceSheetClose{SheetID: stretch})
+		for _, id := range []string{packing, stretch} {
+			_, still = h.hub.HomeWidget(id)
+			assert.False(t, still, "sheet %s outlived its close", id)
+		}
+		// A closed sheet takes no more row actions.
+		drain(h.owner)
+		h.gw.handleSurfaceItemAction(h.owner, &protocol.SurfaceItemAction{
+			Scope: "home", WidgetID: packing, NodeID: "bujo-col-packing-list", ItemID: item, Action: "strike", OpID: h.opID(),
+		})
+		assert.Equal(t, false, nextOfType(t, h.owner, string(protocol.TypeSurfaceItemResult))["ok"])
+
+		assert.Empty(t, h.gw.pluginTileProblems())
+		assert.Zero(t, h.provider.GetCallCount(), "the AI provider was called")
+	})
+
+	t.Run("a record the policy keeps", func(t *testing.T) {
+		h := newBujoHarness(t, bin, map[string]string{"plugin.bujo": "allow", "plugin.bujo.collection_record_remove": "deny"})
+		h.owner.setSheetCapable(true)
+		h.cli("collection", "create", "Gifts", "--kind", "records")
+		h.cli("collection", "add", "Gifts", "--line", "who: Rex; what: A ball")
+		h.gw.markAllPluginTiles()
+		h.gw.drawDirtyPluginTiles(context.Background())
+		res := h.open(h.owner, bujoTile("collections"), "bujo-collections", "gifts")
+		require.Equal(t, true, res["ok"], "open: %v", res)
+		gifts, _ := res["sheet_id"].(string)
+		row := h.sheetRow(gifts, "bujo-rec-gifts", "A ball")
+		require.NotNil(t, row)
+		item, _ := row["id"].(string)
+		head := h.head()
+		drain(h.owner)
+		h.gw.handleSurfaceItemAction(h.owner, &protocol.SurfaceItemAction{
+			Scope: "home", WidgetID: gifts, NodeID: "bujo-rec-gifts", ItemID: item, Action: "remove", OpID: h.opID(),
+		})
+		wantResult(t, nextOfType(t, h.owner, string(protocol.TypeSurfaceItemResult)), false, "", protocol.ItemCodeNotAllowed)
+		h.now = h.now.Add(time.Minute)
+		assert.Zero(t, h.run(), "a refused tap was queued")
+		assert.Equal(t, head, h.head(), "the journal has a new commit")
+		assert.Contains(t, h.cli("collection", "show", "Gifts"), "A ball")
+		assert.Zero(t, h.provider.GetCallCount(), "the AI provider was called")
+	})
+
+	t.Run("a client from before sheets", func(t *testing.T) {
+		h := newBujoHarness(t, bin, map[string]string{"plugin.bujo": "allow"})
+		h.cli("collection", "create", "Gifts", "--kind", "records")
+		h.cli("collection", "add", "Gifts", "--line", "who: Rex; what: A ball")
+		h.gw.markAllPluginTiles()
+		h.gw.drawDirtyPluginTiles(context.Background())
+		// It is sent the index like any tile, and a row's detail tells
+		// it where the collection can be read, never what it holds.
+		drain(h.owner)
+		h.gw.sendHomeSnapshot(h.owner)
+		raw, _ := json.Marshal(nextOfType(t, h.owner, string(protocol.TypeSurfaceOp)))
+		assert.Contains(t, string(raw), `"title":"Gifts"`)
+		assert.NotContains(t, string(raw), "A ball")
+		detail, _ := h.wantRow("collections", "bujo-collections", "Gifts")["detail"].(string)
+		assert.NotEmpty(t, detail)
+		// It cannot open one, and nothing is drawn for it.
+		res := h.open(h.owner, bujoTile("collections"), "bujo-collections", "gifts")
+		assert.Equal(t, protocol.ItemCodeForbidden, res["code"])
+		assert.Empty(t, h.gw.heldSheets(h.owner.ID))
 		assert.Zero(t, h.provider.GetCallCount(), "the AI provider was called")
 	})
 
@@ -570,6 +731,80 @@ func TestBujoJournalTiles(t *testing.T) {
 		assert.Zero(t, h.tapEvents())
 		assert.Zero(t, h.provider.GetCallCount(), "the AI provider was called")
 	})
+}
+
+func mustWidget(t *testing.T, h *bujoHarness, id string) *surface.Widget {
+	t.Helper()
+	w, ok := h.hub.HomeWidget(id)
+	require.True(t, ok, "no widget %s", id)
+	return w
+}
+
+// open sends a surface_sheet_open for a row and returns the answer.
+func (h *bujoHarness) open(c *Client, widget, node, item string) map[string]interface{} {
+	h.t.Helper()
+	drain(c)
+	h.gw.handleSurfaceSheetOpen(context.Background(), c, &protocol.SurfaceSheetOpen{
+		Scope: "home", WidgetID: widget, NodeID: node, ItemID: item, RequestID: "open-" + item,
+	})
+	res := nextOfType(h.t, c, string(protocol.TypeSurfaceSheet))
+	require.Equal(h.t, "open-"+item, res["request_id"])
+	return res
+}
+
+// sheetRow is the row with title in a list of any stored widget, or nil.
+func (h *bujoHarness) sheetRow(widget, node, title string) map[string]interface{} {
+	h.t.Helper()
+	w := mustWidget(h.t, h, widget)
+	l := findNode(w.Root, func(n map[string]interface{}) bool { return n["type"] == "list" && n["id"] == node })
+	require.NotNil(h.t, l, "widget %s has no list %q", widget, node)
+	for _, it := range listRows(l) {
+		if it["title"] == title {
+			return it
+		}
+	}
+	return nil
+}
+
+// settle runs the queue past any undo window and reports how op ended.
+func (h *bujoHarness) settle(op string, res map[string]interface{}) map[string]interface{} {
+	h.t.Helper()
+	if res["ok"] != true {
+		return res
+	}
+	h.now = h.now.Add(time.Minute)
+	require.Equal(h.t, 1, h.run(), "queue entries run")
+	var state, failure string
+	require.NoError(h.t, h.db.QueryRow(`SELECT state, error FROM surface_item_actions WHERE op_id = ?`, op).Scan(&state, &failure))
+	return map[string]interface{}{"ok": true, "state": state, "error": failure}
+}
+
+// composeOn types a line into a list's compose line on a widget and runs
+// it to the end.
+func (h *bujoHarness) composeOn(widget, node, text string) map[string]interface{} {
+	h.t.Helper()
+	op := h.opID()
+	drain(h.owner)
+	h.gw.handleSurfaceCompose(h.owner, &protocol.SurfaceCompose{Scope: "home", WidgetID: widget, NodeID: node, Text: text, OpID: op})
+	return h.settle(op, nextOfType(h.t, h.owner, string(protocol.TypeSurfaceItemResult)))
+}
+
+// actOn runs a row action, with typed text when the action asks for it,
+// to the end.
+func (h *bujoHarness) actOn(widget, node, item, action, text string) map[string]interface{} {
+	h.t.Helper()
+	op := h.opID()
+	drain(h.owner)
+	h.gw.handleSurfaceItemAction(h.owner, &protocol.SurfaceItemAction{
+		Scope: "home", WidgetID: widget, NodeID: node, ItemID: item, Action: action, OpID: op, Text: text,
+	})
+	return h.settle(op, nextOfType(h.t, h.owner, string(protocol.TypeSurfaceItemResult)))
+}
+
+func (h *bujoHarness) done(res map[string]interface{}) {
+	h.t.Helper()
+	require.Equal(h.t, true, res["ok"], "refused: %v", res)
+	require.Equal(h.t, "done", res["state"], "failed: %v", res["error"])
 }
 
 // listRows is the rows of a list node.

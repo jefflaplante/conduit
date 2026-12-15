@@ -51,6 +51,19 @@ func (p *Plugin) HasView(name string) bool {
 	return false
 }
 
+// SheetView reports whether name is a view the manifest marks as a sheet.
+func (p *Plugin) SheetView(name string) bool {
+	if p.Manifest == nil {
+		return false
+	}
+	for _, v := range p.Manifest.Views {
+		if v.Name == name {
+			return v.Sheet
+		}
+	}
+	return false
+}
+
 // EnabledTool returns the manifest's tool name when the entry registers it.
 func (p *Plugin) EnabledTool(name string) (Tool, bool) {
 	for _, t := range p.EnabledTools() {
@@ -224,8 +237,12 @@ func (p *Plugin) Call(ctx context.Context, tool string, args map[string]any, cc 
 
 // View runs `view <name>`. The scene is returned as the plugin wrote it;
 // the caller validates it before drawing it.
-func (p *Plugin) View(ctx context.Context, name string) (*ViewResult, error) {
-	out, err := p.r.run(ctx, p.timeout(), nil, MaxResultBytes, "view", name)
+func (p *Plugin) View(ctx context.Context, name string, args map[string]any) (*ViewResult, error) {
+	req, err := json.Marshal(ViewRequest{Protocol: ProtocolVersion, View: name, Args: args, Supports: []string{SheetCapability}})
+	if err != nil {
+		return nil, &Error{Plugin: p.Name(), Verb: "view", Msg: "arguments are not JSON: " + err.Error()}
+	}
+	out, err := p.r.run(ctx, p.timeout(), req, MaxResultBytes, "view", name)
 	if err != nil {
 		return nil, err
 	}

@@ -93,7 +93,7 @@ The gateway runs:
 ```
 <path> <args...> manifest
 <path> <args...> call <tool>      (request JSON on stdin)
-<path> <args...> view <name>      (draws a home tile)
+<path> <args...> view <name>      (request JSON on stdin; draws a home tile or a sheet)
 ```
 
 Each run prints exactly one JSON document on stdout. Exit status 0 means
@@ -124,7 +124,8 @@ argument fields so that model typos are reported rather than dropped.
     }
   ],
   "views": [
-    {"name": "today", "title": "Today", "description": "Today's open tasks as a list."}
+    {"name": "today", "title": "Today", "description": "Today's open tasks as a list."},
+    {"name": "folder", "title": "Folder", "description": "One folder's entries.", "sheet": true}
   ]
 }
 ```
@@ -136,7 +137,7 @@ argument fields so that model typos are reported rather than dropped.
 | `description` | required, ≤ 1024 characters |
 | `guide` | optional, ≤ 4000 characters; added to the owner's system prompt under "Plugins" |
 | `tools` | 1-64; `name` matches `^[a-z][a-z0-9_]{0,31}$` and is unique; `description` required; `input_schema` a JSON Schema with `"type": "object"`, ≤ 16 KiB; `effect` `read` or `write`; `changes` names declared views |
-| `views` | 0-16; `name` like a tool name, `description` required, `title` optional |
+| `views` | 0-16; `name` like a tool name, `description` required, `title` optional; `sheet: true` marks a view a row opens with arguments (Sheets, below), which is never listed in `tiles` |
 
 Text fields may not contain control characters other than newline and tab.
 The registered tool is `<plugin>_<tool>` with the description suffixed
@@ -184,6 +185,21 @@ Prints `{"ok": true, "title": "...", "root": <surface node>}`: a scene for
 rich clients in the surface vocabulary (`Canvas describe`), typically a
 `list` node, or `{"ok": false, "error": "..."}`. Views are read-only: the
 gateway may draw one at any time.
+
+stdin:
+
+```json
+{"protocol": 1, "view": "folder", "args": {"name": "gifts"}, "supports": ["surface.sheet.v1"]}
+```
+
+`args` are the opening row's arguments when the view is drawn as a sheet,
+and absent for a tile. `supports` names what this gateway can do with the
+scene beyond protocol 1 as first written; `surface.sheet.v1` means rows
+may carry `sheet` and `input_text`. This is still protocol 1: a plugin
+written before the request existed never reads stdin and draws as it
+always did, and a gateway from before it gives the plugin an empty stdin,
+so a plugin that reads the request must draw something sensible without
+one (no `sheet` on its rows, since nothing would open them).
 
 ## Home tiles
 
@@ -294,6 +310,46 @@ buttons):
   never expanded again, so treat it as data, as you would a CLI argument.
 - Every tool named this way must be registered, or the tile is drawn as
   an error, as for a row action.
+
+### Sheets
+
+A row of a plugin's tile can open another view of the same plugin over
+the home screen, drawn with that row's arguments:
+
+```json
+{"id": "gifts", "title": "Gifts", "icon": "folder", "badge": "12",
+ "sheet": {"view": "folder", "args": {"name": "gifts"}}}
+```
+
+- `view` is one the manifest marks `"sheet": true`. `args` holds at most
+  16 strings, numbers, booleans or nulls, fixed in the row (no
+  templates). `sheet` is refused on any tile that is not a plugin's.
+- A client that declared `surface.sheet.v1` opens the row with a tap
+  (rich-client.md, Sheets). It names the row, never the view: the gateway
+  reads the view and arguments from the tile it stored, so a client
+  cannot ask for a view or arguments the plugin did not put on a row.
+- The gateway runs `view <name>` with the arguments and keeps the scene
+  as the widget `plugin.<plugin>.<view>.<key>`, the key made from the
+  arguments. To everything that acts on rows it is a tile of the plugin:
+  row actions, `compose`, `input`, buttons, the undo window, the tool
+  policy and the redraw after a call that reports the view in `changed`
+  all work in it as in a tile, and a row in a sheet may open a further
+  sheet. Reporting a sheet view in `changed` redraws every open sheet of
+  that view.
+- It is not part of the home screen: it is sent only to the connections
+  that hold it open, is never saved, and is removed when the last of
+  them closes it or disconnects. At most 4 sheets are open at once.
+- The agent never sees or writes a sheet, as for a tile.
+- An item's `input_text` is what the field of an action's `input` starts
+  with for that row (a record's fields as `key: value; …`, say), when the
+  row's title is not the text to edit. An action's `confirm` asks before
+  it runs. The `edit` icon is for an action that changes a row's text.
+- A view that takes arguments should draw a short note, not fail, when
+  what they name is gone (a folder deleted while its sheet is open).
+- A client without `surface.sheet.v1` is sent the same tile; its rows
+  with `sheet` simply open nothing. Put nothing on a sheet that has no
+  other way to be reached unless that is acceptable (the plugin's tools
+  still reach it through the agent and the CLI).
 
 ## Writing a plugin
 

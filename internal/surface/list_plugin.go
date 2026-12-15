@@ -41,13 +41,19 @@ func PluginTileID(plugin, view string) string {
 	return PluginTilePrefix + plugin + "." + view
 }
 
-// ParsePluginTileID splits a plugin tile id into plugin and view.
+// ParsePluginTileID splits a plugin tile id into plugin and view. A sheet's
+// id (plugin.<plugin>.<view>.<key>) is one too.
 func ParsePluginTileID(id string) (plugin, view string, ok bool) {
 	rest, found := strings.CutPrefix(id, PluginTilePrefix)
 	if !found {
 		return "", "", false
 	}
 	plugin, view, ok = strings.Cut(rest, ".")
+	if ok && strings.Contains(view, ".") {
+		// A sheet of the plugin's (list_sheet.go) is its tile too.
+		plugin, view, _, ok = ParsePluginSheetID(id)
+		return plugin, view, ok
+	}
 	if !ok || !pluginWordRe.MatchString(plugin) || !pluginWordRe.MatchString(view) {
 		return "", "", false
 	}
@@ -263,6 +269,11 @@ func checkListPlugins(root Node, drawer string) error {
 		walkPluginCalls(root, func(_ map[string]interface{}, path string) {
 			if err == nil {
 				err = verr(path+".plugin", "is only for a tile the gateway draws from a plugin's view (plugins.entries[].tiles in the owner's config)")
+			}
+		})
+		walkListItems(root, func(it map[string]interface{}, path string) {
+			if _, has := it["sheet"]; has && err == nil {
+				err = verr(path+".sheet", "is only for a tile the gateway draws from a plugin's view: a row there opens another view of the same plugin")
 			}
 		})
 	}

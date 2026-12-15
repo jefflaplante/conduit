@@ -246,7 +246,7 @@ func runPluginsView(name, view string) error {
 	if err != nil {
 		return err
 	}
-	res, err := p.View(context.Background(), view)
+	res, err := p.View(context.Background(), view, nil)
 	if err != nil {
 		return err
 	}

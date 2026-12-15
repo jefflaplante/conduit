@@ -235,6 +235,7 @@ func (g *Gateway) handleClientHello(client *Client, msg *protocol.ClientHello) {
 	// Row actions on lists are the owner's home screen's (list_actions.go).
 	client.setListCapable(list)
 	client.setJournalCapable(hasCapability(msg.Capabilities, protocol.CapabilitySurfaceListV2))
+	client.setSheetCapable(hasCapability(msg.Capabilities, protocol.CapabilitySurfaceSheetV1))
 	// Pages only add to the home screen: they mean nothing without it.
 	client.setHomePagesCapable(pages)
 	// Saved views are the owner's, like the home screen.

@@ -95,6 +95,9 @@ const (
 	kindListInput    // the text a list action asks for (list_input.go)
 	kindListCompose  // a list's compose line (list_input.go)
 	kindActionPlugin // an action node's plugin tool call (list_input.go)
+	kindListSheet    // the sheet a list item opens (list_sheet.go)
+	// kindListInputText is the text a list item gives an action's input.
+	kindListInputText
 )
 
 type propSpec struct {

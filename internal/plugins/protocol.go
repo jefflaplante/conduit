@@ -7,7 +7,7 @@
 //
 //	<path> <args...> manifest       → Manifest on stdout
 //	<path> <args...> call <tool>    → CallRequest on stdin, CallResult on stdout
-//	<path> <args...> view <name>    → ViewResult on stdout
+//	<path> <args...> view <name>    → ViewRequest on stdin, ViewResult on stdout
 //
 // Load reads every manifest at start; each declared tool becomes a
 // types.Tool named <plugin>_<tool>. A tool failure is a CallResult with
@@ -67,6 +67,27 @@ type View struct {
 	Name        string `json:"name"`
 	Title       string `json:"title,omitempty"`
 	Description string `json:"description"`
+	// Sheet marks a view drawn with arguments when a row of one of the
+	// plugin's tiles opens it (surface/list_sheet.go). It is never a tile.
+	Sheet bool `json:"sheet,omitempty"`
+}
+
+// SheetCapability is what the gateway lists in ViewRequest.Supports: it
+// opens sheets, so a view may give rows a `sheet` and an `input_text`.
+const SheetCapability = "surface.sheet.v1"
+
+// ViewRequest is written to the plugin's stdin for `view`. A plugin
+// written before it existed reads nothing and draws the view as it always
+// did; one that reads it must also draw sensibly on an empty stdin, which
+// is what an older gateway gives it.
+type ViewRequest struct {
+	Protocol int    `json:"protocol"`
+	View     string `json:"view"`
+	// Args are the opening row's arguments, for a sheet view.
+	Args map[string]any `json:"args,omitempty"`
+	// Supports names what the gateway can do with the scene beyond
+	// protocol 1 as first written.
+	Supports []string `json:"supports,omitempty"`
 }
 
 // CallRequest is written to the plugin's stdin for `call`.

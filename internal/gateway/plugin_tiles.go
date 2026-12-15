@@ -39,6 +39,10 @@ type pluginTile struct {
 	// and order the tile's place on it, from 1 (plugin_tiles_page.go).
 	page  string
 	order int
+	// A sheet (plugin_sheets.go): the view drawn with args, kept only
+	// while a connection holds it open.
+	args  map[string]interface{}
+	sheet bool
 }
 
 // pluginTileState is how a tile's last draw went.
@@ -54,12 +58,16 @@ type pluginTileSet struct {
 	// waits for (list_actions_plugin.go).
 	drawMu sync.Mutex
 	tiles  []pluginTile
-	dirty  map[string]bool
-	state  map[string]pluginTileState
-	wake   chan struct{}
-	cancel context.CancelFunc
-	done   chan struct{}
-	every  time.Duration
+	sheets map[string]*openSheet // open sheets by widget id (plugin_sheets.go)
+	// closing names, while a sheet is being removed, the connection that
+	// closed it last.
+	closing map[string]string
+	dirty   map[string]bool
+	state   map[string]pluginTileState
+	wake    chan struct{}
+	cancel  context.CancelFunc
+	done    chan struct{}
+	every   time.Duration
 }
 
 // initPluginTiles reads the configured tiles of the loaded plugins and
@@ -69,6 +77,8 @@ func (g *Gateway) initPluginTiles() {
 	ts.mu.Lock()
 	defer ts.mu.Unlock()
 	ts.tiles = nil
+	ts.sheets = map[string]*openSheet{}
+	ts.closing = map[string]string{}
 	ts.dirty = map[string]bool{}
 	ts.state = map[string]pluginTileState{}
 	ts.wake = make(chan struct{}, 1)
@@ -94,6 +104,12 @@ func (g *Gateway) pluginViewsChanged(plugin string, views []string) {
 	for _, t := range ts.tiles {
 		if t.plugin == plugin && slices.Contains(views, t.view) {
 			ts.dirty[t.id] = true
+			marked = true
+		}
+	}
+	for id, s := range ts.sheets {
+		if s.tile.plugin == plugin && slices.Contains(views, s.tile.view) {
+			ts.dirty[id] = true
 			marked = true
 		}
 	}
@@ -170,6 +186,9 @@ func (g *Gateway) markAllPluginTiles() {
 	for _, t := range ts.tiles {
 		ts.dirty[t.id] = true
 	}
+	for id := range ts.sheets {
+		ts.dirty[id] = true
+	}
 }
 
 // drawDirtyPluginTiles draws the tiles marked since the last pass, in
@@ -186,6 +205,17 @@ func (g *Gateway) drawDirtyPluginTiles(ctx context.Context) {
 			delete(ts.dirty, t.id)
 		}
 	}
+	sheetIDs := make([]string, 0, len(ts.sheets))
+	for id := range ts.sheets {
+		if ts.dirty[id] {
+			sheetIDs = append(sheetIDs, id)
+		}
+	}
+	sort.Strings(sheetIDs)
+	for _, id := range sheetIDs {
+		todo = append(todo, ts.sheets[id].tile)
+		delete(ts.dirty, id)
+	}
 	ts.mu.Unlock()
 	for _, t := range todo {
 		if ctx.Err() != nil {
@@ -193,6 +223,11 @@ func (g *Gateway) drawDirtyPluginTiles(ctx context.Context) {
 		}
 		err := g.drawPluginTile(ctx, t)
 		ts.mu.Lock()
+		if _, open := ts.sheets[t.id]; t.sheet && !open {
+			// Closed while it was drawn: releaseSheet removes it.
+			ts.mu.Unlock()
+			continue
+		}
 		st := pluginTileState{at: time.Now()}
 		if err != nil {
 			st.err = err.Error()
@@ -241,9 +276,15 @@ func (g *Gateway) renderPluginView(ctx context.Context, t pluginTile) (string, s
 	if !t.p.HasView(t.view) {
 		return title, nil, fmt.Errorf("the plugin declares no view %q", t.view)
 	}
+	if t.p.SheetView(t.view) != t.sheet {
+		if t.sheet {
+			return title, nil, fmt.Errorf("the view %q is not a sheet", t.view)
+		}
+		return title, nil, fmt.Errorf("the view %q is a sheet, opened from a row of another tile: it cannot be a tile (plugins.entries[].tiles)", t.view)
+	}
 	vctx, cancel := context.WithTimeout(ctx, time.Duration(t.p.Entry.Timeout())*time.Second+pluginTileDrawTimeout)
 	defer cancel()
-	res, err := t.p.View(vctx, t.view)
+	res, err := t.p.View(vctx, t.view, t.args)
 	if err != nil {
 		return title, nil, err
 	}
@@ -262,6 +303,11 @@ func (g *Gateway) renderPluginView(ctx context.Context, t pluginTile) (string, s
 			return title, nil, fmt.Errorf("%s calls tool %q, which the plugin does not register", c.Path, c.Tool)
 		}
 	}
+	for _, c := range surface.ListSheetViews(root) {
+		if !t.p.SheetView(c.Tool) {
+			return title, nil, fmt.Errorf("%s opens the view %q, which the plugin does not declare as a sheet", c.Path, c.Tool)
+		}
+	}
 	return title, root, nil
 }
 
@@ -271,7 +317,7 @@ func (g *Gateway) putPluginTile(t pluginTile, title string, root surface.Node) e
 		return nil
 	}
 	w := &surface.Widget{ID: t.id, Title: title, Root: root}
-	if _, exists := g.surface.HomeWidget(t.id); !exists {
+	if _, exists := g.surface.HomeWidget(t.id); !exists && !t.sheet {
 		// A new tile starts on the entry's page, in the entry's order.
 		// Afterwards its place is the owner's to change.
 		w.Page, w.Order = g.pluginTilePlace(t.id)

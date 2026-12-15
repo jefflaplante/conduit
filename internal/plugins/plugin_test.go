@@ -304,7 +304,7 @@ func TestToolFilterAndLoad(t *testing.T) {
 
 func TestView(t *testing.T) {
 	p := loaded(t, fakeEntry(t, ""))
-	v, err := p.View(context.Background(), "items")
+	v, err := p.View(context.Background(), "items", nil)
 	if err != nil || !v.OK || v.Title != "Items" || string(v.Root) != `{"type":"text","text":"hi"}` {
 		t.Fatalf("view = %+v %v", v, err)
 	}

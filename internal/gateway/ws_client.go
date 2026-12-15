@@ -64,6 +64,7 @@ type Client struct {
 	views             bool                    // owner surface client that declared surface.views.v1 (rich_client_views.go)
 	list              bool                    // home client that declared surface.list.v1 (list_actions.go)
 	listV2            bool                    // also declared surface.list.v2: lists go out as stored (surface/list_legacy.go)
+	sheets            bool                    // also declared surface.sheet.v1: it opens plugin sheets (plugin_sheets.go)
 	itemLimit         *ratelimit.TokenBuckets // bounds its surface_item_action frames; made on first use
 	cameras           bool                    // owner surface client that declared "cameras.v1" (cameras.go)
 	entities          bool                    // owner surface client that declared "entities" (rich_client_entities.go)
@@ -464,6 +465,8 @@ func (g *Gateway) handleClientRead(ctx context.Context, client *Client) {
 
 		// A device call waiting on this connection cannot be answered now.
 		g.failClientCalls(client)
+		// The sheets it held open are let go (plugin_sheets.go).
+		g.releaseClientSheets(client)
 		// Nor can its entity confirmations be used; stop pushing to it.
 		g.forgetEntityClient(client)
 
@@ -556,6 +559,10 @@ func (g *Gateway) handleClientRead(ctx context.Context, client *Client) {
 			g.runControl("surface_item_undo", client, func() { g.handleSurfaceItemUndo(client, msg) })
 		case *protocol.SurfaceCompose:
 			g.runControl("surface_compose", client, func() { g.handleSurfaceCompose(client, msg) })
+		case *protocol.SurfaceSheetOpen:
+			g.runControl("surface_sheet_open", client, func() { g.handleSurfaceSheetOpen(ctx, client, msg) })
+		case *protocol.SurfaceSheetClose:
+			g.runControl("surface_sheet_close", client, func() { g.handleSurfaceSheetClose(client, msg) })
 		case *protocol.SurfacePlace:
 			g.runControl("surface_place", client, func() { g.handleSurfacePlace(client, msg) })
 		case *protocol.ToolPolicySet:

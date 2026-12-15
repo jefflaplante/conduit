@@ -98,9 +98,16 @@ func (g *Gateway) deliverHomeOp(ch surface.HomeChange) int {
 		// marks clients for the pusher's next tick.
 		g.noteEntityHomeChanged()
 	}
+	// An op on a sheet goes to the connections that hold it open and to
+	// nobody else (plugin_sheets.go). The others miss one revision, as
+	// for a row's state.
+	holders, isSheet := g.sheetHolders(homeOpWidget(ch.Paged))
 	g.ws.ClientMu.RLock()
 	targets := make([]*Client, 0, 2)
 	for _, c := range g.ws.Clients {
+		if isSheet && !holders[c.ID] {
+			continue
+		}
 		// A row's state goes to the clients that draw rows with it. The
 		// others miss one revision and ask for the home screen at the next
 		// op they are sent, as for any gap.
@@ -139,6 +146,18 @@ func (g *Gateway) deliverHomeOp(ch surface.HomeChange) int {
 	return len(targets)
 }
 
+// homeOpWidget is the id of the one widget a home op is about, "" for a
+// snapshot or an op about none.
+func homeOpWidget(op *surface.Op) string {
+	if op == nil {
+		return ""
+	}
+	if op.Op == surface.OpWidgetPut && op.Widget != nil {
+		return op.Widget.ID
+	}
+	return op.WidgetID
+}
+
 func (g *Gateway) sendHomeSnapshot(client *Client) {
 	if g.surface == nil || !client.HomeCapable() {
 		return
@@ -147,6 +166,7 @@ func (g *Gateway) sendHomeSnapshot(client *Client) {
 	if err != nil {
 		g.logger.Warn("home screen unavailable", "error", err)
 	}
+	snap = g.withHeldSheets(client, snap)
 	if client.ListCapable() {
 		snap = g.withItemStates(snap)
 	}
@@ -352,6 +372,9 @@ func saveHomeTiles(tx *sql.Tx, widgets []*surface.Widget) error {
 		return err
 	}
 	for _, w := range widgets {
+		if surface.IsPluginSheet(w.ID) {
+			continue // a sheet lives only while a client holds it open
+		}
 		root, err := json.Marshal(w.Root)
 		if err != nil {
 			return fmt.Errorf("tile %s: %w", w.ID, err)
