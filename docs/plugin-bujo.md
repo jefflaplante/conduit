@@ -53,7 +53,7 @@ bujo v0.2.0 with Conduit v0.33.0 or later.
 4. Check it, approve the config and restart:
 
    ```sh
-   conduit plugins list                  # bujo  loaded  …  29  ritual,today,…,stale
+   conduit plugins list                  # bujo  loaded  …  30  ritual,today,…,stale
    conduit plugins describe bujo         # tools, views and the agent's guide
    conduit plugins call bujo list '{"date":"today"}'
    conduit config accept
@@ -62,7 +62,7 @@ bujo v0.2.0 with Conduit v0.33.0 or later.
 
 ## What the agent gets
 
-29 tools, named `bujo_<tool>`, and a short guide in its prompt. The guide
+30 tools, named `bujo_<tool>`, and a short guide in its prompt. The guide
 says to use these tools for anything about your tasks and plans, never to
 read the journal's files directly, and to take ids from `list` or `search`
 instead of guessing them. bujo's
@@ -91,8 +91,8 @@ with eight tiles, `plugin.bujo.<view>`, in the order of a day:
 | `month` | The month's theme and focus, the events to come, the month's tasks |
 | `future` | The months ahead and someday |
 | `migration` | Last month's tasks that still have no mark |
-| `trackers` | A row of squares per tracker for the last 15 days |
-| `collections` | The index of collections and their open tasks |
+| `trackers` | A row of squares per tracker for the last 15 days, and a "New tracker" line |
+| `collections` | The index of collections with a "New collection" line (`records:` or `tracker:` before the name for those kinds); each row opens to the collection. Then a line to add to each bullets or records collection (a record typed as `key: value; key: value`) |
 | `stale` | Open tasks that keep being put off |
 
 Rows are drawn as journal bullets. Tap a task's bullet to complete it (or
