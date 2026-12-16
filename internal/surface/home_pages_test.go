@@ -165,7 +165,7 @@ func TestSanitizeLoadedPages(t *testing.T) {
 		t.Fatalf("empty = %+v", got)
 	}
 	var many []Page
-	for i := 0; i < 12; i++ {
+	for i := 0; i < MaxHomePages+3; i++ {
 		many = append(many, Page{ID: "p" + itoa(uint64(i)), Name: "P" + itoa(uint64(i))})
 	}
 	if got := sanitizePages(many); len(got) != MaxHomePages {
@@ -229,8 +229,8 @@ func TestPagesAddRenameMoveAndLimits(t *testing.T) {
 			t.Fatalf("page %d: %v", i, err)
 		}
 	}
-	if _, _, err := hub.SetHomePage("", "Tenth", 0); err == nil || !strings.Contains(err.Error(), "9 pages") {
-		t.Fatalf("tenth page: %v", err)
+	if _, _, err := hub.SetHomePage("", "One Too Many", 0); err == nil || !strings.Contains(err.Error(), "16 pages") {
+		t.Fatalf("page over the limit: %v", err)
 	}
 	// Every page change was a home.pages op to paged clients and a home
 	// snapshot to the others, at the same consecutive revisions; moving a

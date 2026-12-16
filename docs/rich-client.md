@@ -2285,14 +2285,16 @@ origin, is refused. Non-owner connections are never sent the home screen.
 
 #### Pages
 
-The home screen is an ordered list of 1 to 9 **pages**, laid out side by
+The home screen is an ordered list of 1 to 16 **pages**, laid out side by
 side in the client. A page has an `id` (lowercase letters, digits, `_`, `-`,
 up to 32) and a `name` (up to 24 characters, cleaned of control and
 invisible characters; unique, ignoring case; never another page's id, nor a
 number, since a reference would then always mean that page or that
 position). Its **number** is its 1-based
-position: people and the agent say "page 2", and the client's keyboard
-shortcuts select by number. Ids are stable; numbers change when pages move.
+position: people and the agent say "page 2", and the client's digit keys
+select pages 1 to 9 by number (later pages are reached through the page
+strip, the View menu or the arrow keys). Ids are stable; numbers change when
+pages move.
 
 - An install that never made a page has exactly one, `{id: "main", name:
   "Home"}`, and nothing is written for it until the list changes, so it

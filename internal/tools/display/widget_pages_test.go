@@ -3,6 +3,7 @@ package display
 import (
 	"context"
 	"encoding/json"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -141,12 +142,12 @@ func TestWidgetHomePages(t *testing.T) {
 		t.Fatalf("removing the last page: %v %s", ok, out)
 	}
 	for i := 2; i <= surface.MaxHomePages; i++ {
-		if ok, out := run(map[string]interface{}{"action": "page_set", "name": "P" + string(rune('0'+i))}); !ok {
+		if ok, out := run(map[string]interface{}{"action": "page_set", "name": "P" + strconv.Itoa(i)}); !ok {
 			t.Fatalf("page %d: %s", i, out)
 		}
 	}
-	if ok, out := run(map[string]interface{}{"action": "page_set", "name": "Tenth"}); ok || !strings.Contains(out, "9 pages") || !strings.Contains(out, "9 P9 (p9)") {
-		t.Fatalf("tenth page: %v %s", ok, out)
+	if ok, out := run(map[string]interface{}{"action": "page_set", "name": "One Too Many"}); ok || !strings.Contains(out, "16 pages") || !strings.Contains(out, "16 P16 (p16)") {
+		t.Fatalf("page over the limit: %v %s", ok, out)
 	}
 }
 

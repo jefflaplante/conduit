@@ -22,9 +22,10 @@ import (
 // operations on the live home screen are in home_pages_hub.go.
 
 const (
-	// MaxHomePages is the most pages the home screen may have (the client's
-	// keyboard shortcuts select pages 1 to 9).
-	MaxHomePages = 9
+	// MaxHomePages is the most pages the home screen may have. The client's
+	// digit keys select pages 1 to 9; the pages after those are reached
+	// through the page strip, the View menu or the arrow keys.
+	MaxHomePages = 16
 	// MaxPageIDLen and MaxPageNameLen bound a page's id and name.
 	MaxPageIDLen   = 32
 	MaxPageNameLen = 24

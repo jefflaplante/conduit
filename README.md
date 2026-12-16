@@ -108,7 +108,7 @@ See [Getting Started](reference/getting-started.md) for detailed setup instructi
 - **Direct MQTT Buttons** — An `action` node can carry a fixed MQTT publish that a tap sends straight to the broker (approval-exempt topics only, rate-limited, audited)
 
 ### Rich Clients
-- **[Surface and Home Screen](docs/rich-client.md)** — Native clients render a declarative scene graph (`Canvas`, `Widget`), pin home tiles on up to nine home pages, keep saved views, and offer device tools the agent calls through the `Device` tool (calls queued for an away client, delivered at least once)
+- **[Surface and Home Screen](docs/rich-client.md)** — Native clients render a declarative scene graph (`Canvas`, `Widget`), pin home tiles on up to 16 home pages, keep saved views, and offer device tools the agent calls through the `Device` tool (calls queued for an away client, delivered at least once)
 - **[Thread Sync](docs/rich-client.md#threads)** — One thread list across a principal's devices (`threads.v1`): paged history, archive, memos of archived threads, live mirroring of a running turn to other devices with cross-device steering, Stop/interrupt and shared approval prompts (`threads.live.v1`). Archived threads are deleted only when `threads.deletion` allows it (off by default)
 - **[Household Members](docs/rich-client.md#household-members)** — `conduit member` adds members and guests with their own tokens, sessions, spend limits and, opt-in, memory, a shared household space and relay, and a home screen with granted devices. Nothing changes until the first member exists
 

@@ -678,7 +678,7 @@ Pin small persistent tiles (`put`, `patch`, `remove`, `clear`, `list`,
 tile can carry `refresh_every` (an interval or cron expression) to be
 refreshed by an agent turn. A tile of `entity` nodes needs no refresh.
 
-The home screen has 1 to 9 pages (see Pages in
+The home screen has 1 to 16 pages (see Pages in
 [docs/rich-client.md](../docs/rich-client.md)). A page is named by its id,
 its number or its name, tried in that order.
 
