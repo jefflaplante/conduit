@@ -68,6 +68,9 @@ type pluginTileSet struct {
 	cancel  context.CancelFunc
 	done    chan struct{}
 	every   time.Duration
+	// images remembers the stored image of each picture address a view
+	// named (plugin_tiles_images.go).
+	images pluginImageCache
 }
 
 // initPluginTiles reads the configured tiles of the loaded plugins and
@@ -262,7 +265,8 @@ func (g *Gateway) drawPluginTile(ctx context.Context, t pluginTile) error {
 
 // renderPluginView runs the view and checks what only the gateway knows:
 // the plugin is loaded, declares the view, and every tool the view's rows
-// call is one it registers.
+// call is one it registers. The scene comes back with its pictures
+// resolved.
 func (g *Gateway) renderPluginView(ctx context.Context, t pluginTile) (title string, root surface.Node, span int, err error) {
 	title = t.view
 	if !t.p.Loaded() {
@@ -307,6 +311,9 @@ func (g *Gateway) renderPluginView(ctx context.Context, t pluginTile) (title str
 			return title, nil, 0, fmt.Errorf("%s opens the view %q, which the plugin does not declare as a sheet", c.Path, c.Tool)
 		}
 	}
+	// Pictures are fetched into the media store (plugin_tiles_images.go);
+	// one that cannot be shown is left out, the tile is still drawn.
+	root = g.resolvePluginImages(ctx, t, root)
 	// A width the view asks for; anything else leaves the usual one.
 	if res.Span >= 1 && res.Span <= surface.MaxHomeSpan {
 		span = res.Span

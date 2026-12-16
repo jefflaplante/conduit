@@ -222,9 +222,17 @@ func (h *Hub) HomeMediaIDs() []string {
 }
 
 // HomeMediaIDsErr is HomeMediaIDs with the error of reading the home
-// (a media sweep must not take a failed read for "no images").
+// (a media sweep must not take a failed read for "no images"). The
+// plugin sheets held open count too: they are shown, though no home
+// snapshot holds them.
 func (h *Hub) HomeMediaIDsErr() ([]string, error) {
-	snap, err := h.HomeSnapshot()
+	h.home.mu.Lock()
+	err := h.loadLocked()
+	var snap *Op
+	if err == nil {
+		snap = h.home.store.Snapshot(homeKey)
+	}
+	h.home.mu.Unlock()
 	if err != nil {
 		return nil, err
 	}
