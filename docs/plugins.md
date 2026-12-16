@@ -637,7 +637,16 @@ declare `surface.rich.v1` is sent the nearest thing it draws.
 - `style: "chip"` on a `text` is a small boxed label in the node's tone.
   An `icon` node takes the action icon names (`speaker`, `speaker-mute`
   and the rest of Sliders, playheads and icon buttons) as well as the
-  weather symbols.
+  weather symbols, and the symbols of food and training: `flame`, `fork`, `drop`, 
+  `cup`, `pill`, `scale`, `target`, `calendar`, `dumbbell`, 
+  `trophy`, `timer`, `chart-up`, `bolt`, `leaf`.
+- One set of names works wherever a scene takes an icon: the `icon` node,
+  a `metric`'s `icon`, a kv pair's `icon` and a list item's `icon` (which
+  also keeps the list's own names). `tone` colours a `metric`'s value and
+  an `icon`; on a list item it colours the row's icon and its `value`, so
+  rows of protein, carbohydrate and fat can each have their colour. An
+  older client is sent the scene without the icons it cannot draw and
+  ignores the tones.
 - A `gauge` of style `ring` takes `center` `{value, label}` for the text
   inside it; a `chart` takes kind `dots`, a `kind` per series,
   `highlight` (the index of the one point to bring out) and

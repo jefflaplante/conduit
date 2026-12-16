@@ -17,7 +17,10 @@ import (
 //   - an action that opens a `sheet` becomes a list row that opens the
 //     same sheet; buttons side by side become rows of one list;
 //   - a text of style "chip" is drawn as a label;
-//   - an icon that is not a weather symbol is left out;
+//   - an icon that is not a weather symbol is left out, and so is the
+//     `icon` of a metric or a kv pair that is not one, and the `icon` of a
+//     list item that is not one of ListIcons. A `tone` was always
+//     accepted, so it is sent as it is and such a client ignores it;
 //   - a gauge's `center` is left out; a gauge without a label is labelled
 //     with it;
 //   - a chart of kind "dots" becomes a line chart, and a series' `kind`,
@@ -98,6 +101,19 @@ func needsRichLegacy(n Node, depth int) bool {
 					return true
 				}
 			}
+			if richOnlyIcon(it, ListIcons) {
+				return true
+			}
+		}
+	case "metric":
+		if richOnlyIcon(n, WeatherIcons) {
+			return true
+		}
+	case "kv":
+		for _, pair := range asObjects(n["pairs"]) {
+			if richOnlyIcon(pair, WeatherIcons) {
+				return true
+			}
 		}
 	case "action":
 		if _, has := n["sheet"]; has {
@@ -138,6 +154,13 @@ func needsRichLegacy(n Node, depth int) bool {
 	return false
 }
 
+// richOnlyIcon reports whether obj has an `icon` that is not one of known,
+// the names its place took before surface.rich.v1.
+func richOnlyIcon(obj map[string]interface{}, known []string) bool {
+	name, ok := obj["icon"].(string)
+	return ok && !contains(known, name)
+}
+
 // legacyRichRoot returns a rewritten deep copy of root.
 func legacyRichRoot(root Node) Node {
 	raw, err := json.Marshal(root)
@@ -165,6 +188,16 @@ func legacyRichNode(n Node, depth int) Node {
 	case "list":
 		for _, it := range asObjects(n["items"]) {
 			legacyRichItem(it)
+		}
+	case "metric":
+		if richOnlyIcon(n, WeatherIcons) {
+			delete(n, "icon")
+		}
+	case "kv":
+		for _, pair := range asObjects(n["pairs"]) {
+			if richOnlyIcon(pair, WeatherIcons) {
+				delete(pair, "icon")
+			}
 		}
 	case "action":
 		if _, has := n["sheet"]; has {
@@ -239,6 +272,9 @@ func legacyRichNode(n Node, depth int) Node {
 // draws.
 func legacyRichItem(it map[string]interface{}) {
 	delete(it, "image")
+	if richOnlyIcon(it, ListIcons) {
+		delete(it, "icon")
+	}
 	text := func(k string) string {
 		s, _ := it[k].(string)
 		delete(it, k)

@@ -171,3 +171,70 @@ func TestListItemImages(t *testing.T) {
 		t.Errorf("an image with no source: %v", err)
 	}
 }
+
+// One set of names wherever a scene takes an icon.
+func TestIconNamesAreShared(t *testing.T) {
+	want := []string{"flame", "fork", "drop", "cup", "pill", "scale", "target", "calendar",
+		"dumbbell", "trophy", "timer", "chart-up", "bolt", "leaf"}
+	if strings.Join(RichIcons, ",") != strings.Join(want, ",") {
+		t.Fatalf("RichIcons = %v", RichIcons)
+	}
+	seen := map[string]bool{}
+	for _, name := range ListItemIcons {
+		if seen[name] {
+			t.Errorf("%q is named twice", name)
+		}
+		seen[name] = true
+	}
+	for _, name := range IconNames {
+		scene := `{"type":"stack","children":[
+			{"type":"icon","name":"` + name + `","tone":"warn"},
+			{"type":"metric","label":"Energy","value":"1,240","icon":"` + name + `","tone":"accent"},
+			{"type":"kv","pairs":[{"k":"Protein","v":"92 g","icon":"` + name + `","tone":"ok"}]},
+			{"type":"list","id":"l","items":[{"id":"a","title":"Lunch","icon":"` + name + `","tone":"info","value":"640"}]}]}`
+		if _, err := Validate(decodeNode(t, scene), DefaultLimits()); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	for _, bad := range []string{
+		`{"type":"metric","label":"a","value":"1","icon":"anvil"}`,
+		`{"type":"kv","pairs":[{"k":"a","v":"1","icon":"archive"}]}`,
+		`{"type":"icon","name":"archive"}`,
+	} {
+		if _, err := Validate(decodeNode(t, bad), DefaultLimits()); err == nil {
+			t.Errorf("accepted %s", bad)
+		}
+	}
+}
+
+// A client without surface.rich.v1 is sent no icon it cannot draw; the
+// ones it always drew, and every tone, go out as they are.
+func TestLegacyRichIcons(t *testing.T) {
+	root := decodeNode(t, `{"type":"stack","children":[
+		{"type":"metric","label":"Energy","value":"1,240","icon":"flame","tone":"accent"},
+		{"type":"metric","label":"Rain","value":"4 mm","icon":"rain"},
+		{"type":"kv","pairs":[{"k":"Protein","v":"92 g","icon":"dumbbell","tone":"ok"},{"k":"Wind","v":"12","icon":"wind"}]},
+		{"type":"list","id":"l","items":[
+			{"id":"a","title":"Lunch","icon":"fork","tone":"info"},
+			{"id":"b","title":"Mail","icon":"envelope"},
+			{"id":"c","title":"Pause","icon":"pause"}]}]}`)
+	out := LegacyRichOp(&Op{Op: OpCanvasPatch, Node: root})
+	if _, err := Validate(out.Node, DefaultLimits()); err != nil {
+		t.Fatalf("the legacy form does not validate: %v", err)
+	}
+	raw, _ := json.Marshal(out.Node)
+	want := `{"children":[` +
+		`{"label":"Energy","tone":"accent","type":"metric","value":"1,240"},` +
+		`{"icon":"rain","label":"Rain","type":"metric","value":"4 mm"},` +
+		`{"pairs":[{"k":"Protein","tone":"ok","v":"92 g"},{"icon":"wind","k":"Wind","v":"12"}],"type":"kv"},` +
+		`{"id":"l","items":[{"id":"a","title":"Lunch","tone":"info"},{"icon":"envelope","id":"b","title":"Mail"},{"id":"c","title":"Pause"}],"type":"list"}` +
+		`],"type":"stack"}`
+	if string(raw) != want {
+		t.Errorf("legacy = %s", raw)
+	}
+	// Nothing to change: the op goes out as stored.
+	plain := &Op{Op: OpCanvasPatch, Node: decodeNode(t, `{"type":"metric","label":"Rain","value":"4","icon":"rain","tone":"warn"}`)}
+	if LegacyRichOp(plain) != plain {
+		t.Error("a scene every client draws was rewritten")
+	}
+}

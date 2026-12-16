@@ -41,7 +41,7 @@ func TestListNodeValidation(t *testing.T) {
 		{"duplicate item id", `{"type":"list","items":[{"id":"m1","title":"a"},{"id":"m1","title":"b"}]}`, "root.items[1].id"},
 		{"unknown item field", `{"type":"list","items":[{"id":"m1","title":"t","body":"x"}]}`, "root.items[0].body"},
 		{"unread not a bool", `{"type":"list","items":[{"id":"m1","title":"t","unread":"yes"}]}`, "root.items[0].unread"},
-		{"item icon unknown", `{"type":"list","items":[{"id":"m1","title":"t","icon":"rain"}]}`, "root.items[0].icon"},
+		{"item icon unknown", `{"type":"list","items":[{"id":"m1","title":"t","icon":"anvil"}]}`, "root.items[0].icon"},
 		{"item href not a link", `{"type":"list","items":[{"id":"m1","title":"t","href":"mailto:a@example.com"}]}`, "root.items[0].href"},
 		{"ref with a space", `{"type":"list","items":[{"id":"m1","title":"t","ref":"msg 1"}]}`, "root.items[0].ref"},
 		{"ref with braces", `{"type":"list","items":[{"id":"m1","title":"t","ref":"{{item.id}}"}]}`, "root.items[0].ref"},

@@ -17,7 +17,11 @@ import (
 //   - on `action`: `sheet` {view, args}, a button that opens one of the
 //     plugin's sheets, as a list row's `sheet` does (list_sheet.go);
 //   - on `text`: `style` "chip", a small boxed label;
-//   - on `icon`: the names of ActionIcons (a speaker) beside the weather;
+//   - on `icon`: the names of ActionIcons (a speaker) and RichIcons (a
+//     flame, a dumbbell) beside the weather. A `metric`, a kv pair and a
+//     list item take the same names as their `icon`;
+//   - `tone` drawn on a `metric`'s value and on an `icon`, and a list
+//     item's `tone` drawn on that row's icon and `value`;
 //   - on `gauge`: `center` {value, label}, the text inside a ring;
 //   - on `chart`: `kind` "dots", a series' own `kind`, `highlight` (the
 //     one point drawn in the series' tone, the others quieter), and
@@ -45,9 +49,23 @@ const (
 	maxListValue = 24
 )
 
-// IconNames are the names an `icon` node takes: the weather symbols and
-// the symbols of an action button.
-var IconNames = append(append([]string{}, WeatherIcons...), ActionIcons...)
+// RichIcons are the symbols of a day's food and training: what a row or a
+// reading is about, at a glance.
+var RichIcons = []string{
+	"flame", "fork", "drop", "cup", "pill", "scale", "target", "calendar",
+	"dumbbell", "trophy", "timer", "chart-up", "bolt", "leaf",
+}
+
+// IconNames are the names an icon takes wherever a scene has one: the
+// `icon` node, and the `icon` of a metric, a kv pair and (beside
+// ListIcons) a list item. They are the weather symbols, the symbols of an
+// action button and RichIcons. One set, so a name that works in one place
+// works in the others.
+var IconNames = append(append(append([]string{}, WeatherIcons...), ActionIcons...), RichIcons...)
+
+// ListItemIcons are the names a list item's `icon` takes: ListIcons and
+// IconNames.
+var ListItemIcons = append(append([]string{}, ListIcons...), IconNames...)
 
 // listImageProp is a list item's `image`: a picture named like an image
 // node's, stored by the gateway, drawn as the row's thumbnail.

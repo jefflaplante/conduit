@@ -115,7 +115,7 @@ var listNodeSpec = nodeSpec{props: map[string]propSpec{
 		"unread":      boolean(),
 		"flagged":     boolean(),
 		"badge":       str(false),
-		"icon":        enum(ListIcons...),
+		"icon":        enum(ListItemIcons...),
 		"tone":        tone(),
 		"href":        link(false),
 		"detail":      longText(false),

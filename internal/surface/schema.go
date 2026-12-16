@@ -245,8 +245,8 @@ var specs = map[string]nodeSpec{
 		"unit":       str(false),
 		"delta":      str(false),
 		"trend":      enum("up", "down", "flat"),
-		"icon":       enum(WeatherIcons...), // drawn beside the value
-		"size":       enum("s", "m"),        // s: a compact reading, for a grid of several
+		"icon":       enum(IconNames...), // drawn beside the value (rich_nodes.go)
+		"size":       enum("s", "m"),     // s: a compact reading, for a grid of several
 		"sig_digits": sigDigitsProp,
 	}},
 	// The days (or hours) ahead, side by side: a label, a symbol, the
@@ -366,7 +366,7 @@ var specs = map[string]nodeSpec{
 			"v":    str(true),
 			"tone": tone(),
 			"href": link(false),
-			"icon": enum(WeatherIcons...),
+			"icon": enum(IconNames...),
 		}),
 	}},
 	"graph": {props: map[string]propSpec{

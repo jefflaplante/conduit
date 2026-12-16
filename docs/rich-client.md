@@ -447,7 +447,11 @@ a stack of lists. A client says it draws them by declaring
 | `list` item | `value` and `value_detail`: at most 24 characters each, at the right of the row, the value over the quieter detail ("420 kcal" over "18 g P"). `value_detail` needs `value`. A row may have a `meta` too; it is drawn above them | `value · value_detail` as the `meta` when the row has none, else at the end of the subtitle |
 | `action` | `sheet` `{view, args}`: the button opens one of the plugin's sheets, like a list row's `sheet`. Plugin tiles and sheets only; not with `plugin`, `mqtt`, `form` or `confirm` | a `list` with one row per button (`id` the button's `action_id`, `title` its label, the same `sheet`); buttons side by side share one list, whose id is `sheets.<first action_id>` |
 | `text` | `style: "chip"`: a small boxed label in the node's tone | `style: "label"` |
-| `icon` | `name` also takes the action icons (`speaker`, `speaker-mute`, `play`, …) | the node left out |
+| `icon` | `name` also takes the action icons (`speaker`, `speaker-mute`, `play`, …) and the food and training symbols: `flame`, `fork`, `drop`, `cup`, `pill`, `scale`, `target`, `calendar`, `dumbbell`, `trophy`, `timer`, `chart-up`, `bolt`, `leaf` | the node left out |
+| `metric`, `kv` pair | `icon` takes every name an `icon` node does (the weather symbols, the action icons, the food and training symbols), not only the weather symbols | the `icon` left out unless it is a weather symbol |
+| `list` item | `icon` takes every name an `icon` node does, beside the list icons | the `icon` left out unless it is a list icon |
+| `metric`, `icon` | `tone` (accepted on every node, always) colours a metric's value and an icon | unchanged: older clients ignore it |
+| `list` item | `tone` (always accepted) colours the row's icon and its `value` | unchanged: older clients ignore it |
 | `gauge` | `center` `{value, label?}`: the text inside a ring, in place of the number ("860" over "kcal left") | the gauge without it; one that has no `label` is labelled "860 kcal left" |
 | `chart` | `kind: "dots"`: one dot per point | `kind: "line"` |
 | `chart` | series `kind` (`line`, `area`, `bar`, `dots`): that series drawn its own way over the chart's (bars for the days, dots for a second reading). Not in a `range` chart | the series in the chart's kind |
