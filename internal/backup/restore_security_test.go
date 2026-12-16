@@ -117,6 +117,55 @@ func TestRestore_RefusesDangerousRoots(t *testing.T) {
 	}
 }
 
+// A system directory that is a symlink is refused under its own name and
+// under the name it points to (/etc is /private/etc on macOS).
+func TestIsDangerousRoot_Symlinks(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(base, "private", "etc")
+	link := filepath.Join(base, "etc")
+	home := filepath.Join(base, "home")
+	homeLink := filepath.Join(base, "homelink")
+	for _, d := range []string{target, home, filepath.Join(target, "conduit")} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(home, homeLink); err != nil {
+		t.Fatal(err)
+	}
+	saved := dangerousRoots
+	t.Cleanup(func() { dangerousRoots = saved })
+
+	dangerousRoots = []string{link}
+	for _, p := range []string{link, target, link + "/", filepath.Join(link, "conduit", "..")} {
+		if !isDangerousRoot(p, "") {
+			t.Errorf("%s not refused with the root listed as the symlink", p)
+		}
+	}
+	dangerousRoots = []string{target}
+	for _, p := range []string{link, target} {
+		if !isDangerousRoot(p, "") {
+			t.Errorf("%s not refused with the root listed as the target", p)
+		}
+	}
+	for _, p := range []string{home, homeLink} {
+		if !isDangerousRoot(p, homeLink) || !isDangerousRoot(p, home) {
+			t.Errorf("home %s not refused", p)
+		}
+	}
+	for _, p := range []string{filepath.Join(link, "conduit"), filepath.Join(target, "conduit"), filepath.Join(home, "data")} {
+		if isDangerousRoot(p, home) {
+			t.Errorf("%s refused", p)
+		}
+	}
+}
+
 // An existing section root keeps its mode; an existing directory inside the
 // data directory gets the restored mode; a missing one is created. Stale
 // SQLite sidecars beside a restored database are in the plan.
@@ -242,5 +291,29 @@ func TestManifestReadIsBounded(t *testing.T) {
 		if _, err := ListBackup(ListOptions{BackupPath: a}); err == nil {
 			t.Errorf("%s: list accepted", filepath.Base(a))
 		}
+	}
+}
+
+// A path the config named through a symlinked data directory moves with
+// --data-dir: the manifest holds the data directory resolved and, when that
+// differs, the name the config used.
+func TestRestoreMapper_RelocateSymlinkedDataDir(t *testing.T) {
+	m := &BackupManifest{OriginalPaths: OriginalPaths{DataDir: "/gone/real/data", DataDirAlias: "/gone/link/data"}}
+	r := newRestoreMapper(m, RestoreOptions{DataDirPath: "/new"})
+	for p, want := range map[string]string{
+		"/gone/real/data/gateway.db":     "/new/gateway.db",
+		"/gone/link/data/gateway.db":     "/new/gateway.db",
+		"/gone/link/data":                "/new",
+		"/gone/link/database/gateway.db": "/gone/link/database/gateway.db",
+		"/elsewhere/gateway.db":          "/elsewhere/gateway.db",
+		"gateway.db":                     "gateway.db",
+		"":                               "",
+	} {
+		if got := r.relocate(p); got != want {
+			t.Errorf("relocate(%q) = %q, want %q", p, got, want)
+		}
+	}
+	if got := newRestoreMapper(m, RestoreOptions{}).relocate("/gone/link/data/gateway.db"); got != "/gone/link/data/gateway.db" {
+		t.Errorf("relocated without --data-dir: %q", got)
 	}
 }
