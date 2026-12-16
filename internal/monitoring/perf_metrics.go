@@ -61,7 +61,8 @@ const (
 	IngestDraining
 )
 
-// IngestOutcomeLabel is how a POST /api/plugins/<name>/ingest ended.
+// IngestOutcomeLabel is how a POST /api/plugins/<name>/ingest, or a POST
+// /api/plugins/<name>/query, ended.
 var IngestOutcomeLabel = LabelSet{Key: "result", Values: []string{
 	"ok", "invalid", "not_allowed", "too_large", "rate_limited", "plugin_failed", "draining"}}
 
@@ -171,6 +172,8 @@ type PerfMetrics struct {
 	// Plugin ingest (gateway/plugin_ingest.go).
 	PluginIngest      *CounterVec // by result
 	PluginIngestBytes *Counter
+	// Plugin query (gateway/plugin_query.go).
+	PluginQuery *CounterVec // by result
 }
 
 // Registry returns the registry the set is registered in.
@@ -264,6 +267,7 @@ func NewPerfMetrics() *PerfMetrics {
 
 		PluginIngest:      r.NewCounterVec("conduit_plugin_ingest_total", "Bodies posted to POST /api/plugins/<name>/ingest, by result", IngestOutcomeLabel),
 		PluginIngestBytes: r.NewCounter("conduit_plugin_ingest_bytes_total", "Bytes of accepted bodies handed to a plugin's ingest tool"),
+		PluginQuery:       r.NewCounterVec("conduit_plugin_query_total", "Questions posted to POST /api/plugins/<name>/query, by result", IngestOutcomeLabel),
 	}
 }
 

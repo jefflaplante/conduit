@@ -149,6 +149,16 @@ func (p *Plugin) IngestTool() (Tool, bool) {
 	return p.EnabledTool(p.Entry.Ingest.Tool)
 }
 
+// QueryTool is the tool the entry's query endpoint calls, when the entry
+// has one and registers the tool. A loaded plugin's query tool is a read
+// tool (checkQuery).
+func (p *Plugin) QueryTool() (Tool, bool) {
+	if p.Entry.Query == nil {
+		return Tool{}, false
+	}
+	return p.EnabledTool(p.Entry.Query.Tool)
+}
+
 // writes reports whether tool changes state: declared "write", or not
 // declared at all (the plugin answers for an unknown tool itself).
 func (p *Plugin) writes(tool string) bool {
@@ -192,6 +202,9 @@ func (p *Plugin) LoadManifest(ctx context.Context) error {
 				err = p.checkIngest(m)
 			}
 			if err == nil {
+				err = p.checkQuery(m)
+			}
+			if err == nil {
 				p.Manifest = m
 			}
 		}
@@ -227,6 +240,25 @@ func (p *Plugin) checkIngest(m *Manifest) error {
 		}
 	}
 	return fmt.Errorf("config ingest names the tool %q, which the plugin does not declare", p.Entry.Ingest.Tool)
+}
+
+// checkQuery refuses a query setting that names a tool the manifest does
+// not declare, or declares as anything but a read: the query endpoint runs
+// its tool with no policy check, which only a read tool may have.
+func (p *Plugin) checkQuery(m *Manifest) error {
+	if p.Entry.Query == nil {
+		return nil
+	}
+	for _, t := range m.Tools {
+		if t.Name != p.Entry.Query.Tool {
+			continue
+		}
+		if t.Effect != "read" {
+			return fmt.Errorf("config query names the tool %q, which the plugin declares with effect %q: a query tool must be a read tool", t.Name, t.Effect)
+		}
+		return nil
+	}
+	return fmt.Errorf("config query names the tool %q, which the plugin does not declare", p.Entry.Query.Tool)
 }
 
 // EnabledTools is the manifest's tools the entry registers.

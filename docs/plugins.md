@@ -50,6 +50,7 @@ A plugin that fails to load is logged, reported by the `plugins` check of
 | `tiles` | none | Views to show as home tiles, at most 12 (see Home tiles). Each must be a view the manifest declares. |
 | `page` | first page | The name of the home page the tiles are put on, in the order of `tiles`. The page is made when it is missing. |
 | `ingest` | none | `{"tool": "<tool>", "max_bytes": N}`: lets the owner's devices post data to that tool over HTTP (see Ingest). The tool must be one the entry registers. `max_bytes` bounds one body: 1 MiB when left out, at most 4 MiB. |
+| `query` | none | `{"tool": "<tool>", "max_bytes": N}`: lets the owner's devices ask that tool a question over HTTP and get its `data` back (see Query). The tool must be one the entry registers and the manifest declares `effect: "read"`. `max_bytes` bounds one body: 1 MiB when left out, at most 4 MiB. |
 | `private_data` | false | Give the plugin a directory of its own that the agent cannot read (see Private data). |
 | `tick` | none | `{"tool": "tick", "every_seconds": 60}`: call this tool of the plugin on a timer, every 30 to 3600 seconds (see A timer). |
 | `disabled` | false | Keep the entry without loading it. |
@@ -162,7 +163,8 @@ stdin:
 
 `origin` is `agent` (a model turn), `tap` (a swipe on a row of the
 plugin's home tile), `cli` (`conduit plugins call`), `device` (a body
-posted to the plugin's ingest endpoint, see Ingest) or `timer` (the
+posted to the plugin's ingest endpoint or a question posted to its query
+endpoint, see Ingest and Query) or `timer` (the
 entry's `tick`). `principal` is `owner` or `system`. A `device` call also
 carries `client`, the client name of the token the device posted with.
 
@@ -296,6 +298,65 @@ Every refusal is `{"error": "...", "code": "..."}`.
   nothing new.
 - **Counted.** `conduit_plugin_ingest_total` by `result` and
   `conduit_plugin_ingest_bytes_total` ([performance.md](performance.md)).
+
+## Query
+
+An entry with `query` lets one of the owner's devices ask the plugin a
+question over HTTP and get the answer back, with no agent turn and no
+model call. It is for a screen that waits on the answer: a search as the
+person types, a lookup by a scanned code.
+
+```json
+{ "name": "acme", "path": "/opt/acme/bin/acme", "query": {"tool": "search"} }
+```
+
+The tool has to be one the manifest declares `effect: "read"`. A `query`
+that names a write tool, or a tool the manifest lacks, fails the load.
+
+```
+POST /api/plugins/acme/query
+Authorization: Bearer <owner token>
+Content-Type: application/json
+
+{ ...the tool's arguments... }
+```
+
+The body is a JSON object and becomes the tool's `args` unchanged. The
+gateway calls the tool once, with the same context as an ingest call
+(`"origin": "device"`, `"principal": "owner"`, `"client"`), and answers:
+
+| Status | `code` | When |
+|--------|--------|------|
+| 200 | | The call succeeded. The body is the plugin's `data` (`{}` when it gave none). |
+| 400 | `invalid_request` | The body is not a JSON object. |
+| 403 | `not_allowed` | The token is not an owner token (member and automation tokens are refused). |
+| 404 | `not_found` | No such plugin is loaded, or its entry has no `query`. |
+| 413 | `too_large` | The body is over the entry's `max_bytes`. |
+| 422 | `plugin_failed` | The plugin refused the question (`ok: false`); `error` is its reason. |
+| 429 | `rate_limited` | More than 10 posts at once, then 5 a second, per token. `Retry-After` says when. |
+| 502 | `plugin_failed` | The plugin timed out, exited non-zero or printed something else. |
+| 503 | `draining` | The gateway is shutting down. Ask again later. |
+
+Every refusal is `{"error": "...", "code": "..."}`. What differs from
+ingest:
+
+- **No policy.** A read tool has no action class, so the tool policy table
+  is not asked and no policy record is written. Nothing in `tool_policy`
+  turns a query off; taking `query` out of the entry does.
+- **Its own rate limit.** Queries and uploads are counted in separate
+  buckets, each per token.
+- **Follows the request.** When the device hangs up (the next keystroke
+  replaced the question), the plugin is stopped and nothing is answered. An
+  upload is the opposite: it is carried through.
+- **In parallel.** Read calls of one plugin run at the same time as each
+  other and as a write call, so a query tool must not depend on being
+  alone.
+- **What is recorded.** A debug log line names the plugin, the tool, the
+  client and the sizes of the question and the answer; a refusal is logged
+  as a warning with its code. No value from either is logged.
+- **Counted.** `conduit_plugin_query_total` by `result`
+  ([performance.md](performance.md)). A query the device abandoned is not
+  counted.
 
 ## Private data
 

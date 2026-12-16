@@ -86,23 +86,47 @@ func (s *pluginIngestState) limiter() *ratelimit.TokenBuckets {
 	return s.buckets
 }
 
-// ingestPluginName takes the plugin name out of /api/plugins/<name>/ingest.
-func ingestPluginName(path string) (string, bool) {
+// pluginPostName takes the plugin name out of /api/plugins/<name><verb>,
+// where verb is "/ingest" or "/query".
+func pluginPostName(path, verb string) (string, bool) {
 	rest, ok := strings.CutPrefix(path, "/api/plugins/")
 	if !ok {
 		return "", false
 	}
-	name, ok := strings.CutSuffix(rest, "/ingest")
+	name, ok := strings.CutSuffix(rest, verb)
 	if !ok || name == "" || strings.Contains(name, "/") {
 		return "", false
 	}
 	return name, true
 }
 
+// readPluginArgs reads a posted body of at most limit bytes as a tool's
+// arguments, a JSON object. code is "" when args holds them; otherwise it
+// is ingestCodeTooLarge, or ingestCodeInvalid with msg saying why. size is
+// the body's size as far as it was read.
+func readPluginArgs(r *http.Request, limit int) (args map[string]any, size int, code, msg string) {
+	if r.ContentLength > int64(limit) {
+		return nil, int(r.ContentLength), ingestCodeTooLarge, ""
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, int64(limit)+1))
+	size = len(body)
+	var tooBig *http.MaxBytesError
+	if errors.As(err, &tooBig) || size > limit {
+		return nil, size, ingestCodeTooLarge, ""
+	}
+	if err != nil {
+		return nil, size, ingestCodeInvalid, "the body could not be read"
+	}
+	if err := json.Unmarshal(body, &args); err != nil || args == nil {
+		return nil, size, ingestCodeInvalid, "the body must be a JSON object"
+	}
+	return args, size, "", ""
+}
+
 // handlePluginIngest serves POST /api/plugins/<name>/ingest.
 func (g *Gateway) handlePluginIngest(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
-	name, ok := ingestPluginName(r.URL.Path)
+	name, ok := pluginPostName(r.URL.Path, "/ingest")
 	if !ok {
 		http.NotFound(w, r)
 		return
@@ -155,29 +179,14 @@ func (g *Gateway) handlePluginIngest(w http.ResponseWriter, r *http.Request) {
 	}
 
 	limit := p.Entry.Ingest.Limit()
-	tooLarge := func() {
+	args, size, code, msg := readPluginArgs(r, limit)
+	switch code {
+	case ingestCodeTooLarge:
 		refuse(http.StatusRequestEntityTooLarge, monitoring.IngestTooLarge, ingestCodeTooLarge,
 			"the body is larger than "+strconv.Itoa(limit)+" bytes; send smaller batches")
-	}
-	if r.ContentLength > int64(limit) {
-		size = int(r.ContentLength)
-		tooLarge()
 		return
-	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, int64(limit)+1))
-	size = len(body)
-	var tooBig *http.MaxBytesError
-	if errors.As(err, &tooBig) || size > limit {
-		tooLarge()
-		return
-	}
-	if err != nil {
-		refuse(http.StatusBadRequest, monitoring.IngestInvalid, ingestCodeInvalid, "the body could not be read")
-		return
-	}
-	var args map[string]any
-	if err := json.Unmarshal(body, &args); err != nil || args == nil {
-		refuse(http.StatusBadRequest, monitoring.IngestInvalid, ingestCodeInvalid, "the body must be a JSON object")
+	case ingestCodeInvalid:
+		refuse(http.StatusBadRequest, monitoring.IngestInvalid, ingestCodeInvalid, msg)
 		return
 	}
 

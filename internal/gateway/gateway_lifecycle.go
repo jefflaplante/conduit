@@ -146,12 +146,13 @@ func (g *Gateway) buildHTTPServer() *http.Server {
 	mux.Handle("/api/cameras", camerasHandler)
 	mux.Handle("/api/cameras/", camerasHandler)
 
-	// Plugin ingest (plugin_ingest.go): one of the owner's devices posts
-	// a body to a plugin's ingest tool, with no agent turn. Owner tokens
-	// only, checked in the handler so a refusal carries a code; the body
-	// is capped at the entry's own limit there too.
+	// Plugin ingest and query (plugin_ingest.go, plugin_query.go): one of
+	// the owner's devices posts a body to a plugin's ingest tool, or a
+	// question to its query tool, with no agent turn. Owner tokens only,
+	// checked in the handlers so a refusal carries a code; the body is
+	// capped at the entry's own limit there too.
 	mux.Handle("/api/plugins/", protect(
-		limitRequestBody(http.HandlerFunc(g.handlePluginIngest), config.PluginIngestMaxBytes)))
+		limitRequestBody(http.HandlerFunc(g.handlePluginPost), config.PluginIngestMaxBytes)))
 
 	// Inject request_id into every HTTP request so auth and rate-limit logs
 	// can be correlated across the entire request lifecycle.

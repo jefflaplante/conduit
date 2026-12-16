@@ -514,3 +514,25 @@ func TestIngestTool(t *testing.T) {
 		t.Fatalf("an unknown ingest tool loaded: %v", err)
 	}
 }
+
+func TestQueryTool(t *testing.T) {
+	e := fakeEntry(t, "ok")
+	if _, ok := loaded(t, e).QueryTool(); ok {
+		t.Fatal("an entry without query has a query tool")
+	}
+	// echo is declared a read, store a write.
+	e.Query = &config.PluginQuery{Tool: "echo"}
+	if tool, ok := loaded(t, e).QueryTool(); !ok || tool.Name != "echo" {
+		t.Fatalf("QueryTool = %v %v", tool, ok)
+	}
+	e.Query = &config.PluginQuery{Tool: "store"}
+	p := New(e, "")
+	if err := p.LoadManifest(context.Background()); err == nil || !strings.Contains(err.Error(), "must be a read tool") || p.Loaded() {
+		t.Fatalf("a write tool loaded as the query tool: %v", err)
+	}
+	e.Query = &config.PluginQuery{Tool: "nosuch"}
+	p = New(e, "")
+	if err := p.LoadManifest(context.Background()); err == nil || !strings.Contains(err.Error(), "query names the tool") || p.Loaded() {
+		t.Fatalf("an unknown query tool loaded: %v", err)
+	}
+}
