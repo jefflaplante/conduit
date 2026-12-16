@@ -94,6 +94,11 @@ func (g *Gateway) gatewayInfo(client *Client) *protocol.GatewayInfo {
 	if client.Owner && g.policyEng != nil && g.settingsUsable() {
 		info.Supports = append(info.Supports, protocol.CapabilityToolPolicyV1)
 	}
+	// Flapboard nodes (rich_client_flap.go): any connection the surface
+	// serves.
+	if g.surface != nil {
+		info.Supports = append(info.Supports, protocol.CapabilitySurfaceFlapV1)
+	}
 	// Cameras (cameras.go): owner connections, when the relay is on.
 	if g.camerasOffered(client) {
 		info.Supports = append(info.Supports, protocol.CapabilityCamerasV1)

@@ -3,6 +3,8 @@ package types
 import (
 	"context"
 	"time"
+
+	"conduit/internal/approval"
 )
 
 // Context key types for per-request values (replaces shared mutable fields).
@@ -147,4 +149,16 @@ func DisplayPrompt(ctx context.Context) string {
 		return v
 	}
 	return ""
+}
+
+// LiveTurn reports whether a person is in this turn now: an interactive
+// origin that is neither a wake (sub-agent results, scheduled wakes) nor a
+// turn resumed after a restart. Turns without one (cron, heartbeat, wakes,
+// resumes and their sub-agents) act with nobody watching.
+func LiveTurn(ctx context.Context) bool {
+	o, ok := approval.OriginFrom(ctx)
+	if !ok || !o.Interactive || o.Source == WakeSourceRestartResume {
+		return false
+	}
+	return WakeSource(ctx) == ""
 }

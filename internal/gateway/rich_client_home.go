@@ -122,10 +122,10 @@ func (g *Gateway) deliverHomeOp(ch surface.HomeChange) int {
 	// A few forms of one op: with or without pages, with or without the
 	// rows' overlay, as stored or as a client that does not know the
 	// journal additions draws it. Each is built once.
-	type form struct{ paged, list, journal bool }
+	type form struct{ paged, list, journal, flap bool }
 	built := map[form]interface{}{}
 	for _, c := range targets {
-		f := form{paged: c.HomePagesCapable(), list: c.ListCapable(), journal: c.JournalCapable()}
+		f := form{paged: c.HomePagesCapable(), list: c.ListCapable(), journal: c.JournalCapable(), flap: c.FlapCapable()}
 		msg, ok := built[f]
 		if !ok {
 			op := ch.Legacy
@@ -138,7 +138,7 @@ func (g *Gateway) deliverHomeOp(ch surface.HomeChange) int {
 			if !f.journal {
 				op = surface.LegacyListOp(op)
 			}
-			msg = homeOpMessage(op)
+			msg = homeOpMessage(flapOp(c, op))
 			built[f] = msg
 		}
 		g.sendToClient(c, msg)
@@ -173,7 +173,7 @@ func (g *Gateway) sendHomeSnapshot(client *Client) {
 	if !client.JournalCapable() {
 		snap = surface.LegacyListOp(snap)
 	}
-	g.sendToClient(client, homeOpMessage(snap))
+	g.sendToClient(client, homeOpMessage(flapOp(client, snap)))
 }
 
 // handleSurfaceDismiss closes a home tile the user closed in the client.

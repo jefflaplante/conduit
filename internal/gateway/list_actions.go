@@ -279,6 +279,18 @@ func (g *Gateway) handleSurfaceItemAction(client *Client, msg *protocol.SurfaceI
 		refuse(surface.ItemCodeBadInput)
 		return
 	}
+	// One that asks for a form runs only with every field filled in.
+	if len(decl.Form) > 0 {
+		values, ok := surface.CleanForm(decl.Form, msg.Form)
+		if !ok {
+			refuse(surface.ItemCodeBadInput)
+			return
+		}
+		decl.FormValues = values
+	} else if len(msg.Form) > 0 {
+		refuse(surface.ItemCodeBadInput)
+		return
+	}
 	tier, binding, code, why := g.planItemHandler(decl, msg.WidgetID, msg.ItemID, opID)
 	audit.tier = tier
 	if code != "" {

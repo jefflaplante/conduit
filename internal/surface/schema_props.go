@@ -62,6 +62,8 @@ func (v *validator) prop(ps propSpec, val interface{}, path string) error {
 		return validateEntityRef(val, path)
 	case kindCamera:
 		return validateCameraRef(val, path)
+	case kindFlapCells:
+		return validateFlapCells(val, path)
 	case kindSource:
 		return validateSource(val, path)
 	case kindListFlags:
@@ -88,6 +90,10 @@ func (v *validator) prop(ps propSpec, val interface{}, path string) error {
 		return validateListSheet(val, path)
 	case kindListInputText:
 		return validateListInputText(val, path)
+	case kindForm:
+		return validateForm(val, path)
+	case kindFlapCompose:
+		return validateFlapCompose(val, path)
 	case kindBool:
 		if _, ok := val.(bool); !ok {
 			return verr(path, "must be true or false")

@@ -159,8 +159,15 @@ func (g *Gateway) deliverSurfaceOp(sessionKey string, op *surface.Op) int {
 	if len(targets) == 0 {
 		return 0
 	}
-	msg := surfaceOpMessage(sessionKey, op)
+	// Two forms at most: as stored, and with flapboards as text.
+	msgs := map[bool]*protocol.SurfaceOp{}
 	for _, c := range targets {
+		flap := c.FlapCapable()
+		msg, ok := msgs[flap]
+		if !ok {
+			msg = surfaceOpMessage(sessionKey, flapOp(c, op))
+			msgs[flap] = msg
+		}
 		g.sendToClient(c, msg)
 	}
 	return len(targets)
@@ -202,7 +209,7 @@ func (g *Gateway) sendSurfaceSnapshot(client *Client, sessionKey string) {
 		g.sendToClient(client, surfaceOpMessage(sessionKey, &surface.Op{Op: surface.OpSnapshot}))
 		return
 	}
-	g.sendToClient(client, surfaceOpMessage(sessionKey, g.surface.Store().Snapshot(sessionKey)))
+	g.sendToClient(client, surfaceOpMessage(sessionKey, flapOp(client, g.surface.Store().Snapshot(sessionKey))))
 }
 
 // handleClientHello records a rich client's capabilities and, when it
@@ -236,6 +243,8 @@ func (g *Gateway) handleClientHello(client *Client, msg *protocol.ClientHello) {
 	client.setListCapable(list)
 	client.setJournalCapable(hasCapability(msg.Capabilities, protocol.CapabilitySurfaceListV2))
 	client.setSheetCapable(hasCapability(msg.Capabilities, protocol.CapabilitySurfaceSheetV1))
+	// Flapboard nodes as stored, not as text (rich_client_flap.go).
+	client.setFlapCapable(hasCapability(msg.Capabilities, protocol.CapabilitySurfaceFlapV1))
 	// Pages only add to the home screen: they mean nothing without it.
 	client.setHomePagesCapable(pages)
 	// Saved views are the owner's, like the home screen.

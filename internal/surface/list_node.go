@@ -64,6 +64,9 @@ var listRefPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:@=\-]{0,199}$`
 // ValidListRef reports whether s is usable as a list item's ref.
 func ValidListRef(s string) bool { return listRefPattern.MatchString(s) }
 
+// ListTitleMono is the one value of an item's `title_style`.
+const ListTitleMono = "mono"
+
 // listNodeSpec is the built-in "list" node (listed in specs).
 var listNodeSpec = nodeSpec{props: map[string]propSpec{
 	"actions": objects(false, map[string]propSpec{
@@ -89,6 +92,9 @@ var listNodeSpec = nodeSpec{props: map[string]propSpec{
 		"options":      {kind: kindListOptions},
 		// A line of text the user is asked for first (list_input.go).
 		"input": {kind: kindListInput},
+		// Fields the user fills in first, for a `plugin` call
+		// (action_form.go).
+		"form": {kind: kindForm},
 	}),
 	"leading":  {kind: kindStrings},
 	"trailing": {kind: kindStrings},
@@ -99,21 +105,23 @@ var listNodeSpec = nodeSpec{props: map[string]propSpec{
 	// A line the user types into under the rows (list_input.go).
 	"compose": {kind: kindListCompose},
 	"items": objects(true, map[string]propSpec{
-		"id":       {kind: kindID, required: true},
-		"title":    str(true),
-		"subtitle": str(false),
-		"preview":  str(false),
-		"meta":     str(false),
-		"unread":   boolean(),
-		"flagged":  boolean(),
-		"badge":    str(false),
-		"icon":     enum(ListIcons...),
-		"tone":     tone(),
-		"href":     link(false),
-		"detail":   longText(false),
-		"ref":      {kind: kindListRef},
-		"leading":  {kind: kindStrings},
-		"trailing": {kind: kindStrings},
+		"id":    {kind: kindID, required: true},
+		"title": str(true),
+		// "mono": the title is board text, drawn in the monospaced face.
+		"title_style": enum(ListTitleMono),
+		"subtitle":    str(false),
+		"preview":     str(false),
+		"meta":        str(false),
+		"unread":      boolean(),
+		"flagged":     boolean(),
+		"badge":       str(false),
+		"icon":        enum(ListIcons...),
+		"tone":        tone(),
+		"href":        link(false),
+		"detail":      longText(false),
+		"ref":         {kind: kindListRef},
+		"leading":     {kind: kindStrings},
+		"trailing":    {kind: kindStrings},
 		// A journal row (list_gestures.go): marks before the icon, a line
 		// through the title, a nesting depth, the action a tap on the icon
 		// runs, and the row's own hold menu.
@@ -226,6 +234,9 @@ func validateList(n Node, path string) error {
 			return verr(apath, "has more than one handler: give exactly one of `agent: true`, `local: true`, `mqtt` and `chain` (or `plugin`, in a plugin's tile)")
 		}
 		if err := validateActionInput(a, apath); err != nil {
+			return err
+		}
+		if err := validateFormUse(a, apath); err != nil {
 			return err
 		}
 		if _, has := a["urgency"]; has && !byAgent {

@@ -52,6 +52,9 @@ type SurfaceItemAction struct {
 	// Text is the line the user typed, for an action that declares
 	// `input` (and only for one).
 	Text string `json:"text,omitempty"`
+	// Form is the values of the action's `form`, by field name, for an
+	// action that declares one (and only for one).
+	Form map[string]string `json:"form,omitempty"`
 }
 
 // SurfaceCompose says the user sent Text from the compose line of the list
