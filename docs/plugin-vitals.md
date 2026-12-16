@@ -178,9 +178,11 @@ The write tools and the upload are the policy classes
 
 `<data_dir>/plugin-data` is a denied tree for the agent's file tools
 whatever `allowed_paths` says, and Bash refuses a command that names it.
-`conduit backup create` and the scheduled backup leave it out;
-`--include-plugin-data` keeps it, and that archive then holds the health
-figures in the clear. The file is not encrypted: use disk encryption on
+`conduit backup create` and the scheduled backup leave it out. Add
+`"backup": true` to the entry to keep `plugin-data/vitals` in both
+(`vitals.db` as a consistent snapshot), or pass `--include-plugin-data`
+for one archive with every plugin's directory; such an archive then holds
+the health figures in the clear. The file is not encrypted: use disk encryption on
 the machine. None of this hides the file from the owner or from another
 program running as the gateway's user.
 

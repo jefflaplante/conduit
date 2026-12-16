@@ -68,8 +68,14 @@ type PluginEntry struct {
 	// <data_dir>/plugin-data/<name> (mode 0700), named to it as
 	// CONDUIT_PLUGIN_DATA. The agent's file tools refuse the directory,
 	// Bash refuses commands that name it, and `conduit backup` leaves it
-	// out unless asked.
+	// out unless asked (see `backup`).
 	PrivateData bool `json:"private_data,omitempty"`
+	// Backup keeps this plugin's private directory in every backup:
+	// `conduit backup create` and the scheduled backup archive
+	// <data_dir>/plugin-data/<name> (databases as consistent snapshots)
+	// and a restore puts it back. Only for an entry with `private_data`.
+	// The archive then holds what the plugin keeps, in the clear.
+	Backup bool `json:"backup,omitempty"`
 	// Tick has the gateway call one of the plugin's tools on a timer, for
 	// a plugin with work that comes due (a schedule, a hold that ends).
 	// The call has origin "timer" and principal "system".
@@ -232,6 +238,9 @@ func (c *PluginsConfig) Validate() error {
 				return err
 			}
 		}
+		if e.Backup && !e.PrivateData {
+			return fmt.Errorf("%s (%s): backup: is only for an entry with private_data", at, e.Name)
+		}
 		if t := e.Tick; t != nil {
 			if !ValidPluginToolName(t.Tool) {
 				return fmt.Errorf("%s (%s): tick: tool %q is not a valid tool name", at, e.Name, t.Tool)
@@ -272,6 +281,19 @@ func validPluginPost(at string, e PluginEntry, key, tool string, maxBytes int) e
 		return fmt.Errorf("%s (%s): %s: max_bytes must be between 1 and %d", at, e.Name, key, PluginIngestMaxBytes)
 	}
 	return nil
+}
+
+// BackupDataNames lists the plugins whose private directory a backup
+// keeps: entries with both `private_data` and `backup`. A disabled entry
+// counts: its directory is still there.
+func (c *PluginsConfig) BackupDataNames() []string {
+	var out []string
+	for _, e := range c.Entries {
+		if e.PrivateData && e.Backup {
+			out = append(out, e.Name)
+		}
+	}
+	return out
 }
 
 // validPluginPage checks an entry's page name: what the home screen

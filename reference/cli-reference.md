@@ -185,7 +185,7 @@ conduit backup create
 conduit backup create --output /path/to/backup.tar.gz
 conduit backup create --no-secrets          # leave credential files out
 conduit backup create --include-logs        # also <data_dir>/logs
-conduit backup create --include-plugin-data # also <data_dir>/plugin-data (plugins' private data)
+conduit backup create --include-plugin-data # also all of <data_dir>/plugin-data (plugins' private data; an entry with "backup": true is kept without it)
 conduit backup create --json                # includes contains_secrets and secret_paths
 
 # Inspect an archive: contents, what was left out and why, warnings

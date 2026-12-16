@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"conduit/internal/backup"
 	"conduit/internal/config"
 	"conduit/internal/database"
 	"conduit/internal/housekeeping"
@@ -134,6 +135,48 @@ func TestBackupCreate_WritesAndVerifies(t *testing.T) {
 	}
 	if _, _, err := VerifyArchive(context.Background(), bad); err == nil {
 		t.Fatal("truncated archive verified")
+	}
+}
+
+// The scheduled backup reads the same config as `conduit backup create`:
+// a plugin entry with private_data and backup has its directory archived,
+// another plugin's stays out.
+func TestBackupCreate_PluginDataEntry(t *testing.T) {
+	f := newBackupFixture(t)
+	f.cfg.Plugins.Entries = []config.PluginEntry{
+		{Name: "acme", Path: "/opt/acme/bin/acme", PrivateData: true, Backup: true},
+		{Name: "other", Path: "/opt/other/bin/other", PrivateData: true},
+	}
+	if err := f.cfg.Save(f.cfgPath); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"acme", "other"} {
+		dir := filepath.Join(f.root, "data", config.PluginDataDirName, name)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "readings.txt"), []byte("synthetic"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	now := time.Date(2026, 12, 10, 3, 0, 0, 0, time.UTC)
+	create, _ := f.tasks(now)
+	if res := create.Run(context.Background(), false); !res.OK {
+		t.Fatalf("create = %+v", res)
+	}
+	plan, err := backup.PlanRestore(backup.RestoreOptions{BackupPath: filepath.Join(f.dir, housekeeping.ArchiveName(now)), DryRun: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrote := map[string]bool{}
+	for _, s := range plan.Steps {
+		wrote[s.Entry] = s.Action == backup.ActWrite
+	}
+	if !wrote["datadir/plugin-data/acme/readings.txt"] {
+		t.Errorf("acme's private data is not in the scheduled archive's restore plan: %v", wrote)
+	}
+	if _, ok := wrote["datadir/plugin-data/other/readings.txt"]; ok {
+		t.Error("another plugin's private data is in the scheduled archive")
 	}
 }
 

@@ -180,6 +180,7 @@ func CreateBackup(ctx context.Context, opts BackupOptions) (*BackupResult, error
 		Archives:          []string{outPath, partial},
 		IncludeLogs:       opts.IncludeLogs,
 		IncludePluginData: opts.IncludePluginData,
+		PluginData:        cfg.Plugins.BackupDataNames(),
 		IncludeSecrets:    !opts.NoSecrets,
 		SecretPaths:       credentials,
 	})

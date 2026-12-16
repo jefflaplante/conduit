@@ -211,7 +211,7 @@ func init() {
 	backupCreateCmd.Flags().BoolVar(&backupNoSecrets, "no-secrets", false,
 		"Leave credential files out (auth/, auth.json, tls/, tailnet/, ssh keys, authorized_keys, .env, tui.json, and every "+
 			"credential file the config names); gateway.db and brain.db (token hashes, pairings, conversations) and the config file stay in the archive")
-	backupCreateCmd.Flags().BoolVar(&backupPluginData, "include-plugin-data", false, "Also archive <data_dir>/plugin-data (the private directories of plugins with private_data)")
+	backupCreateCmd.Flags().BoolVar(&backupPluginData, "include-plugin-data", false, "Also archive all of <data_dir>/plugin-data (the private directories of plugins with private_data; an entry with backup is archived without this)")
 	backupCreateCmd.Flags().BoolVar(&backupLogs, "include-logs", false, "Also archive <data_dir>/logs (policy decisions, LLM call log)")
 	backupCreateCmd.Flags().BoolVar(&backupJSONOutput, "json", false, "Output results in JSON format")
 

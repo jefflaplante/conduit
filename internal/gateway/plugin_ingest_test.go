@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -21,7 +22,9 @@ import (
 
 // A plugin that takes uploads, as a shell script: every call request is
 // appended to $ACME_DIR/calls. A body that says "refuse" is answered ok
-// false, one that says "crash" exits non-zero, anything else is stored.
+// false, one that says "crash" exits non-zero, one that says "large" is
+// answered with a data string of $ACME_DIR/size characters, anything else
+// is stored.
 const ingestPlugin = `#!/bin/sh
 D="$ACME_DIR"
 case "$2" in
@@ -41,6 +44,7 @@ call)
   case "$req" in
   *refuse*) echo '{"ok":false,"error":"record 2 has no start"}';;
   *crash*) echo "boom with the body in it" >&2; exit 3;;
+  *large*) printf '{"ok":true,"data":"'; head -c "$(cat "$D/size")" /dev/zero | tr '\000' x; printf '"}\n';;
   *) echo '{"ok":true,"content":"Stored.","data":{"stored":2,"store_id":"s-1"},"changed":["today"]}';;
   esac
 ;;
@@ -207,6 +211,45 @@ func TestPluginIngestRefusals(t *testing.T) {
 	h.gw.handlePluginIngest(w, r)
 	if w.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("GET: status %d", w.Code)
+	}
+}
+
+// The answer's data may be a whole megabyte: one just under the bound, and
+// one exactly at it, come back byte for byte. One byte over is a protocol
+// failure (502) and nothing of the answer reaches the device. The bound is
+// the ingest path's alone: the same answer to an ordinary call is over the
+// result document's megabyte.
+func TestPluginIngestAnswerSize(t *testing.T) {
+	h := newIngestHarness(t, nil, nil)
+	// answer sets the size of the plugin's data, a JSON string: n bytes
+	// with its quotes.
+	answer := func(n int) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(h.dir, "size"), []byte(strconv.Itoa(n-2)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, n := range []int{plugins.MaxIngestDataBytes - 1, plugins.MaxIngestDataBytes} {
+		answer(n)
+		w := h.post(auth.RoleOwner, ingestPath, `{"k":"large"}`)
+		want := `"` + strings.Repeat("x", n-2) + `"`
+		if w.Code != http.StatusOK || w.Body.Len() != n || w.Body.String() != want {
+			t.Fatalf("data of %d bytes: status %d, %d bytes back (whole: %v)", n, w.Code, w.Body.Len(), w.Body.String() == want)
+		}
+	}
+
+	answer(plugins.MaxIngestDataBytes + 1)
+	w := h.post(auth.RoleOwner, ingestPath, `{"k":"large"}`)
+	if w.Code != http.StatusBadGateway || ingestCode(t, w) != "plugin_failed" || w.Body.Len() > 512 {
+		t.Fatalf("data one byte over: status %d, %d bytes back", w.Code, w.Body.Len())
+	}
+
+	// Not for other callers: an agent's tool call keeps MaxResultBytes for
+	// the whole document.
+	answer(plugins.MaxIngestDataBytes - 1)
+	_, err := h.gw.plugins[0].Call(context.Background(), "ingest", map[string]any{"k": "large"}, plugins.CallContext{Origin: plugins.OriginAgent})
+	if err == nil || !strings.Contains(err.Error(), "printed more than") {
+		t.Fatalf("an ordinary call with the same answer: %v", err)
 	}
 }
 

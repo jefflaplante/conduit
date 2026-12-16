@@ -101,6 +101,22 @@ func TestLintValidationErrors(t *testing.T) {
 	}
 }
 
+// `backup` on a plugin entry without private_data backs up nothing: lint
+// reports what Validate refuses, and accepts the pair as a known key.
+func TestLintPluginBackupNeedsPrivateData(t *testing.T) {
+	rep := Lint(lintDoc(`,
+  "plugins": {"entries": [{"name": "acme", "path": "/opt/acme/bin/acme", "backup": true}]}`))
+	fs := findingsOf(rep, LintInvalid)
+	if len(fs) != 1 || !strings.Contains(fs[0].Message, "backup: is only for an entry with private_data") {
+		t.Fatalf("invalid findings = %+v", rep.Findings)
+	}
+	rep = Lint(lintDoc(`,
+  "plugins": {"entries": [{"name": "acme", "path": "/opt/acme/bin/acme", "private_data": true, "backup": true}]}`))
+	if rep.Errors != 0 || len(findingsOf(rep, LintUnknownKey)) != 0 || len(findingsOf(rep, LintDeadKey)) != 0 {
+		t.Fatalf("a valid entry with backup has findings: %+v", rep.Findings)
+	}
+}
+
 func TestLintDeprecatedKeys(t *testing.T) {
 	rep := Lint(lintDoc(`,
   "ai": {"smart_routing": {"enabled": true}},

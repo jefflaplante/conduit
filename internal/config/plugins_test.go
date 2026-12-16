@@ -34,6 +34,7 @@ func TestPluginsValidate(t *testing.T) {
 		"query negative":     {Name: "acme", Path: "/x", Query: &PluginQuery{Tool: "search", MaxBytes: -1}},
 		"data dir in env":    {Name: "acme", Path: "/x", Env: map[string]string{"CONDUIT_PLUGIN_DATA": "/tmp/x"}},
 		"page, no tiles":     {Name: "acme", Path: "/x", Page: "Journal"},
+		"backup, no data":    {Name: "acme", Path: "/x", Backup: true},
 		"page a number":      {Name: "acme", Path: "/x", Tiles: []string{"today"}, Page: "2"},
 		"page padded":        {Name: "acme", Path: "/x", Tiles: []string{"today"}, Page: " Journal"},
 		"page too long":      {Name: "acme", Path: "/x", Tiles: []string{"today"}, Page: strings.Repeat("x", PluginMaxPageName+1)},
@@ -78,6 +79,18 @@ func TestPluginsValidate(t *testing.T) {
 		if err := (&PluginsConfig{Entries: []PluginEntry{ticked}}).Validate(); err != nil {
 			t.Errorf("a tick every %d s refused: %v", every, err)
 		}
+	}
+	kept := PluginsConfig{Entries: []PluginEntry{
+		{Name: "acme", Path: "/x", PrivateData: true, Backup: true},
+		{Name: "other", Path: "/x", PrivateData: true},
+		{Name: "off", Path: "/x", PrivateData: true, Backup: true, Disabled: true},
+		{Name: "plain", Path: "/x"},
+	}}
+	if err := kept.Validate(); err != nil {
+		t.Errorf("entries with backup refused: %v", err)
+	}
+	if got := strings.Join(kept.BackupDataNames(), ","); got != "acme,off" {
+		t.Errorf("BackupDataNames = %q, want acme,off", got)
 	}
 	dup := PluginsConfig{Entries: []PluginEntry{ok, ok}}
 	if err := dup.Validate(); err == nil || !strings.Contains(err.Error(), "twice") {
