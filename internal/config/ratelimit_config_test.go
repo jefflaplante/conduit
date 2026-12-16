@@ -3,6 +3,7 @@ package config
 import (
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -76,7 +77,7 @@ func TestRateLimitingConfig_JSON(t *testing.T) {
 
 func TestRateLimitingConfig_LoadAndSave(t *testing.T) {
 	// Create temporary config file
-	tempFile := "/tmp/test_config_ratelimit.json"
+	tempFile := filepath.Join(t.TempDir(), "test_config_ratelimit.json")
 	defer os.Remove(tempFile)
 
 	// Save default config
@@ -155,7 +156,7 @@ func TestRateLimitingConfig_CustomValues(t *testing.T) {
 }`
 
 	// Write custom config to temp file
-	tempFile := "/tmp/test_custom_ratelimit.json"
+	tempFile := filepath.Join(t.TempDir(), "test_custom_ratelimit.json")
 	defer os.Remove(tempFile)
 
 	if err := os.WriteFile(tempFile, []byte(customConfigJSON), 0644); err != nil {

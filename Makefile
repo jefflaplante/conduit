@@ -13,6 +13,11 @@ BUILD_DIR=bin
 MAIN_PATH=./cmd/gateway
 
 # Go configuration
+# Conduit is one module. A go.work in a directory above the checkout that
+# does not list it makes every go command here fail with "directory ... is
+# contained in a module that is not one of the workspace modules", so the
+# targets ignore workspaces. Outside make: GOWORK=off go test ./...
+export GOWORK=off
 GOCMD=go
 GOBUILD=$(GOCMD) build
 GOCLEAN=$(GOCMD) clean
