@@ -44,7 +44,7 @@ v0.35.0 or later, and Aegis 0.20.0 on the iPhone.
          "env": {
            "VITALS_INTERACTIVE": "1",
            "VITALS_SCENE": "2",
-           "VITALS_AGENT_NAME": "Jules"
+           "VITALS_AGENT_NAME": "Robin"
          }
        }
      ]
