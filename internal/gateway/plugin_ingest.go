@@ -43,7 +43,9 @@ import (
 //	422 plugin_failed    the plugin refused the body (ok false); its reason
 //	                     is the error, and sending the same body again
 //	                     will not help
-//	502 plugin_failed    the plugin did not answer properly
+//	502 plugin_failed    the plugin did not answer properly (this includes
+//	                     an answer whose data is over 1 MiB: nothing of it
+//	                     is returned, and the plugin has already run)
 //	503 draining         the gateway is shutting down
 //
 // What a body holds is the plugin's business and none of the gateway's:
@@ -197,7 +199,9 @@ func (g *Gateway) handlePluginIngest(w http.ResponseWriter, r *http.Request) {
 
 	ctx, cancel := context.WithTimeout(base, time.Duration(p.Entry.Timeout())*time.Second+5*time.Second)
 	defer cancel()
-	res, err := p.Call(ctx, t.Name, args, plugins.CallContext{Origin: plugins.OriginDevice, Principal: principal.Owner.String(), Client: client})
+	// CallIngest: the answer's data may be a whole megabyte
+	// (plugins.MaxIngestDataBytes); a larger one is a protocol failure.
+	res, err := p.CallIngest(ctx, t.Name, args, plugins.CallContext{Origin: plugins.OriginDevice, Principal: principal.Owner.String(), Client: client})
 	if err != nil {
 		// The reason (a stderr tail) stays in the plugin's own hands: it
 		// may quote the body.

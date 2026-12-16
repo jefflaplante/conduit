@@ -35,7 +35,7 @@ const (
 	ReasonPidfile    = "transient: process id file"
 	ReasonBreadcrumb = "transient: restart breadcrumb"
 	ReasonLogs       = "transient: logs (use --include-logs to keep)"
-	ReasonPluginData = "plugins' private data (use --include-plugin-data to keep)"
+	ReasonPluginData = "plugins' private data (use --include-plugin-data, or `backup` in the plugin's config entry, to keep)"
 	ReasonSidecar    = "SQLite sidecar: the database is snapshotted consistently instead"
 	ReasonElsewhere  = "archived in its own section of the backup"
 	ReasonDerived    = "derived: index rebuilt by the gateway"
@@ -122,6 +122,11 @@ type Options struct {
 	// IncludePluginData keeps plugin-data/, the private directories of
 	// plugins (config plugins.entries[].private_data).
 	IncludePluginData bool
+	// PluginData names the plugins whose own directory,
+	// plugin-data/<name>, is kept without IncludePluginData (config
+	// plugins.entries[] with private_data and backup). The rest of
+	// plugin-data/ stays out.
+	PluginData []string
 	// IncludeSecrets keeps credential files (IsSecret and SecretPaths).
 	IncludeSecrets bool
 	// SecretPaths are further credential files or directories (named by the
@@ -214,6 +219,18 @@ func Scan(opts Options) (*Plan, error) {
 		databases[p] = true
 	}
 
+	keptPlugins := map[string]bool{}
+	if !opts.IncludePluginData {
+		for _, name := range opts.PluginData {
+			keptPlugins[PluginDataDir+"/"+name] = true
+		}
+	}
+	// inPluginData: rel is directly inside plugin-data/ while only the
+	// named plugins' directories are kept.
+	inPluginData := func(rel string) bool {
+		return !opts.IncludePluginData && path.Dir(rel) == PluginDataDir
+	}
+
 	plan := &Plan{Root: root}
 	exclude := func(rel string, dir bool, reason string) {
 		if dir {
@@ -250,7 +267,9 @@ func Scan(opts Options) (*Plan, error) {
 				reason = ReasonDerived
 			case atTop && name == "logs" && !opts.IncludeLogs:
 				reason = ReasonLogs
-			case atTop && name == PluginDataDir && !opts.IncludePluginData:
+			case atTop && name == PluginDataDir && !opts.IncludePluginData && len(keptPlugins) == 0:
+				reason = ReasonPluginData
+			case inPluginData(rel) && !keptPlugins[rel]:
 				reason = ReasonPluginData
 			case !opts.IncludeSecrets && isSecret(path, rel):
 				reason = ReasonSecret
@@ -276,6 +295,9 @@ func Scan(opts Options) (*Plan, error) {
 			reason = ReasonElsewhere
 		case derived[path]:
 			reason = ReasonDerived
+		case inPluginData(rel):
+			// A loose file beside the plugins' directories is nobody's.
+			reason = ReasonPluginData
 		case archives[path] || IsPartialArchive(name) || strings.HasSuffix(name, ".tar.gz") || strings.HasSuffix(name, ".tgz") || strings.HasSuffix(name, ".tar.gz.sha256"):
 			reason = ReasonArchive
 		case atTop && (name == "conduit.pid" || strings.HasSuffix(name, ".pid") || strings.HasSuffix(name, ".pid.port")):

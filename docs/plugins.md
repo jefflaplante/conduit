@@ -51,6 +51,7 @@ A plugin that fails to load is logged, reported by the `plugins` check of
 | `page` | first page | The name of the home page the tiles are put on, in the order of `tiles`. The page is made when it is missing. |
 | `ingest` | none | `{"tool": "<tool>", "max_bytes": N}`: lets the owner's devices post data to that tool over HTTP (see Ingest). The tool must be one the entry registers. `max_bytes` bounds one body: 1 MiB when left out, at most 4 MiB. |
 | `private_data` | false | Give the plugin a directory of its own that the agent cannot read (see Private data). |
+| `backup` | false | Keep this plugin's private directory in every backup, `conduit backup create` and the scheduled one (see Private data). Only for an entry with `private_data`; without it the config is refused. |
 | `tick` | none | `{"tool": "tick", "every_seconds": 60}`: call this tool of the plugin on a timer, every 30 to 3600 seconds (see A timer). |
 | `disabled` | false | Keep the entry without loading it. |
 
@@ -75,7 +76,8 @@ the owner's alone:
   environment are not passed on.
 - **Bounded.** The child runs in its own process group, killed whole at the
   timeout; stdout is capped at 1 MiB (256 KiB for the manifest), stderr at
-  8 KiB, of which the scrubbed tail appears in error messages.
+  8 KiB, of which the scrubbed tail appears in error messages. An ingest
+  call's `data` has the megabyte to itself (see Ingest).
 - **Untrusted output.** Results go to the model inside the untrusted-content
   envelope, like web pages and e-mail, unless the entry sets
   `trusted_output`. Set it only when every word the plugin can return was
@@ -282,6 +284,14 @@ gateway calls the tool once, with `"context": {"origin": "device",
 
 Every refusal is `{"error": "...", "code": "..."}`.
 
+- **Answer size.** The plugin's `data` may be up to 1 MiB (1,048,576
+  bytes) and is returned whole, as the plugin wrote it. The rest of its
+  result document (`ok`, `content`, `changed`) may take another 64 KiB.
+  An answer over either bound is not cut short: the device gets 502
+  `plugin_failed` and none of it, and the plugin has already run, so the
+  body it was sent may be stored. This is the ingest endpoint's bound
+  only; for every other call the whole result document is at most 1 MiB.
+
 - **Policy.** The call is the action `plugin.<plugin>.<tool>`, judged from
   a non-interactive origin (`device`): `ask` refuses like `deny`. Nothing
   can approve an upload.
@@ -315,8 +325,16 @@ tools, where the plugin decides what each caller may see:
   refused. This is a tripwire, not a wall: a shell can build a path at run
   time. A plugin that needs more than that should encrypt what it keeps.
 - **Backups.** `conduit backup create` and the scheduled backup leave
-  `plugin-data/` out. `--include-plugin-data` keeps it; an archive made
-  with it holds whatever the plugins keep, in the clear.
+  `plugin-data/` out. An entry with `"backup": true` (beside
+  `private_data`) has its own `plugin-data/<name>` kept in both, and
+  nothing of the other plugins': files as they are, SQLite databases as
+  consistent snapshots (their `-wal`/`-shm` files are not copied), so a
+  backup is safe while the plugin is writing. `conduit backup restore`
+  puts the directory back under the data directory, and
+  `conduit backup list` shows what was left out. `--include-plugin-data`
+  on `conduit backup create` keeps every plugin's directory, whatever the
+  entries say. Either way the archive holds what those plugins keep, in
+  the clear: `--no-secrets` does not leave it out.
 - **Install inventory.** `conduit install inventory` lists the directory
   as owned.
 
