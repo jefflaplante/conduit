@@ -307,7 +307,7 @@ func samePluginCall(a, b ListPluginCall) bool {
 }
 
 // walkPluginCalls calls fn for every plugin call under root that is not a
-// list action's: a list's compose line and an action node's.
+// list action's: a list's compose line, an action node's and a slider's.
 func walkPluginCalls(root Node, fn func(holder map[string]interface{}, path string)) {
 	var walk func(n Node, path string, depth int)
 	walk = func(n Node, path string, depth int) {
@@ -319,7 +319,7 @@ func walkPluginCalls(root Node, fn func(holder map[string]interface{}, path stri
 			if c, ok := n["compose"].(map[string]interface{}); ok {
 				fn(c, path+".compose")
 			}
-		case "action":
+		case "action", "slider":
 			if _, ok := n["plugin"]; ok {
 				fn(n, path)
 			}

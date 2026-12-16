@@ -94,6 +94,8 @@ func (v *validator) prop(ps propSpec, val interface{}, path string) error {
 		return validateForm(val, path)
 	case kindFlapCompose:
 		return validateFlapCompose(val, path)
+	case kindSliderPlugin:
+		return validateSliderPlugin(val, path)
 	case kindBool:
 		if _, ok := val.(bool); !ok {
 			return verr(path, "must be true or false")

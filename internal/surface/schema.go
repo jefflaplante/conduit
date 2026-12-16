@@ -102,6 +102,8 @@ const (
 	kindListInputText
 	kindForm        // the fields asked for before a plugin call (action_form.go)
 	kindFlapCompose // a flapboard's compose field (flapboard_compose.go)
+	// kindSliderPlugin is a slider's plugin tool call (media_nodes.go).
+	kindSliderPlugin
 )
 
 type propSpec struct {
@@ -274,9 +276,11 @@ var specs = map[string]nodeSpec{
 		"style":      enum("arc", "ring", "bar"),
 		"sig_digits": sigDigitsProp,
 	}},
+	// `playhead` lets the client move the bar itself (media_nodes.go).
 	"progress": {props: map[string]propSpec{
-		"label": str(false),
-		"value": rng(true, 0, 1),
+		"label":    str(false),
+		"value":    rng(true, 0, 1),
+		"playhead": playheadProp,
 	}},
 	"spark": {sourceValue: "values", props: map[string]propSpec{
 		"label":      str(false),
@@ -393,10 +397,15 @@ var specs = map[string]nodeSpec{
 		"plugin": {kind: kindActionPlugin},
 		// Fields the user fills in first, given to the tool as
 		// {{form.<name>}} (action_form.go).
-		"form":  {kind: kindForm},
-		"style": enum(ActionStyleSquare),
+		"form": {kind: kindForm},
+		// `icon` and the round style are the media additions
+		// (media_nodes.go).
+		"style": enum(ActionStyleSquare, ActionStyleRound),
 		"on":    boolean(),
+		"icon":  enum(ActionIcons...),
 	}},
+	// A value the user drags, given to a plugin's tool (media_nodes.go).
+	"slider": sliderNodeSpec,
 	// A home device's state and controls (entity_node.go).
 	"entity": entityNodeSpec,
 	// One of the owner's cameras: snapshot and live view (camera_node.go).
@@ -524,6 +533,7 @@ type validator struct {
 	depth   int
 	ids     map[string]struct{}
 	actions map[string]struct{}
+	sliders []string // slider ids, for the action ids their legacy form uses
 }
 
 // Validate checks one node tree against the schema and limits.
@@ -534,6 +544,15 @@ func Validate(root Node, lim Limits) (*Stats, error) {
 	v := &validator{lim: lim, ids: map[string]struct{}{}, actions: map[string]struct{}{}}
 	if err := v.node(root, "root", 1); err != nil {
 		return nil, err
+	}
+	// A slider is two buttons to a client that does not draw sliders
+	// (media_legacy.go); no real button may answer to their ids.
+	for _, id := range v.sliders {
+		for _, suffix := range []string{SliderMinusSuffix, SliderPlusSuffix} {
+			if _, taken := v.actions[id+suffix]; taken {
+				return nil, verr("root", "action_id %q is reserved for the slider %q: name the button something else", id+suffix, id)
+			}
+		}
 	}
 	st := &Stats{Nodes: v.nodes, Depth: v.depth}
 	for a := range v.actions {
@@ -656,6 +675,16 @@ func (v *validator) node(n Node, path string, depth int) error {
 		if err := validateSpans(n, path); err != nil {
 			return err
 		}
+	case "progress":
+		if err := validateProgress(n, path); err != nil {
+			return err
+		}
+	case "slider":
+		if err := validateSlider(n, path); err != nil {
+			return err
+		}
+		id, _ := n["id"].(string)
+		v.sliders = append(v.sliders, id)
 	}
 	if typ == "action" {
 		if err := validateFormUse(n, path); err != nil {

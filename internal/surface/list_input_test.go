@@ -130,7 +130,7 @@ func TestActionPlugin(t *testing.T) {
 	}
 	for name, c := range map[string]struct{ old, new, want string }{
 		"a template":       {`"kind":"day"`, `"kind":"{{op_id}}"`, "fixed"},
-		"an unknown style": {`"style":"square"`, `"style":"round"`, "style"},
+		"an unknown style": {`"style":"square"`, `"style":"pill"`, "style"},
 		"a bad tool":       {`"tool":"track"`, `"tool":"Track It"`, "tool"},
 	} {
 		_, err := Validate(mustNode(t, strings.Replace(buttonScene, c.old, c.new, 1)), DefaultLimits())
