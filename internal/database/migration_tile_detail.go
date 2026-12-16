@@ -21,3 +21,19 @@ func addHomeWidgetDetail(tx *sql.Tx) error {
 	_, err := tx.Exec(`ALTER TABLE surface_home_widgets ADD COLUMN detail TEXT NOT NULL DEFAULT ''`)
 	return err
 }
+
+// addHomeWidgetColumn is migration 29: surface_home_widgets.col, the
+// column of a wide page a plugin's tile stacks in (surface.Widget.Column),
+// 0 for none. Additive and replay-safe, and to an older binary as
+// addHomeWidgetDetail's column is.
+func addHomeWidgetColumn(tx *sql.Tx) error {
+	var n int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('surface_home_widgets') WHERE name = 'col'`).Scan(&n); err != nil {
+		return err
+	}
+	if n > 0 {
+		return nil
+	}
+	_, err := tx.Exec(`ALTER TABLE surface_home_widgets ADD COLUMN col INTEGER NOT NULL DEFAULT 0`)
+	return err
+}

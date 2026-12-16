@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -27,7 +28,7 @@ view)
   case "$3" in
   room) printf '{"ok":true,"title":"Room","detail":"sheet","root":{"type":"text","value":%s}}\n' "$(printf '%s' "$req" | sed -n 's/.*"mode":\("[a-z]*"\).*/\1/p')";;
   *) cat <<'JSON'
-{"ok":true,"detail":"  2 rooms  ","root":{"type":"stack","children":[
+{"ok":true,"detail":"  2 rooms  ","column":2,"root":{"type":"stack","children":[
  {"type":"text","value":"KITCHEN","style":"chip"},
  {"type":"stack","axis":"h","children":[
   {"type":"action","action_id":"move","label":"Move","sheet":{"view":"room","args":{"mode":"move"}}},
@@ -74,10 +75,10 @@ func (h *pluginTileHarness) homeTile(c *Client, id string) map[string]interface{
 func TestPluginTileDetailAndRichForms(t *testing.T) {
 	h := newRichHarness(t)
 	w, ok := h.hub.HomeWidget(acmeToday)
-	if !ok || w.Detail != "2 rooms" || w.Title != "Rooms" {
+	if !ok || w.Detail != "2 rooms" || w.Column != 2 || w.Title != "Rooms" {
 		t.Fatalf("stored tile = %+v", w)
 	}
-	if err := h.gw.putPluginTile(h.gw.pluginTiles.tiles[0], w.Title, "3 rooms", w.Root, 0); err != nil {
+	if err := h.gw.putPluginTile(h.gw.pluginTiles.tiles[0], w.Title, pluginHead{detail: "3 rooms", column: 2}, w.Root, 0); err != nil {
 		t.Fatal(err)
 	}
 	if w, _ = h.hub.HomeWidget(acmeToday); w.Detail != "3 rooms" {
@@ -90,7 +91,7 @@ func TestPluginTileDetailAndRichForms(t *testing.T) {
 
 	tile := h.homeTile(h.owner, acmeToday)
 	raw, _ := json.Marshal(tile)
-	for _, want := range []string{`"detail":"2 rooms"`, `"style":"chip"`, `"sheet":{"args":{"mode":"move"},"view":"room"}`, `"type":"action"`, `"lead":"7:30"`, `"value_detail":"18 g P"`} {
+	for _, want := range []string{`"detail":"2 rooms"`, `"column":2`, `"style":"chip"`, `"sheet":{"args":{"mode":"move"},"view":"room"}`, `"type":"action"`, `"lead":"7:30"`, `"value_detail":"18 g P"`} {
 		if !strings.Contains(string(raw), want) {
 			t.Errorf("a rich client's tile lacks %s: %s", want, raw)
 		}
@@ -101,7 +102,7 @@ func TestPluginTileDetailAndRichForms(t *testing.T) {
 	older.setJournalCapable(true)
 	older.setSheetCapable(true)
 	raw, _ = json.Marshal(h.homeTile(older, acmeToday))
-	for _, gone := range []string{`"detail"`, "chip", `"type":"action"`, `"lead"`, `"value_detail"`} {
+	for _, gone := range []string{`"detail"`, `"column"`, "chip", `"type":"action"`, `"lead"`, `"value_detail"`} {
 		if strings.Contains(string(raw), gone) {
 			t.Errorf("an older client's tile has %s: %s", gone, raw)
 		}
@@ -159,7 +160,7 @@ func TestHomeStoreKeepsDetail(t *testing.T) {
 	store := homeStore{db: func() *sql.DB { return db }}
 	root := surface.Node{"type": "text", "value": "x"}
 	in := []*surface.Widget{
-		{ID: "plugin.acme.now", Title: "Now", Detail: "2 rooms", Root: root},
+		{ID: "plugin.acme.now", Title: "Now", Detail: "2 rooms", Column: 3, Root: root},
 		{ID: "plain", Title: "Plain", Root: root},
 	}
 	if err := store.SaveHome(in); err != nil {
@@ -171,9 +172,9 @@ func TestHomeStoreKeepsDetail(t *testing.T) {
 	}
 	got := map[string]string{}
 	for _, w := range out {
-		got[w.ID] = w.Detail
+		got[w.ID] = fmt.Sprintf("%s/%d", w.Detail, w.Column)
 	}
-	if got["plugin.acme.now"] != "2 rooms" || got["plain"] != "" {
+	if got["plugin.acme.now"] != "2 rooms/3" || got["plain"] != "/0" {
 		t.Errorf("details = %v", got)
 	}
 }

@@ -2,9 +2,10 @@ package database
 
 import "testing"
 
-// Migration 28 adds a plugin tile's header detail. It is additive, runs
-// by its own row, keeps the tiles that are there and can be replayed.
-func TestMigration28_HomeWidgetDetail(t *testing.T) {
+// Migrations 28 and 29 add a plugin tile's header detail and column
+// hint. They are additive, run by their own rows, keep the tiles that are
+// there and can be replayed.
+func TestMigration28And29_HomeWidgetDetailAndColumn(t *testing.T) {
 	db := openDBAtVersion(t, 22)
 	for _, m := range GetMigrations() {
 		if m.Version >= 23 && m.Version <= 27 {
@@ -30,12 +31,16 @@ func TestMigration28_HomeWidgetDetail(t *testing.T) {
 	if err := db.QueryRow(`SELECT detail FROM surface_home_widgets WHERE id = 'plugin.acme.now'`).Scan(&detail); err != nil || detail != "" {
 		t.Fatalf("an existing tile's detail: %q %v", detail, err)
 	}
-	if _, err := db.Exec(`UPDATE surface_home_widgets SET detail = '2 rooms' WHERE id = 'plugin.acme.now'`); err != nil {
+	var col int
+	if err := db.QueryRow(`SELECT col FROM surface_home_widgets WHERE id = 'plugin.acme.now'`).Scan(&col); err != nil || col != 0 {
+		t.Fatalf("an existing tile's column: %d %v", col, err)
+	}
+	if _, err := db.Exec(`UPDATE surface_home_widgets SET detail = '2 rooms', col = 3 WHERE id = 'plugin.acme.now'`); err != nil {
 		t.Fatal(err)
 	}
 	for _, m := range GetMigrations() {
-		if m.Version == 28 {
-			if _, err := db.Exec(`DELETE FROM schema_migrations WHERE version = 28`); err != nil {
+		if m.Version == 28 || m.Version == 29 {
+			if _, err := db.Exec(`DELETE FROM schema_migrations WHERE version = ?`, m.Version); err != nil {
 				t.Fatal(err)
 			}
 			if err := runMigration(db, m); err != nil {
@@ -43,7 +48,7 @@ func TestMigration28_HomeWidgetDetail(t *testing.T) {
 			}
 		}
 	}
-	if err := db.QueryRow(`SELECT detail FROM surface_home_widgets WHERE id = 'plugin.acme.now'`).Scan(&detail); err != nil || detail != "2 rooms" {
-		t.Fatalf("detail after replay: %q %v", detail, err)
+	if err := db.QueryRow(`SELECT detail, col FROM surface_home_widgets WHERE id = 'plugin.acme.now'`).Scan(&detail, &col); err != nil || detail != "2 rooms" || col != 3 {
+		t.Fatalf("after replay: %q %d %v", detail, col, err)
 	}
 }

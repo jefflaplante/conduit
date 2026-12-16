@@ -217,6 +217,13 @@ An optional `"detail": "2 rooms"` is a short line (at most 40 characters,
 kept as one line) for the right of the tile's or sheet's header. It
 changes like the scene: a draw that gives a new detail rewrites the tile.
 
+An optional `"column": 2` (1 to 4) says which column of a wide page the
+tile stacks in, when the page holds only this plugin's tiles and every
+one of them names a column: a client with room for that many columns
+then draws the page as columns of stacked tiles (a tall tile beside two
+short ones) instead of rows. A narrow client, and any page that mixes in
+other tiles, ignores it.
+
 stdin:
 
 ```json

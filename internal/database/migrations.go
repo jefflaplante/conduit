@@ -465,6 +465,14 @@ func GetMigrations() []Migration {
 			Name:    "add_surface_home_widgets_detail",
 			Func:    addHomeWidgetDetail,
 		},
+		{
+			// A plugin tile's column hint (migration_tile_detail.go):
+			// surface_home_widgets.col. Additive and replay-safe;
+			// applied by its own schema_migrations row.
+			Version: 29,
+			Name:    "add_surface_home_widgets_col",
+			Func:    addHomeWidgetColumn,
+		},
 	}
 }
 

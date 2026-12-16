@@ -104,13 +104,16 @@ func TestWidgetDetail(t *testing.T) {
 	if got := CleanWidgetDetail(strings.Repeat("ä", 60)); len([]rune(got)) != MaxWidgetDetail {
 		t.Errorf("long detail kept %d characters", len([]rune(got)))
 	}
+	if CleanWidgetColumn(3) != 3 || CleanWidgetColumn(0) != 0 || CleanWidgetColumn(-1) != 0 || CleanWidgetColumn(9) != 0 {
+		t.Error("a column outside 1 to 4 was kept")
+	}
 	s := NewStore(DefaultLimits(), 8)
 	root := func() Node { return decodeNode(t, `{"type":"text","value":"x"}`) }
 	// Only the plugin drawer gives a tile a detail.
-	if _, err := s.Apply("k", &Op{Op: OpWidgetPut, Widget: &Widget{ID: "mine", Detail: "sneaky", Root: root()}}); err != nil {
+	if _, err := s.Apply("k", &Op{Op: OpWidgetPut, Widget: &Widget{ID: "mine", Detail: "sneaky", Column: 2, Root: root()}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Apply("k", &Op{Op: OpWidgetPut, PluginDraw: "acme", Widget: &Widget{ID: "plugin.acme.now", Detail: " 2  rooms ", Root: root()}}); err != nil {
+	if _, err := s.Apply("k", &Op{Op: OpWidgetPut, PluginDraw: "acme", Widget: &Widget{ID: "plugin.acme.now", Detail: " 2  rooms ", Column: 3, Root: root()}}); err != nil {
 		t.Fatal(err)
 	}
 	// A put that is not the drawer's keeps it.
@@ -119,8 +122,8 @@ func TestWidgetDetail(t *testing.T) {
 	}
 	for _, w := range s.Snapshot("k").Widgets {
 		want := map[string]string{"mine": "", "plugin.acme.now": "2 rooms"}[w.ID]
-		if w.Detail != want {
-			t.Errorf("%s detail = %q, want %q", w.ID, w.Detail, want)
+		if w.Detail != want || (w.Column == 3) != (want != "") {
+			t.Errorf("%s detail = %q, column %d, want %q", w.ID, w.Detail, w.Column, want)
 		}
 	}
 }

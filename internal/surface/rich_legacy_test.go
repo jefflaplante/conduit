@@ -9,7 +9,7 @@ import (
 func TestLegacyRichOp(t *testing.T) {
 	root := decodeNode(t, richScene)
 	before, _ := json.Marshal(root)
-	op := &Op{Op: OpWidgetPut, PluginDraw: "acme", Widget: &Widget{ID: "plugin.acme.now", Title: "Now", Detail: "2 rooms", Root: root}}
+	op := &Op{Op: OpWidgetPut, PluginDraw: "acme", Widget: &Widget{ID: "plugin.acme.now", Title: "Now", Detail: "2 rooms", Column: 2, Root: root}}
 	out := LegacyRichOp(op)
 	if out == op || out.Widget == op.Widget {
 		t.Fatal("a scene with the rich additions went out as stored")
@@ -17,8 +17,8 @@ func TestLegacyRichOp(t *testing.T) {
 	if after, _ := json.Marshal(root); string(after) != string(before) || op.Widget.Detail != "2 rooms" {
 		t.Fatal("the stored tile was changed")
 	}
-	if out.Widget.Detail != "" {
-		t.Errorf("detail = %q", out.Widget.Detail)
+	if out.Widget.Detail != "" || out.Widget.Column != 0 {
+		t.Errorf("detail = %q, column = %d", out.Widget.Detail, out.Widget.Column)
 	}
 	if _, err := Validate(out.Widget.Root, DefaultLimits()); err != nil {
 		t.Fatalf("the legacy form does not validate: %v", err)

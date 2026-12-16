@@ -158,6 +158,9 @@ type ViewResult struct {
 	// Detail is a short line for the right of the tile's header ("2
 	// rooms", "today"), at most 40 characters. Optional.
 	Detail string `json:"detail,omitempty"`
+	// Column is the column of a wide page of this plugin's tiles the tile
+	// stacks in, 1 to 4, counted from the leading edge. Optional.
+	Column int    `json:"column,omitempty"`
 	Error  string `json:"error,omitempty"`
 }
 

@@ -309,7 +309,7 @@ func (s homeStore) LoadHome() ([]*surface.Widget, error) {
 	if db == nil {
 		return nil, errors.New("the gateway database is not open")
 	}
-	rows, err := db.Query(`SELECT id, title, ord, hidden, refresh_every, refresh_instructions, updated_at, root, span, dismissed, page, fields, shared, detail
+	rows, err := db.Query(`SELECT id, title, ord, hidden, refresh_every, refresh_instructions, updated_at, root, span, dismissed, page, fields, shared, detail, col
 		FROM surface_home_widgets WHERE principal = 'owner' ORDER BY id`)
 	if err != nil {
 		return nil, err
@@ -327,7 +327,7 @@ func (s homeStore) LoadHome() ([]*surface.Widget, error) {
 			page         sql.NullString
 			fields       sql.NullString
 		)
-		if err := rows.Scan(&w.ID, &w.Title, &w.Order, &hidden, &every, &instr, &w.UpdatedAt, &root, &w.Span, &dismissed, &page, &fields, &shared, &w.Detail); err != nil {
+		if err := rows.Scan(&w.ID, &w.Title, &w.Order, &hidden, &every, &instr, &w.UpdatedAt, &root, &w.Span, &dismissed, &page, &fields, &shared, &w.Detail, &w.Column); err != nil {
 			return nil, err
 		}
 		w.Page = page.String
@@ -406,9 +406,9 @@ func saveHomeTiles(tx *sql.Tx, widgets []*surface.Widget) error {
 			return fmt.Errorf("tile %s: %w", w.ID, err)
 		}
 		if _, err := tx.Exec(`INSERT INTO surface_home_widgets
-			(id, title, ord, hidden, refresh_every, refresh_instructions, updated_at, root, span, dismissed, page, fields, principal, shared, detail)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'owner', ?, ?)`,
-			w.ID, w.Title, w.Order, hidden, every, instr, w.UpdatedAt, string(root), w.Span, dismissed, page, fields, shared, w.Detail); err != nil {
+			(id, title, ord, hidden, refresh_every, refresh_instructions, updated_at, root, span, dismissed, page, fields, principal, shared, detail, col)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'owner', ?, ?, ?)`,
+			w.ID, w.Title, w.Order, hidden, every, instr, w.UpdatedAt, string(root), w.Span, dismissed, page, fields, shared, w.Detail, w.Column); err != nil {
 			return fmt.Errorf("tile %s: %w", w.ID, err)
 		}
 	}

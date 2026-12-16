@@ -9,7 +9,8 @@ import (
 // (docs/rich-client.md, "Tile details, thumbnails and compact charts"):
 //
 //   - on a home tile a plugin draws: `detail`, a short line at the right
-//     of the tile's header ("2 rooms", "today");
+//     of the tile's header ("2 rooms", "today"), and `column`, the column
+//     of a wide page of that plugin's tiles the tile stacks in;
 //   - on a `list` item: `image` (a thumbnail before the title), `lead` (a
 //     short text before the title: a time) and `value` with
 //     `value_detail` (a figure at the right over a quieter line);
@@ -180,4 +181,13 @@ func CleanWidgetDetail(s string) string {
 		s = strings.TrimSpace(string(r[:MaxWidgetDetail]))
 	}
 	return s
+}
+
+// CleanWidgetColumn is a tile's column hint as it is stored: 1 to
+// MaxHomeSpan, or 0 (none) for anything else.
+func CleanWidgetColumn(n int) int {
+	if n < 1 || n > MaxHomeSpan {
+		return 0
+	}
+	return n
 }

@@ -9,7 +9,7 @@ import (
 // surface.rich.v1. It is sent a copy of the scene made of what it has
 // always known:
 //
-//   - a tile's `detail` is left out;
+//   - a tile's `detail` and `column` are left out;
 //   - a list item's `image` is left out; its `value` and `value_detail`
 //     become its `meta` ("1,240 kcal · 42 g P"), or join the subtitle when
 //     the row has a meta already; its `lead` becomes the `meta` when that
@@ -75,11 +75,11 @@ func legacyRichWidget(w *Widget) *Widget {
 		return w
 	}
 	scene := needsRichLegacy(w.Root, 0)
-	if !scene && w.Detail == "" {
+	if !scene && w.Detail == "" && w.Column == 0 {
 		return w
 	}
 	c := *w
-	c.Detail = ""
+	c.Detail, c.Column = "", 0
 	if scene {
 		c.Root = legacyRichRoot(w.Root)
 	}
