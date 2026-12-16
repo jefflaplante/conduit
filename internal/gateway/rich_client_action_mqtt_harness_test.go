@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -25,6 +26,7 @@ type fakeMQTT struct {
 	st   types.MQTTServiceStatus
 	err  error
 	pubs []fakePublish
+	asks []fakePublish
 }
 
 type fakePublish struct {
@@ -45,6 +47,12 @@ func (f *fakeMQTT) Publish(_ context.Context, topic string, payload []byte, qos 
 	defer f.mu.Unlock()
 	if f.err != nil {
 		return nil, f.err
+	}
+	// The zigbee2mqtt source's own asks for state (<base>/<name>/get) leave
+	// on a goroutine of their own: kept apart, so pubs is what was tapped.
+	if strings.HasSuffix(topic, "/get") {
+		f.asks = append(f.asks, fakePublish{topic: topic, payload: string(payload), qos: qos, retained: retained})
+		return &types.MQTTPublishResult{Topic: topic, QoS: qos, Retained: retained, PayloadSize: len(payload), BrokerAck: qos > 0}, nil
 	}
 	f.pubs = append(f.pubs, fakePublish{topic: topic, payload: string(payload), qos: qos, retained: retained})
 	return &types.MQTTPublishResult{Topic: topic, QoS: qos, Retained: retained, PayloadSize: len(payload), BrokerAck: qos > 0}, nil

@@ -20,7 +20,9 @@
 //   - Source owns entities and carries their commands. Z2M derives
 //     entities from zigbee2mqtt's bridge/devices and state topics and
 //     compiles commands into <base>/<name>/set messages sent through a
-//     Publisher. Mappings turns configured plain MQTT topics into read-only
+//     Publisher. Through the same Publisher it asks mains devices whose
+//     state it does not know yet for it, once each (<base>/<name>/get,
+//     z2m_ask.go). Mappings turns configured plain MQTT topics into read-only
 //     sensors. A Home Assistant source can be added beside them: it holds
 //     its own service-call client and implements Execute. When two sources
 //     report the same id, the higher registered priority wins.

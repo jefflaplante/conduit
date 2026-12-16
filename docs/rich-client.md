@@ -1105,6 +1105,32 @@ service connects, and the broker replays retained messages on every
 (re)connect, so the device list and the last states are back after a
 restart.
 
+zigbee2mqtt retains a device's state only when the device's `retain` option
+is on, so after a restart the gateway knows most devices and not their
+state: such an entity is sent with `state: "unknown"` and `available: true`
+until the device next reports. To shorten that, the zigbee2mqtt source asks
+once for the state of each device that can answer: one message
+`{"<property>": ""}` on `<base>/<name>/get`, which makes zigbee2mqtt read
+the value from the device and publish its state as usual. A get only reads.
+It is sent only when all of this holds:
+
+- `mqtt.publish_allowed` is on (a read-only gateway publishes nothing);
+- the entity is a light, switch, fan or cover whose state (or position) the
+  device declares readable on request (zigbee2mqtt access bit 4), it is
+  controllable under `home.control`, and its state is still unknown;
+- the device runs on mains (it neither reports a battery nor names one as
+  its power source), has no lock, and zigbee2mqtt has not reported it or
+  the bridge offline.
+
+Battery devices, sensors and locks are never asked and stay `unknown` until
+they report. Each device is asked at most once per run of the gateway (again
+only after zigbee2mqtt reported it offline and then online, or when the ask
+could not be sent), one device at a time, four a second, at `mqtt.qos`
+raised to at least 1 and never retained. The asks are not taps or agent
+commands: they are not audited and count against no command limit. Turning
+`retain` on for a device in zigbee2mqtt makes its state survive a restart
+with no ask at all.
+
 Commands need `mqtt.publish_allowed`. Without it every entity is read-only:
 it is sent with `controllable: false`, clients draw it without controls, and
 a command is answered `not_controllable`. Commands go through the same MQTT
@@ -1642,7 +1668,8 @@ bridge state mark devices unavailable when it reports them. A command while
 the broker is not connected is answered `unavailable` and nothing is queued
 or retried. Mapped sensors with `stale_after` turn unavailable when their
 topic goes quiet. After a reconnect the retained messages bring the state
-back.
+back; the state the gateway already held is kept meanwhile, so nothing turns
+`unknown` over a reconnect.
 
 #### Home Assistant
 

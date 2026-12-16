@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -89,9 +90,13 @@ type published struct {
 }
 
 // fakePublisher records publishes; err, when set, is returned instead.
+// The source's own asks for state (<base>/<name>/get, z2m_ask.go) leave on
+// a goroutine of their own, so they are kept apart in gets: msgs, last and
+// count are the commands.
 type fakePublisher struct {
 	mu   sync.Mutex
 	msgs []published
+	gets []published
 	err  error
 }
 
@@ -101,8 +106,49 @@ func (p *fakePublisher) Publish(_ context.Context, topic string, payload []byte)
 	if p.err != nil {
 		return p.err
 	}
+	if strings.HasSuffix(topic, "/get") {
+		p.gets = append(p.gets, published{topic, string(payload)})
+		return nil
+	}
 	p.msgs = append(p.msgs, published{topic, string(payload)})
 	return nil
+}
+
+// fail makes every later publish return err (nil: publish again).
+func (p *fakePublisher) fail(err error) {
+	p.mu.Lock()
+	p.err = err
+	p.mu.Unlock()
+}
+
+// asks waits until want asks for state have been published and nothing
+// more follows, and returns them by topic.
+func (p *fakePublisher) asks(t *testing.T, want int) map[string]string {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		p.mu.Lock()
+		n := len(p.gets)
+		p.mu.Unlock()
+		if n >= want || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	time.Sleep(30 * time.Millisecond) // anything more would have left by now
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.gets) != want {
+		t.Fatalf("%d asks for state, want %d: %v", len(p.gets), want, p.gets)
+	}
+	out := map[string]string{}
+	for _, g := range p.gets {
+		if _, dup := out[g.topic]; dup {
+			t.Fatalf("%s was asked twice", g.topic)
+		}
+		out[g.topic] = g.payload
+	}
+	return out
 }
 
 func (p *fakePublisher) last(t *testing.T) published {

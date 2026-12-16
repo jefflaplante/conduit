@@ -103,7 +103,7 @@ func TestZ2MExecuteOfflineAndPublishErrors(t *testing.T) {
 		t.Errorf("offline bridge: %v", err)
 	}
 	send(t, z, "zigbee2mqtt/bridge/state", "online")
-	pub.err = errBroker
+	pub.fail(errBroker)
 	if err := z.Execute(context.Background(), e, Command{Entity: e.ID, Action: ActionTurnOn}); CodeOf(err) != CodeFailed {
 		t.Errorf("publish error: %v", err)
 	}

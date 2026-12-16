@@ -62,6 +62,8 @@ type Z2M struct {
 	devAvail     map[string]bool // friendly name -> online; absent = online
 	bridgeOnline bool
 	devicesAt    time.Time // when bridge/devices was last accepted
+
+	ask asker // z2m_ask.go
 }
 
 type allocation struct{ base, id string }
@@ -115,6 +117,7 @@ func NewZ2M(cfg Z2MConfig, reg *Registry, pub Publisher) (*Z2M, error) {
 		devices: map[string]*z2mDevice{}, alloc: map[string]allocation{},
 		pending: map[string][]byte{}, pendAvail: map[string]bool{},
 		byID: map[string]z2mTarget{}, devAvail: map[string]bool{}, bridgeOnline: true,
+		ask: asker{asked: map[string]bool{}, every: askInterval},
 	}
 	if err := reg.Register(z, cfg.Priority); err != nil {
 		return nil, err
@@ -159,7 +162,11 @@ func (z *Z2M) HandleMessage(topic string, payload []byte, retained bool) error {
 		z.specMu.Lock()
 		z.bridgeOnline = online
 		z.specMu.Unlock()
-		return z.publishAll()
+		err := z.publishAll()
+		if online {
+			z.askForUnknown()
+		}
+		return err
 	case strings.HasPrefix(rest, "bridge/"):
 		return nil
 	}
@@ -174,9 +181,16 @@ func (z *Z2M) HandleMessage(topic string, payload []byte, retained bool) error {
 		}
 		if dev := z.devices[name]; dev != nil {
 			z.specMu.Lock()
+			was, known := z.devAvail[name]
 			z.devAvail[name] = online
 			z.specMu.Unlock()
-			return z.publish(dev)
+			err := z.publish(dev)
+			if online && known && !was {
+				// Back after being away: it may be asked once more.
+				z.ask.forget(dev.ieee)
+				z.askForUnknown()
+			}
+			return err
 		}
 		z.remember(name, nil, &online)
 		return nil
@@ -315,6 +329,7 @@ func (z *Z2M) handleDevices(payload []byte) error {
 		}
 	}
 	err := z.reg.Apply(z.name, up, remove)
+	z.askForUnknown()
 	if len(skipped) > 0 {
 		if len(skipped) > 10 {
 			skipped = append(skipped[:10], fmt.Sprintf("and %d more", len(skipped)-10))

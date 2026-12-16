@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"conduit/internal/config"
 	"conduit/internal/entities"
@@ -203,5 +204,54 @@ func TestDirectPublishGuardPartialRegistry(t *testing.T) {
 	he := &homeEntities{z2m: z}
 	if err := he.mqttGuard("zigbee2mqtt/Gate combo/set", []byte(on)); err == nil || !strings.HasPrefix(err.Error(), "guard_partial_registry") {
 		t.Errorf("partly registered device: %v", err)
+	}
+}
+
+// The source's asks for state go out through the gateway's publisher: to
+// <base>/<name>/get of mains devices only, never retained, at QoS 1 or
+// more; and with publishing off (read-only) nothing is asked at all.
+func TestZigbeeStateIsAskedThroughTheGatewayPublisher(t *testing.T) {
+	asked := func(h *tapHarness, want int) map[string]fakePublish {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			h.mqtt.mu.Lock()
+			n := len(h.mqtt.asks)
+			h.mqtt.mu.Unlock()
+			if n >= want || time.Now().After(deadline) {
+				break
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		time.Sleep(50 * time.Millisecond)
+		h.mqtt.mu.Lock()
+		defer h.mqtt.mu.Unlock()
+		out := map[string]fakePublish{}
+		for _, a := range h.mqtt.asks {
+			out[a.topic] = a
+		}
+		return out
+	}
+	h, _ := newGuardHarness(t, true, true, nil)
+	got := asked(h, 2)
+	// The plug and the hall switch; not the battery light, the locks, the
+	// device with a lock on it or the sensors.
+	for _, topic := range []string{"zigbee2mqtt/Coffee plug/get", "zigbee2mqtt/Hall switch/get"} {
+		a, ok := got[topic]
+		if !ok || a.retained || a.qos < 1 || a.payload != `{"state":""}` {
+			t.Errorf("%s: %+v (asked %v)", topic, a, ok)
+		}
+	}
+	for topic := range got {
+		for _, never := range []string{"Porch light", "Front door", "Gate combo", "Side door", "Hall thermostat", "Garage opener"} {
+			if strings.Contains(topic, never) {
+				t.Errorf("%s must not be asked", topic)
+			}
+		}
+	}
+
+	ro, _ := newGuardHarness(t, false, true, nil)
+	if got := asked(ro, 0); len(got) != 0 {
+		t.Errorf("read-only: asked %v", got)
 	}
 }

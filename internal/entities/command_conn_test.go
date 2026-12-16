@@ -43,7 +43,7 @@ func TestAuditEventCarriesConn(t *testing.T) {
 func TestZ2MExecuteKeepsPublisherCode(t *testing.T) {
 	reg, z, pub, _ := newZ2MFixture(t, nil)
 	e := mustGet(t, reg, "switch.desk_lamp")
-	pub.err = &Error{Code: CodeUnavailable, Msg: "broker not connected"}
+	pub.fail(&Error{Code: CodeUnavailable, Msg: "broker not connected"})
 	if err := z.Execute(context.Background(), e, Command{Entity: e.ID, Action: ActionTurnOn}); CodeOf(err) != CodeUnavailable {
 		t.Fatalf("err = %v (code %s), want unavailable", err, CodeOf(err))
 	}

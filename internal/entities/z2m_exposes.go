@@ -15,6 +15,7 @@ import (
 const (
 	accessState = 1 // published in the device's state message
 	accessSet   = 2 // settable through <base>/<name>/set
+	accessGet   = 4 // readable on request through <base>/<name>/get
 )
 
 // Bounds on what one bridge/devices message may make us walk.
@@ -36,6 +37,7 @@ type z2mDeviceJSON struct {
 	FriendlyName string `json:"friendly_name"`
 	Type         string `json:"type"`
 	Disabled     bool   `json:"disabled"`
+	PowerSource  string `json:"power_source"`
 	Definition   *struct {
 		Exposes []z2mExpose `json:"exposes"`
 	} `json:"definition"`
@@ -100,6 +102,11 @@ type z2mEntity struct {
 
 	battery bool // carries the device's battery as an attribute
 
+	// askProp is the property whose value says the entity's state and
+	// which the device answers on request (z2m_ask.go); "" when it has
+	// none, and always for a lock.
+	askProp string
+
 	state string
 	attrs map[string]any
 }
@@ -109,6 +116,9 @@ type z2mDevice struct {
 	ieee     string
 	name     string
 	entities []*z2mEntity
+	// onBattery: the device says it runs on a battery, or reports one.
+	// Such a device sleeps and is never asked for its state.
+	onBattery bool
 }
 
 var specificDomains = map[string]string{
@@ -133,7 +143,8 @@ func deriveDevice(d z2mDeviceJSON) *z2mDevice {
 		d.FriendlyName == "" || len(d.IEEE) > 64 {
 		return nil
 	}
-	dev := &z2mDevice{ieee: d.IEEE, name: d.FriendlyName}
+	dev := &z2mDevice{ieee: d.IEEE, name: d.FriendlyName,
+		onBattery: strings.Contains(strings.ToLower(d.PowerSource), "battery")}
 	display := cleanText(d.FriendlyName, maxNameRunes)
 	slug := slugify(d.FriendlyName, maxSlugLen)
 	if slug == "" {
@@ -158,6 +169,7 @@ func deriveDevice(d z2mDeviceJSON) *z2mDevice {
 		switch {
 		case x.Name == "battery" && x.Type == "numeric":
 			battery = true
+			dev.onBattery = true
 		case x.Type == "numeric" && numericSensors[x.Name] != "":
 			sensors = append(sensors, &z2mEntity{
 				key: dev.ieee + "|sensor|" + x.Endpoint + "|" + x.Property, domain: DomainSensor, kind: kindSensor,
@@ -238,9 +250,13 @@ func derivePrimary(dev *z2mDevice, display, slug string, x z2mExpose, multi bool
 			return
 		}
 		set := f.Access&accessSet != 0
+		get := f.Access&accessGet != 0
 		switch f.Name {
 		case "state":
 			e.stateProp, e.stateSettable = f.Property, set
+			if get && e.kind != kindLock {
+				e.askProp = f.Property
+			}
 			switch e.kind {
 			case kindOnOff:
 				e.valueOn, e.valueOff = defaultValue(f.ValueOn, "ON"), defaultValue(f.ValueOff, "OFF")
@@ -282,6 +298,9 @@ func derivePrimary(dev *z2mDevice, display, slug string, x z2mExpose, multi bool
 			if e.kind == kindCover {
 				e.posProp, e.posSettable = f.Property, set
 				caps[CapPosition] = set
+				if get && e.askProp == "" {
+					e.askProp = f.Property
+				}
 			}
 		case "lock_state":
 			if e.kind == kindLock {
