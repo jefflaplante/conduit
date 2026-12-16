@@ -37,6 +37,7 @@ const (
 	ReasonLogs       = "transient: logs (use --include-logs to keep)"
 	ReasonPluginData = "plugins' private data (use --include-plugin-data, or `backup` in the plugin's config entry, to keep)"
 	ReasonSidecar    = "SQLite sidecar: the database is snapshotted consistently instead"
+	ReasonLock       = "transient: a plugin's lock file"
 	ReasonElsewhere  = "archived in its own section of the backup"
 	ReasonDerived    = "derived: index rebuilt by the gateway"
 	ReasonArchive    = "backup archive"
@@ -54,6 +55,7 @@ var Rules = []string{
 	"logs/: " + ReasonLogs,
 	"plugin-data/: " + ReasonPluginData,
 	"*-wal, *-shm, *-journal beside a database: " + ReasonSidecar,
+	"plugin-data/<name>/**/*.lock: " + ReasonLock,
 	"gateway.db, brain.db, config file, workspace, skills: " + ReasonElsewhere,
 	"search.db and vector index: " + ReasonDerived,
 	"*.tar.gz, *.tgz, their .tar.gz.sha256 verification files, .conduit-backup-*.partial and the archive being written: " + ReasonArchive,
@@ -306,6 +308,9 @@ func Scan(opts Options) (*Plan, error) {
 			reason = ReasonBreadcrumb
 		case isSidecar(path, databases):
 			reason = ReasonSidecar
+		case strings.HasPrefix(rel, PluginDataDir+"/") && strings.HasSuffix(name, ".lock"):
+			// Held while the plugin runs; it says nothing once restored.
+			reason = ReasonLock
 		case !opts.IncludeSecrets && isSecret(path, rel):
 			reason = ReasonSecret
 		}

@@ -328,7 +328,7 @@ tools, where the plugin decides what each caller may see:
   `plugin-data/` out. An entry with `"backup": true` (beside
   `private_data`) has its own `plugin-data/<name>` kept in both, and
   nothing of the other plugins': files as they are, SQLite databases as
-  consistent snapshots (their `-wal`/`-shm` files are not copied), so a
+  consistent snapshots (their `-wal`/`-shm` files are not copied, nor is a `*.lock` file), so a
   backup is safe while the plugin is writing. `conduit backup restore`
   puts the directory back under the data directory, and
   `conduit backup list` shows what was left out. `--include-plugin-data`

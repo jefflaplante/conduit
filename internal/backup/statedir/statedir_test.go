@@ -224,6 +224,7 @@ func TestScan_PluginDataByName(t *testing.T) {
 	fakeSQLite(t, filepath.Join(root, "plugin-data", "acme", "acme.db"))
 	write(t, filepath.Join(root, "plugin-data", "acme", "acme.db-wal"), "WAL", 0o600)
 	write(t, filepath.Join(root, "plugin-data", "acme", "notes", "a.txt"), "x", 0o600)
+	write(t, filepath.Join(root, "plugin-data", "acme", "acme.lock"), "", 0o600)
 	write(t, filepath.Join(root, "plugin-data", "other", "other.db"), "x", 0o600)
 	write(t, filepath.Join(root, "plugin-data", "acme2", "a.txt"), "x", 0o600)
 	write(t, filepath.Join(root, "plugin-data", "loose.txt"), "x", 0o600)
@@ -247,6 +248,9 @@ func TestScan_PluginDataByName(t *testing.T) {
 	}
 	if out["plugin-data/acme/acme.db-wal"] != ReasonSidecar {
 		t.Errorf("sidecar excluded as %q", out["plugin-data/acme/acme.db-wal"])
+	}
+	if out["plugin-data/acme/acme.lock"] != ReasonLock {
+		t.Errorf("lock file excluded as %q", out["plugin-data/acme/acme.lock"])
 	}
 	for rel := range got {
 		if strings.HasPrefix(rel, "plugin-data/") && !strings.HasPrefix(rel, "plugin-data/acme/") && rel != "plugin-data/acme" {
