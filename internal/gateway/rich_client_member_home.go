@@ -242,7 +242,7 @@ func (g *Gateway) sendMemberHome(client *Client) {
 	}
 	g.memberHome.mu.Lock()
 	defer g.memberHome.mu.Unlock()
-	g.sendToClient(client, homeOpMessage(flapOp(client, healthOp(client, g.memberHomeOp(client.TurnPrincipal())))))
+	g.sendToClient(client, homeOpMessage(flapOp(client, healthOp(client, mediaOp(client, g.memberHomeOp(client.TurnPrincipal()))))))
 }
 
 // deliverMemberHome sends member pid's home screen to every one of their
@@ -273,17 +273,18 @@ func (g *Gateway) sendMemberHomes(match func(principal.Principal) bool) int {
 	g.memberHome.mu.Lock()
 	defer g.memberHome.mu.Unlock()
 	// One snapshot per member and form: as stored, flapboards as text, health nodes as
-	// nodes every client knows.
+	// nodes every client knows, media nodes so.
 	type form struct {
 		id     string
 		flap   bool
 		health bool
+		media  bool
 	}
 	ops := map[string]*surface.Op{}
 	msgs := map[form]interface{}{}
 	for _, c := range targets {
 		p := c.TurnPrincipal()
-		f := form{id: p.ID, flap: c.FlapCapable(), health: c.HealthCapable()}
+		f := form{id: p.ID, flap: c.FlapCapable(), health: c.HealthCapable(), media: c.MediaNodesCapable()}
 		msg, ok := msgs[f]
 		if !ok {
 			op, built := ops[p.ID]
@@ -291,7 +292,7 @@ func (g *Gateway) sendMemberHomes(match func(principal.Principal) bool) int {
 				op = g.memberHomeOp(p)
 				ops[p.ID] = op
 			}
-			msg = homeOpMessage(flapOp(c, healthOp(c, op)))
+			msg = homeOpMessage(flapOp(c, healthOp(c, mediaOp(c, op))))
 			msgs[f] = msg
 		}
 		g.sendToClient(c, msg)

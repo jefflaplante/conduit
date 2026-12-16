@@ -136,6 +136,11 @@ func (g *Gateway) runPluginButton(ctx context.Context, client *Client, sessionKe
 		return false
 	}
 	call, found := surface.ActionPlugin(w.Root, msg.ActionID)
+	if !found {
+		// One of the two buttons a slider is to a client that does not
+		// draw sliders (surface/media_legacy.go).
+		call, found = surface.SliderStepCall(w.Root, msg.ActionID)
+	}
 	if !found || call == nil {
 		return false
 	}

@@ -159,15 +159,16 @@ func (g *Gateway) deliverSurfaceOp(sessionKey string, op *surface.Op) int {
 	if len(targets) == 0 {
 		return 0
 	}
-	// Four forms at most: as stored, with flapboards as text, with the
-	// health nodes as nodes every client knows, or both.
-	type form struct{ flap, health bool }
+	// A few forms: as stored, with flapboards as text, with the health
+	// nodes as nodes every client knows, with the media nodes so, or any
+	// of them together.
+	type form struct{ flap, health, media bool }
 	msgs := map[form]*protocol.SurfaceOp{}
 	for _, c := range targets {
-		f := form{flap: c.FlapCapable(), health: c.HealthCapable()}
+		f := form{flap: c.FlapCapable(), health: c.HealthCapable(), media: c.MediaNodesCapable()}
 		msg, ok := msgs[f]
 		if !ok {
-			msg = surfaceOpMessage(sessionKey, flapOp(c, healthOp(c, op)))
+			msg = surfaceOpMessage(sessionKey, flapOp(c, healthOp(c, mediaOp(c, op))))
 			msgs[f] = msg
 		}
 		g.sendToClient(c, msg)
@@ -211,7 +212,7 @@ func (g *Gateway) sendSurfaceSnapshot(client *Client, sessionKey string) {
 		g.sendToClient(client, surfaceOpMessage(sessionKey, &surface.Op{Op: surface.OpSnapshot}))
 		return
 	}
-	g.sendToClient(client, surfaceOpMessage(sessionKey, flapOp(client, healthOp(client, g.surface.Store().Snapshot(sessionKey)))))
+	g.sendToClient(client, surfaceOpMessage(sessionKey, flapOp(client, healthOp(client, mediaOp(client, g.surface.Store().Snapshot(sessionKey))))))
 }
 
 // handleClientHello records a rich client's capabilities and, when it
@@ -248,6 +249,8 @@ func (g *Gateway) handleClientHello(client *Client, msg *protocol.ClientHello) {
 	client.setHealthCapable(hasCapability(msg.Capabilities, protocol.CapabilitySurfaceHealthV1))
 	// Flapboard nodes as stored, not as text (rich_client_flap.go).
 	client.setFlapCapable(hasCapability(msg.Capabilities, protocol.CapabilitySurfaceFlapV1))
+	// Sliders, playheads and icon buttons as stored (rich_client_media_nodes.go).
+	client.setMediaNodesCapable(hasCapability(msg.Capabilities, protocol.CapabilitySurfaceMediaV1))
 	// Pages only add to the home screen: they mean nothing without it.
 	client.setHomePagesCapable(pages)
 	// Saved views are the owner's, like the home screen.
@@ -355,7 +358,9 @@ func (g *Gateway) handleSurfaceEvent(ctx context.Context, client *Client, msg *p
 	// A button of a plugin's tile that calls one of the plugin's tools is
 	// answered here, with no turn (list_actions_input.go), so it needs no
 	// session: the home screen is shown before any chat is open.
-	if onHome && g.runPluginButton(ctx, client, key, msg) {
+	// So is a button of the row a slider becomes for a client that does
+	// not draw sliders: its id is on no stored tile (surface.SliderStepCall).
+	if (onHome || surface.IsPluginTile(msg.WidgetID)) && g.runPluginButton(ctx, client, key, msg) {
 		return
 	}
 	if key == "" || !(onHome || g.surface.Store().HasAction(key, msg.ActionID)) {
