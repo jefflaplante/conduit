@@ -460,7 +460,8 @@ and up to four buttons, each calling one tool with what was written
 
 Any language works. In Go, a `conduit` subcommand with three verbs is
 enough; see the bujo bullet-journal CLI for a complete example
-(`bujo conduit manifest|call|view`, [plugin-bujo.md](plugin-bujo.md)).
+(`bujo conduit manifest|call|view`, [plugin-bujo.md](plugin-bujo.md)). [vitals](https://github.com/jefflaplante/vitals)
+([plugin-vitals.md](plugin-vitals.md)) is one that uses ingest, private data and a timer.
 Try a plugin in a sandbox install before giving it to your real gateway
 ([sandbox.md](sandbox.md)). Keep in mind:
 
