@@ -193,6 +193,9 @@ func CreateBackup(ctx context.Context, opts BackupOptions) (*BackupResult, error
 	default:
 		components |= ComponentDataDir
 		paths.DataDir = plan.Root
+		if abs, absErr := filepath.Abs(dd.Root()); absErr == nil && abs != plan.Root {
+			paths.DataDirAlias = abs
+		}
 		result.DataDir = plan.Root
 		result.Excluded = append(result.Excluded, plan.Excluded...)
 	}

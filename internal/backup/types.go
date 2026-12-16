@@ -117,6 +117,11 @@ type OriginalPaths struct {
 	WorkspaceDir  string `json:"workspace_dir"`
 	// DataDir is the data directory archived under datadir/. Version 2.0.
 	DataDir string `json:"data_dir,omitempty"`
+	// DataDirAlias is the data directory as the config names it, recorded
+	// only when symlinks make it differ from DataDir (which is resolved).
+	// The other paths here are as the config names them, so a restore with
+	// --data-dir needs it to see that they lay inside the data directory.
+	DataDirAlias string `json:"data_dir_alias,omitempty"`
 	// ConfigSnapshot is the approved-config snapshot next to the config
 	// file (config.ApprovedSnapshotPath), archived as config/.<name>.approved.
 	ConfigSnapshot string   `json:"config_snapshot,omitempty"`

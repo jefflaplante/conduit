@@ -62,12 +62,30 @@ func newRestoreMapper(m *BackupManifest, opts RestoreOptions) restoreMapper {
 }
 
 // relocate moves a manifest path that lay inside the archived data
-// directory to the same place under --data-dir.
+// directory to the same place under --data-dir. The manifest holds the data
+// directory with symlinks resolved and the other paths as the config named
+// them, so a path is also tried against the data directory's configured
+// name and, for archives without one, with the symlinks of this host
+// resolved.
 func (r restoreMapper) relocate(p string) string {
-	if r.opts.DataDirPath == "" {
+	to := r.opts.DataDirPath
+	old := r.m.OriginalPaths.DataDir
+	if to == "" || p == "" || old == "" {
 		return p
 	}
-	return statedir.Relocate(p, r.m.OriginalPaths.DataDir, r.opts.DataDirPath)
+	if statedir.Within(filepath.Clean(old), filepath.Clean(p)) {
+		return statedir.Relocate(p, old, to)
+	}
+	if alias := r.m.OriginalPaths.DataDirAlias; alias != "" && statedir.Within(filepath.Clean(alias), filepath.Clean(p)) {
+		return statedir.Relocate(p, alias, to)
+	}
+	if !filepath.IsAbs(p) {
+		return p
+	}
+	if rp, ro := statedir.Resolve(p), statedir.Resolve(old); statedir.Within(ro, rp) {
+		return statedir.Relocate(rp, ro, to)
+	}
+	return p
 }
 
 // configDest is where the config file is restored.
@@ -275,7 +293,38 @@ func (t entryTarget) parentMode() os.FileMode {
 // the manifest or the command line).
 var dangerousRoots = []string{
 	"/", "/bin", "/boot", "/dev", "/etc", "/home", "/lib", "/lib64", "/opt", "/proc",
-	"/root", "/run", "/sbin", "/srv", "/sys", "/tmp", "/usr", "/usr/local", "/var",
+	"/root", "/run", "/sbin", "/srv", "/sys", "/tmp", "/usr", "/usr/local", "/var", "/var/lib",
+	// macOS
+	"/Applications", "/Library", "/System", "/Users", "/Volumes", "/private",
+}
+
+// IsDangerousRoot reports whether p is the home directory or one of
+// dangerousRoots. A path and a root are the same directory when they match
+// as written or with symlinks resolved, so a root that is itself a symlink
+// (/etc, /tmp and /var on macOS point into /private) is refused under
+// either name.
+func IsDangerousRoot(p, home string) bool {
+	forms := func(d string) []string {
+		abs, err := filepath.Abs(d)
+		if err != nil {
+			abs = filepath.Clean(d)
+		}
+		return []string{abs, filepath.Clean(statedir.Resolve(d))}
+	}
+	roots := dangerousRoots
+	if home != "" {
+		roots = append(roots[:len(roots):len(roots)], home)
+	}
+	for _, got := range forms(p) {
+		for _, d := range roots {
+			for _, want := range forms(d) {
+				if got == want {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // checkRoots refuses a restore whose directory roots are a system
@@ -299,14 +348,7 @@ func checkRoots(r restoreMapper) error {
 		if p == "" {
 			continue
 		}
-		clean := filepath.Clean(statedir.Resolve(p))
-		bad := home != "" && clean == filepath.Clean(home)
-		for _, d := range dangerousRoots {
-			if clean == d {
-				bad = true
-			}
-		}
-		if bad {
+		if IsDangerousRoot(p, home) {
 			return fmt.Errorf("refusing to restore: the %s would be %s; restore into a dedicated directory (--data-dir, --workspace-path)", what, p)
 		}
 	}

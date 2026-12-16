@@ -158,7 +158,13 @@ func (w *archiveWriter) tree(prefix, root string, dirs, secret bool) error {
 				return err
 			}
 		}
-		isSecret := secret || w.isCredential(src)
+		// Credential paths are compared resolved; a walked path is under
+		// root as it was given, which may reach the tree through a symlink.
+		real := src
+		if src == path {
+			real = filepath.Join(realRoot, rel)
+		}
+		isSecret := secret || w.isCredential(real)
 		if isSecret && w.noSecrets {
 			w.result.Excluded = append(w.result.Excluded, statedir.Exclusion{Path: path, Reason: statedir.ReasonSecret})
 			return nil
