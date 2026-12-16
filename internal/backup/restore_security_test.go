@@ -144,23 +144,23 @@ func TestIsDangerousRoot_Symlinks(t *testing.T) {
 
 	dangerousRoots = []string{link}
 	for _, p := range []string{link, target, link + "/", filepath.Join(link, "conduit", "..")} {
-		if !isDangerousRoot(p, "") {
+		if !IsDangerousRoot(p, "") {
 			t.Errorf("%s not refused with the root listed as the symlink", p)
 		}
 	}
 	dangerousRoots = []string{target}
 	for _, p := range []string{link, target} {
-		if !isDangerousRoot(p, "") {
+		if !IsDangerousRoot(p, "") {
 			t.Errorf("%s not refused with the root listed as the target", p)
 		}
 	}
 	for _, p := range []string{home, homeLink} {
-		if !isDangerousRoot(p, homeLink) || !isDangerousRoot(p, home) {
+		if !IsDangerousRoot(p, homeLink) || !IsDangerousRoot(p, home) {
 			t.Errorf("home %s not refused", p)
 		}
 	}
 	for _, p := range []string{filepath.Join(link, "conduit"), filepath.Join(target, "conduit"), filepath.Join(home, "data")} {
-		if isDangerousRoot(p, home) {
+		if IsDangerousRoot(p, home) {
 			t.Errorf("%s refused", p)
 		}
 	}

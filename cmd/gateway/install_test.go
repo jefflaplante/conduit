@@ -55,6 +55,12 @@ func TestTooBroad(t *testing.T) {
 			t.Errorf("%s should be refused as a root", p)
 		}
 	}
+	// The roots reach tooBroad resolved: on macOS /etc is /private/etc.
+	for _, d := range []string{"/etc", "/tmp", "/var"} {
+		if real, err := filepath.EvalSymlinks(d); err == nil && !tooBroad(real, "/home/u") {
+			t.Errorf("%s (%s resolved) should be refused as a root", real, d)
+		}
+	}
 	for _, p := range []string{"/home/u/ocgo", "/etc/conduit", "/opt/conduit"} {
 		if tooBroad(p, "/home/u") {
 			t.Errorf("%s should be allowed as a root", p)

@@ -293,17 +293,17 @@ func (t entryTarget) parentMode() os.FileMode {
 // the manifest or the command line).
 var dangerousRoots = []string{
 	"/", "/bin", "/boot", "/dev", "/etc", "/home", "/lib", "/lib64", "/opt", "/proc",
-	"/root", "/run", "/sbin", "/srv", "/sys", "/tmp", "/usr", "/usr/local", "/var",
+	"/root", "/run", "/sbin", "/srv", "/sys", "/tmp", "/usr", "/usr/local", "/var", "/var/lib",
 	// macOS
 	"/Applications", "/Library", "/System", "/Users", "/Volumes", "/private",
 }
 
-// isDangerousRoot reports whether p is the home directory or one of
+// IsDangerousRoot reports whether p is the home directory or one of
 // dangerousRoots. A path and a root are the same directory when they match
 // as written or with symlinks resolved, so a root that is itself a symlink
 // (/etc, /tmp and /var on macOS point into /private) is refused under
 // either name.
-func isDangerousRoot(p, home string) bool {
+func IsDangerousRoot(p, home string) bool {
 	forms := func(d string) []string {
 		abs, err := filepath.Abs(d)
 		if err != nil {
@@ -348,7 +348,7 @@ func checkRoots(r restoreMapper) error {
 		if p == "" {
 			continue
 		}
-		if isDangerousRoot(p, home) {
+		if IsDangerousRoot(p, home) {
 			return fmt.Errorf("refusing to restore: the %s would be %s; restore into a dedicated directory (--data-dir, --workspace-path)", what, p)
 		}
 	}

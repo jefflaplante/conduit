@@ -110,12 +110,10 @@ func runInstallInventory(cmd *cobra.Command, _ []string) error {
 
 // tooBroad refuses a root that is not an install's own directory: the file
 // system root, a home directory, or a system directory.
+// A system directory that is a symlink (/etc, /tmp and /var on macOS) is
+// refused under its own name and under the one it points to.
 func tooBroad(p, home string) bool {
-	switch p {
-	case "/", home, "/home", "/Users", "/root", "/etc", "/usr", "/usr/local", "/var", "/var/lib", "/opt", "/tmp", "/srv":
-		return true
-	}
-	return false
+	return backup.IsDangerousRoot(p, home)
 }
 
 // installOptions turns what the config says into the inventory's roots,
