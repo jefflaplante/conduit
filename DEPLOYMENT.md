@@ -277,6 +277,7 @@ What it contains: the data directory is included **by default**, minus a documen
 | `ssh.host_key_path`, `ssh.authorized_keys_path` outside the data dir | yes, `ssh/` | restored only with `--restore-ssh-keys` (they are written to config-named paths) |
 | `<data_dir>/logs/` | no, unless `--include-logs` | transient: policy decision log, LLM call log |
 | `<data_dir>/plugin-data/` | no, unless `--include-plugin-data` | the private directories of plugins with `private_data` (docs/plugins.md); an archive that includes them holds what the plugins keep, in the clear |
+| `<data_dir>/plugin-data/<name>/` of a plugin whose entry sets `backup` | yes (SQLite files as snapshots) | that plugin's private directory, in `conduit backup create` and the scheduled backup; in the clear |
 | `conduit.pid`, `*.pid.port`, `.conduit-restart.json` | no | transient |
 | search.db, vector index | no | derived: the gateway re-syncs search.db at start; the vector index is re-embedded over time (embedding calls) |
 | `*-wal`, `*-shm`, `*-journal` | no | the database is snapshotted instead |

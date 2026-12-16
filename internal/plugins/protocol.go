@@ -40,6 +40,16 @@ const (
 	MaxErrorChars       = 2000
 )
 
+// Bounds on an ingest call's answer (Plugin.CallIngest). The `data` goes
+// back whole to the device that posted, so it gets the full megabyte to
+// itself: the rest of the result document (ok, content, changed) has
+// IngestEnvelopeBytes beside it instead of coming out of the same budget
+// as it does for every other call.
+const (
+	MaxIngestDataBytes  = 1 << 20
+	IngestEnvelopeBytes = 64 << 10
+)
+
 // Manifest is what `manifest` prints.
 type Manifest struct {
 	Protocol    int    `json:"protocol"`
@@ -104,7 +114,7 @@ const (
 	OriginTap   = "tap"   // a swipe on a row of the plugin's home tile
 	OriginCLI   = "cli"   // conduit plugins call
 	// OriginDevice is a body one of the owner's devices posted to
-	// POST /api/plugins/<name>/ingest.
+	// POST /api/plugins/<name>/ingest or .../query.
 	OriginDevice = "device"
 	OriginTimer  = "timer" // the gateway's timer (config tick)
 )

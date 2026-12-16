@@ -216,6 +216,71 @@ func TestScan_PluginData(t *testing.T) {
 	}
 }
 
+// PluginData keeps the named plugins' directories and nothing else under
+// plugin-data/: other plugins, loose files and a symlink stay out, a
+// database inside is marked for a snapshot and its sidecar is left out.
+func TestScan_PluginDataByName(t *testing.T) {
+	root := t.TempDir()
+	fakeSQLite(t, filepath.Join(root, "plugin-data", "acme", "acme.db"))
+	write(t, filepath.Join(root, "plugin-data", "acme", "acme.db-wal"), "WAL", 0o600)
+	write(t, filepath.Join(root, "plugin-data", "acme", "notes", "a.txt"), "x", 0o600)
+	write(t, filepath.Join(root, "plugin-data", "acme", "acme.lock"), "", 0o600)
+	write(t, filepath.Join(root, "plugin-data", "other", "other.db"), "x", 0o600)
+	write(t, filepath.Join(root, "plugin-data", "acme2", "a.txt"), "x", 0o600)
+	write(t, filepath.Join(root, "plugin-data", "loose.txt"), "x", 0o600)
+	if err := os.Symlink(filepath.Join(root, "plugin-data", "other"), filepath.Join(root, "plugin-data", "linked")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(root, "media", "a.png"), "x", 0o600)
+
+	plan, err := Scan(Options{Root: root, PluginData: []string{"acme", "linked", "absent"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, out := rels(plan), excluded(plan)
+	for _, rel := range []string{"plugin-data", "plugin-data/acme", "plugin-data/acme/acme.db", "plugin-data/acme/notes/a.txt", "media/a.png"} {
+		if _, ok := got[rel]; !ok {
+			t.Errorf("%s not planned", rel)
+		}
+	}
+	if !got["plugin-data/acme/acme.db"].SQLite {
+		t.Error("the plugin's database is not marked for a snapshot")
+	}
+	if out["plugin-data/acme/acme.db-wal"] != ReasonSidecar {
+		t.Errorf("sidecar excluded as %q", out["plugin-data/acme/acme.db-wal"])
+	}
+	if out["plugin-data/acme/acme.lock"] != ReasonLock {
+		t.Errorf("lock file excluded as %q", out["plugin-data/acme/acme.lock"])
+	}
+	for rel := range got {
+		if strings.HasPrefix(rel, "plugin-data/") && !strings.HasPrefix(rel, "plugin-data/acme/") && rel != "plugin-data/acme" {
+			t.Errorf("%s planned: only acme was named", rel)
+		}
+	}
+	for _, rel := range []string{"plugin-data/other/", "plugin-data/acme2/", "plugin-data/loose.txt"} {
+		if out[rel] != ReasonPluginData {
+			t.Errorf("%s excluded as %q, want the plugin-data reason", rel, out[rel])
+		}
+	}
+	if out["plugin-data/linked"] != ReasonSymlink {
+		t.Errorf("a symlinked plugin directory excluded as %q", out["plugin-data/linked"])
+	}
+	if _, whole := out["plugin-data/"]; whole {
+		t.Error("plugin-data/ excluded whole although a plugin was named")
+	}
+
+	// IncludePluginData still keeps everything.
+	plan, err = Scan(Options{Root: root, IncludePluginData: true, PluginData: []string{"acme"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rel := range []string{"plugin-data/other/other.db", "plugin-data/loose.txt", "plugin-data/acme/acme.db"} {
+		if _, ok := rels(plan)[rel]; !ok {
+			t.Errorf("IncludePluginData: %s not planned", rel)
+		}
+	}
+}
+
 func TestScan_ElsewhereDirAndArchiveAndSymlink(t *testing.T) {
 	root := t.TempDir()
 	outside := t.TempDir()

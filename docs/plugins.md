@@ -51,7 +51,9 @@ A plugin that fails to load is logged, reported by the `plugins` check of
 | `page` | first page | The name of the home page the tiles are put on, in the order of `tiles`. The page is made when it is missing. |
 | `home_tiles` | none | Tiles (each listed in `tiles`) that stay on the first page although the entry has a `page`. |
 | `ingest` | none | `{"tool": "<tool>", "max_bytes": N}`: lets the owner's devices post data to that tool over HTTP (see Ingest). The tool must be one the entry registers. `max_bytes` bounds one body: 1 MiB when left out, at most 4 MiB. |
+| `query` | none | `{"tool": "<tool>", "max_bytes": N}`: lets the owner's devices ask that tool a question over HTTP and get its `data` back (see Query). The tool must be one the entry registers and the manifest declares `effect: "read"`. `max_bytes` bounds one body: 1 MiB when left out, at most 4 MiB. |
 | `private_data` | false | Give the plugin a directory of its own that the agent cannot read (see Private data). |
+| `backup` | false | Keep this plugin's private directory in every backup, `conduit backup create` and the scheduled one (see Private data). Only for an entry with `private_data`; without it the config is refused. |
 | `tick` | none | `{"tool": "tick", "every_seconds": 60}`: call this tool of the plugin on a timer, every 30 to 3600 seconds (see A timer). |
 | `disabled` | false | Keep the entry without loading it. |
 
@@ -76,7 +78,8 @@ the owner's alone:
   environment are not passed on.
 - **Bounded.** The child runs in its own process group, killed whole at the
   timeout; stdout is capped at 1 MiB (256 KiB for the manifest), stderr at
-  8 KiB, of which the scrubbed tail appears in error messages.
+  8 KiB, of which the scrubbed tail appears in error messages. An ingest
+  call's `data` has the megabyte to itself (see Ingest).
 - **Untrusted output.** Results go to the model inside the untrusted-content
   envelope, like web pages and e-mail, unless the entry sets
   `trusted_output`. Set it only when every word the plugin can return was
@@ -163,7 +166,8 @@ stdin:
 
 `origin` is `agent` (a model turn), `tap` (a swipe on a row of the
 plugin's home tile), `cli` (`conduit plugins call`), `device` (a body
-posted to the plugin's ingest endpoint, see Ingest) or `timer` (the
+posted to the plugin's ingest endpoint or a question posted to its query
+endpoint, see Ingest and Query) or `timer` (the
 entry's `tick`). `principal` is `owner` or `system`. A `device` call also
 carries `client`, the client name of the token the device posted with.
 
@@ -305,6 +309,14 @@ gateway calls the tool once, with `"context": {"origin": "device",
 
 Every refusal is `{"error": "...", "code": "..."}`.
 
+- **Answer size.** The plugin's `data` may be up to 1 MiB (1,048,576
+  bytes) and is returned whole, as the plugin wrote it. The rest of its
+  result document (`ok`, `content`, `changed`) may take another 64 KiB.
+  An answer over either bound is not cut short: the device gets 502
+  `plugin_failed` and none of it, and the plugin has already run, so the
+  body it was sent may be stored. This is the ingest endpoint's bound
+  only; for every other call the whole result document is at most 1 MiB.
+
 - **Policy.** The call is the action `plugin.<plugin>.<tool>`, judged from
   a non-interactive origin (`device`): `ask` refuses like `deny`. Nothing
   can approve an upload.
@@ -319,6 +331,65 @@ Every refusal is `{"error": "...", "code": "..."}`.
   nothing new.
 - **Counted.** `conduit_plugin_ingest_total` by `result` and
   `conduit_plugin_ingest_bytes_total` ([performance.md](performance.md)).
+
+## Query
+
+An entry with `query` lets one of the owner's devices ask the plugin a
+question over HTTP and get the answer back, with no agent turn and no
+model call. It is for a screen that waits on the answer: a search as the
+person types, a lookup by a scanned code.
+
+```json
+{ "name": "acme", "path": "/opt/acme/bin/acme", "query": {"tool": "search"} }
+```
+
+The tool has to be one the manifest declares `effect: "read"`. A `query`
+that names a write tool, or a tool the manifest lacks, fails the load.
+
+```
+POST /api/plugins/acme/query
+Authorization: Bearer <owner token>
+Content-Type: application/json
+
+{ ...the tool's arguments... }
+```
+
+The body is a JSON object and becomes the tool's `args` unchanged. The
+gateway calls the tool once, with the same context as an ingest call
+(`"origin": "device"`, `"principal": "owner"`, `"client"`), and answers:
+
+| Status | `code` | When |
+|--------|--------|------|
+| 200 | | The call succeeded. The body is the plugin's `data` (`{}` when it gave none). |
+| 400 | `invalid_request` | The body is not a JSON object. |
+| 403 | `not_allowed` | The token is not an owner token (member and automation tokens are refused). |
+| 404 | `not_found` | No such plugin is loaded, or its entry has no `query`. |
+| 413 | `too_large` | The body is over the entry's `max_bytes`. |
+| 422 | `plugin_failed` | The plugin refused the question (`ok: false`); `error` is its reason. |
+| 429 | `rate_limited` | More than 10 posts at once, then 5 a second, per token. `Retry-After` says when. |
+| 502 | `plugin_failed` | The plugin timed out, exited non-zero or printed something else. |
+| 503 | `draining` | The gateway is shutting down. Ask again later. |
+
+Every refusal is `{"error": "...", "code": "..."}`. What differs from
+ingest:
+
+- **No policy.** A read tool has no action class, so the tool policy table
+  is not asked and no policy record is written. Nothing in `tool_policy`
+  turns a query off; taking `query` out of the entry does.
+- **Its own rate limit.** Queries and uploads are counted in separate
+  buckets, each per token.
+- **Follows the request.** When the device hangs up (the next keystroke
+  replaced the question), the plugin is stopped and nothing is answered. An
+  upload is the opposite: it is carried through.
+- **In parallel.** Read calls of one plugin run at the same time as each
+  other and as a write call, so a query tool must not depend on being
+  alone.
+- **What is recorded.** A debug log line names the plugin, the tool, the
+  client and the sizes of the question and the answer; a refusal is logged
+  as a warning with its code. No value from either is logged.
+- **Counted.** `conduit_plugin_query_total` by `result`
+  ([performance.md](performance.md)). A query the device abandoned is not
+  counted.
 
 ## Private data
 
@@ -338,8 +409,16 @@ tools, where the plugin decides what each caller may see:
   refused. This is a tripwire, not a wall: a shell can build a path at run
   time. A plugin that needs more than that should encrypt what it keeps.
 - **Backups.** `conduit backup create` and the scheduled backup leave
-  `plugin-data/` out. `--include-plugin-data` keeps it; an archive made
-  with it holds whatever the plugins keep, in the clear.
+  `plugin-data/` out. An entry with `"backup": true` (beside
+  `private_data`) has its own `plugin-data/<name>` kept in both, and
+  nothing of the other plugins': files as they are, SQLite databases as
+  consistent snapshots (their `-wal`/`-shm` files are not copied, nor is a `*.lock` file), so a
+  backup is safe while the plugin is writing. `conduit backup restore`
+  puts the directory back under the data directory, and
+  `conduit backup list` shows what was left out. `--include-plugin-data`
+  on `conduit backup create` keeps every plugin's directory, whatever the
+  entries say. Either way the archive holds what those plugins keep, in
+  the clear: `--no-secrets` does not leave it out.
 - **Install inventory.** `conduit install inventory` lists the directory
   as owned.
 

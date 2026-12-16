@@ -27,8 +27,14 @@ func TestPluginsValidate(t *testing.T) {
 		"ingest not in list": {Name: "acme", Path: "/x", Tools: []string{"list"}, Ingest: &PluginIngest{Tool: "ingest"}},
 		"ingest too big":     {Name: "acme", Path: "/x", Ingest: &PluginIngest{Tool: "ingest", MaxBytes: PluginIngestMaxBytes + 1}},
 		"ingest negative":    {Name: "acme", Path: "/x", Ingest: &PluginIngest{Tool: "ingest", MaxBytes: -1}},
+		"query tool name":    {Name: "acme", Path: "/x", Query: &PluginQuery{Tool: "Sea-rch"}},
+		"query no tool":      {Name: "acme", Path: "/x", Query: &PluginQuery{}},
+		"query not in list":  {Name: "acme", Path: "/x", Tools: []string{"list"}, Query: &PluginQuery{Tool: "search"}},
+		"query too big":      {Name: "acme", Path: "/x", Query: &PluginQuery{Tool: "search", MaxBytes: PluginIngestMaxBytes + 1}},
+		"query negative":     {Name: "acme", Path: "/x", Query: &PluginQuery{Tool: "search", MaxBytes: -1}},
 		"data dir in env":    {Name: "acme", Path: "/x", Env: map[string]string{"CONDUIT_PLUGIN_DATA": "/tmp/x"}},
 		"page, no tiles":     {Name: "acme", Path: "/x", Page: "Journal"},
+		"backup, no data":    {Name: "acme", Path: "/x", Backup: true},
 		"page a number":      {Name: "acme", Path: "/x", Tiles: []string{"today"}, Page: "2"},
 		"page padded":        {Name: "acme", Path: "/x", Tiles: []string{"today"}, Page: " Journal"},
 		"page too long":      {Name: "acme", Path: "/x", Tiles: []string{"today"}, Page: strings.Repeat("x", PluginMaxPageName+1)},
@@ -62,11 +68,32 @@ func TestPluginsValidate(t *testing.T) {
 		(&PluginIngest{MaxBytes: 2048}).Limit() != 2048 {
 		t.Error("ingest limit defaults are wrong")
 	}
+	query := PluginEntry{Name: "acme", Path: "/x", Tools: []string{"ingest", "search"},
+		Ingest: &PluginIngest{Tool: "ingest"}, Query: &PluginQuery{Tool: "search", MaxBytes: PluginIngestMaxBytes}}
+	if err := (&PluginsConfig{Entries: []PluginEntry{query}}).Validate(); err != nil {
+		t.Errorf("an entry with query refused: %v", err)
+	}
+	if (*PluginQuery)(nil).Limit() != PluginIngestDefaultBytes || (&PluginQuery{}).Limit() != PluginIngestDefaultBytes ||
+		(&PluginQuery{MaxBytes: 2048}).Limit() != 2048 {
+		t.Error("query limit defaults are wrong")
+	}
 	for _, every := range []int{PluginMinTickSeconds, 60, PluginMaxTickSeconds} {
 		ticked := PluginEntry{Name: "acme", Path: "/x", Tick: &PluginTick{Tool: "tick", EverySeconds: every}}
 		if err := (&PluginsConfig{Entries: []PluginEntry{ticked}}).Validate(); err != nil {
 			t.Errorf("a tick every %d s refused: %v", every, err)
 		}
+	}
+	kept := PluginsConfig{Entries: []PluginEntry{
+		{Name: "acme", Path: "/x", PrivateData: true, Backup: true},
+		{Name: "other", Path: "/x", PrivateData: true},
+		{Name: "off", Path: "/x", PrivateData: true, Backup: true, Disabled: true},
+		{Name: "plain", Path: "/x"},
+	}}
+	if err := kept.Validate(); err != nil {
+		t.Errorf("entries with backup refused: %v", err)
+	}
+	if got := strings.Join(kept.BackupDataNames(), ","); got != "acme,off" {
+		t.Errorf("BackupDataNames = %q, want acme,off", got)
 	}
 	dup := PluginsConfig{Entries: []PluginEntry{ok, ok}}
 	if err := dup.Validate(); err == nil || !strings.Contains(err.Error(), "twice") {

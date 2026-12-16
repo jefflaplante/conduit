@@ -63,12 +63,23 @@ type PluginEntry struct {
 	// (owner tokens only) calls the tool once with the request body as its
 	// arguments and origin "device".
 	Ingest *PluginIngest `json:"ingest,omitempty"`
+	// Query lets the owner's devices ask one of the plugin's read tools a
+	// question over HTTP, with no agent turn: POST /api/plugins/<name>/query
+	// (owner tokens only) calls the tool once with the request body as its
+	// arguments and origin "device", and answers with the tool's data.
+	Query *PluginQuery `json:"query,omitempty"`
 	// PrivateData gives the plugin a directory of its own,
 	// <data_dir>/plugin-data/<name> (mode 0700), named to it as
 	// CONDUIT_PLUGIN_DATA. The agent's file tools refuse the directory,
 	// Bash refuses commands that name it, and `conduit backup` leaves it
-	// out unless asked.
+	// out unless asked (see `backup`).
 	PrivateData bool `json:"private_data,omitempty"`
+	// Backup keeps this plugin's private directory in every backup:
+	// `conduit backup create` and the scheduled backup archive
+	// <data_dir>/plugin-data/<name> (databases as consistent snapshots)
+	// and a restore puts it back. Only for an entry with `private_data`.
+	// The archive then holds what the plugin keeps, in the clear.
+	Backup bool `json:"backup,omitempty"`
 	// Tick has the gateway call one of the plugin's tools on a timer, for
 	// a plugin with work that comes due (a schedule, a hold that ends).
 	// The call has origin "timer" and principal "system".
@@ -98,6 +109,23 @@ func (i *PluginIngest) Limit() int {
 	return i.MaxBytes
 }
 
+// PluginQuery is an entry's `query` setting.
+type PluginQuery struct {
+	// Tool is the plugin tool a posted question is handed to. It must be
+	// one the entry registers and the manifest declares `effect: "read"`.
+	Tool string `json:"tool"`
+	// MaxBytes bounds one request body (default 1 MiB, at most 4 MiB).
+	MaxBytes int `json:"max_bytes,omitempty"`
+}
+
+// Limit is the largest body the endpoint accepts, in bytes.
+func (q *PluginQuery) Limit() int {
+	if q == nil || q.MaxBytes <= 0 {
+		return PluginIngestDefaultBytes
+	}
+	return q.MaxBytes
+}
+
 // PluginDataDirName is the directory under the data directory that holds
 // the private directories of plugins with `private_data`.
 const PluginDataDirName = "plugin-data"
@@ -118,9 +146,10 @@ const (
 	PluginMaxTimeoutSeconds     = 300
 	PluginMaxEntries            = 32
 	PluginMaxTiles              = 12
-	PluginIngestDefaultBytes    = 1 << 20
-	PluginIngestMaxBytes        = 4 << 20
-	PluginMaxPageName           = 40
+	// The default and the largest max_bytes of `ingest` and of `query`.
+	PluginIngestDefaultBytes = 1 << 20
+	PluginIngestMaxBytes     = 4 << 20
+	PluginMaxPageName        = 40
 )
 
 var (
@@ -217,21 +246,17 @@ func (c *PluginsConfig) Validate() error {
 			home[v] = true
 		}
 		if in := e.Ingest; in != nil {
-			if !ValidPluginToolName(in.Tool) {
-				return fmt.Errorf("%s (%s): ingest: tool %q is not a valid tool name", at, e.Name, in.Tool)
+			if err := validPluginPost(at, e, "ingest", in.Tool, in.MaxBytes); err != nil {
+				return err
 			}
-			if len(e.Tools) > 0 {
-				registered := false
-				for _, t := range e.Tools {
-					registered = registered || t == in.Tool
-				}
-				if !registered {
-					return fmt.Errorf("%s (%s): ingest: tool %q is not in the entry's tools", at, e.Name, in.Tool)
-				}
+		}
+		if q := e.Query; q != nil {
+			if err := validPluginPost(at, e, "query", q.Tool, q.MaxBytes); err != nil {
+				return err
 			}
-			if in.MaxBytes < 0 || in.MaxBytes > PluginIngestMaxBytes {
-				return fmt.Errorf("%s (%s): ingest: max_bytes must be between 1 and %d", at, e.Name, PluginIngestMaxBytes)
-			}
+		}
+		if e.Backup && !e.PrivateData {
+			return fmt.Errorf("%s (%s): backup: is only for an entry with private_data", at, e.Name)
 		}
 		if t := e.Tick; t != nil {
 			if !ValidPluginToolName(t.Tool) {
@@ -251,6 +276,41 @@ func (c *PluginsConfig) Validate() error {
 		}
 	}
 	return nil
+}
+
+// validPluginPost checks an entry's `ingest` or `query` setting (key): the
+// tool is one the entry registers and max_bytes is within the bound both
+// endpoints share.
+func validPluginPost(at string, e PluginEntry, key, tool string, maxBytes int) error {
+	if !ValidPluginToolName(tool) {
+		return fmt.Errorf("%s (%s): %s: tool %q is not a valid tool name", at, e.Name, key, tool)
+	}
+	if len(e.Tools) > 0 {
+		registered := false
+		for _, t := range e.Tools {
+			registered = registered || t == tool
+		}
+		if !registered {
+			return fmt.Errorf("%s (%s): %s: tool %q is not in the entry's tools", at, e.Name, key, tool)
+		}
+	}
+	if maxBytes < 0 || maxBytes > PluginIngestMaxBytes {
+		return fmt.Errorf("%s (%s): %s: max_bytes must be between 1 and %d", at, e.Name, key, PluginIngestMaxBytes)
+	}
+	return nil
+}
+
+// BackupDataNames lists the plugins whose private directory a backup
+// keeps: entries with both `private_data` and `backup`. A disabled entry
+// counts: its directory is still there.
+func (c *PluginsConfig) BackupDataNames() []string {
+	var out []string
+	for _, e := range c.Entries {
+		if e.PrivateData && e.Backup {
+			out = append(out, e.Name)
+		}
+	}
+	return out
 }
 
 // validPluginPage checks an entry's page name: what the home screen

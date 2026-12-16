@@ -160,6 +160,16 @@ func (p *Plugin) IngestTool() (Tool, bool) {
 	return p.EnabledTool(p.Entry.Ingest.Tool)
 }
 
+// QueryTool is the tool the entry's query endpoint calls, when the entry
+// has one and registers the tool. A loaded plugin's query tool is a read
+// tool (checkQuery).
+func (p *Plugin) QueryTool() (Tool, bool) {
+	if p.Entry.Query == nil {
+		return Tool{}, false
+	}
+	return p.EnabledTool(p.Entry.Query.Tool)
+}
+
 // writes reports whether tool changes state: declared "write", or not
 // declared at all (the plugin answers for an unknown tool itself).
 func (p *Plugin) writes(tool string) bool {
@@ -203,6 +213,9 @@ func (p *Plugin) LoadManifest(ctx context.Context) error {
 				err = p.checkIngest(m)
 			}
 			if err == nil {
+				err = p.checkQuery(m)
+			}
+			if err == nil {
 				p.Manifest = m
 			}
 		}
@@ -238,6 +251,25 @@ func (p *Plugin) checkIngest(m *Manifest) error {
 		}
 	}
 	return fmt.Errorf("config ingest names the tool %q, which the plugin does not declare", p.Entry.Ingest.Tool)
+}
+
+// checkQuery refuses a query setting that names a tool the manifest does
+// not declare, or declares as anything but a read: the query endpoint runs
+// its tool with no policy check, which only a read tool may have.
+func (p *Plugin) checkQuery(m *Manifest) error {
+	if p.Entry.Query == nil {
+		return nil
+	}
+	for _, t := range m.Tools {
+		if t.Name != p.Entry.Query.Tool {
+			continue
+		}
+		if t.Effect != "read" {
+			return fmt.Errorf("config query names the tool %q, which the plugin declares with effect %q: a query tool must be a read tool", t.Name, t.Effect)
+		}
+		return nil
+	}
+	return fmt.Errorf("config query names the tool %q, which the plugin does not declare", p.Entry.Query.Tool)
 }
 
 // EnabledTools is the manifest's tools the entry registers.
@@ -293,8 +325,23 @@ func Load(ctx context.Context, cfg config.PluginsConfig, dataRoot string, logger
 func (p *Plugin) Busy() bool { return p.running.Load() > 0 }
 
 // Call runs one of the plugin's tools. A tool failure is a CallResult with
-// OK false; an error is a protocol failure (*Error).
+// OK false; an error is a protocol failure (*Error). The whole result
+// document is at most MaxResultBytes.
 func (p *Plugin) Call(ctx context.Context, tool string, args map[string]any, cc CallContext) (*CallResult, error) {
+	return p.call(ctx, tool, args, cc, MaxResultBytes, 0)
+}
+
+// CallIngest is Call for the ingest endpoint, whose answer is the result's
+// `data`: that may be up to MaxIngestDataBytes, with IngestEnvelopeBytes
+// more for the rest of the document. A result over either bound is a
+// protocol failure like any oversized result; the plugin has run by then.
+func (p *Plugin) CallIngest(ctx context.Context, tool string, args map[string]any, cc CallContext) (*CallResult, error) {
+	return p.call(ctx, tool, args, cc, MaxIngestDataBytes+IngestEnvelopeBytes, MaxIngestDataBytes)
+}
+
+// call runs a tool with stdout bounded by limit and, when maxData is set,
+// the result's data by maxData.
+func (p *Plugin) call(ctx context.Context, tool string, args map[string]any, cc CallContext, limit, maxData int) (*CallResult, error) {
 	if args == nil {
 		args = map[string]any{}
 	}
@@ -316,13 +363,16 @@ func (p *Plugin) Call(ctx context.Context, tool string, args map[string]any, cc 
 			return nil, &Error{Plugin: p.Name(), Verb: "call", Msg: "waiting for another write call: " + ctx.Err().Error()}
 		}
 	}
-	out, err := p.r.run(ctx, p.timeout(), req, MaxResultBytes, "call", tool)
+	out, err := p.r.run(ctx, p.timeout(), req, limit, "call", tool)
 	if err != nil {
 		return nil, err
 	}
 	var res CallResult
 	if err := json.Unmarshal(out, &res); err != nil {
 		return nil, &Error{Plugin: p.Name(), Verb: "call", Msg: "result is not valid JSON: " + err.Error()}
+	}
+	if maxData > 0 && len(res.Data) > maxData {
+		return nil, &Error{Plugin: p.Name(), Verb: "call", Msg: fmt.Sprintf("data is more than %d bytes", maxData)}
 	}
 	if !res.OK && strings.TrimSpace(res.Error) == "" {
 		res.Error = "the plugin reported a failure without a reason"
