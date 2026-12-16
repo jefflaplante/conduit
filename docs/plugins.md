@@ -195,6 +195,7 @@ stdout:
 | `data` | optional structured result, kept in the tool result's data |
 | `error` | the reason, when `ok` is false (≤ 2000 characters kept) |
 | `changed` | views the call changed: their tiles are redrawn (views the manifest does not declare are ignored) |
+| `next_tick_seconds` | optional: when the entry's timer should next fire, counted from this call's return (see A timer); ignored without a `tick` |
 
 ### `view <name>`
 
@@ -244,6 +245,27 @@ arguments, origin `timer` and principal `system`.
   `tools` leaves out: that timer never starts.
 - The call does not go through the tool policy table: the owner put it in
   the config, and the `plugins` section is the owner's alone.
+
+`every_seconds` is the slowest the timer runs. A plugin that knows when
+it next has something to do (a track that ends in 40 seconds) says so in
+a call's result:
+
+```json
+{"ok": true, "changed": ["now"], "next_tick_seconds": 41}
+```
+
+- Any successful call of the plugin may carry it, whatever its origin: a
+  tap that starts playback can ask for the next round as well as the
+  timer's own call.
+- The timer then fires that many seconds after the call returned, never
+  sooner than 5 seconds and never later than `every_seconds`. Each
+  request replaces the one before it.
+- A round whose result does not carry it (or carries 0 or less) goes back
+  to `every_seconds`, so a plugin that wants a fast rhythm asks at every
+  round.
+- A round that is skipped (the plugin was busy, the gateway draining)
+  after such a request is tried again 5 seconds later, not a whole
+  interval later.
 
 ## Ingest
 
@@ -432,6 +454,78 @@ buttons):
   never expanded again, so treat it as data, as you would a CLI argument.
 - Every tool named this way must be registered, or the tile is drawn as
   an error, as for a row action.
+
+### Sliders, playheads and icon buttons
+
+Three more things a tile or a sheet can show (rich-client.md, Media
+controls). All of them reach every client: one that does not know them
+is sent plain buttons and a still bar.
+
+```json
+{"type": "slider", "id": "vol-kitchen", "label": "Kitchen volume",
+ "value": 34, "min": 0, "max": 100, "step": 1,
+ "plugin": {"tool": "volume", "args": {"room": "Kitchen", "level": "{{input.value}}"}}}
+{"type": "progress", "value": 0.46,
+ "playhead": {"position_ms": 108000, "duration_ms": 235000, "playing": true,
+              "as_of": "2026-01-06T03:10:00Z"}}
+{"type": "action", "action_id": "pause", "label": "Pause", "icon": "pause",
+ "style": "round", "on": true,
+ "plugin": {"tool": "transport", "args": {"action": "pause"}}}
+```
+
+- A `slider` needs an `id` (at most 58 characters) and a `value` between
+  `min` (default 0) and `max` (default 100, above `min`); it moves in
+  `step`s (default 1, above 0). Its `plugin` names the tool and at most
+  16 fixed arguments, of which at least one is exactly
+  `"{{input.value}}"`: that argument is given to the tool as a JSON
+  number. No other template is filled in, and the value is never part of
+  a longer string. The tool is called once, when the owner lets go, with
+  origin `tap`; the gateway has already clamped the value to the range
+  and snapped it to a step, and the tool policy judged the call like a
+  button's. Its tile is drawn again after the call whatever `changed`
+  says, so return the level you actually set in the next view.
+- A client that does not draw sliders shows a minus button, the label
+  with the value, and a plus button; each press calls the tool with the
+  value a twentieth of the range (in whole steps, at least one) lower or
+  higher. Do not give a button the id `<slider id>.minus` or
+  `<slider id>.plus`.
+- A `progress` node's `playhead` says where a track stands
+  (`position_ms` of `duration_ms`, whole numbers up to a day), whether it
+  is `playing`, and when that was read (`as_of`, RFC 3339 in UTC). The
+  client moves the bar itself until the next redraw, so a player needs a
+  redraw only when something changes. Keep `value` (position over
+  duration): it is what an older client draws.
+- An `action` takes `icon` (`play`, `pause`, `stop`, `next`, `previous`,
+  `heart`, `heart-fill`, `playlist-add`, `speaker`, `speaker-mute`,
+  `shuffle`, `move`, `group`, `plus`, `minus`) and `style: "round"`: an
+  icon-only round button, filled in with `on: true`. The `label` is what
+  assistive technology reads and what an older client shows, so it must
+  say what the button does.
+
+### Images
+
+A view may show pictures with `image` nodes (and an `html` node's
+`images`), named by `url` only:
+
+```json
+{"type": "image", "url": "https://covers.example.com/a1b2.jpg",
+ "alt": "Cover of Paper Lanterns", "fit": "cover", "height": 64}
+```
+
+- The gateway fetches the address itself, through the same SSRF guard
+  as the agent's pictures and WebFetch, stores the picture and
+  fills in `media`, `media_type`, `w` and `h`. The client only ever
+  fetches from the gateway. Whatever the plugin writes in those four
+  fields is dropped.
+- `path` is refused: a plugin never names a file of the owner's
+  workspace. So is a `media` id without a `url`.
+- A picture that cannot be fetched (or a `path`) does not fail the tile:
+  its node is replaced by its `alt` as a caption, or left out when it has
+  none. At most 24 pictures per scene; the fetches of one draw share 8
+  seconds.
+- What an address gave is remembered (in memory, 256 addresses, a day),
+  so a redraw does not fetch it again, and a failed address is left
+  alone for a minute. Use an address that changes when the picture does.
 
 ### Sheets
 

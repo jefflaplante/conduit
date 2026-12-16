@@ -303,6 +303,133 @@ The node that stands in keeps the original's `id`, `tone`, `href` and
 layout properties. The same applies to the canvas, pinned widgets, the
 home screen and a member's home screen.
 
+### Media controls
+
+Three additions for a player, and for anything else that has a level, a
+position in time or a row of round buttons. A client says it draws them
+by declaring `surface.media.v1` in `client_hello`; the gateway lists it
+in `gateway_info.supports` whenever the surface is on
+(`surface/media_nodes.go`, `gateway/rich_client_media_nodes.go`).
+
+**Slider.** A leaf the user drags to a value. It lives only in a tile or
+sheet the gateway draws from a plugin's view ([plugins.md](plugins.md),
+Sliders, playheads and icon buttons) and gives the value to one of that
+plugin's tools, with no agent turn:
+
+```json
+{"type": "slider", "id": "vol-kitchen", "label": "Kitchen volume",
+ "value": 34, "min": 0, "max": 100, "step": 1, "tone": "accent",
+ "plugin": {"tool": "volume", "args": {"room": "Kitchen", "level": "{{input.value}}"}}}
+```
+
+| Property | Meaning |
+|---|---|
+| `id` | Required, at most 58 characters, unique in the tile: the client names the slider by it |
+| `value` | Required number, between `min` and `max` |
+| `min`, `max` | Default 0 and 100; `max` is above `min` |
+| `step` | Default 1, above 0. Steps count from `min` |
+| `label` | Optional: read to assistive technology, and shown by the legacy form |
+| `plugin` | Required `{tool, args}`: at most 16 arguments (strings, numbers, booleans, nulls), of which at least one is the whole string `{{input.value}}`. No other template is taken, and the template may not sit inside other text |
+
+A client draws a thin-line slider with the value beside it. It sends
+nothing while the user drags, and one frame when they let go:
+
+```json
+{"type": "surface_slider", "scope": "home", "widget_id": "plugin.acme.now",
+ "node_id": "vol-kitchen", "value": 41, "request_id": "..."}
+```
+
+`widget_id` is the plugin tile or an open sheet the connection holds.
+The gateway reads the slider from the stored tile, clamps `value` to
+`[min, max]`, snaps it to a step, checks the tool policy as a
+non-interactive tap (class `plugin.<plugin>.<tool>`) and calls the tool
+once with origin `tap` and principal `owner`; every `{{input.value}}`
+argument is that number, as a JSON number. The slider's tile is then
+drawn again. Owner home connections only; bounded like a button
+(30 then 10 a second per connection, with the other row frames).
+
+It is answered with `surface_ack` `{action_id: <node id>, widget_id,
+request_id, ok: true}`, or with an `error_response` that echoes
+`request_id` and `widget_id`:
+
+| Code | When |
+|---|---|
+| `forbidden` | Not an owner home connection |
+| `invalid_request` | Malformed `widget_id`, `node_id` or `scope` |
+| `bad_input` | `value` is missing or not a number |
+| `unknown_item` | No such tile, slider, or a sheet this connection does not hold |
+| `rate_limited` | Too many frames |
+| `plugin_refused` | The plugin or tool is unavailable, or the tool policy does not allow it from a tap |
+| `plugin_failed` | The call failed; the message is the plugin's own reason when it gave one |
+
+A draining gateway answers with the same notice as a refused button.
+
+**Client behaviour.** Until the answer arrives the client keeps showing
+the value the user set. When the scene changed, the `widget.put` of the
+redraw is sent before the `surface_ack`, so at the answer (ack or error)
+the client lets go of the held value and shows what the tile says: after
+an error that is the old value, and after an ack whatever the plugin set,
+which may differ from what was asked (a limit).
+
+**Playhead.** A `progress` node takes `playhead`, so the client moves the
+bar itself between redraws:
+
+```json
+{"type": "progress", "value": 0.46,
+ "playhead": {"position_ms": 108000, "duration_ms": 235000, "playing": true,
+              "as_of": "2026-01-06T03:10:00Z"}}
+```
+
+`position_ms` and `duration_ms` are whole numbers from 0 to 86,400,000,
+`playing` a boolean and `as_of` the moment the position was read, RFC
+3339 in UTC (`Z`); all four are required, and so is `value` still. A
+client with the capability shows elapsed (`1:48`) and remaining (`−2:07`)
+time under the bar and, while `playing`, draws `position_ms + (now −
+as_of)`, kept inside `[0, duration_ms]`, about once a second. An `as_of`
+that its own clock puts in the future counts as now. Not `playing`, the
+bar stands at `position_ms`. Any scene may use it.
+
+**Icon and round buttons.** An `action` node takes `icon`, one of `play`,
+`pause`, `stop`, `next`, `previous`, `heart`, `heart-fill`,
+`playlist-add`, `speaker`, `speaker-mute`, `shuffle`, `move`, `group`,
+`plus`, `minus`, and `style: "round"`: an icon-only round button whose
+`label` is its accessibility label. With `on: true` it is drawn filled,
+for the main button of a row. `style: "square"` is unchanged. Any scene
+may use them.
+
+```json
+{"type": "action", "action_id": "pause", "label": "Pause", "icon": "pause",
+ "style": "round", "on": true,
+ "plugin": {"tool": "transport", "args": {"action": "pause"}}}
+```
+
+**Older clients.** A client that did not declare `surface.media.v1` is
+sent a copy of the scene made of nodes it has always known
+(`surface.LegacyMediaOp`). The stored scene is not changed.
+
+| Stored | Sent instead |
+|---|---|
+| `slider` | A horizontal `stack`: an `action` labelled "−", a `text` with the label and the value ("Kitchen volume 34"), an `action` labelled "+" |
+| `playhead` on a `progress` | Left out: the bar stands still at `value` |
+| `icon` on an `action` | Left out |
+| `style: "round"` on an `action` | Left out, and `on` with it: a plain button with the label |
+
+The two buttons of a slider have the action ids `<slider id>.minus` and
+`<slider id>.plus` and carry the slider's `plugin` call with a fixed
+number: the slider's value less or plus `big`, kept inside the range,
+where `big` is a twentieth of the range rounded to a whole number of
+steps, and at least one step. A tap on one is an ordinary
+`surface_event`, answered like any plugin button; the gateway takes the
+value from the stored slider at that moment, not from the frame. No
+button in the scene may have either id (the put is refused). The row
+keeps the slider's `id`, `tone`, `href` and layout properties.
+
+The legacy form is applied wherever a scene goes out, composed with the
+forms for `surface.health.v1`, `surface.flap.v1` and `surface.list.v2`:
+the canvas and pinned widgets of a session, the home screen (ops and
+snapshots), a member's home screen, and the `surface_sheet` that opens a
+sheet.
+
 ### Checklists
 
 A `checklist` node is a to-do list: `items` of `{id, label, done?, detail?,
@@ -409,6 +536,9 @@ a button, still with no agent turn (`surface/list_input.go`,
   (`plugin_refused`, `plugin_failed` with the plugin's own reason,
   `rate_limited`). `style: "square"` asks for a small square
   button (a tracker's day) and `on: true` draws it filled in.
+- **Sliders and round buttons.** A `slider` gives a number to a tool the
+  same way, in its own `surface_slider` frame, and a button may show an
+  `icon` and be round: see Media controls.
 
 Typed text is cleaned before it is used: control and invisible format
 characters are dropped (a tab or line break becomes a space) and the ends
@@ -1800,6 +1930,19 @@ content) and sends the client a node carrying `media` (the store id),
 - Stored files that are older than 7 days and not used by a saved home
   tile are deleted when the gateway starts.
 
+**Plugin tiles.** The `image` nodes of a tile or sheet the gateway draws
+from a plugin's view are resolved the same way when the tile is drawn
+(`surface.ResolvePluginImages`, `gateway/plugin_tiles_images.go`), by
+`url` only: the client receives `media`, `media_type`, `w` and `h` and
+fetches from the gateway, as for any picture. A `path`, or a `media` id
+the plugin wrote itself, is not taken. A picture that cannot be shown is
+replaced by a `text` node of style `caption` holding its `alt` (keeping
+its `id`, `slot`, `span` and `grow`), or left out when it has no `alt`;
+the tile is never an error tile for it. The gateway remembers what each
+address gave (256 addresses, a day; a failure for a minute), so a redraw
+fetches nothing and an unchanged tile is not sent again. The pictures of
+home tiles and of sheets held open are kept by the media sweep.
+
 ### Cameras
 
 A `camera` node shows one UniFi Protect camera: its current picture,
@@ -2465,7 +2608,7 @@ All frames share the existing envelope (`type`, `id`, `timestamp`).
 | Frame | Direction | Purpose |
 |---|---|---|
 | `chat_message` | client → gateway | The existing chat frame; rich clients may add `attachments: [media id, ...]` (see Images from the user). |
-| `client_hello` | client → gateway | `{client, version, capabilities:["surface.v1"], session_key?, templates?, nodes?, tools?}`. Capabilities: `surface.v1` (the surface), `surface.health.v1` (draws `rings`, `spans`, range charts and reference lines: see Rings, spans and range charts), `surface.home.v1` (the home screen), `surface.home.pages.v1` (the home screen as pages; see Pages), `surface.views.v1` (saved views; see Saved views), `surface.list.v1` (actions on list rows of home tiles; see Row actions), `surface.sheet.v1` (rows of a plugin's tile that open a sheet; see Sheets under Lists), `session.info.v1` (`session_info`), `entities` (home device state and commands; owner connections, and a member's with home on, home devices running and at least one grant: see Member home screen and devices), `shared.v1` (the household space and Relay: see Household space and Relay), `threads.v1` (the synced thread list: see Threads). Clients that never send it get the plain chat protocol. |
+| `client_hello` | client → gateway | `{client, version, capabilities:["surface.v1"], session_key?, templates?, nodes?, tools?}`. Capabilities: `surface.v1` (the surface), `surface.health.v1` (draws `rings`, `spans`, range charts and reference lines: see Rings, spans and range charts), `surface.media.v1` (draws `slider`, a progress bar's `playhead`, and icon and round buttons: see Media controls), `surface.home.v1` (the home screen), `surface.home.pages.v1` (the home screen as pages; see Pages), `surface.views.v1` (saved views; see Saved views), `surface.list.v1` (actions on list rows of home tiles; see Row actions), `surface.sheet.v1` (rows of a plugin's tile that open a sheet; see Sheets under Lists), `session.info.v1` (`session_info`), `entities` (home device state and commands; owner connections, and a member's with home on, home devices running and at least one grant: see Member home screen and devices), `shared.v1` (the household space and Relay: see Household space and Relay), `threads.v1` (the synced thread list: see Threads). Clients that never send it get the plain chat protocol. |
 | `surface_op` | gateway → client | `{session_key, scope?, op, rev, ...}`; `op` is `canvas.set`, `canvas.patch`, `canvas.clear`, `widget.put`, `widget.patch`, `widget.remove`, `widget.clear` or `snapshot`, and on the home scope `home.pages` (clients with `surface.home.pages.v1` only) and `item.state` (clients with `surface.list.v1` only; they also get `item_states` on a home `snapshot` and `widget.put`: see Row actions). |
 | `surface_sync` | client → gateway | Ask for a `snapshot` (`scope: "home"` for the home screen). Send it after learning the session key and whenever `rev` skips. |
 | `surface_event` | client → gateway | `{action_id, widget_id?, request_id?}`: the user activated an `action` node. |
@@ -2476,6 +2619,7 @@ All frames share the existing envelope (`type`, `id`, `timestamp`).
 | `surface_item_action`, `surface_item_undo`, `surface_item_result` | both | Actions on the rows of a `list` on a home tile, for clients with `surface.list.v1`: see Row actions under Lists. |
 | `surface_compose` | client → gateway | A line typed into a list's compose line in a plugin's tile, for clients with `surface.list.v2`: see Typed text and buttons under Lists. |
 | `surface_sheet_open`, `surface_sheet`, `surface_sheet_close` | both | A row of a plugin's tile opens another view of the plugin, for clients with `surface.sheet.v1`: see Sheets under Lists. |
+| `surface_slider` | client → gateway | `{scope: "home", widget_id, node_id, value, request_id?}`: the user let go of a `slider` in a plugin's tile or sheet, for clients with `surface.media.v1`. Answered with a `surface_ack` whose `action_id` is the node id, or an `error_response`. See Media controls. |
 | `surface_board_action` | client → gateway | A button under a board's compose field in a plugin's tile, for clients with `surface.flap.v1`: see Compose under Split-flap boards. Answered with a `surface_item_result`. |
 | `surface_views` | gateway → client | `{views: [{name, kind, description}]}`: the saved views, to owner clients that declare `surface.views.v1`, after `client_hello` and when the list changes. See Saved views. |
 | `surface_view_show` | client → gateway | `{request_id?, name, session_key}`: open a canvas view on a session's canvas with its latest saved data; never starts a turn. `session_key` required. Owner clients with `surface.views.v1` only. Answered by `surface_view_shown` or an `error_response` with `request_id` echoed. See Saved views. |
