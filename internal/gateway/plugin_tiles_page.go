@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"slices"
 	"strings"
 
 	"conduit/internal/surface"
@@ -11,7 +12,8 @@ import (
 // as one app. The page is made when it is missing. Only a new tile is
 // placed, and the tiles that already exist when the page is first made:
 // after that a tile's place is the owner's, and a tile they moved stays
-// where they put it.
+// where they put it. The tiles the entry lists in `home_tiles` are left
+// on the first page.
 
 // placePluginTiles resolves each entry's page, making it when it is
 // missing, and notes every tile's place on it.
@@ -50,7 +52,7 @@ func (g *Gateway) placePluginTiles() {
 		var existing []pluginTile
 		order := 0
 		for i := range ts.tiles {
-			if ts.tiles[i].plugin != p.Name() {
+			if ts.tiles[i].plugin != p.Name() || slices.Contains(p.Entry.HomeTiles, ts.tiles[i].view) {
 				continue
 			}
 			order++

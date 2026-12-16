@@ -118,11 +118,13 @@ scripts/sandbox/ws-home.py --dir ~/conduit-sandbox swipe plugin.bujo.today 49c86
 scripts/sandbox/ws-home.py --dir ~/conduit-sandbox swipe plugin.bujo.stale 49c86e4d rewrite --text "the task, written again"
 scripts/sandbox/ws-home.py --dir ~/conduit-sandbox compose plugin.bujo.today ". call Acme"
 scripts/sandbox/ws-home.py --dir ~/conduit-sandbox button plugin.bujo.trackers trk.walk-rex.2026-01-01
+scripts/sandbox/ws-home.py --dir ~/conduit-sandbox --media tiles --nodes      # as a client with surface.media.v1 and surface.sheet.v1
+scripts/sandbox/ws-home.py --dir ~/conduit-sandbox slider plugin.acme.now vol-kitchen 41
 ```
 
 `swipe` sends one row action on the list that holds the row, `compose`
-one typed line to the tile's compose line and `button` one tap on an action
-node. Each prints the result (or the `surface_ack` or error of a button),
+one typed line to the tile's compose line, `button` one tap on an action
+node and `slider` one value a slider was let go at. Each prints the result (or the `surface_ack` or error of a button),
 the row's `item.state` ops and the tile's redraw.
 
 None of these needs a model. The gateway does not start without some value

@@ -33,6 +33,9 @@ func TestPluginsValidate(t *testing.T) {
 		"page padded":        {Name: "acme", Path: "/x", Tiles: []string{"today"}, Page: " Journal"},
 		"page too long":      {Name: "acme", Path: "/x", Tiles: []string{"today"}, Page: strings.Repeat("x", PluginMaxPageName+1)},
 		"page control":       {Name: "acme", Path: "/x", Tiles: []string{"today"}, Page: "Jour\tnal"},
+		"home tile, no page": {Name: "acme", Path: "/x", Tiles: []string{"today"}, HomeTiles: []string{"today"}},
+		"home tile unlisted": {Name: "acme", Path: "/x", Tiles: []string{"today"}, Page: "Journal", HomeTiles: []string{"week"}},
+		"home tile twice":    {Name: "acme", Path: "/x", Tiles: []string{"today"}, Page: "Journal", HomeTiles: []string{"today", "today"}},
 		"tick tool":          {Name: "acme", Path: "/x", Tick: &PluginTick{Tool: "Tick", EverySeconds: 60}},
 		"tick no tool":       {Name: "acme", Path: "/x", Tick: &PluginTick{EverySeconds: 60}},
 		"tick too fast":      {Name: "acme", Path: "/x", Tick: &PluginTick{Tool: "tick", EverySeconds: PluginMinTickSeconds - 1}},
@@ -42,7 +45,7 @@ func TestPluginsValidate(t *testing.T) {
 			t.Errorf("%s: accepted", name)
 		}
 	}
-	paged := PluginEntry{Name: "acme", Path: "/x", Tiles: []string{"today"}, Page: "My journal"}
+	paged := PluginEntry{Name: "acme", Path: "/x", Tiles: []string{"today", "glance"}, Page: "My journal", HomeTiles: []string{"glance"}}
 	if err := (&PluginsConfig{Entries: []PluginEntry{paged}}).Validate(); err != nil {
 		t.Errorf("an entry with a page refused: %v", err)
 	}

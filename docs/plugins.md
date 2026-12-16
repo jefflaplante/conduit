@@ -49,6 +49,7 @@ A plugin that fails to load is logged, reported by the `plugins` check of
 | `trusted_output` | false | Skip the untrusted-content envelope around results (see Security). |
 | `tiles` | none | Views to show as home tiles, at most 12 (see Home tiles). Each must be a view the manifest declares. |
 | `page` | first page | The name of the home page the tiles are put on, in the order of `tiles`. The page is made when it is missing. |
+| `home_tiles` | none | Tiles (each listed in `tiles`) that stay on the first page although the entry has a `page`. |
 | `ingest` | none | `{"tool": "<tool>", "max_bytes": N}`: lets the owner's devices post data to that tool over HTTP (see Ingest). The tool must be one the entry registers. `max_bytes` bounds one body: 1 MiB when left out, at most 4 MiB. |
 | `private_data` | false | Give the plugin a directory of its own that the agent cannot read (see Private data). |
 | `tick` | none | `{"tool": "tick", "every_seconds": 60}`: call this tool of the plugin on a timer, every 30 to 3600 seconds (see A timer). |
@@ -371,6 +372,10 @@ The gateway makes the page when it is missing and puts each tile there
 when the tile is first drawn (and, when the page is first made, the
 tiles that already exist). After that a tile's place is the owner's: one
 they move to another page stays there.
+
+`"home_tiles": ["glance"]` leaves those tiles on the first page: a
+plugin with a page of its own can still keep one small tile where the
+owner looks first.
 
 A view's root may be a `stack` holding several lists, text and buttons;
 each list needs its own `id`.

@@ -242,3 +242,28 @@ func TestPluginTileSwipeDeniedAtRun(t *testing.T) {
 		t.Fatalf("row state = %+v", st)
 	}
 }
+
+// An entry with a page keeps the tiles it names in home_tiles on the
+// first page.
+func TestPluginHomeTilesStayOnTheFirstPage(t *testing.T) {
+	h := newPluginTileHarness(t, []string{"today"}, nil)
+	h.gw.plugins[0].Entry.Tiles = []string{"today", "broken"}
+	h.gw.plugins[0].Entry.Page = "Acme"
+	h.gw.plugins[0].Entry.HomeTiles = []string{"today"}
+	h.gw.initPluginTiles()
+	h.gw.placePluginTiles()
+	h.draw()
+
+	pages, err := h.hub.HomePages()
+	if err != nil || len(pages) != 2 {
+		t.Fatalf("pages: %v %v", pages, err)
+	}
+	home, ok := h.hub.HomeWidget(acmeToday)
+	if !ok || home.Page == pages[1].ID {
+		t.Fatalf("the home tile is on page %q", home.Page)
+	}
+	other, ok := h.hub.HomeWidget("plugin.acme.broken")
+	if !ok || other.Page != pages[1].ID || other.Order != 1 {
+		t.Fatalf("the other tile is on page %q at %d", other.Page, other.Order)
+	}
+}

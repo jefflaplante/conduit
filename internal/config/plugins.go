@@ -54,6 +54,10 @@ type PluginEntry struct {
 	// missing. A tile the owner later moves stays where they put it.
 	// Empty: the first page.
 	Page string `json:"page,omitempty"`
+	// HomeTiles names the tiles that stay on the first page although the
+	// entry has a `page`: a compact tile for the home page beside a page
+	// of the plugin's own. Each must be listed in `tiles`.
+	HomeTiles []string `json:"home_tiles,omitempty"`
 	// Ingest lets the owner's devices post data to one of the plugin's
 	// tools over HTTP, with no agent turn: POST /api/plugins/<name>/ingest
 	// (owner tokens only) calls the tool once with the request body as its
@@ -198,6 +202,19 @@ func (c *PluginsConfig) Validate() error {
 			if err := validPluginPage(e.Page); err != nil {
 				return fmt.Errorf("%s (%s): page: %v", at, e.Name, err)
 			}
+		}
+		if len(e.HomeTiles) > 0 && e.Page == "" {
+			return fmt.Errorf("%s (%s): home_tiles: is only for an entry with a page", at, e.Name)
+		}
+		home := map[string]bool{}
+		for _, v := range e.HomeTiles {
+			if !tiles[v] {
+				return fmt.Errorf("%s (%s): home_tiles: %q is not listed in tiles", at, e.Name, v)
+			}
+			if home[v] {
+				return fmt.Errorf("%s (%s): home_tiles: %q is listed twice", at, e.Name, v)
+			}
+			home[v] = true
 		}
 		if in := e.Ingest; in != nil {
 			if !ValidPluginToolName(in.Tool) {

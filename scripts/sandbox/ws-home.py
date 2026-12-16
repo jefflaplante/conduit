@@ -96,6 +96,7 @@ def main():
     ap.add_argument("--port", type=int, help="default: the port in DIR/config.json")
     ap.add_argument("--v1", action="store_true", help="do not declare surface.list.v2")
     ap.add_argument("--no-health", action="store_true", help="do not declare surface.health.v1")
+    ap.add_argument("--media", action="store_true", help="declare surface.media.v1 and surface.sheet.v1")
     sub = ap.add_subparsers(dest="cmd", required=True)
     t = sub.add_parser("tiles")
     t.add_argument("--all", action="store_true")
@@ -112,6 +113,10 @@ def main():
     b = sub.add_parser("button")
     b.add_argument("widget")
     b.add_argument("action")
+    sl = sub.add_parser("slider")
+    sl.add_argument("widget")
+    sl.add_argument("node")
+    sl.add_argument("value", type=float)
     args = ap.parse_args()
 
     d = pathlib.Path(args.dir).expanduser()
@@ -125,7 +130,8 @@ def main():
     ws.send(json.dumps({"type": "client_hello", "client": "sandbox-test", "version": "1",
                         "capabilities": ["surface.v1", "surface.home.v1", "surface.home.pages.v1", "surface.list.v1"]
                         + ([] if args.v1 else ["surface.list.v2"])
-                        + ([] if args.no_health else ["surface.health.v1"])}))
+                        + ([] if args.no_health else ["surface.health.v1"])
+                        + (["surface.media.v1", "surface.sheet.v1"] if args.media or args.cmd == "slider" else [])}))
     tiles, pages = {}, {}
     for f in frames(ws, 3):
         if f.get("type") == "surface_op" and f.get("scope") == "home" and f.get("op") == "snapshot":
@@ -151,6 +157,9 @@ def main():
     if args.cmd == "button":
         ws.send(json.dumps({"type": "surface_event", "action_id": args.action, "widget_id": args.widget,
                             "request_id": "act_" + str(uuid.uuid4())}))
+    elif args.cmd == "slider":
+        ws.send(json.dumps({"type": "surface_slider", "scope": "home", "widget_id": args.widget,
+                            "node_id": args.node, "value": args.value, "request_id": "sld_" + str(uuid.uuid4())}))
     elif args.cmd == "compose":
         lst = next((l for l in lists(w.get("root")) if l.get("compose")), None)
         if not lst:
