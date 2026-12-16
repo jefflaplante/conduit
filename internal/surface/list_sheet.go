@@ -160,9 +160,10 @@ func walkListItems(root Node, fn func(it map[string]interface{}, path string)) {
 	walk(root, "root", 0)
 }
 
-// ListSheetViews names every sheet view a row under root opens.
+// ListSheetViews names every sheet view a row or a button under root
+// opens.
 func ListSheetViews(root Node) []ListPluginTool {
-	var out []ListPluginTool
+	out := actionSheetViews(root)
 	walkListItems(root, func(it map[string]interface{}, path string) {
 		if obj, ok := it["sheet"].(map[string]interface{}); ok {
 			view, _ := obj["view"].(string)

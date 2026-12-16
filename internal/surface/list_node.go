@@ -134,6 +134,11 @@ var listNodeSpec = nodeSpec{props: map[string]propSpec{
 		// text an action's input starts with (list_sheet.go).
 		"sheet":      {kind: kindListSheet},
 		"input_text": {kind: kindListInputText},
+		// A thumbnail and two short columns (rich_nodes.go).
+		"image":        listImageProp,
+		"lead":         str(false),
+		"value":        str(false),
+		"value_detail": str(false),
 	}),
 	"empty":    str(false),
 	"max_rows": rng(false, 1, 50),
@@ -310,6 +315,9 @@ func validateList(n Node, path string) error {
 			return err
 		}
 		if err := validateItemGestures(it, ipath, declared); err != nil {
+			return err
+		}
+		if err := validateRichItem(it, ipath); err != nil {
 			return err
 		}
 		if _, hasRef := it["ref"]; !hasRef && len(usesRef) > 0 {

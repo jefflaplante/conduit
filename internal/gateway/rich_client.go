@@ -162,13 +162,13 @@ func (g *Gateway) deliverSurfaceOp(sessionKey string, op *surface.Op) int {
 	// A few forms: as stored, with flapboards as text, with the health
 	// nodes as nodes every client knows, with the media nodes so, or any
 	// of them together.
-	type form struct{ flap, health, media bool }
+	type form struct{ flap, health, media, rich bool }
 	msgs := map[form]*protocol.SurfaceOp{}
 	for _, c := range targets {
-		f := form{flap: c.FlapCapable(), health: c.HealthCapable(), media: c.MediaNodesCapable()}
+		f := form{flap: c.FlapCapable(), health: c.HealthCapable(), media: c.MediaNodesCapable(), rich: c.RichCapable()}
 		msg, ok := msgs[f]
 		if !ok {
-			msg = surfaceOpMessage(sessionKey, flapOp(c, healthOp(c, mediaOp(c, op))))
+			msg = surfaceOpMessage(sessionKey, flapOp(c, healthOp(c, mediaOp(c, richOp(c, op)))))
 			msgs[f] = msg
 		}
 		g.sendToClient(c, msg)
@@ -212,7 +212,7 @@ func (g *Gateway) sendSurfaceSnapshot(client *Client, sessionKey string) {
 		g.sendToClient(client, surfaceOpMessage(sessionKey, &surface.Op{Op: surface.OpSnapshot}))
 		return
 	}
-	g.sendToClient(client, surfaceOpMessage(sessionKey, flapOp(client, healthOp(client, mediaOp(client, g.surface.Store().Snapshot(sessionKey))))))
+	g.sendToClient(client, surfaceOpMessage(sessionKey, flapOp(client, healthOp(client, mediaOp(client, richOp(client, g.surface.Store().Snapshot(sessionKey)))))))
 }
 
 // handleClientHello records a rich client's capabilities and, when it
@@ -251,6 +251,9 @@ func (g *Gateway) handleClientHello(client *Client, msg *protocol.ClientHello) {
 	client.setFlapCapable(hasCapability(msg.Capabilities, protocol.CapabilitySurfaceFlapV1))
 	// Sliders, playheads and icon buttons as stored (rich_client_media_nodes.go).
 	client.setMediaNodesCapable(hasCapability(msg.Capabilities, protocol.CapabilitySurfaceMediaV1))
+	// Tile details, row thumbnails and compact charts as stored
+	// (rich_client_rich_nodes.go).
+	client.setRichCapable(hasCapability(msg.Capabilities, protocol.CapabilitySurfaceRichV1))
 	// Pages only add to the home screen: they mean nothing without it.
 	client.setHomePagesCapable(pages)
 	// Saved views are the owner's, like the home screen.

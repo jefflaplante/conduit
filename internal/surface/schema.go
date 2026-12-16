@@ -186,8 +186,9 @@ var specs = map[string]nodeSpec{
 
 	// Content
 	"text": {props: map[string]propSpec{
-		"value":  longText(true),
-		"style":  enum("display", "title", "body", "caption", "mono", "label"),
+		"value": longText(true),
+		// "chip" is a small boxed label (rich_nodes.go).
+		"style":  enum("display", "title", "body", "caption", "mono", "label", TextStyleChip),
 		"size":   enum("xs", "s", "m", "l", "xl"),
 		"weight": enum("regular", "medium", "bold"),
 		"italic": boolean(),
@@ -262,7 +263,8 @@ var specs = map[string]nodeSpec{
 	}},
 	// A symbol the client draws in its own style, chosen by name.
 	"icon": {props: map[string]propSpec{
-		"name":  reqEnum(WeatherIcons...),
+		// The weather symbols, and an action button's (rich_nodes.go).
+		"name":  reqEnum(IconNames...),
 		"size":  enum("s", "m", "l", "xl"),
 		"label": str(false), // what it means, for a caption and for assistive technology
 	}},
@@ -275,6 +277,8 @@ var specs = map[string]nodeSpec{
 		"unit":       str(false),
 		"style":      enum("arc", "ring", "bar"),
 		"sig_digits": sigDigitsProp,
+		// The text inside a ring, in place of the number (rich_nodes.go).
+		"center": gaugeCenterProp,
 	}},
 	// `playhead` lets the client move the bar itself (media_nodes.go).
 	"progress": {props: map[string]propSpec{
@@ -290,15 +294,21 @@ var specs = map[string]nodeSpec{
 	}},
 	// `range` and `reference` are the health additions (health_nodes.go).
 	"chart": {props: map[string]propSpec{
-		"kind":     enum("line", "area", "bar", "range"),
-		"title":    str(false),
-		"x_labels": {kind: kindStrings},
+		// "dots", a series' own kind, `highlight`, `axis` and `legend` are
+		// the compact-chart additions (rich_nodes.go).
+		"kind":      enum("line", "area", "bar", "range", ChartKindDots),
+		"highlight": intRng(0, 1999),
+		"axis":      boolean(),
+		"legend":    boolean(),
+		"title":     str(false),
+		"x_labels":  {kind: kindStrings},
 		"series": objects(true, map[string]propSpec{
 			"name":   str(false),
 			"values": {kind: kindNumbers},
 			"low":    {kind: kindNumbers},
 			"high":   {kind: kindNumbers},
 			"tone":   tone(),
+			"kind":   enum(seriesKinds...),
 		}),
 		"reference": object(false, map[string]propSpec{
 			"value": num(true),
@@ -403,6 +413,9 @@ var specs = map[string]nodeSpec{
 		"style": enum(ActionStyleSquare, ActionStyleRound),
 		"on":    boolean(),
 		"icon":  enum(ActionIcons...),
+		// In a plugin's tile: the button opens one of the plugin's
+		// sheets (rich_nodes.go).
+		"sheet": {kind: kindListSheet},
 	}},
 	// A value the user drags, given to a plugin's tool (media_nodes.go).
 	"slider": sliderNodeSpec,
@@ -667,6 +680,9 @@ func (v *validator) node(n Node, path string, depth int) error {
 		if err := validateChart(n, path); err != nil {
 			return err
 		}
+		if err := validateRichChart(n, path); err != nil {
+			return err
+		}
 	case "rings":
 		if err := validateRings(n, path); err != nil {
 			return err
@@ -688,6 +704,9 @@ func (v *validator) node(n Node, path string, depth int) error {
 	}
 	if typ == "action" {
 		if err := validateFormUse(n, path); err != nil {
+			return err
+		}
+		if err := validateActionSheet(n, path); err != nil {
 			return err
 		}
 	}

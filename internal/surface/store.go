@@ -57,6 +57,11 @@ type Widget struct {
 	// Span is set only on home tiles: how many columns of the home grid
 	// the tile takes (1 to MaxHomeSpan; 0 = the client's default, one).
 	Span int `json:"span,omitempty"`
+	// Detail is set only on a home tile or sheet the gateway draws from a
+	// plugin's view: a short line at the right of the tile's header
+	// (rich_nodes.go). A value from anyone else is dropped. Clients that
+	// did not declare surface.rich.v1 are never sent it.
+	Detail string `json:"detail,omitempty"`
 	// Refresh is set only on home tiles: how often the gateway re-runs the
 	// agent to bring the tile up to date (see home.go).
 	Refresh *Refresh `json:"refresh,omitempty"`
@@ -356,8 +361,17 @@ func (s *Store) Apply(sessionKey string, op *Op) (*Stats, error) {
 			return nil, err
 		}
 		stats = vs
+		detail := ""
+		if op.PluginDraw != "" {
+			detail = CleanWidgetDetail(w.Detail)
+		} else if prev := st.widgets[w.ID]; prev != nil {
+			// Only the plugin drawer writes it; anyone else's put (the
+			// user's own change, restated) keeps what the tile has.
+			detail = prev.Detail
+		}
 		st.widgets[w.ID] = &Widget{
-			ID: w.ID, Title: w.Title, Slot: w.Slot, Order: w.Order, Page: w.Page, Hidden: w.Hidden, Span: w.Span,
+			Detail: detail,
+			ID:     w.ID, Title: w.Title, Slot: w.Slot, Order: w.Order, Page: w.Page, Hidden: w.Hidden, Span: w.Span,
 			Dismissed: w.Dismissed, Shared: w.Shared,
 			Refresh: w.Refresh, UpdatedAt: s.stamp(), Root: w.Root, Fields: w.Fields,
 		}

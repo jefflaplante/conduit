@@ -124,10 +124,10 @@ func (g *Gateway) deliverHomeOp(ch surface.HomeChange) int {
 	// journal additions draws it. Each is built once.
 	// The same for the health nodes (surface.LegacyHealthOp) and the media
 	// nodes (surface.LegacyMediaOp).
-	type form struct{ paged, list, journal, flap, health, media bool }
+	type form struct{ paged, list, journal, flap, health, media, rich bool }
 	built := map[form]interface{}{}
 	for _, c := range targets {
-		f := form{paged: c.HomePagesCapable(), list: c.ListCapable(), journal: c.JournalCapable(), flap: c.FlapCapable(), health: c.HealthCapable(), media: c.MediaNodesCapable()}
+		f := form{paged: c.HomePagesCapable(), list: c.ListCapable(), journal: c.JournalCapable(), flap: c.FlapCapable(), health: c.HealthCapable(), media: c.MediaNodesCapable(), rich: c.RichCapable()}
 		msg, ok := built[f]
 		if !ok {
 			op := ch.Legacy
@@ -140,7 +140,7 @@ func (g *Gateway) deliverHomeOp(ch surface.HomeChange) int {
 			if !f.journal {
 				op = surface.LegacyListOp(op)
 			}
-			msg = homeOpMessage(flapOp(c, healthOp(c, mediaOp(c, op))))
+			msg = homeOpMessage(flapOp(c, healthOp(c, mediaOp(c, richOp(c, op)))))
 			built[f] = msg
 		}
 		g.sendToClient(c, msg)
@@ -175,7 +175,7 @@ func (g *Gateway) sendHomeSnapshot(client *Client) {
 	if !client.JournalCapable() {
 		snap = surface.LegacyListOp(snap)
 	}
-	g.sendToClient(client, homeOpMessage(flapOp(client, healthOp(client, mediaOp(client, snap)))))
+	g.sendToClient(client, homeOpMessage(flapOp(client, healthOp(client, mediaOp(client, richOp(client, snap))))))
 }
 
 // handleSurfaceDismiss closes a home tile the user closed in the client.
@@ -309,7 +309,7 @@ func (s homeStore) LoadHome() ([]*surface.Widget, error) {
 	if db == nil {
 		return nil, errors.New("the gateway database is not open")
 	}
-	rows, err := db.Query(`SELECT id, title, ord, hidden, refresh_every, refresh_instructions, updated_at, root, span, dismissed, page, fields, shared
+	rows, err := db.Query(`SELECT id, title, ord, hidden, refresh_every, refresh_instructions, updated_at, root, span, dismissed, page, fields, shared, detail
 		FROM surface_home_widgets WHERE principal = 'owner' ORDER BY id`)
 	if err != nil {
 		return nil, err
@@ -327,7 +327,7 @@ func (s homeStore) LoadHome() ([]*surface.Widget, error) {
 			page         sql.NullString
 			fields       sql.NullString
 		)
-		if err := rows.Scan(&w.ID, &w.Title, &w.Order, &hidden, &every, &instr, &w.UpdatedAt, &root, &w.Span, &dismissed, &page, &fields, &shared); err != nil {
+		if err := rows.Scan(&w.ID, &w.Title, &w.Order, &hidden, &every, &instr, &w.UpdatedAt, &root, &w.Span, &dismissed, &page, &fields, &shared, &w.Detail); err != nil {
 			return nil, err
 		}
 		w.Page = page.String
@@ -406,9 +406,9 @@ func saveHomeTiles(tx *sql.Tx, widgets []*surface.Widget) error {
 			return fmt.Errorf("tile %s: %w", w.ID, err)
 		}
 		if _, err := tx.Exec(`INSERT INTO surface_home_widgets
-			(id, title, ord, hidden, refresh_every, refresh_instructions, updated_at, root, span, dismissed, page, fields, principal, shared)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'owner', ?)`,
-			w.ID, w.Title, w.Order, hidden, every, instr, w.UpdatedAt, string(root), w.Span, dismissed, page, fields, shared); err != nil {
+			(id, title, ord, hidden, refresh_every, refresh_instructions, updated_at, root, span, dismissed, page, fields, principal, shared, detail)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'owner', ?, ?)`,
+			w.ID, w.Title, w.Order, hidden, every, instr, w.UpdatedAt, string(root), w.Span, dismissed, page, fields, shared, w.Detail); err != nil {
 			return fmt.Errorf("tile %s: %w", w.ID, err)
 		}
 	}

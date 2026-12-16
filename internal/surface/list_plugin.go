@@ -273,6 +273,11 @@ func checkListPlugins(root Node, drawer string) error {
 				err = verr(path+".sheet", "is only for a tile the gateway draws from a plugin's view: a row there opens another view of the same plugin")
 			}
 		})
+		walkActionSheets(root, func(_ Node, path string) {
+			if err == nil {
+				err = verr(path+".sheet", "is only for a tile the gateway draws from a plugin's view: a button there opens another view of the same plugin")
+			}
+		})
 	}
 	return err
 }

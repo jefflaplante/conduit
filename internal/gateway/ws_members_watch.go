@@ -100,6 +100,9 @@ func (g *Gateway) gatewayInfo(client *Client) *protocol.GatewayInfo {
 		info.Supports = append(info.Supports, protocol.CapabilitySurfaceFlapV1)
 		// Sliders, playheads and icon buttons (rich_client_media_nodes.go).
 		info.Supports = append(info.Supports, protocol.CapabilitySurfaceMediaV1)
+		// Tile details, row thumbnails, sheet buttons and compact charts
+		// (rich_client_rich_nodes.go).
+		info.Supports = append(info.Supports, protocol.CapabilitySurfaceRichV1)
 	}
 	// Cameras (cameras.go): owner connections, when the relay is on.
 	if g.camerasOffered(client) {

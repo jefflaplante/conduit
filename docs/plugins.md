@@ -213,6 +213,10 @@ An optional `"span": 2` (1 to 4) is how many columns wide the tile starts
 on a wide layout. It applies when the tile is first put on the home
 screen; after that the width is the owner's to change.
 
+An optional `"detail": "2 rooms"` is a short line (at most 40 characters,
+kept as one line) for the right of the tile's or sheet's header. It
+changes like the scene: a draw that gives a new detail rewrites the tile.
+
 stdin:
 
 ```json
@@ -585,6 +589,51 @@ is sent plain buttons and a still bar.
   icon-only round button, filled in with `on: true`. The `label` is what
   assistive technology reads and what an older client shows, so it must
   say what the button does.
+
+### Header details, thumbnails and buttons that open sheets
+
+More a tile or a sheet can show (rich-client.md, Tile details, thumbnails
+and compact charts). All of it reaches every client: one that did not
+declare `surface.rich.v1` is sent the nearest thing it draws.
+
+```json
+{"ok": true, "title": "Rooms", "detail": "2 rooms", "root": {"type": "stack", "children": [
+  {"type": "stack", "axis": "h", "children": [
+    {"type": "icon", "name": "speaker", "size": "s", "tone": "accent"},
+    {"type": "text", "value": "KITCHEN", "style": "chip", "tone": "accent"}]},
+  {"type": "stack", "axis": "h", "children": [
+    {"type": "action", "action_id": "move", "label": "Move music…", "tone": "accent",
+     "sheet": {"view": "rooms_sheet", "args": {"mode": "move"}}},
+    {"type": "action", "action_id": "group", "label": "Group…",
+     "sheet": {"view": "rooms_sheet", "args": {"mode": "group"}}}]},
+  {"type": "list", "items": [
+    {"id": "t1", "title": "Paper Lanterns", "subtitle": "The Tin Kites",
+     "image": {"url": "https://covers.example.com/a.jpg", "alt": "Cover"},
+     "lead": "7:30", "value": "3:42", "value_detail": "11 plays"}]}]}}
+```
+
+- `detail` beside `title` in the view's answer is the header line (see
+  `view <name>`).
+- A list item's `image` is a thumbnail, by `url` only, fetched and stored
+  under the rules of Images below; one that cannot be fetched leaves the
+  row without it. Thumbnails count toward the 24 pictures of a scene.
+- `lead` (at most 16 characters) is a column before the title, `value`
+  and `value_detail` (at most 24 each) a figure at the right over a
+  quieter line. Older clients are shown them in `meta` and the subtitle.
+- An `action` with `sheet` opens a sheet view of the plugin, exactly as a
+  row with `sheet` does (Sheets below): the view must be one the manifest
+  marks `"sheet": true`, the arguments are fixed, and such a button takes
+  no `plugin`, `form` or `confirm`. An older client is sent the buttons
+  as rows of a list, which open the same sheets.
+- `style: "chip"` on a `text` is a small boxed label in the node's tone.
+  An `icon` node takes the action icon names (`speaker`, `speaker-mute`
+  and the rest of Sliders, playheads and icon buttons) as well as the
+  weather symbols.
+- A `gauge` of style `ring` takes `center` `{value, label}` for the text
+  inside it; a `chart` takes kind `dots`, a `kind` per series,
+  `highlight` (the index of the one point to bring out) and
+  `axis: false` and `legend: false`; a `progress` bar is drawn in its
+  `tone`.
 
 ### Images
 

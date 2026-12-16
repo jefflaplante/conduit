@@ -85,7 +85,13 @@ func resolveImage(ctx context.Context, importer ImageImporter, img Node) error {
 	if id, _ := img["id"].(string); id != "" {
 		label = "image " + id
 	}
-	if _, isNode := img["type"]; !isNode {
+	_, isNode := img["type"]
+	_, named := img["name"]
+	if !isNode && !named {
+		// A list row's thumbnail (rich_nodes.go): an html node's picture
+		// always has a name.
+		label = "list item image"
+	} else if !isNode {
 		// A picture of an html node, shown with <img src="media:NAME">.
 		name, _ := img["name"].(string)
 		if !ValidID(name) {
@@ -193,6 +199,18 @@ func walkImageMap(m map[string]interface{}, depth int, fn func(Node) error) erro
 			}
 		}
 		return nil
+	}
+	if typ == "list" {
+		// A row's thumbnail is stored like an image node.
+		for _, it := range asObjects(m["items"]) {
+			img, ok := it["image"].(map[string]interface{})
+			if !ok {
+				continue
+			}
+			if err := fn(img); err != nil {
+				return err
+			}
+		}
 	}
 	for _, child := range m {
 		if err := walkImages(child, depth+1, fn); err != nil {

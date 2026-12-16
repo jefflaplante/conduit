@@ -27,12 +27,17 @@ const CapabilitySurfaceSheetV1 = "surface.sheet.v1"
 // on WidgetID: one of a plugin's tiles, or a sheet this connection holds
 // open. The row's own `sheet` says what is drawn; the frame carries no
 // view and no arguments. Always answered with a SurfaceSheet.
+//
+// A client that declared surface.rich.v1 opens the sheet of a button (an
+// action node with `sheet`) by giving ActionID, the button's action_id,
+// with no NodeID or ItemID.
 type SurfaceSheetOpen struct {
 	BaseMessage
 	Scope     string `json:"scope,omitempty"` // "home"
 	WidgetID  string `json:"widget_id"`
 	NodeID    string `json:"node_id"`
 	ItemID    string `json:"item_id"`
+	ActionID  string `json:"action_id,omitempty"`
 	RequestID string `json:"request_id"`
 }
 

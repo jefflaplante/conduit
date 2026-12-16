@@ -430,6 +430,41 @@ the canvas and pinned widgets of a session, the home screen (ops and
 snapshots), a member's home screen, and the `surface_sheet` that opens a
 sheet.
 
+### Tile details, thumbnails and compact charts
+
+Additions that let a page of tiles read like a designed page rather than
+a stack of lists. A client says it draws them by declaring
+`surface.rich.v1` in `client_hello`; the gateway lists it in
+`gateway_info.supports` whenever the surface is on
+(`surface/rich_nodes.go`, `gateway/rich_client_rich_nodes.go`).
+
+| Where | Addition | A client without `surface.rich.v1` is sent |
+|---|---|---|
+| a widget | `detail`: a string of at most 40 characters, drawn at the right of the tile's header, quieter than the title. Set only on tiles and sheets the gateway draws from a plugin's view (the view's `detail`) | the widget without it |
+| `list` item | `image` `{url, alt}` (the agent may give `path` instead): a square thumbnail before the title. The gateway stores the picture and adds `media`, `media_type`, `w`, `h`, as for an `image` node | the row without it |
+| `list` item | `lead`: at most 16 characters before the title, and before the thumbnail when there is one, in its own column (a time) | `lead` as the `meta` when the row has none, else at the start of the subtitle |
+| `list` item | `value` and `value_detail`: at most 24 characters each, at the right of the row, the value over the quieter detail ("420 kcal" over "18 g P"). `value_detail` needs `value`. A row may have a `meta` too; it is drawn above them | `value · value_detail` as the `meta` when the row has none, else at the end of the subtitle |
+| `action` | `sheet` `{view, args}`: the button opens one of the plugin's sheets, like a list row's `sheet`. Plugin tiles and sheets only; not with `plugin`, `mqtt`, `form` or `confirm` | a `list` with one row per button (`id` the button's `action_id`, `title` its label, the same `sheet`); buttons side by side share one list, whose id is `sheets.<first action_id>` |
+| `text` | `style: "chip"`: a small boxed label in the node's tone | `style: "label"` |
+| `icon` | `name` also takes the action icons (`speaker`, `speaker-mute`, `play`, …) | the node left out |
+| `gauge` | `center` `{value, label?}`: the text inside a ring, in place of the number ("860" over "kcal left") | the gauge without it; one that has no `label` is labelled "860 kcal left" |
+| `chart` | `kind: "dots"`: one dot per point | `kind: "line"` |
+| `chart` | series `kind` (`line`, `area`, `bar`, `dots`): that series drawn its own way over the chart's (bars for the days, dots for a second reading). Not in a `range` chart | the series in the chart's kind |
+| `chart` | `highlight`: the index (from 0) of the one point drawn in each series' tone; the others are drawn quieter | every point alike |
+| `chart` | `axis: false`, `legend: false`: leave out the axis labels and grid, the legend | both drawn |
+| `progress` | `tone` (accepted on every node, always) colours the bar | unchanged: older clients ignore it |
+
+A client with both `surface.rich.v1` and `surface.sheet.v1` opens a
+button's sheet by sending `surface_sheet_open` with `action_id` (the
+button's) and no `node_id` or `item_id`. A client without
+`surface.rich.v1` opens the row it was sent in the usual way, with the
+list's id and the row's id: the gateway finds the button behind it.
+
+The legacy form is applied wherever a scene goes out, innermost of the
+forms for `surface.media.v1`, `surface.health.v1` and `surface.flap.v1`,
+so a gauge that stands in for a ring or a line chart that stands in for a
+range carries none of these properties either.
+
 ### Checklists
 
 A `checklist` node is a to-do list: `items` of `{id, label, done?, detail?,
@@ -559,7 +594,7 @@ home screen only.
 
 | Frame | Direction | Body |
 |-------|-----------|------|
-| `surface_sheet_open` | client → gateway | `{scope: "home", widget_id, node_id, item_id, request_id}`: the row, on one of a plugin's tiles or on a sheet this connection holds open. No view and no arguments: the gateway reads them from the row it stored. |
+| `surface_sheet_open` | client → gateway | `{scope: "home", widget_id, node_id, item_id, request_id}`: the row, on one of a plugin's tiles or on a sheet this connection holds open. No view and no arguments: the gateway reads them from the row it stored. A client with `surface.rich.v1` opens a button's sheet with `{scope: "home", widget_id, action_id, request_id}` instead (Tile details, thumbnails and compact charts). |
 | `surface_sheet` | gateway → client | Always sent in answer. `{request_id, ok: true, sheet_id, widget, item_states?}` with the sheet as it stands, encoded as in a home `widget.put`; or `{request_id, ok: false, code, message}`. |
 | `surface_sheet_close` | client → gateway | `{sheet_id}`. Not answered. |
 
@@ -2637,7 +2672,7 @@ All frames share the existing envelope (`type`, `id`, `timestamp`).
 | Frame | Direction | Purpose |
 |---|---|---|
 | `chat_message` | client → gateway | The existing chat frame; rich clients may add `attachments: [media id, ...]` (see Images from the user). |
-| `client_hello` | client → gateway | `{client, version, capabilities:["surface.v1"], session_key?, templates?, nodes?, tools?}`. Capabilities: `surface.v1` (the surface), `surface.health.v1` (draws `rings`, `spans`, range charts and reference lines: see Rings, spans and range charts), `surface.media.v1` (draws `slider`, a progress bar's `playhead`, and icon and round buttons: see Media controls), `surface.home.v1` (the home screen), `surface.home.pages.v1` (the home screen as pages; see Pages), `surface.views.v1` (saved views; see Saved views), `surface.list.v1` (actions on list rows of home tiles; see Row actions), `surface.sheet.v1` (rows of a plugin's tile that open a sheet; see Sheets under Lists), `session.info.v1` (`session_info`), `entities` (home device state and commands; owner connections, and a member's with home on, home devices running and at least one grant: see Member home screen and devices), `shared.v1` (the household space and Relay: see Household space and Relay), `threads.v1` (the synced thread list: see Threads). Clients that never send it get the plain chat protocol. |
+| `client_hello` | client → gateway | `{client, version, capabilities:["surface.v1"], session_key?, templates?, nodes?, tools?}`. Capabilities: `surface.v1` (the surface), `surface.health.v1` (draws `rings`, `spans`, range charts and reference lines: see Rings, spans and range charts), `surface.media.v1` (draws `slider`, a progress bar's `playhead`, and icon and round buttons: see Media controls), `surface.rich.v1` (draws a tile's header `detail`, row thumbnails and columns, buttons that open sheets, chips, a ring's centre text and compact charts: see Tile details, thumbnails and compact charts), `surface.home.v1` (the home screen), `surface.home.pages.v1` (the home screen as pages; see Pages), `surface.views.v1` (saved views; see Saved views), `surface.list.v1` (actions on list rows of home tiles; see Row actions), `surface.sheet.v1` (rows of a plugin's tile that open a sheet; see Sheets under Lists), `session.info.v1` (`session_info`), `entities` (home device state and commands; owner connections, and a member's with home on, home devices running and at least one grant: see Member home screen and devices), `shared.v1` (the household space and Relay: see Household space and Relay), `threads.v1` (the synced thread list: see Threads). Clients that never send it get the plain chat protocol. |
 | `surface_op` | gateway → client | `{session_key, scope?, op, rev, ...}`; `op` is `canvas.set`, `canvas.patch`, `canvas.clear`, `widget.put`, `widget.patch`, `widget.remove`, `widget.clear` or `snapshot`, and on the home scope `home.pages` (clients with `surface.home.pages.v1` only) and `item.state` (clients with `surface.list.v1` only; they also get `item_states` on a home `snapshot` and `widget.put`: see Row actions). |
 | `surface_sync` | client → gateway | Ask for a `snapshot` (`scope: "home"` for the home screen). Send it after learning the session key and whenever `rev` skips. |
 | `surface_event` | client → gateway | `{action_id, widget_id?, request_id?}`: the user activated an `action` node. |

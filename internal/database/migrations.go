@@ -457,6 +457,14 @@ func GetMigrations() []Migration {
 			Name:    "create_settings",
 			Func:    addSettings,
 		},
+		{
+			// A plugin tile's header detail (migration_tile_detail.go):
+			// surface_home_widgets.detail. Additive and replay-safe;
+			// applied by its own schema_migrations row.
+			Version: 28,
+			Name:    "add_surface_home_widgets_detail",
+			Func:    addHomeWidgetDetail,
+		},
 	}
 }
 

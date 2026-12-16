@@ -127,8 +127,14 @@ func (g *Gateway) handleSurfaceSheetOpen(ctx context.Context, client *Client, ms
 		refuse(protocol.ItemCodeForbidden, "This connection cannot open sheets")
 		return
 	}
-	if (msg.Scope != "" && msg.Scope != surface.HomeScope) || !surface.ValidID(msg.WidgetID) ||
-		!surface.ValidID(msg.NodeID) || !surface.ValidID(msg.ItemID) {
+	// A row is named by its list and item, a button (an action node with
+	// `sheet`, surface/rich_nodes.go) by its action id alone.
+	byButton := msg.ActionID != ""
+	named := surface.ValidID(msg.NodeID) && surface.ValidID(msg.ItemID)
+	if byButton {
+		named = surface.ValidID(msg.ActionID) && msg.NodeID == "" && msg.ItemID == ""
+	}
+	if (msg.Scope != "" && msg.Scope != surface.HomeScope) || !surface.ValidID(msg.WidgetID) || !named {
 		refuse(protocol.ItemCodeInvalid, "Malformed request")
 		return
 	}
@@ -156,7 +162,14 @@ func (g *Gateway) handleSurfaceSheetOpen(ctx context.Context, client *Client, ms
 		refuse(surface.ItemCodeUnknownItem, "That sheet is not open here")
 		return
 	}
-	decl, ok := surface.ListItemSheet(w.Root, msg.NodeID, msg.ItemID)
+	var decl surface.ListSheet
+	if byButton {
+		decl, ok = surface.ActionSheet(w.Root, msg.ActionID)
+	} else if decl, ok = surface.ListItemSheet(w.Root, msg.NodeID, msg.ItemID); !ok {
+		// The row a button is to a client without surface.rich.v1
+		// (surface/rich_legacy.go): its item id is the button's action id.
+		decl, ok = surface.LegacySheetRow(w.Root, msg.NodeID, msg.ItemID)
+	}
 	if !ok {
 		refuse(protocol.ItemCodeNoSheet, "That row opens nothing")
 		return
@@ -198,7 +211,7 @@ func (g *Gateway) handleSurfaceSheetOpen(ctx context.Context, client *Client, ms
 	op := g.withItemStates(&surface.Op{Op: surface.OpWidgetPut, Widget: sw})
 	// As this connection draws it, like every later op on the sheet
 	// (deliverHomeOp).
-	op = flapOp(client, healthOp(client, mediaOp(client, op)))
+	op = flapOp(client, healthOp(client, mediaOp(client, richOp(client, op))))
 	var err error
 	if res.Widget, err = json.Marshal(op.Widget); err != nil {
 		g.releaseSheet(client.ID, id)

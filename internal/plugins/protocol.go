@@ -154,8 +154,11 @@ type ViewResult struct {
 	Title string          `json:"title,omitempty"`
 	Root  json.RawMessage `json:"root,omitempty"`
 	// Span is how many columns wide the tile starts, 1 to 4. Optional.
-	Span  int    `json:"span,omitempty"`
-	Error string `json:"error,omitempty"`
+	Span int `json:"span,omitempty"`
+	// Detail is a short line for the right of the tile's header ("2
+	// rooms", "today"), at most 40 characters. Optional.
+	Detail string `json:"detail,omitempty"`
+	Error  string `json:"error,omitempty"`
 }
 
 // ParseManifest decodes and checks a manifest for the plugin called name.

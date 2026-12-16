@@ -247,9 +247,9 @@ func (g *Gateway) drawDirtyPluginTiles(ctx context.Context) {
 // drawPluginTile draws one tile: the plugin's view, or a short note of
 // why it cannot be shown. It returns that reason.
 func (g *Gateway) drawPluginTile(ctx context.Context, t pluginTile) error {
-	title, root, span, why := g.renderPluginView(ctx, t)
+	title, detail, root, span, why := g.renderPluginView(ctx, t)
 	if why == nil {
-		why = g.putPluginTile(t, title, root, span)
+		why = g.putPluginTile(t, title, detail, root, span)
 		if why == nil {
 			return nil
 		}
@@ -257,7 +257,7 @@ func (g *Gateway) drawPluginTile(ctx context.Context, t pluginTile) error {
 	}
 	note := surface.Node{"type": "text", "style": "caption",
 		"value": clipRunes(fmt.Sprintf("%s: %v", t.plugin, why), 1000)}
-	if err := g.putPluginTile(t, title, note, span); err != nil {
+	if err := g.putPluginTile(t, title, "", note, span); err != nil {
 		g.logger.Error("plugin tile could not be drawn", "component", "plugins", "tile", t.id, "error", err)
 	}
 	return why
@@ -267,10 +267,10 @@ func (g *Gateway) drawPluginTile(ctx context.Context, t pluginTile) error {
 // the plugin is loaded, declares the view, and every tool the view's rows
 // call is one it registers. The scene comes back with its pictures
 // resolved.
-func (g *Gateway) renderPluginView(ctx context.Context, t pluginTile) (title string, root surface.Node, span int, err error) {
+func (g *Gateway) renderPluginView(ctx context.Context, t pluginTile) (title, detail string, root surface.Node, span int, err error) {
 	title = t.view
 	if !t.p.Loaded() {
-		return title, nil, 0, fmt.Errorf("the plugin is not loaded: %v", t.p.Err)
+		return title, "", nil, 0, fmt.Errorf("the plugin is not loaded: %v", t.p.Err)
 	}
 	for _, v := range t.p.Manifest.Views {
 		if v.Name == t.view && v.Title != "" {
@@ -278,37 +278,37 @@ func (g *Gateway) renderPluginView(ctx context.Context, t pluginTile) (title str
 		}
 	}
 	if !t.p.HasView(t.view) {
-		return title, nil, 0, fmt.Errorf("the plugin declares no view %q", t.view)
+		return title, "", nil, 0, fmt.Errorf("the plugin declares no view %q", t.view)
 	}
 	if t.p.SheetView(t.view) != t.sheet {
 		if t.sheet {
-			return title, nil, 0, fmt.Errorf("the view %q is not a sheet", t.view)
+			return title, "", nil, 0, fmt.Errorf("the view %q is not a sheet", t.view)
 		}
-		return title, nil, 0, fmt.Errorf("the view %q is a sheet, opened from a row of another tile: it cannot be a tile (plugins.entries[].tiles)", t.view)
+		return title, "", nil, 0, fmt.Errorf("the view %q is a sheet, opened from a row of another tile: it cannot be a tile (plugins.entries[].tiles)", t.view)
 	}
 	vctx, cancel := context.WithTimeout(ctx, time.Duration(t.p.Entry.Timeout())*time.Second+pluginTileDrawTimeout)
 	defer cancel()
 	res, err := t.p.View(vctx, t.view, t.args)
 	if err != nil {
-		return title, nil, 0, err
+		return title, "", nil, 0, err
 	}
 	if !res.OK {
-		return title, nil, 0, fmt.Errorf("%s", res.Error)
+		return title, "", nil, 0, fmt.Errorf("%s", res.Error)
 	}
 	if res.Title != "" {
 		title = clipRunes(res.Title, 120)
 	}
 	if err := json.Unmarshal(res.Root, &root); err != nil || root == nil {
-		return title, nil, 0, fmt.Errorf("the view's root is not a JSON object")
+		return title, "", nil, 0, fmt.Errorf("the view's root is not a JSON object")
 	}
 	for _, c := range surface.ListPluginTools(root) {
 		if _, ok := t.p.EnabledTool(c.Tool); !ok {
-			return title, nil, 0, fmt.Errorf("%s calls tool %q, which the plugin does not register", c.Path, c.Tool)
+			return title, "", nil, 0, fmt.Errorf("%s calls tool %q, which the plugin does not register", c.Path, c.Tool)
 		}
 	}
 	for _, c := range surface.ListSheetViews(root) {
 		if !t.p.SheetView(c.Tool) {
-			return title, nil, 0, fmt.Errorf("%s opens the view %q, which the plugin does not declare as a sheet", c.Path, c.Tool)
+			return title, "", nil, 0, fmt.Errorf("%s opens the view %q, which the plugin does not declare as a sheet", c.Path, c.Tool)
 		}
 	}
 	// Pictures are fetched into the media store (plugin_tiles_images.go);
@@ -318,15 +318,17 @@ func (g *Gateway) renderPluginView(ctx context.Context, t pluginTile) (title str
 	if res.Span >= 1 && res.Span <= surface.MaxHomeSpan {
 		span = res.Span
 	}
-	return title, root, span, nil
+	// A short line for the tile's header (surface/rich_nodes.go).
+	detail = surface.CleanWidgetDetail(res.Detail)
+	return title, detail, root, span, nil
 }
 
 // putPluginTile stores the tile unless it already shows exactly this.
-func (g *Gateway) putPluginTile(t pluginTile, title string, root surface.Node, span int) error {
-	if w, ok := g.surface.HomeWidget(t.id); ok && w.Title == title && sameNode(w.Root, root) {
+func (g *Gateway) putPluginTile(t pluginTile, title, detail string, root surface.Node, span int) error {
+	if w, ok := g.surface.HomeWidget(t.id); ok && w.Title == title && w.Detail == detail && sameNode(w.Root, root) {
 		return nil
 	}
-	w := &surface.Widget{ID: t.id, Title: title, Root: root}
+	w := &surface.Widget{ID: t.id, Title: title, Detail: detail, Root: root}
 	if _, exists := g.surface.HomeWidget(t.id); !exists && !t.sheet {
 		// A new tile starts on the entry's page, in the entry's order,
 		// as wide as its view asks. Afterwards its place and width are

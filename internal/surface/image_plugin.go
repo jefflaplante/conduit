@@ -20,8 +20,8 @@ import (
 //   - the importer is the caller's, so the gateway can remember what each
 //     address gave and not fetch it again at every redraw.
 
-// ResolvePluginImages prepares every image node under root, and every
-// picture of an html node, for delivery. It changes root in place and
+// ResolvePluginImages prepares every image node under root, every picture
+// of an html node and every list row's thumbnail, for delivery. It changes root in place and
 // returns the scene to store (root, or what stands in for a root that is
 // itself a picture that could not be shown) with the reason for each
 // picture left out.
@@ -57,6 +57,20 @@ func (r *pluginImages) node(n Node, depth int) Node {
 		return n
 	case "html":
 		r.htmlImages(n)
+		return n
+	case "list":
+		// A row's thumbnail (rich_nodes.go). One that cannot be shown is
+		// left out; the row is drawn without it.
+		for _, it := range asObjects(n["items"]) {
+			img, ok := it["image"].(map[string]interface{})
+			if !ok {
+				continue
+			}
+			if err := r.image(img, "list item image"); err != nil {
+				r.errs = append(r.errs, err)
+				delete(it, "image")
+			}
+		}
 		return n
 	}
 	kids, ok := n["children"].([]interface{})
