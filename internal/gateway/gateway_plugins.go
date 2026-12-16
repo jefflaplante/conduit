@@ -7,8 +7,10 @@ import (
 	"strings"
 
 	"conduit/internal/config"
+	"conduit/internal/datadir"
 	"conduit/internal/hoststat"
 	"conduit/internal/plugins"
+	"conduit/internal/sandbox"
 	"conduit/internal/tools"
 	"conduit/internal/tools/types"
 )
@@ -27,7 +29,22 @@ func loadPlugins(cfg *config.Config, reg *tools.Registry, logger *slog.Logger) [
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), pluginLoadTimeout)
 	defer cancel()
-	ps := plugins.Load(ctx, cfg.Plugins, logger)
+	// Plugins with private_data keep a directory under the data directory.
+	// It is off limits to the agent's file tools and, best effort, to Bash,
+	// like members' files (sandbox.DenyTree). This only records the path.
+	dataRoot := ""
+	if dd, err := datadir.New(cfg.DataDir); err != nil {
+		logger.Warn("plugins: no data dir; plugins with private_data will not load", "component", "plugins", "error", err)
+	} else {
+		dataRoot = dd.Root()
+		for _, e := range cfg.Plugins.Entries {
+			if e.PrivateData {
+				sandbox.DenyTree(plugins.PrivateDataRoot(dataRoot))
+				break
+			}
+		}
+	}
+	ps := plugins.Load(ctx, cfg.Plugins, dataRoot, logger)
 	var ts []types.Tool
 	for _, p := range ps {
 		ts = append(ts, p.Tools()...)

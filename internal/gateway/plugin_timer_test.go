@@ -56,7 +56,7 @@ func newTimerHarness(t *testing.T, tick *config.PluginTick) *timerHarness {
 	}
 	h.gw.plugins = plugins.Load(context.Background(), config.PluginsConfig{Entries: []config.PluginEntry{
 		{Name: "acme", Path: path, Env: map[string]string{"ACME_DIR": h.dir}, Tiles: []string{"today"}, Tick: tick},
-	}}, nil)
+	}}, "", nil)
 	h.p = h.gw.plugins[0]
 	if !h.p.Loaded() {
 		t.Fatalf("plugin not loaded: %v", h.p.Err)

@@ -41,7 +41,14 @@ func (e *Error) Error() string {
 // runner runs one plugin's executable.
 type runner struct {
 	entry config.PluginEntry
+	// dataDir is the plugin's private directory ("" = none), passed to it
+	// as CONDUIT_PLUGIN_DATA.
+	dataDir string
 }
+
+// EnvDataDir names the private directory of a plugin whose entry sets
+// private_data.
+const EnvDataDir = "CONDUIT_PLUGIN_DATA"
 
 // checkExecutable refuses a path that is not a regular executable file, or
 // that someone other than its owner may write: whoever can replace the file
@@ -65,7 +72,7 @@ func checkExecutable(path string) error {
 
 // env builds the plugin's environment.
 func (r *runner) env() []string {
-	out := make([]string, 0, len(passEnv)+len(r.entry.Env)+3)
+	out := make([]string, 0, len(passEnv)+len(r.entry.Env)+4)
 	for _, k := range passEnv {
 		if v, ok := os.LookupEnv(k); ok {
 			out = append(out, k+"="+v)
@@ -73,6 +80,9 @@ func (r *runner) env() []string {
 	}
 	for k, v := range r.entry.Env {
 		out = append(out, k+"="+v)
+	}
+	if r.dataDir != "" {
+		out = append(out, EnvDataDir+"="+r.dataDir)
 	}
 	return append(out,
 		"CONDUIT_PLUGIN="+r.entry.Name,

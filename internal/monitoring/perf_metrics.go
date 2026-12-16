@@ -50,6 +50,21 @@ const (
 // a delta.
 var EntityFrameKindLabel = LabelSet{Key: "kind", Values: []string{"snapshot", "delta"}}
 
+// Plugin ingest outcomes, as indexes into IngestOutcomeLabel.
+const (
+	IngestOK = iota
+	IngestInvalid
+	IngestNotAllowed
+	IngestTooLarge
+	IngestRateLimited
+	IngestPluginFailed
+	IngestDraining
+)
+
+// IngestOutcomeLabel is how a POST /api/plugins/<name>/ingest ended.
+var IngestOutcomeLabel = LabelSet{Key: "result", Values: []string{
+	"ok", "invalid", "not_allowed", "too_large", "rate_limited", "plugin_failed", "draining"}}
+
 // FrameTypeOther is the frame type every unlisted type is counted under.
 const FrameTypeOther = "other"
 
@@ -152,6 +167,10 @@ type PerfMetrics struct {
 	MediaGetDuration       *HistogramVec
 	MediaGetBytes          *Counter
 	CameraSnapshotDuration *HistogramVec
+
+	// Plugin ingest (gateway/plugin_ingest.go).
+	PluginIngest      *CounterVec // by result
+	PluginIngestBytes *Counter
 }
 
 // Registry returns the registry the set is registered in.
@@ -242,6 +261,9 @@ func NewPerfMetrics() *PerfMetrics {
 		MediaGetDuration:       r.NewHistogramVec("conduit_media_get_duration_seconds", "Serving GET /api/media/<id>, by outcome", ioBuckets, OutcomeLabel),
 		MediaGetBytes:          r.NewCounter("conduit_media_get_bytes_total", "Image bytes served by GET /api/media/<id>"),
 		CameraSnapshotDuration: r.NewHistogramVec("conduit_camera_snapshot_duration_seconds", "Fetching one camera snapshot, by outcome", ioBuckets, OutcomeLabel),
+
+		PluginIngest:      r.NewCounterVec("conduit_plugin_ingest_total", "Bodies posted to POST /api/plugins/<name>/ingest, by result", IngestOutcomeLabel),
+		PluginIngestBytes: r.NewCounter("conduit_plugin_ingest_bytes_total", "Bytes of accepted bodies handed to a plugin's ingest tool"),
 	}
 }
 

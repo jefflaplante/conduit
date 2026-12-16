@@ -224,6 +224,7 @@ Use `/model <alias>` to switch models. The provider auto-resolves based on the m
 | [Skills System](reference/skills.md) | Creating and using skills |
 | [Plugins](docs/plugins.md) | Standalone programs that add tools: config, security model, the JSON protocol, home tiles and swipe actions |
 | [The bujo plugin](docs/plugin-bujo.md) | A bullet journal for the agent and the home screen: install, tools, tiles, policy |
+| [The vitals plugin](docs/plugin-vitals.md) | Health figures uploaded by the iPhone: install, uploads, the Health page, what the agent may read, policy |
 | [Authentication](reference/authentication.md) | Token and OAuth setup |
 | [Brain & REM Sleep](reference/brain.md) | Cognitive memory system with tiered storage and offline consolidation |
 | [Vecgo (Semantic Search)](reference/vecgo.md) | Vector search with Ollama/OpenAI embeddings — batteries-included setup |

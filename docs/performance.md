@@ -42,6 +42,7 @@ Durations are in seconds. `outcome` is `ok`, `error` or `cancelled`.
 | How expensive is the thread list? | `conduit_thread_snapshot_build_seconds`, `conduit_thread_snapshot_threads` | `outcome` on the first |
 | How expensive is a history page? | `conduit_thread_history_query_seconds`, `conduit_thread_history_rows`, `conduit_thread_history_bytes` | `outcome` on the first |
 | What does the home device pusher cost? | `conduit_entity_push_tick_seconds`, `conduit_entity_push_frames_total`, `conduit_entity_push_bytes_total`, `conduit_entity_push_skipped_clients_total` (clients skipped because their buffer was over half full) | `kind` (`snapshot`, `delta`) on frames and bytes |
+| What do devices upload to plugins? | `conduit_plugin_ingest_total`, `conduit_plugin_ingest_bytes_total` (accepted bodies only) | `result` (`ok`, `invalid`, `not_allowed`, `too_large`, `rate_limited`, `plugin_failed`, `draining`) on the count |
 | How long do pictures take? | `conduit_media_get_duration_seconds`, `conduit_media_get_bytes_total`, `conduit_camera_snapshot_duration_seconds` | `outcome` on the durations |
 
 Is a slow history page the gateway or the path to the client? Compare the

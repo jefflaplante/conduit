@@ -162,7 +162,7 @@ func fakeEntry(t *testing.T, mode string) config.PluginEntry {
 
 func loaded(t *testing.T, e config.PluginEntry) *Plugin {
 	t.Helper()
-	p := New(e)
+	p := New(e, "")
 	if err := p.LoadManifest(context.Background()); err != nil {
 		t.Fatalf("load: %v", err)
 	}
@@ -263,7 +263,7 @@ func TestLoadFailures(t *testing.T) {
 		"big":       "printed more than",
 	} {
 		t.Run(mode, func(t *testing.T) {
-			err := New(fakeEntry(t, mode)).LoadManifest(context.Background())
+			err := New(fakeEntry(t, mode), "").LoadManifest(context.Background())
 			if err == nil || !strings.Contains(err.Error(), want) {
 				t.Fatalf("err = %v, want %q", err, want)
 			}
@@ -278,7 +278,7 @@ func TestManifestTimeout(t *testing.T) {
 	e := fakeEntry(t, "sleep")
 	e.TimeoutSeconds = 1
 	start := time.Now()
-	err := New(e).LoadManifest(context.Background())
+	err := New(e, "").LoadManifest(context.Background())
 	if err == nil || !strings.Contains(err.Error(), "timed out") {
 		t.Fatalf("err = %v", err)
 	}
@@ -292,11 +292,11 @@ func TestExecutableChecks(t *testing.T) {
 	if err := os.Chmod(e.Path, 0o722); err != nil {
 		t.Fatal(err)
 	}
-	if err := New(e).LoadManifest(context.Background()); err == nil || !strings.Contains(err.Error(), "group or others") {
+	if err := New(e, "").LoadManifest(context.Background()); err == nil || !strings.Contains(err.Error(), "group or others") {
 		t.Errorf("writable: %v", err)
 	}
 	e.Path = filepath.Dir(e.Path)
-	if err := New(e).LoadManifest(context.Background()); err == nil || !strings.Contains(err.Error(), "not a regular file") {
+	if err := New(e, "").LoadManifest(context.Background()); err == nil || !strings.Contains(err.Error(), "not a regular file") {
 		t.Errorf("dir: %v", err)
 	}
 }
@@ -308,7 +308,7 @@ func TestToolFilterAndLoad(t *testing.T) {
 	bad.Name = "bad"
 	off := fakeEntry(t, "")
 	off.Name, off.Disabled = "off", true
-	ps := Load(context.Background(), config.PluginsConfig{Entries: []config.PluginEntry{e, bad, off}}, nil)
+	ps := Load(context.Background(), config.PluginsConfig{Entries: []config.PluginEntry{e, bad, off}}, "", nil)
 	if len(ps) != 3 || !ps[0].Loaded() || ps[1].Loaded() || ps[1].Err == nil || ps[2].Loaded() || ps[2].Err != nil {
 		t.Fatalf("load = %+v", ps)
 	}
@@ -321,7 +321,7 @@ func TestToolFilterAndLoad(t *testing.T) {
 	}
 
 	e.Tools = []string{"missing"}
-	if err := New(e).LoadManifest(context.Background()); err == nil || !strings.Contains(err.Error(), "does not declare") {
+	if err := New(e, "").LoadManifest(context.Background()); err == nil || !strings.Contains(err.Error(), "does not declare") {
 		t.Errorf("filter: %v", err)
 	}
 }
@@ -446,5 +446,71 @@ func TestOnChanged(t *testing.T) {
 	}
 	if _, ok := p.EnabledTool("store"); !ok {
 		t.Error("EnabledTool(store)")
+	}
+}
+
+func TestPrivateDataDir(t *testing.T) {
+	e := fakeEntry(t, "ok")
+	e.PrivateData = true
+	// Without a data directory the plugin does not load.
+	if err := New(e, "").LoadManifest(context.Background()); err == nil || !strings.Contains(err.Error(), "private_data") {
+		t.Fatalf("no data root: %v", err)
+	}
+	root := filepath.Join(t.TempDir(), "data")
+	p := New(e, root)
+	if err := p.LoadManifest(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(root, "plugin-data", e.Name)
+	if p.PrivateDir() != want {
+		t.Fatalf("PrivateDir = %q, want %q", p.PrivateDir(), want)
+	}
+	if !contains(p.r.env(), EnvDataDir+"="+want) {
+		t.Fatalf("env = %v", p.r.env())
+	}
+	// A directory someone loosened is tightened at the next load.
+	if err := os.Chmod(want, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := New(e, root).LoadManifest(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Stat(want); err != nil || fi.Mode().Perm() != 0o700 {
+		t.Fatalf("mode = %v %v", fi.Mode().Perm(), err)
+	}
+	// A plain entry gets no directory and no variable.
+	e.PrivateData = false
+	plain := New(e, root)
+	if plain.PrivateDir() != "" {
+		t.Fatal("a plain entry has a private directory")
+	}
+	for _, kv := range plain.r.env() {
+		if strings.HasPrefix(kv, EnvDataDir+"=") {
+			t.Fatalf("a plain entry got %s", kv)
+		}
+	}
+}
+
+func TestIngestTool(t *testing.T) {
+	e := fakeEntry(t, "ok")
+	p := New(e, "")
+	if err := p.LoadManifest(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := p.IngestTool(); ok {
+		t.Fatal("an entry without ingest has an ingest tool")
+	}
+	name := p.Manifest.Tools[0].Name
+	e.Ingest = &config.PluginIngest{Tool: name}
+	p = New(e, "")
+	if err := p.LoadManifest(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if tool, ok := p.IngestTool(); !ok || tool.Name != name {
+		t.Fatalf("IngestTool = %v %v", tool, ok)
+	}
+	e.Ingest = &config.PluginIngest{Tool: "nosuch"}
+	if err := New(e, "").LoadManifest(context.Background()); err == nil || !strings.Contains(err.Error(), "ingest names the tool") {
+		t.Fatalf("an unknown ingest tool loaded: %v", err)
 	}
 }

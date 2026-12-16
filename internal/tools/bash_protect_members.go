@@ -6,11 +6,13 @@ import (
 	"regexp"
 	"strings"
 
+	"conduit/internal/config"
 	"conduit/internal/sandbox"
 )
 
 // Bash and members' own files (multi-user design, phase 2). The file tools
-// refuse <data_dir>/members in code (sandbox.DenyTree). A shell cannot be
+// refuse <data_dir>/members in code (sandbox.DenyTree), and likewise
+// <data_dir>/plugin-data once a plugin entry sets private_data. A shell cannot be
 // confined that way, so this is a best-effort tripwire like
 // protectedPathDenial: a command that names a denied tree (its absolute or
 // canonical path, ~ or $HOME forms, the "<parent>/members" tail, any
@@ -29,12 +31,16 @@ func deniedTreeDenial(command, cwd string) string {
 		return ""
 	}
 	flat := strings.NewReplacer(`"`, "", "'", "", `\`, "").Replace(command)
-	const why = "the command names household members' private files, which the agent may not read or change"
+	const membersWhy = "the command names household members' private files, which the agent may not read or change"
 	if memberPathRe.MatchString(flat) {
-		return why
+		return membersWhy
 	}
 	home := os.Getenv("HOME")
 	for _, t := range trees {
+		why := membersWhy
+		if filepath.Base(t) == config.PluginDataDirName {
+			why = "the command names a plugin's private data, which the agent may not read or change"
+		}
 		spellings := []string{t, filepath.Base(filepath.Dir(t)) + "/" + filepath.Base(t)}
 		if real, err := sandbox.Canonicalize(t); err == nil && real != t {
 			spellings = append(spellings, real)

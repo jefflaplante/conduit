@@ -103,13 +103,16 @@ go build -o ~/conduit-sandbox/bin/conduit ./cmd/gateway
 
 **Rich-client home screen.** `scripts/sandbox/ws-home.py` connects the way
 a rich client's home screen does (`surface.v1`, `surface.home.v1`,
-`surface.home.pages.v1`, `surface.list.v1`, `surface.list.v2`). It needs
+`surface.home.pages.v1`, `surface.list.v1`, `surface.list.v2`,
+`surface.health.v1`). It needs
 `pip install websocket-client`.
 
 ```sh
 scripts/sandbox/ws-home.py --dir ~/conduit-sandbox tiles          # plugin tiles, their page, rows and buttons
 scripts/sandbox/ws-home.py --dir ~/conduit-sandbox tiles --all    # every tile
 scripts/sandbox/ws-home.py --dir ~/conduit-sandbox --v1 tiles     # as a client without surface.list.v2
+scripts/sandbox/ws-home.py --dir ~/conduit-sandbox tiles --nodes   # the node types each tile is made of
+scripts/sandbox/ws-home.py --dir ~/conduit-sandbox --no-health tiles --nodes  # as a client without surface.health.v1
 scripts/sandbox/ws-home.py --dir ~/conduit-sandbox swipe plugin.bujo.today 49c86e4d done
 scripts/sandbox/ws-home.py --dir ~/conduit-sandbox swipe plugin.bujo.today 49c86e4d later --option 0
 scripts/sandbox/ws-home.py --dir ~/conduit-sandbox swipe plugin.bujo.stale 49c86e4d rewrite --text "the task, written again"

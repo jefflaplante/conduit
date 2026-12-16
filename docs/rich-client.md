@@ -245,6 +245,64 @@ schema notes give the agent a recipe for a weather tile built from one
 metric, a grid of small metrics and a forecast, and tell it not to assemble
 those from rows of `icon` and `text` nodes.
 
+### Rings, spans and range charts
+
+Three additions for dashboards of goals and of time, made for health
+pages and usable by any scene. A client says it draws them by declaring
+`surface.health.v1` in `client_hello`.
+
+`rings` is one to three concentric rings, outermost first, each a value
+against a goal:
+
+```json
+{"type": "rings", "size": "m", "rings": [
+  {"label": "Move", "value": 460, "goal": 500, "unit": "kcal", "tone": "crit"},
+  {"label": "Exercise", "value": 30, "goal": 30, "unit": "min", "tone": "ok"},
+  {"label": "Stand", "value": 11, "goal": 12, "unit": "h", "tone": "info"}]}
+```
+
+A ring fills to `value / goal` and goes round again past the goal. A goal
+of 0 draws an empty ring. Values and goals are never negative. `size` is
+`s` or `m` (default).
+
+`spans` draws stretches of time on labelled lanes: a night's sleep stages,
+shifts, outages.
+
+```json
+{"type": "spans",
+ "from": "2026-01-05T22:30:00-08:00", "to": "2026-01-06T06:30:00-08:00",
+ "lanes": [{"id": "rem", "label": "REM"}, {"id": "deep", "label": "Deep", "tone": "accent"}],
+ "spans": [{"lane": "deep", "from": "2026-01-06T02:45:00-08:00", "to": "2026-01-06T03:45:00-08:00"}],
+ "ticks": ["10:30 PM", "2:30 AM", "6:30 AM"]}
+```
+
+One to six lanes, top to bottom, with unique ids. `from` and `to` are the
+edges of the axis; every time is RFC 3339 with an offset. Up to 200 spans,
+each on a lane that exists; a span that runs past the axis is cut to it.
+Up to 8 `ticks`, which the client spreads evenly under the axis, the
+first at `from` and the last at `to`. The node is display only: nothing
+in it can be tapped.
+
+`chart` gains two things. `kind: "range"` draws a band per point: each
+series gives `low` and `high` of the same length, and may give `values`
+as the middle line. `reference: {value, label?}` draws one horizontal
+line across a chart of any kind, for a goal, a baseline or a limit.
+
+**Older clients.** A client that did not declare `surface.health.v1` is
+sent a copy of the scene made of nodes it has always known. The stored
+scene is not changed.
+
+| Stored | Sent instead |
+|---|---|
+| `rings` | A `grid` with one `gauge` of style `ring` per ring: `min` 0, `max` the goal (or the value, when it is past the goal) |
+| `spans` | A `kv` with one pair per lane: its label and the total time on it, such as "4 h 33 min" |
+| `chart` with `kind: "range"` | A `line` chart with a low, a middle (when `values` was given) and a high series |
+| `reference` on a chart | Left out |
+
+The node that stands in keeps the original's `id`, `tone`, `href` and
+layout properties. The same applies to the canvas, pinned widgets, the
+home screen and a member's home screen.
+
 ### Checklists
 
 A `checklist` node is a to-do list: `items` of `{id, label, done?, detail?,
@@ -2012,6 +2070,31 @@ file path only. Uploads are not cleaned out of the workspace.
 Both need `surface.enabled`; `GET /api/voice/capabilities` reports
 `media: true` and `max_image_bytes` when the store is up.
 
+### Data a device uploads to a plugin
+
+A client that collects data for a plugin (a phone reading its health
+store, say) posts it straight to the plugin, with no chat frame and no
+agent turn:
+
+```
+POST /api/plugins/<name>/ingest      (owner tokens only)
+```
+
+The body is a JSON object in whatever shape the plugin's ingest tool
+takes; the answer is the plugin's own `data`, or `{"error", "code"}`. A
+client should treat the codes this way:
+
+| Code | Do |
+|------|----|
+| `rate_limited`, `draining`, 502 `plugin_failed`, no answer | Keep the batch and send it again later (honour `Retry-After`). The plugin treats a repeated batch as nothing new. |
+| `too_large` | Split the batch. |
+| `invalid_request`, 422 `plugin_failed` | Do not send the same body again: it will be refused again. Report it. |
+| `not_allowed`, `not_found` | Stop uploading and tell the user: the token is not an owner token, the gateway's tool policy refuses uploads, or the plugin is not installed. |
+
+The plugin's tiles on the home screen are redrawn after an upload that
+changed them, and reach the client as ordinary home ops. The full
+contract is in [plugins.md](plugins.md), Ingest.
+
 ### Knowing whether a canvas is attached
 
 The `Canvas` and `Widget` tools are registered whenever the surface is
@@ -2382,7 +2465,7 @@ All frames share the existing envelope (`type`, `id`, `timestamp`).
 | Frame | Direction | Purpose |
 |---|---|---|
 | `chat_message` | client → gateway | The existing chat frame; rich clients may add `attachments: [media id, ...]` (see Images from the user). |
-| `client_hello` | client → gateway | `{client, version, capabilities:["surface.v1"], session_key?, templates?, nodes?, tools?}`. Capabilities: `surface.v1` (the surface), `surface.home.v1` (the home screen), `surface.home.pages.v1` (the home screen as pages; see Pages), `surface.views.v1` (saved views; see Saved views), `surface.list.v1` (actions on list rows of home tiles; see Row actions), `surface.sheet.v1` (rows of a plugin's tile that open a sheet; see Sheets under Lists), `session.info.v1` (`session_info`), `entities` (home device state and commands; owner connections, and a member's with home on, home devices running and at least one grant: see Member home screen and devices), `shared.v1` (the household space and Relay: see Household space and Relay), `threads.v1` (the synced thread list: see Threads). Clients that never send it get the plain chat protocol. |
+| `client_hello` | client → gateway | `{client, version, capabilities:["surface.v1"], session_key?, templates?, nodes?, tools?}`. Capabilities: `surface.v1` (the surface), `surface.health.v1` (draws `rings`, `spans`, range charts and reference lines: see Rings, spans and range charts), `surface.home.v1` (the home screen), `surface.home.pages.v1` (the home screen as pages; see Pages), `surface.views.v1` (saved views; see Saved views), `surface.list.v1` (actions on list rows of home tiles; see Row actions), `surface.sheet.v1` (rows of a plugin's tile that open a sheet; see Sheets under Lists), `session.info.v1` (`session_info`), `entities` (home device state and commands; owner connections, and a member's with home on, home devices running and at least one grant: see Member home screen and devices), `shared.v1` (the household space and Relay: see Household space and Relay), `threads.v1` (the synced thread list: see Threads). Clients that never send it get the plain chat protocol. |
 | `surface_op` | gateway → client | `{session_key, scope?, op, rev, ...}`; `op` is `canvas.set`, `canvas.patch`, `canvas.clear`, `widget.put`, `widget.patch`, `widget.remove`, `widget.clear` or `snapshot`, and on the home scope `home.pages` (clients with `surface.home.pages.v1` only) and `item.state` (clients with `surface.list.v1` only; they also get `item_states` on a home `snapshot` and `widget.put`: see Row actions). |
 | `surface_sync` | client → gateway | Ask for a `snapshot` (`scope: "home"` for the home screen). Send it after learning the session key and whenever `rev` skips. |
 | `surface_event` | client → gateway | `{action_id, widget_id?, request_id?}`: the user activated an `action` node. |
