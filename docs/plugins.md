@@ -227,13 +227,15 @@ other tiles, ignores it.
 stdin:
 
 ```json
-{"protocol": 1, "view": "folder", "args": {"name": "gifts"}, "supports": ["surface.sheet.v1"]}
+{"protocol": 1, "view": "folder", "args": {"name": "gifts"}, "supports": ["surface.sheet.v1", "surface.rich.v1"]}
 ```
 
 `args` are the opening row's arguments when the view is drawn as a sheet,
 and absent for a tile. `supports` names what this gateway can do with the
 scene beyond protocol 1 as first written; `surface.sheet.v1` means rows
-may carry `sheet` and `input_text`. This is still protocol 1: a plugin
+may carry `sheet` and `input_text`, and `surface.rich.v1` that the scene
+may use the additions of Header details, thumbnails and buttons that open
+sheets (a gateway that does not list it refuses a scene that has them). This is still protocol 1: a plugin
 written before the request existed never reads stdin and draws as it
 always did, and a gateway from before it gives the plugin an empty stdin,
 so a plugin that reads the request must draw something sensible without

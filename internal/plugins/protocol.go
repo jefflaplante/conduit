@@ -86,6 +86,12 @@ type View struct {
 // opens sheets, so a view may give rows a `sheet` and an `input_text`.
 const SheetCapability = "surface.sheet.v1"
 
+// RichCapability is listed there too: the gateway accepts the scene
+// additions of surface/rich_nodes.go in a view (row thumbnails and
+// columns, buttons that open sheets, chips and the rest) and rewrites
+// them for the clients that do not draw them.
+const RichCapability = "surface.rich.v1"
+
 // ViewRequest is written to the plugin's stdin for `view`. A plugin
 // written before it existed reads nothing and draws the view as it always
 // did; one that reads it must also draw sensibly on an empty stdin, which

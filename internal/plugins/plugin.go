@@ -398,7 +398,7 @@ func (p *Plugin) call(ctx context.Context, tool string, args map[string]any, cc 
 // View runs `view <name>`. The scene is returned as the plugin wrote it;
 // the caller validates it before drawing it.
 func (p *Plugin) View(ctx context.Context, name string, args map[string]any) (*ViewResult, error) {
-	req, err := json.Marshal(ViewRequest{Protocol: ProtocolVersion, View: name, Args: args, Supports: []string{SheetCapability}})
+	req, err := json.Marshal(ViewRequest{Protocol: ProtocolVersion, View: name, Args: args, Supports: []string{SheetCapability, RichCapability}})
 	if err != nil {
 		return nil, &Error{Plugin: p.Name(), Verb: "view", Msg: "arguments are not JSON: " + err.Error()}
 	}
