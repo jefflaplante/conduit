@@ -131,6 +131,11 @@ type CallResult struct {
 	Data    json.RawMessage `json:"data,omitempty"`
 	Error   string          `json:"error,omitempty"`
 	Changed []string        `json:"changed,omitempty"`
+	// NextTickSeconds asks, of a plugin whose entry has a `tick`, that the
+	// timer next fire this many seconds after the call returned, whatever
+	// started the call. The gateway keeps it between 5 seconds and the
+	// entry's every_seconds; absent or not above 0 leaves the timer alone.
+	NextTickSeconds float64 `json:"next_tick_seconds,omitempty"`
 }
 
 // ViewResult is what `view` prints.

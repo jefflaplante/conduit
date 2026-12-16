@@ -98,7 +98,8 @@ func fakePlugin(args []string) int {
 				" principal=" + req.Context.Principal +
 				" interactive=" + fmt.Sprint(req.Context.Interactive) + env, Data: json.RawMessage(`{"n":1}`)})
 		case "store":
-			_ = out.Encode(CallResult{OK: true, Changed: []string{"items", "undeclared"}})
+			next, _ := req.Args["next"].(float64)
+			_ = out.Encode(CallResult{OK: true, Changed: []string{"items", "undeclared"}, NextTickSeconds: next})
 		}
 	case "view":
 		_ = out.Encode(ViewResult{OK: true, Title: "Items", Root: json.RawMessage(`{"type":"text","text":"hi"}`)})
@@ -446,6 +447,28 @@ func TestOnChanged(t *testing.T) {
 	}
 	if _, ok := p.EnabledTool("store"); !ok {
 		t.Error("EnabledTool(store)")
+	}
+}
+
+// A successful call that asks for the next timer round reaches the
+// OnNextTick hook; one that asks for nothing, or not above 0, does not.
+func TestOnNextTick(t *testing.T) {
+	p := loaded(t, fakeEntry(t, ""))
+	var got []float64
+	p.OnNextTick(func(plugin string, seconds float64) {
+		if plugin != "fake" {
+			t.Errorf("plugin = %q", plugin)
+		}
+		got = append(got, seconds)
+	})
+	for _, args := range []map[string]any{nil, {"next": 12.5}, {"next": 0}, {"next": -3}, {"next": 2}} {
+		res, err := p.Call(context.Background(), "store", args, CallContext{Origin: OriginTap})
+		if err != nil || !res.OK {
+			t.Fatalf("store %v: %v %+v", args, err, res)
+		}
+	}
+	if fmt.Sprint(got) != "[12.5 2]" {
+		t.Fatalf("OnNextTick calls = %v", got)
 	}
 }
 

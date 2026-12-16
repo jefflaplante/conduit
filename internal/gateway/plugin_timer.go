@@ -18,6 +18,20 @@ import (
 // draining, so a timer never piles up behind a slow plugin. The views a
 // call reports changed are redrawn like any other call's. A failure is
 // logged and warns in the `plugins` status check until a round succeeds.
+//
+// The rhythm is the entry's every_seconds unless the plugin asks for less:
+// a successful call of the plugin, whatever started it, may carry
+// `next_tick_seconds` in its result, and the timer then fires that long
+// after the call returned, kept between pluginTickFloor and every_seconds
+// (a player wants a round just after the track ends, not a minute later).
+// A round whose result asks for nothing goes back to every_seconds. A
+// round skipped while such a request was the last word is tried again
+// after pluginTickFloor rather than a whole interval later.
+
+// pluginTickFloor is the soonest a plugin may ask for its next round, and
+// how long a skipped round waits when the plugin had asked for less than
+// its interval.
+const pluginTickFloor = 5 * time.Second
 
 // pluginTimerSet keeps the timers' goroutines and how each last went.
 type pluginTimerSet struct {
@@ -27,6 +41,11 @@ type pluginTimerSet struct {
 	failed map[string]string // plugin -> why its last round failed
 	// every overrides each entry's interval (tests).
 	every time.Duration
+	// floor overrides pluginTickFloor (tests).
+	floor time.Duration
+	// resched carries a plugin's request for its next round to its loop:
+	// one slot each, the latest request wins.
+	resched map[string]chan time.Duration
 }
 
 // startPluginTimers starts one loop per loaded plugin with a tick.
@@ -38,6 +57,11 @@ func (g *Gateway) startPluginTimers(ctx context.Context) {
 		return
 	}
 	ts.failed = map[string]string{}
+	ts.resched = map[string]chan time.Duration{}
+	floor := ts.floor
+	if floor <= 0 {
+		floor = pluginTickFloor
+	}
 	wctx, cancel := context.WithCancel(ctx)
 	ts.cancel = cancel
 	for _, p := range g.plugins {
@@ -58,11 +82,49 @@ func (g *Gateway) startPluginTimers(ctx context.Context) {
 		if ts.every > 0 {
 			every = ts.every
 		}
+		resched := make(chan time.Duration, 1)
+		ts.resched[p.Name()] = resched
+		p.OnNextTick(func(_ string, seconds float64) {
+			offerNextTick(resched, clampNextTick(seconds, floor, every))
+		})
 		ts.wg.Add(1)
 		go func(p *plugins.Plugin, tool string, every time.Duration) {
 			defer ts.wg.Done()
-			g.runSafe("plugin_timer", nil, func() { g.pluginTimerLoop(wctx, p, tool, every) })
+			g.runSafe("plugin_timer", nil, func() { g.pluginTimerLoop(wctx, p, tool, every, floor, resched) })
 		}(p, tick.Tool, every)
+	}
+}
+
+// clampNextTick is how long the timer waits when a call's result asks for
+// seconds: no sooner than floor, no later than the entry's interval.
+func clampNextTick(seconds float64, floor, every time.Duration) time.Duration {
+	// Compared in seconds first: a huge number must not overflow.
+	if seconds >= every.Seconds() {
+		return every
+	}
+	d := time.Duration(seconds * float64(time.Second))
+	if d < floor {
+		d = floor
+	}
+	if d > every {
+		d = every
+	}
+	return d
+}
+
+// offerNextTick leaves d for the loop, replacing a request it has not
+// taken yet. It never blocks: the caller is inside a plugin call.
+func offerNextTick(resched chan time.Duration, d time.Duration) {
+	for {
+		select {
+		case resched <- d:
+			return
+		default:
+		}
+		select {
+		case <-resched:
+		default:
+		}
 	}
 }
 
@@ -86,29 +148,46 @@ func (g *Gateway) stopPluginTimers(ctx context.Context) {
 	}
 }
 
-func (g *Gateway) pluginTimerLoop(ctx context.Context, p *plugins.Plugin, tool string, every time.Duration) {
-	tick := time.NewTicker(every)
-	defer tick.Stop()
+func (g *Gateway) pluginTimerLoop(ctx context.Context, p *plugins.Plugin, tool string, every, floor time.Duration, resched <-chan time.Duration) {
+	timer := time.NewTimer(every)
+	defer timer.Stop()
+	// asked is what the plugin last asked for; every when it asked for
+	// nothing.
+	asked := every
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-tick.C:
-			g.pluginTimerRound(ctx, p, tool)
+		case d := <-resched:
+			// Counted from now: the call that asked has just returned.
+			asked = d
+			timer.Reset(d)
+		case <-timer.C:
+			switch {
+			case g.pluginTimerRound(ctx, p, tool):
+				// Back to the interval; what this round's own result asked
+				// for is waiting in resched and is taken next.
+				asked = every
+				timer.Reset(every)
+			case asked < every:
+				timer.Reset(floor)
+			default:
+				timer.Reset(every)
+			}
 		}
 	}
 }
 
 // pluginTimerRound makes one timer call, unless the gateway is draining
-// or the plugin is busy.
-func (g *Gateway) pluginTimerRound(ctx context.Context, p *plugins.Plugin, tool string) {
+// or the plugin is busy. It reports whether the call was made.
+func (g *Gateway) pluginTimerRound(ctx context.Context, p *plugins.Plugin, tool string) bool {
 	if ctx.Err() != nil || g.draining() || p.Busy() {
-		return
+		return false
 	}
 	res, err := p.Call(ctx, tool, nil, plugins.CallContext{
 		Origin: plugins.OriginTimer, Principal: principal.System.String()})
 	if ctx.Err() != nil {
-		return // stopped mid-call: not the plugin's failure
+		return true // stopped mid-call: not the plugin's failure
 	}
 	why := ""
 	switch {
@@ -132,6 +211,7 @@ func (g *Gateway) pluginTimerRound(ctx context.Context, p *plugins.Plugin, tool 
 	case why == "" && had:
 		g.logger.Info("plugin timer: working again", "component", "plugins", "plugin", p.Name(), "tool", tool)
 	}
+	return true
 }
 
 // pluginTimerProblems names the plugins whose last timer round failed.

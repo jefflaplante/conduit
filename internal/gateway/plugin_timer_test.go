@@ -46,9 +46,15 @@ type timerHarness struct {
 
 func newTimerHarness(t *testing.T, tick *config.PluginTick) *timerHarness {
 	t.Helper()
+	return newTimerHarnessWith(t, tickPlugin, tick)
+}
+
+// newTimerHarnessWith is newTimerHarness with script as the plugin.
+func newTimerHarnessWith(t *testing.T, script string, tick *config.PluginTick) *timerHarness {
+	t.Helper()
 	h := &timerHarness{listHarness: newListHarness(t), dir: t.TempDir()}
 	path := filepath.Join(h.dir, "acme")
-	if err := os.WriteFile(path, []byte(tickPlugin), 0o700); err != nil {
+	if err := os.WriteFile(path, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(h.dir, "calls"), nil, 0o600); err != nil {

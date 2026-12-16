@@ -37,6 +37,17 @@ type Plugin struct {
 	running atomic.Int32
 	// onChanged is told the views a successful call reports changed.
 	onChanged atomic.Pointer[func(plugin string, views []string)]
+	// onNextTick is told when a successful call asks for the next timer
+	// round (CallResult.NextTickSeconds).
+	onNextTick atomic.Pointer[func(plugin string, seconds float64)]
+}
+
+// OnNextTick sets the function told, after each successful call whose
+// result carries next_tick_seconds above 0, how soon the plugin wants its
+// timer to fire (the gateway's timer reschedules itself). It must not
+// block.
+func (p *Plugin) OnNextTick(fn func(plugin string, seconds float64)) {
+	p.onNextTick.Store(&fn)
 }
 
 // OnChanged sets the function told, after each successful call that
@@ -327,6 +338,9 @@ func (p *Plugin) Call(ctx context.Context, tool string, args map[string]any, cc 
 	res.Changed = views
 	if fn := p.onChanged.Load(); fn != nil && res.OK && len(views) > 0 {
 		(*fn)(p.Name(), views)
+	}
+	if fn := p.onNextTick.Load(); fn != nil && res.OK && res.NextTickSeconds > 0 {
+		(*fn)(p.Name(), res.NextTickSeconds)
 	}
 	return &res, nil
 }
