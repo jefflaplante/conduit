@@ -15,7 +15,14 @@ import (
 // A session is considered "substantive" when it has >5 messages. This is a
 // heuristic from the SPAR spec to avoid writing summaries for trivial sessions
 // (e.g. a single /status check). Already-reflected sessions are tracked in
-// memory to avoid duplicate writes across ticks.
+// memory so later ticks skip them cheaply; that set is only a cache. What
+// stops a second summary, also after a restart, is reflectOnSessionEnd's
+// check of the stored summaries.
+//
+// Sessions idle for longer than idleReflectionWindow are left alone: REM
+// grooms reflection entries after its retention period (30 days by default),
+// so for those neither the stored summary nor the tool outcomes a new one
+// would be computed from can be relied on.
 func (g *Gateway) reflectOnIdleSessions(ctx context.Context, idleTimeout time.Duration, interval time.Duration) {
 	if !g.cognition.ReflectionEnabled() {
 		return
@@ -31,7 +38,7 @@ func (g *Gateway) reflectOnIdleSessions(ctx context.Context, idleTimeout time.Du
 			return
 		case <-ticker.C:
 			cutoff := time.Now().Add(-idleTimeout)
-			keys, err := g.sessions.GetIdleSessions(cutoff, 5)
+			keys, err := g.sessions.GetIdleSessionsSince(time.Now().Add(-idleReflectionWindow), cutoff, 5)
 			if err != nil {
 				g.logger.Warn("reflection: failed to query idle sessions", "error", err)
 				continue
@@ -54,9 +61,14 @@ func (g *Gateway) reflectOnIdleSessions(ctx context.Context, idleTimeout time.Du
 	}
 }
 
+// idleReflectionWindow is how far back the idle sweep looks for sessions
+// that ended without a summary.
+const idleReflectionWindow = 7 * 24 * time.Hour
+
 // reflectOnSessionEnd performs low-confidence (Go-only) reflection for a session.
 // This is called when the model is unavailable (idle timeout, WS disconnect).
-// It writes a session summary with score=0 if the session was substantive.
+// It writes a session summary with score=0 if the session was substantive
+// and no stored summary already covers its current message count.
 func (g *Gateway) reflectOnSessionEnd(ctx context.Context, sessionKey string) {
 	if !g.cognition.ReflectionEnabled() || g.cognition.ReflectionStore == nil {
 		return
@@ -79,6 +91,21 @@ func (g *Gateway) reflectOnSessionEnd(ctx context.Context, sessionKey string) {
 	// Substantive check: >5 messages (spec threshold)
 	if session.MessageCount <= 5 {
 		g.logger.Debug("reflection: skipping non-substantive session",
+			"session_key", sessionKey, "message_count", session.MessageCount)
+		return
+	}
+
+	// Nothing new since the last summary: writing another would only add a
+	// duplicate row for REM to score. On an error the write is skipped
+	// too, since a later tick or session end asks again.
+	done, err := g.cognition.ReflectionStore.HasSessionSummary(ctx, sessionKey, session.MessageCount)
+	if err != nil {
+		g.logger.Warn("reflection: could not check for an existing session summary",
+			"session_key", sessionKey, "error", err)
+		return
+	}
+	if done {
+		g.logger.Debug("reflection: session already summarised at this message count",
 			"session_key", sessionKey, "message_count", session.MessageCount)
 		return
 	}

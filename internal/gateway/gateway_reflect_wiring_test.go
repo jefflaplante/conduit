@@ -218,3 +218,126 @@ func TestReflectOnIdleSessions_ContextCancel(t *testing.T) {
 		t.Fatal("reflectOnIdleSessions did not return after context cancel")
 	}
 }
+
+// countSessionSummaries returns how many session summaries the store holds
+// for a session.
+func countSessionSummaries(t *testing.T, rs *reflection.ReflectionStore, key string) int {
+	t.Helper()
+	entries, err := rs.QueryBySession(context.Background(), key)
+	if err != nil {
+		t.Fatalf("QueryBySession: %v", err)
+	}
+	n := 0
+	for _, e := range entries {
+		if e.Type == reflection.TypeSessionSummary {
+			n++
+		}
+	}
+	return n
+}
+
+// TestReflectOnIdleSessions_RestartWritesNoDuplicate runs the idle sweep in
+// one gateway, then in a second gateway on the same databases (a restart:
+// the in-memory set of handled sessions is gone). The second must not write
+// another summary for a session that has not changed.
+func TestReflectOnIdleSessions_RestartWritesNoDuplicate(t *testing.T) {
+	store, err := sessions.NewStore(filepath.Join(t.TempDir(), "gw.db"))
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+	defer store.Close()
+	session, err := store.GetOrCreateSession("u1", "c1")
+	if err != nil {
+		t.Fatalf("GetOrCreateSession: %v", err)
+	}
+	for i := 0; i < 8; i++ {
+		if _, err := store.AddMessage(session.Key, "user", "hello", nil); err != nil {
+			t.Fatalf("AddMessage: %v", err)
+		}
+	}
+	b, err := brain.New(filepath.Join(t.TempDir(), "brain.db"), brain.WithAutoFlushInterval(0))
+	if err != nil {
+		t.Fatalf("brain.New: %v", err)
+	}
+	defer b.Close()
+	rs := reflection.NewStore(b.DB())
+
+	// sweep runs the idle sweep of a new gateway for several ticks. The
+	// negative idle timeout makes the session just written count as idle.
+	sweep := func() {
+		gw := &Gateway{
+			sessions:  store,
+			logger:    newTestLogger(),
+			cognition: CognitionService{SessionReflector: reflection.NewSessionReflector(rs), ReflectionStore: rs},
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() {
+			gw.reflectOnIdleSessions(ctx, -time.Hour, 20*time.Millisecond)
+			close(done)
+		}()
+		time.Sleep(150 * time.Millisecond)
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatal("reflectOnIdleSessions did not return after context cancel")
+		}
+	}
+
+	sweep()
+	if got := countSessionSummaries(t, rs, session.Key); got != 1 {
+		t.Fatalf("first gateway: %d summaries, want 1", got)
+	}
+
+	sweep() // the restart
+	if got := countSessionSummaries(t, rs, session.Key); got != 1 {
+		t.Fatalf("after a restart: %d summaries, want 1", got)
+	}
+
+	// A session that has grown since its summary is summarised again, once.
+	if _, err := store.AddMessage(session.Key, "user", "one more", nil); err != nil {
+		t.Fatalf("AddMessage: %v", err)
+	}
+	sweep()
+	sweep()
+	if got := countSessionSummaries(t, rs, session.Key); got != 2 {
+		t.Fatalf("after a new message and two restarts: %d summaries, want 2", got)
+	}
+}
+
+// A client that reconnects and drops again without a new message ends the
+// session twice; the second end must not write a second summary.
+func TestReflectOnSessionEnd_SameMessageCountWritesOnce(t *testing.T) {
+	store, err := sessions.NewStore(filepath.Join(t.TempDir(), "gw.db"))
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+	defer store.Close()
+	session, err := store.GetOrCreateSession("u1", "c1")
+	if err != nil {
+		t.Fatalf("GetOrCreateSession: %v", err)
+	}
+	for i := 0; i < 8; i++ {
+		if _, err := store.AddMessage(session.Key, "user", "hello", nil); err != nil {
+			t.Fatalf("AddMessage: %v", err)
+		}
+	}
+	b, err := brain.New(filepath.Join(t.TempDir(), "brain.db"), brain.WithAutoFlushInterval(0))
+	if err != nil {
+		t.Fatalf("brain.New: %v", err)
+	}
+	defer b.Close()
+	rs := reflection.NewStore(b.DB())
+	gw := &Gateway{
+		sessions:  store,
+		logger:    newTestLogger(),
+		cognition: CognitionService{SessionReflector: reflection.NewSessionReflector(rs), ReflectionStore: rs},
+	}
+
+	gw.reflectOnSessionEnd(context.Background(), session.Key)
+	gw.reflectOnSessionEnd(context.Background(), session.Key)
+	if got := countSessionSummaries(t, rs, session.Key); got != 1 {
+		t.Fatalf("%d summaries, want 1", got)
+	}
+}

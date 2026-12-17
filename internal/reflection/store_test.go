@@ -383,3 +383,37 @@ func TestQueryBySession_NoResults(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, results)
 }
+
+func TestHasSessionSummary(t *testing.T) {
+	store := newTestStore(t)
+	ctx := context.Background()
+	refl := NewSessionReflector(store)
+
+	has, err := store.HasSessionSummary(ctx, "sess-a", 8)
+	require.NoError(t, err)
+	assert.False(t, has, "empty store")
+
+	// Entries that are not a summary of this session at this count.
+	outcome := NewEntry("system", TypeToolOutcome, OutcomeSuccess)
+	outcome.SessionKey = "sess-a"
+	outcome.Insight = "not json"
+	require.NoError(t, store.Insert(ctx, outcome))
+	legacy := NewEntry("model", TypeSessionSummary, OutcomeSuccess)
+	legacy.SessionKey = "sess-a"
+	legacy.Insight = "free text, not json"
+	require.NoError(t, store.Insert(ctx, legacy))
+	require.NoError(t, refl.WriteSessionSummary(ctx, &SessionMetrics{SessionKey: "sess-b", MessageCount: 8}, 0))
+
+	has, err = store.HasSessionSummary(ctx, "sess-a", 8)
+	require.NoError(t, err)
+	assert.False(t, has, "other session, other type and non-JSON insight do not count")
+
+	require.NoError(t, refl.WriteSessionSummary(ctx, &SessionMetrics{SessionKey: "sess-a", MessageCount: 8}, 0))
+	has, err = store.HasSessionSummary(ctx, "sess-a", 8)
+	require.NoError(t, err)
+	assert.True(t, has)
+
+	has, err = store.HasSessionSummary(ctx, "sess-a", 10)
+	require.NoError(t, err)
+	assert.False(t, has, "the session has grown since the summary")
+}
