@@ -101,6 +101,7 @@ type Gateway struct {
 	pluginTiles      pluginTileSet     // home tiles drawn from plugin views (plugin_tiles.go)
 	pluginIngest     pluginIngestState // POST /api/plugins/<name>/ingest (plugin_ingest.go)
 	pluginQuery      pluginQueryState  // POST /api/plugins/<name>/query (plugin_query.go)
+	pluginRedraw     pluginRedrawState // surface_refresh and POST /api/plugins/redraw (plugin_redraw.go)
 	pluginTimers     pluginTimerSet    // plugin tools called on a timer (plugin_timer.go)
 	channelManager   *channels.Manager
 	scheduler        scheduler.SchedulerInterface

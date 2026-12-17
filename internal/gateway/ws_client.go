@@ -569,6 +569,8 @@ func (g *Gateway) handleClientRead(ctx context.Context, client *Client) {
 			g.runControl("surface_sheet_close", client, func() { g.handleSurfaceSheetClose(client, msg) })
 		case *protocol.SurfaceBoardAction:
 			g.runControl("surface_board_action", client, func() { g.handleSurfaceBoardAction(client, msg) })
+		case *protocol.SurfaceRefresh:
+			g.runControl("surface_refresh", client, func() { g.handleSurfaceRefresh(ctx, client, msg) })
 		case *protocol.SurfaceSlider:
 			g.handleSurfaceSlider(ctx, client, msg)
 		case *protocol.SurfacePlace:

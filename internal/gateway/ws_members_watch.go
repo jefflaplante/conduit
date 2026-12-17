@@ -90,6 +90,11 @@ func (g *Gateway) gatewayInfo(client *Client) *protocol.GatewayInfo {
 		// Sheets (plugin_sheets.go) ride on the same queue.
 		info.Supports = append(info.Supports, protocol.CapabilitySurfaceSheetV1)
 	}
+	// Refresh (plugin_redraw.go): the owner's connections, when there are
+	// plugin tiles to draw.
+	if client.Owner && g.surface != nil && g.pluginTiles.wake != nil {
+		info.Supports = append(info.Supports, protocol.CapabilitySurfaceRefreshV1)
+	}
 	// The tool policy table: owner tokens, when it can be changed live.
 	if client.Owner && g.policyEng != nil && g.settingsUsable() {
 		info.Supports = append(info.Supports, protocol.CapabilityToolPolicyV1)

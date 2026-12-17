@@ -2508,6 +2508,57 @@ and `put` the tile again. It has no target, so its reply goes nowhere.
 - Every refresh is a full agent turn with its token cost. Five tiles on
   `30m` is 240 turns a day.
 
+### Refreshing the home screen
+
+An owner client can ask for the home screen's tiles to be drawn again
+now, with what their owners hold at this moment. The gateway lists
+`surface.refresh.v1` in `gateway_info.supports` for owner connections
+when it draws plugin tiles; a client declares nothing and may send, once
+it has seen that:
+
+```json
+{"type": "surface_refresh", "scope": "home", "page": "energy",
+ "request_id": "r-17"}
+```
+
+`page` is the id of a home page and narrows the refresh to the tiles on
+it (a tile with no page is on the first). `plugin` narrows it to one
+plugin's tiles. With neither, every tile is refreshed. What happens:
+
+- Plugin tiles in scope are drawn by running their views. The ones whose
+  scene changed arrive as ordinary home ops before the answer. Sheets the
+  connection holds open are drawn too.
+- The connection is sent an `entity_state` snapshot again. Entities are
+  pushed as they change, so this only mends a client that missed one.
+- Tiles the agent draws, in a turn or on a schedule, are not touched:
+  drawing one is a model turn.
+
+A tile drawn within the last 3 seconds is not drawn again. Each
+connection may ask 5 times at once and then once every 2 seconds.
+
+Always answered, once the draws are done:
+
+```json
+{"type": "surface_refreshed", "request_id": "r-17", "ok": true,
+ "drawn": 4, "fresh": 1, "failed": ["plugin.acme.broken"]}
+```
+
+`drawn` counts the views that were run, `fresh` the tiles left alone,
+and `failed` names the drawn tiles that now show an error. A refusal has
+`ok: false` and a `code`:
+
+| Code | When |
+|---|---|
+| `forbidden` | Not an owner home connection |
+| `invalid_request` | Malformed `page`, `plugin` or `scope` |
+| `rate_limited` | Asked too often |
+| `draining` | The gateway is restarting |
+| `unavailable` | The gateway draws no plugin tiles |
+
+A draw can take as long as the slowest plugin's timeout. A client should
+show that it is waiting and give up on its own after about half a
+minute; the tiles still arrive when they are drawn.
+
 ### Saved views
 
 A **view** is a named composition the agent shows again without restating

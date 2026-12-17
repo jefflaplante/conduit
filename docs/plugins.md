@@ -450,7 +450,7 @@ Each becomes the tile `plugin.<plugin>.<view>` (`plugin.acme.today`). The
 gateway draws it by running `view`: when it starts, after every successful
 call that reports the view in `changed` (from the agent, a tap or the CLI),
 after a tap's call on the tile the tap came from (whatever `changed`
-says), and every 5 minutes. A call should still name in `changed` every
+says), when the owner asks (Redraw, below), and every 5 minutes. A call should still name in `changed` every
 view whose rows it changed: another tile showing the same entry is drawn
 again only then. A drawing whose title and scene are what the tile
 already shows writes nothing, so a tile the user closed stays closed until
@@ -477,6 +477,32 @@ share it with members or save it as a view (it can move it to another page).
 `Widget list` shows it without its content, with a note to read it through
 the plugin's tools, so plugin text reaches the model only inside the
 untrusted envelope.
+
+### Redraw
+
+The owner can have tiles drawn now instead of waiting for the next five
+minutes. A client sends `surface_refresh` (Cmd-R in Aegis, a pull on the
+home screen; docs/rich-client.md, "Refreshing the home screen"), and the
+command line asks the running gateway:
+
+```sh
+conduit plugins redraw          # every plugin tile
+conduit plugins redraw acme     # one plugin's tiles
+conduit plugins redraw --page energy
+```
+
+The command posts to `POST /api/plugins/redraw` (body empty, or
+`{"plugin": "acme", "page": "<page id>"}`) with an owner token: `--token`,
+else `$CONDUIT_TOKEN`, else the token the TUI saved. The answer is
+`{"drawn", "fresh", "failed"}`: how many views were run, how many tiles
+were left alone because they were drawn within the last 3 seconds, and
+the ids of the tiles that now show an error. It prints one line and exits
+non-zero when a tile shows an error.
+
+Each connection or token may ask 5 times at once and then once every 2
+seconds. Draws still run one at a time, so a redraw waits for the draw in
+flight. Only plugin tiles are drawn: a tile the agent draws costs a model
+turn, and a redraw never starts one.
 
 ### Row actions on a plugin tile
 

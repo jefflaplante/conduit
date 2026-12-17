@@ -220,9 +220,16 @@ func (g *Gateway) drawDirtyPluginTiles(ctx context.Context) {
 		delete(ts.dirty, id)
 	}
 	ts.mu.Unlock()
+	g.drawPluginTilesLocked(ctx, todo)
+}
+
+// drawPluginTilesLocked draws todo in order and records how each draw
+// went. The caller holds drawMu. It returns the tiles that show an error.
+func (g *Gateway) drawPluginTilesLocked(ctx context.Context, todo []pluginTile) (failed []string) {
+	ts := &g.pluginTiles
 	for _, t := range todo {
 		if ctx.Err() != nil {
-			return
+			return failed
 		}
 		err := g.drawPluginTile(ctx, t)
 		ts.mu.Lock()
@@ -234,6 +241,7 @@ func (g *Gateway) drawDirtyPluginTiles(ctx context.Context) {
 		st := pluginTileState{at: time.Now()}
 		if err != nil {
 			st.err = err.Error()
+			failed = append(failed, t.id)
 		}
 		prev := ts.state[t.id]
 		ts.state[t.id] = st
@@ -242,6 +250,7 @@ func (g *Gateway) drawDirtyPluginTiles(ctx context.Context) {
 			g.logger.Warn("plugin tile shows an error", "component", "plugins", "tile", t.id, "error", err)
 		}
 	}
+	return failed
 }
 
 // drawPluginTile draws one tile: the plugin's view, or a short note of

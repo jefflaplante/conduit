@@ -18,14 +18,16 @@ import (
 
 // PluginsRootCmd is `conduit plugins`: inspect and try the plugins the
 // config declares (docs/plugins.md). It reads the config only; it never
-// changes it and does not need the gateway running.
+// changes it and does not need the gateway running, but for `redraw`
+// (plugins_redraw.go), which asks the running gateway.
 func PluginsRootCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "plugins",
 		Short: "Inspect and try configured plugins",
 		Long: `Plugins are external programs, declared in the config's plugins section,
 whose tools the agent can call (docs/plugins.md). These commands load the
-plugins the way the gateway does, without the gateway.`,
+plugins the way the gateway does, without the gateway; redraw asks the
+running gateway to draw its plugin tiles again.`,
 	}
 	var asJSON bool
 	list := &cobra.Command{
@@ -72,7 +74,7 @@ plugins the way the gateway does, without the gateway.`,
 			return runPluginsView(args[0], args[1])
 		},
 	}
-	for _, c := range []*cobra.Command{list, describe, call, view} {
+	for _, c := range []*cobra.Command{list, describe, call, view, pluginsRedrawCmd()} {
 		// A failure is the plugin's message, not a usage mistake.
 		c.SilenceUsage = true
 		c.SilenceErrors = true
