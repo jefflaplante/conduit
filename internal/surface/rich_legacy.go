@@ -119,6 +119,9 @@ func needsRichLegacy(n Node, depth int) bool {
 		if _, has := n["sheet"]; has {
 			return true
 		}
+		if _, has := n["image"]; has {
+			return true
+		}
 	case "text":
 		if s, _ := n["style"].(string); s == TextStyleChip {
 			return true
@@ -200,6 +203,9 @@ func legacyRichNode(n Node, depth int) Node {
 			}
 		}
 	case "action":
+		// A button drawn as a picture becomes a plain button: its label
+		// says what it is.
+		delete(n, "image")
 		if _, has := n["sheet"]; has {
 			return sheetButtonsAsList([]Node{n})
 		}

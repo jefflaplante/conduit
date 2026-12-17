@@ -117,6 +117,18 @@ func validateActionSheet(n Node, path string) error {
 	return nil
 }
 
+// validateActionImage checks an action node drawn as a picture: the
+// picture is its shape, so it takes no `style`.
+func validateActionImage(n Node, path string) error {
+	if _, has := n["image"]; !has {
+		return nil
+	}
+	if _, clash := n["style"]; clash {
+		return verr(path+".style", "may not be given with `image`: the picture is the button's shape")
+	}
+	return nil
+}
+
 // validateRichChart checks a chart's `highlight` and series kinds.
 func validateRichChart(n Node, path string) error {
 	kind, _ := n["kind"].(string)

@@ -200,6 +200,13 @@ func walkImageMap(m map[string]interface{}, depth int, fn func(Node) error) erro
 		}
 		return nil
 	}
+	if typ == "action" {
+		// A button's picture is stored like an image node.
+		if img, ok := m["image"].(map[string]interface{}); ok {
+			return fn(img)
+		}
+		return nil
+	}
 	if typ == "list" {
 		// A row's thumbnail is stored like an image node.
 		for _, it := range asObjects(m["items"]) {

@@ -660,6 +660,13 @@ declare `surface.rich.v1` is sent the nearest thing it draws.
   marks `"sheet": true`, the arguments are fixed, and such a button takes
   no `plugin`, `form` or `confirm`. An older client is sent the buttons
   as rows of a list, which open the same sheets.
+- An `action` with `image` `{url, alt}` is drawn as that picture with its
+  label under it: a cover to tap, which calls the button's tool like any
+  other. Put several in a `grid` for a shelf of covers. The picture is
+  fetched and stored under the rules of Images below and counts toward
+  the 24 pictures of a scene; one that cannot be fetched leaves a plain
+  button. Not with `style`. An older client is sent the plain button, so
+  the label must say what it plays or does.
 - `style: "chip"` on a `text` is a small boxed label in the node's tone.
   An `icon` node takes the action icon names (`speaker`, `speaker-mute`
   and the rest of Sliders, playheads and icon buttons) as well as the

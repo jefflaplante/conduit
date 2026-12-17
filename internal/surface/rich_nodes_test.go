@@ -238,3 +238,64 @@ func TestLegacyRichIcons(t *testing.T) {
 		t.Error("a scene every client draws was rewritten")
 	}
 }
+
+// A button drawn as a picture: validated, stored like an image node's
+// picture, a plain button for a client without the rich nodes.
+func TestActionImage(t *testing.T) {
+	const scene = `{"type":"grid","columns":3,"children":[
+	  {"type":"action","action_id":"pick-1","label":"Slow Harbor","plugin":{"tool":"play","args":{"uri":"spotify:album:1"}},
+	   "image":{"url":"https://covers.example.com/a.jpg","alt":"Cover of Slow Harbor"}},
+	  {"type":"action","action_id":"pick-2","label":"Night drive","plugin":{"tool":"play","args":{"uri":"spotify:playlist:2"}},
+	   "image":{"url":"https://covers.example.com/missing.jpg"}},
+	  {"type":"action","action_id":"more","label":"More…","sheet":{"view":"library"},
+	   "image":{"url":"https://covers.example.com/b.jpg"}}]}`
+	root := decodeNode(t, scene)
+	if _, err := Validate(root, DefaultLimits()); err != nil {
+		t.Fatalf("a button with a picture: %v", err)
+	}
+	if err := checkListPlugins(root, "acme"); err != nil {
+		t.Fatalf("in a plugin's tile: %v", err)
+	}
+	bad := decodeNode(t, `{"type":"action","action_id":"a","label":"A","style":"round","icon":"play","image":{"url":"https://covers.example.com/a.jpg"}}`)
+	if _, err := Validate(bad, DefaultLimits()); err == nil || !strings.Contains(err.Error(), "style") {
+		t.Errorf("image with style: %v", err)
+	}
+
+	// A plugin's: the picture that cannot be had is left out, the button stays.
+	out, errs := ResolvePluginImages(context.Background(), &urlImages{}, root)
+	if len(errs) != 1 {
+		t.Fatalf("left out: %v", errs)
+	}
+	kids := asObjects(out["children"])
+	img, _ := kids[0]["image"].(map[string]interface{})
+	if img["media"] != "fedcba9876543210fedcba9876543210" || img["media_type"] != "image/jpeg" {
+		t.Errorf("stored picture = %v", img)
+	}
+	if _, has := kids[1]["image"]; has || kids[1]["label"] != "Night drive" {
+		t.Errorf("a button whose picture is missing = %v", kids[1])
+	}
+	if ids := MediaIDs(out); len(ids) != 2 {
+		t.Errorf("media ids = %v", ids)
+	}
+
+	// The legacy form: plain buttons, the sheet button a row of a list.
+	op := &Op{Op: OpWidgetPut, PluginDraw: "acme", Widget: &Widget{ID: "plugin.acme.music", Title: "Your music", Root: out}}
+	old := LegacyRichOp(op)
+	if old == op {
+		t.Fatal("a button with a picture went out as stored")
+	}
+	raw, _ := json.Marshal(old.Widget.Root)
+	if strings.Contains(string(raw), `"image"`) || strings.Contains(string(raw), `"media"`) {
+		t.Errorf("the legacy form still has the picture: %s", raw)
+	}
+	if _, err := Validate(old.Widget.Root, DefaultLimits()); err != nil {
+		t.Fatalf("the legacy form does not validate: %v", err)
+	}
+	first := asObjects(old.Widget.Root["children"])[0]
+	if first["type"] != "action" || first["label"] != "Slow Harbor" || first["plugin"] == nil {
+		t.Errorf("legacy button = %v", first)
+	}
+	if kept, _ := kids[0]["image"].(map[string]interface{}); kept == nil {
+		t.Error("the stored tile lost its picture")
+	}
+}

@@ -21,7 +21,7 @@ import (
 //     address gave and not fetch it again at every redraw.
 
 // ResolvePluginImages prepares every image node under root, every picture
-// of an html node and every list row's thumbnail, for delivery. It changes root in place and
+// of an html node, every list row's thumbnail and every button's picture, for delivery. It changes root in place and
 // returns the scene to store (root, or what stands in for a root that is
 // itself a picture that could not be shown) with the reason for each
 // picture left out.
@@ -57,6 +57,16 @@ func (r *pluginImages) node(n Node, depth int) Node {
 		return n
 	case "html":
 		r.htmlImages(n)
+		return n
+	case "action":
+		// A button drawn as a picture (rich_nodes.go). Without the
+		// picture it is still a button with its label.
+		if img, ok := n["image"].(map[string]interface{}); ok {
+			if err := r.image(img, "action image"); err != nil {
+				r.errs = append(r.errs, err)
+				delete(n, "image")
+			}
+		}
 		return n
 	case "list":
 		// A row's thumbnail (rich_nodes.go). One that cannot be shown is

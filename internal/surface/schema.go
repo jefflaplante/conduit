@@ -416,6 +416,9 @@ var specs = map[string]nodeSpec{
 		// In a plugin's tile: the button opens one of the plugin's
 		// sheets (rich_nodes.go).
 		"sheet": {kind: kindListSheet},
+		// A picture the button is drawn as, with its label under it: a
+		// cover to tap (rich_nodes.go).
+		"image": listImageProp,
 	}},
 	// A value the user drags, given to a plugin's tool (media_nodes.go).
 	"slider": sliderNodeSpec,
@@ -704,6 +707,9 @@ func (v *validator) node(n Node, path string, depth int) error {
 	}
 	if typ == "action" {
 		if err := validateFormUse(n, path); err != nil {
+			return err
+		}
+		if err := validateActionImage(n, path); err != nil {
 			return err
 		}
 		if err := validateActionSheet(n, path); err != nil {
