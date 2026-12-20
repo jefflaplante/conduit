@@ -402,6 +402,7 @@ var fieldDocs = map[string]string{
 	"config.VectorConfig.Path":                             "Path to vector DB file (derived from gateway DB if empty)",
 	"config.VectorConfig.VectorWeight":                     "RRF weight for vector semantic results (default 1.5)",
 	"config.VoiceConfig.MaxAudioBytes":                     "MaxAudioBytes caps an uploaded utterance for /api/voice/transcribe. Default 10 MiB.",
+	"config.WebSocketConfig.Compression":                   "Compression offers permessage-deflate (RFC 7692) to clients that ask for it, without context takeover. Default: true. A client that does not ask (the TUI) is unaffected. Takes effect at restart.",
 	"config.WebSocketConfig.MaxMessageSize":                "MaxMessageSize is the maximum size in bytes of incoming WebSocket messages. Messages exceeding this limit will be rejected with a close error. Default: 1048576 (1MB). Set to 0 to use default.",
 	"config.WebToolsConfig.AllowedHosts":                   "\"ip:port\" or \"localhost:port\"; port may be \"*\"",
 	"config.WebToolsConfig.MemberDeny":                     "MemberDeny adds networks (CIDRs, IP literals) and host names that a household member's fetches never reach, on top of private ranges and this host's own networks; for the home's public address (hairpin NAT), which the gateway cannot detect.",

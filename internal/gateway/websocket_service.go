@@ -307,6 +307,7 @@ func (s *WebSocketService) HandleClientWrite(client *Client) {
 			}
 
 			_ = client.Conn.SetWriteDeadline(time.Now().Add(s.writeWait()))
+			compressFrame(client.Conn, message)
 			if err := client.Conn.WriteMessage(websocket.TextMessage, message); err != nil {
 				if s.logger != nil {
 					s.logger.Warn("WebSocket write error", "error", err)

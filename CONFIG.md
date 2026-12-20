@@ -1526,7 +1526,8 @@ See [Remote SSH Reference](reference/remote-ssh.md) for the complete field list.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `max_message_size` | int64 | `1048576` (1 MB) | Max incoming WebSocket message size in bytes |
+| `max_message_size` | int64 | `1048576` (1 MB) | Max incoming WebSocket message size in bytes, after decompression |
+| `compression` | bool | `true` | Offer permessage-deflate (RFC 7692, no context takeover) to clients that ask. Frames under 512 bytes are sent uncompressed. Restart to apply |
 
 ---
 

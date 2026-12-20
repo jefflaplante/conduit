@@ -438,6 +438,9 @@ func New(cfg *config.Config) (*Gateway, error) {
 	wsService := NewWebSocketService(logger, websocket.Upgrader{
 		CheckOrigin:  checkOrigin(cfg.AllowedOrigins),
 		Subprotocols: []string{"conduit-auth"},
+		// permessage-deflate without context takeover (gorilla supports no
+		// other kind): see ws_compression.go.
+		EnableCompression: cfg.WebSocket.CompressionEnabled(),
 	}, MaxConcurrentRequests)
 
 	gw := &Gateway{
