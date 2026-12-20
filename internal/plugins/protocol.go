@@ -70,6 +70,15 @@ type Tool struct {
 	Effect string `json:"effect"`
 	// Changes names the views a successful call may change.
 	Changes []string `json:"changes,omitempty"`
+	// Origins lists the call origins the tool accepts; empty lets anyone
+	// call. Plugin.Call refuses another origin before the plugin runs,
+	// whoever is calling (agent, tap, timer, device, command line), and
+	// the plugin checks again itself.
+	Origins []string `json:"origins,omitempty"`
+	// DataInMessage asks that the call's `data` be shown to the model
+	// beside the text (PluginTool.IncludeDataInModelOutput), for tools
+	// whose useful answer lives in the structured result.
+	DataInMessage bool `json:"data_in_message,omitempty"`
 }
 
 // View is a scene a plugin can draw for rich clients.
@@ -125,6 +134,52 @@ const (
 	OriginTimer  = "timer" // the gateway's timer (config tick)
 )
 
+// knownOrigin reports whether s is one of the origins above.
+func knownOrigin(s string) bool {
+	switch s {
+	case OriginAgent, OriginTap, OriginCLI, OriginDevice, OriginTimer:
+		return true
+	}
+	return false
+}
+
+// originAllowed reports whether origin may call a tool that lists
+// origins; an empty list lets anyone call.
+func originAllowed(origins []string, origin string) bool {
+	if len(origins) == 0 {
+		return true
+	}
+	for _, o := range origins {
+		if o == origin {
+			return true
+		}
+	}
+	return false
+}
+
+// OriginRefusal is the tool failure for a call from an origin the tool
+// does not list, in the plugin SDK's words (protocol.OriginRefusal), so
+// the caller reads the same whichever side refused.
+func OriginRefusal(tool, origin string) string {
+	if origin == OriginAgent {
+		return tool + " is the owner's to use: it is not available to the agent. This is final; do not look for another way. Say what you would change and let the owner do it."
+	}
+	return tool + " may not be called from origin " + origin
+}
+
+// attendedFor is the gateway's judgement of whether a person is behind a
+// call: the owner's taps, command line and devices are; the timer is not;
+// an agent turn is when a person is in it now (Interactive).
+func attendedFor(origin string, interactive bool) bool {
+	switch origin {
+	case OriginTap, OriginCLI, OriginDevice:
+		return true
+	case OriginAgent:
+		return interactive
+	}
+	return false
+}
+
 // CallContext tells the plugin who is calling and from where.
 type CallContext struct {
 	// Origin is OriginAgent, OriginTap, OriginCLI, OriginDevice or
@@ -138,6 +193,10 @@ type CallContext struct {
 	// now (types.LiveTurn). A scheduled turn, a heartbeat, a wake, a turn
 	// resumed after a restart and their sub-agents are not interactive.
 	Interactive bool `json:"interactive,omitempty"`
+	// Attended is whether a person is behind the call (attendedFor).
+	// Plugin.Call fills it when the caller left it nil, so every call
+	// carries it; the SDK's CallContext.Attended takes it first.
+	Attended *bool `json:"attended,omitempty"`
 }
 
 // CallResult is what `call` prints.
@@ -248,6 +307,11 @@ func (m *Manifest) Validate(name string) error {
 		for _, c := range t.Changes {
 			if !views[c] {
 				return fmt.Errorf("tool %s: changes names unknown view %q", t.Name, c)
+			}
+		}
+		for _, o := range t.Origins {
+			if !knownOrigin(o) {
+				return fmt.Errorf("tool %s: origins names unknown origin %q", t.Name, o)
 			}
 		}
 	}

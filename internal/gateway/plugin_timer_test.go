@@ -103,7 +103,7 @@ func TestPluginTimerRound(t *testing.T) {
 	h.gw.pluginTimerRound(ctx, h.p, "tick")
 	calls := h.calls()
 	if len(calls) != 1 || !strings.Contains(calls[0], `"tool":"tick"`) ||
-		!strings.Contains(calls[0], `"context":{"origin":"timer","principal":"system"}`) {
+		!strings.Contains(calls[0], `"context":{"origin":"timer","principal":"system","attended":false}`) {
 		t.Fatalf("calls = %q", calls)
 	}
 	h.gw.pluginTiles.mu.Lock()

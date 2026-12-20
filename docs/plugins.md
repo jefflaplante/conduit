@@ -175,7 +175,15 @@ argument fields so that model typos are reported rather than dropped.
       "description": "Add a task.",
       "input_schema": {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]},
       "effect": "write",
-      "changes": ["today"]
+      "changes": ["today"],
+      "origins": ["agent", "tap", "cli"]
+    },
+    {
+      "name": "search",
+      "description": "Find open tasks matching words.",
+      "input_schema": {"type": "object", "properties": {"q": {"type": "string"}}, "required": ["q"]},
+      "effect": "read",
+      "data_in_message": true
     }
   ],
   "views": [
@@ -191,7 +199,7 @@ argument fields so that model typos are reported rather than dropped.
 | `name` | equals the config entry's `name` |
 | `description` | required, ≤ 1024 characters |
 | `guide` | optional, ≤ 4000 characters; added to the owner's system prompt under "Plugins" |
-| `tools` | 1-64; `name` matches `^[a-z][a-z0-9_]{0,31}$` and is unique; `description` required; `input_schema` a JSON Schema with `"type": "object"`, ≤ 16 KiB; `effect` `read` or `write`; `changes` names declared views |
+| `tools` | 1-64; `name` matches `^[a-z][a-z0-9_]{0,31}$` and is unique; `description` required; `input_schema` a JSON Schema with `"type": "object"`, ≤ 16 KiB; `effect` `read` or `write`; `changes` names declared views; `origins` optional, the origins that may call the tool (`agent`, `tap`, `cli`, `device`, `timer`; empty is anyone; an unknown name fails the load); `data_in_message` optional, shows the call's `data` to the model beside `content` |
 | `views` | 0-16; `name` like a tool name, `description` required, `title` optional; `sheet: true` marks a view a row opens with arguments (Sheets, below), which is never listed in `tiles` |
 
 Text fields may not contain control characters other than newline and tab.
@@ -207,7 +215,7 @@ stdin:
   "protocol": 1,
   "tool": "add",
   "args": {"text": "Water plants"},
-  "context": {"origin": "agent", "principal": "owner"}
+  "context": {"origin": "agent", "principal": "owner", "interactive": true, "attended": true}
 }
 ```
 
@@ -225,9 +233,21 @@ any of those, and for every other origin. A plugin can use it to refuse
 or defer what nobody is there to see: the test is the gateway's own, the
 one that decides whether a turn may change the household space.
 
-The origin is the plugin's to enforce. A tool that only the owner's own
-hand should run (a setting, a wipe) refuses `agent`; a tool that takes
-uploads refuses everything but `device` and `cli`.
+Every call also carries `attended`, the gateway's judgement of whether a
+person is behind it: true for `tap`, `cli` and `device`, false for
+`timer`, and for `agent` the same as `interactive`. A gateway from before
+the field sends no `attended`; the plugin SDK's `Attended` then decides
+from the origin and `interactive`.
+
+A tool that only some callers may run lists them in the manifest's
+`origins`: a tool that only the owner's own hand should run (a setting, a
+wipe) lists `tap` and `cli`; a tool that takes uploads lists `device` and
+`cli`. The gateway refuses a call from any other origin before the plugin
+runs, on every path (agent, taps, timer, ingest, query, `conduit plugins
+call`), with an `ok: false` result in the SDK's words. The plugin should
+check again itself, since a gateway from before the field runs every
+call. An entry's `ingest` or `query` tool whose `origins` leave out
+`device` fails the load.
 
 stdout:
 
@@ -244,7 +264,7 @@ stdout:
 |-------|---------|
 | `ok` | false for a tool failure |
 | `content` | markdown shown to the model (and to the person, through it) |
-| `data` | optional structured result, kept in the tool result's data |
+| `data` | optional structured result, kept in the tool result's data; shown to the model too (inside the untrusted envelope, within the result budget) when the tool sets `data_in_message` |
 | `error` | the reason, when `ok` is false (≤ 2000 characters kept) |
 | `changed` | views the call changed: their tiles are redrawn (views the manifest does not declare are ignored) |
 | `next_tick_seconds` | optional: when the entry's timer should next fire, counted from this call's return (see A timer); ignored without a `tick` |

@@ -131,7 +131,7 @@ func TestPluginSlider(t *testing.T) {
 	}
 	calls := strings.Split(strings.TrimSpace(h.calls()), "\n")
 	if len(calls) != 1 || !strings.Contains(calls[0], `"args":{"level":35,"room":"Kitchen"}`) ||
-		!strings.Contains(calls[0], `"context":{"origin":"tap","principal":"owner"}`) {
+		!strings.Contains(calls[0], `"context":{"origin":"tap","principal":"owner","attended":true}`) {
 		t.Fatalf("calls = %q", calls)
 	}
 
