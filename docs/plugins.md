@@ -119,7 +119,15 @@ argument fields so that model typos are reported rather than dropped.
       "description": "Add a task.",
       "input_schema": {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]},
       "effect": "write",
-      "changes": ["today"]
+      "changes": ["today"],
+      "origins": ["tap", "cli"]
+    },
+    {
+      "name": "search",
+      "description": "Find the open tasks matching words.",
+      "input_schema": {"type": "object", "properties": {"q": {"type": "string"}}, "required": ["q"]},
+      "effect": "read",
+      "data_in_message": true
     }
   ],
   "views": [
@@ -134,7 +142,7 @@ argument fields so that model typos are reported rather than dropped.
 | `name` | equals the config entry's `name` |
 | `description` | required, ≤ 1024 characters |
 | `guide` | optional, ≤ 4000 characters; added to the owner's system prompt under "Plugins" |
-| `tools` | 1-64; `name` matches `^[a-z][a-z0-9_]{0,31}$` and is unique; `description` required; `input_schema` a JSON Schema with `"type": "object"`, ≤ 16 KiB; `effect` `read` or `write`; `changes` names declared views |
+| `tools` | 1-64; `name` matches `^[a-z][a-z0-9_]{0,31}$` and is unique; `description` required; `input_schema` a JSON Schema with `"type": "object"`, ≤ 16 KiB; `effect` `read` or `write`; `changes` names declared views; `origins` the call origins the tool accepts (`agent`, `tap`, `cli`; empty is anyone), enforced here and in the plugin; `data_in_message` renders the call's `data` for the model alongside the text, for tools whose useful answer lives in the structured result |
 | `views` | 0-16; `name` like a tool name, `description` required, `title` optional |
 
 Text fields may not contain control characters other than newline and tab.
@@ -150,13 +158,21 @@ stdin:
   "protocol": 1,
   "tool": "add",
   "args": {"text": "Water plants"},
-  "context": {"origin": "agent", "principal": "owner"}
+  "context": {"origin": "agent", "principal": "owner", "interactive": true, "attended": true}
 }
 ```
 
 `origin` is `agent` (a model turn), `tap` (a swipe on a row of the
 plugin's home tile) or `cli` (`conduit plugins call`). `principal` is `owner` or
 `system`.
+
+`interactive` is true only for an agent turn a person is in now; it is
+left out of every other turn (a scheduled turn, a heartbeat, a wake,
+their sub-agents). `attended` is the gateway's own judgement of whether
+anyone is behind the call: a live human turn and a tap are, the timer
+and every unattended agent turn are not. A plugin may rely on `origin`
+alone; these marks exist so one that keeps an access log or refuses to
+speak when nobody is there need not re-derive them.
 
 stdout:
 
@@ -173,7 +189,7 @@ stdout:
 |-------|---------|
 | `ok` | false for a tool failure |
 | `content` | markdown shown to the model (and to the person, through it) |
-| `data` | optional structured result, kept in the tool result's data |
+| `data` | optional structured result, kept in the tool result's data; rendered for the model too when the manifest's tool sets `data_in_message` |
 | `error` | the reason, when `ok` is false (≤ 2000 characters kept) |
 | `changed` | views the call changed: their tiles are redrawn (views the manifest does not declare are ignored) |
 
