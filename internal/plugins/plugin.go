@@ -182,6 +182,18 @@ func (p *Plugin) QueryTool() (Tool, bool) {
 
 // writes reports whether tool changes state: declared "write", or not
 // declared at all (the plugin answers for an unknown tool itself).
+// manifestTool is the manifest's declaration of tool.
+func (p *Plugin) manifestTool(tool string) (Tool, bool) {
+	if p.Manifest != nil {
+		for _, t := range p.Manifest.Tools {
+			if t.Name == tool {
+				return t, true
+			}
+		}
+	}
+	return Tool{}, false
+}
+
 func (p *Plugin) writes(tool string) bool {
 	if p.Manifest != nil {
 		for _, t := range p.Manifest.Tools {
@@ -250,13 +262,16 @@ func (p *Plugin) checkToolFilter(m *Manifest) error {
 }
 
 // checkIngest refuses an ingest setting that names a tool the manifest
-// does not declare.
+// does not declare, or one whose origins leave out devices.
 func (p *Plugin) checkIngest(m *Manifest) error {
 	if p.Entry.Ingest == nil {
 		return nil
 	}
 	for _, t := range m.Tools {
 		if t.Name == p.Entry.Ingest.Tool {
+			if !originAllowed(t.Origins, OriginDevice) {
+				return fmt.Errorf("config ingest names the tool %q, whose origins do not include %q", t.Name, OriginDevice)
+			}
 			return nil
 		}
 	}
@@ -276,6 +291,9 @@ func (p *Plugin) checkQuery(m *Manifest) error {
 		}
 		if t.Effect != "read" {
 			return fmt.Errorf("config query names the tool %q, which the plugin declares with effect %q: a query tool must be a read tool", t.Name, t.Effect)
+		}
+		if !originAllowed(t.Origins, OriginDevice) {
+			return fmt.Errorf("config query names the tool %q, whose origins do not include %q", t.Name, OriginDevice)
 		}
 		return nil
 	}
@@ -364,6 +382,15 @@ func (p *Plugin) CallIngest(ctx context.Context, tool string, args map[string]an
 // call runs a tool with stdout bounded by limit and, when maxData is set,
 // the result's data by maxData.
 func (p *Plugin) call(ctx context.Context, tool string, args map[string]any, cc CallContext, limit, maxData int) (*CallResult, error) {
+	// The manifest's origins are enforced here, on every path into the
+	// plugin, before it runs; the plugin checks again itself.
+	if t, ok := p.manifestTool(tool); ok && !originAllowed(t.Origins, cc.Origin) {
+		return &CallResult{OK: false, Error: OriginRefusal(tool, cc.Origin)}, nil
+	}
+	if cc.Attended == nil {
+		attended := attendedFor(cc.Origin, cc.Interactive)
+		cc.Attended = &attended
+	}
 	if args == nil {
 		args = map[string]any{}
 	}

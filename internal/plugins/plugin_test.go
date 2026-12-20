@@ -41,6 +41,15 @@ func fakeManifest(name string) Manifest {
 	}
 }
 
+// attendedMark is " attended=<bool>", or " attended=unset" when the
+// gateway sent none.
+func attendedMark(cc CallContext) string {
+	if cc.Attended == nil {
+		return " attended=unset"
+	}
+	return fmt.Sprintf(" attended=%v", *cc.Attended)
+}
+
 func fakePlugin(args []string) int {
 	mode := os.Getenv("FAKE_MODE")
 	name := os.Getenv("CONDUIT_PLUGIN")
@@ -67,6 +76,13 @@ func fakePlugin(args []string) int {
 		m := fakeManifest(name)
 		if mode == "wrongname" {
 			m.Name = "other"
+		}
+		if mode == "origins" {
+			m.Tools[0].DataInMessage = true
+			m.Tools[1].Origins = []string{OriginTap, OriginCLI}
+		}
+		if mode == "badorigin" {
+			m.Tools[1].Origins = []string{"taps"}
 		}
 		_ = out.Encode(m)
 	case "call":
@@ -96,7 +112,7 @@ func fakePlugin(args []string) int {
 			}
 			_ = out.Encode(CallResult{OK: true, Content: "echo: " + text + " origin=" + req.Context.Origin +
 				" principal=" + req.Context.Principal +
-				" interactive=" + fmt.Sprint(req.Context.Interactive) + env, Data: json.RawMessage(`{"n":1}`)})
+				" interactive=" + fmt.Sprint(req.Context.Interactive) + attendedMark(req.Context) + env, Data: json.RawMessage(`{"n":1}`)})
 		case "store":
 			next, _ := req.Args["next"].(float64)
 			_ = out.Encode(CallResult{OK: true, Changed: []string{"items", "undeclared"}, NextTickSeconds: next})
@@ -181,7 +197,7 @@ func TestLoadAndCall(t *testing.T) {
 	if err != nil || !res.Success {
 		t.Fatalf("execute: %v %+v", err, res)
 	}
-	if res.Content != "echo: hello origin=agent principal=owner interactive=false" {
+	if res.Content != "echo: hello origin=agent principal=owner interactive=false attended=false" {
 		t.Errorf("content = %q", res.Content)
 	}
 	data := res.Data
@@ -233,12 +249,12 @@ func TestCallContextInteractive(t *testing.T) {
 		ctx  context.Context
 		want string
 	}{
-		"live turn":      {live, "origin=agent principal=system interactive=true"},
-		"no origin":      {context.Background(), "origin=agent principal=system interactive=false"},
-		"cron":           {approval.WithNonInteractive(context.Background(), "cron"), "origin=agent principal=system interactive=false"},
-		"wake":           {types.WithWakeSource(live, "subagent"), "origin=agent principal=system interactive=false"},
-		"restart resume": {approval.WithInteractiveOrigin(context.Background(), approval.Origin{Source: types.WakeSourceRestartResume}), "origin=agent principal=system interactive=false"},
-		"tap":            {approval.WithNonInteractive(context.Background(), "tap"), "origin=tap principal=system interactive=false"},
+		"live turn":      {live, "origin=agent principal=system interactive=true attended=true"},
+		"no origin":      {context.Background(), "origin=agent principal=system interactive=false attended=false"},
+		"cron":           {approval.WithNonInteractive(context.Background(), "cron"), "origin=agent principal=system interactive=false attended=false"},
+		"wake":           {types.WithWakeSource(live, "subagent"), "origin=agent principal=system interactive=false attended=false"},
+		"restart resume": {approval.WithInteractiveOrigin(context.Background(), approval.Origin{Source: types.WakeSourceRestartResume}), "origin=agent principal=system interactive=false attended=false"},
+		"tap":            {approval.WithNonInteractive(context.Background(), "tap"), "origin=tap principal=system interactive=false attended=true"},
 	} {
 		res, _ := p.Tools()[0].Execute(tc.ctx, map[string]any{"text": "x"})
 		if !strings.Contains(res.Content, tc.want) {
@@ -592,5 +608,54 @@ func TestReloadSharesCallGate(t *testing.T) {
 	// The other plugin is not held.
 	if _, err := next[1].Call(context.Background(), "store", nil, CallContext{}); err != nil {
 		t.Fatalf("write on the new plugin: %v", err)
+	}
+}
+
+// The manifest's origins are enforced in Plugin.Call for every caller,
+// before the plugin runs, and every call carries the attended mark.
+func TestOriginsAndAttended(t *testing.T) {
+	p := loaded(t, fakeEntry(t, "origins"))
+	for origin, ok := range map[string]bool{OriginAgent: false, OriginTimer: false, OriginDevice: false, OriginTap: true, OriginCLI: true} {
+		res, err := p.Call(context.Background(), "store", nil, CallContext{Origin: origin})
+		if err != nil || res.OK != ok {
+			t.Errorf("%s: %+v %v", origin, res, err)
+		}
+		if !ok && res.Error != OriginRefusal("store", origin) {
+			t.Errorf("%s: refusal %q", origin, res.Error)
+		}
+	}
+	// The agent path gets the SDK's wording, as a tool failure.
+	echo, store := p.Tools()[0].(*PluginTool), p.Tools()[1].(*PluginTool)
+	res, err := store.Execute(context.Background(), nil)
+	if err != nil || res.Success || !strings.Contains(res.Error, "This is final") {
+		t.Fatalf("agent on an owner's tool: %+v %v", res, err)
+	}
+	for origin, want := range map[string]string{OriginTap: "attended=true", OriginCLI: "attended=true", OriginDevice: "attended=true", OriginTimer: "attended=false", OriginAgent: "attended=false"} {
+		res, err := p.Call(context.Background(), "echo", map[string]any{"text": "x"}, CallContext{Origin: origin})
+		if err != nil || !strings.Contains(res.Content, want) {
+			t.Errorf("%s: %+v %v, want %s", origin, res, err, want)
+		}
+	}
+	no := false
+	if res, _ := p.Call(context.Background(), "echo", map[string]any{"text": "x"}, CallContext{Origin: OriginTap, Attended: &no}); !strings.Contains(res.Content, "attended=false") {
+		t.Errorf("a caller's own mark is kept: %q", res.Content)
+	}
+	if !echo.IncludeDataInModelOutput() || store.IncludeDataInModelOutput() {
+		t.Error("data_in_message is per tool")
+	}
+}
+
+func TestUnknownOriginRefused(t *testing.T) {
+	err := New(fakeEntry(t, "badorigin"), "").LoadManifest(context.Background())
+	if err == nil || !strings.Contains(err.Error(), `unknown origin "taps"`) {
+		t.Fatalf("a misspelt origin loaded: %v", err)
+	}
+}
+
+func TestIngestAndQueryNeedDeviceOrigin(t *testing.T) {
+	e := fakeEntry(t, "origins")
+	e.Ingest = &config.PluginIngest{Tool: "store"}
+	if err := New(e, "").LoadManifest(context.Background()); err == nil || !strings.Contains(err.Error(), "origins do not include") {
+		t.Fatalf("ingest on a tool devices may not call: %v", err)
 	}
 }

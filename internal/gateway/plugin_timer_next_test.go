@@ -116,7 +116,7 @@ func TestPluginTimerNextTick(t *testing.T) {
 	}
 	h.waitTicks(3, 10*time.Second, "after a call asked for 0.05 s")
 	calls := h.calls()
-	if last := calls[len(calls)-1]; !strings.Contains(last, `"context":{"origin":"timer","principal":"system"}`) {
+	if last := calls[len(calls)-1]; !strings.Contains(last, `"context":{"origin":"timer","principal":"system","attended":false}`) {
 		t.Fatalf("the round was not the timer's: %s", last)
 	}
 

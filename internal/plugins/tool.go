@@ -66,6 +66,11 @@ func (t *PluginTool) CallTimeout(map[string]interface{}) (time.Duration, bool) {
 	return t.plugin.timeout() + 5*time.Second, true
 }
 
+// IncludeDataInModelOutput reports whether the manifest's
+// data_in_message asked for the call's data to be shown to the model.
+// Off by default: data costs tokens, and a tool that wants it says so.
+func (t *PluginTool) IncludeDataInModelOutput() bool { return t.tool.DataInMessage }
+
 // ClassifyActions implements policy.Classifier: a write is the action
 // plugin.<plugin>.<tool>; a read has no outward effect.
 func (t *PluginTool) ClassifyActions(context.Context, map[string]interface{}) []policy.Action {
