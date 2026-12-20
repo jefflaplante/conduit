@@ -168,7 +168,8 @@ plugin's home tile) or `cli` (`conduit plugins call`). `principal` is `owner` or
 
 `interactive` is true only for an agent turn a person is in now; it is
 left out of every other turn (a scheduled turn, a heartbeat, a wake,
-their sub-agents). `attended` is the gateway's own judgement of whether
+their sub-agents) and of every other origin, and never sent as `false`.
+`attended` is sent on every call and is the gateway's own judgement of whether
 anyone is behind the call: a live human turn and a tap are, the timer
 and every unattended agent turn are not. A plugin may rely on `origin`
 alone; these marks exist so one that keeps an access log or refuses to

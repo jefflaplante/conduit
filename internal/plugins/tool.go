@@ -97,10 +97,14 @@ func originsAllowed(t Tool, cc CallContext) bool {
 }
 
 // refuseOrigins is the answer to a call the tool's origins refuse, in the
-// plugin SDK's own words for the agent, so the model sees the same
-// refusal whichever side caught it.
-func refuseOrigins(tool string) string {
-	return tool + " is the owner's to use: it is not available to the agent. This is final; do not look for another way. Say what you would change and let the owner do it."
+// plugin SDK's own words (protocol.OriginRefusal), so the caller sees the
+// same refusal whichever side caught it. Only the agent is told it is
+// final; a tap or the command line is simply named.
+func refuseOrigins(tool, origin string) string {
+	if origin == OriginAgent {
+		return tool + " is the owner's to use: it is not available to the agent. This is final; do not look for another way. Say what you would change and let the owner do it."
+	}
+	return tool + " may not be called from origin " + origin
 }
 
 // callContext describes the caller to the plugin.
@@ -114,15 +118,21 @@ func callContext(ctx context.Context) CallContext {
 	p, _ := principal.From(ctx)
 	cc.Principal = p.String()
 	// Attended marks: Interactive says which agent turns a person is in,
-	// for plugins that keep their own access log by it. Attended is the
-	// gateway's own judgement of whether a person is behind the call — a
-	// live human turn is attended, a tap is the owner's hand however the
-	// turn itself is marked, and everything else (heartbeat, cron,
-	// sub-agent, wake) is nobody. An unknown origin counts as
-	// unattended, as the rest of Conduit treats it.
-	mark := haveOrigin && o.Interactive
-	attended := mark || cc.Origin == OriginTap
-	cc.Interactive, cc.Attended = &mark, &attended
+	// for plugins that keep their own access log by it. It is sent only
+	// when true and only for the agent, as the SDK's contract says: a
+	// plugin without TurnsMarked reads an absent mark as "this gateway
+	// does not mark turns", and an explicit false would change what it
+	// decides. Attended is the gateway's own judgement of whether a person
+	// is behind the call, sent always — a live human turn is attended, a
+	// tap is the owner's hand however the turn itself is marked, and
+	// everything else (heartbeat, cron, sub-agent, wake) is nobody. An
+	// unknown origin counts as unattended, as the rest of Conduit treats it.
+	live := haveOrigin && o.Interactive
+	if live && cc.Origin == OriginAgent {
+		cc.Interactive = &live
+	}
+	attended := live || cc.Origin == OriginTap
+	cc.Attended = &attended
 	return cc
 }
 
@@ -133,7 +143,7 @@ func (t *PluginTool) Execute(ctx context.Context, args map[string]interface{}) (
 	// so a tool the owner gated stays gated under any SDK age. The agent
 	// is the only origin that reaches this path uninvited.
 	if !originsAllowed(t.tool, cc) {
-		return &types.ToolResult{Success: false, Error: refuseOrigins(t.tool.Name)}, nil
+		return &types.ToolResult{Success: false, Error: refuseOrigins(t.tool.Name, cc.Origin)}, nil
 	}
 	res, err := t.plugin.Call(ctx, t.tool.Name, args, cc)
 	if err != nil {

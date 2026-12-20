@@ -102,7 +102,8 @@ type CallContext struct {
 	Principal string `json:"principal,omitempty"`
 	// Interactive is true for an agent turn a person is in now, and left
 	// out of every other turn (a scheduled turn, a heartbeat, a wake,
-	// their sub-agents). Plugins with TurnsMarked read it through
+	// their sub-agents) and of every other origin: it is never sent as
+	// false. Plugins with TurnsMarked read it through
 	// protocol.CallContext.Attended; without it such a plugin sees every
 	// call as unattended. Nothing sets it before the plugin's protocol
 	// 1.1.

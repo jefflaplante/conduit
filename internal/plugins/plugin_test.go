@@ -191,7 +191,7 @@ func TestLoadAndCall(t *testing.T) {
 	if err != nil || !res.Success {
 		t.Fatalf("execute: %v %+v", err, res)
 	}
-	if res.Content != "echo: hello origin=agent principal=owner interactive=false attended=false" {
+	if res.Content != "echo: hello origin=agent principal=owner attended=false" {
 		t.Errorf("content = %q", res.Content)
 	}
 	data := res.Data
@@ -458,6 +458,11 @@ func TestWireFieldsAndAttended(t *testing.T) {
 		t.Fatalf("origins gate: %v %+v", err, res)
 	}
 
+	// Any other origin is named, not told the refusal is final.
+	if got := refuseOrigins("store", OriginTap); got != "store may not be called from origin tap" {
+		t.Errorf("tap refusal = %q", got)
+	}
+
 	// The same origin list comes through to the tool description path
 	// untouched (the manifest round-trips the new fields).
 	if got := store.tool.Origins; len(got) != 2 || got[0] != "tap" || got[1] != "cli" {
@@ -469,7 +474,8 @@ func TestWireFieldsAndAttended(t *testing.T) {
 	if err != nil || !res.Success {
 		t.Fatalf("unattended: %v %+v", err, res)
 	}
-	if !strings.Contains(res.Content, "interactive=false attended=false") {
+	// Interactive is left out rather than sent as false.
+	if strings.Contains(res.Content, "interactive=") || !strings.Contains(res.Content, "attended=false") {
 		t.Errorf("marks = %q", res.Content)
 	}
 
@@ -494,7 +500,8 @@ func TestAttendedTap(t *testing.T) {
 	if err != nil || !res.Success {
 		t.Fatalf("tap: %v %+v", err, res)
 	}
-	if !strings.Contains(res.Content, "origin=tap") || !strings.Contains(res.Content, "attended=true") {
+	if !strings.Contains(res.Content, "origin=tap") || !strings.Contains(res.Content, "attended=true") ||
+		strings.Contains(res.Content, "interactive=") {
 		t.Errorf("tap marks = %q", res.Content)
 	}
 }
