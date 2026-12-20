@@ -175,6 +175,8 @@ type homePageEntry struct {
 	ID     string   `json:"id"`
 	Name   string   `json:"name"`
 	Tiles  []string `json:"tiles"` // tile ids on the page, in order
+	// Layout is how layout clients arrange the page (omitted: the grid).
+	Layout *surface.PageLayout `json:"layout,omitempty"`
 }
 
 // homeList returns the home tiles with their page, and the pages with
@@ -187,7 +189,7 @@ func (t *WidgetTool) homeList() ([]homeListEntry, []homePageEntry, error) {
 	pages := make([]homePageEntry, len(snap.Pages))
 	index := map[string]int{}
 	for i, p := range snap.Pages {
-		pages[i] = homePageEntry{Number: i + 1, ID: p.ID, Name: p.Name, Tiles: []string{}}
+		pages[i] = homePageEntry{Number: i + 1, ID: p.ID, Name: p.Name, Tiles: []string{}, Layout: p.Layout}
 		index[p.ID] = i
 	}
 	// In the order clients draw them: stored order, else the default

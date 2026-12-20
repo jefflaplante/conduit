@@ -20,7 +20,7 @@ type HomePagesPersister interface {
 // pagesLocked returns a copy of the page list (never empty).
 func (h *Hub) pagesLocked() []Page {
 	if len(h.home.pages) == 0 {
-		return []Page{DefaultHomePage}
+		return h.evaluatePagesLocked([]Page{DefaultHomePage})
 	}
 	return append([]Page(nil), h.home.pages...)
 }
@@ -79,12 +79,10 @@ func (h *Hub) PlaceHome(p Placement) (*Result, error) {
 	if !exists && !IsHomeBuiltIn(p.ID) {
 		return nil, fmt.Errorf("surface: no home tile %q; place moves a saved home tile or one of the built-in tiles (%v)", p.ID, HomeBuiltInTiles)
 	}
-	next := &Widget{ID: p.ID, Slot: HomeScope}
-	if exists {
-		c := *cur
-		next = &c
+	if !exists {
+		cur = &Widget{ID: p.ID, Slot: HomeScope}
 	}
-	from := effectivePage(next, pages)
+	from := effectivePage(cur, pages)
 	to := from
 	switch {
 	case p.ByUser:
@@ -99,42 +97,70 @@ func (h *Hub) PlaceHome(p Placement) (*Result, error) {
 		}
 		to = pages[i].ID
 	}
-	if to != from {
-		next.Page = to
-	}
 	// Tiles that must take explicit orders first, so the moved tile fits
 	// after them without a tie (endSlotsLocked).
 	var renumber []*Widget
-	switch {
-	case p.Order != nil && !p.ByUser:
-		if *p.Order < -MaxHomeOrder || *p.Order > MaxHomeOrder {
-			return nil, verr("order", "must be between -1000 and 1000")
+	var next *Widget
+	var warnings []string
+	if p.ByUser {
+		// A gesture in a client is the user's own choice: it overrides
+		// rules and later puts (home_rules_eval.go) until it is reset.
+		set := PlaceValues{}
+		if to != from {
+			var orders []int
+			orders, renumber = h.endSlotsLocked(to, map[string]bool{p.ID: true}, pages, 1)
+			set.Page, set.Order = &to, &orders[0]
 		}
-		next.Order = *p.Order
-	case to != from:
-		var orders []int
-		orders, renumber = h.endSlotsLocked(to, map[string]bool{p.ID: true}, pages, 1)
-		next.Order = orders[0]
-	}
-	if !p.ByUser && p.Span != 0 {
-		if p.Span < 1 || p.Span > MaxHomeSpan {
-			return nil, verr("span", "is %d: a home tile is 1 to %d columns wide", p.Span, MaxHomeSpan)
+		next = cur
+		if !set.IsZero() {
+			next = h.withOverridesLocked(cur, set, pages)
 		}
-		next.Span = p.Span
+	} else {
+		wr := tileWrite{from: "put"}
+		if to != from {
+			wr.given.Page = &to
+		}
+		switch {
+		case p.Order != nil:
+			if *p.Order < -MaxHomeOrder || *p.Order > MaxHomeOrder {
+				return nil, verr("order", "must be between -1000 and 1000")
+			}
+			order := *p.Order
+			wr.given.Order = &order
+		case to != from:
+			var orders []int
+			orders, renumber = h.endSlotsLocked(to, map[string]bool{p.ID: true}, pages, 1)
+			wr.given.Order = &orders[0]
+		}
+		if p.Span != 0 {
+			if p.Span < 1 || p.Span > MaxHomeSpan {
+				return nil, verr("span", "is %d: a home tile is 1 to %d columns wide", p.Span, MaxHomeSpan)
+			}
+			span := p.Span
+			wr.given.Span = &span
+		}
+		c := *cur
+		next = &c
+		var prev *Widget
+		if exists {
+			prev = cur
+		}
+		ev := evaluateTile(next, prev, wr, h.home.rules, pages)
+		warnings = ev.warnings
 	}
-	if exists && next.Page == cur.Page && next.Order == cur.Order && next.Span == cur.Span {
-		return &Result{Rev: h.home.store.Snapshot(homeKey).Rev, Unchanged: true}, nil
+	if exists && sameTilePlace(next, cur, pages) {
+		return &Result{Rev: h.home.store.Snapshot(homeKey).Rev, Unchanged: true, Warnings: warnings}, nil
 	}
-	if !exists && to == from && next.Order == 0 && next.Span == 0 {
+	if !exists && sameTilePlace(next, &Widget{ID: p.ID, Slot: HomeScope}, pages) {
 		// Nothing to record: a built-in tile with no placement is already
 		// on the first page at the client's own position and width.
-		return &Result{Rev: h.home.store.Snapshot(homeKey).Rev, Unchanged: true}, nil
+		return &Result{Rev: h.home.store.Snapshot(homeKey).Rev, Unchanged: true, Warnings: warnings}, nil
 	}
 
 	before := h.homeWidgetsLocked()
-	res := &Result{}
-	ops, warnings := h.placeAllLocked(renumber)
-	res.Warnings = append(res.Warnings, warnings...)
+	res := &Result{Warnings: warnings}
+	ops, more := h.placeAllLocked(renumber)
+	res.Warnings = append(res.Warnings, more...)
 	op, err := h.home.store.place(homeKey, next, true)
 	if err != nil {
 		if len(ops) == 0 {
@@ -162,6 +188,7 @@ func (h *Hub) placeAllLocked(tiles []*Widget) ([]*Op, []string) {
 	var ops []*Op
 	var warnings []string
 	for _, w := range tiles {
+		keepOverriddenPlace(w)
 		op, err := h.home.store.place(homeKey, w, true)
 		if err != nil {
 			warnings = append(warnings, fmt.Sprintf("tile %s could not be moved: %v", w.ID, err))
@@ -278,7 +305,7 @@ func samePages(a, b []Page) bool {
 		return false
 	}
 	for i := range a {
-		if a[i] != b[i] {
+		if a[i].ID != b[i].ID || a[i].Name != b[i].Name || !SamePageLayout(a[i].Base, b[i].Base) || !SamePageLayout(a[i].Layout, b[i].Layout) {
 			return false
 		}
 	}
@@ -337,6 +364,7 @@ func (h *Hub) commitPagesLocked(old, next []Page, removed string) *Result {
 			pinned = append(pinned, w)
 		}
 	}
+	next = h.evaluatePagesLocked(next)
 	h.home.pages = next
 
 	ops, warnings := h.placeAllLocked(pinned)
@@ -350,6 +378,8 @@ func (h *Hub) commitPagesLocked(old, next []Page, removed string) *Result {
 		orders, renumber := h.endSlotsLocked(newFirst, moving, next, len(movers))
 		for i, w := range movers {
 			w.Page, w.Order = newFirst, orders[i]
+			// The page the user chose is gone, and so is their order on it.
+			forgetOverrides(w, "page", "order")
 		}
 		more, warnings := h.placeAllLocked(append(renumber, movers...))
 		ops = append(ops, more...)

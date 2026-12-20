@@ -633,6 +633,13 @@ func ParseMessage(data []byte) (interface{}, error) {
 		}
 		return &msg, nil
 
+	case TypeSurfaceReset:
+		var msg SurfaceReset
+		if err := json.Unmarshal(data, &msg); err != nil {
+			return nil, err
+		}
+		return &msg, nil
+
 	case TypeToolPolicySet:
 		var msg ToolPolicySet
 		if err := json.Unmarshal(data, &msg); err != nil {

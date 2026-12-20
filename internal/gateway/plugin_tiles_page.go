@@ -9,7 +9,7 @@ import (
 
 // A plugin entry's `page` (docs/plugins.md): the home page its tiles are
 // put on, in the order of `tiles`, so a plugin with several views reads
-// as one app. The page is made when it is missing. Only a new tile is
+// as one app, laid out as the entry's `page_layout` says. The page is made when it is missing. Only a new tile is
 // placed, and the tiles that already exist when the page is first made:
 // after that a tile's place is the owner's, and a tile they moved stays
 // where they put it. The tiles the entry lists in `home_tiles` are left
@@ -31,10 +31,10 @@ func (g *Gateway) placePluginTiles() {
 			g.logger.Warn("plugin tiles: the home pages could not be read", "component", "plugins", "plugin", p.Name(), "error", err)
 			continue
 		}
-		id, made := "", false
+		id, made, hasLayout := "", false, false
 		for _, pg := range pages {
 			if strings.EqualFold(pg.Name, name) {
-				id = pg.ID
+				id, hasLayout = pg.ID, pg.Base != nil
 			}
 		}
 		if id == "" {
@@ -46,6 +46,13 @@ func (g *Gateway) placePluginTiles() {
 			}
 			id, made = pg.ID, true
 			g.logger.Info("plugin tiles: home page made", "component", "plugins", "plugin", p.Name(), "page", name)
+		}
+		// The entry's page layout goes on a page it made, and on one that
+		// has none; a layout the agent set is never replaced.
+		if p.Entry.PageLayout != nil && (made || !hasLayout) {
+			if _, _, err := g.surface.SetHomePageLayout(id, p.Entry.PageLayout); err != nil {
+				g.logger.Warn("plugin tiles: the page layout could not be set", "component", "plugins", "plugin", p.Name(), "page", name, "error", err)
+			}
 		}
 		ts := &g.pluginTiles
 		ts.mu.Lock()

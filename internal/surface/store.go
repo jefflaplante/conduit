@@ -65,6 +65,24 @@ type Widget struct {
 	// Column is set like Detail: the column of a wide page the tile
 	// stacks in, 1 to MaxHomeSpan, 0 for none (rich_nodes.go).
 	Column int `json:"column,omitempty"`
+	// Width, MaxWidth, MaxHeight and Compact are set only on the owner's
+	// home tiles: the tile's size limits after rules (tile_size.go).
+	// Clients that did not declare surface.layout.v1 are never sent them.
+	Width     string `json:"width,omitempty"`
+	MaxWidth  int    `json:"max_width,omitempty"`
+	MaxHeight int    `json:"max_height,omitempty"`
+	Compact   string `json:"compact,omitempty"`
+	// Size is the tile's base size: what a put or a plugin's view gave,
+	// before rules. Saved, never sent.
+	Size *TileSize `json:"-"`
+	// Overridden lists the placement properties (page, order, column,
+	// span) the user set by hand on an owner's home tile, so a client can
+	// offer to reset them (home_rules_eval.go). Worked out from
+	// Overrides; only layout clients are sent it.
+	Overridden []string `json:"overridden,omitempty"`
+	// Overrides are the user's placement choices and the base values they
+	// hide. Saved, never sent.
+	Overrides *TileOverrides `json:"-"`
 	// Refresh is set only on home tiles: how often the gateway re-runs the
 	// agent to bring the tile up to date (see home.go).
 	Refresh *Refresh `json:"refresh,omitempty"`
@@ -124,6 +142,13 @@ type Op struct {
 	// one of its tiles (list_plugin.go): only such an op writes a plugin
 	// tile, and only its scene may call the plugin's tools. Never sent.
 	PluginDraw string `json:"-"`
+	// Size is the size a home put gives its tile (tile_size.go); nil
+	// keeps the tile's. Never sent.
+	Size *SizeInput `json:"-"`
+	// Placed marks a home put whose place, detail and column the home hub
+	// has worked out (home_rules_eval.go): the store takes them as they
+	// are. Never sent.
+	Placed bool `json:"-"`
 }
 
 type sessionState struct {
@@ -365,7 +390,10 @@ func (s *Store) Apply(sessionKey string, op *Op) (*Stats, error) {
 		}
 		stats = vs
 		detail, column := "", 0
-		if op.PluginDraw != "" {
+		if op.Placed {
+			// The home hub worked them out (home_rules_eval.go).
+			detail, column = w.Detail, w.Column
+		} else if op.PluginDraw != "" {
 			detail, column = CleanWidgetDetail(w.Detail), CleanWidgetColumn(w.Column)
 		} else if prev := st.widgets[w.ID]; prev != nil {
 			// Only the plugin drawer writes them; anyone else's put (the
@@ -376,6 +404,8 @@ func (s *Store) Apply(sessionKey string, op *Op) (*Stats, error) {
 			Detail: detail, Column: column,
 			ID: w.ID, Title: w.Title, Slot: w.Slot, Order: w.Order, Page: w.Page, Hidden: w.Hidden, Span: w.Span,
 			Dismissed: w.Dismissed, Shared: w.Shared,
+			Width: w.Width, MaxWidth: w.MaxWidth, MaxHeight: w.MaxHeight, Compact: w.Compact, Size: w.Size,
+			Overridden: w.Overridden, Overrides: w.Overrides,
 			Refresh: w.Refresh, UpdatedAt: s.stamp(), Root: w.Root, Fields: w.Fields,
 		}
 

@@ -255,11 +255,20 @@ type SurfaceCheck struct {
 // screen may send it. Page is a page id; the tile goes to the end of that
 // page. A built-in tile that has no home widget gets a placement-only
 // entry.
+//
+// From a client that declared surface.layout.v1 it may also say where the
+// tile landed on the page (messages_surface_layout.go): OrderIDs are the
+// page's tile ids in the order the client shows them after the drag, and
+// Column the column of a columns page it was dropped in (1-4). Both are
+// recorded as the user's own placement; from other clients they are
+// ignored.
 type SurfacePlace struct {
 	BaseMessage
-	Scope    string `json:"scope,omitempty"` // "home"; the only scope so far
-	WidgetID string `json:"widget_id"`
-	Page     string `json:"page"`
+	Scope    string   `json:"scope,omitempty"` // "home"; the only scope so far
+	WidgetID string   `json:"widget_id"`
+	Page     string   `json:"page"`
+	OrderIDs []string `json:"order_ids,omitempty"`
+	Column   int      `json:"column,omitempty"`
 }
 
 // SurfaceViews lists the saved views (surface/views.go) for a client that

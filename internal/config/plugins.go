@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+
+	"conduit/internal/surface"
 )
 
 // PluginsConfig is the `plugins` section: external programs that add
@@ -58,6 +60,11 @@ type PluginEntry struct {
 	// entry has a `page`: a compact tile for the home page beside a page
 	// of the plugin's own. Each must be listed in `tiles`.
 	HomeTiles []string `json:"home_tiles,omitempty"`
+	// PageLayout is how clients that lay out tiles arrange the entry's
+	// page (surface.PageLayout: master or columns; grid is the default).
+	// Applied when the gateway makes the page, and at start to a page
+	// that has no layout; never over one the agent set. Needs `page`.
+	PageLayout *surface.PageLayout `json:"page_layout,omitempty"`
 	// Ingest lets the owner's devices post data to one of the plugin's
 	// tools over HTTP, with no agent turn: POST /api/plugins/<name>/ingest
 	// (owner tokens only) calls the tool once with the request body as its
@@ -230,6 +237,14 @@ func (c *PluginsConfig) Validate() error {
 			}
 			if err := validPluginPage(e.Page); err != nil {
 				return fmt.Errorf("%s (%s): page: %v", at, e.Name, err)
+			}
+		}
+		if e.PageLayout != nil {
+			if e.Page == "" {
+				return fmt.Errorf("%s (%s): page_layout: is only for an entry with a page", at, e.Name)
+			}
+			if _, err := surface.CheckPageLayout(e.PageLayout); err != nil {
+				return fmt.Errorf("%s (%s): page_layout: %v", at, e.Name, err)
 			}
 		}
 		if len(e.HomeTiles) > 0 && e.Page == "" {

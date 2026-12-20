@@ -85,7 +85,7 @@ var FrameTypes = []string{
 	"shared_result", "stream_delta", "stream_end", "stream_start",
 	"surface_ack", "surface_check", "surface_dismiss", "surface_event",
 	"surface_item_action", "surface_item_result", "surface_item_undo", "surface_compose", "surface_board_action",
-	"surface_op", "surface_place", "surface_refresh", "surface_refreshed", "surface_sheet", "surface_sheet_close",
+	"surface_op", "surface_place", "surface_refresh", "surface_reset", "surface_refreshed", "surface_sheet", "surface_sheet_close",
 	"surface_sheet_open", "surface_slider", "surface_sync", "surface_view_show",
 	"surface_view_shown", "surface_views", "system", "thread_ack",
 	"thread_archived", "thread_history", "thread_memo_delete",

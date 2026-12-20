@@ -26,7 +26,7 @@ func (g *Gateway) initSurfaceHome(hub *surface.Hub) {
 			return nil
 		}
 		return g.sessions.DB()
-	}})
+	}, warn: g.logger.Warn})
 	hub.SetHomeDeliverer(g.deliverHomeOp)
 	g.initItemActions(func() *sql.DB {
 		if g.sessions == nil {
@@ -124,10 +124,10 @@ func (g *Gateway) deliverHomeOp(ch surface.HomeChange) int {
 	// journal additions draws it. Each is built once.
 	// The same for the health nodes (surface.LegacyHealthOp) and the media
 	// nodes (surface.LegacyMediaOp).
-	type form struct{ paged, list, journal, flap, health, media, rich bool }
+	type form struct{ paged, list, journal, flap, health, media, rich, layout bool }
 	built := map[form]interface{}{}
 	for _, c := range targets {
-		f := form{paged: c.HomePagesCapable(), list: c.ListCapable(), journal: c.JournalCapable(), flap: c.FlapCapable(), health: c.HealthCapable(), media: c.MediaNodesCapable(), rich: c.RichCapable()}
+		f := form{paged: c.HomePagesCapable(), list: c.ListCapable(), journal: c.JournalCapable(), flap: c.FlapCapable(), health: c.HealthCapable(), media: c.MediaNodesCapable(), rich: c.RichCapable(), layout: c.LayoutCapable()}
 		msg, ok := built[f]
 		if !ok {
 			op := ch.Legacy
@@ -140,7 +140,7 @@ func (g *Gateway) deliverHomeOp(ch surface.HomeChange) int {
 			if !f.journal {
 				op = surface.LegacyListOp(op)
 			}
-			msg = homeOpMessage(flapOp(c, healthOp(c, mediaOp(c, richOp(c, op)))))
+			msg = homeOpMessage(flapOp(c, healthOp(c, mediaOp(c, richOp(c, layoutOp(c, op))))))
 			built[f] = msg
 		}
 		g.sendToClient(c, msg)
@@ -175,7 +175,7 @@ func (g *Gateway) sendHomeSnapshot(client *Client) {
 	if !client.JournalCapable() {
 		snap = surface.LegacyListOp(snap)
 	}
-	g.sendToClient(client, homeOpMessage(flapOp(client, healthOp(client, mediaOp(client, richOp(client, snap))))))
+	g.sendToClient(client, homeOpMessage(flapOp(client, healthOp(client, mediaOp(client, richOp(client, layoutOp(client, snap)))))))
 }
 
 // handleSurfaceDismiss closes a home tile the user closed in the client.
@@ -259,8 +259,10 @@ func (g *Gateway) handleSurfaceCheck(client *Client, msg *protocol.SurfaceCheck)
 
 // handleSurfacePlace moves a home tile to another page because the user
 // did so in the client. No agent turn is involved: the tile goes to the end
-// of the target page, the change is saved, and every client showing the
-// home screen gets it. A built-in tile with no home widget gets a
+// of the target page (or, from a layout client that sends order_ids, where
+// it was dropped), the change is saved as the user's own placement, which
+// rules and later puts do not undo, and every client showing the home
+// screen gets it. A built-in tile with no home widget gets a
 // placement-only entry. An unknown tile or page, or a tile already on that
 // page, is answered with a home snapshot, which shows the client where the
 // gateway has the tile.
@@ -280,7 +282,21 @@ func (g *Gateway) handleSurfacePlace(client *Client, msg *protocol.SurfacePlace)
 		g.sendErrorToClient(client, "", "invalid_request", "Malformed tile or page id")
 		return
 	}
-	res, err := g.surface.PlaceHome(surface.Placement{ID: msg.WidgetID, Page: msg.Page, ByUser: true})
+	var (
+		res *surface.Result
+		err error
+	)
+	if client.LayoutCapable() && (len(msg.OrderIDs) > 0 || msg.Column != 0) {
+		// Where on the page it landed, from a layout client
+		// (rich_client_layout.go).
+		if len(msg.OrderIDs) > surface.MaxReorderIDs || msg.Column < 0 || msg.Column > surface.MaxHomeSpan {
+			g.sendErrorToClient(client, "", "invalid_request", "order_ids names at most 64 tiles and column is 1 to 4")
+			return
+		}
+		res, err = g.surface.ReorderHome(msg.WidgetID, msg.Page, msg.OrderIDs, msg.Column)
+	} else {
+		res, err = g.surface.PlaceHome(surface.Placement{ID: msg.WidgetID, Page: msg.Page, ByUser: true})
+	}
 	if err != nil || res.Unchanged {
 		// Every surface_place is answered: the client rolls its move back
 		// when neither a put for the tile nor a snapshot arrives. A tile
@@ -296,12 +312,23 @@ func (g *Gateway) handleSurfacePlace(client *Client, msg *protocol.SurfacePlace)
 }
 
 // homeStore keeps the owner's home tiles in surface_home_widgets
-// (migration 15; page 19, fields 20, principal and shared 21: only rows
-// whose principal is 'owner').
+// (migration 15; page 19, fields 20, principal and shared 21, detail 28,
+// col 29, size 30, overrides 32: only rows whose principal is 'owner';
+// rules in rich_client_home_rules.go).
 // The table is small (the widget limit bounds it), so a save rewrites it
 // in one transaction.
 type homeStore struct {
 	db func() *sql.DB
+	// warn is told about a saved value that could not be read and was
+	// left out (nil: nobody is told). The tile itself is kept.
+	warn func(msg string, args ...any)
+}
+
+// warnf reports a saved value that was left out.
+func (s homeStore) warnf(msg string, args ...any) {
+	if s.warn != nil {
+		s.warn(msg, args...)
+	}
 }
 
 func (s homeStore) LoadHome() ([]*surface.Widget, error) {
@@ -309,7 +336,7 @@ func (s homeStore) LoadHome() ([]*surface.Widget, error) {
 	if db == nil {
 		return nil, errors.New("the gateway database is not open")
 	}
-	rows, err := db.Query(`SELECT id, title, ord, hidden, refresh_every, refresh_instructions, updated_at, root, span, dismissed, page, fields, shared, detail, col
+	rows, err := db.Query(`SELECT id, title, ord, hidden, refresh_every, refresh_instructions, updated_at, root, span, dismissed, page, fields, shared, detail, col, size, overrides
 		FROM surface_home_widgets WHERE principal = 'owner' ORDER BY id`)
 	if err != nil {
 		return nil, err
@@ -326,9 +353,25 @@ func (s homeStore) LoadHome() ([]*surface.Widget, error) {
 			root         string
 			page         sql.NullString
 			fields       sql.NullString
+			size         string
+			overrides    string
 		)
-		if err := rows.Scan(&w.ID, &w.Title, &w.Order, &hidden, &every, &instr, &w.UpdatedAt, &root, &w.Span, &dismissed, &page, &fields, &shared, &w.Detail, &w.Column); err != nil {
+		if err := rows.Scan(&w.ID, &w.Title, &w.Order, &hidden, &every, &instr, &w.UpdatedAt, &root, &w.Span, &dismissed, &page, &fields, &shared, &w.Detail, &w.Column, &size, &overrides); err != nil {
 			return nil, err
+		}
+		// A size that cannot be read leaves the tile without limits; the
+		// tile itself is still shown (migration 30).
+		if ts, err := surface.DecodeTileSize(size); err != nil {
+			s.warnf("a home tile's saved size could not be read and was left out", "tile", w.ID, "error", err)
+		} else {
+			w.Size = ts
+		}
+		// Overrides that cannot be read are forgotten: the tile stays
+		// where it is, as its own place (migration 32).
+		if o, err := surface.DecodeOverrides(overrides); err != nil {
+			s.warnf("a home tile's saved overrides could not be read and were left out", "tile", w.ID, "error", err)
+		} else {
+			w.Overrides = o
 		}
 		w.Page = page.String
 		w.Fields = decodeFields(fields)
@@ -406,9 +449,9 @@ func saveHomeTiles(tx *sql.Tx, widgets []*surface.Widget) error {
 			return fmt.Errorf("tile %s: %w", w.ID, err)
 		}
 		if _, err := tx.Exec(`INSERT INTO surface_home_widgets
-			(id, title, ord, hidden, refresh_every, refresh_instructions, updated_at, root, span, dismissed, page, fields, principal, shared, detail, col)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'owner', ?, ?, ?)`,
-			w.ID, w.Title, w.Order, hidden, every, instr, w.UpdatedAt, string(root), w.Span, dismissed, page, fields, shared, w.Detail, w.Column); err != nil {
+			(id, title, ord, hidden, refresh_every, refresh_instructions, updated_at, root, span, dismissed, page, fields, principal, shared, detail, col, size, overrides)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'owner', ?, ?, ?, ?, ?)`,
+			w.ID, w.Title, w.Order, hidden, every, instr, w.UpdatedAt, string(root), w.Span, dismissed, page, fields, shared, w.Detail, w.Column, surface.EncodeTileSize(w.Size), surface.EncodeOverrides(w.Overrides)); err != nil {
 			return fmt.Errorf("tile %s: %w", w.ID, err)
 		}
 	}
@@ -422,16 +465,25 @@ func (s homeStore) LoadHomePages() ([]surface.Page, error) {
 	if db == nil {
 		return nil, errors.New("the gateway database is not open")
 	}
-	rows, err := db.Query(`SELECT id, name FROM surface_home_pages ORDER BY pos, id`)
+	rows, err := db.Query(`SELECT id, name, layout FROM surface_home_pages ORDER BY pos, id`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var out []surface.Page
 	for rows.Next() {
-		var p surface.Page
-		if err := rows.Scan(&p.ID, &p.Name); err != nil {
+		var (
+			p      surface.Page
+			layout string
+		)
+		if err := rows.Scan(&p.ID, &p.Name, &layout); err != nil {
 			return nil, err
+		}
+		// A layout that cannot be used leaves the page a grid (migration 31).
+		if l, err := surface.DecodePageLayout(layout); err != nil {
+			s.warnf("a home page's saved layout could not be used and was left out", "page", p.ID, "error", err)
+		} else {
+			p.Base = l
 		}
 		out = append(out, p)
 	}
@@ -454,7 +506,7 @@ func (s homeStore) SaveHomePages(pages []surface.Page, widgets []*surface.Widget
 		return err
 	}
 	for i, p := range pages {
-		if _, err := tx.Exec(`INSERT INTO surface_home_pages (id, name, pos) VALUES (?, ?, ?)`, p.ID, p.Name, i); err != nil {
+		if _, err := tx.Exec(`INSERT INTO surface_home_pages (id, name, pos, layout) VALUES (?, ?, ?, ?)`, p.ID, p.Name, i, surface.EncodePageLayout(p.Base)); err != nil {
 			return fmt.Errorf("page %s: %w", p.ID, err)
 		}
 	}

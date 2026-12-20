@@ -166,8 +166,20 @@ type ViewResult struct {
 	Detail string `json:"detail,omitempty"`
 	// Column is the column of a wide page of this plugin's tiles the tile
 	// stacks in, 1 to 4, counted from the leading edge. Optional.
-	Column int    `json:"column,omitempty"`
-	Error  string `json:"error,omitempty"`
+	Column int `json:"column,omitempty"`
+	// Width "fixed" keeps the tile at exactly its span of columns instead
+	// of stretching it with its row; "fill" (or absent) stretches it.
+	// Optional.
+	Width string `json:"width,omitempty"`
+	// MaxWidth and MaxHeight are the widest and tallest the tile is
+	// drawn, in points (160 and 120 at least, 4000 at most; 0 or absent
+	// for none). Content beyond MaxHeight scrolls inside the tile.
+	// Optional.
+	MaxWidth  int `json:"max_width,omitempty"`
+	MaxHeight int `json:"max_height,omitempty"`
+	// Compact "hide" leaves the tile out on a phone-width board. Optional.
+	Compact string `json:"compact,omitempty"`
+	Error   string `json:"error,omitempty"`
 }
 
 // ParseManifest decodes and checks a manifest for the plugin called name.

@@ -473,6 +473,31 @@ func GetMigrations() []Migration {
 			Name:    "add_surface_home_widgets_col",
 			Func:    addHomeWidgetColumn,
 		},
+		{
+			// A home tile's base size limits (migration_tile_layout.go):
+			// surface_home_widgets.size. Additive and replay-safe; applied
+			// by its own schema_migrations row.
+			Version: 30,
+			Name:    "add_surface_home_widgets_size",
+			Func:    addHomeWidgetSize,
+		},
+		{
+			// A home page's base layout (migration_tile_layout.go):
+			// surface_home_pages.layout. Additive and replay-safe;
+			// applied by its own schema_migrations row.
+			Version: 31,
+			Name:    "add_surface_home_pages_layout",
+			Func:    addHomePageLayout,
+		},
+		{
+			// Home rules and the user's own tile placement
+			// (migration_tile_layout.go): home_rules and
+			// surface_home_widgets.overrides. Additive and replay-safe;
+			// applied by its own schema_migrations row.
+			Version: 32,
+			Name:    "create_home_rules",
+			Func:    addHomeRules,
+		},
 	}
 }
 
