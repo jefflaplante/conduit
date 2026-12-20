@@ -496,7 +496,7 @@ func (g *Gateway) handleClientRead(ctx context.Context, client *Client) {
 	g.ws.PrepareRead(client, g.config.WebSocket.GetMaxMessageSize())
 
 	for {
-		_, message, err := client.Conn.ReadMessage()
+		message, err := g.ws.ReadMessage(client, g.config.WebSocket.GetMaxMessageSize())
 		if err == nil {
 			g.ws.ExtendReadDeadline(client)
 		}

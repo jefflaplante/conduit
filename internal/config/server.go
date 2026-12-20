@@ -23,6 +23,16 @@ type WebSocketConfig struct {
 	// Messages exceeding this limit will be rejected with a close error.
 	// Default: 1048576 (1MB). Set to 0 to use default.
 	MaxMessageSize int64 `json:"max_message_size,omitempty"`
+
+	// Compression offers permessage-deflate (RFC 7692) to clients that ask
+	// for it, without context takeover. Default: true. A client that does
+	// not ask (the TUI) is unaffected. Takes effect at restart.
+	Compression *bool `json:"compression,omitempty"`
+}
+
+// CompressionEnabled reports whether the gateway offers permessage-deflate.
+func (c *WebSocketConfig) CompressionEnabled() bool {
+	return c.Compression == nil || *c.Compression
 }
 
 // DefaultWebSocketConfig returns sensible defaults for WebSocket configuration
