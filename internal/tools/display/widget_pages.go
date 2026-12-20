@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -132,7 +133,9 @@ func (t *WidgetTool) whereIs(id string) string {
 			return fmt.Sprintf("It is on page %d, %s, order %d.", e.PageNumber, e.PageName, e.HomeOrder())
 		}
 	}
-	if surface.IsHomeBuiltIn(id) {
+	// A tile the user adds (surface.HomeAddableTiles) is nowhere until
+	// added or placed.
+	if slices.Contains(surface.HomeBuiltInTiles, id) {
 		return fmt.Sprintf("It is on page 1 at the client's default place (order %d).", surface.DefaultHomeOrder(id))
 	}
 	return ""

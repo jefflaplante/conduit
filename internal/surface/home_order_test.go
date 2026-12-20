@@ -236,3 +236,12 @@ func TestFirstPageChangeKeepsEveryTile(t *testing.T) {
 }
 
 func intPtr(n int) *int { return &n }
+
+func TestAddableTileSortsAfterBuiltIns(t *testing.T) {
+	if got := DefaultHomeOrder("ridgeline"); got != 60 {
+		t.Fatalf("DefaultHomeOrder(ridgeline) = %d, want 60", got)
+	}
+	if !IsHomeBuiltIn("ridgeline") {
+		t.Fatal("ridgeline should be a client-drawn tile the gateway may place")
+	}
+}

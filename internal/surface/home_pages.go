@@ -50,8 +50,17 @@ var DefaultHomePage = Page{ID: "main", Name: "Home"}
 // page without replacing its content.
 var HomeBuiltInTiles = []string{"weather", "calendar", "markets", "news", "system"}
 
-// IsHomeBuiltIn reports whether id names one of the client's built-in tiles.
-func IsHomeBuiltIn(id string) bool { return contains(HomeBuiltInTiles, id) }
+// HomeAddableTiles are tiles a rich client draws on its own but shows only
+// once the user adds one on a device (Aegis's Ridgeline). Like a built-in
+// tile, a placement-only entry can move one to another page; unlike one,
+// it is not on page 1 until someone adds it.
+var HomeAddableTiles = []string{"ridgeline"}
+
+// IsHomeBuiltIn reports whether id names one of the client's own tiles:
+// built in, or one the user adds.
+func IsHomeBuiltIn(id string) bool {
+	return contains(HomeBuiltInTiles, id) || contains(HomeAddableTiles, id)
+}
 
 var pageIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
 

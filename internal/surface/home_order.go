@@ -20,6 +20,12 @@ func DefaultHomeOrder(id string) int {
 			return (i + 1) * 10
 		}
 	}
+	// After the built-in tiles, as the client sorts them.
+	for i, b := range HomeAddableTiles {
+		if b == id {
+			return (len(HomeBuiltInTiles) + i + 1) * 10
+		}
+	}
 	return MaxHomeOrder
 }
 
