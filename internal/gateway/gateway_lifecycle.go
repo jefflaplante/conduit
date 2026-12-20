@@ -249,6 +249,7 @@ func (g *Gateway) stopAll(shutdownCtx context.Context, server *http.Server) {
 	if err := server.Shutdown(shutdownCtx); err != nil {
 		g.logger.Error("server shutdown error", "error", err)
 	}
+	g.stopControlSocket(shutdownCtx)
 
 	// conduit-31jg.25: Shutdown does not close hijacked WebSocket conns;
 	// drain them explicitly (bounded by shutdownCtx).
@@ -590,6 +591,11 @@ func (g *Gateway) Start(ctx context.Context) error {
 	}()
 
 	g.logger.Info("gateway started", "port", g.config.Port, "addr", listener.Addr().String())
+
+	// The control socket (control_socket.go): plugin reload without a
+	// token for the gateway's own user. Opened once everything a reload
+	// touches is running.
+	g.startControlSocket()
 
 	g.processRestartBreadcrumb()
 

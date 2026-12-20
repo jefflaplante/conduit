@@ -161,14 +161,10 @@ func pluginsOnlyChange(old, next []byte) bool {
 	return true
 }
 
-// acceptReloadPlugins asks the running gateway to reload plugins with the
-// owner token `conduit plugins reload` would use.
+// acceptReloadPlugins asks the running gateway to reload plugins the way
+// `conduit plugins reload` does: the control socket, else a token.
 func acceptReloadPlugins(cmd *cobra.Command) (string, error) {
-	tok, err := redrawToken("")
-	if err != nil {
-		return "", err
-	}
-	ans, err := askPluginsReload(cmd, tok)
+	ans, err := requestPluginsReload(cmd, "")
 	if err != nil {
 		return "", err
 	}

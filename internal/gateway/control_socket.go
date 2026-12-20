@@ -1,0 +1,239 @@
+package gateway
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+)
+
+// The control socket: a unix socket the gateway listens on beside its
+// pidfile (`<pidfile>.sock`), so `conduit plugins reload` and the reload
+// `conduit config accept` asks for work without a token for whoever runs
+// the CLI as the gateway's own user (docs/plugins.md, "Reloading
+// plugins").
+//
+// Who may connect is decided by the operating system: the socket is 0600
+// in a directory no other user may write, and on Linux and macOS the
+// peer's user id must be the gateway's (controlPeerUID). It answers one
+// operation, ControlOpPluginsReload, which applies the approved config's
+// plugins section and nothing else: approval, not the caller, is what
+// lets a plugin in, so the agent's shell (same user) asking for it gains
+// nothing it could not have by waiting for a restart.
+//
+// Protocol: one JSON line {"op": "..."} in, one JSON line out:
+// {"status": <HTTP status>, "body": <the HTTP endpoint's body>}, then the
+// connection is closed.
+
+// ControlOpPluginsReload is the only operation the control socket takes.
+const ControlOpPluginsReload = "plugins.reload"
+
+// ControlSocketSuffix names the socket after the pidfile, like the
+// `.port` sidecar.
+const ControlSocketSuffix = ".sock"
+
+// controlPathMax is the shortest sun_path limit of the platforms built for
+// (macOS 104 bytes, with the terminating NUL).
+const controlPathMax = 103
+
+const (
+	controlReadTimeout  = 5 * time.Second
+	controlWriteTimeout = 5 * time.Second
+	controlMaxRequest   = 4 << 10
+	// controlOpTimeout bounds one reload (manifests, stop of the tile
+	// loop and timers, the swap).
+	controlOpTimeout = 2 * time.Minute
+)
+
+// ControlRequest is what a client sends.
+type ControlRequest struct {
+	Op string `json:"op"`
+}
+
+// ControlAnswer is what the gateway answers.
+type ControlAnswer struct {
+	Status int             `json:"status"`
+	Body   json.RawMessage `json:"body"`
+}
+
+type controlSocket struct {
+	path string
+	ln   net.Listener
+	wg   sync.WaitGroup
+}
+
+// SetControlSocket names the socket Start listens on; "" (the default)
+// opens none. Call before Start.
+func (g *Gateway) SetControlSocket(path string) {
+	g.controlPath = path
+}
+
+// ControlSocketUsable reports why path cannot hold the control socket, or
+// nil: its directory must exist, be a directory and be writable by no one
+// but its owner (so no other user can put a socket in its place), and the
+// path must fit a unix socket address. The CLI applies the same test
+// before it connects.
+func ControlSocketUsable(path string) error {
+	if path == "" {
+		return errors.New("no path")
+	}
+	if len(path) > controlPathMax {
+		return fmt.Errorf("path longer than %d bytes", controlPathMax)
+	}
+	fi, err := os.Stat(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	if !fi.IsDir() {
+		return errors.New("parent is not a directory")
+	}
+	if fi.Mode().Perm()&0o022 != 0 {
+		return fmt.Errorf("directory %s is writable by other users", filepath.Dir(path))
+	}
+	return nil
+}
+
+// startControlSocket opens the socket, if one is named. A failure is
+// logged and the gateway runs without it: the HTTP endpoint with an owner
+// token still reloads.
+func (g *Gateway) startControlSocket() {
+	if g.controlPath == "" {
+		return
+	}
+	cs, err := listenControl(g.controlPath)
+	if err != nil {
+		g.logger.Warn("control socket not opened; `conduit plugins reload` needs a token",
+			"component", "control", "path", g.controlPath, "error", err)
+		return
+	}
+	g.control = cs
+	g.logger.Info("control socket open", "component", "control", "path", cs.path)
+	cs.wg.Add(1)
+	go func() {
+		defer cs.wg.Done()
+		g.serveControl(cs)
+	}()
+}
+
+// listenControl binds path, replacing a stale socket left by a gateway
+// that died, never a file of another kind or a socket someone answers on.
+func listenControl(path string) (*controlSocket, error) {
+	if err := ControlSocketUsable(path); err != nil {
+		return nil, err
+	}
+	if fi, err := os.Lstat(path); err == nil {
+		if fi.Mode()&os.ModeSocket == 0 {
+			return nil, errors.New("a file that is not a socket is in the way")
+		}
+		if c, err := net.DialTimeout("unix", path, time.Second); err == nil {
+			c.Close()
+			return nil, errors.New("another process answers on it")
+		}
+		if err := os.Remove(path); err != nil {
+			return nil, fmt.Errorf("remove stale socket: %w", err)
+		}
+	}
+	ln, err := net.Listen("unix", path)
+	if err != nil {
+		return nil, err
+	}
+	// The directory keeps others out while the mode is set; the peer
+	// check covers the rest.
+	if err := os.Chmod(path, 0o600); err != nil {
+		ln.Close()
+		return nil, err
+	}
+	if ul, ok := ln.(*net.UnixListener); ok {
+		ul.SetUnlinkOnClose(true)
+	}
+	return &controlSocket{path: path, ln: ln}, nil
+}
+
+// stopControlSocket closes the socket (removing its file) and waits for
+// the connections being answered, bounded by ctx.
+func (g *Gateway) stopControlSocket(ctx context.Context) {
+	cs := g.control
+	if cs == nil {
+		return
+	}
+	cs.ln.Close()
+	done := make(chan struct{})
+	go func() { cs.wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
+}
+
+func (g *Gateway) serveControl(cs *controlSocket) {
+	for {
+		c, err := cs.ln.Accept()
+		if err != nil {
+			if errors.Is(err, net.ErrClosed) {
+				return
+			}
+			g.logger.Warn("control socket accept failed", "component", "control", "error", err)
+			time.Sleep(100 * time.Millisecond)
+			continue
+		}
+		cs.wg.Add(1)
+		go func() {
+			defer cs.wg.Done()
+			defer c.Close()
+			g.answerControl(c)
+		}()
+	}
+}
+
+// answerControl reads one request from c and answers it.
+func (g *Gateway) answerControl(c net.Conn) {
+	reply := func(status int, body any) {
+		raw, err := json.Marshal(body)
+		if err != nil {
+			status, raw = http.StatusInternalServerError, []byte(`{"error":"encode","code":"failed"}`)
+		}
+		out, _ := json.Marshal(ControlAnswer{Status: status, Body: raw})
+		_ = c.SetWriteDeadline(time.Now().Add(controlWriteTimeout))
+		_, _ = c.Write(append(out, '\n'))
+	}
+	if uc, ok := c.(*net.UnixConn); ok {
+		if uid, known, err := controlPeerUID(uc); err != nil {
+			g.logger.Warn("control socket: peer not identified", "component", "control", "error", err)
+			return
+		} else if known && uid != os.Geteuid() {
+			g.logger.Warn("control socket: peer of another user refused", "component", "control", "uid", uid)
+			reply(http.StatusForbidden, pluginReloadRefusal{"another user", ingestCodeNotAllowed})
+			return
+		}
+	}
+	_ = c.SetReadDeadline(time.Now().Add(controlReadTimeout))
+	line, err := bufio.NewReader(io.LimitReader(c, controlMaxRequest)).ReadBytes('\n')
+	if err != nil && !(errors.Is(err, io.EOF) && len(line) > 0) {
+		reply(http.StatusBadRequest, pluginReloadRefusal{"no request", "invalid_request"})
+		return
+	}
+	var req ControlRequest
+	if err := json.Unmarshal(line, &req); err != nil {
+		reply(http.StatusBadRequest, pluginReloadRefusal{"request is not JSON", "invalid_request"})
+		return
+	}
+	_ = c.SetReadDeadline(time.Time{})
+	switch req.Op {
+	case ControlOpPluginsReload:
+		// Bounded, and not tied to the caller: once begun it finishes.
+		ctx, cancel := context.WithTimeout(context.Background(), controlOpTimeout)
+		defer cancel()
+		status, body := g.answerPluginReload(ctx, "control socket")
+		reply(status, body)
+	default:
+		reply(http.StatusBadRequest, pluginReloadRefusal{"unknown operation", "unknown_op"})
+	}
+}

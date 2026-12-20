@@ -49,11 +49,23 @@ conduit plugins reload          # after `conduit config accept`
 conduit plugins reload --json
 ```
 
-The command posts to `POST /api/plugins/reload` (no body) with an owner
-token: `--token`, else `$CONDUIT_TOKEN`, else the token the TUI saved.
-`conduit config accept` sends the same request itself when every change it
-approved is in the plugins section (`--no-reload` skips it; a gateway that
-is not running loads the plugins when it starts).
+Run as the user the gateway runs as, the command needs no token: it asks
+over the gateway's control socket, `<pidfile>.sock` beside the pidfile
+(`/run/conduit/conduit.pid.sock` under the systemd unit, else
+`<data_dir>/conduit.pid.sock`). The socket is mode 0600, is opened only in a
+directory no other user may write, and on Linux and macOS the gateway also
+checks the caller's user id (SO_PEERCRED / LOCAL_PEERCRED). It takes one
+operation, `plugins.reload`; there is nothing else to ask it. The agent's
+shell runs as the same user and can ask too, which gives it nothing: the
+reload only applies the approved config, as a restart would.
+
+With `--token`, or when no socket of this user is found (another user, an
+older gateway, a socket path over 103 bytes), the command posts to
+`POST /api/plugins/reload` (no body) with an owner token: `--token`, else
+`$CONDUIT_TOKEN`, else the token the TUI saved. Both answer the same.
+`conduit config accept` sends the same request itself, the same way, when
+every change it approved is in the plugins section (`--no-reload` skips it;
+a gateway that is not running loads the plugins when it starts).
 
 - The config file must be the approved one, as at startup. An edited file
   that was not accepted is refused (`409 not_approved`) and nothing

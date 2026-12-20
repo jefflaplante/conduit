@@ -308,49 +308,56 @@ func restartSections(cur, next *config.Config) []string {
 // body). The answer is a PluginReloadResult with 200, or {"error", "code"}
 // with 403 not_allowed, 409 busy, 409 not_approved (the config file is not
 // the approved one, or does not load), 503 draining or unavailable (no
-// config file known).
+// config file known). The control socket (control_socket.go) asks the
+// same without a token.
 func (g *Gateway) handlePluginReload(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", http.MethodPost)
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	refuse := func(status int, code, msg string) {
-		writeJSON(w, status, map[string]string{"error": msg, "code": code})
-	}
 	info := middleware.GetAuthInfo(r.Context())
-	if info == nil {
-		refuse(http.StatusForbidden, ingestCodeNotAllowed, "this endpoint requires an owner-role token")
+	owner := info != nil
+	if owner {
+		role, _ := auth.TokenRole(info.Metadata)
+		owner = auth.RolePrincipal(role).IsOwner()
+	}
+	if !owner {
+		writeJSON(w, http.StatusForbidden, pluginReloadRefusal{Error: "this endpoint requires an owner-role token", Code: ingestCodeNotAllowed})
 		return
 	}
-	if role, _ := auth.TokenRole(info.Metadata); !auth.RolePrincipal(role).IsOwner() {
-		refuse(http.StatusForbidden, ingestCodeNotAllowed, "this endpoint requires an owner-role token")
-		return
-	}
-	start := time.Now()
 	// The reload outlives a caller that hangs up: once begun it finishes.
-	res, err := g.ReloadPlugins(context.WithoutCancel(r.Context()))
+	status, body := g.answerPluginReload(context.WithoutCancel(r.Context()), "token "+info.ClientName)
+	writeJSON(w, status, body)
+}
+
+// pluginReloadRefusal is the answer to a refused or failed reload.
+type pluginReloadRefusal struct {
+	Error string `json:"error"`
+	Code  string `json:"code"`
+}
+
+// answerPluginReload runs one reload and gives the HTTP status and body
+// both callers answer with; by says who asked, for the log.
+func (g *Gateway) answerPluginReload(ctx context.Context, by string) (int, any) {
+	start := time.Now()
+	res, err := g.ReloadPlugins(ctx)
 	var refused *pluginReloadRefused
 	switch {
 	case err == nil:
 	case errors.Is(err, errPluginReloadDraining):
-		refuse(http.StatusServiceUnavailable, ingestCodeDraining, err.Error())
-		return
+		return http.StatusServiceUnavailable, pluginReloadRefusal{err.Error(), ingestCodeDraining}
 	case errors.Is(err, errPluginReloadBusy):
-		refuse(http.StatusConflict, "busy", err.Error())
-		return
+		return http.StatusConflict, pluginReloadRefusal{err.Error(), "busy"}
 	case errors.Is(err, errConfigReloadUnavailable):
-		refuse(http.StatusServiceUnavailable, "unavailable", "the gateway does not know its config file")
-		return
+		return http.StatusServiceUnavailable, pluginReloadRefusal{"the gateway does not know its config file", "unavailable"}
 	case errors.As(err, &refused):
-		refuse(http.StatusConflict, "not_approved", err.Error())
-		return
+		return http.StatusConflict, pluginReloadRefusal{err.Error(), "not_approved"}
 	default:
 		g.logger.Warn("plugin reload failed", "component", "plugins", "error", err)
-		refuse(http.StatusInternalServerError, "failed", err.Error())
-		return
+		return http.StatusInternalServerError, pluginReloadRefusal{err.Error(), "failed"}
 	}
-	g.logger.Info("plugin reload asked for", "component", "plugins", "client", info.ClientName,
+	g.logger.Info("plugin reload asked for", "component", "plugins", "by", by,
 		"duration_ms", time.Since(start).Milliseconds())
-	writeJSON(w, http.StatusOK, res)
+	return http.StatusOK, res
 }

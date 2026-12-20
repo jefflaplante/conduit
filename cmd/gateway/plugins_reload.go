@@ -40,17 +40,16 @@ editing it; accept asks for this reload itself when only plugins changed).
 Only the plugins section is taken from it: other sections that differ from
 what the gateway runs are named and apply at the next restart.
 
-The gateway wants an owner token: --token, else $CONDUIT_TOKEN, else the
-one the TUI saved (~/.conduit/tui.json).`,
+Run as the user the gateway runs as, no token is needed: the CLI asks over
+the gateway's control socket (<pidfile>.sock, beside conduit.pid), which
+answers only that user. Otherwise, or with --token, it asks the HTTP
+endpoint with an owner token: --token, else $CONDUIT_TOKEN, else the one
+the TUI saved (~/.conduit/tui.json).`,
 		Example: `  conduit plugins reload
   conduit plugins reload --json`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			tok, err := redrawToken(token)
-			if err != nil {
-				return err
-			}
-			ans, err := askPluginsReload(cmd, tok)
+			ans, err := requestPluginsReload(cmd, token)
 			if err != nil {
 				return err
 			}
@@ -64,7 +63,7 @@ one the TUI saved (~/.conduit/tui.json).`,
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&token, "token", "", "owner token (default: $CONDUIT_TOKEN, then the TUI's saved token)")
+	cmd.Flags().StringVar(&token, "token", "", "owner token: ask over HTTP instead of the control socket")
 	cmd.Flags().Int("port", 0, "gateway port (default: from the config, then the pidfile)")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print the gateway's answer as JSON")
 	return cmd
@@ -108,6 +107,13 @@ func askPluginsReload(cmd *cobra.Command, token string) (pluginsReloadAnswer, er
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	return decodeReloadAnswer(resp.StatusCode, raw)
+}
+
+// decodeReloadAnswer reads the gateway's answer (the same from the HTTP
+// endpoint and the control socket).
+func decodeReloadAnswer(status int, raw []byte) (pluginsReloadAnswer, error) {
+	var ans pluginsReloadAnswer
 	if err := json.Unmarshal(raw, &ans); err != nil {
 		// An older gateway (no such endpoint) or the auth middleware.
 		ans.Error = strings.TrimSpace(string(raw))
@@ -115,12 +121,12 @@ func askPluginsReload(cmd *cobra.Command, token string) (pluginsReloadAnswer, er
 			ans.Error = ans.Error[:200]
 		}
 	}
-	if resp.StatusCode != http.StatusOK {
+	if status != http.StatusOK {
 		msg := ans.Error
 		if msg == "" {
-			msg = http.StatusText(resp.StatusCode)
+			msg = http.StatusText(status)
 		}
-		return ans, fmt.Errorf("the gateway refused (%d %s): %s", resp.StatusCode, ans.Code, msg)
+		return ans, fmt.Errorf("the gateway refused (%d %s): %s", status, ans.Code, msg)
 	}
 	return ans, nil
 }

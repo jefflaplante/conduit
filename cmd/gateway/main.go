@@ -278,6 +278,9 @@ func runServer() error {
 		}
 		defer os.Remove(pidPath)
 		defer os.Remove(pidPath + portSidecarSuffix)
+		// The control socket beside it: `conduit plugins reload` with no
+		// token for this user (internal/gateway/control_socket.go).
+		gw.SetControlSocket(pidPath + gateway.ControlSocketSuffix)
 		log.Printf("PID %d written to %s (port sidecar %s)", os.Getpid(), pidPath, pidPath+portSidecarSuffix)
 	}
 
