@@ -73,6 +73,9 @@ func TestPluginToolsRegistration(t *testing.T) {
 	if r.HasTool("acme_list") || r.IsToolEnabled("acme_list") || !r.IsToolEnabled("acme_done") {
 		t.Error("replacement did not swap tools")
 	}
+	if isDeclaredReadOnly("acme_list") {
+		t.Error("a tool gone after the replacement still counts as a read")
+	}
 	if len(r.PluginToolRejections()) != 0 {
 		t.Errorf("rejections kept: %v", r.PluginToolRejections())
 	}

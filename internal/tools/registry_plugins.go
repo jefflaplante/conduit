@@ -67,7 +67,8 @@ func noteToolTraits(t types.Tool) {
 }
 
 // SetPluginTools gives the registry the plugin tools to register. Call it
-// before SetServices; a later call registers them at once.
+// before SetServices; a later call (a plugin reload) registers them at
+// once, in place of the plugin tools registered before.
 func (r *Registry) SetPluginTools(ts []types.Tool) {
 	r.mu.Lock()
 	r.pluginTools = append([]types.Tool(nil), ts...)
@@ -127,6 +128,11 @@ func (r *Registry) registerPluginTools() {
 	for _, name := range r.pluginRegistered {
 		delete(r.tools, name)
 		delete(r.enabledTools, normalizeToolName(name))
+		// A tool gone after a reload no longer counts as a read. Its
+		// untrusted mark stays: it is harmless for a name nothing has.
+		dynamicToolTraits.Lock()
+		delete(dynamicToolTraits.readOnly, name)
+		dynamicToolTraits.Unlock()
 	}
 	r.pluginRegistered, r.pluginRejected = nil, nil
 	ts := append([]types.Tool(nil), r.pluginTools...)

@@ -29,28 +29,42 @@ func loadPlugins(cfg *config.Config, reg *tools.Registry, logger *slog.Logger) [
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), pluginLoadTimeout)
 	defer cancel()
-	// Plugins with private_data keep a directory under the data directory.
-	// It is off limits to the agent's file tools and, best effort, to Bash,
-	// like members' files (sandbox.DenyTree). This only records the path.
-	dataRoot := ""
-	if dd, err := datadir.New(cfg.DataDir); err != nil {
-		logger.Warn("plugins: no data dir; plugins with private_data will not load", "component", "plugins", "error", err)
-	} else {
-		dataRoot = dd.Root()
-		for _, e := range cfg.Plugins.Entries {
-			if e.PrivateData {
-				sandbox.DenyTree(plugins.PrivateDataRoot(dataRoot))
-				break
-			}
-		}
-	}
-	ps := plugins.Load(ctx, cfg.Plugins, dataRoot, logger)
+	ps := plugins.Load(ctx, cfg.Plugins, pluginDataRoot(cfg.DataDir, cfg.Plugins, logger), logger)
 	var ts []types.Tool
 	for _, p := range ps {
 		ts = append(ts, p.Tools()...)
 	}
 	reg.SetPluginTools(ts)
 	return ps
+}
+
+// pluginDataRoot is the data directory plugins with private_data keep
+// their directory under, "" when it is not known. Such a directory is off
+// limits to the agent's file tools and, best effort, to Bash, like
+// members' files (sandbox.DenyTree); this records the path when an entry
+// sets private_data.
+func pluginDataRoot(dataDir string, pc config.PluginsConfig, logger *slog.Logger) string {
+	dd, err := datadir.New(dataDir)
+	if err != nil {
+		logger.Warn("plugins: no data dir; plugins with private_data will not load", "component", "plugins", "error", err)
+		return ""
+	}
+	for _, e := range pc.Entries {
+		if e.PrivateData {
+			sandbox.DenyTree(plugins.PrivateDataRoot(dd.Root()))
+			break
+		}
+	}
+	return dd.Root()
+}
+
+// pluginList is the plugin set the gateway runs now. A reload
+// (plugin_reload.go) replaces the whole slice and never changes one in
+// place, so a caller may keep what it got.
+func (g *Gateway) pluginList() []*plugins.Plugin {
+	g.pluginsMu.RLock()
+	defer g.pluginsMu.RUnlock()
+	return g.plugins
 }
 
 // pluginGuide is the Plugins prompt section body: the guides of plugins
@@ -76,12 +90,13 @@ func pluginGuide(ps []*plugins.Plugin, reg *tools.Registry) string {
 // configured, enabled plugin did not load or a plugin tool was refused
 // for its name. Names and counts only; reasons are in the log.
 func (g *Gateway) pluginsCheck() (hoststat.Check, bool) {
-	if len(g.plugins) == 0 {
+	ps := g.pluginList()
+	if len(ps) == 0 {
 		return hoststat.Check{}, false
 	}
 	loaded, enabled := 0, 0
 	var failed []string
-	for _, p := range g.plugins {
+	for _, p := range ps {
 		if p.Entry.Disabled {
 			continue
 		}

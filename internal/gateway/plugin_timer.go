@@ -64,7 +64,7 @@ func (g *Gateway) startPluginTimers(ctx context.Context) {
 	}
 	wctx, cancel := context.WithCancel(ctx)
 	ts.cancel = cancel
-	for _, p := range g.plugins {
+	for _, p := range g.pluginList() {
 		tick := p.Entry.Tick
 		if p.Entry.Disabled || tick == nil {
 			continue

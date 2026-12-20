@@ -34,6 +34,12 @@ type Server struct {
 	mu         sync.Mutex
 	httpServer *http.Server
 
+	// toolsMu guards added: the tool names RegisterTools gave the MCP
+	// server, so a later call can take away the ones the registry no
+	// longer has (a plugin reload).
+	toolsMu sync.Mutex
+	added   map[string]bool
+
 	// conduit-31jg.8
 	executor  ToolExecutor
 	authMode  AuthMode
@@ -99,13 +105,29 @@ func NewServer(registry types.ToolRegistry, port int, opts ...Option) *Server {
 }
 
 // RegisterTools adds all MCP-eligible tools from the registry to the MCP server.
-// Can be called multiple times to pick up tools registered after construction.
+// Can be called multiple times to pick up tools registered after construction;
+// a tool registered by an earlier call that the registry no longer offers
+// (a plugin reload took it away) is removed, so connected clients are told
+// the list changed.
 func (s *Server) RegisterTools() {
+	s.toolsMu.Lock()
+	defer s.toolsMu.Unlock()
 	filtered := FilterToolsForMCP(s.registry)
+	var gone []string
+	for name := range s.added {
+		if _, ok := filtered[name]; !ok {
+			gone = append(gone, name)
+		}
+	}
+	if len(gone) > 0 {
+		s.mcpServer.RemoveTools(gone...)
+	}
+	s.added = make(map[string]bool, len(filtered))
 	for name, tool := range filtered {
 		mcpTool := AdaptToolToMCP(tool)
 		toolName := name // capture for closure
 		s.mcpServer.AddTool(mcpTool, s.makeToolHandler(toolName))
+		s.added[name] = true
 	}
 }
 

@@ -26,7 +26,7 @@ func ConfigRootCmd() *cobra.Command {
 }
 
 func configAcceptCmd() *cobra.Command {
-	var yes bool
+	var yes, noReload bool
 	cmd := &cobra.Command{
 		Use:   "accept",
 		Short: "Approve the config file as it is now, so the gateway starts with it",
@@ -34,6 +34,11 @@ func configAcceptCmd() *cobra.Command {
 either written by an approved update_config, or accepted here. After you edit
 the config file by hand, run this to review the change (key by key, secrets
 redacted) and approve it.
+
+When every change is in the plugins section and the gateway is running, it
+then asks the gateway to load the plugins again (as ` + "`conduit plugins reload`" + `
+does, with the same owner token), so no restart is needed. --no-reload
+skips that.
 
 It refuses to run from inside the agent's own tools (the Bash tool, or any
 process the gateway started), so the agent cannot approve its own change.`,
@@ -48,10 +53,18 @@ process the gateway started), so the agent cannot approve its own change.`,
 				out:         cmd.OutOrStdout(),
 				interactive: stdinIsTerminal(),
 				agentShell:  agentShellReason(),
+				reload: func() (string, error) {
+					if noReload {
+						return "", errReloadSkipped
+					}
+					return acceptReloadPlugins(cmd)
+				},
 			})
 		},
 	}
 	cmd.Flags().BoolVar(&yes, "yes", false, "approve without asking (for scripts run by you, not the agent)")
+	cmd.Flags().BoolVar(&noReload, "no-reload", false, "do not ask the running gateway to reload plugins after a plugins-only change")
+	cmd.Flags().Int("port", 0, "gateway port for the plugin reload (default: from the config, then the pidfile)")
 	return cmd
 }
 
@@ -63,6 +76,10 @@ type acceptEnv struct {
 	out            io.Writer
 	interactive    bool   // stdin is a terminal
 	agentShell     string // non-empty: why this looks like the agent's shell
+	// reload asks the running gateway to reload plugins, after an approved
+	// change confined to the plugins section; nil skips it. It returns
+	// the summary to print.
+	reload func() (string, error)
 }
 
 var errNotApproved = errors.New("not approved; nothing changed")
@@ -90,6 +107,7 @@ func runConfigAccept(e acceptEnv) error {
 	default:
 		printConfigDiff(e.out, snap, data)
 	}
+	pluginsOnly := snap != nil && problem == "" && pluginsOnlyChange(snap, data)
 
 	if !e.yes {
 		if !e.interactive {
@@ -105,8 +123,56 @@ func runConfigAccept(e acceptEnv) error {
 		return err
 	}
 	log.Printf("config accept: approved %s", e.path)
-	fmt.Fprintf(e.out, "Approved. The gateway will start with this config.\n")
+	if !pluginsOnly || e.reload == nil {
+		fmt.Fprintf(e.out, "Approved. The gateway will start with this config.\n")
+		return nil
+	}
+	fmt.Fprintf(e.out, "Approved. Only plugins changed: asking the running gateway to reload them.\n")
+	summary, err := e.reload()
+	switch {
+	case err == nil:
+		fmt.Fprint(e.out, summary)
+	case errors.Is(err, errReloadSkipped):
+		fmt.Fprintf(e.out, "Not reloaded (--no-reload): run `conduit plugins reload`, or restart the gateway.\n")
+	case errors.Is(err, errGatewayNotAnswering):
+		fmt.Fprintf(e.out, "The gateway is not running here; it loads the plugins when it starts.\n")
+	default:
+		// The approval stands; only the reload did not happen.
+		fmt.Fprintf(e.out, "The plugins were not reloaded: %v\nRun `conduit plugins reload` (or restart the gateway) to use them.\n", err)
+	}
 	return nil
+}
+
+// errReloadSkipped: --no-reload.
+var errReloadSkipped = errors.New("reload skipped")
+
+// pluginsOnlyChange reports whether old and next differ, and only under
+// the plugins section.
+func pluginsOnlyChange(old, next []byte) bool {
+	lines := config.DiffConfigFiles(old, next)
+	if len(lines) == 0 {
+		return false
+	}
+	for _, l := range lines {
+		if l.Path != "plugins" && !strings.HasPrefix(l.Path, "plugins.") {
+			return false
+		}
+	}
+	return true
+}
+
+// acceptReloadPlugins asks the running gateway to reload plugins with the
+// owner token `conduit plugins reload` would use.
+func acceptReloadPlugins(cmd *cobra.Command) (string, error) {
+	tok, err := redrawToken("")
+	if err != nil {
+		return "", err
+	}
+	ans, err := askPluginsReload(cmd, tok)
+	if err != nil {
+		return "", err
+	}
+	return reloadSummary(ans), nil
 }
 
 func printConfigDiff(out io.Writer, old, next []byte) {

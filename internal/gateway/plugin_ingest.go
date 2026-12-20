@@ -163,7 +163,7 @@ func (g *Gateway) handlePluginIngest(w http.ResponseWriter, r *http.Request) {
 		refuse(http.StatusServiceUnavailable, monitoring.IngestDraining, ingestCodeDraining, "the gateway is shutting down; send it again later")
 		return
 	}
-	p := plugins.Find(g.plugins, name)
+	p := plugins.Find(g.pluginList(), name)
 	if p == nil || p.Entry.Disabled || !p.Loaded() {
 		refuse(http.StatusNotFound, monitoring.IngestInvalid, ingestCodeNotFound, "no such plugin is loaded")
 		return

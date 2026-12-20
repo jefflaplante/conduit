@@ -97,7 +97,9 @@ type Gateway struct {
 	tools            *tools.Registry
 	workspaceContext *workspace.WorkspaceContext
 	skillsManager    *skills.Manager
-	plugins          []*plugins.Plugin // configured plugins, loaded or not (gateway_plugins.go)
+	plugins          []*plugins.Plugin // configured plugins, loaded or not (gateway_plugins.go); read with pluginList
+	pluginsMu        sync.RWMutex      // guards plugins, which a reload replaces (plugin_reload.go)
+	pluginReload     pluginReloadState // POST /api/plugins/reload (plugin_reload.go)
 	pluginTiles      pluginTileSet     // home tiles drawn from plugin views (plugin_tiles.go)
 	pluginIngest     pluginIngestState // POST /api/plugins/<name>/ingest (plugin_ingest.go)
 	pluginQuery      pluginQueryState  // POST /api/plugins/<name>/query (plugin_query.go)

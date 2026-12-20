@@ -167,3 +167,78 @@ func TestVerifyApprovedConfig_Startup(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+// acceptPluginsFixture is an approved config whose plugins section, and
+// with otherChange the port too, was then edited.
+func acceptPluginsFixture(t *testing.T, otherChange bool) acceptEnv {
+	t.Helper()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.json")
+	state := filepath.Join(dir, "state")
+	if err := os.WriteFile(path, []byte(acceptDoc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := config.RecordApproved(path, state, []byte(acceptDoc)); err != nil {
+		t.Fatal(err)
+	}
+	edited := strings.Replace(acceptDoc, `"port": 19999,`,
+		`"port": 19999, "plugins": {"entries": [{"name": "acme", "path": "/opt/acme/acme"}]},`, 1)
+	if otherChange {
+		edited = strings.Replace(edited, `"port": 19999`, `"port": 19998`, 1)
+	}
+	if err := os.WriteFile(path, []byte(edited), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return acceptEnv{path: path, stateDir: state, out: &bytes.Buffer{}, yes: true}
+}
+
+func TestConfigAccept_PluginsOnlyChangeReloads(t *testing.T) {
+	e := acceptPluginsFixture(t, false)
+	calls := 0
+	e.reload = func() (string, error) { calls++; return "Plugins reloaded: 1 loaded.\n", nil }
+	if err := runConfigAccept(e); err != nil {
+		t.Fatal(err)
+	}
+	out := e.out.(*bytes.Buffer).String()
+	if calls != 1 || !strings.Contains(out, "Only plugins changed") || !strings.Contains(out, "Plugins reloaded: 1 loaded.") {
+		t.Fatalf("calls %d, output:\n%s", calls, out)
+	}
+	if err := verify(e); err != nil {
+		t.Fatalf("not approved: %v", err)
+	}
+}
+
+func TestConfigAccept_OtherChangesDoNotReload(t *testing.T) {
+	e := acceptPluginsFixture(t, true)
+	e.reload = func() (string, error) { t.Fatal("reload asked for a change outside plugins"); return "", nil }
+	if err := runConfigAccept(e); err != nil {
+		t.Fatal(err)
+	}
+	if out := e.out.(*bytes.Buffer).String(); !strings.Contains(out, "The gateway will start with this config") {
+		t.Fatalf("output:\n%s", out)
+	}
+}
+
+// A reload that fails or finds no gateway leaves the approval in place.
+func TestConfigAccept_ReloadFailureKeepsApproval(t *testing.T) {
+	for _, c := range []struct {
+		err  error
+		want string
+	}{
+		{errors.New("the gateway refused (403 not_allowed): nope"), "were not reloaded: the gateway refused"},
+		{errGatewayNotAnswering, "not running here"},
+		{errReloadSkipped, "--no-reload"},
+	} {
+		e := acceptPluginsFixture(t, false)
+		e.reload = func() (string, error) { return "", c.err }
+		if err := runConfigAccept(e); err != nil {
+			t.Fatal(err)
+		}
+		if out := e.out.(*bytes.Buffer).String(); !strings.Contains(out, c.want) {
+			t.Errorf("%v: output lacks %q:\n%s", c.err, c.want, out)
+		}
+		if err := verify(e); err != nil {
+			t.Fatalf("not approved: %v", err)
+		}
+	}
+}

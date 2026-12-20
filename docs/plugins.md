@@ -28,12 +28,58 @@ Code: `internal/plugins` (protocol, runner, tool adapter), `internal/config/plug
 3. Check it: `conduit plugins list` loads every plugin the way the gateway
    does; `conduit plugins describe acme` shows its tools and guide;
    `conduit plugins call acme list` runs one tool.
-4. `conduit config accept`, then restart the gateway. The plugin's tools
-   (`acme_list`, `acme_add`, …) are registered and enabled; you do not list
-   them in `tools.enabled_tools`.
+4. `conduit config accept`. When the plugins section is all that changed
+   and the gateway is running, accept asks it to reload its plugins (below),
+   so no restart is needed; otherwise restart the gateway. The plugin's
+   tools (`acme_list`, `acme_add`, …) are registered and enabled; you do
+   not list them in `tools.enabled_tools`.
 
 A plugin that fails to load is logged, reported by the `plugins` check of
 `GET /api/status`, and skipped; the gateway starts regardless.
+
+### Reloading plugins
+
+The gateway reads the plugins section and every plugin's manifest when it
+starts. To have it read them again while it runs, after adding, removing or
+changing an entry, or after upgrading a plugin program that now declares
+other tools or views:
+
+```sh
+conduit plugins reload          # after `conduit config accept`
+conduit plugins reload --json
+```
+
+The command posts to `POST /api/plugins/reload` (no body) with an owner
+token: `--token`, else `$CONDUIT_TOKEN`, else the token the TUI saved.
+`conduit config accept` sends the same request itself when every change it
+approved is in the plugins section (`--no-reload` skips it; a gateway that
+is not running loads the plugins when it starts).
+
+- The config file must be the approved one, as at startup. An edited file
+  that was not accepted is refused (`409 not_approved`) and nothing
+  changes: approval is what lets a plugin in, not who asks for the reload.
+- Only the plugins section is taken. Other top-level sections that differ
+  from what the gateway runs are named in `restart` and apply at the next
+  restart (a `--port` or `--database` flag the gateway was started with
+  counts as a difference).
+- Every enabled plugin's manifest is read again, in parallel, and the new
+  set replaces the old one at once: its tools replace the old plugin tools
+  in the agent's tool list, the Plugins prompt section and the MCP list;
+  timers start on the new set; tiles of plugins or views no longer
+  configured are removed, new tiles are placed and every tile is drawn.
+- A call already running on a replaced plugin finishes there. A plugin
+  that keeps its name keeps its one-write-at-a-time rule across the swap,
+  so a write on the old program and one on the new never overlap. An open
+  sheet is drawn by the new plugin of its name from then on.
+- One reload runs at a time (`409 busy`); none while the gateway is
+  shutting down (`503 draining`).
+
+The answer is `{"loaded", "failed", "disabled", "added", "removed",
+"changed", "tools", "rejected", "restart"}`: the plugins that loaded, those
+that did not and why, the entries compared by name with the ones running
+before, how many plugin tools are registered and which were refused for
+their names, and the other sections that wait for a restart. The command
+prints it and exits non-zero when a plugin did not load.
 
 ### Entry fields
 

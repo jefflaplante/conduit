@@ -260,7 +260,7 @@ func (g *Gateway) handlePluginRedraw(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.Plugin != "" {
-		p := plugins.Find(g.plugins, req.Plugin)
+		p := plugins.Find(g.pluginList(), req.Plugin)
 		if p == nil || p.Entry.Disabled || len(p.Entry.Tiles) == 0 {
 			refuse(http.StatusNotFound, ingestCodeNotFound, "no enabled plugin of that name has tiles")
 			return

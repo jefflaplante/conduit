@@ -418,8 +418,8 @@ func TestWriteCallsSerialized(t *testing.T) {
 	}
 
 	// A call waiting for the write slot gives up with its context.
-	p.writing <- struct{}{}
-	defer func() { <-p.writing }()
+	p.gate.writing <- struct{}{}
+	defer func() { <-p.gate.writing }()
 	wctx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
 	defer cancel()
 	if _, err := p.Call(wctx, "store", nil, CallContext{}); err == nil || !strings.Contains(err.Error(), "waiting for another write call") {
@@ -557,5 +557,40 @@ func TestQueryTool(t *testing.T) {
 	p = New(e, "")
 	if err := p.LoadManifest(context.Background()); err == nil || !strings.Contains(err.Error(), "query names the tool") || p.Loaded() {
 		t.Fatalf("an unknown query tool loaded: %v", err)
+	}
+}
+
+// Reload builds new plugins and reads their manifests again, but a plugin
+// that keeps its name shares the write gate with the one it replaces: a
+// write call still running on the old one holds off writes on the new one.
+func TestReloadSharesCallGate(t *testing.T) {
+	e := fakeEntry(t, "")
+	prev := Load(context.Background(), config.PluginsConfig{Entries: []config.PluginEntry{e}}, "", nil)
+	if !prev[0].Loaded() {
+		t.Fatalf("load: %v", prev[0].Err)
+	}
+	other := e
+	other.Name = "other"
+	next := Reload(context.Background(), config.PluginsConfig{Entries: []config.PluginEntry{e, other}}, "", nil, prev)
+	if len(next) != 2 || next[0] == prev[0] || !next[0].Loaded() || !next[1].Loaded() {
+		t.Fatalf("reload = %+v", next)
+	}
+	if next[0].gate != prev[0].gate {
+		t.Fatal("the reloaded plugin has its own gate")
+	}
+	if next[1].gate == prev[0].gate {
+		t.Fatal("a new plugin shares another's gate")
+	}
+	// The old plugin holds the write slot: the new one waits for it.
+	prev[0].gate.writing <- struct{}{}
+	defer func() { <-prev[0].gate.writing }()
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if _, err := next[0].Call(ctx, "store", nil, CallContext{}); err == nil || !strings.Contains(err.Error(), "waiting for another write call") {
+		t.Fatalf("write on the reloaded plugin: err = %v", err)
+	}
+	// The other plugin is not held.
+	if _, err := next[1].Call(context.Background(), "store", nil, CallContext{}); err != nil {
+		t.Fatalf("write on the new plugin: %v", err)
 	}
 }

@@ -40,7 +40,7 @@ type itemPluginBinding struct {
 // itemPluginTool finds the plugin of a tile and one of its registered
 // tools. code and result are a refusal.
 func (g *Gateway) itemPluginTool(plugin, tool string) (*plugins.Plugin, plugins.Tool, string, string) {
-	p := plugins.Find(g.plugins, plugin)
+	p := plugins.Find(g.pluginList(), plugin)
 	if p == nil || p.Entry.Disabled || !p.Loaded() {
 		return nil, plugins.Tool{}, protocol.ItemCodeUnavailable, "plugin_unavailable"
 	}

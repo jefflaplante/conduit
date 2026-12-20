@@ -88,14 +88,60 @@ func (g *Gateway) initPluginTiles() {
 	if ts.every == 0 {
 		ts.every = pluginTileEvery
 	}
-	for _, p := range g.plugins {
+	ts.tiles = g.configuredPluginTiles()
+}
+
+// configuredPluginTiles lists the tiles of the enabled plugins and has
+// each plugin report the views its calls change.
+func (g *Gateway) configuredPluginTiles() []pluginTile {
+	var out []pluginTile
+	for _, p := range g.pluginList() {
 		if p.Entry.Disabled {
 			continue
 		}
 		for _, v := range p.Entry.Tiles {
-			ts.tiles = append(ts.tiles, pluginTile{id: surface.PluginTileID(p.Name(), v), plugin: p.Name(), view: v, p: p})
+			out = append(out, pluginTile{id: surface.PluginTileID(p.Name(), v), plugin: p.Name(), view: v, p: p})
 		}
 		p.OnChanged(g.pluginViewsChanged)
+	}
+	return out
+}
+
+// rebuildPluginTiles reads the tile list again after a plugin reload
+// (plugin_reload.go), keeping open sheets: each is drawn from then on by
+// the new plugin of its name, or by the one it had when its plugin is
+// gone, until it is closed. The loop is stopped; starting it again
+// removes, places and draws.
+func (g *Gateway) rebuildPluginTiles() {
+	ts := &g.pluginTiles
+	ts.mu.Lock()
+	if ts.wake == nil {
+		ts.mu.Unlock()
+		g.initPluginTiles()
+		return
+	}
+	defer ts.mu.Unlock()
+	ts.tiles = g.configuredPluginTiles()
+	ps := g.pluginList()
+	keep := map[string]bool{}
+	for _, t := range ts.tiles {
+		keep[t.id] = true
+	}
+	for id, s := range ts.sheets {
+		keep[id] = true
+		if p := plugins.Find(ps, s.tile.plugin); p != nil && p.Loaded() && !p.Entry.Disabled {
+			s.tile.p = p
+		}
+	}
+	for id := range ts.state {
+		if !keep[id] {
+			delete(ts.state, id)
+		}
+	}
+	for id := range ts.dirty {
+		if !keep[id] {
+			delete(ts.dirty, id)
+		}
 	}
 }
 

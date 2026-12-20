@@ -174,7 +174,7 @@ func (g *Gateway) handleSurfaceSheetOpen(ctx context.Context, client *Client, ms
 		refuse(protocol.ItemCodeNoSheet, "That row opens nothing")
 		return
 	}
-	p := plugins.Find(g.plugins, pluginName)
+	p := plugins.Find(g.pluginList(), pluginName)
 	if p == nil || p.Entry.Disabled || !p.Loaded() || !p.SheetView(decl.View) {
 		refuse(protocol.ItemCodeUnavailable, "The plugin cannot draw that now")
 		return

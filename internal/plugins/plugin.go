@@ -27,20 +27,30 @@ type Plugin struct {
 	// Err says why the plugin did not load.
 	Err error
 	r   runner
-	// writing admits one write call at a time (see Call).
-	writing chan struct{}
+	// gate is shared by every Plugin built for the same entry name across
+	// reloads (Reload), so a write call on the plugin the gateway had
+	// before a reload and one on its replacement still run one at a time,
+	// and Busy counts the calls of both.
+	gate *callGate
 	// private and dataRoot describe an entry with private_data; the
 	// directory is made when the manifest is loaded.
 	private  bool
 	dataRoot string
-	// running counts the calls in flight (see Busy).
-	running atomic.Int32
 	// onChanged is told the views a successful call reports changed.
 	onChanged atomic.Pointer[func(plugin string, views []string)]
 	// onNextTick is told when a successful call asks for the next timer
 	// round (CallResult.NextTickSeconds).
 	onNextTick atomic.Pointer[func(plugin string, seconds float64)]
 }
+
+// callGate admits one write call at a time (see Call) and counts the
+// calls in flight (see Busy).
+type callGate struct {
+	writing chan struct{}
+	running atomic.Int32
+}
+
+func newCallGate() *callGate { return &callGate{writing: make(chan struct{}, 1)} }
 
 // OnNextTick sets the function told, after each successful call whose
 // result carries next_tick_seconds above 0, how soon the plugin wants its
@@ -97,7 +107,7 @@ func (p *Plugin) EnabledTool(name string) (Tool, bool) {
 // directory, where an entry with private_data gets its own directory; ""
 // for a caller that has none (such a plugin then does not load).
 func New(entry config.PluginEntry, dataRoot string) *Plugin {
-	p := &Plugin{Entry: entry, r: runner{entry: entry}, writing: make(chan struct{}, 1)}
+	p := &Plugin{Entry: entry, r: runner{entry: entry}, gate: newCallGate()}
 	if entry.PrivateData {
 		p.dataRoot = dataRoot
 		p.private = true
@@ -295,6 +305,15 @@ func (p *Plugin) EnabledTools() []Tool {
 // manifests in parallel. A plugin that fails to load is kept with Err set
 // and logged; it never stops the gateway.
 func Load(ctx context.Context, cfg config.PluginsConfig, dataRoot string, logger *slog.Logger) []*Plugin {
+	return Reload(ctx, cfg, dataRoot, logger, nil)
+}
+
+// Reload is Load for a gateway that already runs plugins (prev): every
+// entry gets a new Plugin and its manifest is read again, so an upgraded
+// program's new tools and views are seen, but a Plugin whose name was in
+// prev shares its call gate with the one it replaces. prev itself is left
+// as it is: calls already running on it finish there.
+func Reload(ctx context.Context, cfg config.PluginsConfig, dataRoot string, logger *slog.Logger, prev []*Plugin) []*Plugin {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -302,6 +321,9 @@ func Load(ctx context.Context, cfg config.PluginsConfig, dataRoot string, logger
 	var wg sync.WaitGroup
 	for i, e := range cfg.Entries {
 		out[i] = New(e, dataRoot)
+		if old := Find(prev, e.Name); old != nil && old.gate != nil {
+			out[i].gate = old.gate
+		}
 		if e.Disabled {
 			continue
 		}
@@ -322,7 +344,7 @@ func Load(ctx context.Context, cfg config.PluginsConfig, dataRoot string, logger
 
 // Busy reports whether a call of the plugin is running or waiting to run.
 // The gateway's timer skips a round rather than queue behind one.
-func (p *Plugin) Busy() bool { return p.running.Load() > 0 }
+func (p *Plugin) Busy() bool { return p.gate.running.Load() > 0 }
 
 // Call runs one of the plugin's tools. A tool failure is a CallResult with
 // OK false; an error is a protocol failure (*Error). The whole result
@@ -349,16 +371,16 @@ func (p *Plugin) call(ctx context.Context, tool string, args map[string]any, cc 
 	if err != nil {
 		return nil, &Error{Plugin: p.Name(), Verb: "call", Msg: "arguments cannot be encoded: " + err.Error()}
 	}
-	p.running.Add(1)
-	defer p.running.Add(-1)
+	p.gate.running.Add(1)
+	defer p.gate.running.Add(-1)
 	// A model often calls several tools at once. Write calls to one plugin
 	// run one after another, so a plugin that reads, changes and rewrites a
 	// file without a lock of its own cannot lose an update; read calls run
 	// in parallel. Waiting counts against the caller's context.
 	if p.writes(tool) {
 		select {
-		case p.writing <- struct{}{}:
-			defer func() { <-p.writing }()
+		case p.gate.writing <- struct{}{}:
+			defer func() { <-p.gate.writing }()
 		case <-ctx.Done():
 			return nil, &Error{Plugin: p.Name(), Verb: "call", Msg: "waiting for another write call: " + ctx.Err().Error()}
 		}

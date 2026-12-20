@@ -640,3 +640,34 @@ func TestIntegration_ServerWithManyTools(t *testing.T) {
 		assert.True(t, toolNames[name], "%s should be in tools list", name)
 	}
 }
+
+// TestIntegration_RegisterToolsDropsRemoved: a second RegisterTools after
+// the registry lost a tool (a plugin reload) takes it off the MCP list and
+// adds the new one.
+func TestIntegration_RegisterToolsDropsRemoved(t *testing.T) {
+	registry := newMockRegistry(
+		&mockTool{name: "ReadFile", params: map[string]interface{}{"type": "object"}},
+		&mockTool{name: "acme_list", params: map[string]interface{}{"type": "object"}},
+	)
+	srv := NewServer(registry, 0)
+	srv.RegisterTools()
+	delete(registry.tools, "acme_list")
+	registry.tools["acme_add"] = &mockTool{name: "acme_add", params: map[string]interface{}{"type": "object"}}
+	srv.RegisterTools()
+
+	ctx := context.Background()
+	t1, t2 := sdkmcp.NewInMemoryTransports()
+	_, err := srv.mcpServer.Connect(ctx, t1, nil)
+	require.NoError(t, err)
+	cs, err := sdkmcp.NewClient(&sdkmcp.Implementation{Name: "t", Version: "v0"}, nil).Connect(ctx, t2, nil)
+	require.NoError(t, err)
+	defer cs.Close()
+	names := map[string]bool{}
+	for tool, err := range cs.Tools(ctx, nil) {
+		require.NoError(t, err)
+		names[tool.Name] = true
+	}
+	assert.True(t, names["ReadFile"])
+	assert.True(t, names["acme_add"])
+	assert.False(t, names["acme_list"], "a tool the registry lost is still listed")
+}

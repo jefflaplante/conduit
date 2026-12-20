@@ -21,7 +21,7 @@ func (g *Gateway) placePluginTiles() {
 	if g.surface == nil {
 		return
 	}
-	for _, p := range g.plugins {
+	for _, p := range g.pluginList() {
 		name := surface.CleanPageName(p.Entry.Page)
 		if p.Entry.Disabled || name == "" || len(p.Entry.Tiles) == 0 {
 			continue
