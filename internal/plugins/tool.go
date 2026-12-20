@@ -66,6 +66,13 @@ func (t *PluginTool) CallTimeout(map[string]interface{}) (time.Duration, bool) {
 	return t.plugin.timeout() + 5*time.Second, true
 }
 
+// IncludeDataInModelOutput reports whether the manifest's data_in_message
+// asked for the structured result to be rendered for the model. The
+// default stays off: data costs tokens, and a tool that wants it says so.
+func (t *PluginTool) IncludeDataInModelOutput() bool {
+	return t.tool.DataInMessage
+}
+
 // ClassifyActions implements policy.Classifier: a write is the action
 // plugin.<plugin>.<tool>; a read has no outward effect.
 func (t *PluginTool) ClassifyActions(context.Context, map[string]interface{}) []policy.Action {
@@ -75,21 +82,60 @@ func (t *PluginTool) ClassifyActions(context.Context, map[string]interface{}) []
 	return []policy.Action{{Class: ClassPrefix + "." + t.plugin.Name() + "." + t.tool.Name, Target: t.plugin.Name()}}
 }
 
+// originsAllowed reports whether cc's origin is one the tool's manifest
+// lists. No list lets anyone call.
+func originsAllowed(t Tool, cc CallContext) bool {
+	if len(t.Origins) == 0 {
+		return true
+	}
+	for _, o := range t.Origins {
+		if o == cc.Origin {
+			return true
+		}
+	}
+	return false
+}
+
+// refuseOrigins is the answer to a call the tool's origins refuse, in the
+// plugin SDK's own words for the agent, so the model sees the same
+// refusal whichever side caught it.
+func refuseOrigins(tool string) string {
+	return tool + " is the owner's to use: it is not available to the agent. This is final; do not look for another way. Say what you would change and let the owner do it."
+}
+
 // callContext describes the caller to the plugin.
 func callContext(ctx context.Context) CallContext {
 	cc := CallContext{Origin: OriginAgent}
-	if o, ok := approval.OriginFrom(ctx); ok && o.Source == OriginTap {
+	o, haveOrigin := approval.OriginFrom(ctx)
+	if haveOrigin && o.Source == OriginTap {
 		cc.Origin = OriginTap
 	}
 	// No principal on the context means the system (principal.From).
 	p, _ := principal.From(ctx)
 	cc.Principal = p.String()
+	// Attended marks: Interactive says which agent turns a person is in,
+	// for plugins that keep their own access log by it. Attended is the
+	// gateway's own judgement of whether a person is behind the call — a
+	// live human turn is attended, a tap is the owner's hand however the
+	// turn itself is marked, and everything else (heartbeat, cron,
+	// sub-agent, wake) is nobody. An unknown origin counts as
+	// unattended, as the rest of Conduit treats it.
+	mark := haveOrigin && o.Interactive
+	attended := mark || cc.Origin == OriginTap
+	cc.Interactive, cc.Attended = &mark, &attended
 	return cc
 }
 
 // Execute implements types.Tool.
 func (t *PluginTool) Execute(ctx context.Context, args map[string]interface{}) (*types.ToolResult, error) {
-	res, err := t.plugin.Call(ctx, t.tool.Name, args, callContext(ctx))
+	cc := callContext(ctx)
+	// The manifest's origins are enforced here as well as in the plugin,
+	// so a tool the owner gated stays gated under any SDK age. The agent
+	// is the only origin that reaches this path uninvited.
+	if !originsAllowed(t.tool, cc) {
+		return &types.ToolResult{Success: false, Error: refuseOrigins(t.tool.Name)}, nil
+	}
+	res, err := t.plugin.Call(ctx, t.tool.Name, args, cc)
 	if err != nil {
 		msg := err.Error()
 		var pe *Error

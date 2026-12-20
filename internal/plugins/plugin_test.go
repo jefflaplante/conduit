@@ -28,7 +28,7 @@ func TestMain(m *testing.M) {
 }
 
 func fakeManifest(name string) Manifest {
-	return Manifest{
+	m := Manifest{
 		Protocol: 1, Name: name, Version: "1.0.0", Description: "A fake plugin for tests.",
 		Guide: "Use fake_echo to echo text.",
 		Tools: []Tool{
@@ -39,6 +39,11 @@ func fakeManifest(name string) Manifest {
 		},
 		Views: []View{{Name: "items", Description: "The items."}},
 	}
+	if os.Getenv("FAKE_WIRE") == "1" {
+		m.Tools[0].DataInMessage = true
+		m.Tools[1].Origins = []string{"tap", "cli"}
+	}
+	return m
 }
 
 func fakePlugin(args []string) int {
@@ -94,8 +99,15 @@ func fakePlugin(args []string) int {
 				env = " SECRET=" + os.Getenv("FAKE_SECRET_PARENT") + " PATH_SET=" + fmt.Sprint(os.Getenv("PATH") != "") +
 					" SHELL=" + os.Getenv("CONDUIT_TOOL_SHELL")
 			}
+			marks := ""
+			if req.Context.Interactive != nil {
+				marks += fmt.Sprintf(" interactive=%v", *req.Context.Interactive)
+			}
+			if req.Context.Attended != nil {
+				marks += fmt.Sprintf(" attended=%v", *req.Context.Attended)
+			}
 			_ = out.Encode(CallResult{OK: true, Content: "echo: " + text + " origin=" + req.Context.Origin +
-				" principal=" + req.Context.Principal + env, Data: json.RawMessage(`{"n":1}`)})
+				" principal=" + req.Context.Principal + env + marks, Data: json.RawMessage(`{"n":1}`)})
 		case "store":
 			_ = out.Encode(CallResult{OK: true, Changed: []string{"items", "undeclared"}})
 		}
@@ -179,7 +191,7 @@ func TestLoadAndCall(t *testing.T) {
 	if err != nil || !res.Success {
 		t.Fatalf("execute: %v %+v", err, res)
 	}
-	if res.Content != "echo: hello origin=agent principal=owner" {
+	if res.Content != "echo: hello origin=agent principal=owner interactive=false attended=false" {
 		t.Errorf("content = %q", res.Content)
 	}
 	data := res.Data
@@ -422,5 +434,67 @@ func TestOnChanged(t *testing.T) {
 	}
 	if _, ok := p.EnabledTool("store"); !ok {
 		t.Error("EnabledTool(store)")
+	}
+}
+
+func TestWireFieldsAndAttended(t *testing.T) {
+	e := fakeEntry(t, "")
+	e.Env["FAKE_WIRE"] = "1" // the runner passes only the entry's env through
+	p := loaded(t, e)
+	ts := p.Tools()
+	echo := ts[0].(*PluginTool)
+
+	// data_in_message opts the tool into model-visible data.
+	if !echo.IncludeDataInModelOutput() {
+		t.Error("data_in_message did not reach the adapter")
+	}
+
+	// store declares origins tap+cli, so the agent is refused before the
+	// plugin runs, and the refusal is the SDK's own sentence.
+	store := ts[1].(*PluginTool)
+	ctx := principal.With(context.Background(), principal.Owner)
+	res, err := store.Execute(ctx, map[string]any{})
+	if err != nil || res.Success || !strings.Contains(res.Error, "is the owner's to use") {
+		t.Fatalf("origins gate: %v %+v", err, res)
+	}
+
+	// The same origin list comes through to the tool description path
+	// untouched (the manifest round-trips the new fields).
+	if got := store.tool.Origins; len(got) != 2 || got[0] != "tap" || got[1] != "cli" {
+		t.Errorf("origins = %v", got)
+	}
+
+	// An unattended agent turn is marked so in both fields.
+	res, err = echo.Execute(approval.WithNonInteractive(ctx, "heartbeat"), map[string]any{"text": "x"})
+	if err != nil || !res.Success {
+		t.Fatalf("unattended: %v %+v", err, res)
+	}
+	if !strings.Contains(res.Content, "interactive=false attended=false") {
+		t.Errorf("marks = %q", res.Content)
+	}
+
+	// A live human turn is marked attended.
+	res, err = echo.Execute(approval.WithInteractiveOrigin(ctx, approval.Origin{Source: "telegram"}), map[string]any{"text": "y"})
+	if err != nil || !res.Success {
+		t.Fatalf("attended: %v %+v", err, res)
+	}
+	if !strings.Contains(res.Content, "interactive=true attended=true") {
+		t.Errorf("marks = %q", res.Content)
+	}
+}
+
+func TestAttendedTap(t *testing.T) {
+	e := fakeEntry(t, "")
+	e.Env["FAKE_WIRE"] = "1"
+	p := loaded(t, e)
+	// A tap is the owner's hand: attended even though the turn that
+	// carries it is not interactive.
+	ctx := approval.WithNonInteractive(principal.With(context.Background(), principal.Owner), "tap")
+	res, err := p.Tools()[0].Execute(ctx, map[string]any{"text": "x"})
+	if err != nil || !res.Success {
+		t.Fatalf("tap: %v %+v", err, res)
+	}
+	if !strings.Contains(res.Content, "origin=tap") || !strings.Contains(res.Content, "attended=true") {
+		t.Errorf("tap marks = %q", res.Content)
 	}
 }

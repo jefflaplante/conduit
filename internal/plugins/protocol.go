@@ -60,6 +60,17 @@ type Tool struct {
 	Effect string `json:"effect"`
 	// Changes names the views a successful call may change.
 	Changes []string `json:"changes,omitempty"`
+	// Origins lists the call origins the tool accepts (see the origin
+	// constants). Empty lets anyone call. The gateway refuses a call from
+	// another origin before the plugin runs, and the plugin checks again
+	// itself. A gateway from before the field ignored it, so a plugin
+	// must never rely on the gateway alone.
+	Origins []string `json:"origins,omitempty"`
+	// DataInMessage asks the engine to render the call's `data` for the
+	// model alongside the text, for tools whose useful answer lives in
+	// the structured result. Without it a tool that puts only a count in
+	// the text leaves the model blind to the hits.
+	DataInMessage bool `json:"data_in_message,omitempty"`
 }
 
 // View is a scene a plugin can draw for rich clients.
@@ -89,6 +100,19 @@ type CallContext struct {
 	// Origin is OriginAgent, OriginTap or OriginCLI.
 	Origin    string `json:"origin"`
 	Principal string `json:"principal,omitempty"`
+	// Interactive is true for an agent turn a person is in now, and left
+	// out of every other turn (a scheduled turn, a heartbeat, a wake,
+	// their sub-agents). Plugins with TurnsMarked read it through
+	// protocol.CallContext.Attended; without it such a plugin sees every
+	// call as unattended. Nothing sets it before the plugin's protocol
+	// 1.1.
+	Interactive *bool `json:"interactive,omitempty"`
+	// Attended is the gateway's own judgement for origins it runs
+	// without a model: the agent keeps the Interactive rule, the timer is
+	// never attended, the owner's taps and the command line always are.
+	// A plugin's Attended method takes this mark first, so a plugin need
+	// not re-derive what the gateway knows.
+	Attended *bool `json:"attended,omitempty"`
 }
 
 // CallResult is what `call` prints.
