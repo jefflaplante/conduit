@@ -224,6 +224,19 @@ then draws the page as columns of stacked tiles (a tall tile beside two
 short ones) instead of rows. A narrow client, and any page that mixes in
 other tiles, ignores it.
 
+Optional size limits keep a tile from reading badly when the window is
+wide (rich-client.md, Tile sizes, page layouts and rules):
+`"width": "fixed"` keeps the tile at exactly its span of columns instead
+of stretching it with its row; `"max_width": 480` and `"max_height": 520`
+are the widest and tallest it is drawn, in points (160 and 120 at least,
+4000 at most, 0 for none), and a list longer than `max_height` scrolls
+inside the tile; `"compact": "hide"` leaves the tile out on a phone-width
+board. They are exactly what the view gives on every draw (a draw without
+them clears them), cleaned rather than refused: an unknown word is the
+default and a number out of range is clamped. Home rules the agent sets
+take precedence over them. Clients that do not lay tiles out with these
+limits ignore them.
+
 stdin:
 
 ```json

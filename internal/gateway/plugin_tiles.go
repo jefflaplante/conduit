@@ -330,22 +330,39 @@ func (g *Gateway) renderPluginView(ctx context.Context, t pluginTile) (title str
 	// A short line for the tile's header, and the column of a wide page
 	// the tile stacks in (surface/rich_nodes.go).
 	head = pluginHead{detail: surface.CleanWidgetDetail(res.Detail), column: surface.CleanWidgetColumn(res.Column)}
+	// The tile's size limits (surface/tile_size.go), exactly as the view
+	// gives them on every draw; a value out of range is clamped. A sheet
+	// is not a tile and has none.
+	if !t.sheet {
+		size, warnings := surface.CleanSize(surface.TileSize{Width: res.Width, MaxWidth: res.MaxWidth, MaxHeight: res.MaxHeight, Compact: res.Compact})
+		head.size = &size
+		for _, w := range warnings {
+			g.logger.Warn("plugin view's tile size was adjusted", "component", "plugins", "tile", t.id, "warning", w)
+		}
+	}
 	return title, head, root, span, nil
 }
 
 // pluginHead is what a view says about its tile beside the title and the
-// scene: the header's detail and the column hint.
+// scene: the header's detail, the column hint and the size limits (nil
+// keeps the tile's: the note a failed draw shows is still the same tile).
 type pluginHead struct {
 	detail string
 	column int
+	size   *surface.TileSize
 }
 
 // putPluginTile stores the tile unless it already shows exactly this.
 func (g *Gateway) putPluginTile(t pluginTile, title string, head pluginHead, root surface.Node, span int) error {
-	if w, ok := g.surface.HomeWidget(t.id); ok && w.Title == title && w.Detail == head.detail && w.Column == head.column && sameNode(w.Root, root) {
+	if w, ok := g.surface.HomeWidget(t.id); ok && w.Title == title && w.Detail == head.detail && w.Column == head.column &&
+		(head.size == nil || sameTileSize(w.Size, *head.size)) && sameNode(w.Root, root) {
 		return nil
 	}
 	w := &surface.Widget{ID: t.id, Title: title, Detail: head.detail, Column: head.column, Root: root}
+	var size *surface.SizeInput
+	if head.size != nil {
+		size = surface.FullSize(*head.size)
+	}
 	if _, exists := g.surface.HomeWidget(t.id); !exists && !t.sheet {
 		// A new tile starts on the entry's page, in the entry's order,
 		// as wide as its view asks. Afterwards its place and width are
@@ -353,8 +370,16 @@ func (g *Gateway) putPluginTile(t pluginTile, title string, head pluginHead, roo
 		w.Page, w.Order = g.pluginTilePlace(t.id)
 		w.Span = span
 	}
-	_, err := g.surface.ApplyHome(&surface.Op{Op: surface.OpWidgetPut, PluginDraw: t.plugin, BuiltinOnly: true, Widget: w})
+	_, err := g.surface.ApplyHome(&surface.Op{Op: surface.OpWidgetPut, PluginDraw: t.plugin, BuiltinOnly: true, Widget: w, Size: size})
 	return err
+}
+
+// sameTileSize reports whether a tile's stored base size is s.
+func sameTileSize(stored *surface.TileSize, s surface.TileSize) bool {
+	if stored == nil {
+		return s.IsZero()
+	}
+	return *stored == s
 }
 
 // removeStalePluginTiles removes plugin tiles no entry lists any more.

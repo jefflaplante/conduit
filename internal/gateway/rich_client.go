@@ -168,7 +168,7 @@ func (g *Gateway) deliverSurfaceOp(sessionKey string, op *surface.Op) int {
 		f := form{flap: c.FlapCapable(), health: c.HealthCapable(), media: c.MediaNodesCapable(), rich: c.RichCapable()}
 		msg, ok := msgs[f]
 		if !ok {
-			msg = surfaceOpMessage(sessionKey, flapOp(c, healthOp(c, mediaOp(c, richOp(c, op)))))
+			msg = surfaceOpMessage(sessionKey, flapOp(c, healthOp(c, mediaOp(c, richOp(c, layoutOp(c, op))))))
 			msgs[f] = msg
 		}
 		g.sendToClient(c, msg)
@@ -212,7 +212,7 @@ func (g *Gateway) sendSurfaceSnapshot(client *Client, sessionKey string) {
 		g.sendToClient(client, surfaceOpMessage(sessionKey, &surface.Op{Op: surface.OpSnapshot}))
 		return
 	}
-	g.sendToClient(client, surfaceOpMessage(sessionKey, flapOp(client, healthOp(client, mediaOp(client, richOp(client, g.surface.Store().Snapshot(sessionKey)))))))
+	g.sendToClient(client, surfaceOpMessage(sessionKey, flapOp(client, healthOp(client, mediaOp(client, richOp(client, layoutOp(client, g.surface.Store().Snapshot(sessionKey))))))))
 }
 
 // handleClientHello records a rich client's capabilities and, when it
@@ -254,6 +254,8 @@ func (g *Gateway) handleClientHello(client *Client, msg *protocol.ClientHello) {
 	// Tile details, row thumbnails and compact charts as stored
 	// (rich_client_rich_nodes.go).
 	client.setRichCapable(hasCapability(msg.Capabilities, protocol.CapabilitySurfaceRichV1))
+	// Tile sizes, page layouts and overrides (rich_client_layout.go).
+	client.setLayoutCapable(hasCapability(msg.Capabilities, protocol.CapabilitySurfaceLayoutV1))
 	// Pages only add to the home screen: they mean nothing without it.
 	client.setHomePagesCapable(pages)
 	// Saved views are the owner's, like the home screen.

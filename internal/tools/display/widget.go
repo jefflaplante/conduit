@@ -43,7 +43,7 @@ func (t *WidgetTool) Description() string {
 		"Link what a tile shows to its source: a news tile is a stack of `link` nodes (headline as label, the story's own address as href, the outlet as detail), and any node, timeline event, status_list item or table row can carry an address the user opens in their browser. " +
 		"The home screen is yours to arrange when the user asks: a widget with slot `home` is a tile on the client's home screen. " +
 		"Home tiles belong to the gateway, not to this conversation: they are saved, survive restarts and show on all of the owner's devices. " +
-		"The client starts with built-in tiles whose ids are " + strings.Join(HomeTileIDs, ", ") + "; put a widget with one of those ids to fill or redesign that tile, put any other id to add a tile, set `order` to arrange tiles (lowest first), set `span` to make a tile 2, 3 or 4 columns wide when its content needs the room (a table with several columns, a list of long lines; a tile is one column, roughly 40 characters, by default), and put with `hidden` true to take a tile off the home screen (remove the widget to bring a built-in tile back). " +
+		"The client starts with built-in tiles whose ids are " + strings.Join(HomeTileIDs, ", ") + "; put a widget with one of those ids to fill or redesign that tile, put any other id to add a tile, set `order` to arrange tiles (lowest first), set `span` to make a tile 2, 3 or 4 columns wide when its content needs the room (a table with several columns, a list of long lines; a tile is one column, roughly 40 characters, by default), `width` fixed for a tile that reads badly stretched, `max_height` for a long list that should scroll inside its tile, and put with `hidden` true to take a tile off the home screen (remove the widget to bring a built-in tile back). " +
 		"To keep a home tile current, pass `refresh_every` (5m, 10m, 15m, 20m, 30m, 1h, 2h, 3h, 4h, 6h, 8h, 12h, 1d, or a five-field cron expression) with `refresh_instructions` saying what to fetch and how to show it; the gateway then re-runs you on that schedule to update the tile. " +
 		"Each refresh is a full turn, so choose the slowest interval that keeps the tile useful. `refresh_every` \"off\" stops it; a put without it leaves the schedule as it is. " +
 		"The home screen has 1 to 16 pages: `pages` lists them, `page_set` adds, renames or moves one, `page_remove` removes one; `put` with `page` puts a tile on a page (without `page` or `order` it keeps them) and `place` moves a tile (built-in ones too) without restating it. A page is named by id, number or name. " +
@@ -156,6 +156,7 @@ func (t *WidgetTool) Parameters() map[string]interface{} {
 		},
 	}
 	describeParams(props)
+	sizeParams(props)
 	viewParams(props)
 	resolveParams(props)
 	return map[string]interface{}{
@@ -208,6 +209,9 @@ func (t *WidgetTool) Execute(ctx context.Context, args map[string]interface{}) (
 			if _, given := args["fields"]; given {
 				return failure("invalid_parameter", "fields apply only to home tiles (slot \"home\")"), nil
 			}
+			if sizeGiven(args) {
+				return failure("invalid_parameter", "width, max_width, max_height and compact apply only to home tiles (slot \"home\")"), nil
+			}
 			return apply(ctx, t.hub, what, &surface.Op{Op: surface.OpWidgetPut, Widget: widget}), nil
 		}
 		if every != "" {
@@ -228,7 +232,10 @@ func (t *WidgetTool) Execute(ctx context.Context, args map[string]interface{}) (
 		if !hidden {
 			what = "Home tile " + id + " saved"
 		}
-		return applyHomeChains(ctx, t.hub, t.approvals, what, &surface.Op{Op: surface.OpWidgetPut, Widget: widget}), nil
+		if p, _ := principal.From(ctx); p.IsMember() && sizeGiven(args) {
+			return failure("invalid_parameter", "width, max_width, max_height and compact apply only to the owner's home screen"), nil
+		}
+		return applyHomeChains(ctx, t.hub, t.approvals, what, &surface.Op{Op: surface.OpWidgetPut, Widget: widget, Size: sizeArg(args)}), nil
 
 	case "patch":
 		if raw, given := args["data"]; given && raw != nil {

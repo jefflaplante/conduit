@@ -145,6 +145,8 @@ func (h *Hub) loadLocked() error {
 		// A field whose node is no longer in the scene is dropped, so a
 		// refresh never asks for it.
 		c.Fields, _ = tileFieldsFor(nil, &c, c.Root)
+		// The size clients are sent is worked out from the saved base.
+		setEffectiveSize(&c, baseSize(&c))
 		restored = append(restored, &c)
 	}
 	if dropped := h.home.store.restore(homeKey, restored); len(dropped) > 0 && h.home.warnDropped != nil {
@@ -327,6 +329,7 @@ func (h *Hub) applyHomeLocked(op *Op, dismissed bool) (*Result, error) {
 	}
 
 	var cron string
+	var sizeWarnings []string
 	if op.Op == OpWidgetPut && op.Widget != nil {
 		w := *op.Widget
 		w.Slot = HomeScope
@@ -359,6 +362,12 @@ func (h *Hub) applyHomeLocked(op *Op, dismissed bool) (*Result, error) {
 		if w.Span == 0 && prev != nil {
 			w.Span = prev.Span // a plain update keeps the width
 		}
+		// The size the put gives is laid over the tile's base size; a put
+		// that gives none keeps it (tile_size.go).
+		size, warnings := MergeSize(baseSize(prev), op.Size)
+		setBaseSize(&w, size)
+		setEffectiveSize(&w, size)
+		sizeWarnings = warnings
 		switch {
 		case w.Refresh == nil && prev != nil:
 			w.Refresh = prev.Refresh // a plain update keeps the schedule
@@ -402,7 +411,7 @@ func (h *Hub) applyHomeLocked(op *Op, dismissed bool) (*Result, error) {
 		// fields still there (storage only; the op itself carries none).
 		h.refreshFieldsLocked(op.WidgetID)
 	}
-	res := &Result{Rev: op.Rev}
+	res := &Result{Rev: op.Rev, Warnings: sizeWarnings}
 	if stats != nil {
 		res.Nodes = stats.Nodes
 		res.Actions = stats.Actions

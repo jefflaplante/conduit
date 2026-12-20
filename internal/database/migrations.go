@@ -473,6 +473,14 @@ func GetMigrations() []Migration {
 			Name:    "add_surface_home_widgets_col",
 			Func:    addHomeWidgetColumn,
 		},
+		{
+			// A home tile's base size limits (migration_tile_layout.go):
+			// surface_home_widgets.size. Additive and replay-safe; applied
+			// by its own schema_migrations row.
+			Version: 30,
+			Name:    "add_surface_home_widgets_size",
+			Func:    addHomeWidgetSize,
+		},
 	}
 }
 
