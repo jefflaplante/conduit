@@ -50,6 +50,7 @@ A plugin that fails to load is logged, reported by the `plugins` check of
 | `tiles` | none | Views to show as home tiles, at most 12 (see Home tiles). Each must be a view the manifest declares. |
 | `page` | first page | The name of the home page the tiles are put on, in the order of `tiles`. The page is made when it is missing. |
 | `home_tiles` | none | Tiles (each listed in `tiles`) that stay on the first page although the entry has a `page`. |
+| `page_layout` | grid | How clients that lay out tiles arrange the entry's page: `{"kind":"master","side":"leading","ratio":0.6,"hero":"plugin.<name>.<view>"}` (one large tile beside the others) or `{"kind":"columns","widths":[0.5,0.25,0.25]}`. Applied when the gateway makes the page, and at start to a page that has no layout; never over one the agent set. Needs `page`. |
 | `ingest` | none | `{"tool": "<tool>", "max_bytes": N}`: lets the owner's devices post data to that tool over HTTP (see Ingest). The tool must be one the entry registers. `max_bytes` bounds one body: 1 MiB when left out, at most 4 MiB. |
 | `query` | none | `{"tool": "<tool>", "max_bytes": N}`: lets the owner's devices ask that tool a question over HTTP and get its `data` back (see Query). The tool must be one the entry registers and the manifest declares `effect: "read"`. `max_bytes` bounds one body: 1 MiB when left out, at most 4 MiB. |
 | `private_data` | false | Give the plugin a directory of its own that the agent cannot read (see Private data). |

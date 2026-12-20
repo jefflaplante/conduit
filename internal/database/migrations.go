@@ -481,6 +481,14 @@ func GetMigrations() []Migration {
 			Name:    "add_surface_home_widgets_size",
 			Func:    addHomeWidgetSize,
 		},
+		{
+			// A home page's base layout (migration_tile_layout.go):
+			// surface_home_pages.layout. Additive and replay-safe;
+			// applied by its own schema_migrations row.
+			Version: 31,
+			Name:    "add_surface_home_pages_layout",
+			Func:    addHomePageLayout,
+		},
 	}
 }
 

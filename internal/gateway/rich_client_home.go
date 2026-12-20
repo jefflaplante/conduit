@@ -440,16 +440,25 @@ func (s homeStore) LoadHomePages() ([]surface.Page, error) {
 	if db == nil {
 		return nil, errors.New("the gateway database is not open")
 	}
-	rows, err := db.Query(`SELECT id, name FROM surface_home_pages ORDER BY pos, id`)
+	rows, err := db.Query(`SELECT id, name, layout FROM surface_home_pages ORDER BY pos, id`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var out []surface.Page
 	for rows.Next() {
-		var p surface.Page
-		if err := rows.Scan(&p.ID, &p.Name); err != nil {
+		var (
+			p      surface.Page
+			layout string
+		)
+		if err := rows.Scan(&p.ID, &p.Name, &layout); err != nil {
 			return nil, err
+		}
+		// A layout that cannot be used leaves the page a grid (migration 31).
+		if l, err := surface.DecodePageLayout(layout); err != nil {
+			s.warnf("a home page's saved layout could not be used and was left out", "page", p.ID, "error", err)
+		} else {
+			p.Base = l
 		}
 		out = append(out, p)
 	}
@@ -472,7 +481,7 @@ func (s homeStore) SaveHomePages(pages []surface.Page, widgets []*surface.Widget
 		return err
 	}
 	for i, p := range pages {
-		if _, err := tx.Exec(`INSERT INTO surface_home_pages (id, name, pos) VALUES (?, ?, ?)`, p.ID, p.Name, i); err != nil {
+		if _, err := tx.Exec(`INSERT INTO surface_home_pages (id, name, pos, layout) VALUES (?, ?, ?, ?)`, p.ID, p.Name, i, surface.EncodePageLayout(p.Base)); err != nil {
 			return fmt.Errorf("page %s: %w", p.ID, err)
 		}
 	}

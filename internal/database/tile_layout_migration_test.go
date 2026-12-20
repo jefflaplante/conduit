@@ -39,6 +39,35 @@ func TestMigration30_HomeWidgetSize(t *testing.T) {
 	}
 }
 
+// Migration 31 adds a home page's base layout, like 30.
+func TestMigration31_HomePageLayout(t *testing.T) {
+	db := openDBAtVersion(t, 22)
+	for _, m := range GetMigrations() {
+		if m.Version >= 23 && m.Version <= 30 {
+			if err := runMigration(db, m); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if _, err := db.Exec(`INSERT INTO surface_home_pages (id, name, pos) VALUES ('energy', 'Energy', 1)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := RunMigrations(db); err != nil {
+		t.Fatal(err)
+	}
+	var layout string
+	if err := db.QueryRow(`SELECT layout FROM surface_home_pages WHERE id = 'energy'`).Scan(&layout); err != nil || layout != "" {
+		t.Fatalf("an existing page's layout: %q %v", layout, err)
+	}
+	if _, err := db.Exec(`UPDATE surface_home_pages SET layout = '{"kind":"master"}' WHERE id = 'energy'`); err != nil {
+		t.Fatal(err)
+	}
+	replay(t, db, 31)
+	if err := db.QueryRow(`SELECT layout FROM surface_home_pages WHERE id = 'energy'`).Scan(&layout); err != nil || layout != `{"kind":"master"}` {
+		t.Fatalf("after replay: %q %v", layout, err)
+	}
+}
+
 // replay runs the migrations with these versions again, as if their rows
 // had been lost.
 func replay(t *testing.T, db *sql.DB, versions ...int) {

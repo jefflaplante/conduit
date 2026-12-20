@@ -20,7 +20,7 @@ type HomePagesPersister interface {
 // pagesLocked returns a copy of the page list (never empty).
 func (h *Hub) pagesLocked() []Page {
 	if len(h.home.pages) == 0 {
-		return []Page{DefaultHomePage}
+		return h.evaluatePagesLocked([]Page{DefaultHomePage})
 	}
 	return append([]Page(nil), h.home.pages...)
 }
@@ -278,7 +278,7 @@ func samePages(a, b []Page) bool {
 		return false
 	}
 	for i := range a {
-		if a[i] != b[i] {
+		if a[i].ID != b[i].ID || a[i].Name != b[i].Name || !SamePageLayout(a[i].Base, b[i].Base) || !SamePageLayout(a[i].Layout, b[i].Layout) {
 			return false
 		}
 	}
@@ -337,6 +337,7 @@ func (h *Hub) commitPagesLocked(old, next []Page, removed string) *Result {
 			pinned = append(pinned, w)
 		}
 	}
+	next = h.evaluatePagesLocked(next)
 	h.home.pages = next
 
 	ops, warnings := h.placeAllLocked(pinned)

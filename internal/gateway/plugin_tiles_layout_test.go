@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"os"
@@ -8,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"conduit/internal/config"
+	"conduit/internal/plugins"
 	"conduit/internal/surface"
 )
 
@@ -114,5 +117,83 @@ func TestHomeStoreKeepsSize(t *testing.T) {
 	}
 	if len(warned) != 1 {
 		t.Errorf("warnings = %q", warned)
+	}
+}
+
+// An entry's page_layout goes on the page the gateway makes for it, and
+// at the next start on a page that has none; a layout the agent set is
+// never replaced.
+func TestPluginEntryPageLayout(t *testing.T) {
+	h := &pluginTileHarness{listHarness: newListHarness(t), dir: t.TempDir()}
+	path := filepath.Join(h.dir, "acme")
+	if err := os.WriteFile(path, []byte(sizedPlugin), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	columns := &surface.PageLayout{Kind: "columns", Widths: []float64{0.5, 0.5}}
+	load := func() {
+		h.gw.plugins = plugins.Load(context.Background(), config.PluginsConfig{Entries: []config.PluginEntry{
+			{Name: "acme", Path: path, Env: map[string]string{"ACME_DIR": h.dir}, Tiles: []string{"today"}, Page: "Acme", PageLayout: columns},
+		}}, "", nil)
+		if !h.gw.plugins[0].Loaded() {
+			t.Fatalf("plugin not loaded: %v", h.gw.plugins[0].Err)
+		}
+		h.gw.initPluginTiles()
+		h.gw.placePluginTiles()
+	}
+	layoutOf := func() *surface.PageLayout {
+		t.Helper()
+		pages, err := h.hub.HomePages()
+		if err != nil || len(pages) != 2 || pages[1].Name != "Acme" {
+			t.Fatalf("pages = %+v %v", pages, err)
+		}
+		return pages[1].Layout
+	}
+	load()
+	if l := layoutOf(); l == nil || l.Kind != "columns" {
+		t.Fatalf("made page layout = %+v", l)
+	}
+	// Cleared (the grid): the next start sets it again.
+	if _, _, err := h.hub.SetHomePageLayout("Acme", nil); err != nil {
+		t.Fatal(err)
+	}
+	load()
+	if l := layoutOf(); l == nil || l.Kind != "columns" {
+		t.Fatalf("a page with no layout = %+v", l)
+	}
+	// One the agent set stays.
+	if _, _, err := h.hub.SetHomePageLayout("Acme", &surface.PageLayout{Kind: "master"}); err != nil {
+		t.Fatal(err)
+	}
+	load()
+	if l := layoutOf(); l == nil || l.Kind != "master" {
+		t.Fatalf("the agent's layout was replaced: %+v", l)
+	}
+}
+
+// A page's layout is saved with the pages; one that cannot be used is left
+// out and the page kept.
+func TestHomeStoreKeepsPageLayout(t *testing.T) {
+	db := openHomeDB(t)
+	var warned []string
+	store := homeStore{db: func() *sql.DB { return db }, warn: func(msg string, _ ...any) { warned = append(warned, msg) }}
+	pages := []surface.Page{
+		{ID: "main", Name: "Home"},
+		{ID: "music", Name: "Music", Base: &surface.PageLayout{Kind: "master", Side: "leading", Ratio: 0.6, Hero: "plugin.spot.now"}},
+	}
+	if err := store.SaveHomePages(pages, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO surface_home_pages (id, name, pos, layout) VALUES ('odd', 'Odd', 2, '{"kind":"tabs"}')`); err != nil {
+		t.Fatal(err)
+	}
+	out, err := store.LoadHomePages()
+	if err != nil || len(out) != 3 {
+		t.Fatalf("load: %+v %v", out, err)
+	}
+	if out[0].Base != nil || out[1].Base == nil || out[1].Base.Hero != "plugin.spot.now" || out[2].Base != nil {
+		t.Fatalf("layouts = %+v", out)
+	}
+	if len(warned) != 1 {
+		t.Fatalf("warnings = %q", warned)
 	}
 }

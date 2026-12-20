@@ -1,9 +1,10 @@
 package surface
 
-// The layout additions (tile_size.go, and later page layouts and rules)
-// for a client that did not declare surface.layout.v1: its tiles carry no
-// width, max_width, max_height, compact or overridden, so it is sent
-// exactly the frames it was sent before they existed.
+// The layout additions (tile_size.go, page_layout.go, home_rules.go) for
+// a client that did not declare surface.layout.v1: its tiles carry no
+// width, max_width, max_height, compact or overridden and its pages no
+// layout, so it is sent exactly the frames it was sent before they
+// existed.
 
 // LegacyLayoutOp returns op as a client without surface.layout.v1 is sent
 // it. It is op itself when nothing in it needs changing.
@@ -31,6 +32,17 @@ func LegacyLayoutOp(op *Op) *Op {
 		if ws != nil {
 			out.Widgets, changed = ws, true
 		}
+	}
+	copied := false
+	for i, p := range op.Pages {
+		if p.Layout == nil {
+			continue
+		}
+		if !copied {
+			out.Pages, copied = append([]Page(nil), op.Pages...), true
+		}
+		out.Pages[i].Layout = nil
+		changed = true
 	}
 	if !changed {
 		return op

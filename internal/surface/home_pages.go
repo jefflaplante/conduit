@@ -39,6 +39,13 @@ const OpHomePages = "home.pages"
 type Page struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
+	// Layout is how clients with surface.layout.v1 arrange the page's
+	// tiles, after rules (page_layout.go); nil is the grid. Other clients
+	// are never sent it.
+	Layout *PageLayout `json:"layout,omitempty"`
+	// Base is the layout the agent or a plugin entry gave the page, before
+	// rules. Saved, never sent.
+	Base *PageLayout `json:"-"`
 }
 
 // DefaultHomePage is the only page of a home screen nobody has paged.
@@ -229,7 +236,11 @@ func sanitizePages(in []Page) []Page {
 		if name == "" || nameTaken(out, name, "") {
 			continue
 		}
-		out = append(out, Page{ID: p.ID, Name: name})
+		base, err := CheckPageLayout(p.Base)
+		if err != nil {
+			base = nil // a layout this version cannot use is the grid
+		}
+		out = append(out, Page{ID: p.ID, Name: name, Base: base})
 	}
 	if len(out) == 0 {
 		return []Page{DefaultHomePage}

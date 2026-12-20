@@ -152,6 +152,9 @@ func (h *Hub) loadLocked() error {
 	if dropped := h.home.store.restore(homeKey, restored); len(dropped) > 0 && h.home.warnDropped != nil {
 		h.home.warnDropped(dropped)
 	}
+	if pages != nil {
+		pages = h.evaluatePagesLocked(pages)
+	}
 	h.home.pages = pages
 	h.home.loaded = true
 	return nil
