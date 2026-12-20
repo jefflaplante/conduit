@@ -576,6 +576,8 @@ func (g *Gateway) handleClientRead(ctx context.Context, client *Client) {
 			g.handleSurfaceSlider(ctx, client, msg)
 		case *protocol.SurfacePlace:
 			g.runControl("surface_place", client, func() { g.handleSurfacePlace(client, msg) })
+		case *protocol.SurfaceReset:
+			g.runControl("surface_reset", client, func() { g.handleSurfaceReset(client, msg) })
 		case *protocol.ToolPolicySet:
 			g.runControl("tool_policy_set", client, func() { g.handleToolPolicySet(ctx, client, msg) })
 		case *protocol.SurfaceViewShow:

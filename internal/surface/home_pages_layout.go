@@ -11,6 +11,12 @@ func (h *Hub) evaluatePagesLocked(pages []Page) []Page {
 	out := make([]Page, len(pages))
 	for i, p := range pages {
 		p.Layout = p.Base
+		if l, _ := pageRuleLayout(h.home.rules, p.ID); l != nil {
+			p.Layout = l
+			if l.Kind == PageLayoutGrid {
+				p.Layout = nil
+			}
+		}
 		out[i] = p
 	}
 	return out

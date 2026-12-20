@@ -68,6 +68,36 @@ func TestMigration31_HomePageLayout(t *testing.T) {
 	}
 }
 
+// Migration 32 adds the rule table and a tile's overrides, like 30.
+func TestMigration32_HomeRules(t *testing.T) {
+	db := openDBAtVersion(t, 22)
+	for _, m := range GetMigrations() {
+		if m.Version >= 23 && m.Version <= 31 {
+			if err := runMigration(db, m); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if _, err := db.Exec(`INSERT INTO surface_home_widgets (id, title, root) VALUES ('acme', 'Acme', '{"type":"spacer"}')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := RunMigrations(db); err != nil {
+		t.Fatal(err)
+	}
+	var overrides string
+	if err := db.QueryRow(`SELECT overrides FROM surface_home_widgets WHERE id = 'acme'`).Scan(&overrides); err != nil || overrides != "" {
+		t.Fatalf("an existing tile's overrides: %q %v", overrides, err)
+	}
+	if _, err := db.Exec(`INSERT INTO home_rules (id, pos, match, "set", updated_at) VALUES ('r1', 0, '{"match":[{"id":"acme"}]}', '{"set":{"span":2}}', 'now')`); err != nil {
+		t.Fatal(err)
+	}
+	replay(t, db, 32)
+	var n int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM home_rules`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("after replay: %d %v", n, err)
+	}
+}
+
 // replay runs the migrations with these versions again, as if their rows
 // had been lost.
 func replay(t *testing.T, db *sql.DB, versions ...int) {

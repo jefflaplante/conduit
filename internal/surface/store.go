@@ -75,6 +75,14 @@ type Widget struct {
 	// Size is the tile's base size: what a put or a plugin's view gave,
 	// before rules. Saved, never sent.
 	Size *TileSize `json:"-"`
+	// Overridden lists the placement properties (page, order, column,
+	// span) the user set by hand on an owner's home tile, so a client can
+	// offer to reset them (home_rules_eval.go). Worked out from
+	// Overrides; only layout clients are sent it.
+	Overridden []string `json:"overridden,omitempty"`
+	// Overrides are the user's placement choices and the base values they
+	// hide. Saved, never sent.
+	Overrides *TileOverrides `json:"-"`
 	// Refresh is set only on home tiles: how often the gateway re-runs the
 	// agent to bring the tile up to date (see home.go).
 	Refresh *Refresh `json:"refresh,omitempty"`
@@ -137,6 +145,10 @@ type Op struct {
 	// Size is the size a home put gives its tile (tile_size.go); nil
 	// keeps the tile's. Never sent.
 	Size *SizeInput `json:"-"`
+	// Placed marks a home put whose place, detail and column the home hub
+	// has worked out (home_rules_eval.go): the store takes them as they
+	// are. Never sent.
+	Placed bool `json:"-"`
 }
 
 type sessionState struct {
@@ -378,7 +390,10 @@ func (s *Store) Apply(sessionKey string, op *Op) (*Stats, error) {
 		}
 		stats = vs
 		detail, column := "", 0
-		if op.PluginDraw != "" {
+		if op.Placed {
+			// The home hub worked them out (home_rules_eval.go).
+			detail, column = w.Detail, w.Column
+		} else if op.PluginDraw != "" {
 			detail, column = CleanWidgetDetail(w.Detail), CleanWidgetColumn(w.Column)
 		} else if prev := st.widgets[w.ID]; prev != nil {
 			// Only the plugin drawer writes them; anyone else's put (the
@@ -390,6 +405,7 @@ func (s *Store) Apply(sessionKey string, op *Op) (*Stats, error) {
 			ID: w.ID, Title: w.Title, Slot: w.Slot, Order: w.Order, Page: w.Page, Hidden: w.Hidden, Span: w.Span,
 			Dismissed: w.Dismissed, Shared: w.Shared,
 			Width: w.Width, MaxWidth: w.MaxWidth, MaxHeight: w.MaxHeight, Compact: w.Compact, Size: w.Size,
+			Overridden: w.Overridden, Overrides: w.Overrides,
 			Refresh: w.Refresh, UpdatedAt: s.stamp(), Root: w.Root, Fields: w.Fields,
 		}
 

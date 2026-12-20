@@ -70,6 +70,8 @@ type homeState struct {
 	warnDropped func(ids []string)
 	// onShared is told that a shared tile changed (home_shared.go).
 	onShared func()
+	// rules are the home rules, in order (home_rules.go).
+	rules []HomeRule
 }
 
 // SetHomeLoadWarner installs fn, told once, when the saved home screen is
@@ -113,6 +115,10 @@ func (h *Hub) loadLocked() error {
 		h.home.loaded = true
 		return nil
 	}
+	// Rules first: the pages' layouts and the tiles' sizes depend on them.
+	if err := h.loadRulesLocked(); err != nil {
+		return err
+	}
 	var pages []Page
 	if pp, ok := h.home.persister.(HomePagesPersister); ok {
 		saved, err := pp.LoadHomePages()
@@ -145,8 +151,10 @@ func (h *Hub) loadLocked() error {
 		// A field whose node is no longer in the scene is dropped, so a
 		// refresh never asks for it.
 		c.Fields, _ = tileFieldsFor(nil, &c, c.Root)
-		// The size clients are sent is worked out from the saved base.
-		setEffectiveSize(&c, baseSize(&c))
+		// What clients are sent is worked out from what was saved: the
+		// size from the base and the rules, the overridden list from the
+		// overrides.
+		h.storedLayoutLocked(&c, known)
 		restored = append(restored, &c)
 	}
 	if dropped := h.home.store.restore(homeKey, restored); len(dropped) > 0 && h.home.warnDropped != nil {
@@ -343,34 +351,62 @@ func (h *Hub) applyHomeLocked(op *Op, dismissed bool) (*Result, error) {
 		// Only ShareHome changes whether a tile is shared: every put,
 		// a refresh included, keeps it.
 		w.Shared = prev != nil && prev.Shared
-		if w.Page != "" {
-			// A page reference (id, number or name) becomes the page's id.
-			pages := h.pagesLocked()
-			i, err := resolvePage(pages, w.Page)
-			if err != nil {
-				return nil, err
-			}
-			w.Page = pages[i].ID
-		} else if prev != nil {
-			w.Page = prev.Page // a plain update keeps the page
-		}
-		if w.Order == 0 && prev != nil {
-			// A put without an order keeps the tile's place, so a refresh
-			// does not undo where the user moved it.
-			w.Order = prev.Order
-		}
+		// Where the tile goes and how it is sized: what the put gives,
+		// under the rules and the user's own placement (home_rules_eval.go).
+		// A put that gives no page, order, span or size keeps the tile's,
+		// so a refresh does not undo where the user moved it.
 		if w.Span < 0 || w.Span > MaxHomeSpan {
 			return nil, verr("widget.span", "is %d: a home tile is 1 to %d columns wide", w.Span, MaxHomeSpan)
 		}
-		if w.Span == 0 && prev != nil {
-			w.Span = prev.Span // a plain update keeps the width
+		pages := h.pagesLocked()
+		wr := tileWrite{from: "put", size: op.Size}
+		if op.PluginDraw != "" {
+			wr.from = "view"
 		}
-		// The size the put gives is laid over the tile's base size; a put
-		// that gives none keeps it (tile_size.go).
-		size, warnings := MergeSize(baseSize(prev), op.Size)
-		setBaseSize(&w, size)
-		setEffectiveSize(&w, size)
-		sizeWarnings = warnings
+		if op.Restated {
+			// The gateway restating a small change: the tile as stored.
+			wr = tileWrite{}
+		} else {
+			if w.Page != "" {
+				// A page reference (id, number or name) becomes the page's id.
+				i, err := resolvePage(pages, w.Page)
+				if err != nil {
+					return nil, err
+				}
+				page := pages[i].ID
+				wr.given.Page = &page
+			}
+			if w.Order != 0 {
+				order := w.Order
+				wr.given.Order = &order
+			}
+			if w.Span != 0 {
+				span := w.Span
+				wr.given.Span = &span
+			}
+			if op.PluginDraw != "" {
+				// A view's column hint is exactly what it gives on every draw.
+				column := CleanWidgetColumn(w.Column)
+				wr.given.Column = &column
+			}
+		}
+		// Only the plugin drawer writes a tile's detail; any other put (the
+		// user's own change, restated) keeps what the tile has.
+		switch {
+		case op.PluginDraw != "":
+			w.Detail = CleanWidgetDetail(w.Detail)
+		case prev != nil:
+			w.Detail = prev.Detail
+		default:
+			w.Detail = ""
+		}
+		ev := evaluateTile(&w, prev, wr, h.home.rules, pages)
+		if ev.ruleMoved {
+			orders, _ := h.endSlotsLocked(effectivePage(&w, pages), map[string]bool{w.ID: true}, pages, 1)
+			w.Order = orders[0]
+		}
+		op.Placed = true
+		sizeWarnings = ev.warnings
 		switch {
 		case w.Refresh == nil && prev != nil:
 			w.Refresh = prev.Refresh // a plain update keeps the schedule

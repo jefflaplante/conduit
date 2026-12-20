@@ -471,6 +471,138 @@ forms for `surface.media.v1`, `surface.health.v1` and `surface.flap.v1`,
 so a gauge that stands in for a ring or a line chart that stands in for a
 range carries none of these properties either.
 
+### Tile sizes, page layouts and rules
+
+Three additions let the owner keep a clean grid without tiles stretching
+or wandering as the window changes width. A client says it draws them by
+declaring `surface.layout.v1` in `client_hello`; the gateway lists it in
+`gateway_info.supports` whenever the surface is on
+(`protocol/messages_surface_layout.go`, `gateway/rich_client_layout.go`).
+A client without it is sent every frame as before: the fields below are
+left out (`surface.LegacyLayoutOp`, applied innermost of the other
+legacy forms), and the tiles are where the rules and drags put them,
+since the stored page, order, column and span are the effective ones.
+
+**Tile sizes** (`surface/tile_size.go`). A home tile may carry:
+
+| Field | Values | Meaning |
+|---|---|---|
+| `width` | `fixed` (absent = fill) | the tile keeps its natural width (its span of the client's grid columns) instead of stretching to fill the row |
+| `max_width` | 160 to 4000 points (absent = none) | the tile is never drawn wider |
+| `max_height` | 120 to 4000 points (absent = none) | the tile is never drawn taller: a long list scrolls inside the tile |
+| `compact` | `hide` (absent = show) | on a narrow window the client may leave the tile out |
+
+The agent gives them on a Widget `put` (owner's home only; a put that
+gives none keeps the tile's, and each key is merged on its own); a
+plugin gives them in its view result, exactly as it wants them on every
+draw (docs/plugins.md). Values out of range are clamped and the put is
+told so, never refused.
+
+**Page layouts** (`surface/page_layout.go`). A page in `home.pages` may
+carry `layout`:
+
+```json
+{"id":"music","name":"Music","layout":{"kind":"master","side":"leading","ratio":0.6,"hero":"plugin.spot.now"}}
+{"id":"energy","name":"Energy","layout":{"kind":"columns","widths":[0.5,0.25,0.25]}}
+```
+
+`grid` (the default, sent as no `layout`), `master` (one tile, `hero`
+or the page's first, beside the others; `side` leading|trailing, `ratio`
+0.5 to 0.75, default 0.6) or `columns` (2 to 4 columns, each at least
+0.1, summing to 1; a tile's `column` picks its column). The agent sets it
+with the Widget `page_layout` action; a plugin entry's `page_layout` sets
+it on the page the gateway makes for the plugin.
+
+**Rules and the user's own placement** (`surface/home_rules*.go`). Rules
+are standing wishes the agent keeps for the owner, in the manner of a
+tiling window manager's window rules:
+
+```json
+{"id":"spot-on-music","match":[{"plugin":"spot"},{"id":"weather"}],
+ "exclude":[{"id":"plugin.spot.now"}],
+ "set":{"page":"Music","order":10,"span":2,"width":"fixed","max_height":520}}
+{"id":"music-layout","page":"Music","layout":{"kind":"columns","widths":[0.4,0.3,0.3]}}
+```
+
+A tile rule's `match` is a list of matchers of which any may match, each
+all of {`id` glob with `*` and `?`, `plugin`, `page` the tile is on};
+`exclude` has the same shape and any match keeps the rule off. `set`
+gives placement properties (`page`, `order`, `column`, `span`) and size
+properties (`width`, `max_width`, `max_height`, `compact`). A page rule
+gives a page's layout. Rules apply in order (at most 64): a later rule
+overrides a property an earlier one set. A rule is checked when it is
+written and refused with the reason.
+
+A drag in a client is the user's own choice and is kept over rules and
+later puts until it is reset. Precedence, per placement property: the
+user's drag > rule > the plugin's view or the agent's put > what the tile
+had > default; per size property: rule > view or put > none (drags never
+change size). One evaluation applies this wherever a tile is written,
+reset, or a rule changes (`evaluateTile` in home_rules_eval.go). A new or
+changed rule moves the tiles it matches at once (a tile moved to another
+page goes to its end unless the rule gives an order) and sends a
+`widget.put` for each tile that changed and a `home.pages` op when a
+page's effective layout did. Removing a rule moves nothing back; sizes it
+gave revert to the tile's own.
+
+A layout client is sent `overridden` on a tile the user placed by hand:
+the properties they chose, in the order page, order, column, span, so it
+can offer "Reset to default":
+
+```json
+{"id":"news","title":"News","slot":"home","order":30,"page":"main","span":2,
+ "width":"fixed","max_width":480,"max_height":520,"compact":"hide",
+ "overridden":["page","order"],"updated_at":"…","root":{…}}
+```
+
+Frames:
+
+- `surface_place` (owner home connections) moves a tile to another page:
+  the user's own page and order, the tile at the end of the page. A
+  layout client may add `order_ids` (the page's tile ids in the order it
+  now shows them, at most 64; ids the gateway does not know or that are
+  on another page are skipped) and `column` (1 to 4, the column of a
+  columns page the tile was dropped in). Every listed tile gets order 10,
+  20, 30, … as the user's own, `column` becomes the user's own column of
+  `widget_id`. Built-in tiles get placement-only entries. Answered with a
+  `widget.put` for each changed tile, or a home snapshot when nothing
+  changed. From other clients the two keys are ignored.
+- `surface_reset` `{"scope":"home","widget_id":"news"}` or
+  `{"scope":"home","page":"main"}` (exactly one; owner home connections
+  that declared `surface.layout.v1`; through runControl) drops the user's
+  own placement of the tile, or of every tile on the page, so the rules
+  and the tiles' own places apply again. Always answered: puts for the
+  tiles that moved, else a home snapshot. Refusals are `error_response`
+  `invalid_request` or `forbidden`.
+
+The agent manages rules with the Widget actions `rules`, `rule_set`
+`{rule, position?}`, `rule_remove` `{id}`, `rule_explain` `{id}` (each
+property's value and where it comes from: `override`, `rule <id>`,
+`put`, `view` or `default`) and `reset` `{id | page}`. All are the
+owner's; changes need a live owner turn, never a scheduled one. A put
+that names a page, order, column or span the user chose keeps the user's
+value and is told "the user placed this tile by hand; `reset` it to let
+this apply". The owner can read rules from a shell with
+`conduit home rules list` and `conduit home rules explain <tile id>`,
+which read gateway.db and change nothing.
+
+Storage: `surface_home_widgets.size` (a tile's own size, migration 30),
+`surface_home_pages.layout` (a page's own layout, migration 31),
+`home_rules` (one row per rule: id, pos, match JSON, set JSON,
+updated_at) and `surface_home_widgets.overrides`
+(`{"set":{…},"was":{…}}`: the user's choices and the base values they
+hide, kept current by later writes, migration 32). A saved value that
+cannot be read is left out with a warning in the log, never failing the
+home screen.
+
+**Rolling back** past migrations 30 to 32: an older binary ignores the
+new columns and the rule table. Tiles stay where they were last drawn
+(the stored columns hold the effective place), rules stop applying, and
+its next home save writes rows without sizes and overrides, so after a
+return to the newer binary a plugin's tiles get their sizes back at the
+next draw, the agent's tiles at their next sized put, and drags are kept
+as the tiles' own places (with nothing left to reset).
+
 ### Checklists
 
 A `checklist` node is a to-do list: `items` of `{id, label, done?, detail?,

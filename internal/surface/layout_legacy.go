@@ -53,7 +53,7 @@ func LegacyLayoutOp(op *Op) *Op {
 // hasLayout reports whether w carries anything only a layout client is
 // sent.
 func hasLayout(w *Widget) bool {
-	return w != nil && !w.EffectiveSize().IsZero()
+	return w != nil && (!w.EffectiveSize().IsZero() || len(w.Overridden) > 0)
 }
 
 func legacyLayoutWidget(w *Widget) *Widget {
@@ -62,5 +62,6 @@ func legacyLayoutWidget(w *Widget) *Widget {
 	}
 	c := *w
 	setEffectiveSize(&c, TileSize{})
+	c.Overridden = nil
 	return &c
 }
