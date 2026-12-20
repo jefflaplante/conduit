@@ -388,10 +388,19 @@ func (s *Store) GetSessionsByUser(userID string, limit int) ([]Session, error) {
 
 // GetIdleSessions returns keys of sessions updated before olderThan with more than minMessages.
 func (s *Store) GetIdleSessions(olderThan time.Time, minMessages int) ([]string, error) {
-	rows, err := s.db.Query(`
-		SELECT key FROM sessions
-		WHERE updated_at < ? AND message_count > ?
-	`, formatUpdatedAt(olderThan), minMessages)
+	return s.GetIdleSessionsSince(time.Time{}, olderThan, minMessages)
+}
+
+// GetIdleSessionsSince is GetIdleSessions limited to sessions last updated
+// at or after notBefore. A zero notBefore sets no lower bound.
+func (s *Store) GetIdleSessionsSince(notBefore, olderThan time.Time, minMessages int) ([]string, error) {
+	query := `SELECT key FROM sessions WHERE updated_at < ? AND message_count > ?`
+	args := []interface{}{formatUpdatedAt(olderThan), minMessages}
+	if !notBefore.IsZero() {
+		query += ` AND updated_at >= ?`
+		args = append(args, formatUpdatedAt(notBefore))
+	}
+	rows, err := s.db.Query(query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("query idle sessions: %w", err)
 	}

@@ -185,13 +185,24 @@ func TestOversizedMessage(t *testing.T) {
 	if h := c.Health(); !strings.Contains(h.LastError, "larger than") {
 		t.Errorf("last error %q", h.LastError)
 	}
-	if len(sink.snapshot().dumps) != 0 {
+	// The REST fallback may deliver its own dump while the socket keeps
+	// failing, so the dumps are not counted: a socket sync is what the
+	// sink logs as "connected".
+	synced := func() bool {
+		for _, x := range sink.snapshot().log {
+			if x == "connected" {
+				return true
+			}
+		}
+		return false
+	}
+	if synced() {
 		t.Error("oversized dump delivered")
 	}
 	f.mu.Lock()
 	f.oversize = false
 	f.mu.Unlock()
-	waitFor(t, "recovery", func() bool { return len(sink.snapshot().dumps) == 1 })
+	waitFor(t, "recovery", func() bool { return synced() && c.Health().Connected && len(sink.snapshot().dumps) >= 1 })
 }
 
 func TestRESTFallbackWhileSocketDown(t *testing.T) {
