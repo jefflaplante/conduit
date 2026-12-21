@@ -142,6 +142,8 @@ var listNodeSpec = nodeSpec{props: map[string]propSpec{
 	}),
 	"empty":    str(false),
 	"max_rows": rng(false, 1, 50),
+	// Smaller row thumbnails (compact_nodes.go).
+	"image_size": enum(ListImageSmall),
 	// What each agent-handled action means, in the agent's own words: it
 	// is given back when the waiting actions are handed over.
 	"action_instructions": longText(false),

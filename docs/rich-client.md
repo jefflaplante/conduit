@@ -471,6 +471,31 @@ forms for `surface.media.v1`, `surface.health.v1` and `surface.flap.v1`,
 so a gauge that stands in for a ring or a line chart that stands in for a
 range carries none of these properties either.
 
+### Compact tiles
+
+Additions that let a tile say a lot in little room: a Rooms tile of one
+line per room, a line of links instead of a row of buttons, a shelf of
+eighteen small covers. A client says it draws them by declaring
+`surface.compact.v1` in `client_hello`; the gateway lists it in
+`gateway_info.supports` whenever the surface is on, and in a plugin's view
+request (docs/plugins.md), so a plugin draws them only for a gateway that
+takes them (`surface/compact_nodes.go`, `gateway/rich_client_compact.go`).
+
+| Where | Addition | A client without `surface.compact.v1` is sent |
+|---|---|---|
+| `action` | `style: "link"`: inline text in the accent colour with no box, with `plugin` or `sheet` like any button; `tone: "muted"` makes it quieter | a plain button with the same label |
+| round `action` | `size: "s"`: a round button about 28 points across. `on` is a ring around it; `fill` is its inside: `solid` (filled in the tone), `dim` (a faint wash of the tone), absent (an outline). The `label` is the hover help on a Mac and shown on a long press on iOS, so it says the state and what a tap does ("Kitchen: idle. Click to start music here.") | a round button of the usual size, filled in (`on`) only when `fill` was `solid` |
+| `action` with `image` | `size: "s"`: the picture alone, no label under it and no minimum size (a grid of six across); the `label` is the hover help and what assistive technology reads. `badge`: at most 12 characters drawn on the picture's corner ("DRAFT"); only with `image` | the usual picture button with its label under it, without the badge |
+| `stack` (`axis: "h"`) | `wrap: true`: the children keep their own size and go onto another line when the row is full (a line of artist links). Only on a row | the row without it |
+| `text` | `lines`: 1 to 6, the most lines it is drawn on, cut with an ellipsis | the text on as many lines as it needs |
+| `list` | `image_size: "s"`: row thumbnails of 36 points instead of 40 | the usual thumbnails |
+| `slider` | `width` (a layout property every node takes) is the width of the slider with its number: a mini slider in a row | the slider as wide as its place |
+
+The legacy form is applied wherever a scene goes out, innermost of every
+other legacy form (`surface.LegacyCompactOp`, `compactOp` inside
+`layoutOp`), so a link that opens a sheet still becomes, for a client
+without `surface.rich.v1`, the row of a list that opens it.
+
 ### Tile sizes, page layouts and rules
 
 Three additions let the owner keep a clean grid without tiles stretching

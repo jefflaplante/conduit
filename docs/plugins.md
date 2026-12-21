@@ -327,7 +327,11 @@ and absent for a tile. `supports` names what this gateway can do with the
 scene beyond protocol 1 as first written; `surface.sheet.v1` means rows
 may carry `sheet` and `input_text`, and `surface.rich.v1` that the scene
 may use the additions of Header details, thumbnails and buttons that open
-sheets (a gateway that does not list it refuses a scene that has them). This is still protocol 1: a plugin
+sheets (a gateway that does not list it refuses a scene that has them). `surface.compact.v1` says the gateway takes the compact additions
+(rich-client.md, Compact tiles: links, small round buttons with a ring and
+a fill, small covers with a badge, rows that wrap, text cut to a few lines,
+smaller row thumbnails, a slider's width); a plugin should draw them only
+when it is listed, and its older layout otherwise. This is still protocol 1: a plugin
 written before the request existed never reads stdin and draws as it
 always did, and a gateway from before it gives the plugin an empty stdin,
 so a plugin that reads the request must draw something sensible without

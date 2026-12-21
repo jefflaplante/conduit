@@ -166,6 +166,8 @@ var specs = map[string]nodeSpec{
 		"gap":   rng(false, 0, 64),
 		"align": enum("start", "center", "end", "stretch"),
 		"pad":   rng(false, 0, 64),
+		// A row that goes onto another line when full (compact_nodes.go).
+		"wrap": boolean(),
 	}},
 	"grid": {container: true, props: map[string]propSpec{
 		"columns":  rng(false, 1, 12),
@@ -193,6 +195,8 @@ var specs = map[string]nodeSpec{
 		"weight": enum("regular", "medium", "bold"),
 		"italic": boolean(),
 		"align":  enum("start", "center", "end"),
+		// The most lines it is drawn on (compact_nodes.go).
+		"lines": intRng(1, MaxTextLines),
 	}},
 	// Markdown is prose with structure: the client renders headings,
 	// lists, quotes, code, tables and inline emphasis in its own style.
@@ -410,8 +414,13 @@ var specs = map[string]nodeSpec{
 		"form": {kind: kindForm},
 		// `icon` and the round style are the media additions
 		// (media_nodes.go).
-		"style": enum(ActionStyleSquare, ActionStyleRound),
+		"style": enum(ActionStyleSquare, ActionStyleRound, ActionStyleLink),
 		"on":    boolean(),
+		// A small round button and its inside, a picture button without
+		// its label, and a mark on its picture (compact_nodes.go).
+		"size":  enum(ActionSizeSmall),
+		"fill":  enum(ActionFillSolid, ActionFillDim),
+		"badge": str(false),
 		"icon":  enum(ActionIcons...),
 		// In a plugin's tile: the button opens one of the plugin's
 		// sheets (rich_nodes.go).
@@ -713,6 +722,14 @@ func (v *validator) node(n Node, path string, depth int) error {
 			return err
 		}
 		if err := validateActionSheet(n, path); err != nil {
+			return err
+		}
+		if err := validateCompactAction(n, path); err != nil {
+			return err
+		}
+	}
+	if typ == "stack" {
+		if err := validateCompactStack(n, path); err != nil {
 			return err
 		}
 	}

@@ -101,6 +101,13 @@ const SheetCapability = "surface.sheet.v1"
 // them for the clients that do not draw them.
 const RichCapability = "surface.rich.v1"
 
+// CompactCapability is listed there too: the gateway accepts the compact
+// additions of surface/compact_nodes.go (links, small round buttons with a
+// ring and a fill, small covers with a badge, rows that wrap, text cut to
+// a few lines, smaller row thumbnails, a slider's width) and rewrites them
+// for the clients that do not draw them.
+const CompactCapability = "surface.compact.v1"
+
 // ViewRequest is written to the plugin's stdin for `view`. A plugin
 // written before it existed reads nothing and draws the view as it always
 // did; one that reads it must also draw sensibly on an empty stdin, which

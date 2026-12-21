@@ -70,6 +70,7 @@ type Client struct {
 	flap              bool                    // declared "surface.flap.v1": flapboard nodes go out as stored (rich_client_flap.go)
 	richNodes         bool                    // declared "surface.rich.v1": tile details, row thumbnails, sheet buttons and compact charts go out as stored (rich_client_rich_nodes.go)
 	layout            bool                    // declared "surface.layout.v1": home tile sizes, page layouts and overrides go out (rich_client_layout.go)
+	compact           bool                    // declared "surface.compact.v1": links, small round buttons, small covers and wrapping rows go out as stored (rich_client_compact.go)
 	mediaNodes        bool                    // declared "surface.media.v1": sliders, playheads and icon buttons go out as stored (rich_client_media_nodes.go)
 	cameras           bool                    // owner surface client that declared "cameras.v1" (cameras.go)
 	entities          bool                    // owner surface client that declared "entities" (rich_client_entities.go)

@@ -211,7 +211,7 @@ func (g *Gateway) handleSurfaceSheetOpen(ctx context.Context, client *Client, ms
 	op := g.withItemStates(&surface.Op{Op: surface.OpWidgetPut, Widget: sw})
 	// As this connection draws it, like every later op on the sheet
 	// (deliverHomeOp).
-	op = flapOp(client, healthOp(client, mediaOp(client, richOp(client, layoutOp(client, op)))))
+	op = flapOp(client, healthOp(client, mediaOp(client, richOp(client, layoutOp(client, compactOp(client, op))))))
 	var err error
 	if res.Widget, err = json.Marshal(op.Widget); err != nil {
 		g.releaseSheet(client.ID, id)
