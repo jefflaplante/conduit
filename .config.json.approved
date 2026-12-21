@@ -1,0 +1,199 @@
+{
+  "port": 18789,
+  "database": {
+    "path": "gateway.db"
+  },
+  "search": {},
+  "ai": {
+    "default_provider": "anthropic",
+    "providers": [
+      {
+        "name": "anthropic",
+        "type": "anthropic",
+        "api_key": "${ANTHROPIC_API_KEY}",
+        "model": "claude-3-5-sonnet-20241022",
+        "auth": {
+          "type": "oauth",
+          "oauth_token": "${ANTHROPIC_OAUTH_TOKEN}"
+        }
+      },
+      {
+        "name": "openai",
+        "type": "openai",
+        "api_key": "${OPENAI_API_KEY}",
+        "model": "gpt-4"
+      }
+    ],
+    "model_aliases": {
+      "default": "claude-haiku-4-5-20251001",
+      "haiku": "claude-haiku-4-5-20251001",
+      "opus": "claude-opus-4-6",
+      "sonnet": "claude-sonnet-4-6"
+    },
+    "prompt_caching": {
+      "enabled": true,
+      "cache_tools": true,
+      "cache_system": true,
+      "cache_history": true,
+      "history_breakpoint_interval": 10
+    }
+  },
+  "agent": {
+    "name": "Conduit",
+    "personality": "conduit",
+    "email": {
+      "address": ""
+    },
+    "identity": {
+      "oauth_identity": "You are Claude Code, Anthropic's official CLI for Claude.",
+      "api_key_identity": "You are Conduit, an AI assistant powered by Claude."
+    },
+    "capabilities": {
+      "memory_recall": true,
+      "tool_chaining": true,
+      "skills_integration": true,
+      "heartbeats": true,
+      "silent_replies": true
+    },
+    "history": {
+      "max_tokens": 16000,
+      "min_messages": 4,
+      "max_messages": 100,
+      "chars_per_token": 4
+    },
+    "prompt_scaling": {
+      "large_context_threshold": 128000,
+      "prompt_budget_percent": 15,
+      "chars_per_token": 4
+    }
+  },
+  "workspace": {
+    "context_dir": "",
+    "files": {
+      "core": null,
+      "memory": {
+        "enabled": false,
+        "daily_lookback_days": 0,
+        "max_file_size_kb": 0
+      }
+    },
+    "security": {
+      "enforce_access_rules": false,
+      "memory_main_only": false
+    },
+    "caching": {
+      "enabled": false,
+      "ttl_seconds": 0,
+      "max_cache_size_mb": 0
+    },
+    "summary": {
+      "enabled": false
+    }
+  },
+  "skills": {
+    "enabled": true,
+    "search_paths": [
+      "/home/jules/ocgo/workspace/skills"
+    ],
+    "execution": {
+      "timeout_seconds": 60,
+      "environment": null,
+      "allowed_actions": null
+    },
+    "cache": {
+      "ttl_seconds": 3600,
+      "enabled": true
+    }
+  },
+  "brain": {
+    "enabled": true,
+    "max_ltm_entries": 10000,
+    "auto_promote": true
+  },
+  "tools": {
+    "enabled_tools": [
+      "read",
+      "write",
+      "exec",
+      "web_search",
+      "Brain"
+    ],
+    "max_tool_chains": 25,
+    "sandbox": {
+      "workspace_dir": "./workspace",
+      "allowed_paths": [
+        "./workspace",
+        "/tmp"
+      ]
+    }
+  },
+  "channels": [
+    {
+      "name": "telegram",
+      "type": "telegram",
+      "enabled": false,
+      "config": {
+        "bot_token": "${TELEGRAM_BOT_TOKEN}"
+      }
+    },
+    {
+      "name": "whatsapp",
+      "type": "whatsapp",
+      "enabled": false,
+      "config": {
+        "session_dir": "./sessions/whatsapp"
+      }
+    }
+  ],
+  "debug": {},
+  "rateLimiting": {
+    "enabled": true,
+    "anonymous": {
+      "windowSeconds": 60,
+      "maxRequests": 100
+    },
+    "authenticated": {
+      "windowSeconds": 60,
+      "maxRequests": 1000
+    },
+    "cleanupIntervalSeconds": 300
+  },
+  "heartbeat": {
+    "enabled": true,
+    "interval_seconds": 30,
+    "enable_metrics": true,
+    "enable_events": true,
+    "log_level": "info",
+    "max_queue_depth": 1000
+  },
+  "agent_heartbeat": {
+    "enabled": true,
+    "interval_minutes": 5,
+    "timezone": "America/Los_Angeles",
+    "quiet_hours": {
+      "start_time": "23:00",
+      "end_time": "08:00"
+    },
+    "quiet_enabled": true,
+    "alert_queue_path": "memory/alerts/pending.json",
+    "alert_targets": [],
+    "alert_retry_policy": {
+      "max_retries": 3,
+      "retry_interval": 300000000000,
+      "backoff_factor": 2
+    },
+    "heartbeat_task_path": "HEARTBEAT.md",
+    "enabled_task_types": [
+      "alerts",
+      "checks",
+      "reports"
+    ],
+    "log_level": "info"
+  },
+  "ssh": {
+    "enabled": false
+  },
+  "vector": {
+    "enabled": false
+  }
+}

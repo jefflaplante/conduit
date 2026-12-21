@@ -91,8 +91,10 @@ func TestLegacyCompactOp(t *testing.T) {
 	}
 }
 
-// A small cover whose picture cannot be fetched is a plain button: its
-// size and badge go with the picture, so the tile still validates.
+// A small cover whose picture cannot be fetched is a small round play
+// button that keeps to its grid cell: the badge goes with the picture, the
+// label stays as the hover help, and the tile still validates. A picture
+// button of the usual size is left the plain button with its label.
 func TestSmallCoverWithoutItsPicture(t *testing.T) {
 	root := decodeNode(t, `{"type":"action","action_id":"pick","label":"Disappear","size":"s","badge":"DRAFT",
 	  "image":{"url":"https://covers.example.com/missing.jpg","alt":"Cover"},"plugin":{"tool":"play","args":{}}}`)
@@ -100,9 +102,31 @@ func TestSmallCoverWithoutItsPicture(t *testing.T) {
 	if len(errs) != 1 {
 		t.Fatalf("errs = %v", errs)
 	}
-	for _, k := range []string{"image", "size", "badge"} {
+	for _, k := range []string{"image", "badge"} {
 		if _, has := out[k]; has {
 			t.Errorf("%s kept: %v", k, out)
+		}
+	}
+	for k, want := range map[string]string{"size": "s", "style": "round", "icon": "play", "label": "Disappear"} {
+		if got, _ := out[k].(string); got != want {
+			t.Errorf("%s = %q, want %q: %v", k, got, want, out)
+		}
+	}
+	if _, err := Validate(out, DefaultLimits()); err != nil {
+		t.Fatalf("the stand-in does not validate: %v", err)
+	}
+	// Older clients get what they draw: a round button, then a plain one.
+	legacy := LegacyCompactOp(&Op{Op: OpWidgetPut, Widget: &Widget{ID: "plugin.spot.music", Root: out}})
+	if _, err := Validate(LegacyMediaOp(legacy).Widget.Root, DefaultLimits()); err != nil {
+		t.Fatalf("the legacy stand-in does not validate: %v", err)
+	}
+
+	big := decodeNode(t, `{"type":"action","action_id":"pick","label":"Disappear",
+	  "image":{"url":"https://covers.example.com/missing.jpg","alt":"Cover"},"plugin":{"tool":"play","args":{}}}`)
+	out, _ = ResolvePluginImages(context.Background(), &urlImages{}, big)
+	for _, k := range []string{"image", "style", "icon", "size"} {
+		if _, has := out[k]; has {
+			t.Errorf("a full-size picture button kept or gained %s: %v", k, out)
 		}
 	}
 	if _, err := Validate(out, DefaultLimits()); err != nil {

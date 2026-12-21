@@ -761,7 +761,9 @@ declare `surface.rich.v1` is sent the nearest thing it draws.
   other. Put several in a `grid` for a shelf of covers. The picture is
   fetched and stored under the rules of Images below and counts toward
   the 24 pictures of a scene; one that cannot be fetched leaves a plain
-  button. Not with `style`. An older client is sent the plain button, so
+  button, and a small cover (`size: "s"`, Compact tiles) a small round
+  button with the `play` icon, which keeps to its grid cell. Not with
+  `style`. An older client is sent the plain button, so
   the label must say what it plays or does.
 - `style: "chip"` on a `text` is a small boxed label in the node's tone.
   An `icon` node takes the action icon names (`speaker`, `speaker-mute`

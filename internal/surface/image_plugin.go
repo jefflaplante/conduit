@@ -65,12 +65,8 @@ func (r *pluginImages) node(n Node, depth int) Node {
 			if err := r.image(img, "action image"); err != nil {
 				r.errs = append(r.errs, err)
 				delete(n, "image")
-				// A small picture's size and its badge go with it
-				// (compact_nodes.go): a plain button takes neither.
-				if s, _ := n["style"].(string); s == "" {
-					delete(n, "size")
-				}
 				delete(n, "badge")
+				smallCoverStandIn(n)
 			}
 		}
 		return n
@@ -198,4 +194,22 @@ func imageAlt(img Node) Node {
 		}
 	}
 	return out
+}
+
+// smallCoverStandIn turns a small cover (compact_nodes.go) whose picture
+// could not be shown into a small round play button: a generic cover that
+// keeps to its cell, where a plain button would be as wide as its label
+// and push a grid of covers apart. The label stays the hover help and
+// what assistive technology reads; the badge went with the picture.
+func smallCoverStandIn(n Node) {
+	if size, _ := n["size"].(string); size != ActionSizeSmall {
+		return
+	}
+	if style, _ := n["style"].(string); style != "" {
+		return
+	}
+	n["style"] = ActionStyleRound
+	if icon, _ := n["icon"].(string); icon == "" {
+		n["icon"] = "play"
+	}
 }
