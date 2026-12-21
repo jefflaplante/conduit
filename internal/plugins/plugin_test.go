@@ -81,6 +81,9 @@ func fakePlugin(args []string) int {
 			m.Tools[0].DataInMessage = true
 			m.Tools[1].Origins = []string{OriginTap, OriginCLI}
 		}
+		if mode == "owner" {
+			m.Tools[0].Origins = []string{OriginCLI}
+		}
 		if mode == "badorigin" {
 			m.Tools[1].Origins = []string{"taps"}
 		}
@@ -624,10 +627,11 @@ func TestOriginsAndAttended(t *testing.T) {
 			t.Errorf("%s: refusal %q", origin, res.Error)
 		}
 	}
-	// The agent path gets the SDK's wording, as a tool failure.
+	// The agent's call to an owner's tool asks for approval; with no
+	// approver it is refused and nothing runs.
 	echo, store := p.Tools()[0].(*PluginTool), p.Tools()[1].(*PluginTool)
 	res, err := store.Execute(context.Background(), nil)
-	if err != nil || res.Success || !strings.Contains(res.Error, "This is final") {
+	if err != nil || res.Success || res.Data["approval_status"] != "refused_no_approver" {
 		t.Fatalf("agent on an owner's tool: %+v %v", res, err)
 	}
 	for origin, want := range map[string]string{OriginTap: "attended=true", OriginCLI: "attended=true", OriginDevice: "attended=true", OriginTimer: "attended=false", OriginAgent: "attended=false"} {

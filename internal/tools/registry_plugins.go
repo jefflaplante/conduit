@@ -120,6 +120,12 @@ func (r *Registry) pluginNameConflictLocked(name string) string {
 	return ""
 }
 
+// servicesSetter is implemented by plugin tools, which need the
+// registry's approver for the calls the owner must approve.
+type servicesSetter interface {
+	SetToolServices(*types.ToolServices)
+}
+
 // registerPluginTools registers the plugin tools handed over by
 // SetPluginTools, replacing any registered before.
 func (r *Registry) registerPluginTools() {
@@ -147,6 +153,9 @@ func (r *Registry) registerPluginTools() {
 			r.pluginRejected = append(r.pluginRejected, msg)
 			log.Printf("[Plugins] WARNING: %s", msg)
 			continue
+		}
+		if s, ok := t.(servicesSetter); ok && r.services != nil {
+			s.SetToolServices(r.services)
 		}
 		r.tools[t.Name()] = t
 		r.enabledTools[normalizeToolName(t.Name())] = true

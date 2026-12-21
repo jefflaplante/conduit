@@ -276,6 +276,12 @@ func (x *tapChainExec) ExecuteTool(name string, params map[string]interface{}) (
 		x.refused = fmt.Errorf("a chain run by a tap may not run another chain")
 		return "", x.refused
 	}
+	// A plugin tool whose manifest leaves taps out refuses this step every
+	// time: fail the action for good rather than run the chain again.
+	if o, ok := tool.(interface{ AllowsOrigin(string) bool }); ok && !o.AllowsOrigin(itemOrigin) {
+		x.refused = fmt.Errorf("%s may not be called from a tap (its plugin's origins leave taps out)", name)
+		return "", x.refused
+	}
 	if c, ok := tool.(policy.Classifier); ok && x.eng != nil {
 		actions := c.ClassifyActions(x.ctx, params)
 		for _, r := range x.eng.Observe(x.ctx, itemActionTool, "chain step "+name+" op="+x.opID, actions) {

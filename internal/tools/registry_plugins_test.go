@@ -86,3 +86,30 @@ func TestPluginToolsRegistration(t *testing.T) {
 		t.Error("member allowed a plugin tool")
 	}
 }
+
+// servicedPluginTool records the services the registry hands it.
+type servicedPluginTool struct {
+	fakePluginTool
+	got *types.ToolServices
+}
+
+func (s *servicedPluginTool) SetToolServices(svc *types.ToolServices) { s.got = svc }
+
+// Plugin tools get the registry's services (for the approver of the
+// owner's tools), at registration and again on a reload.
+func TestPluginToolsGetServices(t *testing.T) {
+	r, _ := setupTestRegistry(t, "", "")
+	if r.services == nil {
+		t.Skip("the test registry has no services")
+	}
+	first := &servicedPluginTool{fakePluginTool: fakePluginTool{name: "acme_wipe"}}
+	r.SetPluginTools([]types.Tool{first})
+	if first.got != r.services {
+		t.Fatal("services not handed to the plugin tool")
+	}
+	again := &servicedPluginTool{fakePluginTool: fakePluginTool{name: "acme_wipe"}}
+	r.SetPluginTools([]types.Tool{again})
+	if again.got != r.services {
+		t.Fatal("services not handed over on a reload")
+	}
+}
