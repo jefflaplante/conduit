@@ -357,7 +357,9 @@ sheets (a gateway that does not list it refuses a scene that has them). `surface
 (rich-client.md, Compact tiles: links, small round buttons with a ring and
 a fill, small covers with a badge, rows that wrap, text cut to a few lines,
 smaller row thumbnails, a slider's width); a plugin should draw them only
-when it is listed, and its older layout otherwise. This is still protocol 1: a plugin
+when it is listed, and its older layout otherwise. `surface.bars.v1` says the
+gateway takes the bar additions (rich-client.md, Bars and limits); the SDK
+leaves them out for a gateway that does not list it. This is still protocol 1: a plugin
 written before the request existed never reads stdin and draws as it
 always did, and a gateway from before it gives the plugin an empty stdin,
 so a plugin that reads the request must draw something sensible without

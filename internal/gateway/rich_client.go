@@ -162,13 +162,13 @@ func (g *Gateway) deliverSurfaceOp(sessionKey string, op *surface.Op) int {
 	// A few forms: as stored, with flapboards as text, with the health
 	// nodes as nodes every client knows, with the media nodes so, or any
 	// of them together.
-	type form struct{ flap, health, media, rich, layout, compact bool }
+	type form struct{ flap, health, media, rich, layout, compact, bars bool }
 	msgs := map[form]*protocol.SurfaceOp{}
 	for _, c := range targets {
-		f := form{flap: c.FlapCapable(), health: c.HealthCapable(), media: c.MediaNodesCapable(), rich: c.RichCapable(), layout: c.LayoutCapable(), compact: c.CompactCapable()}
+		f := form{flap: c.FlapCapable(), health: c.HealthCapable(), media: c.MediaNodesCapable(), rich: c.RichCapable(), layout: c.LayoutCapable(), compact: c.CompactCapable(), bars: c.BarsCapable()}
 		msg, ok := msgs[f]
 		if !ok {
-			msg = surfaceOpMessage(sessionKey, flapOp(c, healthOp(c, mediaOp(c, richOp(c, layoutOp(c, compactOp(c, op)))))))
+			msg = surfaceOpMessage(sessionKey, flapOp(c, healthOp(c, mediaOp(c, richOp(c, layoutOp(c, compactOp(c, barsOp(c, op))))))))
 			msgs[f] = msg
 		}
 		g.sendToClient(c, msg)
@@ -212,7 +212,7 @@ func (g *Gateway) sendSurfaceSnapshot(client *Client, sessionKey string) {
 		g.sendToClient(client, surfaceOpMessage(sessionKey, &surface.Op{Op: surface.OpSnapshot}))
 		return
 	}
-	g.sendToClient(client, surfaceOpMessage(sessionKey, flapOp(client, healthOp(client, mediaOp(client, richOp(client, layoutOp(client, compactOp(client, g.surface.Store().Snapshot(sessionKey)))))))))
+	g.sendToClient(client, surfaceOpMessage(sessionKey, flapOp(client, healthOp(client, mediaOp(client, richOp(client, layoutOp(client, compactOp(client, barsOp(client, g.surface.Store().Snapshot(sessionKey))))))))))
 }
 
 // handleClientHello records a rich client's capabilities and, when it
@@ -258,6 +258,8 @@ func (g *Gateway) handleClientHello(client *Client, msg *protocol.ClientHello) {
 	client.setLayoutCapable(hasCapability(msg.Capabilities, protocol.CapabilitySurfaceLayoutV1))
 	// Links, small round buttons and small covers (rich_client_compact.go).
 	client.setCompactCapable(hasCapability(msg.Capabilities, protocol.CapabilitySurfaceCompactV1))
+	// Bars under rows, stacked bars and limit lines (rich_client_bars.go).
+	client.setBarsCapable(hasCapability(msg.Capabilities, protocol.CapabilitySurfaceBarsV1))
 	// Pages only add to the home screen: they mean nothing without it.
 	client.setHomePagesCapable(pages)
 	// Saved views are the owner's, like the home screen.

@@ -497,6 +497,21 @@ other legacy form (`surface.LegacyCompactOp`, `compactOp` inside
 `layoutOp`), so a link that opens a sheet still becomes, for a client
 without `surface.rich.v1`, the row of a list that opens it.
 
+### Bars and limits
+
+Amounts against what they are measured by: a day's vitamin D as food and
+supplement against what is recommended, a month of it as stacked bars. A
+client says it draws them by declaring `surface.bars.v1` in `client_hello`;
+the gateway lists it in `gateway_info.supports` whenever the surface is on,
+and in a plugin's view request (`surface/bars_nodes.go`,
+`gateway/rich_client_bars.go`).
+
+| Where | Addition | A client without `surface.bars.v1` is sent |
+|---|---|---|
+| `list` item | `bar`: {`parts`: 1 to 4 of {`value`, `tone`}, `marks`: up to 3 of {`at`, `tone`}, `label`}. A thin bar under the row's text; the parts fill it one after the other, the marks are ticks across it. `value` and `at` are shares of its width, 0 to 1, and the parts add up to at most 1. `label` says it in words for assistive technology | the row without it |
+| `chart` (`kind: "bar"`) | `stacked: true`: the bars of a point on top of each other. No value below 0 | one series, the total of each point |
+| `chart` | `limit`: {`value`, `label`}, a second line across the chart beside `reference`, drawn as a warning | the chart without it |
+
 ### Tile sizes, page layouts and rules
 
 Three additions let the owner keep a clean grid without tiles stretching

@@ -139,6 +139,8 @@ var listNodeSpec = nodeSpec{props: map[string]propSpec{
 		"lead":         str(false),
 		"value":        str(false),
 		"value_detail": str(false),
+		// A bar of parts with marks across it (bars_nodes.go).
+		"bar": listBarProp,
 	}),
 	"empty":    str(false),
 	"max_rows": rng(false, 1, 50),
@@ -320,6 +322,9 @@ func validateList(n Node, path string) error {
 			return err
 		}
 		if err := validateRichItem(it, ipath); err != nil {
+			return err
+		}
+		if err := validateListBar(it, ipath); err != nil {
 			return err
 		}
 		if _, hasRef := it["ref"]; !hasRef && len(usesRef) > 0 {

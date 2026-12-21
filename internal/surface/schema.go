@@ -318,6 +318,13 @@ var specs = map[string]nodeSpec{
 			"value": num(true),
 			"label": str(false),
 		}),
+		// Bars on top of each other, and a second line across the chart
+		// drawn as a warning (bars_nodes.go).
+		"stacked": boolean(),
+		"limit": object(false, map[string]propSpec{
+			"value": num(true),
+			"label": str(false),
+		}),
 	}},
 	// Goal rings and spans of time on lanes (health_nodes.go).
 	"rings": ringsNodeSpec,
@@ -690,6 +697,9 @@ func (v *validator) node(n Node, path string, depth int) error {
 	switch typ {
 	case "chart":
 		if err := validateChart(n, path); err != nil {
+			return err
+		}
+		if err := validateChartBars(n, path); err != nil {
 			return err
 		}
 		if err := validateRichChart(n, path); err != nil {

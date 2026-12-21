@@ -112,6 +112,8 @@ func (g *Gateway) gatewayInfo(client *Client) *protocol.GatewayInfo {
 		info.Supports = append(info.Supports, protocol.CapabilitySurfaceLayoutV1)
 		// Links, small round buttons and small covers (rich_client_compact.go).
 		info.Supports = append(info.Supports, protocol.CapabilitySurfaceCompactV1)
+		// Bars under rows, stacked bars and limit lines (rich_client_bars.go).
+		info.Supports = append(info.Supports, protocol.CapabilitySurfaceBarsV1)
 	}
 	// Cameras (cameras.go): owner connections, when the relay is on.
 	if g.camerasOffered(client) {

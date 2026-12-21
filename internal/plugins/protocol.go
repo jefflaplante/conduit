@@ -154,6 +154,11 @@ const RichCapability = "surface.rich.v1"
 // for the clients that do not draw them.
 const CompactCapability = "surface.compact.v1"
 
+// BarsCapability is listed there too: the gateway accepts the bar additions
+// of surface/bars_nodes.go (a list row's `bar`, a chart's `stacked` and
+// `limit`) and leaves them out for the clients that do not draw them.
+const BarsCapability = "surface.bars.v1"
+
 // ViewRequest is written to the plugin's stdin for `view`. A plugin
 // written before it existed reads nothing and draws the view as it always
 // did; one that reads it must also draw sensibly on an empty stdin, which

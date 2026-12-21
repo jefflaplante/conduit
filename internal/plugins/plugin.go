@@ -469,7 +469,7 @@ func (p *Plugin) call(ctx context.Context, tool string, args map[string]any, cc 
 func (p *Plugin) View(ctx context.Context, name string, args map[string]any) (*ViewResult, error) {
 	attended := true
 	peers := p.readPeers(ctx, p.viewNeeds(name), args, CallContext{Origin: RootView, Principal: principal.Owner.String(), Attended: &attended})
-	req, err := json.Marshal(ViewRequest{Protocol: ProtocolVersion, View: name, Args: args, Peers: peers, Supports: []string{SheetCapability, RichCapability, CompactCapability}})
+	req, err := json.Marshal(ViewRequest{Protocol: ProtocolVersion, View: name, Args: args, Peers: peers, Supports: []string{SheetCapability, RichCapability, CompactCapability, BarsCapability}})
 	if err != nil {
 		return nil, &Error{Plugin: p.Name(), Verb: "view", Msg: "arguments are not JSON: " + err.Error()}
 	}
