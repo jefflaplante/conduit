@@ -261,6 +261,25 @@ check again itself, since a gateway from before the field runs every
 call. An entry's `ingest` or `query` tool whose `origins` leave out
 `device` fails the load.
 
+The agent may still ask for an owner's tool: one whose `origins` leave out
+`agent` but list `tap` or `cli`. Its description tells the model that each
+call needs the owner's approval. When the agent calls it, nothing runs: the
+gateway freezes the call (tool and arguments) and sends the owner an
+approval prompt, as it does for the Home tool's `act`
+(internal/tools/approvalgate, approval kind `plugin.call`). The model is
+told the call has not run yet. If the owner approves in time, the call runs
+once with the arguments they were shown, as the owner's own origin (`tap`
+when the tool lists it, else `cli`, with `attended` true), so the plugin's
+own origins check lets it through; the owner sees its result. A turn nobody
+is in (a heartbeat, cron, a sub-agent, a wake, MCP) cannot ask and is
+refused, so the agent never runs such a tool by itself. (A live turn
+resumed after a restart may still ask; the owner still decides.) A tool that lists
+only `device` or `timer` stays refused to the agent.
+
+A tap chain step on a plugin tool whose `origins` leave out `tap` fails the
+action for good, like a step the tool policy refuses, instead of running
+the chain again.
+
 stdout:
 
 ```json

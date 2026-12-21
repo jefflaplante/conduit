@@ -693,3 +693,43 @@ func TestTapChainPinnedToContent(t *testing.T) {
 		t.Fatalf("after approval: entry = %+v, calls = %d", e, h.filer.count())
 	}
 }
+
+// ownerOnlyTool is a plugin tool whose manifest leaves taps out.
+type ownerOnlyTool struct{ calls int }
+
+func (*ownerOnlyTool) Name() string        { return "todo_clear" }
+func (*ownerOnlyTool) Description() string { return "Clear the list." }
+func (*ownerOnlyTool) Parameters() map[string]interface{} {
+	return map[string]interface{}{"type": "object"}
+}
+func (t *ownerOnlyTool) Execute(context.Context, map[string]interface{}) (*types.ToolResult, error) {
+	t.calls++
+	return &types.ToolResult{Success: false, Error: "todo_clear may not be called from origin tap"}, nil
+}
+func (*ownerOnlyTool) AllowsOrigin(o string) bool { return o == "cli" }
+
+type oneToolRegistry struct{ tool types.Tool }
+
+func (r oneToolRegistry) GetAvailableTools() map[string]types.Tool {
+	return map[string]types.Tool{r.tool.Name(): r.tool}
+}
+func (r oneToolRegistry) ExecuteTool(ctx context.Context, _ string, args map[string]interface{}) (*types.ToolResult, error) {
+	return r.tool.Execute(ctx, args)
+}
+
+// A chain step on a plugin tool that taps may not call is refused before
+// it runs and fails the action for good: retrying could never succeed and
+// would only run the chain's earlier steps again.
+func TestTapChainStepOriginRefusedForGood(t *testing.T) {
+	tool := &ownerOnlyTool{}
+	x := &tapChainExec{reg: oneToolRegistry{tool}, ctx: itemRunContext(context.Background())}
+	if _, err := x.ExecuteTool("todo_clear", nil); err == nil || x.refused == nil {
+		t.Fatalf("err = %v, refused = %v", err, x.refused)
+	}
+	if tool.calls != 0 {
+		t.Fatal("the refused step ran")
+	}
+	if !strings.Contains(x.refused.Error(), "may not be called from a tap") {
+		t.Errorf("refusal = %v", x.refused)
+	}
+}

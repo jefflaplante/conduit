@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"sync/atomic"
 	"time"
 
 	"conduit/internal/approval"
@@ -24,6 +25,8 @@ func ToolName(plugin, tool string) string { return plugin + "_" + tool }
 type PluginTool struct {
 	plugin *Plugin
 	tool   Tool
+	// services is the registry's, for the approver (SetToolServices).
+	services atomic.Pointer[types.ToolServices]
 }
 
 // Tools returns the plugin's enabled tools as types.Tool values (none when
@@ -41,7 +44,11 @@ func (t *PluginTool) Name() string { return ToolName(t.plugin.Name(), t.tool.Nam
 
 // Description implements types.Tool.
 func (t *PluginTool) Description() string {
-	return t.tool.Description + " (" + t.plugin.Name() + " plugin)"
+	d := t.tool.Description + " (" + t.plugin.Name() + " plugin)"
+	if t.OwnerApproved() {
+		d += " The owner's to use: each call asks the owner to approve it first, and runs only if they do."
+	}
+	return d
 }
 
 // Parameters implements types.Tool.
@@ -94,16 +101,29 @@ func callContext(ctx context.Context) CallContext {
 	return cc
 }
 
-// Execute implements types.Tool.
+// Execute implements types.Tool. The agent's call to an owner's tool
+// (origins without agent but with tap or cli) waits for the owner's
+// approval instead of running (tool_approval.go).
 func (t *PluginTool) Execute(ctx context.Context, args map[string]interface{}) (*types.ToolResult, error) {
-	res, err := t.plugin.Call(ctx, t.tool.Name, args, callContext(ctx))
+	cc := callContext(ctx)
+	if cc.Origin == OriginAgent {
+		if as := t.tool.ownerOrigin(); as != "" {
+			return t.requestOwnerApproval(ctx, args, as), nil
+		}
+	}
+	return t.run(ctx, args, cc), nil
+}
+
+// run calls the plugin and renders its answer as a tool result.
+func (t *PluginTool) run(ctx context.Context, args map[string]interface{}, cc CallContext) *types.ToolResult {
+	res, err := t.plugin.Call(ctx, t.tool.Name, args, cc)
 	if err != nil {
 		msg := err.Error()
 		var pe *Error
 		if errors.As(err, &pe) {
 			msg = pe.Error()
 		}
-		return &types.ToolResult{Success: false, Error: msg}, nil
+		return &types.ToolResult{Success: false, Error: msg}
 	}
 	out := &types.ToolResult{Success: res.OK, Content: res.Content, Error: res.Error}
 	if res.OK && out.Content == "" {
@@ -120,7 +140,7 @@ func (t *PluginTool) Execute(ctx context.Context, args map[string]interface{}) (
 		data["changed"] = res.Changed
 	}
 	out.Data = data
-	return out, nil
+	return out
 }
 
 // SelfTest implements types.SelfTester. It checks the executable only;
