@@ -123,6 +123,8 @@ func peerPair(t *testing.T, reads ...string) (eat, walk *Plugin, runs func(strin
 	w := fakeEntry(t, "peer")
 	w.Name, w.Reads = "walk", []string{"eat.chain"}
 	w.Env["FAKE_DIR"] = dir
+	// Starting the test binary under -race on a busy machine can take seconds.
+	e.TimeoutSeconds, w.TimeoutSeconds = 60, 60
 	cfg := config.PluginsConfig{Entries: []config.PluginEntry{e, w}}
 	if err := cfg.Validate(); err != nil {
 		t.Fatal(err)
