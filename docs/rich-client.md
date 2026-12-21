@@ -490,6 +490,7 @@ takes them (`surface/compact_nodes.go`, `gateway/rich_client_compact.go`).
 | `text` | `lines`: 1 to 6, the most lines it is drawn on, cut with an ellipsis | the text on as many lines as it needs |
 | `list` | `image_size: "s"`: row thumbnails of 36 points instead of 40 | the usual thumbnails |
 | `slider` | `width` (a layout property every node takes) is the width of the slider with its number: a mini slider in a row | the slider as wide as its place |
+| `grid` | `columns` with `min_cell` together: `columns` is the most there are and `min_cell` the narrowest one gets, so six small covers sit six across on a wide tile and fewer on a narrow one (without this, `min_cell` alone decides) | unchanged: the client fits as many `min_cell` columns as the width allows |
 
 The legacy form is applied wherever a scene goes out, innermost of every
 other legacy form (`surface.LegacyCompactOp`, `compactOp` inside
