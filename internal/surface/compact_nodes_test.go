@@ -1,6 +1,7 @@
 package surface
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -87,5 +88,24 @@ func TestLegacyCompactOp(t *testing.T) {
 	plain := &Op{Op: OpWidgetPut, Widget: &Widget{ID: "w", Root: decodeNode(t, `{"type":"text","value":"hi"}`)}}
 	if LegacyCompactOp(plain) != plain {
 		t.Error("a plain op was copied")
+	}
+}
+
+// A small cover whose picture cannot be fetched is a plain button: its
+// size and badge go with the picture, so the tile still validates.
+func TestSmallCoverWithoutItsPicture(t *testing.T) {
+	root := decodeNode(t, `{"type":"action","action_id":"pick","label":"Disappear","size":"s","badge":"DRAFT",
+	  "image":{"url":"https://covers.example.com/missing.jpg","alt":"Cover"},"plugin":{"tool":"play","args":{}}}`)
+	out, errs := ResolvePluginImages(context.Background(), &urlImages{}, root)
+	if len(errs) != 1 {
+		t.Fatalf("errs = %v", errs)
+	}
+	for _, k := range []string{"image", "size", "badge"} {
+		if _, has := out[k]; has {
+			t.Errorf("%s kept: %v", k, out)
+		}
+	}
+	if _, err := Validate(out, DefaultLimits()); err != nil {
+		t.Fatalf("the plain button does not validate: %v", err)
 	}
 }

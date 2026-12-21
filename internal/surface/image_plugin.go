@@ -65,6 +65,12 @@ func (r *pluginImages) node(n Node, depth int) Node {
 			if err := r.image(img, "action image"); err != nil {
 				r.errs = append(r.errs, err)
 				delete(n, "image")
+				// A small picture's size and its badge go with it
+				// (compact_nodes.go): a plain button takes neither.
+				if s, _ := n["style"].(string); s == "" {
+					delete(n, "size")
+				}
+				delete(n, "badge")
 			}
 		}
 		return n
