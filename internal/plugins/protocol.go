@@ -38,6 +38,11 @@ const (
 	MaxGuideChars       = 4000
 	MaxSchemaBytes      = 16 << 10
 	MaxErrorChars       = 2000
+	// MaxNeeds is how many reads of other plugins one tool or view may
+	// declare, MaxPeerBytes the most data one of them may return
+	// (peers.go).
+	MaxNeeds     = 4
+	MaxPeerBytes = 256 << 10
 )
 
 // Bounds on an ingest call's answer (Plugin.CallIngest). The `data` goes
@@ -79,6 +84,44 @@ type Tool struct {
 	// beside the text (PluginTool.IncludeDataInModelOutput), for tools
 	// whose useful answer lives in the structured result.
 	DataInMessage bool `json:"data_in_message,omitempty"`
+	// Share offers a read tool to other plugins' needs (peers.go).
+	Share bool `json:"share,omitempty"`
+	// Needs is what the gateway reads from other plugins before it runs
+	// the tool.
+	Needs []Need `json:"needs,omitempty"`
+}
+
+// Need is one read of another plugin's shared tool, which the gateway
+// makes before it runs the tool or draws the view that declares it. The
+// protocol stays one-shot: a plugin never calls back.
+type Need struct {
+	// As names the answer in the request's peers.
+	As     string `json:"as"`
+	Plugin string `json:"plugin"`
+	Tool   string `json:"tool"`
+	// Args are the call's arguments. A string that is exactly
+	// "{{args.<name>}}" takes the value of the caller's (the sheet's)
+	// argument, and is left out when there is none.
+	Args map[string]any `json:"args,omitempty"`
+}
+
+// Read is the need as the config entry's `reads` lists it.
+func (n Need) Read() string { return n.Plugin + "." + n.Tool }
+
+// The codes of a peer read that brought nothing back.
+const (
+	PeerNotAllowed = "not_allowed" // no consent, not shared, or the peer refused
+	PeerNotFound   = "not_found"   // no such plugin is loaded, or it has no such tool
+	PeerTimeout    = "timeout"
+	PeerTooLarge   = "too_large"
+	PeerFailed     = "failed"
+)
+
+// Peer is the answer to one need.
+type Peer struct {
+	OK   bool            `json:"ok"`
+	Data json.RawMessage `json:"data,omitempty"`
+	Code string          `json:"code,omitempty"`
 }
 
 // View is a scene a plugin can draw for rich clients.
@@ -89,6 +132,9 @@ type View struct {
 	// Sheet marks a view drawn with arguments when a row of one of the
 	// plugin's tiles opens it (surface/list_sheet.go). It is never a tile.
 	Sheet bool `json:"sheet,omitempty"`
+	// Needs is what the gateway reads from other plugins before it draws
+	// the view.
+	Needs []Need `json:"needs,omitempty"`
 }
 
 // SheetCapability is what the gateway lists in ViewRequest.Supports: it
@@ -120,6 +166,8 @@ type ViewRequest struct {
 	// Supports names what the gateway can do with the scene beyond
 	// protocol 1 as first written.
 	Supports []string `json:"supports,omitempty"`
+	// Peers are the answers to the view's needs, by their `as`.
+	Peers map[string]Peer `json:"peers,omitempty"`
 }
 
 // CallRequest is written to the plugin's stdin for `call`.
@@ -128,6 +176,8 @@ type CallRequest struct {
 	Tool     string         `json:"tool"`
 	Args     map[string]any `json:"args"`
 	Context  CallContext    `json:"context"`
+	// Peers are the answers to the tool's needs, by their `as`.
+	Peers map[string]Peer `json:"peers,omitempty"`
 }
 
 // The origins of a call.
@@ -139,12 +189,19 @@ const (
 	// POST /api/plugins/<name>/ingest or .../query.
 	OriginDevice = "device"
 	OriginTimer  = "timer" // the gateway's timer (config tick)
+	// OriginPlugin is the gateway reading a shared tool for another
+	// plugin's need (peers.go).
+	OriginPlugin = "plugin"
 )
+
+// RootView is the root_origin of a read made to draw a tile or a sheet:
+// the owner's own screen, which the agent does not see.
+const RootView = "view"
 
 // knownOrigin reports whether s is one of the origins above.
 func knownOrigin(s string) bool {
 	switch s {
-	case OriginAgent, OriginTap, OriginCLI, OriginDevice, OriginTimer:
+	case OriginAgent, OriginTap, OriginCLI, OriginDevice, OriginTimer, OriginPlugin:
 		return true
 	}
 	return false
@@ -181,7 +238,7 @@ func attendedFor(origin string, interactive bool) bool {
 	switch origin {
 	case OriginTap, OriginCLI, OriginDevice:
 		return true
-	case OriginAgent:
+	case OriginAgent, OriginPlugin:
 		return interactive
 	}
 	return false
@@ -189,8 +246,8 @@ func attendedFor(origin string, interactive bool) bool {
 
 // CallContext tells the plugin who is calling and from where.
 type CallContext struct {
-	// Origin is OriginAgent, OriginTap, OriginCLI, OriginDevice or
-	// OriginTimer.
+	// Origin is OriginAgent, OriginTap, OriginCLI, OriginDevice,
+	// OriginTimer or OriginPlugin.
 	Origin    string `json:"origin"`
 	Principal string `json:"principal,omitempty"`
 	// Client names the device of an OriginDevice call: the client name of
@@ -204,6 +261,23 @@ type CallContext struct {
 	// Plugin.Call fills it when the caller left it nil, so every call
 	// carries it; the SDK's CallContext.Attended takes it first.
 	Attended *bool `json:"attended,omitempty"`
+	// Via and RootOrigin are set for OriginPlugin: the plugin the read is
+	// for, and the origin of the call that plugin is run for (RootView for
+	// a view). A plugin applies what the owner keeps from the agent when
+	// RootOrigin is OriginAgent, as for the agent's own call.
+	Via        string `json:"via,omitempty"`
+	RootOrigin string `json:"root_origin,omitempty"`
+	// forAgent marks a call the owner approved for the agent: it runs with
+	// the owner's origin, but its answer goes to the agent.
+	forAgent bool
+}
+
+// root is what a read made for this call says it is for.
+func (cc CallContext) root() string {
+	if cc.forAgent {
+		return OriginAgent
+	}
+	return cc.Origin
 }
 
 // CallResult is what `call` prints.
@@ -295,6 +369,9 @@ func (m *Manifest) Validate(name string) error {
 		if err := checkText("view "+v.Name+" title", v.Title, 80, true); err != nil {
 			return err
 		}
+		if err := checkNeeds(m.Name, v.Needs); err != nil {
+			return fmt.Errorf("view %s: %w", v.Name, err)
+		}
 	}
 	tools := map[string]bool{}
 	for _, t := range m.Tools {
@@ -320,6 +397,15 @@ func (m *Manifest) Validate(name string) error {
 			if !knownOrigin(o) {
 				return fmt.Errorf("tool %s: origins names unknown origin %q", t.Name, o)
 			}
+		}
+		if t.Share && t.Effect != "read" {
+			return fmt.Errorf("tool %s: only a read tool may be shared", t.Name)
+		}
+		if t.Share && !originAllowed(t.Origins, OriginPlugin) {
+			return fmt.Errorf("tool %s: a shared tool's origins must include %q", t.Name, OriginPlugin)
+		}
+		if err := checkNeeds(m.Name, t.Needs); err != nil {
+			return fmt.Errorf("tool %s: %w", t.Name, err)
 		}
 	}
 	return nil

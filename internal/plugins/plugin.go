@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"conduit/internal/config"
+	"conduit/internal/principal"
 )
 
 // ManifestTimeout bounds `manifest` at load, whatever the entry's timeout.
@@ -41,6 +42,9 @@ type Plugin struct {
 	// onNextTick is told when a successful call asks for the next timer
 	// round (CallResult.NextTickSeconds).
 	onNextTick atomic.Pointer[func(plugin string, seconds float64)]
+	// peers is the set the plugin was loaded with, for its needs; nil for
+	// one loaded alone, whose needs then come back not_found.
+	peers *peerSet
 }
 
 // callGate admits one write call at a time (see Call) and counts the
@@ -180,8 +184,6 @@ func (p *Plugin) QueryTool() (Tool, bool) {
 	return p.EnabledTool(p.Entry.Query.Tool)
 }
 
-// writes reports whether tool changes state: declared "write", or not
-// declared at all (the plugin answers for an unknown tool itself).
 // manifestTool is the manifest's declaration of tool.
 func (p *Plugin) manifestTool(tool string) (Tool, bool) {
 	if p.Manifest != nil {
@@ -194,6 +196,8 @@ func (p *Plugin) manifestTool(tool string) (Tool, bool) {
 	return Tool{}, false
 }
 
+// writes reports whether tool changes state: declared "write", or not
+// declared at all (the plugin answers for an unknown tool itself).
 func (p *Plugin) writes(tool string) bool {
 	if p.Manifest != nil {
 		for _, t := range p.Manifest.Tools {
@@ -357,6 +361,13 @@ func Reload(ctx context.Context, cfg config.PluginsConfig, dataRoot string, logg
 		}(out[i])
 	}
 	wg.Wait()
+	joinPeers(out)
+	for _, p := range out {
+		if missing := p.UnreadNeeds(); len(missing) > 0 {
+			logger.Info("plugin asks to read other plugins without the owner's consent (plugins.entries[].reads)",
+				"plugin", p.Name(), "reads", strings.Join(missing, ", "))
+		}
+	}
 	return out
 }
 
@@ -394,7 +405,13 @@ func (p *Plugin) call(ctx context.Context, tool string, args map[string]any, cc 
 	if args == nil {
 		args = map[string]any{}
 	}
-	req, err := json.Marshal(CallRequest{Protocol: ProtocolVersion, Tool: tool, Args: args, Context: cc})
+	var peers map[string]Peer
+	// Peers are never chained: a read made for another plugin's need runs
+	// without its own.
+	if t, ok := p.manifestTool(tool); ok && cc.Origin != OriginPlugin {
+		peers = p.readPeers(ctx, t.Needs, args, cc)
+	}
+	req, err := json.Marshal(CallRequest{Protocol: ProtocolVersion, Tool: tool, Args: args, Context: cc, Peers: peers})
 	if err != nil {
 		return nil, &Error{Plugin: p.Name(), Verb: "call", Msg: "arguments cannot be encoded: " + err.Error()}
 	}
@@ -405,6 +422,9 @@ func (p *Plugin) call(ctx context.Context, tool string, args map[string]any, cc 
 	// file without a lock of its own cannot lose an update; read calls run
 	// in parallel. Waiting counts against the caller's context.
 	if p.writes(tool) {
+		// Whatever the write changed (a switch among them), what other
+		// plugins read before it is not given out after it.
+		defer p.peers.forget(p.Name())
 		select {
 		case p.gate.writing <- struct{}{}:
 			defer func() { <-p.gate.writing }()
@@ -421,7 +441,7 @@ func (p *Plugin) call(ctx context.Context, tool string, args map[string]any, cc 
 		return nil, &Error{Plugin: p.Name(), Verb: "call", Msg: "result is not valid JSON: " + err.Error()}
 	}
 	if maxData > 0 && len(res.Data) > maxData {
-		return nil, &Error{Plugin: p.Name(), Verb: "call", Msg: fmt.Sprintf("data is more than %d bytes", maxData)}
+		return nil, &Error{Plugin: p.Name(), Verb: "call", Msg: fmt.Sprintf("data is more than %d bytes", maxData), tooLarge: true}
 	}
 	if !res.OK && strings.TrimSpace(res.Error) == "" {
 		res.Error = "the plugin reported a failure without a reason"
@@ -447,7 +467,9 @@ func (p *Plugin) call(ctx context.Context, tool string, args map[string]any, cc 
 // View runs `view <name>`. The scene is returned as the plugin wrote it;
 // the caller validates it before drawing it.
 func (p *Plugin) View(ctx context.Context, name string, args map[string]any) (*ViewResult, error) {
-	req, err := json.Marshal(ViewRequest{Protocol: ProtocolVersion, View: name, Args: args, Supports: []string{SheetCapability, RichCapability, CompactCapability}})
+	attended := true
+	peers := p.readPeers(ctx, p.viewNeeds(name), args, CallContext{Origin: RootView, Principal: principal.Owner.String(), Attended: &attended})
+	req, err := json.Marshal(ViewRequest{Protocol: ProtocolVersion, View: name, Args: args, Peers: peers, Supports: []string{SheetCapability, RichCapability, CompactCapability}})
 	if err != nil {
 		return nil, &Error{Plugin: p.Name(), Verb: "view", Msg: "arguments are not JSON: " + err.Error()}
 	}

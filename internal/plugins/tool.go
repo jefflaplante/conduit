@@ -70,7 +70,11 @@ func (t *PluginTool) UntrustedOutput() bool { return !t.plugin.Entry.TrustedOutp
 
 // CallTimeout lets the execution engine wait for the plugin's own bound.
 func (t *PluginTool) CallTimeout(map[string]interface{}) (time.Duration, bool) {
-	return t.plugin.timeout() + 5*time.Second, true
+	d := t.plugin.timeout() + 5*time.Second
+	if len(t.tool.Needs) > 0 {
+		d += peerTimeout
+	}
+	return d, true
 }
 
 // IncludeDataInModelOutput reports whether the manifest's

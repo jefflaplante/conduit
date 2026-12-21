@@ -114,6 +114,7 @@ prints it and exits non-zero when a plugin did not load.
 | `private_data` | false | Give the plugin a directory of its own that the agent cannot read (see Private data). |
 | `backup` | false | Keep this plugin's private directory in every backup, `conduit backup create` and the scheduled one (see Private data). Only for an entry with `private_data`; without it the config is refused. |
 | `tick` | none | `{"tool": "tick", "every_seconds": 60}`: call this tool of the plugin on a timer, every 30 to 3600 seconds (see A timer). |
+| `reads` | none | Other plugins' tools this plugin may be given the answers of, as `"<plugin>.<tool>"`, at most 32 (see Reading another plugin). A need that is not listed is not read. |
 | `disabled` | false | Keep the entry without loading it. |
 
 ## Security model
@@ -143,6 +144,11 @@ the owner's alone:
   envelope, like web pages and e-mail, unless the entry sets
   `trusted_output`. Set it only when every word the plugin can return was
   written by you.
+- **Plugins do not see each other's data** unless both sides and you say
+  so: the other plugin shares the tool, this one declares the need, and the
+  entry lists it in `reads` (see Reading another plugin). A plugin still runs
+  as the gateway's user, so this keeps honest programs in their lanes; it is
+  not a wall between two programs of one user.
 - **Owner and system only.** Plugin tools are not on the member allowlist,
   so household members never see or call them. A plugin tool's name may not
   collide with any built-in, optional, skill or member tool (compared
@@ -211,8 +217,8 @@ argument fields so that model typos are reported rather than dropped.
 | `name` | equals the config entry's `name` |
 | `description` | required, ≤ 1024 characters |
 | `guide` | optional, ≤ 4000 characters; added to the owner's system prompt under "Plugins" |
-| `tools` | 1-64; `name` matches `^[a-z][a-z0-9_]{0,31}$` and is unique; `description` required; `input_schema` a JSON Schema with `"type": "object"`, ≤ 16 KiB; `effect` `read` or `write`; `changes` names declared views; `origins` optional, the origins that may call the tool (`agent`, `tap`, `cli`, `device`, `timer`; empty is anyone; an unknown name fails the load); `data_in_message` optional, shows the call's `data` to the model beside `content` |
-| `views` | 0-16; `name` like a tool name, `description` required, `title` optional; `sheet: true` marks a view a row opens with arguments (Sheets, below), which is never listed in `tiles` |
+| `tools` | 1-64; `name` matches `^[a-z][a-z0-9_]{0,31}$` and is unique; `description` required; `input_schema` a JSON Schema with `"type": "object"`, ≤ 16 KiB; `effect` `read` or `write`; `changes` names declared views; `origins` optional, the origins that may call the tool (`agent`, `tap`, `cli`, `device`, `timer`, `plugin`; empty is anyone; an unknown name fails the load); `data_in_message` optional, shows the call's `data` to the model beside `content`; `share` optional, offers a read tool to other plugins; `needs` optional, what the tool reads of other plugins (both: Reading another plugin) |
+| `views` | 0-16; `name` like a tool name, `description` required, `title` optional; `sheet: true` marks a view a row opens with arguments (Sheets, below), which is never listed in `tiles`; `needs` as for a tool |
 
 Text fields may not contain control characters other than newline and tab.
 The registered tool is `<plugin>_<tool>` with the description suffixed
@@ -235,7 +241,8 @@ stdin:
 plugin's home tile), `cli` (`conduit plugins call`), `device` (a body
 posted to the plugin's ingest endpoint or a question posted to its query
 endpoint, see Ingest and Query) or `timer` (the
-entry's `tick`). `principal` is `owner` or `system`. A `device` call also
+entry's `tick`), or `plugin` (the gateway, reading a shared tool for
+another plugin, see Reading another plugin). `principal` is `owner` or `system`. A `device` call also
 carries `client`, the client name of the token the device posted with.
 
 For origin `agent` the context also carries `"interactive": true` when a
@@ -355,6 +362,99 @@ written before the request existed never reads stdin and draws as it
 always did, and a gateway from before it gives the plugin an empty stdin,
 so a plugin that reads the request must draw something sensible without
 one (no `sheet` on its rows, since nothing would open them).
+
+## Reading another plugin
+
+A plugin never calls back into the gateway. What it needs of another
+plugin it declares, on the tool or the view that needs it, and the gateway
+reads it first:
+
+```json
+{"name": "coaching", "description": "...", "sheet": true,
+ "needs": [{"as": "active", "plugin": "vitals", "tool": "series",
+            "args": {"metrics": ["active_kcal"], "days": 30}}]}
+```
+
+- `as` names the answer. At most 4 needs per tool or view.
+- `args` are fixed, except that a string which is exactly `{{args.<name>}}`
+  is replaced by the caller's argument of that name (the sheet's, for a
+  view), or left out when there is none. There is no other template.
+
+Three things must agree before anything is read:
+
+1. The other plugin's manifest marks the tool `"share": true`. Only a tool
+   with `effect: "read"` may be shared, and one that lists `origins` must
+   list `plugin`; the manifest is refused otherwise.
+2. The reading plugin declares the need.
+3. The owner lists it in the reading plugin's entry: `"reads":
+   ["vitals.series"]`. `conduit plugins describe <name>` shows what a plugin
+   asks for and what has no consent yet. Like the rest of the section, only
+   the owner can change it.
+
+The answers are `peers` in the call's or the view's request, by `as`:
+
+```json
+"peers": {
+  "active": {"ok": true, "data": {"metrics": []}},
+  "sleep": {"ok": false, "code": "not_allowed"}
+}
+```
+
+| `code` | When |
+|---|---|
+| `not_allowed` | Not in `reads`, not shared, or the other plugin refused (`ok: false`) |
+| `not_found` | No such plugin is loaded, or it has no such tool |
+| `timeout` | No answer in 5 seconds |
+| `too_large` | More than 256 KiB of `data` |
+| `failed` | It exited non-zero or printed something else |
+
+A read that fails never fails the call or the tile: leave that part out,
+with a note. Needs are read side by side.
+
+**What the other plugin is told.** The call has origin `plugin`, `via` the
+reading plugin's name and `root_origin` the origin of the call it is for
+(`view` for a tile or a sheet). `principal`, `interactive` and `attended`
+are copied from that call. A plugin that keeps something from the agent
+must keep it when `root_origin` is `agent` too, or the agent could read it
+through another plugin; the SDK's `AgentGate` does this. A call the owner
+approved for the agent has the root `agent`: that is who gets the answer.
+
+**Never chained.** A tool run for another plugin's need gets no `peers` of
+its own.
+
+**Kept for 30 seconds.** The same question for the same kind of caller is
+answered again without running the plugin, so tiles drawn together ask
+once. Any write call on the other plugin drops what was kept. Reads for the
+agent are always made afresh, so the other plugin's access log is whole.
+
+Logs name the plugins, the tool, the outcome and the size.
+`conduit_plugin_peer_total` counts reads by result.
+
+A gateway from before this ignores `needs` and `share`, but refuses a
+manifest that lists the origin `plugin`: upgrade the gateway before the
+plugins.
+
+### Figures over time
+
+Plugins with figures over time offer them the same way, in two shared read
+tools (the SDK's `series` package makes both):
+
+- `metrics` lists `{id, label, unit, category, weekly}`; `category` is the
+  owner's switch the agent needs open.
+- `series` takes `{metrics: [ids], from, to, days, grain}` (`day` or `week`,
+  at most 400 days) and answers `{metrics: [{id, label, unit, points:
+  [{date, value}]}]}`. Dates are the owner's local dates, a week's its
+  Monday. A day with nothing recorded is absent, not zero. `day_end` says
+  when a plugin's day ends if not at midnight, and `withheld` lists what the
+  owner keeps from the caller, with the reason.
+
+When at least one loaded plugin shares `series`, the agent also gets
+`SeriesJoin`: up to 8 `{plugin, metric}` pairs in one table by date, and for
+each pair the number of dates both have, Pearson's r, and r with one of them
+shifted a step (a day, or a week) either way. No r is given under 5 dates.
+It calls each plugin as the agent, so each plugin's own access rules hold;
+one that fails or withholds is a note under the table. Its output goes in
+the untrusted-content envelope, and members never get it.
 
 ## A timer
 

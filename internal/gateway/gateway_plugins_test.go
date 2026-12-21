@@ -50,3 +50,27 @@ func TestLoadPluginsWiring(t *testing.T) {
 		t.Error("check without plugins")
 	}
 }
+
+// A plugin that shares a series tool brings SeriesJoin and its line in the
+// prompt; one that does not brings neither.
+func TestSeriesJoinWiring(t *testing.T) {
+	for name, tool := range map[string]string{"with": "series", "without": "list"} {
+		dir := t.TempDir()
+		path := filepath.Join(dir, "acme")
+		script := strings.Replace(scriptPlugin, `"name":"list"`, `"share":true,"name":"`+tool+`"`, 1)
+		if err := os.WriteFile(path, []byte(script), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		cfg := &config.Config{Plugins: config.PluginsConfig{Entries: []config.PluginEntry{{Name: "acme", Path: path}}}}
+		reg := tools.NewRegistry(config.ToolsConfig{Sandbox: config.SandboxConfig{WorkspaceDir: dir}})
+		ps := loadPlugins(cfg, reg, nil)
+		reg.SetServices(&types.ToolServices{})
+		want := name == "with"
+		if got := reg.IsToolEnabled("SeriesJoin"); got != want {
+			t.Errorf("%s series: SeriesJoin enabled = %v", name, got)
+		}
+		if got := strings.Contains(pluginGuide(ps, reg), "use SeriesJoin"); got != want {
+			t.Errorf("%s series: the guide's line = %v", name, got)
+		}
+	}
+}

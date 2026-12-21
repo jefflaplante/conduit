@@ -95,8 +95,23 @@ type PluginEntry struct {
 	// plugin's results. Leave it off unless every word the plugin returns
 	// was written by the owner.
 	TrustedOutput bool `json:"trusted_output,omitempty"`
+	// Reads is the owner's consent for this plugin to be given data of
+	// other plugins, as "<plugin>.<tool>": the gateway reads the tool for
+	// it, when the other plugin shares it, before a call or a view that
+	// declares the need. A need not listed here is not read.
+	Reads []string `json:"reads,omitempty"`
 	// Disabled keeps the entry without loading it.
 	Disabled bool `json:"disabled,omitempty"`
+}
+
+// MayRead reports whether the entry consents to reading tool of plugin.
+func (e PluginEntry) MayRead(plugin, tool string) bool {
+	for _, r := range e.Reads {
+		if r == plugin+"."+tool {
+			return true
+		}
+	}
+	return false
 }
 
 // PluginIngest is an entry's `ingest` setting.
@@ -153,6 +168,7 @@ const (
 	PluginMaxTimeoutSeconds     = 300
 	PluginMaxEntries            = 32
 	PluginMaxTiles              = 12
+	PluginMaxReads              = 32
 	// The default and the largest max_bytes of `ingest` and of `query`.
 	PluginIngestDefaultBytes = 1 << 20
 	PluginIngestMaxBytes     = 4 << 20
@@ -269,6 +285,23 @@ func (c *PluginsConfig) Validate() error {
 			if err := validPluginPost(at, e, "query", q.Tool, q.MaxBytes); err != nil {
 				return err
 			}
+		}
+		if len(e.Reads) > PluginMaxReads {
+			return fmt.Errorf("%s (%s): reads: at most %d", at, e.Name, PluginMaxReads)
+		}
+		reads := map[string]bool{}
+		for _, r := range e.Reads {
+			plugin, tool, ok := strings.Cut(r, ".")
+			if !ok || !ValidPluginName(plugin) || !ValidPluginToolName(tool) {
+				return fmt.Errorf("%s (%s): reads: %q is not a plugin's tool, as \"vitals.series\"", at, e.Name, r)
+			}
+			if plugin == e.Name {
+				return fmt.Errorf("%s (%s): reads: %q is the plugin's own tool", at, e.Name, r)
+			}
+			if reads[r] {
+				return fmt.Errorf("%s (%s): reads: %q is listed twice", at, e.Name, r)
+			}
+			reads[r] = true
 		}
 		if e.Backup && !e.PrivateData {
 			return fmt.Errorf("%s (%s): backup: is only for an entry with private_data", at, e.Name)

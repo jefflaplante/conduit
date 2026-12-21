@@ -18,7 +18,6 @@ import (
 	"conduit/internal/config"
 	"conduit/internal/middleware"
 	"conduit/internal/plugins"
-	"conduit/internal/tools/types"
 )
 
 // Plugin reload (docs/plugins.md, "Reloading plugins"): the plugins
@@ -180,11 +179,7 @@ func (g *Gateway) reloadPluginsWith(ctx context.Context, next *config.Config) *P
 
 	res := &PluginReloadResult{Loaded: []string{}}
 	if g.tools != nil {
-		var ts []types.Tool
-		for _, p := range ps {
-			ts = append(ts, p.Tools()...)
-		}
-		g.tools.SetPluginTools(ts)
+		g.tools.SetPluginTools(allPluginTools(ps))
 		res.Tools = len(g.tools.PluginToolNames())
 		res.Rejected = g.tools.PluginToolRejections()
 		if g.agentSystem != nil {

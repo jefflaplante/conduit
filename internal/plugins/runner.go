@@ -28,6 +28,9 @@ type Error struct {
 	Msg    string
 	// Stderr is the end of what the plugin wrote to stderr, scrubbed.
 	Stderr string
+	// tooLarge and timedOut say which bound a run broke, for the callers
+	// that answer with a code (peers.go).
+	tooLarge, timedOut bool
 }
 
 func (e *Error) Error() string {
@@ -129,7 +132,9 @@ func (r *runner) run(ctx context.Context, timeout time.Duration, stdin []byte, l
 	}
 	switch {
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
-		return nil, fail(fmt.Sprintf("timed out after %s", timeout), stderr)
+		e := fail(fmt.Sprintf("timed out after %s", timeout), stderr)
+		e.timedOut = true
+		return nil, e
 	case ctx.Err() != nil:
 		return nil, fail("cancelled", stderr)
 	case err != nil:
@@ -140,7 +145,9 @@ func (r *runner) run(ctx context.Context, timeout time.Duration, stdin []byte, l
 		return nil, fail(err.Error(), stderr)
 	}
 	if stdout.Truncated() || stdout.Total() > int64(limit) {
-		return nil, fail(fmt.Sprintf("printed more than %d bytes", limit), stderr)
+		e := fail(fmt.Sprintf("printed more than %d bytes", limit), stderr)
+		e.tooLarge = true
+		return nil, e
 	}
 	return stdout.Bytes(), nil
 }

@@ -1374,6 +1374,7 @@ Protocol, security model and authoring guide: [docs/plugins.md](docs/plugins.md)
 | `entries[].query` | none | `{"tool", "max_bytes"}`: `POST /api/plugins/<name>/query` (owner tokens) hands the body to that read tool with no agent turn and answers its `data`; the tool must be declared `effect: "read"`; `max_bytes` 1 MiB by default, at most 4 MiB ([docs/plugins.md](docs/plugins.md), Query) |
 | `entries[].private_data` | false | A directory `<data_dir>/plugin-data/<name>` (0700) named to the plugin as `CONDUIT_PLUGIN_DATA`; refused to the agent's file tools and Bash, left out of backups unless the entry sets `backup` or `--include-plugin-data` is given ([docs/plugins.md](docs/plugins.md), Private data) |
 | `entries[].backup` | false | Keep this plugin's `plugin-data/<name>` in `conduit backup create` and the scheduled backup (databases as snapshots); only for an entry with `private_data`, otherwise the config is refused ([docs/plugins.md](docs/plugins.md), Private data) |
+| `entries[].reads` | none | The owner's consent for this plugin to be given other plugins' data, as `"<plugin>.<tool>"` (at most 32): the gateway reads those shared tools for it before a call or view that needs them ([docs/plugins.md](docs/plugins.md), Reading another plugin) |
 | `entries[].disabled` | false | Keep the entry, do not load it |
 
 At most 32 entries. A plugin that cannot be loaded (missing file, bad

@@ -66,6 +66,23 @@ const (
 var IngestOutcomeLabel = LabelSet{Key: "result", Values: []string{
 	"ok", "invalid", "not_allowed", "too_large", "rate_limited", "plugin_failed", "draining"}}
 
+// Outcomes of a read one plugin makes of another, as indexes into
+// PeerOutcomeLabel.
+const (
+	PeerOK = iota
+	PeerCached
+	PeerNotAllowed
+	PeerNotFound
+	PeerTimeout
+	PeerTooLarge
+	PeerFailed
+)
+
+// PeerOutcomeLabel is how the gateway's read of one plugin's shared tool
+// for another plugin's need ended; "cached" is an answer given again.
+var PeerOutcomeLabel = LabelSet{Key: "peer_result", Values: []string{
+	"ok", "cached", "not_allowed", "not_found", "timeout", "too_large", "failed"}}
+
 // FrameTypeOther is the frame type every unlisted type is counted under.
 const FrameTypeOther = "other"
 
@@ -174,6 +191,8 @@ type PerfMetrics struct {
 	PluginIngestBytes *Counter
 	// Plugin query (gateway/plugin_query.go).
 	PluginQuery *CounterVec // by result
+	// PluginPeer counts reads of one plugin for another.
+	PluginPeer *CounterVec // by result
 }
 
 // Registry returns the registry the set is registered in.
@@ -268,6 +287,7 @@ func NewPerfMetrics() *PerfMetrics {
 		PluginIngest:      r.NewCounterVec("conduit_plugin_ingest_total", "Bodies posted to POST /api/plugins/<name>/ingest, by result", IngestOutcomeLabel),
 		PluginIngestBytes: r.NewCounter("conduit_plugin_ingest_bytes_total", "Bytes of accepted bodies handed to a plugin's ingest tool"),
 		PluginQuery:       r.NewCounterVec("conduit_plugin_query_total", "Questions posted to POST /api/plugins/<name>/query, by result", IngestOutcomeLabel),
+		PluginPeer:        r.NewCounterVec("conduit_plugin_peer_total", "Reads of a plugin's shared tool for another plugin, by result", PeerOutcomeLabel),
 	}
 }
 

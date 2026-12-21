@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"sort"
 	"strings"
@@ -104,23 +105,14 @@ func loadPluginsConfig() (config.PluginsConfig, string, error) {
 	return cfg.Plugins, root, nil
 }
 
-// loadOnePlugin loads the named plugin, disabled or not.
+// loadOnePlugin loads the named plugin, disabled or not, with the plugins
+// it may read.
 func loadOnePlugin(name string) (*plugins.Plugin, error) {
 	pc, dataRoot, err := loadPluginsConfig()
 	if err != nil {
 		return nil, err
 	}
-	for _, e := range pc.Entries {
-		if e.Name != name {
-			continue
-		}
-		p := plugins.New(e, dataRoot)
-		if err := p.LoadManifest(context.Background()); err != nil {
-			return nil, err
-		}
-		return p, nil
-	}
-	return nil, fmt.Errorf("no plugin %q in the config", name)
+	return plugins.LoadWithPeers(context.Background(), pc, dataRoot, name)
 }
 
 type pluginListRow struct {
@@ -214,10 +206,45 @@ func runPluginsDescribe(name string, asJSON bool) error {
 			fmt.Printf("  %-28s %s\n", v.Name, v.Description)
 		}
 	}
+	printPluginReads(os.Stdout, p)
 	if m.Guide != "" {
 		fmt.Printf("\nGuide (in the agent's prompt):\n%s\n", m.Guide)
 	}
 	return nil
+}
+
+// printPluginReads says which tools the plugin shares with other plugins,
+// what it asks to read of theirs, and which of that the owner has not
+// consented to.
+func printPluginReads(w io.Writer, p *plugins.Plugin) {
+	var shared []string
+	for _, t := range p.EnabledTools() {
+		if t.Share {
+			shared = append(shared, p.Name()+"."+t.Name)
+		}
+	}
+	if len(shared) > 0 {
+		fmt.Fprintf(w, "\nShared with plugins that list them in reads: %s\n", strings.Join(shared, ", "))
+	}
+	reads := p.Reads()
+	if len(reads) == 0 {
+		return
+	}
+	missing := map[string]bool{}
+	for _, r := range p.UnreadNeeds() {
+		missing[r] = true
+	}
+	fmt.Fprintln(w, "\nReads from other plugins:")
+	for _, r := range reads {
+		state := "allowed"
+		if missing[r] {
+			state = "no consent"
+		}
+		fmt.Fprintf(w, "  %-28s %s\n", r, state)
+	}
+	if len(missing) > 0 {
+		fmt.Fprintf(w, "  To allow one, add it to this entry's \"reads\" in the config, then run conduit config accept.\n")
+	}
 }
 
 func runPluginsCall(name, tool, raw string, asJSON bool) error {

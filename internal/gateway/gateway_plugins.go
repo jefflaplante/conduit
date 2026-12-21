@@ -30,12 +30,21 @@ func loadPlugins(cfg *config.Config, reg *tools.Registry, logger *slog.Logger) [
 	ctx, cancel := context.WithTimeout(context.Background(), pluginLoadTimeout)
 	defer cancel()
 	ps := plugins.Load(ctx, cfg.Plugins, pluginDataRoot(cfg.DataDir, cfg.Plugins, logger), logger)
+	reg.SetPluginTools(allPluginTools(ps))
+	return ps
+}
+
+// allPluginTools is every plugin's tools, and SeriesJoin when a plugin
+// offers series.
+func allPluginTools(ps []*plugins.Plugin) []types.Tool {
 	var ts []types.Tool
 	for _, p := range ps {
 		ts = append(ts, p.Tools()...)
 	}
-	reg.SetPluginTools(ts)
-	return ps
+	if join, ok := plugins.NewSeriesJoin(ps); ok {
+		ts = append(ts, join)
+	}
+	return ts
 }
 
 // pluginDataRoot is the data directory plugins with private_data keep
@@ -83,7 +92,11 @@ func pluginGuide(ps []*plugins.Plugin, reg *tools.Registry) string {
 			}
 		}
 	}
-	return plugins.Guides(withTools)
+	guides := plugins.Guides(withTools)
+	if registered[plugins.SeriesJoinName] {
+		guides = plugins.SeriesGuide(ps) + "\n\n" + guides
+	}
+	return guides
 }
 
 // pluginsCheck is the `plugins` check of GET /api/status: warn when a

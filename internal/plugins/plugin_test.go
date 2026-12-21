@@ -57,6 +57,16 @@ func fakePlugin(args []string) int {
 		fmt.Fprintln(os.Stderr, "usage: conduit manifest|call|view")
 		return 2
 	}
+	tool := ""
+	if len(args) > 2 {
+		tool = args[2]
+	}
+	if mode == "series" {
+		return fakeSeriesRun(args[1])
+	}
+	if code, ok := fakePeerRun(mode, args[1], tool); ok {
+		return code
+	}
 	out := json.NewEncoder(os.Stdout)
 	switch args[1] {
 	case "manifest":

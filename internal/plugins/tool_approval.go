@@ -83,7 +83,7 @@ func (t *PluginTool) requestOwnerApproval(ctx context.Context, args map[string]a
 		Data:    map[string]interface{}{"plugin": t.plugin.Name(), "requires_approval": true},
 	}
 	p, _ := principal.From(ctx)
-	cc := CallContext{Origin: as, Principal: p.String()} // attended: filled by Plugin.call
+	cc := CallContext{Origin: as, Principal: p.String(), forAgent: true} // attended: filled by Plugin.call
 	return approvalgate.Request(ctx, t.approver(), op, func(runCtx context.Context) (*types.ToolResult, error) {
 		return t.run(runCtx, runArgs, cc), nil
 	})

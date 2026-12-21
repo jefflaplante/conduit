@@ -488,10 +488,11 @@ func TestMonoMs(t *testing.T) {
 // label can reveal. No key here names a session, a principal, a user, a
 // thread, a client, a topic, an entity or a model.
 var allowedLabels = map[string][]string{
-	"outcome": {"ok", "error", "cancelled"},
-	"kind":    {"snapshot", "delta"},
-	"result":  {"ok", "invalid", "not_allowed", "too_large", "rate_limited", "plugin_failed", "draining"},
-	"type":    FrameTypes,
+	"outcome":     {"ok", "error", "cancelled"},
+	"kind":        {"snapshot", "delta"},
+	"result":      {"ok", "invalid", "not_allowed", "too_large", "rate_limited", "plugin_failed", "draining"},
+	"peer_result": {"ok", "cached", "not_allowed", "not_found", "timeout", "too_large", "failed"},
+	"type":        FrameTypes,
 }
 
 // checkExposition lints text against one label table for every metric.
