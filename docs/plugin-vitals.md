@@ -1,16 +1,17 @@
 # The vitals plugin: health figures on a home page, and for the agent on your terms
 
 [vitals](https://github.com/jefflaplante/vitals) keeps the health figures
-your iPhone uploads (activity, heart, sleep, workouts, body, vitals) in one
-SQLite file on the gateway's machine. It speaks the Conduit plugin protocol
+your iPhone uploads (activity, heart, sleep, workouts, body, vitals) and
+your lab results in one SQLite file on the gateway's machine. It speaks the Conduit plugin protocol
 ([plugins.md](plugins.md)) through `vitals conduit`, and uses three things
 the gateway offers a plugin:
 
 - **Ingest.** The phone posts batches to `POST /api/plugins/vitals/ingest`
   and the gateway hands each to the plugin. No agent turn, no model call.
 - **Private data.** The store lives in a directory the agent's file tools
-  and shell are refused, and that backups leave out unless asked.
-- **Home tiles.** Nine views on a home page named Health, drawn by the
+  and shell are refused, and that backups leave out unless asked. The
+  entry below asks: lab results are kept nowhere else.
+- **Home tiles.** Ten views on a home page named Health, drawn by the
   plugin from the store. No model is involved in drawing a tile or in a
   tap on one.
 
@@ -37,9 +38,10 @@ v0.35.0 or later, and Aegis 0.20.0 on the iPhone.
          "name": "vitals",
          "path": "~/.local/bin/vitals",
          "page": "Health",
-         "tiles": ["today", "sleep", "heart", "activity", "workouts", "body", "vitals", "trends", "sync"],
+         "tiles": ["today", "sleep", "heart", "activity", "workouts", "body", "vitals", "labs", "trends", "sync"],
          "ingest": { "tool": "ingest" },
          "private_data": true,
+         "backup": true,
          "tick": { "tool": "prune", "every_seconds": 3600 },
          "env": {
            "VITALS_INTERACTIVE": "1",
@@ -53,9 +55,10 @@ v0.35.0 or later, and Aegis 0.20.0 on the iPhone.
 
    | Setting | Why |
    |---|---|
-   | `page`, `tiles` | The nine tiles, in this order, on a home page named Health. An entry may list at most 12. |
+   | `page`, `tiles` | The ten tiles, in this order, on a home page named Health. An entry may list at most 12. |
    | `ingest` | Lets the owner's devices upload (see Uploads). Without it the endpoint answers 404 and the phone says the gateway takes no health uploads. |
    | `private_data` | Gives the plugin `<data_dir>/plugin-data/vitals` (mode 0700) as `CONDUIT_PLUGIN_DATA`, where it keeps `vitals.db`. |
+   | `backup` | Keeps `plugin-data/vitals` in Conduit's backups. The phone can send its figures again; a lab result typed in or read from a photo exists only here. The archive then holds the health figures in the clear. |
    | `tick` | Has the gateway call `prune` every hour, so the 400-day limit on hourly figures, sleep stages and the access log is kept even when nothing uploads. `prune` is the one tool vitals lets the timer call. |
    | `VITALS_INTERACTIVE=1` | Says this gateway marks the turns a person is in (`"interactive": true` in a call's context), so vitals can tell an unattended read from an attended one. Without it the "unattended reads" switch has no effect, and the Sync and privacy tile says so. |
    | `VITALS_SCENE=2` | Draws with the health nodes: rings, sleep stages on lanes, the heart rate range, reference lines. A client that does not declare `surface.health.v1` is sent gauges, key and value pairs and line charts in their place ([rich-client.md](rich-client.md)). |
@@ -64,7 +67,7 @@ v0.35.0 or later, and Aegis 0.20.0 on the iPhone.
 3. Check it, approve the config and restart:
 
    ```sh
-   conduit plugins list                  # vitals  loaded  …  14  today,sleep,…,sync
+   conduit plugins list                  # vitals  loaded  …  24  today,sleep,…,sync
    conduit plugins describe vitals       # tools, views and the agent's guide
    conduit plugins call vitals status    # what the store holds, no figures
    conduit config accept
@@ -97,8 +100,10 @@ categories it takes, the store's id, and a wipe counter per category.
   `conduit_plugin_ingest_bytes_total`.
 
 Health on the iPhone stays the source of truth. Wipe a category on the
-Sync and privacy tile, or delete the whole directory, and the phone sends
-that history again.
+Sync and privacy tile, and the phone sends that history again. Lab results
+are the exception: those typed in or read from a photo exist only in this
+store. "Delete server copy" leaves them; deleting the Labs category, or the
+directory, does not.
 
 ## Home tiles
 
@@ -111,6 +116,7 @@ that history again.
 | `workouts` | The latest workouts; a row opens to its figures |
 | `body` | Weight over the range with its change, body fat, and when you last weighed |
 | `vitals` | Blood oxygen, respiratory rate, wrist temperature asleep, and blood pressure when any was recorded |
+| `labs` | Lab reports the agent read that wait for your check, results outside the lab's range, then vitamin D, B12 and ferritin. A row opens one test over time against the lab's range, with Explain and Add result |
 | `trends` | Which way the slow figures are moving. Direction only, not good or bad |
 | `sync` | What has arrived per category and when; per category whether it is kept and what the agent may read; the unattended switch; the agent's last five reads; wipe |
 
@@ -120,7 +126,7 @@ while others have says where to allow it on the phone.
 
 ## What the agent gets
 
-14 tools named `vitals_<tool>`, and a guide in its prompt. The plugin
+24 tools named `vitals_<tool>`, and a guide in its prompt. The plugin
 decides what each caller may do, from the origin the gateway reports:
 
 | Tool | Agent | Your tap | CLI | Phone | Timer |
@@ -128,12 +134,19 @@ decides what each caller may do, from the origin the gateway reports:
 | `status` (what exists, no figures) | yes | yes | yes | yes | yes |
 | `summary`, `trend`, `nights`, `workouts` | level summary | yes | yes | no | no |
 | `detail` | level detail | yes | yes | no | no |
+| `metrics` (which series there are, no figures) | yes | yes | yes | yes | no |
+| `series` | level summary | yes | yes | yes | no |
+| `labs_latest`, `labs_history` | level summary | yes | yes | yes | no |
+| `labs_get` (whole reports) | level detail | yes | yes | yes | no |
+| `labs_put` (add a report) | yes, unconfirmed | yes | yes | yes | no |
+| `labs_add`, `labs_confirm`, `labs_delete` | no | yes | yes | yes | no |
 | `category_set`, `access_set`, `unattended_set`, `range_set`, `units_set`, `wipe` | no | yes | yes | no | no |
 | `ingest` | no | no | yes | yes | no |
 | `prune` | no | no | yes | no | yes |
 
 - **Levels**, per category: off, summary (daily figures, nights,
-  workouts) or detail (hourly rows, sleep stages, single readings). Set
+  workouts, single lab tests) or detail (hourly rows, sleep stages, single
+  readings, whole lab reports). Set
   on the Sync and privacy tile, or with `conduit plugins call vitals
   access_set '{"category":"sleep","level":"summary"}'`.
 - **Unattended reads.** A briefing, a scheduled turn, a heartbeat or a
@@ -165,7 +178,8 @@ The write tools and the upload are the policy classes
 - **Taps are enforced.** Anything but `allow` refuses the tap with
   `not_allowed`: `ask` too, since nobody is there to answer a tap. The
   classes a tile's buttons use are `category_set`, `access_set`,
-  `unattended_set`, `range_set` and `wipe`.
+  `unattended_set`, `range_set`, `wipe`, `labs_add`, `labs_confirm` and
+  `labs_delete`.
 - **Uploads are enforced the same way**, as `plugin.vitals.ingest` from
   the non-interactive origin `device`. Nothing can approve an upload.
 - **The timer is not judged.** The `tick` is the owner's own line in the
