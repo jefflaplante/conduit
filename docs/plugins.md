@@ -105,7 +105,7 @@ prints it and exits non-zero when a plugin did not load.
 | `timeout_seconds` | 30 | Bound on one call, at most 300. `manifest` is bounded at 10 s. |
 | `tools` | all | Register only these of the plugin's tools. Naming one the plugin does not declare fails the load. |
 | `trusted_output` | false | Skip the untrusted-content envelope around results (see Security). |
-| `tiles` | none | Views to show as home tiles, at most 12 (see Home tiles). Each must be a view the manifest declares. |
+| `tiles` | none | Views to show as home tiles, at most 16 (see Home tiles). Each must be a view the manifest declares. |
 | `page` | first page | The name of the home page the tiles are put on, in the order of `tiles`. The page is made when it is missing. |
 | `home_tiles` | none | Tiles (each listed in `tiles`) that stay on the first page although the entry has a `page`. |
 | `page_layout` | grid | How clients that lay out tiles arrange the entry's page: `{"kind":"master","side":"leading","ratio":0.6,"hero":"plugin.<name>.<view>"}` (one large tile beside the others) or `{"kind":"columns","widths":[0.5,0.25,0.25]}`. Applied when the gateway makes the page, and at start to a page that has no layout; never over one the agent set. Needs `page`. |
@@ -218,7 +218,7 @@ argument fields so that model typos are reported rather than dropped.
 | `description` | required, ≤ 1024 characters |
 | `guide` | optional, ≤ 4000 characters; added to the owner's system prompt under "Plugins" |
 | `tools` | 1-64; `name` matches `^[a-z][a-z0-9_]{0,31}$` and is unique; `description` required; `input_schema` a JSON Schema with `"type": "object"`, ≤ 16 KiB; `effect` `read` or `write`; `changes` names declared views; `origins` optional, the origins that may call the tool (`agent`, `tap`, `cli`, `device`, `timer`, `plugin`; empty is anyone; an unknown name fails the load); `data_in_message` optional, shows the call's `data` to the model beside `content`; `share` optional, offers a read tool to other plugins; `needs` optional, what the tool reads of other plugins (both: Reading another plugin) |
-| `views` | 0-16; `name` like a tool name, `description` required, `title` optional; `sheet: true` marks a view a row opens with arguments (Sheets, below), which is never listed in `tiles`; `needs` as for a tool |
+| `views` | 0-24; `name` like a tool name, `description` required, `title` optional; `sheet: true` marks a view a row opens with arguments (Sheets, below), which is never listed in `tiles`; `needs` as for a tool |
 
 Text fields may not contain control characters other than newline and tab.
 The registered tool is `<plugin>_<tool>` with the description suffixed
@@ -657,7 +657,7 @@ running as the gateway's user.
 
 ## Home tiles
 
-An entry's `tiles` lists views (at most 12) to show on the owner's home screen:
+An entry's `tiles` lists views (at most 16) to show on the owner's home screen:
 
 ```json
 { "name": "acme", "path": "~/.local/bin/acme", "tiles": ["today"] }

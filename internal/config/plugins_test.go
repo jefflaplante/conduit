@@ -23,7 +23,7 @@ func TestPluginsValidate(t *testing.T) {
 		"env name":           {Name: "acme", Path: "/x", Env: map[string]string{"A-B": "1"}},
 		"tile name":          {Name: "acme", Path: "/x", Tiles: []string{"To-day"}},
 		"tile twice":         {Name: "acme", Path: "/x", Tiles: []string{"today", "today"}},
-		"too many tiles":     {Name: "acme", Path: "/x", Tiles: []string{"a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m"}},
+		"too many tiles":     {Name: "acme", Path: "/x", Tiles: []string{"a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q"}},
 		"ingest tool name":   {Name: "acme", Path: "/x", Ingest: &PluginIngest{Tool: "In-gest"}},
 		"ingest no tool":     {Name: "acme", Path: "/x", Ingest: &PluginIngest{}},
 		"ingest not in list": {Name: "acme", Path: "/x", Tools: []string{"list"}, Ingest: &PluginIngest{Tool: "ingest"}},

@@ -167,7 +167,7 @@ const (
 	PluginDefaultTimeoutSeconds = 30
 	PluginMaxTimeoutSeconds     = 300
 	PluginMaxEntries            = 32
-	PluginMaxTiles              = 12
+	PluginMaxTiles              = 16
 	PluginMaxReads              = 32
 	// The default and the largest max_bytes of `ingest` and of `query`.
 	PluginIngestDefaultBytes = 1 << 20

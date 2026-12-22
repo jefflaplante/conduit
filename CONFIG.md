@@ -1369,7 +1369,7 @@ Protocol, security model and authoring guide: [docs/plugins.md](docs/plugins.md)
 | `entries[].timeout_seconds` | 30 | Per-call bound, 1-300 |
 | `entries[].tools` | all | Only register these tools |
 | `entries[].trusted_output` | false | Skip the untrusted-content envelope around results |
-| `entries[].tiles` | none | Views shown as home tiles `plugin.<name>.<view>`, at most 12, each declared by the manifest ([docs/plugins.md](docs/plugins.md), Home tiles) |
+| `entries[].tiles` | none | Views shown as home tiles `plugin.<name>.<view>`, at most 16, each declared by the manifest ([docs/plugins.md](docs/plugins.md), Home tiles) |
 | `entries[].ingest` | none | `{"tool", "max_bytes"}`: `POST /api/plugins/<name>/ingest` (owner tokens) hands the body to that tool with no agent turn; `max_bytes` 1 MiB by default, at most 4 MiB; the plugin's answer (`data`) may be up to 1 MiB ([docs/plugins.md](docs/plugins.md), Ingest) |
 | `entries[].query` | none | `{"tool", "max_bytes"}`: `POST /api/plugins/<name>/query` (owner tokens) hands the body to that read tool with no agent turn and answers its `data`; the tool must be declared `effect: "read"`; `max_bytes` 1 MiB by default, at most 4 MiB ([docs/plugins.md](docs/plugins.md), Query) |
 | `entries[].private_data` | false | A directory `<data_dir>/plugin-data/<name>` (0700) named to the plugin as `CONDUIT_PLUGIN_DATA`; refused to the agent's file tools and Bash, left out of backups unless the entry sets `backup` or `--include-plugin-data` is given ([docs/plugins.md](docs/plugins.md), Private data) |

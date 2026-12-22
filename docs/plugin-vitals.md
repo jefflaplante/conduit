@@ -55,7 +55,7 @@ v0.35.0 or later, and Aegis 0.20.0 on the iPhone.
 
    | Setting | Why |
    |---|---|
-   | `page`, `tiles` | The ten tiles, in this order, on a home page named Health. An entry may list at most 12. |
+   | `page`, `tiles` | The ten tiles, in this order, on a home page named Health. An entry may list at most 16. |
    | `ingest` | Lets the owner's devices upload (see Uploads). Without it the endpoint answers 404 and the phone says the gateway takes no health uploads. |
    | `private_data` | Gives the plugin `<data_dir>/plugin-data/vitals` (mode 0700) as `CONDUIT_PLUGIN_DATA`, where it keeps `vitals.db`. |
    | `backup` | Keeps `plugin-data/vitals` in Conduit's backups. The phone can send its figures again; a lab result typed in or read from a photo exists only here. The archive then holds the health figures in the clear. |

@@ -33,7 +33,7 @@ const (
 	MaxResultBytes      = 1 << 20
 	MaxStderrBytes      = 8 << 10
 	MaxTools            = 64
-	MaxViews            = 16
+	MaxViews            = 24
 	MaxDescriptionChars = 1024
 	MaxGuideChars       = 4000
 	MaxSchemaBytes      = 16 << 10
