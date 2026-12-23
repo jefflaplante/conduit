@@ -24,7 +24,9 @@ Never the conversation. A notification carries:
 
 On a tap the app sends `push_resolve` with `n` over its own authenticated
 connection and the gateway answers with what to open (the thread id). The
-mapping lives in memory for 24 hours.
+mapping lives in memory for 24 hours. Opening the thread of an approval
+that is still waiting shows its card even though the turn that asked has
+ended (docs/rich-client.md, approvals across devices).
 
 ## When a notification is sent
 
