@@ -207,6 +207,8 @@ func TestProtectedPathDenial_ConfigAccept(t *testing.T) {
 		"conduit maintenance run-task thread_retention",
 		"conduit thread retention accept-clock --yes",
 		"conduit chain approve file-mail --yes",
+		"conduit push test pd_0123",
+		`./bin/conduit "push" remove pd_0123`,
 		`./bin/conduit "chain" revoke file-mail`,
 		"conduit install quarantine --apply --yes",
 		"./bin/conduit install restore 20260101T000000Z --apply",
@@ -225,7 +227,7 @@ func TestProtectedPathDenial_ConfigAccept(t *testing.T) {
 		}
 	}
 	for _, cmd := range []string{"conduit version", "conduit config --help", "grep -rn accept internal/config",
-		"conduit maintenance run-task thread_retention --dry-run", "conduit thread list"} {
+		"conduit maintenance run-task thread_retention --dry-run", "conduit thread list", "conduit push devices"} {
 		if why := protectedPathDenial(cmd, cwd); why != "" {
 			t.Errorf("refused %q: %s", cmd, why)
 		}

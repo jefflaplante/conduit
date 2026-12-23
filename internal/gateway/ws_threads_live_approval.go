@@ -114,6 +114,8 @@ func (g *Gateway) wsApprovalNotifier(client *Client, sessionKey string) approval
 		switch {
 		case n.Kind == approval.NoticePrompt && n.Code != "":
 			msg.ApprovalCode = n.Code
+			// Phones that are not in front hear about it (push.go).
+			g.pushApprovalPrompt(client.TurnPrincipal(), sessionKey, n)
 			if !n.ExpiresAt.IsZero() {
 				msg.ApprovalExpiresAt = n.ExpiresAt.UTC().Format(time.RFC3339)
 			}
@@ -271,6 +273,7 @@ func (g *Gateway) liveApprovalResolved(r approval.Resolution) {
 	if t.Code == "" {
 		return
 	}
+	g.pushApprovalDone(t)
 	defer g.approvalAudience().drop(t.Code)
 	decision := resolvedDecision(r.Decision)
 	by := r.By

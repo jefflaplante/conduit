@@ -177,6 +177,7 @@ func (h *Hub) CallClients(ctx context.Context, sessionKey, tool string, args map
 			}
 			enqueueClientCall(name, "", tool, args, now)
 			queued = append(queued, ClientCallResult{Client: name, Queued: true})
+			h.noteQueued(name, tool)
 		}
 		// A client that connected between the look above and the call
 		// being kept has already been handed its queue: hand it this one.

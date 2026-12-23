@@ -29,6 +29,9 @@ import (
 	"conduit/internal/mqttevents"
 	"conduit/internal/plugins"
 	"conduit/internal/policy"
+	"conduit/internal/push"
+	"conduit/internal/push/apns"
+	"conduit/internal/ratelimit"
 	"conduit/internal/scheduler"
 	"conduit/internal/sessions"
 	"conduit/internal/skills"
@@ -174,6 +177,12 @@ type Gateway struct {
 	// cameras relays UniFi Protect cameras to rich clients (cameras.go);
 	// nil unless config `cameras` is enabled in a with_unifi build.
 	cameras *camera.Service
+	// push is the APNs provider (push.go); nil unless push.enabled and a
+	// key loaded. pushKeyErrs keeps why a configured key did not load;
+	// pushRegRate bounds registrations and tests per connection.
+	push        *push.Dispatcher
+	pushKeyErrs map[apns.Environment]string
+	pushRegRate *ratelimit.TokenBuckets
 
 	// Cognition (optional): Brain cognitive architecture, REM cycle and SPAR
 	// reflection (session-end detection and metrics). Held by value so a
@@ -542,6 +551,8 @@ func New(cfg *config.Config) (*Gateway, error) {
 	// Cameras (cameras.enabled): snapshots and live streams for rich
 	// clients. Nothing is contacted until a client asks.
 	gw.initCameras(cfg)
+	// Push notifications (push.enabled): the APNs provider.
+	gw.initPush(cfg)
 
 	// Register MCP tools now that the registry is fully populated.
 	if mcpServer != nil {

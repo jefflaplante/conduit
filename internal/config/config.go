@@ -41,6 +41,7 @@ type Config struct {
 	MQTT           MQTTConfig                   `json:"mqtt,omitempty"`
 	Home           HomeConfig                   `json:"home,omitempty"`    // home devices for rich clients (home.go)
 	Cameras        CamerasConfig                `json:"cameras,omitempty"` // UniFi Protect cameras for rich clients (cameras.go)
+	Push           PushConfig                   `json:"push,omitempty"`    // Apple push notifications to Aegis (push.go, docs/push.md)
 	Plugins        PluginsConfig                `json:"plugins,omitempty"` // external tool programs (plugins.go, docs/plugins.md)
 	Kubernetes     KubernetesConfig             `json:"kubernetes,omitempty"`
 	PagerDuty      PagerDutyConfig              `json:"pagerduty,omitempty"`
@@ -310,6 +311,7 @@ func (c *Config) Save(path string) error {
 func (c *Config) expandEnvVars() error {
 	c.expandEnvTagged()
 	c.expandEnvMaps()
+	c.expandPushTopics()
 	return nil
 }
 
@@ -361,6 +363,11 @@ func (c *Config) Validate() error {
 	// Validate cameras
 	if err := c.Cameras.Validate(); err != nil {
 		return fmt.Errorf("invalid cameras configuration: %w", err)
+	}
+
+	// Validate push notifications (key files are read when the gateway starts)
+	if err := c.Push.Validate(); err != nil {
+		return fmt.Errorf("invalid push configuration: %w", err)
 	}
 
 	// Validate plugins (shape only; files are checked when loaded)

@@ -28,6 +28,7 @@ Complete reference for every `config.json` option, how each option behaves, how 
 - [mqtt](#mqtt)
 - [home](#home)
 - [cameras](#cameras)
+- [push](#push)
 - [plugins](#plugins)
 - [kubernetes](#kubernetes)
 - [pagerduty](#pagerduty)
@@ -1336,6 +1337,46 @@ the `with_unifi` tag. See [Rich client: Cameras](docs/rich-client.md#cameras).
 | `idle_timeout_seconds` | int | `30` | A relay stops this long after its last request |
 | `snapshot_cache_seconds` | int | `2` | How long one snapshot is reused for every client |
 | `no_audio` | bool | `false` | Relay the picture without the camera's sound. By default sound is relayed when the camera sends AAC or Opus |
+
+---
+
+## `push`
+
+Apple push notifications for the owner's Aegis apps: the gateway is the
+APNs provider. Nothing is sent until an app registers its device. See
+[Push notifications](docs/push.md). The whole section is the owner's:
+`update_config` refuses it and the config editor locks it.
+
+```json
+{
+  "push": {
+    "enabled": true,
+    "apns": {
+      "team_id": "${APNS_TEAM_ID}",
+      "topics": ["com.example.aegis.ios"],
+      "sandbox": {"key_id": "${APNS_KEY_ID}", "key_file": "/etc/conduit/apns/AuthKey_KEY1234567.p8"},
+      "production": {"key_id": "${APNS_KEY_ID}", "key_file": "/etc/conduit/apns/AuthKey_KEY1234567.p8"}
+    }
+  }
+}
+```
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `enabled` | bool | `false` | Turn the provider on |
+| `apns.team_id` | string | — | The 10-character Apple Team ID. Required when enabled. Supports `${ENV_VAR}` |
+| `apns.topics` | string[] | — | App bundle ids the gateway sends to; a registration for any other is refused. Supports `${ENV_VAR}` |
+| `apns.sandbox` | object | — | `{key_id, key_file}` for development builds |
+| `apns.production` | object | — | `{key_id, key_file}` for TestFlight and App Store builds. At least one of the two is required |
+| `apns.*.key_id` | string | — | The key's 10-character Key ID. Supports `${ENV_VAR}` |
+| `apns.*.key_file` | string | — | Path to the `.p8` file; must be a regular file nobody but the gateway's user can read |
+| `escalate_after_seconds` | int | `20` | How long an approval waits while an app is in front before the phone is told anyway (5-300) |
+| `reply_after_seconds` | int | `30` | A reply that took longer than this is pushed when no app is in front (0-3600; 0 = every reply) |
+| `max_devices_per_principal` | int | `8` | Registered installs per principal (1-32) |
+| `kinds` | object | all on | Turn kinds off gateway-wide: `approval`, `question`, `reply`, `notify`, `relay` |
+
+A key that does not load leaves that environment off; the gateway still
+starts and `GET /api/status` shows a `push` check.
 
 ---
 

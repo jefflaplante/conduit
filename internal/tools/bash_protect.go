@@ -380,6 +380,13 @@ func configAcceptDenial(command string) string {
 			return "`conduit " + c + "` decides which chains a swipe may run without asking and only the owner may run it"
 		}
 	}
+	// A test notification reaches the owner's phone and removing a
+	// device stops them (docs/push.md): the owner's steps.
+	for _, c := range []string{"push test", "push remove"} {
+		if strings.Contains(words, " "+c+" ") {
+			return "`conduit " + c + "` reaches or changes the owner's phones and only the owner may run it"
+		}
+	}
 	// Moving install files aside (or back) is the owner's step; the dry
 	// runs are not refused.
 	for _, c := range []string{"install quarantine", "install restore"} {

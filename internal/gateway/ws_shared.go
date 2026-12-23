@@ -352,6 +352,9 @@ func (g *Gateway) deliverRelay(_ context.Context, to principal.Principal, n rela
 	// household member", and the recipient's handle for them).
 	n.FromName = c.nameOf(n.From)
 	n.Agent = textfold.DropFormat(n.Agent)
+	// The recipient's phone hears about it too (push.go); the text stays
+	// on the gateway.
+	g.pushRelay(to)
 	for _, cl := range g.sharedTargets(map[string]bool{to.ID: true}, false) {
 		g.sendToClient(cl, &protocol.RelayNotice{BaseMessage: sharedFrameBase(protocol.TypeRelayNotice, "rln"),
 			From: c.idFor(n.From), FromName: n.FromName, Agent: n.Agent, Text: n.Text, At: n.At.Format(time.RFC3339)})
