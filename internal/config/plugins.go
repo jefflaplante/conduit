@@ -75,6 +75,13 @@ type PluginEntry struct {
 	// (owner tokens only) calls the tool once with the request body as its
 	// arguments and origin "device", and answers with the tool's data.
 	Query *PluginQuery `json:"query,omitempty"`
+	// DeviceTools names more of the plugin's tools the owner's devices may
+	// call over HTTP, with no agent turn: POST
+	// /api/plugins/<name>/call/<tool> (owner tokens only) calls the tool
+	// once with the request body as its arguments and origin "device", and
+	// answers with the tool's data. A tool that is not listed is not
+	// reachable there.
+	DeviceTools []string `json:"device_tools,omitempty"`
 	// PrivateData gives the plugin a directory of its own,
 	// <data_dir>/plugin-data/<name> (mode 0700), named to it as
 	// CONDUIT_PLUGIN_DATA. The agent's file tools refuse the directory,
@@ -169,6 +176,7 @@ const (
 	PluginMaxEntries            = 32
 	PluginMaxTiles              = 16
 	PluginMaxReads              = 32
+	PluginMaxDeviceTools        = 32
 	// The default and the largest max_bytes of `ingest` and of `query`.
 	PluginIngestDefaultBytes = 1 << 20
 	PluginIngestMaxBytes     = 4 << 20
@@ -286,6 +294,19 @@ func (c *PluginsConfig) Validate() error {
 				return err
 			}
 		}
+		if len(e.DeviceTools) > PluginMaxDeviceTools {
+			return fmt.Errorf("%s (%s): device_tools: at most %d", at, e.Name, PluginMaxDeviceTools)
+		}
+		device := map[string]bool{}
+		for _, t := range e.DeviceTools {
+			if err := validPluginPost(at, e, "device_tools", t, 0); err != nil {
+				return err
+			}
+			if device[t] {
+				return fmt.Errorf("%s (%s): device_tools: %q is listed twice", at, e.Name, t)
+			}
+			device[t] = true
+		}
 		if len(e.Reads) > PluginMaxReads {
 			return fmt.Errorf("%s (%s): reads: at most %d", at, e.Name, PluginMaxReads)
 		}
@@ -326,9 +347,9 @@ func (c *PluginsConfig) Validate() error {
 	return nil
 }
 
-// validPluginPost checks an entry's `ingest` or `query` setting (key): the
-// tool is one the entry registers and max_bytes is within the bound both
-// endpoints share.
+// validPluginPost checks an entry's `ingest`, `query` or `device_tools`
+// setting (key): the tool is one the entry registers and max_bytes is
+// within the bound the endpoints share.
 func validPluginPost(at string, e PluginEntry, key, tool string, maxBytes int) error {
 	if !ValidPluginToolName(tool) {
 		return fmt.Errorf("%s (%s): %s: tool %q is not a valid tool name", at, e.Name, key, tool)

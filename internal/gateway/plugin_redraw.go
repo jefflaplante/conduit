@@ -45,7 +45,8 @@ const (
 	pluginRedrawMaxKeys   = 256
 
 	// pluginRedrawPath is the HTTP endpoint. No plugin's own endpoints
-	// can sit on it: those end in /ingest or /query.
+	// can sit on it: those end in /ingest or /query, or have /call/ in
+	// them.
 	pluginRedrawPath = "/api/plugins/redraw"
 	// pluginRedrawMaxBody bounds the request's JSON.
 	pluginRedrawMaxBody = 4 << 10

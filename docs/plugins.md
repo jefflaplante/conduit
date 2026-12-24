@@ -111,6 +111,7 @@ prints it and exits non-zero when a plugin did not load.
 | `page_layout` | grid | How clients that lay out tiles arrange the entry's page: `{"kind":"master","side":"leading","ratio":0.6,"hero":"plugin.<name>.<view>"}` (one large tile beside the others) or `{"kind":"columns","widths":[0.5,0.25,0.25]}`. Applied when the gateway makes the page, and at start to a page that has no layout; never over one the agent set. Needs `page`. |
 | `ingest` | none | `{"tool": "<tool>", "max_bytes": N}`: lets the owner's devices post data to that tool over HTTP (see Ingest). The tool must be one the entry registers. `max_bytes` bounds one body: 1 MiB when left out, at most 4 MiB. |
 | `query` | none | `{"tool": "<tool>", "max_bytes": N}`: lets the owner's devices ask that tool a question over HTTP and get its `data` back (see Query). The tool must be one the entry registers and the manifest declares `effect: "read"`. `max_bytes` bounds one body: 1 MiB when left out, at most 4 MiB. |
+| `device_tools` | none | `["<tool>", ...]`, at most 32: more tools the owner's devices may call over HTTP (see Device tools). Each must be one the entry registers and the manifest declares, with `device` among its `origins` when it lists any. A tool that is not listed is not reachable there. |
 | `private_data` | false | Give the plugin a directory of its own that the agent cannot read (see Private data). |
 | `backup` | false | Keep this plugin's private directory in every backup, `conduit backup create` and the scheduled one (see Private data). Only for an entry with `private_data`; without it the config is refused. |
 | `tick` | none | `{"tool": "tick", "every_seconds": 60}`: call this tool of the plugin on a timer, every 30 to 3600 seconds (see A timer). |
@@ -239,8 +240,9 @@ stdin:
 
 `origin` is `agent` (a model turn), `tap` (a swipe on a row of the
 plugin's home tile), `cli` (`conduit plugins call`), `device` (a body
-posted to the plugin's ingest endpoint or a question posted to its query
-endpoint, see Ingest and Query) or `timer` (the
+posted to the plugin's ingest endpoint, a question posted to its query
+endpoint or a call of one of its device tools, see Ingest, Query and
+Device tools) or `timer` (the
 entry's `tick`), or `plugin` (the gateway, reading a shared tool for
 another plugin, see Reading another plugin). `principal` is `owner` or `system`. A `device` call also
 carries `client`, the client name of the token the device posted with.
@@ -262,11 +264,11 @@ A tool that only some callers may run lists them in the manifest's
 `origins`: a tool that only the owner's own hand should run (a setting, a
 wipe) lists `tap` and `cli`; a tool that takes uploads lists `device` and
 `cli`. The gateway refuses a call from any other origin before the plugin
-runs, on every path (agent, taps, timer, ingest, query, `conduit plugins
-call`), with an `ok: false` result in the SDK's words. The plugin should
+runs, on every path (agent, taps, timer, ingest, query, device tools,
+`conduit plugins call`), with an `ok: false` result in the SDK's words. The plugin should
 check again itself, since a gateway from before the field runs every
-call. An entry's `ingest` or `query` tool whose `origins` leave out
-`device` fails the load.
+call. An entry's `ingest`, `query` or `device_tools` tool whose `origins`
+leave out `device` fails the load.
 
 The agent may still ask for an owner's tool: one whose `origins` leave out
 `agent` but list `tap` or `cli`. Its description tells the model that each
@@ -620,6 +622,41 @@ ingest:
 - **Counted.** `conduit_plugin_query_total` by `result`
   ([performance.md](performance.md)). A query the device abandoned is not
   counted.
+
+## Device tools
+
+An entry with `device_tools` lets the owner's devices call more of the
+plugin's tools, each by its name, with no agent turn and no model call. It
+is for work a device drives in several steps, such as merging the store an
+app keeps on the phone with the plugin's own.
+
+```json
+{ "name": "acme", "path": "/opt/acme/bin/acme", "device_tools": ["merge_state", "merge_plan", "merge_apply"] }
+```
+
+```
+POST /api/plugins/acme/call/merge_plan
+Authorization: Bearer <owner token>
+Content-Type: application/json
+
+{ ...the tool's arguments... }
+```
+
+It is the ingest endpoint with the tool named in the path: the same
+context, answers, codes and answer size, the same log line, policy record
+and counters, and the same bucket per token (uploads and these calls
+count together). The body may be as large as the entry's
+`ingest.max_bytes`, or 1 MiB for an entry without `ingest`. What differs:
+
+- **Only listed tools.** A tool the entry does not list is 404
+  `not_found`, whatever its `origins` say. The `plugins` section is the
+  owner's alone, so the agent cannot add one.
+- **Policy.** A tool that writes is judged as `plugin.<plugin>.<tool>` from
+  `device`, as an upload is. A read tool has no action class and is not
+  judged, as for a query.
+- **Time.** The call is bounded by the entry's `timeout_seconds`, but the
+  gateway closes an HTTP request after 60 seconds: an answer that takes
+  longer is lost although the call goes on. Do long work in steps.
 
 ## Private data
 

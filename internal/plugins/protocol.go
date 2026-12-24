@@ -191,7 +191,7 @@ const (
 	OriginTap   = "tap"   // a swipe on a row of the plugin's home tile
 	OriginCLI   = "cli"   // conduit plugins call
 	// OriginDevice is a body one of the owner's devices posted to
-	// POST /api/plugins/<name>/ingest or .../query.
+	// POST /api/plugins/<name>/ingest, .../query or .../call/<tool>.
 	OriginDevice = "device"
 	OriginTimer  = "timer" // the gateway's timer (config tick)
 	// OriginPlugin is the gateway reading a shared tool for another

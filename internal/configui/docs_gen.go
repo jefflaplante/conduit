@@ -223,6 +223,7 @@ var fieldDocs = map[string]string{
 	"config.PatchOp.Value":                                 "Value is the new JSON value (a string, number, bool, array or object); ignored when Delete is set.",
 	"config.PluginEntry.Args":                              "Args come before the protocol verb (default [\"conduit\"]): <path> <args...> manifest | call <tool> | view <name>.",
 	"config.PluginEntry.Backup":                            "Backup keeps this plugin's private directory in every backup: `conduit backup create` and the scheduled backup archive <data_dir>/plugin-data/<name> (databases as consistent snapshots) and a restore puts it back. Only for an entry with `private_data`. The archive then holds what the plugin keeps, in the clear.",
+	"config.PluginEntry.DeviceTools":                       "DeviceTools names more of the plugin's tools the owner's devices may call over HTTP, with no agent turn: POST /api/plugins/<name>/call/<tool> (owner tokens only) calls the tool once with the request body as its arguments and origin \"device\", and answers with the tool's data. A tool that is not listed is not reachable there.",
 	"config.PluginEntry.Dir":                               "Dir is the working directory (default: the executable's directory).",
 	"config.PluginEntry.Disabled":                          "Disabled keeps the entry without loading it.",
 	"config.PluginEntry.Env":                               "Env is added to the plugin's environment, which otherwise holds only PATH, HOME, USER, LANG, TZ and TMPDIR. Values expand ${VAR}.",

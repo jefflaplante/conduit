@@ -62,7 +62,9 @@ func (s *pluginQueryState) limiter() *ratelimit.TokenBuckets {
 }
 
 // handlePluginPost serves /api/plugins/: the redraw endpoint
-// (plugin_redraw.go), the reload endpoint (plugin_reload.go), a plugin's query endpoint, and its ingest endpoint, which also answers every other path under it.
+// (plugin_redraw.go), the reload endpoint (plugin_reload.go), a plugin's
+// call and query endpoints, and its ingest endpoint, which also answers
+// every other path under it.
 func (g *Gateway) handlePluginPost(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == pluginRedrawPath {
 		g.handlePluginRedraw(w, r)
@@ -70,6 +72,11 @@ func (g *Gateway) handlePluginPost(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.URL.Path == pluginReloadPath {
 		g.handlePluginReload(w, r)
+		return
+	}
+	// Before the suffix below: a tool may be named query or ingest.
+	if _, _, ok := pluginCallPath(r.URL.Path); ok {
+		g.handlePluginCall(w, r)
 		return
 	}
 	if strings.HasSuffix(r.URL.Path, "/query") {

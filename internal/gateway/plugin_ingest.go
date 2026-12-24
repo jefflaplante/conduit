@@ -48,6 +48,13 @@ import (
 //	                     is returned, and the plugin has already run)
 //	503 draining         the gateway is shutting down
 //
+// POST /api/plugins/<name>/call/<tool> is the same endpoint for the tools
+// an entry lists in `device_tools`, with the same bucket, bound, answers
+// and records. It is for work a device drives in several steps (merging
+// the phone's own store into this one). What differs: the path names the
+// tool, one that is not listed is 404 not_found, and a read tool has no
+// action class, so the policy is not asked for it, as for a query.
+//
 // What a body holds is the plugin's business and none of the gateway's:
 // the log line and the policy record carry the plugin, the tool, the
 // client name, the size and the outcome, never a value from the body or
@@ -86,6 +93,20 @@ func (s *pluginIngestState) limiter() *ratelimit.TokenBuckets {
 		s.buckets = ratelimit.NewTokenBuckets(pluginIngestBurst, pluginIngestPerSecond, pluginIngestMaxTokens)
 	})
 	return s.buckets
+}
+
+// pluginCallPath takes the plugin and the tool out of
+// /api/plugins/<name>/call/<tool>.
+func pluginCallPath(path string) (name, tool string, ok bool) {
+	rest, ok := strings.CutPrefix(path, "/api/plugins/")
+	if !ok {
+		return "", "", false
+	}
+	parts := strings.Split(rest, "/")
+	if len(parts) != 3 || parts[0] == "" || parts[1] != "call" || parts[2] == "" {
+		return "", "", false
+	}
+	return parts[0], parts[2], true
 }
 
 // pluginPostName takes the plugin name out of /api/plugins/<name><verb>,
@@ -127,12 +148,30 @@ func readPluginArgs(r *http.Request, limit int) (args map[string]any, size int, 
 
 // handlePluginIngest serves POST /api/plugins/<name>/ingest.
 func (g *Gateway) handlePluginIngest(w http.ResponseWriter, r *http.Request) {
-	start := time.Now()
 	name, ok := pluginPostName(r.URL.Path, "/ingest")
 	if !ok {
 		http.NotFound(w, r)
 		return
 	}
+	g.servePluginUpload(w, r, name, "the plugin takes no ingest", true, (*plugins.Plugin).IngestTool)
+}
+
+// handlePluginCall serves POST /api/plugins/<name>/call/<tool>.
+func (g *Gateway) handlePluginCall(w http.ResponseWriter, r *http.Request) {
+	name, tool, ok := pluginCallPath(r.URL.Path)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	g.servePluginUpload(w, r, name, "the plugin's entry does not list this tool in device_tools", false,
+		func(p *plugins.Plugin) (plugins.Tool, bool) { return p.DeviceTool(tool) })
+}
+
+// servePluginUpload hands the body to the tool that pick chooses, for the
+// ingest and the call endpoint. noTool says why there is none; judgeReads
+// has the policy judge a read tool as well.
+func (g *Gateway) servePluginUpload(w http.ResponseWriter, r *http.Request, name, noTool string, judgeReads bool, pick func(*plugins.Plugin) (plugins.Tool, bool)) {
+	start := time.Now()
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", http.MethodPost)
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
@@ -168,9 +207,9 @@ func (g *Gateway) handlePluginIngest(w http.ResponseWriter, r *http.Request) {
 		refuse(http.StatusNotFound, monitoring.IngestInvalid, ingestCodeNotFound, "no such plugin is loaded")
 		return
 	}
-	t, ok := p.IngestTool()
+	t, ok := pick(p)
 	if !ok {
-		refuse(http.StatusNotFound, monitoring.IngestInvalid, ingestCodeNotFound, "the plugin takes no ingest")
+		refuse(http.StatusNotFound, monitoring.IngestInvalid, ingestCodeNotFound, noTool)
 		return
 	}
 	tool = t.Name
@@ -195,7 +234,7 @@ func (g *Gateway) handlePluginIngest(w http.ResponseWriter, r *http.Request) {
 	// The upload outlives the connection that brought it: a phone that
 	// goes to sleep mid-request has still delivered its batch.
 	base := principal.With(approval.WithNonInteractive(context.WithoutCancel(r.Context()), pluginIngestOrigin), principal.Owner)
-	if eng := g.actionMQTT.audit; eng != nil {
+	if eng := g.actionMQTT.audit; eng != nil && (judgeReads || t.Effect != "read") {
 		actions := []policy.Action{{Class: plugins.ClassPrefix + "." + p.Name() + "." + t.Name, Target: p.Name()}}
 		res := eng.Evaluate(base, actions)
 		eng.Observe(base, pluginIngestTool, "plugin "+p.Name()+" "+t.Name+" bytes="+strconv.Itoa(size)+" client="+strconv.Quote(client), actions)

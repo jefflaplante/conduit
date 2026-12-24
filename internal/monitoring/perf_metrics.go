@@ -61,8 +61,8 @@ const (
 	IngestDraining
 )
 
-// IngestOutcomeLabel is how a POST /api/plugins/<name>/ingest, or a POST
-// /api/plugins/<name>/query, ended.
+// IngestOutcomeLabel is how a POST /api/plugins/<name>/ingest, .../query or
+// .../call/<tool> ended.
 var IngestOutcomeLabel = LabelSet{Key: "result", Values: []string{
 	"ok", "invalid", "not_allowed", "too_large", "rate_limited", "plugin_failed", "draining"}}
 
@@ -284,8 +284,8 @@ func NewPerfMetrics() *PerfMetrics {
 		MediaGetBytes:          r.NewCounter("conduit_media_get_bytes_total", "Image bytes served by GET /api/media/<id>"),
 		CameraSnapshotDuration: r.NewHistogramVec("conduit_camera_snapshot_duration_seconds", "Fetching one camera snapshot, by outcome", ioBuckets, OutcomeLabel),
 
-		PluginIngest:      r.NewCounterVec("conduit_plugin_ingest_total", "Bodies posted to POST /api/plugins/<name>/ingest, by result", IngestOutcomeLabel),
-		PluginIngestBytes: r.NewCounter("conduit_plugin_ingest_bytes_total", "Bytes of accepted bodies handed to a plugin's ingest tool"),
+		PluginIngest:      r.NewCounterVec("conduit_plugin_ingest_total", "Bodies posted to POST /api/plugins/<name>/ingest and /call/<tool>, by result", IngestOutcomeLabel),
+		PluginIngestBytes: r.NewCounter("conduit_plugin_ingest_bytes_total", "Bytes of accepted bodies handed to a plugin's ingest and device tools"),
 		PluginQuery:       r.NewCounterVec("conduit_plugin_query_total", "Questions posted to POST /api/plugins/<name>/query, by result", IngestOutcomeLabel),
 		PluginPeer:        r.NewCounterVec("conduit_plugin_peer_total", "Reads of a plugin's shared tool for another plugin, by result", PeerOutcomeLabel),
 	}

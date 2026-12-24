@@ -567,6 +567,30 @@ func TestIngestTool(t *testing.T) {
 	}
 }
 
+func TestDeviceTool(t *testing.T) {
+	e := fakeEntry(t, "ok")
+	if _, ok := loaded(t, e).DeviceTool("store"); ok {
+		t.Fatal("a tool the entry does not list is a device tool")
+	}
+	e.DeviceTools = []string{"store"}
+	p := loaded(t, e)
+	if tool, ok := p.DeviceTool("store"); !ok || tool.Name != "store" {
+		t.Fatalf("DeviceTool = %v %v", tool, ok)
+	}
+	if _, ok := p.DeviceTool("echo"); ok {
+		t.Fatal("echo is not listed")
+	}
+	e.DeviceTools = []string{"nosuch"}
+	if err := New(e, "").LoadManifest(context.Background()); err == nil || !strings.Contains(err.Error(), "device_tools names the tool") {
+		t.Fatalf("an unknown device tool loaded: %v", err)
+	}
+	m := &Manifest{Tools: []Tool{{Name: "wipe", Origins: []string{OriginTap}}}}
+	e.DeviceTools = []string{"wipe"}
+	if err := New(e, "").checkDeviceTools(m); err == nil || !strings.Contains(err.Error(), "origins do not include") {
+		t.Fatalf("a tool closed to devices loaded: %v", err)
+	}
+}
+
 func TestQueryTool(t *testing.T) {
 	e := fakeEntry(t, "ok")
 	if _, ok := loaded(t, e).QueryTool(); ok {

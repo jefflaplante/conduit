@@ -165,6 +165,17 @@ func (p *Plugin) preparePrivateDir() error {
 	return nil
 }
 
+// DeviceTool is the tool of that name when the entry lists it in
+// `device_tools`: one the owner's devices may call (the call endpoint).
+func (p *Plugin) DeviceTool(name string) (Tool, bool) {
+	for _, t := range p.Entry.DeviceTools {
+		if t == name {
+			return p.EnabledTool(name)
+		}
+	}
+	return Tool{}, false
+}
+
 // IngestTool is the tool the entry's ingest endpoint calls, when the entry
 // has one and registers the tool.
 func (p *Plugin) IngestTool() (Tool, bool) {
@@ -242,6 +253,9 @@ func (p *Plugin) LoadManifest(ctx context.Context) error {
 				err = p.checkQuery(m)
 			}
 			if err == nil {
+				err = p.checkDeviceTools(m)
+			}
+			if err == nil {
 				p.Manifest = m
 			}
 		}
@@ -302,6 +316,27 @@ func (p *Plugin) checkQuery(m *Manifest) error {
 		return nil
 	}
 	return fmt.Errorf("config query names the tool %q, which the plugin does not declare", p.Entry.Query.Tool)
+}
+
+// checkDeviceTools refuses a device_tools setting that names a tool the
+// manifest does not declare, or one whose origins leave out devices.
+func (p *Plugin) checkDeviceTools(m *Manifest) error {
+	for _, want := range p.Entry.DeviceTools {
+		declared := false
+		for _, t := range m.Tools {
+			if t.Name != want {
+				continue
+			}
+			if !originAllowed(t.Origins, OriginDevice) {
+				return fmt.Errorf("config device_tools names the tool %q, whose origins do not include %q", want, OriginDevice)
+			}
+			declared = true
+		}
+		if !declared {
+			return fmt.Errorf("config device_tools names the tool %q, which the plugin does not declare", want)
+		}
+	}
+	return nil
 }
 
 // EnabledTools is the manifest's tools the entry registers.
@@ -382,7 +417,7 @@ func (p *Plugin) Call(ctx context.Context, tool string, args map[string]any, cc 
 	return p.call(ctx, tool, args, cc, MaxResultBytes, 0)
 }
 
-// CallIngest is Call for the ingest endpoint, whose answer is the result's
+// CallIngest is Call for the ingest and call endpoints, whose answer is the result's
 // `data`: that may be up to MaxIngestDataBytes, with IngestEnvelopeBytes
 // more for the rest of the document. A result over either bound is a
 // protocol failure like any oversized result; the plugin has run by then.
