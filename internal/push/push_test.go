@@ -220,7 +220,7 @@ func TestDispatchKindSwitchesAndDeadTokens(t *testing.T) {
 	}
 	d.Notify(Notification{Kind: KindNotify, Principal: "owner", Group: "notify", Ref: "1"})
 	waitFor(t, func() bool { return f.count() == 3 })
-	time.Sleep(20 * time.Millisecond)
+	d.wg.Wait()
 	if list, _ := s.ForPrincipal(ctx, "owner"); len(list) != 1 || list[0].Token != "bb" {
 		t.Fatalf("bad token kept: %+v", list)
 	}
@@ -233,7 +233,7 @@ func TestDispatchRateLimitAndRetry(t *testing.T) {
 	for i := 0; i < 8; i++ {
 		d.Notify(Notification{Kind: KindNotify, Principal: "owner", Group: "notify", Ref: string(rune('a' + i))})
 	}
-	time.Sleep(100 * time.Millisecond)
+	d.wg.Wait()
 	if f.count() != 5 {
 		t.Fatalf("burst of 8 sent %d, want 5", f.count())
 	}
