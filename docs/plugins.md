@@ -536,7 +536,8 @@ gateway calls the tool once, with `"context": {"origin": "device",
 | 413 | `too_large` | The body is over the entry's `max_bytes`. Send smaller batches. |
 | 422 | `plugin_failed` | The plugin refused the body (`ok: false`); `error` is its reason. The same body will be refused again. |
 | 429 | `rate_limited` | More than 30 posts at once, then one a second, per token. `Retry-After` says when. |
-| 502 | `plugin_failed` | The plugin timed out, exited non-zero or printed something else. The call may or may not have done its work: make the tool safe to repeat. |
+| 504 | `plugin_timeout` | The plugin ran longer than the entry's `timeout_seconds` and was stopped. The call may or may not have done its work. |
+| 502 | `plugin_failed` | The plugin exited non-zero or printed something else. The call may or may not have done its work: make the tool safe to repeat. |
 | 503 | `draining` | The gateway is shutting down. Send it again later. |
 
 Every refusal is `{"error": "...", "code": "..."}`.
@@ -644,8 +645,7 @@ Content-Type: application/json
 
 It is the ingest endpoint with the tool named in the path: the same
 context, answers, codes and answer size, the same log line, policy record
-and counters, and the same bucket per token (uploads and these calls
-count together). The body may be as large as the entry's
+and counters. The body may be as large as the entry's
 `ingest.max_bytes`, or 1 MiB for an entry without `ingest`. What differs:
 
 - **Only listed tools.** A tool the entry does not list is 404
@@ -654,6 +654,8 @@ count together). The body may be as large as the entry's
 - **Policy.** A tool that writes is judged as `plugin.<plugin>.<tool>` from
   `device`, as an upload is. A read tool has no action class and is not
   judged, as for a query.
+- **Its own rate limit.** 60 calls at once, then 10 a second, per token:
+  one job is dozens of short calls. Uploads are counted apart.
 - **Time.** The call is bounded by the entry's `timeout_seconds`, but the
   gateway closes an HTTP request after 60 seconds: an answer that takes
   longer is lost although the call goes on. Do long work in steps.

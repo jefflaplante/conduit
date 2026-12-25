@@ -41,6 +41,13 @@ func (e *Error) Error() string {
 	return s
 }
 
+// TimedOut reports whether err is a plugin run that was stopped because it
+// took longer than its entry's timeout_seconds.
+func TimedOut(err error) bool {
+	var e *Error
+	return errors.As(err, &e) && e.timedOut
+}
+
 // runner runs one plugin's executable.
 type runner struct {
 	entry config.PluginEntry

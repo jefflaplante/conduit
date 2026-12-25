@@ -43,6 +43,7 @@ call)
   printf '%s' "$CONDUIT_PLUGIN_DATA" > "$D/datadir"
   case "$req" in
   *refuse*) echo '{"ok":false,"error":"record 2 has no start"}';;
+  *hang*) exec sleep 20;;
   *crash*) echo "boom with the body in it" >&2; exit 3;;
   *large*) printf '{"ok":true,"data":"'; head -c "$(cat "$D/size")" /dev/zero | tr '\000' x; printf '"}\n';;
   *) echo '{"ok":true,"content":"Stored.","data":{"stored":2,"store_id":"s-1"},"changed":["today"]}';;

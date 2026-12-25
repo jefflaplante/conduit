@@ -123,9 +123,35 @@ func TestPluginCallSharesIngestLimits(t *testing.T) {
 	if w.Code != http.StatusServiceUnavailable || ingestCode(t, w) != "draining" {
 		t.Fatalf("draining: status %d", w.Code)
 	}
-	for h.gw.pluginIngest.limiter().Allow("tok-" + auth.RoleOwner) {
+}
+
+// Calls and uploads do not use up each other's bucket.
+func TestPluginCallHasItsOwnBucket(t *testing.T) {
+	h := newIngestHarness(t, nil, func(e *config.PluginEntry) { e.DeviceTools = []string{"peek"} })
+	for h.gw.pluginCall.limiter().Allow("tok-" + auth.RoleOwner) {
 	}
-	if w := h.postAny(auth.RoleOwner, callPath+"ingest", `{}`); w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") == "" {
-		t.Fatalf("empty bucket: status %d", w.Code)
+	w := h.postAny(auth.RoleOwner, callPath+"peek", `{}`)
+	if w.Code != http.StatusTooManyRequests || ingestCode(t, w) != "rate_limited" || w.Header().Get("Retry-After") == "" {
+		t.Fatalf("status %d body %q", w.Code, w.Body.String())
+	}
+	if w := h.postAny(auth.RoleOwner, ingestPath, `{}`); w.Code != http.StatusOK {
+		t.Fatalf("upload: status %d body %q", w.Code, w.Body.String())
+	}
+}
+
+// A plugin that is stopped by its timeout is told apart from one that
+// failed, with the setting that decides.
+func TestPluginCallTimeout(t *testing.T) {
+	h := newIngestHarness(t, nil, func(e *config.PluginEntry) {
+		deviceTools("ingest")(e)
+		e.TimeoutSeconds = 1
+	})
+	w := h.postAny(auth.RoleOwner, callPath+"ingest", `{"do":"hang"}`)
+	if w.Code != http.StatusGatewayTimeout || ingestCode(t, w) != "plugin_timeout" ||
+		!strings.Contains(w.Body.String(), "after 1 seconds, the timeout_seconds") {
+		t.Fatalf("status %d body %q", w.Code, w.Body.String())
+	}
+	if w := h.postAny(auth.RoleOwner, callPath+"ingest", `{"do":"crash"}`); w.Code != http.StatusBadGateway {
+		t.Fatalf("status %d body %q", w.Code, w.Body.String())
 	}
 }

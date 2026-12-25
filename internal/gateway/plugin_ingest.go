@@ -46,11 +46,13 @@ import (
 //	502 plugin_failed    the plugin did not answer properly (this includes
 //	                     an answer whose data is over 1 MiB: nothing of it
 //	                     is returned, and the plugin has already run)
+//	504 plugin_timeout   the plugin ran longer than the entry's
+//	                     timeout_seconds and was stopped
 //	503 draining         the gateway is shutting down
 //
 // POST /api/plugins/<name>/call/<tool> is the same endpoint for the tools
-// an entry lists in `device_tools`, with the same bucket, bound, answers
-// and records. It is for work a device drives in several steps (merging
+// an entry lists in `device_tools`, with the same bound, answers and
+// records, and a bucket of its own (60 at once, then 10 a second). It is for work a device drives in several steps (merging
 // the phone's own store into this one). What differs: the path names the
 // tool, one that is not listed is 404 not_found, and a read tool has no
 // action class, so the policy is not asked for it, as for a query.
@@ -69,17 +71,24 @@ const (
 	pluginIngestBurst     = 30
 	pluginIngestPerSecond = 1.0
 	pluginIngestMaxTokens = 256
+
+	// Device tools have a bucket of their own: one job is dozens of short
+	// calls, one after the other, and at an upload's pace most of its time
+	// would be waiting.
+	pluginCallBurst     = 60
+	pluginCallPerSecond = 10.0
 )
 
 // Ingest refusal codes.
 const (
-	ingestCodeInvalid      = "invalid_request"
-	ingestCodeNotAllowed   = "not_allowed"
-	ingestCodeNotFound     = "not_found"
-	ingestCodeTooLarge     = "too_large"
-	ingestCodeRateLimited  = "rate_limited"
-	ingestCodePluginFailed = "plugin_failed"
-	ingestCodeDraining     = "draining"
+	ingestCodeInvalid       = "invalid_request"
+	ingestCodeNotAllowed    = "not_allowed"
+	ingestCodeNotFound      = "not_found"
+	ingestCodeTooLarge      = "too_large"
+	ingestCodeRateLimited   = "rate_limited"
+	ingestCodePluginFailed  = "plugin_failed"
+	ingestCodePluginTimeout = "plugin_timeout"
+	ingestCodeDraining      = "draining"
 )
 
 // pluginIngestState is the endpoint's per-token rate limiter.
@@ -91,6 +100,19 @@ type pluginIngestState struct {
 func (s *pluginIngestState) limiter() *ratelimit.TokenBuckets {
 	s.once.Do(func() {
 		s.buckets = ratelimit.NewTokenBuckets(pluginIngestBurst, pluginIngestPerSecond, pluginIngestMaxTokens)
+	})
+	return s.buckets
+}
+
+// pluginCallState is the same for device tools.
+type pluginCallState struct {
+	once    sync.Once
+	buckets *ratelimit.TokenBuckets
+}
+
+func (s *pluginCallState) limiter() *ratelimit.TokenBuckets {
+	s.once.Do(func() {
+		s.buckets = ratelimit.NewTokenBuckets(pluginCallBurst, pluginCallPerSecond, pluginIngestMaxTokens)
 	})
 	return s.buckets
 }
@@ -153,7 +175,7 @@ func (g *Gateway) handlePluginIngest(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	g.servePluginUpload(w, r, name, "the plugin takes no ingest", true, (*plugins.Plugin).IngestTool)
+	g.servePluginUpload(w, r, name, "the plugin takes no ingest", true, g.pluginIngest.limiter(), (*plugins.Plugin).IngestTool)
 }
 
 // handlePluginCall serves POST /api/plugins/<name>/call/<tool>.
@@ -163,14 +185,14 @@ func (g *Gateway) handlePluginCall(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	g.servePluginUpload(w, r, name, "the plugin's entry does not list this tool in device_tools", false,
+	g.servePluginUpload(w, r, name, "the plugin's entry does not list this tool in device_tools", false, g.pluginCall.limiter(),
 		func(p *plugins.Plugin) (plugins.Tool, bool) { return p.DeviceTool(tool) })
 }
 
 // servePluginUpload hands the body to the tool that pick chooses, for the
 // ingest and the call endpoint. noTool says why there is none; judgeReads
-// has the policy judge a read tool as well.
-func (g *Gateway) servePluginUpload(w http.ResponseWriter, r *http.Request, name, noTool string, judgeReads bool, pick func(*plugins.Plugin) (plugins.Tool, bool)) {
+// has the policy judge a read tool as well, bucket is the endpoint's.
+func (g *Gateway) servePluginUpload(w http.ResponseWriter, r *http.Request, name, noTool string, judgeReads bool, bucket *ratelimit.TokenBuckets, pick func(*plugins.Plugin) (plugins.Tool, bool)) {
 	start := time.Now()
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", http.MethodPost)
@@ -213,7 +235,7 @@ func (g *Gateway) servePluginUpload(w http.ResponseWriter, r *http.Request, name
 		return
 	}
 	tool = t.Name
-	if !g.pluginIngest.limiter().Allow(info.TokenID) {
+	if !bucket.Allow(info.TokenID) {
 		w.Header().Set("Retry-After", "1")
 		refuse(http.StatusTooManyRequests, monitoring.IngestRateLimited, ingestCodeRateLimited, "too many uploads; wait a second and send it again")
 		return
@@ -250,6 +272,11 @@ func (g *Gateway) servePluginUpload(w http.ResponseWriter, r *http.Request, name
 	// CallIngest: the answer's data may be a whole megabyte
 	// (plugins.MaxIngestDataBytes); a larger one is a protocol failure.
 	res, err := p.CallIngest(ctx, t.Name, args, plugins.CallContext{Origin: plugins.OriginDevice, Principal: principal.Owner.String(), Client: client})
+	if plugins.TimedOut(err) {
+		refuse(http.StatusGatewayTimeout, monitoring.IngestPluginFailed, ingestCodePluginTimeout,
+			"the plugin was stopped after "+strconv.Itoa(p.Entry.Timeout())+" seconds, the timeout_seconds of its entry")
+		return
+	}
 	if err != nil {
 		// The reason (a stderr tail) stays in the plugin's own hands: it
 		// may quote the body.
