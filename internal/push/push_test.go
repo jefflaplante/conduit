@@ -18,7 +18,8 @@ import (
 
 func openStore(t *testing.T) *Store {
 	t.Helper()
-	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "g.db"))
+	// The gateway's database waits for a lock too (database.dsnFor).
+	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "g.db")+"?_pragma=busy_timeout(5000)")
 	if err != nil {
 		t.Fatal(err)
 	}

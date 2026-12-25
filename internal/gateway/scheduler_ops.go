@@ -6,6 +6,7 @@ import (
 	"log"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"conduit/internal/agent"
@@ -63,7 +64,7 @@ func (g *Gateway) executeScheduledJob(ctx context.Context, job *scheduler.Job) e
 	}
 
 	// Create a session for this job.
-	sessionKey := fmt.Sprintf(agent.CronSessionKeyPrefix+"%s_%d", job.ID, time.Now().UnixNano())
+	sessionKey := fmt.Sprintf(agent.CronSessionKeyPrefix+"%s_%d", job.ID, uniqueNano())
 	session, err := g.sessions.GetOrCreateSession("cron", sessionKey)
 	if err != nil {
 		return fmt.Errorf("failed to create session: %w", err)
@@ -546,5 +547,21 @@ func (g *Gateway) sendJobTarget(job *scheduler.Job, text string) {
 	}
 	if err := g.channelManager.SendMessage(msg); err != nil {
 		g.logger.Error("failed to send job output", "job_id", job.ID, "target", job.Target, "error", err)
+	}
+}
+
+// lastNano is the newest stamp uniqueNano gave.
+var lastNano atomic.Int64
+
+// uniqueNano is the time in nanoseconds, never the same twice in this
+// process: some clocks (macOS) count in microseconds, and two runs of a job
+// started in the same one must not share a session.
+func uniqueNano() int64 {
+	for {
+		last := lastNano.Load()
+		now := max(time.Now().UnixNano(), last+1)
+		if lastNano.CompareAndSwap(last, now) {
+			return now
+		}
 	}
 }
