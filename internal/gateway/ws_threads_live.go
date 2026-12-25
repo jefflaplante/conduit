@@ -472,8 +472,9 @@ func (g *Gateway) liveJoin(c *Client, key string) {
 		return
 	}
 	if lt := g.liveTurns().get(key); lt != nil {
-		lt.join(c)
+		lt.join(c) // its catch-up holds the running turn's prompts
 	}
+	g.rejoinPrompts(c, key) // and these, those of turns already ended
 }
 
 // turnHeirs are the connections that have the session open and belong to

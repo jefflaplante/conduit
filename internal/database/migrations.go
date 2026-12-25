@@ -498,6 +498,13 @@ func GetMigrations() []Migration {
 			Name:    "create_home_rules",
 			Func:    addHomeRules,
 		},
+		{
+			// Apple push notification devices (internal/push). Additive
+			// and replay-safe; applied by its own schema_migrations row.
+			Version: 33,
+			Name:    "create_push_devices",
+			Func:    addPushDevices,
+		},
 	}
 }
 

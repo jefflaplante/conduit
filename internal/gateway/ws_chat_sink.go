@@ -341,6 +341,9 @@ func (s *wsTurnSink) Finish(ctx context.Context, res *TurnResult) {
 	// Sanitize internal markers — TUI doesn't support reply threading
 	s.streamEnd(channels.SanitizeOutgoingText(res.Content), res)
 	s.sessionInfo()
+	if s.client != nil {
+		s.g.pushTurnFinished(s.client.TurnPrincipal(), s.sessionKey, res.AwaitingUser, s.began, s.client.Gone())
+	}
 }
 
 // sendError sends the turn's error: to the starting connection exactly as

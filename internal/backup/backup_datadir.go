@@ -235,7 +235,7 @@ func (w *archiveWriter) external(external []ExternalPath) error {
 // credentialPaths lists every credential file or directory the config
 // names, resolved against the config directory: secrets_file, the MCP token,
 // the tailnet state, SSH server keys, TLS files, remote_ssh identity files,
-// kubeconfigs and MQTT client certificates. They are secrets wherever they
+// kubeconfigs, MQTT client certificates and APNs keys. They are secrets wherever they
 // lie (data directory, workspace, skills).
 func credentialPaths(cfg *config.Config, resolve func(string) string) []string {
 	paths := []string{
@@ -259,6 +259,11 @@ func credentialPaths(cfg *config.Config, resolve func(string) string) []string {
 	}
 	if t := cfg.MQTT.TLS; t != nil {
 		paths = append(paths, t.ClientCert, t.ClientKey)
+	}
+	for _, k := range []*config.PushAPNsKey{cfg.Push.APNs.Sandbox, cfg.Push.APNs.Production} {
+		if k != nil {
+			paths = append(paths, k.KeyFile)
+		}
 	}
 	var out []string
 	for _, p := range paths {

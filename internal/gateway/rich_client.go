@@ -64,6 +64,8 @@ func (g *Gateway) initSurface(cfg *config.Config) *surface.Hub {
 	store.SetPersister(g.surfaceStore())
 	hub := surface.NewHub(store)
 	hub.SetDeliverer(g.deliverSurfaceOp)
+	// A device call kept for an app that is away (push.go).
+	hub.SetQueuedNotifier(func(client, _ string) { g.pushNotify(client) })
 	hub.SetTemplateLister(g.surfaceTemplates)
 	g.initMedia(cfg)
 	hub.SetImageImporter(mediaImporter{g: g})
@@ -286,6 +288,9 @@ func (g *Gateway) handleClientHello(client *Client, msg *protocol.ClientHello) {
 	g.declareClientTools(client, msg.Tools)
 	// The household space and relay notices (multi-user phase 3).
 	g.helloShared(client, hasCapability(msg.Capabilities, protocol.CapabilitySharedV1))
+	// Push notifications (push.go): the owner's connections, while the
+	// APNs provider runs. Does not depend on the surface.
+	g.helloPush(client, hasCapability(msg.Capabilities, protocol.CapabilityPushV1))
 	g.logger.Info("client hello", "client_id", client.ID, "client", msg.Client,
 		"version", msg.Version, "surface", client.SurfaceCapable(), "templates", len(client.offeredTemplates()))
 

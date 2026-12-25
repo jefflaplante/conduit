@@ -37,6 +37,26 @@ type Hub struct {
 	views viewsState // saved views (views_hub.go)
 
 	calls clientCalls // calls to client-declared tools (client_call.go)
+
+	onQueued func(client, tool string) // a call kept for an away client (SetQueuedNotifier)
+}
+
+// SetQueuedNotifier installs a callback told each time a call is kept for
+// a client that is away (the gateway sends a push notification). Safe for
+// concurrent use; the callback must not block.
+func (h *Hub) SetQueuedNotifier(f func(client, tool string)) {
+	h.mu.Lock()
+	h.onQueued = f
+	h.mu.Unlock()
+}
+
+func (h *Hub) noteQueued(client, tool string) {
+	h.mu.RLock()
+	f := h.onQueued
+	h.mu.RUnlock()
+	if f != nil {
+		f(client, tool)
+	}
 }
 
 // NewHub creates a hub over store.

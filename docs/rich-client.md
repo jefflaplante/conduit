@@ -3919,6 +3919,11 @@ Client-visible changes, in the order of the subsections below:
      token.
    - A resolved prompt leaves the catch-up buffer, and `approval_resolved`
      sent while the turn runs keeps the turn's order.
+   - A prompt still waiting after its turn has ended (approvals do not
+     hold a turn open) is shown to a live connection of the same
+     principal that opens the session later and was not shown it yet: a
+     mirror `command_response` with `approval_code` and `by` the asking
+     client (`rejoinPrompts`). Not once a "yes" has bound it.
 7. `history`: only JSON `false` omits history; `[]`, `true`, `null` and an
    absent field are unchanged.
 8. Mirror access: a member's mirror connection is re-checked against the

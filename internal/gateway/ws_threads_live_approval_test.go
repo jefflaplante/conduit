@@ -372,3 +372,70 @@ func TestLiveApproval_AnsweredFromNonLiveClient(t *testing.T) {
 		}
 	}
 }
+
+// A device that opens the session after the turn that asked has ended
+// (a tapped push notification) is shown the waiting prompt as a card with
+// its code, may answer it, and gets the result; a second open shows it no
+// second time; a member's connection and a prompt already bound are never
+// shown it.
+func TestLiveApproval_LateJoinerShownWaitingPrompt(t *testing.T) {
+	gw, store, _, reg := newApprovalTurnGateway(t, false)
+	sess, _ := store.GetOrCreateSession("u-a", "tui_u-a")
+	a, ra := liveRec(t, gw, "a", "u-a", "aegis-mac")
+	gw.handleWebSocketChat(context.Background(), a, &protocol.ChatMessage{SessionKey: sess.Key, RequestID: "r1", Text: "send it"})
+	code := reg.code(t)
+	waitForCond(t, "A's turn ended", func() bool { return len(ra.withRequest("stream_end", "r1")) == 1 })
+	if gw.liveTurns().get(sess.Key) != nil {
+		t.Fatal("the turn is still live")
+	}
+
+	b, rb := liveRec(t, gw, "b", "u-b", "aegis-iphone")
+	b.Watch(sess.Key)
+	gw.liveJoin(b, sess.Key)
+	waitForCond(t, "B shown the prompt", func() bool { return len(rb.approvalPrompts()) == 1 })
+	p := rb.approvalPrompts()[0]
+	if p["approval_code"] != code || p["mirror"] != true || p["by"] != "aegis-mac" || p["session_key"] != sess.Key {
+		t.Fatalf("late prompt = %v", p)
+	}
+	gw.liveJoin(b, sess.Key)
+	time.Sleep(50 * time.Millisecond)
+	if n := len(rb.approvalPrompts()); n != 1 {
+		t.Fatalf("prompt shown %d times", n)
+	}
+
+	gw.handleWebSocketChat(context.Background(), b, &protocol.ChatMessage{SessionKey: sess.Key, RequestID: "y1", Text: "yes " + code})
+	gw.approvals.Wait()
+	if reg.ran.Load() != 1 {
+		t.Fatalf("action ran %d times", reg.ran.Load())
+	}
+	waitForCond(t, "B result notice", func() bool { return len(rb.results(code)) == 1 })
+
+	c, rc := liveRec(t, gw, "c", "u-c", "aegis-ipad")
+	c.Watch(sess.Key)
+	gw.liveJoin(c, sess.Key)
+	time.Sleep(50 * time.Millisecond)
+	if n := len(rc.approvalPrompts()); n != 0 {
+		t.Fatalf("a settled prompt was shown to a newcomer: %d", n)
+	}
+}
+
+func TestApprovalAudience_JoinableSkipsOthersAndClosed(t *testing.T) {
+	var a approvalAudience
+	c := &Client{}
+	msg := &protocol.CommandResponse{Command: "approval", ApprovalCode: "K7Q2", Response: "APPROVAL NEEDED"}
+	a.remember("s1", principal.Owner.ID, "aegis-mac", msg)
+	open := map[string]bool{"K7Q2": true}
+	if got := a.joinable("s2", principal.Owner.ID, c, open); len(got) != 0 {
+		t.Fatal("shown in another session")
+	}
+	if got := a.joinable("s1", "m_kid", c, open); len(got) != 0 {
+		t.Fatal("shown to another principal")
+	}
+	if got := a.joinable("s1", principal.Owner.ID, c, map[string]bool{}); len(got) != 0 {
+		t.Fatal("shown after the manager let it go")
+	}
+	a.close("K7Q2")
+	if got := a.joinable("s1", principal.Owner.ID, c, open); len(got) != 0 {
+		t.Fatal("shown after a yes bound it")
+	}
+}

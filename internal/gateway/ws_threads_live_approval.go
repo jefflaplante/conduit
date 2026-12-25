@@ -36,6 +36,13 @@ type approvalAudience struct {
 type promptAudience struct {
 	clients map[*Client]bool
 	at      time.Time
+	// The prompt as it was first sent, for a live connection that opens
+	// the session after the turn that asked has ended (rejoin): nil until
+	// remembered, and forgotten once a "yes" binds the ticket.
+	prompt    *protocol.CommandResponse
+	key       string
+	principal string
+	by        string
 }
 
 func (g *Gateway) approvalAudience() *approvalAudience { return &g.liveAppr }
@@ -46,6 +53,11 @@ func (a *approvalAudience) add(code string, c *Client) {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	a.entryLocked(code).clients[c] = true
+}
+
+// entryLocked returns code's entry, made when missing. Callers hold a.mu.
+func (a *approvalAudience) entryLocked(code string) *promptAudience {
 	if a.byCode == nil {
 		a.byCode = map[string]*promptAudience{}
 	}
@@ -60,7 +72,48 @@ func (a *approvalAudience) add(code string, c *Client) {
 		pa = &promptAudience{clients: map[*Client]bool{}, at: now}
 		a.byCode[code] = pa
 	}
-	pa.clients[c] = true
+	return pa
+}
+
+// remember keeps a prompt so a live connection of the same principal that
+// opens the session later is shown it too (rejoinPrompts).
+func (a *approvalAudience) remember(key, principalID, by string, msg *protocol.CommandResponse) {
+	if msg == nil || msg.ApprovalCode == "" || key == "" {
+		return
+	}
+	cp := *msg
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	pa := a.entryLocked(msg.ApprovalCode)
+	pa.prompt, pa.key, pa.principal, pa.by = &cp, key, principalID, by
+}
+
+// close stops showing code's prompt to newcomers (a "yes" bound it); the
+// audience is kept for the result notice.
+func (a *approvalAudience) close(code string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if pa := a.byCode[code]; pa != nil {
+		pa.prompt = nil
+	}
+}
+
+// joinable returns the remembered prompts of session key for principal
+// that c has not been shown, marking c as shown them.
+func (a *approvalAudience) joinable(key, principalID string, c *Client, open map[string]bool) []*protocol.CommandResponse {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	var out []*protocol.CommandResponse
+	for code, pa := range a.byCode {
+		if pa.prompt == nil || pa.key != key || pa.principal != principalID || pa.clients[c] || !open[code] {
+			continue
+		}
+		cp := *pa.prompt
+		cp.Mirror, cp.By = true, pa.by
+		out = append(out, &cp)
+		pa.clients[c] = true
+	}
+	return out
 }
 
 // get returns the connections still open that were shown code's prompt.
@@ -114,9 +167,14 @@ func (g *Gateway) wsApprovalNotifier(client *Client, sessionKey string) approval
 		switch {
 		case n.Kind == approval.NoticePrompt && n.Code != "":
 			msg.ApprovalCode = n.Code
+			// Phones that are not in front hear about it (push.go).
+			g.pushApprovalPrompt(client.TurnPrincipal(), sessionKey, n)
 			if !n.ExpiresAt.IsZero() {
 				msg.ApprovalExpiresAt = n.ExpiresAt.UTC().Format(time.RFC3339)
 			}
+			// A device that opens the thread after the turn has ended
+			// (a tapped notification) is shown it too (rejoinPrompts).
+			g.approvalAudience().remember(sessionKey, client.TurnPrincipal().ID, client.ClientName(), msg)
 			if lt := g.liveTurns().get(sessionKey); lt != nil && lt.starter == client && lt.deliver(msg) {
 				return nil // numbered with the turn, mirrored and kept for catch-up
 			}
@@ -162,6 +220,35 @@ func (g *Gateway) sendPromptOutsideTurn(client *Client, key string, msg *protoco
 		cp.Mirror, cp.By = true, client.ClientName()
 		g.sendToClient(c, &cp)
 		aud.add(msg.ApprovalCode, c)
+	}
+}
+
+// rejoinPrompts shows c the approval prompts still waiting in session key
+// that it was not shown: a live connection that opens the session after
+// the turn that asked has ended (approvals do not hold a turn open), or
+// that was away while it ran, would otherwise see only the prompt's text
+// in the history and could not answer it with a card. Only the principal's
+// own connections that may answer it (approvalHeir), only tickets the
+// manager still holds, as mirror frames naming the asking client.
+func (g *Gateway) rejoinPrompts(c *Client, key string) {
+	if g.approvals == nil || c == nil || !c.LiveCapable() {
+		return
+	}
+	p := c.TurnPrincipal()
+	if !approvalHeir(c, p) {
+		return
+	}
+	open := map[string]bool{}
+	for _, t := range g.approvals.Pending(key) {
+		if t.Principal == p.ID && t.Source == wsApprovalSource {
+			open[t.Code] = true
+		}
+	}
+	if len(open) == 0 {
+		return
+	}
+	for _, msg := range g.approvalAudience().joinable(key, p.ID, c, open) {
+		g.sendToClient(c, msg)
 	}
 }
 
@@ -271,6 +358,7 @@ func (g *Gateway) liveApprovalResolved(r approval.Resolution) {
 	if t.Code == "" {
 		return
 	}
+	g.pushApprovalDone(t)
 	defer g.approvalAudience().drop(t.Code)
 	decision := resolvedDecision(r.Decision)
 	by := r.By
@@ -287,6 +375,7 @@ func (g *Gateway) liveApprovalBound(r approval.Resolution) {
 	if r.Ticket.Code == "" {
 		return
 	}
+	g.approvalAudience().close(r.Ticket.Code)
 	g.sendApprovalState(r.Ticket, approvalResolvedFrame(r.Ticket.SessionKey, r.Ticket.Code, protocol.ApprovalApproved, r.By, "", true))
 }
 

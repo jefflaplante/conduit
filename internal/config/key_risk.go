@@ -38,6 +38,7 @@ var riskSections = map[string]string{
 	"home":            "device control",
 	"cameras":         "security cameras and where their pictures come from",
 	"plugins":         "programs the gateway runs as agent tools (the owner edits it in the config file)",
+	"push":            "where notifications about your conversations are sent, and with which Apple credential (the owner edits it in the config file)",
 }
 
 // riskKeySubstrings mark a key anywhere in a path.
