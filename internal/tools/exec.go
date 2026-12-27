@@ -78,7 +78,8 @@ func (t *ExecTool) Description() string {
 		"Runs in the workspace directory unless `cwd` is set; state (cd, env vars) does not persist between calls. " +
 		"Pass a longer `timeout` for long builds or tests. " +
 		"Output over 256KB keeps the head and tail only, so filter noisy commands (grep, head, tail). " +
-		"Prefer Read/Glob/Edit over cat/find/sed for files."
+		"Prefer Read/Glob/Edit over cat/find/sed for files. " +
+		"A command that deletes files outside /tmp waits for the owner's approval: the call returns NOT RUN YET."
 }
 
 func (t *ExecTool) Parameters() map[string]interface{} {
@@ -194,6 +195,19 @@ func (t *ExecTool) Execute(ctx context.Context, args map[string]interface{}) (*t
 				"Read the current config with Gateway action=config raw=true",
 			}), nil
 	}
+
+	// A command that deletes files waits for the owner's yes.
+	if res := t.deleteApproval(ctx, command, cwd, args); res != nil {
+		return res, nil
+	}
+
+	return t.run(ctx, command, cwd, args)
+}
+
+// run executes a command that passed every check of Execute. args holds the
+// call's optional `timeout`.
+func (t *ExecTool) run(ctx context.Context, command, cwd string, args map[string]interface{}) (*types.ToolResult, error) {
+	logged := approvalgate.RedactCommand(command)
 
 	// Audit log: command execution start
 	startTime := time.Now()

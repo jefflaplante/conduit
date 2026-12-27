@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"conduit/internal/approval"
 	"conduit/internal/tools/types"
 )
 
@@ -404,7 +405,8 @@ func TestCronToolHeartbeatDisable(t *testing.T) {
 
 	tool := NewCronTool(services)
 
-	ctx := context.Background()
+	// A scheduled job is not asked first; a live turn is (cron_confirm.go).
+	ctx := approval.WithNonInteractive(context.Background(), "cron")
 	args := map[string]interface{}{
 		"action": "heartbeat_disable",
 	}

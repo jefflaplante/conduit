@@ -7,6 +7,7 @@ import (
 
 	"conduit/internal/ai"
 	"conduit/internal/redact"
+	"conduit/internal/tools/types"
 )
 
 // The turn ledger is the gateway's own record of the tool calls a turn made
@@ -136,10 +137,19 @@ func ledgerRecord(r *ExecutionResult) (ai.ToolRecord, bool) {
 		if rec.Err == "" {
 			rec.Err = "failed"
 		}
+	case awaitingApproval(r.Result):
+		// Nothing has happened yet, so it backs no "I deleted it".
+		rec.Err = "not run yet, awaiting the owner's approval"
 	default:
 		rec.OK = true
 	}
 	return rec, true
+}
+
+// awaitingApproval reports a call that only registered a request with
+// approvalgate: the operation itself has not run.
+func awaitingApproval(res *types.ToolResult) bool {
+	return res.Data["approval_status"] == "pending" && strings.HasPrefix(res.Content, "NOT RUN YET")
 }
 
 // appendLedger adds a round's results to the turn's ledger.

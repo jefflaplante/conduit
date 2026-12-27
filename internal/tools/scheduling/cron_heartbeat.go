@@ -119,17 +119,27 @@ func (t *CronTool) disableHeartbeatJobs(ctx context.Context, args map[string]int
 		}, nil
 	}
 
-	allJobs := t.services.Gateway.ListJobs()
+	var jobs []*types.SchedulerJob
+	for _, job := range t.services.Gateway.ListJobs() {
+		if isHeartbeatJob(job) && job.Enabled {
+			jobs = append(jobs, job)
+		}
+	}
+	if len(jobs) == 0 {
+		return t.disableJobs(nil)
+	}
+	return t.confirmJobs(ctx, "Disable", jobs, func() (*types.ToolResult, error) { return t.disableJobs(jobs) })
+}
+
+// disableJobs disables the given heartbeat jobs and reports each failure.
+func (t *CronTool) disableJobs(jobs []*types.SchedulerJob) (*types.ToolResult, error) {
 	var disabledCount int
 	var errors []string
-
-	for _, job := range allJobs {
-		if isHeartbeatJob(job) && job.Enabled {
-			if err := t.services.Gateway.DisableJob(job.ID); err != nil {
-				errors = append(errors, fmt.Sprintf("Failed to disable %s: %v", job.ID, err))
-			} else {
-				disabledCount++
-			}
+	for _, job := range jobs {
+		if err := t.services.Gateway.DisableJob(job.ID); err != nil {
+			errors = append(errors, fmt.Sprintf("Failed to disable %s: %v", job.ID, err))
+		} else {
+			disabledCount++
 		}
 	}
 

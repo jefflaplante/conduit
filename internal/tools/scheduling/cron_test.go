@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	"conduit/internal/approval"
 	"conduit/internal/tools/types"
 
 	"github.com/stretchr/testify/assert"
@@ -428,7 +429,7 @@ func TestCronToolListJobs(t *testing.T) {
 func TestCronToolCancelJob(t *testing.T) {
 	t.Run("missing gateway service", func(t *testing.T) {
 		tool := NewCronTool(&types.ToolServices{Gateway: nil})
-		ctx := context.Background()
+		ctx := approval.WithNonInteractive(context.Background(), "cron") // not asked first, see cron_confirm.go
 
 		result, err := tool.Execute(ctx, map[string]interface{}{
 			"action": "cancel",
@@ -443,7 +444,7 @@ func TestCronToolCancelJob(t *testing.T) {
 	t.Run("missing jobId", func(t *testing.T) {
 		mockGw := &fullMockGatewayService{}
 		tool := NewCronTool(&types.ToolServices{Gateway: mockGw})
-		ctx := context.Background()
+		ctx := approval.WithNonInteractive(context.Background(), "cron") // not asked first, see cron_confirm.go
 
 		result, err := tool.Execute(ctx, map[string]interface{}{
 			"action": "cancel",
@@ -461,7 +462,7 @@ func TestCronToolCancelJob(t *testing.T) {
 			},
 		}
 		tool := NewCronTool(&types.ToolServices{Gateway: mockGw})
-		ctx := context.Background()
+		ctx := approval.WithNonInteractive(context.Background(), "cron") // not asked first, see cron_confirm.go
 
 		result, err := tool.Execute(ctx, map[string]interface{}{
 			"action": "cancel",
@@ -477,7 +478,7 @@ func TestCronToolCancelJob(t *testing.T) {
 	t.Run("cancel failure", func(t *testing.T) {
 		mockGw := &fullMockGatewayService{cancelErr: errors.New("cancel failed")}
 		tool := NewCronTool(&types.ToolServices{Gateway: mockGw})
-		ctx := context.Background()
+		ctx := approval.WithNonInteractive(context.Background(), "cron") // not asked first, see cron_confirm.go
 
 		result, err := tool.Execute(ctx, map[string]interface{}{
 			"action": "cancel",
@@ -626,7 +627,7 @@ func TestCronToolEnableJob(t *testing.T) {
 func TestCronToolDisableJob(t *testing.T) {
 	t.Run("missing gateway service", func(t *testing.T) {
 		tool := NewCronTool(&types.ToolServices{Gateway: nil})
-		ctx := context.Background()
+		ctx := approval.WithNonInteractive(context.Background(), "cron") // not asked first, see cron_confirm.go
 
 		result, err := tool.Execute(ctx, map[string]interface{}{
 			"action": "disable",
@@ -641,7 +642,7 @@ func TestCronToolDisableJob(t *testing.T) {
 	t.Run("missing jobId", func(t *testing.T) {
 		mockGw := &fullMockGatewayService{}
 		tool := NewCronTool(&types.ToolServices{Gateway: mockGw})
-		ctx := context.Background()
+		ctx := approval.WithNonInteractive(context.Background(), "cron") // not asked first, see cron_confirm.go
 
 		result, err := tool.Execute(ctx, map[string]interface{}{
 			"action": "disable",
@@ -659,7 +660,7 @@ func TestCronToolDisableJob(t *testing.T) {
 			},
 		}
 		tool := NewCronTool(&types.ToolServices{Gateway: mockGw})
-		ctx := context.Background()
+		ctx := approval.WithNonInteractive(context.Background(), "cron") // not asked first, see cron_confirm.go
 
 		result, err := tool.Execute(ctx, map[string]interface{}{
 			"action": "disable",
@@ -675,7 +676,7 @@ func TestCronToolDisableJob(t *testing.T) {
 	t.Run("disable failure", func(t *testing.T) {
 		mockGw := &fullMockGatewayService{disableErr: errors.New("disable failed")}
 		tool := NewCronTool(&types.ToolServices{Gateway: mockGw})
-		ctx := context.Background()
+		ctx := approval.WithNonInteractive(context.Background(), "cron") // not asked first, see cron_confirm.go
 
 		result, err := tool.Execute(ctx, map[string]interface{}{
 			"action": "disable",
@@ -1020,7 +1021,7 @@ func TestCronToolHeartbeatDisableWithErrors(t *testing.T) {
 		failJobID: "heartbeat_main",
 	}
 	tool := NewCronTool(&types.ToolServices{Gateway: mockGw})
-	ctx := context.Background()
+	ctx := approval.WithNonInteractive(context.Background(), "cron") // not asked first, see cron_confirm.go
 
 	result, err := tool.Execute(ctx, map[string]interface{}{
 		"action": "heartbeat_disable",
