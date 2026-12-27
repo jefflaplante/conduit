@@ -576,17 +576,17 @@ func (o *OpenAIProvider) convertMessagesToOpenAI(messages []ChatMessage) []map[s
 					})
 				}
 			}
-			if msg.Content != "" {
+			if text := msg.PromptText(); text != "" {
 				contentBlocks = append(contentBlocks, map[string]interface{}{
 					"type": "text",
-					"text": msg.Content,
+					"text": text,
 				})
 			}
 			if len(contentBlocks) > 0 {
 				converted["content"] = contentBlocks
 			}
 		} else {
-			converted["content"] = msg.Content
+			converted["content"] = msg.PromptText()
 		}
 		result = append(result, converted)
 	}

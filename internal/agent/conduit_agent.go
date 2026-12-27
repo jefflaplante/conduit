@@ -40,7 +40,6 @@ type ConduitAgentWithIntegration struct {
 	capabilities     AgentCapabilities
 	promptScaling    *config.PromptScalingConfig
 	timezone         string
-	runtimeChannel   string
 	tools            []ai.Tool
 	workspaceContext *workspace.WorkspaceContext
 	summaryManager   *workspace.SummaryManager
@@ -85,7 +84,6 @@ func NewConduitAgentWithIntegration(
 		capabilities:     cfg.Capabilities,
 		promptScaling:    &cfg.PromptScaling,
 		timezone:         cfg.Timezone,
-		runtimeChannel:   cfg.RuntimeChannel,
 		quietHours:       cfg.QuietHours,
 		tools:            tools,
 		workspaceContext: workspaceContext,
@@ -117,7 +115,6 @@ func (a *ConduitAgentWithIntegration) newPromptBuilder() *PromptBuilder {
 		a.modelAliases,
 		a.promptScaling,
 		a.timezone,
-		a.runtimeChannel,
 		a.brainService,
 	)
 	pb.sectionParams.QuietHours = a.quietHours // conduit-31jg.60
@@ -166,6 +163,11 @@ func (a *ConduitAgentWithIntegration) BuildSystemPrompt(ctx context.Context, ses
 
 	// Build cache key from factors that affect prompt content
 	cacheKey := a.buildPromptCacheKey(session, isOAuth)
+	// The Runtime section names the model the turn is routed to, which can
+	// change without the session (a new default, a provider change).
+	if model := ai.TurnModel(ctx); model != "" {
+		cacheKey += ":m=" + model
+	}
 	// A member's prompt is a different prompt: never serve one from the
 	// other's cache entry (multi-user phase 1).
 	if m := memberFor(ctx, session); m.IsMember() {
@@ -575,7 +577,6 @@ func (a *ConduitAgentWithIntegration) UpdateConfiguration(cfg AgentConfig) error
 	a.capabilities = cfg.Capabilities
 	a.promptScaling = &cfg.PromptScaling
 	a.timezone = cfg.Timezone
-	a.runtimeChannel = cfg.RuntimeChannel
 	a.quietHours = cfg.QuietHours
 
 	// Rebuild prompt builder with new configuration

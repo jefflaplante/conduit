@@ -52,7 +52,7 @@ func (t *MemorySearchTool) Name() string {
 }
 
 func (t *MemorySearchTool) Description() string {
-	return "Search across memory files using hybrid vector (semantic) and FTS5 (keyword) matching"
+	return "Search memory in one call: Brain entries, MEMORY.md and memory/*.md, and past session messages (semantic and keyword matching)"
 }
 
 func (t *MemorySearchTool) Parameters() map[string]interface{} {

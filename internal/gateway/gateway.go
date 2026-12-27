@@ -323,10 +323,9 @@ func New(cfg *config.Config) (*Gateway, error) {
 			Heartbeats:        cfg.Agent.Capabilities.Heartbeats,
 			SilentReplies:     cfg.Agent.Capabilities.SilentReplies,
 		},
-		PromptScaling:  cfg.Agent.PromptScaling,
-		Timezone:       cfg.Timezone,
-		RuntimeChannel: deriveRuntimeChannel(cfg.Channels),
-		QuietHours:     promptQuietHours(cfg), // conduit-31jg.60
+		PromptScaling: cfg.Agent.PromptScaling,
+		Timezone:      cfg.Timezone,
+		QuietHours:    promptQuietHours(cfg), // conduit-31jg.60
 	}
 
 	// Use the integrated agent system (tools will be set after gateway is created)

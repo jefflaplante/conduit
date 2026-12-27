@@ -28,7 +28,7 @@ const (
 const toolResultTrimMarker = "\n\n[... tool result truncated to fit the model context window (conduit-31jg.18)]"
 
 func estimateChatMessageChars(m ChatMessage) int {
-	n := len(m.Role) + len(m.Content) + 10
+	n := len(m.Role) + len(m.PromptText()) + 10
 	for _, tc := range m.ToolCalls {
 		n += len(tc.ID) + len(tc.Name) + 20
 		if b, err := json.Marshal(tc.Args); err == nil {

@@ -29,13 +29,16 @@ func (t *MessageTool) Description() string {
 	return "Send messages via configured channels (Telegram, Discord, etc.). Use action=\"status\" to discover available channels and targets."
 }
 
+// Parameters lists only what Execute can do. The react, delete and edit
+// actions are not implemented, and no channel reads the silent, asVoice and
+// effectId options, so none of them is offered to the model.
 func (t *MessageTool) Parameters() map[string]interface{} {
 	return map[string]interface{}{
 		"type": "object",
 		"properties": map[string]interface{}{
 			"action": map[string]interface{}{
 				"type":        "string",
-				"enum":        []string{"send", "broadcast", "react", "delete", "edit", "status"},
+				"enum":        []string{"send", "broadcast", "status"},
 				"description": "Action to perform",
 				"default":     "send",
 			},
@@ -52,31 +55,9 @@ func (t *MessageTool) Parameters() map[string]interface{} {
 				"type":        "string",
 				"description": "Message content to send",
 			},
-			"messageId": map[string]interface{}{
-				"type":        "string",
-				"description": "Message ID for delete/edit/react actions",
-			},
-			"emoji": map[string]interface{}{
-				"type":        "string",
-				"description": "Emoji for react action",
-			},
-			"silent": map[string]interface{}{
-				"type":        "boolean",
-				"description": "Send message silently (no notification)",
-				"default":     false,
-			},
-			"asVoice": map[string]interface{}{
-				"type":        "boolean",
-				"description": "Send as voice message (Telegram)",
-				"default":     false,
-			},
 			"replyTo": map[string]interface{}{
 				"type":        "string",
 				"description": "Message ID to reply to",
-			},
-			"effectId": map[string]interface{}{
-				"type":        "string",
-				"description": "Message effect ID (e.g., invisible-ink, balloons)",
 			},
 			"imagePath": map[string]interface{}{
 				"type":        "string",
@@ -142,17 +123,6 @@ func (t *MessageTool) GetUsageExamples() []types.ToolExample {
 			Expected: "Sends message as a reply to message ID 12345",
 		},
 		{
-			Name:        "Send voice message",
-			Description: "Send a message as voice using text-to-speech",
-			Args: map[string]interface{}{
-				"action":  "send",
-				"target":  "telegram",
-				"message": "This will be converted to voice message.",
-				"asVoice": true,
-			},
-			Expected: "Converts text to speech and sends as voice message",
-		},
-		{
 			Name:        "Broadcast to multiple channels",
 			Description: "Send the same message to multiple targets",
 			Args: map[string]interface{}{
@@ -203,7 +173,6 @@ func (t *MessageTool) GetSchemaHints() map[string]schema.SchemaHints {
 			ValidationHints: []string{
 				"'send' for single target, 'broadcast' for multiple",
 				"'status' to check channel connectivity",
-				"'react', 'delete', 'edit' not yet implemented",
 			},
 		},
 		"target": {
@@ -238,30 +207,6 @@ func (t *MessageTool) GetSchemaHints() map[string]schema.SchemaHints {
 				"Markdown formatting supported for most channels",
 				"Keep messages concise for best delivery",
 				"Empty messages not allowed",
-			},
-		},
-		"emoji": {
-			Examples: []interface{}{"👍", "❤️", "😂", "🤔", "💡", "✅", "👀"},
-			ValidationHints: []string{
-				"Unicode emoji for react action",
-				"Single emoji characters work best",
-				"Some channels may not support all emoji reactions",
-			},
-		},
-		"effectId": {
-			Examples: []interface{}{"invisible-ink", "balloons", "confetti", "heart"},
-			ValidationHints: []string{
-				"Telegram-specific message effects",
-				"Not all clients support effects",
-				"Effects may not work in all chat types",
-			},
-		},
-		"messageId": {
-			Examples: []interface{}{"12345", "987654321"},
-			ValidationHints: []string{
-				"Numeric message ID from channel",
-				"Required for react, delete, edit actions",
-				"Must be a valid message ID that exists in the channel",
 			},
 		},
 		"replyTo": {

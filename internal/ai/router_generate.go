@@ -38,7 +38,7 @@ func (r *Router) generateResponse(ctx context.Context, session *sessions.Session
 	// Build system prompt using agent system
 	var systemBlocks []SystemBlock
 	if r.agentSystem != nil {
-		blocks, err := r.agentSystem.BuildSystemPrompt(ctx, session)
+		blocks, err := r.agentSystem.BuildSystemPrompt(r.withTurnModel(ctx, providerName, model), session)
 		if err != nil {
 			return nil, fmt.Errorf("failed to build system prompt: %w", err)
 		}
@@ -149,7 +149,7 @@ func (r *Router) generateResponseWithToolsLocked(ctx context.Context, session *s
 	// Build system prompt using agent system
 	var systemBlocks []SystemBlock
 	if r.agentSystem != nil {
-		blocks, err := r.agentSystem.BuildSystemPrompt(ctx, session)
+		blocks, err := r.agentSystem.BuildSystemPrompt(r.withTurnModel(ctx, providerName, modelOverride), session)
 		if err != nil {
 			chainErr = fmt.Errorf("failed to build system prompt: %w", err)
 			return nil, chainErr

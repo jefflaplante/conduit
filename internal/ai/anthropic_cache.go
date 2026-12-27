@@ -91,8 +91,12 @@ func markMessageBreakpoint(msg *models.Message, cc *models.CacheControl) bool {
 //     blocks after it (timestamp etc.) are outside the cached prefix
 //  3. the LAST message — rolling breakpoint, so each tool-loop round trip
 //     reads everything the previous one wrote (CacheHistory)
-//  4. an anchor HistoryBreakpointInterval messages back, a second read
-//     point when a round adds more than the ~20-block lookback (CacheHistory)
+//  4. an anchor (CacheHistory): on a turn's first request the message
+//     before the last, the end of the history the next turn sends again
+//     (the last message carries this turn's context and is never sent the
+//     same way twice); in the tool loop HistoryBreakpointInterval messages
+//     back, a second read point when a round adds more than the ~20-block
+//     lookback
 //
 // Each is placed only when the estimated prefix up to it (tools → system →
 // messages, in API order) reaches the model's minimum cacheable length.
@@ -161,9 +165,22 @@ func (a *AnthropicProvider) addCacheBreakpoints(
 		interval = 6
 	}
 	anchor := last - interval
+	if !endsInToolResult(messages[last]) {
+		anchor = last - 1
+	}
 	if anchor >= 0 && msgPrefix[anchor] >= minTokens && canMark() {
 		if markMessageBreakpoint(&messages[anchor], cacheControl) {
 			used++
 		}
 	}
+}
+
+// endsInToolResult reports whether msg carries the results of a tool round.
+func endsInToolResult(msg models.Message) bool {
+	for _, b := range msg.Blocks {
+		if b.Type == models.BlockToolResult {
+			return true
+		}
+	}
+	return false
 }

@@ -31,7 +31,15 @@
           "role": "user"
         },
         {
-          "content": "\u003clen=1809 sha256=36e9237c138c90f1 prefix=\"answer 2 history filler history filler h\"\u003e",
+          "content": [
+            {
+              "cache_control": {
+                "type": "ephemeral"
+              },
+              "text": "\u003clen=1809 sha256=36e9237c138c90f1 prefix=\"answer 2 history filler history filler h\"\u003e",
+              "type": "text"
+            }
+          ],
           "role": "assistant"
         },
         {
@@ -125,7 +133,15 @@
           "role": "user"
         },
         {
-          "content": "\u003clen=1809 sha256=36e9237c138c90f1 prefix=\"answer 2 history filler history filler h\"\u003e",
+          "content": [
+            {
+              "cache_control": {
+                "type": "ephemeral"
+              },
+              "text": "\u003clen=1809 sha256=36e9237c138c90f1 prefix=\"answer 2 history filler history filler h\"\u003e",
+              "type": "text"
+            }
+          ],
           "role": "assistant"
         },
         {

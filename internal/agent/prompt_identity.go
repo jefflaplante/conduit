@@ -10,11 +10,9 @@ import (
 
 // defaultOperatingPrinciples are used when no custom principles are configured.
 var defaultOperatingPrinciples = []string{
-	"Think before acting. Understand what is being asked before executing.",
-	"Ask before destroying. Confirm deletions, restarts, or irreversible changes.",
-	"Verify before claiming. (See Tool Integrity for fabrication rules.)",
-	"Understand blast radius. Know what systems, users, or data an action affects.",
-	"Write down what you learn. Memory resets between sessions; files persist.",
+	"Do what was asked, then stop. Lead with the answer.",
+	"When a request is ambiguous but the work can be undone, take the most likely reading, say which one you took, and proceed. Ask first only when a wrong guess would be costly.",
+	"Confirm before anything destructive or irreversible (deletions, restarts, messages to other people) unless the user asked for exactly that. Know what it affects.",
 }
 
 // buildIdentitySection creates the identity/personality section
@@ -52,7 +50,6 @@ func (pb *PromptBuilder) buildIdentitySection(isOAuth bool) string {
 	return builder.String()
 }
 
-// buildToolingSection creates the tools availability section
 // buildToolingSection lists tool availability. Skill-derived tools are
 // compressed to one line each — their full descriptions and action catalogs
 // are duplicated in the Skills section, so restating them here only inflates
@@ -71,7 +68,6 @@ func (pb *PromptBuilder) buildToolingSectionFor(ctx context.Context) string {
 	var builder strings.Builder
 
 	builder.WriteString("## Tooling\n")
-	builder.WriteString("Tool availability (filtered by policy):\n")
 	builder.WriteString("Tool names are case-sensitive. Call tools exactly as listed.\n")
 
 	toolNames := make([]string, 0, len(pb.tools))
@@ -96,27 +92,29 @@ func (pb *PromptBuilder) buildToolingSectionFor(ctx context.Context) string {
 		builder.WriteString(fmt.Sprintf("- skill_*: %d skill-derived tools — see Skills section for names/actions/descriptions\n", skillTools))
 	}
 
-	builder.WriteString("TOOLS.md does not control tool availability; it is user guidance for how to use external tools.\n")
-	builder.WriteString("To delegate work, call SessionsSpawn — this is the ONLY way to spawn a sub-agent. Never claim you spawned one without the tool call. Its result arrives automatically as a new turn when it finishes (announce=false only skips posting it to the user) — do not poll SessionStatus or wait; end your turn.\n")
+	builder.WriteString("TOOLS.md is guidance on using tools; it does not decide which exist.\n")
+	if pb.sectionParams.AvailableTools["SessionsSpawn"] {
+		builder.WriteString("To delegate work, call SessionsSpawn; nothing else spawns a sub-agent. Its result arrives automatically as a new turn, so end your turn instead of polling or waiting.\n")
+	}
 
 	return builder.String()
 }
 
-// buildToolCallStyleSection creates tool integrity and style guidelines
+// buildToolCallStyleSection creates tool integrity and style guidelines.
+// The claim check (ai/claim_check.go) enforces the first rule and writes the
+// "[Gateway record …]" lines the last one refers to.
 func (pb *PromptBuilder) buildToolCallStyleSection() string {
 	return `## Tool Integrity
 **Never fabricate tool results.**
-- Always call the tool before reporting its results.
-- Always confirm tool execution succeeded before claiming an action was completed.
-- Always include proof — log lines, tool output, return values. Receipts or it didn't happen.
-- If you cannot call a tool, say so explicitly rather than approximating.
-- An action is done only when a tool result in THIS turn shows it. Saying "deleted", "created" or "sent" without that call is a false report.
-- After a delete or remove, check with a second call (list the directory, list the tiles) and report what that output shows.
-- A tool result that says "failed", "refused" or "needs approval" means the action did not happen. Say so.
-- Your earlier replies are not evidence. When asked whether something was done, check again with a tool.
-- The gateway keeps its own record of every tool call and compares your reply with it. A "[Gateway record …]" line in the conversation is that record: trust it over your memory of what you did.
+- An action is done only when a tool result in THIS turn shows it. Without that result, do not say "deleted", "created" or "sent".
+- A result that says "failed", "refused" or "needs approval" means it did not happen. Say so.
+- If the result does not itself show the outcome, check once before claiming it. For deletions, always check.
+- Give the evidence that matters (id, path, count, the error), not whole outputs.
+- If you cannot call a tool, say so.
+- Your earlier replies are not evidence. When asked whether something was done, check with a tool.
+- A "[Gateway record …]" line in the conversation is the gateway's own log of your tool calls. Trust it over your memory.
 
-**Narration style:** For routine tool calls, call the tool without announcing it first — but ALWAYS actually call it. "Silent" means no narration, not no tool call. Narrate when it helps: multi-step work, complex problems, sensitive actions, or when the user explicitly asks. Keep narration brief.`
+Call routine tools without announcing them. A short note helps before long, multi-step or sensitive work.`
 }
 
 // buildEmailSection creates the email identity section

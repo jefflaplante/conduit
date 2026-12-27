@@ -120,7 +120,7 @@ func (pb *PromptBuilder) buildSectionListWithParams(ctx context.Context, session
 		// P1 — Critical: identity and runtime facts (never dropped)
 		{name: "Identity", priority: 1, build: func() string { return pb.buildIdentitySection(isOAuth) }},
 		{name: "Runtime", priority: 1, build: func() string {
-			return buildRuntimeSection(params, pb.buildRuntimeInfo(session))
+			return buildRuntimeSection(params, pb.buildRuntimeInfo(ctx, session))
 		}},
 		{name: "Wake Context", priority: 1, dynamic: true, build: func() string { return buildWakeContextSection(wakeSource) }},
 		{name: "Topic", priority: 1, dynamic: true, build: func() string { return buildTopicSection(topicPrompt) }}, // conduit-43vk
@@ -130,9 +130,7 @@ func (pb *PromptBuilder) buildSectionListWithParams(ctx context.Context, session
 
 		// P2 — Grounding data: project context, memory, tool availability (reference)
 		{name: "Project Context", priority: 2, build: func() string { return pb.buildWorkspaceContextSection(ctx, session) }},
-		{name: "Memory Recall", priority: 2, build: func() string { return buildMemorySection(params) }},
-		{name: "Memory Persistence", priority: 2, build: func() string { return buildMemoryPersistenceSection(params) }},
-		{name: "Brain", priority: 2, build: func() string { return buildBrainSection(params) }},
+		{name: "Memory", priority: 2, build: func() string { return buildMemorySection(params) }},
 		{name: "Situation Awareness", priority: 2, dynamic: true, build: func() string {
 			return pb.buildSituationAwareness(ctx, params)
 		}},
@@ -149,7 +147,7 @@ func (pb *PromptBuilder) buildSectionListWithParams(ctx context.Context, session
 		{name: "Workspace", priority: 2, build: func() string { return pb.buildWorkspaceSection() }},
 
 		// P3 — Behavioral rules: how to use tools, error handling, safety
-		{name: "Tool Strategy", priority: 3, build: func() string { return buildToolStrategySection(params.IsMinimal) }},
+		{name: "Tool Strategy", priority: 3, build: func() string { return buildToolStrategySection(params) }},
 		{name: "Tool Integrity", priority: 3, build: func() string { return pb.buildToolCallStyleSection() }},
 		{name: "Error Recovery", priority: 3, build: func() string { return buildErrorRecoverySection(params.IsMinimal) }},
 		{name: "Safety", priority: 3, build: func() string { return buildSafetySection(params.IsMinimal) }},
@@ -163,18 +161,16 @@ func (pb *PromptBuilder) buildSectionListWithParams(ctx context.Context, session
 		{name: "MQTT/IoT", priority: 3, build: func() string { return buildMQTTSection(params) }},
 		{name: "Reply Tags", priority: 3, build: func() string { return buildReplyTagsSection(params.IsMinimal) }},
 		{name: "Model Aliases", priority: 3, build: func() string { return buildModelAliasesSection(params) }},
-		{name: "Docs", priority: 3, build: func() string { return buildDocsSection(params) }},
 
-		// P4 — Nice-to-have: cosmetic features, CLI reference
+		// P4 — Nice-to-have
 		{name: "Silent Replies", priority: 4, build: func() string { return buildSilentRepliesSection(params.IsMinimal) }},
 		{name: "Voice/TTS", priority: 4, build: func() string { return buildVoiceSection(params) }},
-		{name: "Reactions", priority: 4, build: func() string { return buildReactionsSection(params) }},
-		{name: "Conduit CLI", priority: 4, build: func() string { return buildConduitCLISection(params.IsMinimal) }},
 		{name: "Gateway Actions", priority: 4, build: func() string { return buildSelfUpdateSection(params) }},
-		// P4 (LAST) — Time Context. Sections flagged dynamic (this one, Wake
-		// Context, Situation Awareness) render in the trailing dynamic system
-		// block, after the cache breakpoint (conduit-31jg.14). Every other
-		// section must stay byte-stable between requests.
+		// Sections flagged dynamic (Time Context, Wake Context, Topic,
+		// Display, Situation Awareness) form the dynamic block, which the
+		// router sends with the current user message, after the history
+		// (ai/turn_context.go). Every other section must stay byte-stable
+		// between requests.
 		{name: "Time Context", priority: 4, dynamic: true, build: func() string {
 			return buildTimeContextSection(params)
 		}},

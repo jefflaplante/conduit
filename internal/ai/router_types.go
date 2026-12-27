@@ -108,6 +108,11 @@ type ChatMessage struct {
 	// one the user typed. In-memory only; providers ignore it. Used so goal
 	// extraction never mistakes one for the user's request (conduit-31jg.87).
 	Injected bool `json:"-"`
+	// TurnContext is the agent's per-turn context (clock, wake source,
+	// display, situation) on the current user message. Providers send it in
+	// front of Content (PromptText); it is kept apart so that code reading
+	// Content still sees only what the user wrote. See turn_context.go.
+	TurnContext string `json:"-"`
 }
 
 // Attachment represents media content attached to a message (e.g., images from Telegram).

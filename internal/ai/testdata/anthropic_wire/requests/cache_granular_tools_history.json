@@ -35,19 +35,19 @@
           "role": "assistant"
         },
         {
+          "content": "\u003clen=1811 sha256=198346d40ab650de prefix=\"question 3 history filler history filler\"\u003e",
+          "role": "user"
+        },
+        {
           "content": [
             {
               "cache_control": {
                 "type": "ephemeral"
               },
-              "text": "\u003clen=1811 sha256=198346d40ab650de prefix=\"question 3 history filler history filler\"\u003e",
+              "text": "\u003clen=1809 sha256=f81cf1faa58c0c73 prefix=\"answer 3 history filler history filler h\"\u003e",
               "type": "text"
             }
           ],
-          "role": "user"
-        },
-        {
-          "content": "\u003clen=1809 sha256=f81cf1faa58c0c73 prefix=\"answer 3 history filler history filler h\"\u003e",
           "role": "assistant"
         },
         {
@@ -148,19 +148,19 @@
           "role": "assistant"
         },
         {
+          "content": "\u003clen=1811 sha256=198346d40ab650de prefix=\"question 3 history filler history filler\"\u003e",
+          "role": "user"
+        },
+        {
           "content": [
             {
               "cache_control": {
                 "type": "ephemeral"
               },
-              "text": "\u003clen=1811 sha256=198346d40ab650de prefix=\"question 3 history filler history filler\"\u003e",
+              "text": "\u003clen=1809 sha256=f81cf1faa58c0c73 prefix=\"answer 3 history filler history filler h\"\u003e",
               "type": "text"
             }
           ],
-          "role": "user"
-        },
-        {
-          "content": "\u003clen=1809 sha256=f81cf1faa58c0c73 prefix=\"answer 3 history filler history filler h\"\u003e",
           "role": "assistant"
         },
         {

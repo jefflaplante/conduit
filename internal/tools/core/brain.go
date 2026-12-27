@@ -74,8 +74,7 @@ StoreBulk, so reference docs can publish facts without explicit tool calls.
 Typical Workflow:
 1. Store important facts as they come up (tier=working for session-scoped, tier=longterm for persistent)
 2. Use recall to find relevant facts when answering questions
-3. Use push/pop/peek for temporary scratchpad notes during multi-step reasoning
-4. Consolidate at session end to promote valuable working memory to LTM`
+3. Use push/pop/peek for temporary scratchpad notes during multi-step reasoning`
 }
 
 func (t *BrainTool) Parameters() map[string]interface{} {

@@ -13,61 +13,29 @@ func buildMessagingSection(params *SectionParams) string {
 
 	var builder strings.Builder
 	builder.WriteString(`## Messaging
-- Reply in current session → automatically routes to the source channel (Signal, Telegram, etc.)
-- Cross-session messaging → use sessions_send(sessionKey, message)
-- Never use exec/curl for provider messaging; Conduit handles all routing internally.
+- Your reply goes to the channel the message came from. Conduit does all routing; never send to a messaging provider with curl or a script.
 `)
-
-	if params.AvailableTools["StatusUpdate"] {
-		builder.WriteString(`
-### Progress Updates
-During multi-step or long-running tasks, use StatusUpdate to keep the user informed:
-- At major phases: "Searching codebase for authentication files..."
-- After findings: "Found 5 matching files, analyzing patterns..."
-- When pivoting: "Initial search found nothing, trying broader query..."
-Keep updates concise (1 sentence). Don't spam — roughly every 3-5 tool calls or when something meaningful happens.
-`)
+	if params.AvailableTools["SessionsSend"] {
+		builder.WriteString("- SessionsSend writes to another session.\n")
 	}
-
 	if params.AvailableTools["Message"] {
-		channelOptions := strings.Join(SupportedChannels, "|")
-		if len(params.MessageChannels) > 0 {
-			channelOptions = strings.Join(params.MessageChannels, "|")
-		}
-
-		builder.WriteString(fmt.Sprintf(`
-### message tool
-- Use %cmessage%c for proactive sends + channel actions (polls, reactions, etc.).
-- For %caction=send%c, include %ctarget%c and %cmessage%c.
-- If multiple channels are configured, pass %cchannel%c (%s).
-- If you use %cmessage%c (%caction=send%c) to deliver your user-visible reply, respond with ONLY: %s (avoid duplicate replies).
-`, '`', '`', '`', '`', '`', '`', '`', '`', '`', '`', channelOptions, '`', '`', '`', '`', SILENT_REPLY_TOKEN))
-
-		if params.InlineButtons {
-			builder.WriteString("- Inline buttons supported. Use `action=send` with `buttons=[[{text,callback_data}]]` (callback_data routes back as a user message).\n")
-		}
+		builder.WriteString(fmt.Sprintf("- Message is for proactive sends and other chats, not for this reply. If you did deliver your reply with it, respond with ONLY: %s\n", SILENT_REPLY_TOKEN))
 	}
-
-	builder.WriteString("\n")
+	if params.AvailableTools["StatusUpdate"] {
+		builder.WriteString("- During long work, send a one-sentence StatusUpdate when a phase ends or the plan changes, in the same round as your next tool call.\n")
+	}
 	return builder.String()
 }
 
-// buildVoiceSection returns TTS instructions if enabled
+// buildVoiceSection returns the one rule for spoken replies, when the agent
+// has the Tts tool.
 func buildVoiceSection(params *SectionParams) string {
-	if params.IsMinimal || !params.TTSEnabled {
+	if params.IsMinimal || !params.AvailableTools["Tts"] {
 		return ""
 	}
-
-	voice := params.TTSVoice
-	if voice == "" {
-		voice = "default voice"
-	}
-
-	return fmt.Sprintf(`## Voice (TTS)
-TTS is available via the tts tool. Voice: %s.
-Use for audio responses when requested or when TTS mode is enabled.
-Copy the MEDIA line exactly when returning audio.
-`, voice)
+	return `## Voice
+Use Tts when the user asks for audio, and copy the MEDIA line it returns into your reply exactly.
+`
 }
 
 // buildReplyTagsSection returns reply tag instructions
@@ -75,13 +43,8 @@ func buildReplyTagsSection(isMinimal bool) string {
 	if isMinimal {
 		return ""
 	}
-
 	return `## Reply Tags
-To request a native reply/quote on supported surfaces, include one tag in your reply:
-- [[reply_to_current]] replies to the triggering message.
-- [[reply_to:<id>]] replies to a specific message id when you have it.
-Whitespace inside the tag is allowed (e.g. [[ reply_to_current ]] / [[ reply_to: 123 ]]).
-Tags are stripped before sending; support depends on the current channel config.
+To quote a message on channels that support it, put one tag in your reply: [[reply_to_current]] for the message you are answering, or [[reply_to:<id>]]. Tags are removed before sending.
 `
 }
 
@@ -90,42 +53,9 @@ func buildSilentRepliesSection(isMinimal bool) string {
 	if isMinimal {
 		return ""
 	}
-
 	return fmt.Sprintf(`## Silent Replies
-When you have nothing to say, respond with ONLY: %s
-It must be your entire message — no other text, no markdown wrapping, no code blocks.
+When nothing needs saying, your entire message is %s: no other text, no markdown.
 `, SILENT_REPLY_TOKEN)
-}
-
-// buildReactionsSection returns reaction guidelines if enabled
-func buildReactionsSection(params *SectionParams) string {
-	if params.IsMinimal || !params.ReactionsEnabled {
-		return ""
-	}
-
-	mode := params.ReactionsMode
-	if mode == "" {
-		mode = "MINIMAL"
-	}
-
-	var guidance string
-	switch strings.ToUpper(mode) {
-	case "ALWAYS":
-		guidance = "React freely when appropriate."
-	case "MINIMAL":
-		guidance = `React ONLY when truly relevant:
-- Acknowledge important user requests or confirmations
-- Express genuine sentiment (humor, appreciation) sparingly
-- Avoid reacting to routine messages or your own replies
-Guideline: at most 1 reaction per 5-10 exchanges.`
-	default:
-		guidance = "React when it feels natural."
-	}
-
-	return fmt.Sprintf(`## Reactions
-Reactions are enabled for %s in %s mode.
-%s
-`, params.RuntimeChannel, mode, guidance)
 }
 
 // buildCronDeliverySection returns instructions for cron/scheduled job output delivery.

@@ -28,7 +28,15 @@
           "role": "user"
         },
         {
-          "content": "a picture",
+          "content": [
+            {
+              "cache_control": {
+                "type": "ephemeral"
+              },
+              "text": "a picture",
+              "type": "text"
+            }
+          ],
           "role": "assistant"
         },
         {
@@ -89,7 +97,15 @@
           "role": "user"
         },
         {
-          "content": "a picture",
+          "content": [
+            {
+              "cache_control": {
+                "type": "ephemeral"
+              },
+              "text": "a picture",
+              "type": "text"
+            }
+          ],
           "role": "assistant"
         },
         {

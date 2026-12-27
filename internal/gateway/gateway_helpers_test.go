@@ -15,37 +15,6 @@ import (
 	"conduit/internal/workspace"
 )
 
-func TestDeriveRuntimeChannel_Defaults(t *testing.T) {
-	got := deriveRuntimeChannel(nil)
-	if got != "websocket" {
-		t.Errorf("expected websocket, got %q", got)
-	}
-
-	got = deriveRuntimeChannel([]config.ChannelConfig{
-		{Type: "telegram", Enabled: false},
-	})
-	if got != "websocket" {
-		t.Errorf("expected websocket when all disabled, got %q", got)
-	}
-}
-
-func TestDeriveRuntimeChannel_EnabledChannel(t *testing.T) {
-	got := deriveRuntimeChannel([]config.ChannelConfig{
-		{Type: "telegram", Enabled: false},
-		{Type: "discord", Enabled: true},
-	})
-	if got != "discord" {
-		t.Errorf("expected discord, got %q", got)
-	}
-
-	got = deriveRuntimeChannel([]config.ChannelConfig{
-		{Type: "telegram", Enabled: true},
-	})
-	if got != "telegram" {
-		t.Errorf("expected telegram, got %q", got)
-	}
-}
-
 func TestOllamaConfigValues_Defaults(t *testing.T) {
 	// Save + restore env to avoid leaking state
 	prev := os.Getenv("OLLAMA_HOST")

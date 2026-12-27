@@ -15,7 +15,15 @@
           "role": "user"
         },
         {
-          "content": "hello",
+          "content": [
+            {
+              "cache_control": {
+                "type": "ephemeral"
+              },
+              "text": "hello",
+              "type": "text"
+            }
+          ],
           "role": "assistant"
         },
         {
@@ -63,7 +71,15 @@
           "role": "user"
         },
         {
-          "content": "hello",
+          "content": [
+            {
+              "cache_control": {
+                "type": "ephemeral"
+              },
+              "text": "hello",
+              "type": "text"
+            }
+          ],
           "role": "assistant"
         },
         {

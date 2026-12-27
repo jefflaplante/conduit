@@ -45,7 +45,7 @@ This turn was triggered because a sub-agent this session spawned was CANCELED (t
 `, SILENT_REPLY_TOKEN)
 	case "heartbeat":
 		return `## Wake Context
-This turn was triggered by a heartbeat. Follow heartbeat response rules below.
+This turn was triggered by a heartbeat. Follow the Heartbeats section.
 `
 	default:
 		return fmt.Sprintf(`## Wake Context
@@ -54,30 +54,20 @@ This turn was triggered by a session wake (source: %q). The incoming "user" mess
 	}
 }
 
-// buildHeartbeatsSection returns detailed heartbeat instructions
+// buildHeartbeatsSection returns the heartbeat reply contract. The jobs
+// carry their own instructions (heartbeat/tasks.go).
 func buildHeartbeatsSection(params *SectionParams) string {
 	if params.IsMinimal {
 		return ""
 	}
-
-	heartbeatPrompt := params.HeartbeatPrompt
-	if heartbeatPrompt == "" {
-		heartbeatPrompt = "Read HEARTBEAT.md if it exists (workspace context). Follow it strictly. Do not infer or repeat old tasks from prior chats. If nothing needs attention, reply HEARTBEAT_OK."
-	}
-
 	return fmt.Sprintf(`## Heartbeats
-Heartbeat prompt: %s
-If you receive a heartbeat poll (a user message matching the heartbeat prompt above), and there is nothing that needs attention, reply exactly:
-%s
-Conduit treats a leading/trailing "%s" as a heartbeat ack (and may discard it).
-If something needs attention, do NOT include "%s"; reply with the alert text instead.
-`, heartbeatPrompt, HEARTBEAT_TOKEN, HEARTBEAT_TOKEN, HEARTBEAT_TOKEN)
+On a heartbeat, follow HEARTBEAT.md strictly and do not pick up old tasks from earlier chats. If nothing needs attention, reply exactly %s. Otherwise reply with the alert only, without %s.
+`, HEARTBEAT_TOKEN, HEARTBEAT_TOKEN)
 }
 
-// buildTimeContextSection returns the current timestamp. This section is
-// registered LAST (P4) so it renders at the very end of the system prompt:
-// everything above it is byte-stable between calls, keeping the provider
-// prefix cache warm. Do not move it earlier in the section list.
+// buildTimeContextSection returns the current timestamp. It is dynamic, so it
+// is sent with the current user message; the system prompt stays byte-stable
+// between calls and the provider prefix cache stays warm.
 func buildTimeContextSection(params *SectionParams) string {
 	now := params.now()
 	if params.UserTimezone != "" {

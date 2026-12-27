@@ -63,14 +63,13 @@ type AgentCapabilities struct {
 
 // AgentConfig holds the complete agent configuration
 type AgentConfig struct {
-	Name           string                     `json:"name"`
-	Personality    string                     `json:"personality"`
-	Email          config.AgentEmail          `json:"email,omitempty"`
-	Identity       IdentityConfig             `json:"identity"`
-	Capabilities   AgentCapabilities          `json:"capabilities"`
-	PromptScaling  config.PromptScalingConfig `json:"prompt_scaling,omitempty"`
-	Timezone       string                     `json:"timezone,omitempty"`
-	RuntimeChannel string                     `json:"runtime_channel,omitempty"` // Active channel (derived from config)
+	Name          string                     `json:"name"`
+	Personality   string                     `json:"personality"`
+	Email         config.AgentEmail          `json:"email,omitempty"`
+	Identity      IdentityConfig             `json:"identity"`
+	Capabilities  AgentCapabilities          `json:"capabilities"`
+	PromptScaling config.PromptScalingConfig `json:"prompt_scaling,omitempty"`
+	Timezone      string                     `json:"timezone,omitempty"`
 	// QuietHours is the configured quiet window (agent_heartbeat) used for
 	// the prompt's "quiet hours" hint; nil = legacy 23:00-08:00. conduit-31jg.60
 	QuietHours *config.AgentHeartbeatConfig `json:"-"`

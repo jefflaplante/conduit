@@ -161,7 +161,10 @@ func TestHistoryTrim_ThirtyTurnSessionPrefixStable(t *testing.T) {
 			if system != prevSystem {
 				t.Fatalf("turn %d: static system block changed", turn)
 			}
-			if isPrefix(prev, cur) {
+			// The previous turn's own user message carried that turn's
+			// context (turn_context.go); everything before it is what the
+			// provider can reuse.
+			if isPrefix(prev[:len(prev)-1], cur) {
 				stable++
 			} else {
 				trims++

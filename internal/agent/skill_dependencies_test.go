@@ -54,7 +54,7 @@ func TestPromptBuilder_IncludesSkillDependencies(t *testing.T) {
 		nil, // workspace
 		nil, // summary
 		mgr,
-		nil, nil, "", "", nil,
+		nil, nil, "", nil,
 	)
 
 	session := &sessions.Session{

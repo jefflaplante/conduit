@@ -29,14 +29,14 @@ func (a *AnthropicProvider) convertMessagesToAnthropic(messages []ChatMessage) [
 						})
 					}
 				}
-				if msg.Content != "" {
-					contentBlocks = append(contentBlocks, models.TextBlock(msg.Content))
+				if text := msg.PromptText(); text != "" {
+					contentBlocks = append(contentBlocks, models.TextBlock(text))
 				}
 				if len(contentBlocks) > 0 {
 					result = append(result, models.Message{Role: "user", Blocks: contentBlocks})
 				}
 			} else {
-				result = append(result, models.Message{Role: "user", Text: msg.Content})
+				result = append(result, models.Message{Role: "user", Text: msg.PromptText()})
 			}
 		case "assistant":
 			// Build assistant message with potential tool_use blocks

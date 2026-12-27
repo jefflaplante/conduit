@@ -57,7 +57,8 @@ func TestMemorySearchTool_Name(t *testing.T) {
 
 func TestMemorySearchTool_Description(t *testing.T) {
 	tool := setupTestMemoryTool(t, nil)
-	assert.Contains(t, tool.Description(), "hybrid")
+	assert.Contains(t, tool.Description(), "Brain")
+	assert.Contains(t, tool.Description(), "past session")
 }
 
 func TestMemorySearchTool_Parameters(t *testing.T) {

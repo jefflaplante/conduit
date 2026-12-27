@@ -11,7 +11,15 @@
       "max_tokens": 500,
       "messages": [
         {
-          "content": "\u003clen=3600 sha256=8ba976c8bd451b6e prefix=\"history filler history filler history fi\"\u003e",
+          "content": [
+            {
+              "cache_control": {
+                "type": "ephemeral"
+              },
+              "text": "\u003clen=3600 sha256=8ba976c8bd451b6e prefix=\"history filler history filler history fi\"\u003e",
+              "type": "text"
+            }
+          ],
           "role": "user"
         },
         {
@@ -43,7 +51,15 @@
       "max_tokens": 500,
       "messages": [
         {
-          "content": "\u003clen=3600 sha256=8ba976c8bd451b6e prefix=\"history filler history filler history fi\"\u003e",
+          "content": [
+            {
+              "cache_control": {
+                "type": "ephemeral"
+              },
+              "text": "\u003clen=3600 sha256=8ba976c8bd451b6e prefix=\"history filler history filler history fi\"\u003e",
+              "type": "text"
+            }
+          ],
           "role": "user"
         },
         {

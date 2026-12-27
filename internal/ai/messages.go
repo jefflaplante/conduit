@@ -82,9 +82,11 @@ func dropCurrentUserRow(ctx context.Context, history []sessions.Message, userMes
 }
 
 // buildChatMessagesWithSystemPrompt constructs messages with agent system prompt.
-// Attachments from the context (via WithAttachments) are set on the final user message.
+// Attachments from the context (via WithAttachments) are set on the final user message,
+// and so is the text of the dynamic blocks (turn_context.go).
 func (r *Router) buildChatMessagesWithSystemPrompt(ctx context.Context, session *sessions.Session, userMessage string, systemBlocks []SystemBlock) ([]ChatMessage, error) {
 	var messages []ChatMessage
+	systemBlocks, turnContext := splitTurnContext(systemBlocks)
 
 	// Build system message from system blocks
 	if len(systemBlocks) > 0 {
@@ -100,7 +102,7 @@ func (r *Router) buildChatMessagesWithSystemPrompt(ctx context.Context, session 
 			Role:    "system",
 			Content: systemContent.String(),
 			// conduit-31jg.14: keep the block split for cache placement.
-			SystemBlocks: append([]SystemBlock(nil), systemBlocks...),
+			SystemBlocks: systemBlocks,
 		})
 	}
 
@@ -146,8 +148,9 @@ func (r *Router) buildChatMessagesWithSystemPrompt(ctx context.Context, session 
 
 	// Add current user message with any attachments from context
 	userMsg := ChatMessage{
-		Role:    "user",
-		Content: withHistoryRecord(pendingRecord, userMessage),
+		Role:        "user",
+		Content:     withHistoryRecord(pendingRecord, userMessage),
+		TurnContext: turnContext,
 	}
 	if attachments := AttachmentsFromContext(ctx); len(attachments) > 0 {
 		userMsg.Attachments = attachments
@@ -255,7 +258,7 @@ func trimRequestToFitContext(req *GenerateRequest, contextWindowOverride int) {
 	// Estimate total message chars
 	totalChars := 0
 	for _, m := range req.Messages {
-		totalChars += len(m.Role) + len(m.Content) + 10
+		totalChars += len(m.Role) + len(m.PromptText()) + 10
 	}
 
 	if totalChars <= budgetChars {
@@ -270,7 +273,7 @@ func trimRequestToFitContext(req *GenerateRequest, contextWindowOverride int) {
 
 	// Chars for the preserved messages
 	fixedChars := len(systemMsg.Role) + len(systemMsg.Content) + 10 +
-		len(userMsg.Role) + len(userMsg.Content) + 10
+		len(userMsg.Role) + len(userMsg.PromptText()) + 10
 	availableChars := budgetChars - fixedChars
 
 	if availableChars <= 0 {

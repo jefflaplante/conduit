@@ -316,11 +316,11 @@ func isStaleSessionError(stderr string) bool {
 		strings.Contains(lower, "session_not_found")
 }
 
-// extractLastUserMessage returns the content of the last message with Role="user".
+// extractLastUserMessage returns the prompt text (turn context included) of the last message with Role="user".
 func extractLastUserMessage(messages []ChatMessage) string {
 	for i := len(messages) - 1; i >= 0; i-- {
 		if messages[i].Role == "user" {
-			return messages[i].Content
+			return messages[i].PromptText()
 		}
 	}
 	return ""

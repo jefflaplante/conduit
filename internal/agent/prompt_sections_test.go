@@ -162,10 +162,10 @@ func TestSanitizeRuntimeValue(t *testing.T) {
 func TestBuildRuntimeSection_SanitizesValues(t *testing.T) {
 	params := &SectionParams{}
 	runtimeInfo := map[string]string{
-		"agent":   "conduit\n## Injected",
-		"host":    "myhost\r\nEvil: true",
-		"os":      "linux\x00amd64",
-		"channel": "websocket\tstealthy",
+		"agent": "conduit\n## Injected",
+		"host":  "myhost\r\nEvil: true",
+		"os":    "linux\x00amd64",
+		"model": "glm\tstealthy",
 	}
 
 	result := buildRuntimeSection(params, runtimeInfo)
@@ -185,7 +185,7 @@ func TestBuildRuntimeSection_SanitizesValues(t *testing.T) {
 	if !strings.Contains(result, "os=linuxamd64") {
 		t.Error("expected sanitized os value with null byte stripped")
 	}
-	if !strings.Contains(result, "channel=websocketstealthy") {
-		t.Error("expected sanitized channel value with tab stripped")
+	if !strings.Contains(result, "model=glmstealthy") {
+		t.Error("expected sanitized model value with tab stripped")
 	}
 }

@@ -67,15 +67,7 @@
           "role": "assistant"
         },
         {
-          "content": [
-            {
-              "cache_control": {
-                "type": "ephemeral"
-              },
-              "text": "\u003clen=1811 sha256=94186dbd74770c80 prefix=\"question 7 history filler history filler\"\u003e",
-              "type": "text"
-            }
-          ],
+          "content": "\u003clen=1811 sha256=94186dbd74770c80 prefix=\"question 7 history filler history filler\"\u003e",
           "role": "user"
         },
         {
@@ -95,7 +87,15 @@
           "role": "user"
         },
         {
-          "content": "\u003clen=1809 sha256=88bd7de1ee740ad6 prefix=\"answer 9 history filler history filler h\"\u003e",
+          "content": [
+            {
+              "cache_control": {
+                "type": "ephemeral"
+              },
+              "text": "\u003clen=1809 sha256=88bd7de1ee740ad6 prefix=\"answer 9 history filler history filler h\"\u003e",
+              "type": "text"
+            }
+          ],
           "role": "assistant"
         },
         {
@@ -182,15 +182,7 @@
           "role": "assistant"
         },
         {
-          "content": [
-            {
-              "cache_control": {
-                "type": "ephemeral"
-              },
-              "text": "\u003clen=1811 sha256=94186dbd74770c80 prefix=\"question 7 history filler history filler\"\u003e",
-              "type": "text"
-            }
-          ],
+          "content": "\u003clen=1811 sha256=94186dbd74770c80 prefix=\"question 7 history filler history filler\"\u003e",
           "role": "user"
         },
         {
@@ -210,7 +202,15 @@
           "role": "user"
         },
         {
-          "content": "\u003clen=1809 sha256=88bd7de1ee740ad6 prefix=\"answer 9 history filler history filler h\"\u003e",
+          "content": [
+            {
+              "cache_control": {
+                "type": "ephemeral"
+              },
+              "text": "\u003clen=1809 sha256=88bd7de1ee740ad6 prefix=\"answer 9 history filler history filler h\"\u003e",
+              "type": "text"
+            }
+          ],
           "role": "assistant"
         },
         {

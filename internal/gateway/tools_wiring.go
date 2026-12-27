@@ -7,22 +7,10 @@ import (
 	"strings"
 
 	"conduit/internal/ai"
-	"conduit/internal/config"
 	"conduit/internal/tools"
 	"conduit/internal/tools/schema"
 	"conduit/internal/tools/types"
 )
-
-// deriveRuntimeChannel returns the first enabled channel name, or "websocket"
-// as fallback. Used to seed the agent system's RuntimeChannel config.
-func deriveRuntimeChannel(channels []config.ChannelConfig) string {
-	for _, ch := range channels {
-		if ch.Enabled {
-			return ch.Type
-		}
-	}
-	return "websocket"
-}
 
 // convertToolsToAIFormat converts tools registry tools to the AI layer's Tool
 // format, applying schema hints, usage examples, and per-action docs from the

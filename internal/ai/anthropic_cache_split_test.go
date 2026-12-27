@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"conduit/internal/config"
-	"conduit/internal/sessions"
 )
 
 // conduit-31jg.14: the system cache breakpoint must sit on the byte-stable
@@ -22,19 +21,20 @@ var allCaching = config.PromptCachingConfig{
 	HistoryBreakpointInterval: 6,
 }
 
-// splitSystemMessage builds the system message exactly as the router does.
+// splitSystemMessage is a system message carrying a static and a dynamic
+// block. The router itself now sends dynamic blocks with the user message
+// (turn_context.go); a caller that keeps one in the system message must
+// still never get it inside the cached prefix.
 func splitSystemMessage(t *testing.T, static, dynamic string) ChatMessage {
 	t.Helper()
-	r := &Router{}
-	msgs, err := r.buildChatMessagesWithSystemPrompt(context.Background(), &sessions.Session{Key: "k"}, "hi",
-		[]SystemBlock{{Type: "text", Text: static}, {Type: "text", Text: dynamic, Dynamic: true}})
-	if err != nil {
-		t.Fatal(err)
+	return ChatMessage{
+		Role:    "system",
+		Content: static + "\n\n" + dynamic,
+		SystemBlocks: []SystemBlock{
+			{Type: "text", Text: static},
+			{Type: "text", Text: dynamic, Dynamic: true},
+		},
 	}
-	if msgs[0].Role != "system" {
-		t.Fatalf("first message role = %q", msgs[0].Role)
-	}
-	return msgs[0]
 }
 
 func systemBlocksOf(t *testing.T, body map[string]interface{}) []map[string]interface{} {

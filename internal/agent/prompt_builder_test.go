@@ -23,6 +23,7 @@ func newTestPromptBuilder() *PromptBuilder {
 		{Name: "MemorySearch", Description: "Search memory"},
 		{Name: "Message", Description: "Send a message"},
 		{Name: "Gateway", Description: "Gateway control"},
+		{Name: "SessionsSpawn", Description: "Spawn a sub-agent"},
 	}
 	return NewPromptBuilder(
 		"conduit", "helpful assistant",
@@ -36,7 +37,6 @@ func newTestPromptBuilder() *PromptBuilder {
 		nil, // default model aliases
 		nil, // default prompt scaling
 		"",  // default timezone
-		"",  // default runtime channel
 		nil, // no brain service
 	)
 }
@@ -135,7 +135,7 @@ func TestBuildToolingSection_SkillToolsCompressed(t *testing.T) {
 		IdentityConfig{APIKeyIdentity: "You are Conduit."},
 		AgentCapabilities{SkillsIntegration: false},
 		tools,
-		nil, nil, nil, nil, nil, "", "", nil,
+		nil, nil, nil, nil, nil, "", nil,
 	)
 	section := pb.buildToolingSection()
 
@@ -255,8 +255,8 @@ func TestPromptSectionPriorities(t *testing.T) {
 
 	sections := pb.buildSectionListWithParams(context.Background(), session, false, false, pb.sectionParams)
 
-	if len(sections) < 22 {
-		t.Errorf("expected at least 22 sections, got %d", len(sections))
+	if len(sections) < 18 {
+		t.Errorf("expected at least 18 sections, got %d", len(sections))
 	}
 
 	// Count by priority.
@@ -277,10 +277,10 @@ func TestPromptSectionPriorities(t *testing.T) {
 		t.Errorf("expected at least 8 P2 sections, got %d", counts[2])
 	}
 	// P3: Behavioral rules (Tool Strategy, Tool Integrity, Error Recovery, Safety, etc.)
-	if counts[3] < 8 {
-		t.Errorf("expected at least 8 P3 sections, got %d", counts[3])
+	if counts[3] < 7 {
+		t.Errorf("expected at least 7 P3 sections, got %d", counts[3])
 	}
-	// P4: Nice-to-have (Silent Replies, Voice, Reactions, CLI, Gateway Actions)
+	// P4: Nice-to-have (Silent Replies, Voice, Gateway Actions, Time Context)
 	if counts[4] < 4 {
 		t.Errorf("expected at least 4 P4 sections, got %d", counts[4])
 	}
@@ -633,7 +633,7 @@ func TestBuildEmailSection_Configured(t *testing.T) {
 		},
 		IdentityConfig{APIKeyIdentity: "You are Conduit."},
 		AgentCapabilities{},
-		nil, nil, nil, nil, nil, nil, "", "", nil,
+		nil, nil, nil, nil, nil, nil, "", nil,
 	)
 
 	section := pb.buildEmailSection()
@@ -668,7 +668,7 @@ func TestBuildEmailSection_Empty(t *testing.T) {
 		config.AgentEmail{}, // empty email config
 		IdentityConfig{APIKeyIdentity: "You are Conduit."},
 		AgentCapabilities{},
-		nil, nil, nil, nil, nil, nil, "", "", nil,
+		nil, nil, nil, nil, nil, nil, "", nil,
 	)
 
 	section := pb.buildEmailSection()
@@ -687,7 +687,7 @@ func TestBuildEmailSection_DisplayNameDefault(t *testing.T) {
 		},
 		IdentityConfig{APIKeyIdentity: "You are Conduit."},
 		AgentCapabilities{},
-		nil, nil, nil, nil, nil, nil, "", "", nil,
+		nil, nil, nil, nil, nil, nil, "", nil,
 	)
 
 	section := pb.buildEmailSection()
@@ -708,7 +708,7 @@ func TestBuildEmailSection_NoAliases(t *testing.T) {
 		},
 		IdentityConfig{APIKeyIdentity: "You are Conduit."},
 		AgentCapabilities{},
-		nil, nil, nil, nil, nil, nil, "", "", nil,
+		nil, nil, nil, nil, nil, nil, "", nil,
 	)
 
 	section := pb.buildEmailSection()

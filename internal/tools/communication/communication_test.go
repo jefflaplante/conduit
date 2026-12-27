@@ -119,12 +119,14 @@ func TestMessageTool_Parameters(t *testing.T) {
 	assert.Contains(t, props, "target")
 	assert.Contains(t, props, "targets")
 	assert.Contains(t, props, "message")
-	assert.Contains(t, props, "messageId")
-	assert.Contains(t, props, "emoji")
-	assert.Contains(t, props, "silent")
-	assert.Contains(t, props, "asVoice")
 	assert.Contains(t, props, "replyTo")
-	assert.Contains(t, props, "effectId")
+	// Not offered: the actions are not implemented and no channel reads the
+	// options.
+	for _, name := range []string{"messageId", "emoji", "silent", "asVoice", "effectId"} {
+		assert.NotContains(t, props, name)
+	}
+	action := props["action"].(map[string]interface{})
+	assert.Equal(t, []string{"send", "broadcast", "status"}, action["enum"])
 	assert.Contains(t, props, "imagePath")
 }
 
@@ -999,9 +1001,6 @@ func TestMessageTool_GetSchemaHints(t *testing.T) {
 	assert.Contains(t, hints, "target")
 	assert.Contains(t, hints, "targets")
 	assert.Contains(t, hints, "message")
-	assert.Contains(t, hints, "emoji")
-	assert.Contains(t, hints, "effectId")
-	assert.Contains(t, hints, "messageId")
 	assert.Contains(t, hints, "replyTo")
 	assert.Contains(t, hints, "imagePath")
 

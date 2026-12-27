@@ -61,7 +61,7 @@ func newMemberTestBuilderWith(t *testing.T, wsDir string, tools []ai.Tool) *Prom
 		config.AgentEmail{Address: "agent@example.com", DisplayName: "CANARY-OWNER-EMAIL"},
 		IdentityConfig{APIKeyIdentity: "You are Conduit."},
 		AgentCapabilities{}, tools,
-		workspace.NewWorkspaceContext(wsDir), nil, nil, nil, nil, "UTC", "websocket", nil)
+		workspace.NewWorkspaceContext(wsDir), nil, nil, nil, nil, "UTC", nil)
 	pb.SetClock(func() time.Time { return time.Date(2026, 9, 28, 14, 30, 0, 0, time.UTC) })
 	return pb
 }
@@ -143,6 +143,13 @@ func TestMemberPromptMemoryOffIsPhase1(t *testing.T) {
 		}},
 		{"member_small_context", ctx, sessionWithModel("mistral")},
 	})
+	// The flag is for intentional edits of sections members share with the
+	// owner; the memory switch itself must never need it.
+	if *updateMemberGolden {
+		if err := os.WriteFile(filepath.Join("testdata", "prompt_member_phase1_golden.txt"), []byte(got), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	want, err := os.ReadFile(filepath.Join("testdata", "prompt_member_phase1_golden.txt"))
 	if err != nil {
 		t.Fatal(err)

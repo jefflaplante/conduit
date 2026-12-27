@@ -31,7 +31,8 @@ type promptSection struct {
 	cached   string // cached result of build() to avoid double-building
 	built    bool   // whether cached has been populated
 	// dynamic marks per-turn content (timestamp, wake source, brain state).
-	// Rendered in the trailing uncached system block (conduit-31jg.14).
+	// Sent with the current user message, not in the system message
+	// (ai/turn_context.go).
 	dynamic bool
 }
 
@@ -97,7 +98,6 @@ func NewPromptBuilder(
 	modelAliases map[string]string,
 	promptScaling *config.PromptScalingConfig,
 	timezone string,
-	runtimeChannel string,
 	brainService BrainLister,
 ) *PromptBuilder {
 	params := NewSectionParams(tools)
@@ -109,20 +109,9 @@ func NewPromptBuilder(
 	} else {
 		params.UserTimezone = "UTC"
 	}
-	params.HeartbeatPrompt = "Read HEARTBEAT.md if it exists (workspace context). Follow it strictly. Do not infer or repeat old tasks from prior chats. If nothing needs attention, reply HEARTBEAT_OK."
-	params.TTSEnabled = true
-	params.TTSVoice = "en-US-AriaNeural"
-	params.ReactionsEnabled = true
-	params.ReactionsMode = "MINIMAL"
-	if runtimeChannel != "" {
-		params.RuntimeChannel = runtimeChannel
-	} else {
-		params.RuntimeChannel = "websocket"
-	}
-	params.InlineButtons = true
-	params.MessageChannels = SupportedChannels
 
-	// Build prompt-format aliases from config (add "anthropic/" prefix where needed).
+	// Build prompt-format aliases from config. Only a bare Claude name gets
+	// the "anthropic/" prefix: any other bare name is routed as written.
 	// Fall back to config.DefaultModelAliases() when none are provided.
 	if len(modelAliases) == 0 {
 		modelAliases = config.DefaultModelAliases()
@@ -132,7 +121,7 @@ func NewPromptBuilder(
 		if alias == "default" || model == "" {
 			continue // skip the "default" reset alias in the prompt
 		}
-		if !strings.Contains(model, "/") {
+		if strings.HasPrefix(model, "claude-") {
 			model = "anthropic/" + model
 		}
 		promptAliases[alias] = model

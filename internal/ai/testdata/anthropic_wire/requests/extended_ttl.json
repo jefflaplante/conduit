@@ -51,16 +51,7 @@
           "role": "assistant"
         },
         {
-          "content": [
-            {
-              "cache_control": {
-                "ttl": "1h",
-                "type": "ephemeral"
-              },
-              "text": "\u003clen=1811 sha256=85fae3cb01953067 prefix=\"question 5 history filler history filler\"\u003e",
-              "type": "text"
-            }
-          ],
+          "content": "\u003clen=1811 sha256=85fae3cb01953067 prefix=\"question 5 history filler history filler\"\u003e",
           "role": "user"
         },
         {
@@ -80,7 +71,16 @@
           "role": "user"
         },
         {
-          "content": "\u003clen=1809 sha256=7ed9dd0fb9604bb0 prefix=\"answer 7 history filler history filler h\"\u003e",
+          "content": [
+            {
+              "cache_control": {
+                "ttl": "1h",
+                "type": "ephemeral"
+              },
+              "text": "\u003clen=1809 sha256=7ed9dd0fb9604bb0 prefix=\"answer 7 history filler history filler h\"\u003e",
+              "type": "text"
+            }
+          ],
           "role": "assistant"
         },
         {
@@ -212,16 +212,7 @@
           "role": "assistant"
         },
         {
-          "content": [
-            {
-              "cache_control": {
-                "ttl": "1h",
-                "type": "ephemeral"
-              },
-              "text": "\u003clen=1811 sha256=85fae3cb01953067 prefix=\"question 5 history filler history filler\"\u003e",
-              "type": "text"
-            }
-          ],
+          "content": "\u003clen=1811 sha256=85fae3cb01953067 prefix=\"question 5 history filler history filler\"\u003e",
           "role": "user"
         },
         {
@@ -241,7 +232,16 @@
           "role": "user"
         },
         {
-          "content": "\u003clen=1809 sha256=7ed9dd0fb9604bb0 prefix=\"answer 7 history filler history filler h\"\u003e",
+          "content": [
+            {
+              "cache_control": {
+                "ttl": "1h",
+                "type": "ephemeral"
+              },
+              "text": "\u003clen=1809 sha256=7ed9dd0fb9604bb0 prefix=\"answer 7 history filler history filler h\"\u003e",
+              "type": "text"
+            }
+          ],
           "role": "assistant"
         },
         {

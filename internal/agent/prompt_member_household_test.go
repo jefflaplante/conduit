@@ -180,7 +180,13 @@ func TestOwnerToolingGoldens(t *testing.T) {
 		{owner, "owner_tooling_golden.txt"},
 		{principal.WithSharing(owner, true), "owner_tooling_household_golden.txt"},
 	} {
-		if got, want := pb.buildToolingSectionFor(c.ctx), readGolden(t, c.golden); got != want {
+		got := pb.buildToolingSectionFor(c.ctx)
+		if *updateMemberGolden {
+			if err := os.WriteFile(filepath.Join("testdata", c.golden), []byte(got), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if want := readGolden(t, c.golden); got != want {
 			t.Fatalf("%s differs:\n----- generated -----\n%s----- end -----", c.golden, got)
 		}
 	}
