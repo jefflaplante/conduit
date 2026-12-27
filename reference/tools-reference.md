@@ -83,6 +83,8 @@ Execute shell commands in the sandbox environment.
 {"command": "go test ./...", "cwd": "/project"}
 ```
 
+A command that clearly deletes files does not run at once: the tool returns `NOT RUN YET` and the owner gets the whole command to approve (`YES <code>`). See [Deleting files and stopping jobs](security.md#deleting-files-and-stopping-jobs).
+
 ### Code
 
 **Experimental, off by default.** Runs a short [Starlark](https://github.com/google/starlark-go) (Python-like) script that calls other tools and returns only the value the model needs. A task that would take several tool-call rounds (batch reads, search-then-filter, the same change across many files) becomes one call, and the intermediate results never enter the context window.
@@ -412,6 +414,8 @@ Go-job expressions are evaluated in the top-level `timezone` (else server local 
 {"action": "schedule", "command": "Remind me to check the oven", "delayMinutes": 30}
 {"action": "cancel", "jobId": "job_123"}
 ```
+
+`cancel`, `disable` and `heartbeat_disable` wait for the owner's approval, which shows each job's name, schedule and command. See [Deleting files and stopping jobs](security.md#deleting-files-and-stopping-jobs).
 
 ## Workflow
 

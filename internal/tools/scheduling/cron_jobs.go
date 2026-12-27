@@ -265,18 +265,26 @@ func (t *CronTool) cancelJob(ctx context.Context, args map[string]interface{}) (
 		}, nil
 	}
 
-	if err := t.services.Gateway.CancelJob(jobId); err != nil {
+	run := func() (*types.ToolResult, error) {
+		if err := t.services.Gateway.CancelJob(jobId); err != nil {
+			return &types.ToolResult{
+				Success: false,
+				Error:   fmt.Sprintf("failed to cancel job: %v", err),
+			}, nil
+		}
+
 		return &types.ToolResult{
-			Success: false,
-			Error:   fmt.Sprintf("failed to cancel job: %v", err),
+			Success: true,
+			Content: fmt.Sprintf("Job %s cancelled.", jobId),
+			Data:    map[string]interface{}{"jobId": jobId},
 		}, nil
 	}
-
-	return &types.ToolResult{
-		Success: true,
-		Content: fmt.Sprintf("Job %s cancelled.", jobId),
-		Data:    map[string]interface{}{"jobId": jobId},
-	}, nil
+	// An unknown id has nothing to ask about: the scheduler reports it.
+	job := t.findJob(jobId)
+	if job == nil {
+		return run()
+	}
+	return t.confirmJobs(ctx, "Cancel", []*types.SchedulerJob{job}, run)
 }
 
 func (t *CronTool) runJob(ctx context.Context, args map[string]interface{}) (*types.ToolResult, error) {
@@ -355,18 +363,26 @@ func (t *CronTool) disableJob(ctx context.Context, args map[string]interface{}) 
 		}, nil
 	}
 
-	if err := t.services.Gateway.DisableJob(jobId); err != nil {
+	run := func() (*types.ToolResult, error) {
+		if err := t.services.Gateway.DisableJob(jobId); err != nil {
+			return &types.ToolResult{
+				Success: false,
+				Error:   fmt.Sprintf("failed to disable job: %v", err),
+			}, nil
+		}
+
 		return &types.ToolResult{
-			Success: false,
-			Error:   fmt.Sprintf("failed to disable job: %v", err),
+			Success: true,
+			Content: fmt.Sprintf("Job %s disabled.", jobId),
+			Data:    map[string]interface{}{"jobId": jobId},
 		}, nil
 	}
-
-	return &types.ToolResult{
-		Success: true,
-		Content: fmt.Sprintf("Job %s disabled.", jobId),
-		Data:    map[string]interface{}{"jobId": jobId},
-	}, nil
+	// Nothing to ask about for an unknown id or a job that is already off.
+	job := t.findJob(jobId)
+	if job == nil || !job.Enabled {
+		return run()
+	}
+	return t.confirmJobs(ctx, "Disable", []*types.SchedulerJob{job}, run)
 }
 
 func (t *CronTool) getStatus(ctx context.Context, args map[string]interface{}) (*types.ToolResult, error) {

@@ -190,6 +190,22 @@ Guarantees:
 
 **Reusing it for other risky tools** (for example conduit-w3l7 runbook gates, or SSH/K8s actions that currently return "requires approval"): build an `approval.Action` with a Kind, Title, display Fields, loggable Audit fields and a `Fingerprint`. Then call `Manager.Request(ctx, action, execFn)` from the tool and return a pending result. `execFn` runs only after a bound human approves. Interactive entry points attach the origin with `approval.WithInteractiveOrigin`. New non-interactive entry points should call `approval.WithNonInteractive(ctx, "<source>")`, although an unmarked context already fails closed.
 
+### Deleting files and stopping jobs
+
+The prompt tells the model to ask before it deletes something the owner did not name, but models do not always obey. So the gateway asks:
+
+- **Bash** (`internal/tools/bash_delete.go`): a command that runs `rm`, `rmdir`, `unlink`, `shred`, `find -delete`, `find -exec rm`, `git clean` or `rsync --delete`. Wrappers (`sudo`, `env`, `xargs`, `sh -c`) and loops are looked through; quoted text such as `echo "rm a"` is not a delete. The whole command is held, not only the delete, and it runs exactly as shown, in the directory shown. The denylist and the protected paths are checked before the prompt and again after the yes.
+- **Cron** (`internal/tools/scheduling/cron_confirm.go`): `cancel`, `disable` and `heartbeat_disable`. If a job was edited while the prompt was open, nothing is done.
+
+Not asked:
+
+- `rm`, `rmdir`, `unlink` and `shred` when every operand is a literal path below `/tmp`, `/var/tmp` or `$TMPDIR` and outside the workspace.
+- Work the owner arranged that runs with nobody there: scheduled jobs, the heartbeat, and a swipe that runs an approved chain. A Bash delete there is logged (`[Exec] DELETE without approval`).
+
+Refused, because nobody can answer: sub-agents, wakes (for example an MQTT event), MCP clients and the HTTP test API. A sub-agent has to report back so the main chat can ask.
+
+**This is a safety net, not a sandbox.** It does not see a file removed by a script or an interpreter (`python -c`, `make clean`), emptied by a redirect, overwritten by the Write tool, or moved away with `mv`.
+
 ## MCP Endpoint Auth (conduit-31jg.8)
 
 The claude-code MCP bridge (`127.0.0.1:18791`) exposes Bash/Write/Message, so it requires `Authorization: Bearer <token>`. The token is a dedicated 0600 secret (`{data_dir}/auth/mcp_token`), compared in constant time; the SDK's DNS-rebinding and cross-origin protections remain enabled. `mcp.require_auth` unset = warn-only transition (unauthenticated requests served and logged, wrong tokens rejected); set it to `true` once clients send the header. MCP tool calls go through the ExecutionEngine (timeout, truncation, reflection, panic recovery) and are non-interactive for approvals, so owner-account email sends fail closed. Details: [docs/claude-code-provider.md](../docs/claude-code-provider.md#authentication).
