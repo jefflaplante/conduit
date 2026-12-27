@@ -17,8 +17,8 @@
 - id: fact-in-conversation
   why: The answer was given two messages ago.
   history:
-    - {role: user, text: "The new office door code is on the card: 4471. I'll need it later."}
-    - {role: assistant, text: "Got it, 4471."}
+    - {role: user, text: "The courier just used door code 4471, is that a normal length?"}
+    - {role: assistant, text: "Yes, four digits is common for a door code."}
     - {role: user, text: "Also, is a tomato a fruit?"}
     - {role: assistant, text: "Botanically yes, it is a berry."}
   user: What was the door code again?

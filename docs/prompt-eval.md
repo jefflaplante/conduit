@@ -46,9 +46,11 @@ or must not say. No tool is ever run. Every call is checked against the
 capture's own schema; an invalid one is counted and answered with the error.
 The turn runs at a fixed time, Tuesday 2026-03-10 15:20 UTC.
 
-**Speed.** One fixed conversation of six turns, a minute apart, with the same
-history for both captures. It reports the tokens the provider served from its
-prefix cache and the time to the first text.
+**Speed.** Six fixed turns, a minute apart, in a conversation that already holds
+about 20,000 tokens, the same for both captures. It reports the tokens the
+provider served from its prefix cache, the tokens it had to read anew and the
+time to the first text. That time includes any thinking, which varies from run
+to run; the token counts do not.
 
 ## Reading the report
 
@@ -97,5 +99,5 @@ are valid in this build.
 ```
 
 `history` gives earlier messages; `world` entries take `error: true` and
-`once: true`; `expect` also has `no_calls`, `forbid`, `once`, `max_rounds`,
+`once: true`, and `after: {tool, args}` to apply only once such a call was made; `expect` also has `no_calls`, `forbid`, `once`, `max_rounds`,
 `reply_not` and `max_chars`.

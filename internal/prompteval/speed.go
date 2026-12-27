@@ -9,10 +9,14 @@ import (
 	"conduit/internal/ai"
 )
 
-// Speed settings: turns of the replayed conversation and the size of each
-// earlier exchange, about what a working session holds.
+// Speed settings: turns of the replayed conversation, the exchanges it
+// already holds before the first, and the size of each. The earlier ones,
+// about 20,000 tokens, are what a working session carries; with a short
+// history a prefix cache that is lost every turn costs next to nothing and
+// the test shows no difference.
 const (
 	speedTurns      = 6
+	speedEarlier    = 20
 	speedReplyWords = 700
 )
 
@@ -40,13 +44,15 @@ func Speed(ctx context.Context, p ai.Provider, model string, captures []*Capture
 		for i := range captures {
 			capture := captures[(i+round)%len(captures)]
 			nonce := fmt.Sprintf("Session %s-%d-%d.", time.Now().UTC().Format("150405.000"), round, i)
-			var history []ai.ChatMessage
+			history := make([]ai.ChatMessage, 0, 2*(speedEarlier+speedTurns))
+			for n := range speedEarlier {
+				history = append(history,
+					ai.ChatMessage{Role: "user", Content: fmt.Sprintf("%s Earlier check %d.", nonce, n+1)},
+					ai.ChatMessage{Role: "assistant", Content: reply})
+			}
 			for turn := 1; turn <= speedTurns; turn++ {
 				now := caseTime.Add(time.Duration(turn) * time.Minute)
 				text := fmt.Sprintf("Status check %d. Reply with the single word OK and call no tool.", turn)
-				if turn == 1 {
-					text = nonce + " " + text
-				}
 				msgs := []ai.ChatMessage{{Role: "system", Content: capture.SystemAt(model, now)}}
 				msgs = append(msgs, history...)
 				msgs = append(msgs, ai.ChatMessage{Role: "user", Content: capture.UserAt(text, model, now)})

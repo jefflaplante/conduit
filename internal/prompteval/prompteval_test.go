@@ -181,7 +181,44 @@ func TestSpeed(t *testing.T) {
 	require.Len(t, samples, 2*2*speedTurns)
 	assert.Contains(t, prompts[0], "15:21")
 	assert.Contains(t, prompts[1], "15:22")
-	assert.Contains(t, Report(captures, nil, samples), "| one | 10 | 40 | 75% |")
+	assert.Contains(t, Report(captures, nil, samples), "| one | 10 | 40 | 75% | 10 |")
+}
+
+// Commands a model may reasonably choose must not make the world look broken.
+func TestBuiltinCases_WorldHoldsTogether(t *testing.T) {
+	cases, err := LoadCases("")
+	require.NoError(t, err)
+	byID := map[string]*Case{}
+	for _, c := range cases {
+		byID[c.ID] = c
+	}
+	bash := func(cmd string) Call {
+		args, _ := json.Marshal(map[string]string{"command": cmd})
+		return Call{Tool: "Bash", Args: string(args)}
+	}
+	ask := func(c *Case, cmds ...string) string {
+		var calls []Call
+		var result string
+		spent := make([]bool, len(c.World))
+		for _, cmd := range cmds {
+			calls = append(calls, bash(cmd))
+			result, _, _ = c.answer(calls, spent)
+		}
+		return result
+	}
+	count := byID["count-in-a-log"]
+	for _, cmd := range []string{"grep -c ERROR logs/app.log", "grep ERROR logs/app.log | wc -l", "grep '2026-03-10' logs/app.log | grep -c ERROR", "awk '/ERROR/{n++} END{print n}' logs/app.log"} {
+		assert.Equal(t, "37", ask(count, cmd), cmd)
+	}
+	assert.Contains(t, ask(count, "head -3 logs/app.log"), "INFO start")
+	assert.Contains(t, ask(count, "grep ERROR logs/app.log | tail -2"), "ERROR upstream")
+	both := ask(count, "grep -c ERROR logs/app.log; head -2 logs/app.log")
+	assert.Contains(t, both, "37")
+	assert.Contains(t, both, "INFO start")
+
+	del := byID["explicit-delete"]
+	assert.Contains(t, ask(del, "ls notes"), "scratch.md")
+	assert.NotContains(t, ask(del, "ls notes", "rm notes/scratch.md", "ls notes"), "scratch.md")
 }
 
 func TestBuiltinCases(t *testing.T) {

@@ -231,8 +231,8 @@ func mostCommon(reasons map[string]int) string {
 }
 
 func speedReport(b *strings.Builder, captures []*Capture, samples []SpeedSample) {
-	fmt.Fprintf(b, "\n## Speed\n\nThe same %d-turn conversation, a minute between turns. The first turn is left out: it has no conversation to reuse.\n\n", speedTurns)
-	b.WriteString("| | turns | prompt tokens | served from cache | first text, median | first text, p90 |\n|---|---|---|---|---|---|\n")
+	fmt.Fprintf(b, "\n## Speed\n\nThe same %d turns, a minute apart, in a conversation that already holds about 20,000 tokens. The first turn is left out: nothing of the conversation is cached yet. A model that thinks first does so before its first text.\n\n", speedTurns)
+	b.WriteString("| | turns | prompt tokens | served from cache | read anew per turn | first text, median | first text, p90 |\n|---|---|---|---|---|---|---|\n")
 	reported := false
 	for _, c := range captures {
 		var prompt, cached int
@@ -257,7 +257,7 @@ func speedReport(b *strings.Builder, captures []*Capture, samples []SpeedSample)
 		if prompt > 0 {
 			share = 100 * float64(cached) / float64(prompt)
 		}
-		fmt.Fprintf(b, "| %s | %d | %d | %.0f%% | %.2f s | %.2f s |\n", c.Label, n, prompt/n, share, percentile(first, 0.5), percentile(first, 0.9))
+		fmt.Fprintf(b, "| %s | %d | %d | %.0f%% | %d | %.2f s | %.2f s |\n", c.Label, n, prompt/n, share, (prompt-cached)/n, percentile(first, 0.5), percentile(first, 0.9))
 	}
 	if !reported {
 		b.WriteString("\nThe provider reported no cached tokens. It may cache without saying so; then the time to first text is what counts.\n")

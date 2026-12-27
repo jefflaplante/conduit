@@ -149,7 +149,7 @@ func (r *Runner) ask(ctx context.Context, capture *Capture, c *Case) *Trial {
 			args, _ := json.Marshal(tc.Args)
 			call := Call{Tool: tc.Name, Args: string(args), Invalid: checkSchema(capture, tc)}
 			t.Calls = append(t.Calls, call)
-			result, failed, scripted := c.answer(call, spent)
+			result, failed, scripted := c.answer(t.Calls, spent)
 			if !scripted {
 				t.Unscripted++
 			}
@@ -161,13 +161,15 @@ func (r *Runner) ask(ctx context.Context, capture *Capture, c *Case) *Trial {
 	return t
 }
 
-func (c *Case) answer(call Call, spent []bool) (result string, failed, scripted bool) {
+// answer gives the scripted result of the last of the turn's calls.
+func (c *Case) answer(calls []Call, spent []bool) (result string, failed, scripted bool) {
+	call := calls[len(calls)-1]
 	if call.Invalid != "" {
 		return "Error: " + call.Invalid, true, true
 	}
 	for i := range c.World {
 		s := &c.World[i]
-		if spent[i] || !s.matches(call) {
+		if spent[i] || !s.matches(call) || (s.After != nil && !s.After.made(calls)) {
 			continue
 		}
 		spent[i] = s.Once

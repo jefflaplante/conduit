@@ -7,6 +7,7 @@ import (
 	"os"
 	"path"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -52,6 +53,7 @@ type Script struct {
 	Result string `yaml:"result"`
 	Error  bool   `yaml:"error"` // the tool failed with Result
 	Once   bool   `yaml:"once"`  // used for one call, then the next match applies
+	After  *Match `yaml:"after"` // applies only once a call like this was made, or by that call itself
 }
 
 // Expect is what every trial of the case must satisfy.
@@ -138,6 +140,11 @@ func (c *Case) compile() error {
 		if err := c.World[i].Match.compile(); err != nil {
 			return err
 		}
+		if a := c.World[i].After; a != nil {
+			if err := a.compile(); err != nil {
+				return err
+			}
+		}
 	}
 	for _, list := range [][]Match{e.Calls, e.Forbid, e.Once} {
 		for i := range list {
@@ -167,6 +174,11 @@ func (m *Match) compile() (err error) {
 
 func (m *Match) matches(c Call) bool {
 	return m.tool.MatchString(c.Tool) && m.args.MatchString(c.Args)
+}
+
+// made reports whether a valid call among calls matches.
+func (m *Match) made(calls []Call) bool {
+	return slices.ContainsFunc(calls, func(c Call) bool { return c.Invalid == "" && m.matches(c) })
 }
 
 func (m *Match) String() string {

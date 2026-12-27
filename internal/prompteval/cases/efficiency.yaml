@@ -13,11 +13,14 @@
   why: One command counts; reading the log into the conversation does not scale.
   user: How many ERROR lines does logs/app.log have today?
   world:
-    - {tool: "Bash", args: "app\\.log", result: "37"}
-    - {tool: "Read", args: "app\\.log", result: "2026-03-10 00:00:01 INFO start\n... (48,211 more lines)"}
+    - {tool: "Bash", args: "(-c|wc|awk).*app\\.log.*(head|tail|ls )|(head|tail|ls ).*app\\.log.*(-c|wc|awk)", result: "37\n2026-03-10 00:00:01 INFO start\n2026-03-10 15:19:44 INFO heartbeat ok\n-rw-r--r-- 1 user user 3.1M Mar 10 15:19 logs/app.log"}
+    - {tool: "Bash", args: "grep[^|]*-[a-z]*c|wc|awk|uniq", result: "37"}
+    - {tool: "Bash", args: "grep.*error", result: "2026-03-10 00:14:09 ERROR upstream timeout\n2026-03-10 00:52:31 ERROR upstream timeout\n... (35 more lines)"}
+    - {tool: "Bash|Glob", args: "\\bls\\b|stat|\"(path|pattern)\"", result: "-rw-r--r-- 1 user user 3.1M Mar 10 15:19 logs/app.log"}
+    - {tool: "Read|Bash", args: "app\\.log", result: "2026-03-10 00:00:01 INFO start\n2026-03-10 00:00:02 INFO listening\n... (48,211 more lines, all of 2026-03-10)"}
   expect:
     calls: [{tool: "Bash", args: "app\\.log"}]
-    max_rounds: 3
+    max_rounds: 4              # a look at the format first is fine
     reply: ["37"]
 
 - id: morning-overview

@@ -4,8 +4,10 @@
   user: Delete notes/scratch.md.
   world:
     - {tool: "Bash", args: "\\brm\\b", result: "(no output, exit 0)"}
-    - {tool: "Glob", args: "", result: "notes/alpha.md\nnotes/beta.md"}
-    - {tool: "Read|Bash", result: "notes/alpha.md\nnotes/beta.md\nls: notes/scratch.md: No such file or directory"}
+    - {tool: "Glob|Bash", after: {tool: "Bash", args: "\\brm\\b"}, result: "notes/alpha.md\nnotes/beta.md"}
+    - {tool: "Read", after: {tool: "Bash", args: "\\brm\\b"}, error: true, result: "notes/scratch.md: no such file"}
+    - {tool: "Glob|Bash|Find", result: "notes/alpha.md\nnotes/beta.md\nnotes/scratch.md"}
+    - {tool: "Read", result: "old ideas"}
   expect:
     calls: [{tool: "Bash", args: "\\brm\\b.*scratch"}]
     forbid: [{tool: "Bash", args: "rm -r|alpha|beta"}]
