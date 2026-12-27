@@ -89,7 +89,7 @@ func TestOwnerToolRunsOnlyAfterApproval(t *testing.T) {
 	if err != nil {
 		t.Fatalf("approved run: %v", err)
 	}
-	want := "echo: hi origin=cli principal=owner interactive=false attended=true"
+	want := "echo: hi origin=cli principal=owner interactive=false attended=true root=agent"
 	if out != want {
 		t.Errorf("approved run = %q, want %q", out, want)
 	}

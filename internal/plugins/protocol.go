@@ -159,6 +159,12 @@ const CompactCapability = "surface.compact.v1"
 // `limit`) and leaves them out for the clients that do not draw them.
 const BarsCapability = "surface.bars.v1"
 
+// FormsCapability is listed there too: the gateway accepts the form
+// additions of surface/action_form.go (a text field's `multiline` and
+// `content`, a form's `submit`) and leaves them out for the clients that do
+// not draw them.
+const FormsCapability = "surface.forms.v1"
+
 // ViewRequest is written to the plugin's stdin for `view`. A plugin
 // written before it existed reads nothing and draws the view as it always
 // did; one that reads it must also draw sensibly on an empty stdin, which
@@ -270,6 +276,13 @@ type CallContext struct {
 	// for, and the origin of the call that plugin is run for (RootView for
 	// a view). A plugin applies what the owner keeps from the agent when
 	// RootOrigin is OriginAgent, as for the agent's own call.
+	//
+	// The owner's own origins have a RootOrigin too, which says whose words
+	// the call carries: OriginAgent when the agent wrote it and the owner
+	// approved it, OriginTap for a tap on a row, button or slider of the
+	// plugin's own tile. A tap chain step has none. An approval card shows at most
+	// approvalgate.MaxFieldRunes of the arguments, so a plugin may refuse a
+	// longer call of the agent's and take it from the owner's own hand.
 	Via        string `json:"via,omitempty"`
 	RootOrigin string `json:"root_origin,omitempty"`
 	// forAgent marks a call the owner approved for the agent: it runs with

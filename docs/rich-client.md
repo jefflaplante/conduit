@@ -512,6 +512,23 @@ and in a plugin's view request (`surface/bars_nodes.go`,
 | `chart` (`kind: "bar"`) | `stacked: true`: the bars of a point on top of each other. No value below 0 | one series, the total of each point |
 | `chart` | `limit`: {`value`, `label`}, a second line across the chart beside `reference`, drawn as a warning | the chart without it |
 
+### Forms for a message
+
+A button's `form` (docs/plugins.md, A board to write on, and forms) may ask
+for a message such as a mail. A client says it draws the additions by
+declaring `surface.forms.v1` in `client_hello`; the gateway lists it in
+`gateway_info.supports` whenever the surface is on, and in a plugin's view
+request (`surface/action_form.go`, `gateway/rich_client_forms.go`).
+
+| Where | Addition | A client without `surface.forms.v1` is sent |
+|---|---|---|
+| `text` field | `multiline: true`: a box of several lines, up to 10,000 characters. Send the line breaks as `\n`; the gateway keeps them and trims the ends | a line of text (500 characters) |
+| `text` field | `content: "email"`: mail addresses, so no capitals and no autocorrection | a line of text |
+| form | `submit`: what the button that sends the form says, up to 24 characters | the form without it |
+
+A client should keep what was typed until the gateway answers with a
+`surface_ack`, and offer it again after an `error_response`.
+
 ### Tile sizes, page layouts and rules
 
 Three additions let the owner keep a clean grid without tiles stretching

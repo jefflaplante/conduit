@@ -117,7 +117,7 @@ func (g *Gateway) runItemPlugin(ctx context.Context, e itemEntry) error {
 	}
 	cctx, cancel := context.WithTimeout(itemRunContext(ctx), time.Duration(p.Entry.Timeout())*time.Second+5*time.Second)
 	defer cancel()
-	res, err := p.Call(cctx, t.Name, b.Args, plugins.CallContext{Origin: plugins.OriginTap, Principal: "owner"})
+	res, err := p.Call(cctx, t.Name, b.Args, plugins.CallContext{Origin: plugins.OriginTap, RootOrigin: plugins.OriginTap, Principal: "owner"})
 	if err != nil {
 		// Not tried again: it may have done its work before failing.
 		return finalf("%s_%s did not answer properly: %v", b.Plugin, b.Tool, err)

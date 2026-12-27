@@ -103,7 +103,7 @@ func (g *Gateway) handleSurfaceSlider(ctx context.Context, client *Client, msg *
 		}
 		cctx, cancel := context.WithTimeout(itemRunContext(runCtx), time.Duration(p.Entry.Timeout())*time.Second+5*time.Second)
 		defer cancel()
-		res, err := p.Call(cctx, t.Name, args, plugins.CallContext{Origin: plugins.OriginTap, Principal: "owner"})
+		res, err := p.Call(cctx, t.Name, args, plugins.CallContext{Origin: plugins.OriginTap, RootOrigin: plugins.OriginTap, Principal: "owner"})
 		switch {
 		case err != nil:
 			g.logger.Warn("plugin slider failed", "component", "plugins", "plugin", plugin, "tool", t.Name, "error", err)

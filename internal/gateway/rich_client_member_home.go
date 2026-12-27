@@ -242,7 +242,7 @@ func (g *Gateway) sendMemberHome(client *Client) {
 	}
 	g.memberHome.mu.Lock()
 	defer g.memberHome.mu.Unlock()
-	g.sendToClient(client, homeOpMessage(flapOp(client, healthOp(client, mediaOp(client, richOp(client, layoutOp(client, compactOp(client, barsOp(client, g.memberHomeOp(client.TurnPrincipal()))))))))))
+	g.sendToClient(client, homeOpMessage(flapOp(client, healthOp(client, mediaOp(client, richOp(client, layoutOp(client, compactOp(client, barsOp(client, formsOp(client, g.memberHomeOp(client.TurnPrincipal())))))))))))
 }
 
 // deliverMemberHome sends member pid's home screen to every one of their
@@ -283,12 +283,13 @@ func (g *Gateway) sendMemberHomes(match func(principal.Principal) bool) int {
 		layout  bool
 		compact bool
 		bars    bool
+		forms   bool
 	}
 	ops := map[string]*surface.Op{}
 	msgs := map[form]interface{}{}
 	for _, c := range targets {
 		p := c.TurnPrincipal()
-		f := form{id: p.ID, flap: c.FlapCapable(), health: c.HealthCapable(), media: c.MediaNodesCapable(), rich: c.RichCapable(), layout: c.LayoutCapable(), compact: c.CompactCapable(), bars: c.BarsCapable()}
+		f := form{id: p.ID, flap: c.FlapCapable(), health: c.HealthCapable(), media: c.MediaNodesCapable(), rich: c.RichCapable(), layout: c.LayoutCapable(), compact: c.CompactCapable(), bars: c.BarsCapable(), forms: c.FormsCapable()}
 		msg, ok := msgs[f]
 		if !ok {
 			op, built := ops[p.ID]
@@ -296,7 +297,7 @@ func (g *Gateway) sendMemberHomes(match func(principal.Principal) bool) int {
 				op = g.memberHomeOp(p)
 				ops[p.ID] = op
 			}
-			msg = homeOpMessage(flapOp(c, healthOp(c, mediaOp(c, richOp(c, layoutOp(c, compactOp(c, barsOp(c, op))))))))
+			msg = homeOpMessage(flapOp(c, healthOp(c, mediaOp(c, richOp(c, layoutOp(c, compactOp(c, barsOp(c, formsOp(c, op)))))))))
 			msgs[f] = msg
 		}
 		g.sendToClient(c, msg)
