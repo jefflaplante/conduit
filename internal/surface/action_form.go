@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"unicode"
 )
 
 // A form on a button of a plugin's tile (docs/plugins.md): a few fields
@@ -24,6 +25,13 @@ import (
 // value) with the tap. The gateway checks every value against the field
 // (CleanForm) and fills it in as {{form.<name>}}; a value is only ever one
 // argument of one plugin call.
+//
+// Three additions are for a message such as a mail (surface.forms.v1): a
+// text field with `multiline` true takes several paragraphs, with their
+// line breaks; `content` "email" says it holds mail addresses, for the
+// keyboard; and `submit` names the sheet's button ("Send"). A client that
+// does not know them is sent the form without them (form_legacy.go): a
+// line of text, which is a value the field takes too.
 
 // Form bounds.
 const (
@@ -32,7 +40,14 @@ const (
 	// FormMaxLabel bounds a field's label, an option's label and value,
 	// and the form's title.
 	FormMaxLabel = 60
+	// FormMaxSubmit bounds the form's `submit`.
+	FormMaxSubmit = 24
+	// FormMaxLongText is the most characters of a `multiline` field.
+	FormMaxLongText = 10_000
 )
+
+// FormContentEmail is the one value of a text field's `content`.
+const FormContentEmail = "email"
 
 // Form field kinds.
 const (
@@ -55,6 +70,7 @@ type FormField struct {
 	Kind     string
 	Options  []string // the values of a choice
 	Optional bool     // a text field that may be left empty
+	Long     bool     // a text field of several lines (`multiline`)
 }
 
 // validateForm checks a `form`.
@@ -64,13 +80,18 @@ func validateForm(val interface{}, path string) error {
 		return verr(path, `must be an object {"fields": [{"name": ..., "label": ..., "kind": "time|choice|text"}, ...]}`)
 	}
 	for k := range obj {
-		if k != "fields" && k != "title" {
-			return verr(path+"."+k, "unknown field (allowed: title, fields)")
+		if k != "fields" && k != "title" && k != "submit" {
+			return verr(path+"."+k, "unknown field (allowed: title, fields, submit)")
 		}
 	}
 	if raw, has := obj["title"]; has {
 		if s, ok := raw.(string); !ok || s == "" || len([]rune(s)) > FormMaxLabel {
 			return verr(path+".title", "must be a string of up to %d characters", FormMaxLabel)
+		}
+	}
+	if raw, has := obj["submit"]; has {
+		if s, ok := raw.(string); !ok || s == "" || len([]rune(s)) > FormMaxSubmit {
+			return verr(path+".submit", "must be a string of up to %d characters", FormMaxSubmit)
 		}
 	}
 	fields, ok := obj["fields"].([]interface{})
@@ -86,9 +107,9 @@ func validateForm(val interface{}, path string) error {
 		}
 		for k := range f {
 			switch k {
-			case "name", "label", "kind", "options", "default", "placeholder", "optional":
+			case "name", "label", "kind", "options", "default", "placeholder", "optional", "multiline", "content":
 			default:
-				return verr(fpath+"."+k, "unknown field (allowed: name, label, kind, options, default, placeholder, optional)")
+				return verr(fpath+"."+k, "unknown field (allowed: name, label, kind, options, default, placeholder, optional, multiline, content)")
 			}
 		}
 		name, _ := f["name"].(string)
@@ -154,12 +175,29 @@ func validateForm(val interface{}, path string) error {
 				return verr(fpath+".optional", "is only for kind \"text\": a time and a choice always have a value")
 			}
 		}
+		if raw, has := f["multiline"]; has {
+			if _, ok := raw.(bool); !ok {
+				return verr(fpath+".multiline", "must be true or false")
+			}
+			if kind != FormKindText {
+				return verr(fpath+".multiline", "is only for kind \"text\"")
+			}
+		}
+		if raw, has := f["content"]; has {
+			if s, _ := raw.(string); s != FormContentEmail {
+				return verr(fpath+".content", "must be %q", FormContentEmail)
+			}
+			if kind != FormKindText {
+				return verr(fpath+".content", "is only for kind \"text\"")
+			}
+		}
 		if raw, has := f["default"]; has {
 			def, ok := raw.(string)
 			if !ok {
 				return verr(fpath+".default", "must be a string")
 			}
 			field := FormField{Name: name, Kind: kind, Options: values, Optional: true}
+			field.Long, _ = f["multiline"].(bool)
 			if _, ok := field.clean(def); !ok {
 				return verr(fpath+".default", "is not a value this field takes")
 			}
@@ -179,6 +217,7 @@ func formFields(holder map[string]interface{}) []FormField {
 		field.Name, _ = f["name"].(string)
 		field.Kind, _ = f["kind"].(string)
 		field.Optional, _ = f["optional"].(bool)
+		field.Long, _ = f["multiline"].(bool)
 		opts, _ := f["options"].([]interface{})
 		for _, o := range opts {
 			if m, ok := o.(map[string]interface{}); ok {
@@ -204,9 +243,30 @@ func (f FormField) clean(v string) (string, bool) {
 		if strings.TrimSpace(v) == "" {
 			return "", f.Optional
 		}
+		if f.Long {
+			return cleanLongText(v)
+		}
 		return CleanListInput(v)
 	}
 	return "", false
+}
+
+// cleanLongText is CleanListInput for a text of several lines: line breaks
+// (written as \n) and tabs stay. ok is false when nothing is left or it is
+// longer than FormMaxLongText characters.
+func cleanLongText(s string) (string, bool) {
+	s = strings.NewReplacer("\r\n", "\n", "\r", "\n", "\u2028", "\n", "\u2029", "\n").Replace(s)
+	s = strings.Map(func(r rune) rune {
+		switch {
+		case r == '\n' || r == '\t':
+			return r
+		case unicode.IsControl(r), r == unicode.ReplacementChar, unicode.Is(unicode.Cf, r) && r != '\u200d':
+			return -1
+		}
+		return r
+	}, s)
+	s = strings.TrimSpace(s)
+	return s, s != "" && len([]rune(s)) <= FormMaxLongText
 }
 
 // CleanForm checks the values a client sent against the fields: a time is

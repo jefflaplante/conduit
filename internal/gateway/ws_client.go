@@ -72,6 +72,7 @@ type Client struct {
 	layout            bool                    // declared "surface.layout.v1": home tile sizes, page layouts and overrides go out (rich_client_layout.go)
 	compact           bool                    // declared "surface.compact.v1": links, small round buttons, small covers and wrapping rows go out as stored (rich_client_compact.go)
 	bars              bool                    // declared "surface.bars.v1": bars under rows, stacked chart bars and limit lines go out as stored (rich_client_bars.go)
+	forms             bool                    // declared "surface.forms.v1": long text and mail fields of forms go out as stored (rich_client_forms.go)
 	mediaNodes        bool                    // declared "surface.media.v1": sliders, playheads and icon buttons go out as stored (rich_client_media_nodes.go)
 	cameras           bool                    // owner surface client that declared "cameras.v1" (cameras.go)
 	pushDeclared      bool                    // declared "push.v1" and may use it (push.go)

@@ -41,6 +41,14 @@ func fakeManifest(name string) Manifest {
 	}
 }
 
+// rootMark is " root=<origin>", or nothing.
+func rootMark(c CallContext) string {
+	if c.RootOrigin == "" {
+		return ""
+	}
+	return " root=" + c.RootOrigin
+}
+
 // attendedMark is " attended=<bool>", or " attended=unset" when the
 // gateway sent none.
 func attendedMark(cc CallContext) string {
@@ -125,7 +133,7 @@ func fakePlugin(args []string) int {
 			}
 			_ = out.Encode(CallResult{OK: true, Content: "echo: " + text + " origin=" + req.Context.Origin +
 				" principal=" + req.Context.Principal +
-				" interactive=" + fmt.Sprint(req.Context.Interactive) + attendedMark(req.Context) + env, Data: json.RawMessage(`{"n":1}`)})
+				" interactive=" + fmt.Sprint(req.Context.Interactive) + attendedMark(req.Context) + rootMark(req.Context) + env, Data: json.RawMessage(`{"n":1}`)})
 		case "store":
 			next, _ := req.Args["next"].(float64)
 			_ = out.Encode(CallResult{OK: true, Changed: []string{"items", "undeclared"}, NextTickSeconds: next})

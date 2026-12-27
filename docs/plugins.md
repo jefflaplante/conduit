@@ -281,7 +281,13 @@ once with the arguments they were shown, as the owner's own origin (`tap`
 when the tool lists it, else `cli`, with `attended` true), so the plugin's
 own origins check lets it through; the owner sees its result. A turn nobody
 is in (a heartbeat, cron, a sub-agent, a wake, MCP) cannot ask and is
-refused, so the agent never runs such a tool by itself. (A live turn
+refused, so the agent never runs such a tool by itself. The prompt shows
+at most 1500 characters of the arguments. The approved call therefore
+carries `"root_origin": "agent"`, and a tap on the plugin's own tile
+`"root_origin": "tap"`. A tool that takes long text should refuse a tap
+without the latter when the text does not fit the prompt, or the owner
+approves words they never saw. A tap chain step has no `root_origin`, and
+neither has any tap from a gateway from before the field. (A live turn
 resumed after a restart may still ask; the owner still decides.) A tool that lists
 only `device` or `timer` stays refused to the agent.
 
@@ -361,7 +367,8 @@ a fill, small covers with a badge, rows that wrap, text cut to a few lines,
 smaller row thumbnails, a slider's width); a plugin should draw them only
 when it is listed, and its older layout otherwise. `surface.bars.v1` says the
 gateway takes the bar additions (rich-client.md, Bars and limits); the SDK
-leaves them out for a gateway that does not list it. This is still protocol 1: a plugin
+leaves them out for a gateway that does not list it. `surface.forms.v1` says
+the same of the form additions (A board to write on, and forms). This is still protocol 1: a plugin
 written before the request existed never reads stdin and draws as it
 always did, and a gateway from before it gives the plugin an empty stdin,
 so a plugin that reads the request must draw something sensible without
@@ -1042,6 +1049,13 @@ and up to four buttons, each calling one tool with what was written
   24-hour `HH:MM`), `choice` (one of your `options`' values) or `text`.
   Use each as `{{form.<name>}}` in one argument. The gateway checks every
   value before it calls you.
+- A form for a message, such as a mail, has three more: a `text` field with
+  `"multiline": true` takes up to 10,000 characters and keeps its line
+  breaks (a plain one takes 500 on one line), `"content": "email"` says the
+  field holds mail addresses, for the keyboard, and the form's `submit` (up
+  to 24 characters) names the button that sends it. Draw them only when
+  `supports` lists `surface.forms.v1`. A client that does not know them is
+  sent a line of text in their place.
 - A list item's `title_style: "mono"` draws its title in the monospaced
   face, for a row that is board text.
 - A client that cannot draw boards is shown the board as text, without
