@@ -27,29 +27,17 @@ func (t *CronTool) Name() string {
 }
 
 func (t *CronTool) Description() string {
-	return `Schedule recurring tasks and reminders. Supports heartbeat job management.
+	return `Schedule recurring tasks and reminders, and manage scheduled jobs.
 
-Job Types:
-- "go" (default): In-process scheduling, can run AI prompts and spawn sub-agents
-- "system": System crontab, runs shell commands without LLM involvement. Needs the owner's approval in chat (not available from cron, heartbeat or sub-agent turns); commands blocked for Bash are refused
+To schedule, pass action=schedule and command with either schedule (recurring, or once with oneshot) or delayMinutes (runs once).
+Job types (jobType):
+- "go" (default): command is a prompt you run at that time; the reply goes to the current chat.
+- "system": command is a shell command in the system crontab, no model involved. Needs the owner's approval in chat, so it is refused in cron, heartbeat and sub-agent turns; commands blocked for Bash are refused too.
 
-Skill Scoping (important for small-context models):
-- Set skills=["solar"] to load ONLY the "solar" skill into the prompt and tools for that job
-- This dramatically reduces prompt size; use it when a job only needs specific skills
-- Omit skills or set skills=[] to load all skills (default)
-
-Regular Actions:
-- Schedule a reminder: action=schedule, command="Remind the user to check email", delayMinutes=30
-- Daily report: action=schedule, schedule="0 9 * * *", command="Generate daily briefing", type="go"
-- Wall-clock in a zone: action=schedule, schedule="40 10 * * *", timezone="America/Los_Angeles", command="Stand-up reminder"
-- Scoped job: action=schedule, schedule="*/30 * * * *", command="Check solar production", model="haiku", skills=["solar"]
-- System backup: action=schedule, schedule="0 2 * * *", command="/usr/local/bin/backup.sh", type="system"
-
-Heartbeat Management:
-- List heartbeat jobs: action=heartbeat_list
-- Enable all heartbeat jobs: action=heartbeat_enable
-- Disable all heartbeat jobs: action=heartbeat_disable
-- Check heartbeat status: action=heartbeat_status`
+Examples:
+- Reminder: action=schedule, delayMinutes=30, command="Remind the user to check email"
+- Daily, in a time zone: action=schedule, schedule="0 9 * * *", timezone="America/Los_Angeles", command="Write the daily briefing"
+- Shell backup: action=schedule, schedule="0 2 * * *", jobType="system", command="/usr/local/bin/backup.sh"`
 }
 
 func (t *CronTool) Parameters() map[string]interface{} {
@@ -59,15 +47,15 @@ func (t *CronTool) Parameters() map[string]interface{} {
 			"action": map[string]interface{}{
 				"type":        "string",
 				"enum":        []string{"schedule", "list", "cancel", "run", "enable", "disable", "status", "heartbeat_list", "heartbeat_enable", "heartbeat_disable", "heartbeat_status"},
-				"description": "Cron operation to perform",
+				"description": "cancel, run, enable and disable need jobId (list shows it). The heartbeat_* actions act on all heartbeat jobs at once.",
 			},
 			"schedule": map[string]interface{}{
 				"type":        "string",
-				"description": "Cron expression (e.g., '0 9 * * 1' for 9 AM on Mondays, '*/15 * * * *' for every 15 min)",
+				"description": "Five-field cron expression, e.g. '0 9 * * 1' (Mondays 9:00) or '*/15 * * * *'",
 			},
 			"command": map[string]interface{}{
 				"type":        "string",
-				"description": "For go jobs: AI prompt/task. For system jobs: shell command",
+				"description": "Prompt (go jobs) or shell command (system jobs)",
 			},
 			"name": map[string]interface{}{
 				"type":        "string",
@@ -76,38 +64,34 @@ func (t *CronTool) Parameters() map[string]interface{} {
 			"jobType": map[string]interface{}{
 				"type":        "string",
 				"enum":        []string{"go", "system"},
-				"description": "Job type: 'go' for AI-powered tasks, 'system' for shell commands",
+				"description": "What command is",
 				"default":     "go",
 			},
 			"model": map[string]interface{}{
 				"type":        "string",
-				"description": "AI model for go jobs (e.g., 'haiku', 'sonnet', 'opus')",
-			},
-			"target": map[string]interface{}{
-				"type":        "string",
-				"description": "DO NOT SET - automatically uses current chat. Only set for cross-channel routing.",
+				"description": "Model for a go job, e.g. 'haiku'; omit for the default",
 			},
 			"jobId": map[string]interface{}{
 				"type":        "string",
-				"description": "Job ID for cancel/run/enable/disable actions",
+				"description": "Job to cancel, run, enable or disable",
 			},
 			"oneshot": map[string]interface{}{
 				"type":        "boolean",
-				"description": "Run once then delete (for reminders)",
+				"description": "With schedule: run once, then delete the job",
 				"default":     false,
 			},
 			"timezone": map[string]interface{}{
 				"type":        "string",
-				"description": "IANA timezone for the schedule (e.g., 'America/Los_Angeles'). Empty = server local time. Applied to 'schedule'; rejected with delayMinutes (relative, zone-free).",
+				"description": "IANA time zone for schedule, e.g. 'America/Los_Angeles'; omit for the server's. Not allowed with delayMinutes.",
 			},
 			"delayMinutes": map[string]interface{}{
 				"type":        "integer",
-				"description": "Schedule to run in X minutes (alternative to cron expression)",
+				"description": "Run once, this many minutes from now, instead of schedule",
 			},
 			"skills": map[string]interface{}{
 				"type":        "array",
 				"items":       map[string]interface{}{"type": "string"},
-				"description": "Skill names to load for this job (empty = all skills). Use to reduce prompt size for small-context models.",
+				"description": "Load only these skills for the job, which keeps its prompt small; omit for all",
 			},
 		},
 		"required": []string{"action"},

@@ -15,7 +15,7 @@ func (t *MessageTool) ValidateParameters(ctx context.Context, args map[string]in
 
 	// Validate action parameter
 	action := toolargs.GetString(args, "action", "send")
-	validActions := []string{"send", "broadcast", "react", "delete", "edit", "status"}
+	validActions := []string{"send", "broadcast", "status"}
 	actionValid := false
 	for _, validAction := range validActions {
 		if action == validAction {
@@ -75,7 +75,7 @@ func (t *MessageTool) validateSendParameters(ctx context.Context, args map[strin
 			Parameter:       "target",
 			Message:         "is required for send action",
 			AvailableValues: availableTargets,
-			Examples:        []interface{}{"telegram", "@username", "#channel", "123456789"},
+			Examples:        []interface{}{"telegram", "@username", "#channel", "telegram:123456789"},
 			DiscoveryHint:   "Use action='status' to see available channels",
 			ErrorType:       "missing_required",
 		})
@@ -143,7 +143,7 @@ func (t *MessageTool) validateBroadcastParameters(ctx context.Context, args map[
 			Parameter:       "targets",
 			Message:         "is required for broadcast action and must contain at least one target",
 			AvailableValues: availableTargets,
-			Examples:        []interface{}{[]string{"telegram", "discord"}, []string{"123456789"}},
+			Examples:        []interface{}{[]string{"telegram", "discord"}, []string{"telegram:123456789"}},
 			ErrorType:       "missing_required",
 		})
 	} else {
@@ -258,7 +258,7 @@ func (t *MessageTool) validateChannelTarget(ctx context.Context, target string, 
 			Message:         errorMsg,
 			ProvidedValue:   target,
 			AvailableValues: availableTargets,
-			Examples:        []interface{}{"telegram", "discord", "123456789"},
+			Examples:        []interface{}{"telegram", "discord", "telegram:123456789"},
 			DiscoveryHint:   "Use action='status' to check current channel availability",
 			ErrorType:       "invalid_parameter",
 		})

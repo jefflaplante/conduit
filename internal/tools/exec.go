@@ -76,7 +76,7 @@ func (t *ExecTool) Description() string {
 	// conduit-31jg.39: tell the model how to use the tool well.
 	return "Run a shell command with sh -c and return combined stdout+stderr. " +
 		"Runs in the workspace directory unless `cwd` is set; state (cd, env vars) does not persist between calls. " +
-		"Default timeout is 60s; pass `timeout` in milliseconds (max 600000) for long builds or tests. " +
+		"Pass a longer `timeout` for long builds or tests. " +
 		"Output over 256KB keeps the head and tail only, so filter noisy commands (grep, head, tail). " +
 		"Prefer Read/Glob/Edit over cat/find/sed for files."
 }
@@ -91,11 +91,11 @@ func (t *ExecTool) Parameters() map[string]interface{} {
 			},
 			"cwd": map[string]interface{}{
 				"type":        "string",
-				"description": "Working directory (optional, defaults to the workspace)",
+				"description": "Working directory (default: the workspace)",
 			},
 			"timeout": map[string]interface{}{
 				"type":        "integer",
-				"description": "Optional timeout in milliseconds (max 600000). Defaults to 60000.",
+				"description": "Milliseconds before it is stopped (default 60000)",
 				"minimum":     1,
 				"maximum":     int(MaxBashTimeout / time.Millisecond),
 			},

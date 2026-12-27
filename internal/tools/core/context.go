@@ -49,7 +49,7 @@ func (t *ContextTool) Name() string {
 }
 
 func (t *ContextTool) Description() string {
-	return "Get workspace, session, project, and gateway context for orientation. Returns environment status including git info, active session, enabled tools, beads tickets, and gateway health. Use with no arguments for a full overview, or specify a section for focused detail."
+	return "Orientation in one call: workspace and git state, this session, enabled tools, beads tickets, channels and gateway health. Pass section for one of them."
 }
 
 func (t *ContextTool) Parameters() map[string]interface{} {
@@ -61,11 +61,11 @@ func (t *ContextTool) Parameters() map[string]interface{} {
 				"enum": []string{
 					"workspace", "project", "session", "gateway", "channels", "tools", "beads",
 				},
-				"description": "Specific section to return. Omit for all sections.",
+				"description": "Return only this section",
 			},
 			"verbose": map[string]interface{}{
 				"type":        "boolean",
-				"description": "Include extra detail in output (e.g., full commit messages, all config fields)",
+				"description": "More detail, e.g. full commit messages",
 				"default":     false,
 			},
 		},

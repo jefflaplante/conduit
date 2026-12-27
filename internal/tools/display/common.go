@@ -62,12 +62,12 @@ func describeParams(props map[string]interface{}) {
 	props["nodes"] = map[string]interface{}{
 		"type":        "array",
 		"items":       map[string]interface{}{"type": "string"},
-		"description": "Node types to describe (describe only), e.g. [\"metric\", \"forecast\"].",
+		"description": "describe: node types, e.g. [\"metric\", \"forecast\"].",
 	}
 	props["guide"] = map[string]interface{}{
 		"type":        "string",
 		"enum":        surface.GuideNames(),
-		"description": "A guide to read (describe only): how to combine nodes for a purpose.",
+		"description": "describe: a guide on combining nodes for a purpose.",
 	}
 }
 

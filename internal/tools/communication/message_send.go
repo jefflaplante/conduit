@@ -42,7 +42,7 @@ func (t *MessageTool) sendMessage(ctx context.Context, args map[string]interface
 	if target == "" {
 		return sendErrorResult("missing_parameter", "Target parameter is required for send action",
 			"target", nil,
-			[]string{"telegram", "discord", "123456789"},
+			[]string{"telegram", "discord", "telegram:123456789"},
 			[]string{
 				"Use Message tool with action='status' to see available channels",
 				"Specify a valid channel ID or target",

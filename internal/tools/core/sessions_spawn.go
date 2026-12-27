@@ -39,7 +39,8 @@ func (t *SessionsSpawnTool) Name() string {
 }
 
 func (t *SessionsSpawnTool) Description() string {
-	return "Spawn a new sub-agent to work on a task asynchronously. You MUST call this tool to delegate work — describing or narrating a spawn does nothing. The sub-agent runs independently and its result (or failure) is delivered back to you automatically as a new turn when it finishes; with announce=true (default) it is also posted to the user. Do not poll or wait on it — end your turn. SessionStatus is only for an optional one-off progress check."
+	return "Start a sub-agent on a task in the background. Only this call delegates work; saying that you will does not. " +
+		"When it finishes or fails, the result comes back to you automatically as a new turn. Do not poll or wait for it: end your turn."
 }
 
 func (t *SessionsSpawnTool) Parameters() map[string]interface{} {
@@ -48,28 +49,24 @@ func (t *SessionsSpawnTool) Parameters() map[string]interface{} {
 		"properties": map[string]interface{}{
 			"task": map[string]interface{}{
 				"type":        "string",
-				"description": "The complete task prompt for the sub-agent. Be specific — this is the only instruction it receives.",
-			},
-			"agentId": map[string]interface{}{
-				"type":        "string",
-				"description": "Specific agent ID to spawn (optional)",
+				"description": "The complete instructions. The sub-agent sees nothing else, not even this conversation.",
 			},
 			"model": map[string]interface{}{
 				"type":        "string",
-				"description": "AI model to use for the sub-agent (optional)",
+				"description": "Model to use; omit for the default",
 			},
 			"label": map[string]interface{}{
 				"type":        "string",
-				"description": "Label for the spawned session (optional)",
+				"description": "Name to refer to it by later",
 			},
 			"timeoutSeconds": map[string]interface{}{
 				"type":        "integer",
-				"description": "Session timeout in seconds",
+				"description": "Stop it after this long",
 				"default":     DefaultSubAgentTimeoutSeconds,
 			},
 			"announce": map[string]interface{}{
 				"type":        "boolean",
-				"description": "Announce results back to user when complete (default: true). Set to false for quiet orchestration.",
+				"description": "Also post the result to the user",
 				"default":     true,
 			},
 		},

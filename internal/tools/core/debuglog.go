@@ -26,8 +26,7 @@ func NewDebugLogTool(services *types.ToolServices, buffer *debuglog.RingBuffer) 
 func (t *DebugLogTool) Name() string { return "DebugLog" }
 
 func (t *DebugLogTool) Description() string {
-	return "Inspect the in-memory debug log of recent tool calls and LLM round trips (metadata and short redacted previews). " +
-		"Entries are kept in a rolling buffer and never written to disk logs."
+	return "Look at the recent tool calls and model round trips of this gateway: metadata and short redacted previews, kept in memory only."
 }
 
 func (t *DebugLogTool) Parameters() map[string]interface{} {
@@ -37,16 +36,16 @@ func (t *DebugLogTool) Parameters() map[string]interface{} {
 			"action": map[string]interface{}{
 				"type":        "string",
 				"enum":        []string{"dump", "clear", "status"},
-				"description": "Operation to perform on the debug log",
+				"description": "Operation; see the action details",
 			},
 			"limit": map[string]interface{}{
 				"type":        "integer",
-				"description": "Maximum number of entries to return (default: 50, max: 500)",
+				"description": "dump: maximum entries (default 50, max 500)",
 			},
 			"filter": map[string]interface{}{
 				"type":        "string",
 				"enum":        []string{"tool_start", "tool_complete", "tool_error", "thinking", "llm_request", "llm_response"},
-				"description": "Only return entries of this type",
+				"description": "dump: only entries of this type",
 			},
 		},
 		"required": []string{"action"},

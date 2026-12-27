@@ -30,7 +30,8 @@ func (t *EditTool) Name() string {
 }
 
 func (t *EditTool) Description() string {
-	return "Edit a file by replacing exact text. The oldText must match exactly (including whitespace). Use this for precise, surgical edits."
+	return "Replace one piece of text in a file. old_string must occur exactly once, so include enough surrounding lines to make it unique, " +
+		"and match the file including whitespace, without the line-number prefix that Read adds."
 }
 
 func (t *EditTool) Parameters() map[string]interface{} {
@@ -39,15 +40,15 @@ func (t *EditTool) Parameters() map[string]interface{} {
 		"properties": map[string]interface{}{
 			"path": map[string]interface{}{
 				"type":        "string",
-				"description": "Path to the file to edit (relative or absolute)",
+				"description": "File to edit (absolute, or relative to the workspace)",
 			},
 			"old_string": map[string]interface{}{
 				"type":        "string",
-				"description": "Exact text to find and replace (must match exactly)",
+				"description": "Text to replace",
 			},
 			"new_string": map[string]interface{}{
 				"type":        "string",
-				"description": "New text to replace the old text with",
+				"description": "Text to put in its place",
 			},
 		},
 		"required": []string{"path", "old_string", "new_string"},

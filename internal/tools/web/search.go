@@ -94,28 +94,28 @@ func (t *WebSearchTool) Parameters() map[string]interface{} {
 		"properties": map[string]interface{}{
 			"query": map[string]interface{}{
 				"type":        "string",
-				"description": "Search query string",
+				"description": "Search query",
 			},
 			"count": map[string]interface{}{
 				"type":        "integer",
-				"description": "Number of results to return (1-10)",
+				"description": "Number of results",
 				"minimum":     1,
 				"maximum":     10,
 				"default":     10,
 			},
 			"country": map[string]interface{}{
 				"type":        "string",
-				"description": "2-letter country code for region-specific results (e.g., 'DE', 'US', 'ALL')",
+				"description": "Two-letter country code for regional results, or ALL",
 				"default":     "US",
 			},
 			"freshness": map[string]interface{}{
 				"type":        "string",
-				"description": "Filter results by discovery time ('pd'=past day, 'pw'=past week, 'pm'=past month, 'py'=past year)",
+				"description": "Only pages from the past day (pd), week (pw), month (pm) or year (py)",
 				"enum":        []string{"pd", "pw", "pm", "py"},
 			},
 			"search_lang": map[string]interface{}{
 				"type":        "string",
-				"description": "ISO language code for search results (e.g., 'de', 'en', 'fr')",
+				"description": "Language code of the results, e.g. 'de'",
 			},
 		},
 		"required": []string{"query"},

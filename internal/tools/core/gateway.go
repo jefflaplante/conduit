@@ -22,7 +22,7 @@ func (t *GatewayTool) Name() string {
 }
 
 func (t *GatewayTool) Description() string {
-	return "Manage gateway operations including status, channels, configuration, metrics, and skill hot-reload"
+	return "Inspect and operate the gateway you run on: status, channels, configuration, metrics, skills. This is the only way to change config.json; Bash, Write and Edit refuse to write it."
 }
 
 func (t *GatewayTool) Parameters() map[string]interface{} {
@@ -36,32 +36,30 @@ func (t *GatewayTool) Parameters() map[string]interface{} {
 					"config", "update_config", "metrics", "version", "debug_prompt",
 					"reload_skills",
 				},
-				"description": "Gateway operation to perform",
+				"description": "Operation; see the action details",
 			},
 			"channelId": map[string]interface{}{
 				"type":        "string",
-				"description": "Channel ID for channel operations (required for enable_channel/disable_channel)",
+				"description": "Channel for enable_channel and disable_channel",
 			},
 			"session": map[string]interface{}{
 				"type":        "string",
-				"description": "Session key for debug_prompt action (uses current session if omitted)",
+				"description": "debug_prompt: session key (default: this session)",
 			},
 			"config": map[string]interface{}{
 				"type": "object",
 				"description": "Changes for update_config, merge-patch style: nested objects merge, other values replace, null deletes. " +
 					"Top-level keys may be dot-paths; array elements are addressed by their \"name\" (providers, channels). " +
-					"Example: {\"ai.providers.z-ai.timeout_seconds\": 600}. Secrets only as ${ENV_VAR} references. " +
-					"Every update needs the owner's approval in chat.",
+					"Example: {\"ai.providers.z-ai.timeout_seconds\": 600}. Secrets only as ${ENV_VAR} references.",
 			},
 			"config_file": map[string]interface{}{
 				"type": "string",
-				"description": "Alternative to config for update_config: the whole proposed config file as JSON, usually an edited copy of " +
-					"what config with raw=true returned. It is diffed against the file on disk and approved key by key like a patch; " +
-					"leave \"[redacted]\" values as they are to keep the current secret.",
+				"description": "update_config, instead of config: the whole file as JSON, usually an edited copy of what action=config with raw=true returned. " +
+					"Leave \"[redacted]\" values as they are to keep the secret.",
 			},
 			"raw": map[string]interface{}{
 				"type":        "boolean",
-				"description": "For config: return the config file itself (secrets redacted) instead of the summary, to edit and pass back as config_file.",
+				"description": "config: return the config file itself, secrets redacted, instead of a summary",
 			},
 		},
 		"required": []string{"action"},
@@ -71,62 +69,55 @@ func (t *GatewayTool) Parameters() map[string]interface{} {
 func (t *GatewayTool) GetActionDocs() map[string]types.ActionDoc {
 	return map[string]types.ActionDoc{
 		"status": {
-			Description: "Get gateway run state and version",
+			Description: "Run state and version.",
 			Returns:     "status, version (plus any other fields the gateway reports)",
 		},
 		"restart": {
-			Description: "Restart the gateway. Needs the owner's approval in chat; refused from cron, heartbeat, sub-agent and wake turns",
+			Description: "Restart the gateway once the owner approves in chat; refused in cron, heartbeat, sub-agent and wake turns.",
 			Returns:     "pending approval; the restart starts once the owner approves",
 		},
 		"channels": {
-			Description: "List all configured channels with their status",
+			Description: "Every channel with its status.",
 			Returns:     "per-channel status, status message, message count and other adapter details",
 		},
 		"enable_channel": {
-			Description:    "Enable a disabled channel",
+			Description:    "Turn a channel on.",
 			RequiredParams: []string{"channelId"},
 			Returns:        "confirmation with channelId and timestamp",
 		},
 		"disable_channel": {
-			Description:    "Disable an active channel",
+			Description:    "Turn a channel off.",
 			RequiredParams: []string{"channelId"},
 			Returns:        "confirmation with channelId and timestamp",
 		},
 		"config": {
-			Description:    "Get current gateway configuration; raw=true returns the config file itself",
+			Description:    "AI providers, models and workspace settings; raw=true returns the whole file.",
 			OptionalParams: []string{"raw"},
 			Returns:        "AI providers/models and workspace settings, or the whole file (raw), secrets redacted",
 		},
 		"update_config": {
-			Description: "Change config.json and hot-reload what can be applied live (provider settings of existing providers, " +
-				"pricing overrides, call_log, subagent_default_model). Other keys are saved and need a restart. " +
-				"Always requires the owner's approval (\"YES <code>\" in chat), which shows each key's old and new value and flags " +
-				"security-sensitive keys and anything that lowers human approval; fails closed in non-interactive turns. " +
-				"Pass config (a patch) or config_file (a whole proposed file). This is the only way to change config.json: " +
-				"Bash, Write and Edit refuse to write it.",
+			Description: "Propose a change to the configuration. The owner sees the difference and must approve it in chat, so it is refused in " +
+				"non-interactive turns. Settings of existing providers, pricing overrides, call_log and subagent_default_model apply " +
+				"at once; other keys are saved and need a restart.",
 			RequiredParams: []string{"config or config_file"},
 			Returns:        "pending approval; once approved, the keys applied live, the keys saved for restart, and their redacted values",
 		},
 		"metrics": {
-			Description: "Get gateway performance metrics",
+			Description: "Performance metrics.",
 			Returns:     "whatever metrics the gateway reports, as key: value lines",
 		},
 		"version": {
-			Description: "Get Conduit version string",
+			Description: "Version string.",
 			Returns:     "version string",
 		},
 		"debug_prompt": {
-			Description:    "Inspect system prompt sections, sizes, and budget allocation",
+			Description:    "Sections of the system prompt with their sizes and whether they were included.",
 			OptionalParams: []string{"session"},
 			Returns:        "section list with priority, char count, inclusion status",
 		},
 		"reload_skills": {
-			Description: "Hot-reload skills from the filesystem without restarting the gateway. " +
-				"Re-scans all skill search paths for SKILL.md files, registers new skill tools, " +
-				"and removes tools for deleted skills. Use after writing or editing a SKILL.md file " +
-				"(e.g. via the Write tool) so the new skill becomes callable immediately. " +
-				"No parameters needed.",
-			Returns: "count of skill tools registered after reload",
+			Description: "Load added, edited and deleted SKILL.md files without a restart. Use it after you write one.",
+			Returns:     "count of skill tools registered after reload",
 		},
 	}
 }

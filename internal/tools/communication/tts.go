@@ -34,7 +34,7 @@ func (t *TTSTool) Name() string {
 }
 
 func (t *TTSTool) Description() string {
-	return "Convert text to speech and return a MEDIA path for audio files"
+	return "Turn text into a speech file. Returns a MEDIA: line with its path."
 }
 
 func (t *TTSTool) Parameters() map[string]interface{} {
@@ -43,27 +43,27 @@ func (t *TTSTool) Parameters() map[string]interface{} {
 		"properties": map[string]interface{}{
 			"text": map[string]interface{}{
 				"type":        "string",
-				"description": "Text to convert to speech",
+				"description": "Text to speak",
 			},
 			"voice": map[string]interface{}{
 				"type":        "string",
-				"description": "Voice to use (e.g., en-US-AriaNeural, en-US-GuyNeural)",
+				"description": "Edge TTS voice, which sets language and accent, e.g. en-GB-SoniaNeural",
 				"default":     "en-US-AriaNeural",
 			},
 			"rate": map[string]interface{}{
 				"type":        "string",
-				"description": "Speech rate (e.g., +0%, +10%, -10%)",
+				"description": "Speed, e.g. +10% or -10%",
 				"default":     "+0%",
 			},
 			"format": map[string]interface{}{
 				"type":        "string",
 				"enum":        []string{"mp3", "ogg", "wav"},
-				"description": "Output audio format",
+				"description": "Audio format",
 				"default":     "ogg",
 			},
 			"channel": map[string]interface{}{
 				"type":        "string",
-				"description": "Target channel ID for format optimization",
+				"description": "Channel it is for (telegram, discord, whatsapp): picks the format that suits it, over format",
 			},
 		},
 		"required": []string{"text"},

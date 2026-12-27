@@ -26,7 +26,7 @@ func (t *GoogleWorkspaceTool) Name() string {
 }
 
 func (t *GoogleWorkspaceTool) Description() string {
-	return "Access Google Workspace (Gmail, Calendar) via gws CLI. Requires gws to be installed: npm install -g @googleworkspace/cli"
+	return "The owner's Google mail and calendar (Gmail, Calendar)."
 }
 
 func (t *GoogleWorkspaceTool) Parameters() map[string]interface{} {

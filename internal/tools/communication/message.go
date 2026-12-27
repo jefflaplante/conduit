@@ -26,7 +26,7 @@ func (t *MessageTool) Name() string {
 }
 
 func (t *MessageTool) Description() string {
-	return "Send messages via configured channels (Telegram, Discord, etc.). Use action=\"status\" to discover available channels and targets."
+	return "Send a message or an image to a channel. Your reply already reaches the current chat, so use this for another channel or person, or to send an image. action=status lists the channels."
 }
 
 // Parameters lists only what Execute can do. The react, delete and edit
@@ -39,35 +39,35 @@ func (t *MessageTool) Parameters() map[string]interface{} {
 			"action": map[string]interface{}{
 				"type":        "string",
 				"enum":        []string{"send", "broadcast", "status"},
-				"description": "Action to perform",
+				"description": "send goes to target, broadcast to every entry of targets",
 				"default":     "send",
 			},
 			"target": map[string]interface{}{
 				"type":        "string",
-				"description": "Target channel/user ID or name",
+				"description": "send: a channel name, e.g. telegram (the current user there), or channel:chat-id, e.g. telegram:123456789",
 			},
 			"targets": map[string]interface{}{
 				"type":        "array",
 				"items":       map[string]interface{}{"type": "string"},
-				"description": "Multiple targets for broadcast action",
+				"description": "broadcast: a list of targets in the same form",
 			},
 			"message": map[string]interface{}{
 				"type":        "string",
-				"description": "Message content to send",
+				"description": "Text to send; required for send and broadcast, also with imagePath",
 			},
 			"replyTo": map[string]interface{}{
 				"type":        "string",
-				"description": "Message ID to reply to",
+				"description": "send: id of the message to reply to",
 			},
 			"imagePath": map[string]interface{}{
 				"type":        "string",
-				"description": "Path to an image file to send as a photo (e.g., /tmp/chart.png)",
+				"description": "send: path of an image file to send as a photo with the message",
 			},
 			// conduit-25lt.2: recorded with the policy decision and, once
 			// enforcement ships, shown to the owner in approval prompts.
 			"purpose": map[string]interface{}{
 				"type":        "string",
-				"description": "One line: why you are sending this and at whose request. Required in spirit for messages to anyone other than the owner.",
+				"description": "One line: why you are sending this and at whose request. Give it for anyone other than the owner.",
 			},
 		},
 		"required": []string{"action"},
@@ -116,7 +116,7 @@ func (t *MessageTool) GetUsageExamples() []types.ToolExample {
 			Description: "Reply to a specific message in a channel",
 			Args: map[string]interface{}{
 				"action":  "send",
-				"target":  "123456789",
+				"target":  "telegram:123456789",
 				"message": "Got it! I'll take care of that.",
 				"replyTo": "12345",
 			},
@@ -127,7 +127,7 @@ func (t *MessageTool) GetUsageExamples() []types.ToolExample {
 			Description: "Send the same message to multiple targets",
 			Args: map[string]interface{}{
 				"action":  "broadcast",
-				"targets": []string{"telegram", "discord", "123456789"},
+				"targets": []string{"telegram", "discord", "telegram:123456789"},
 				"message": "System maintenance completed successfully.",
 			},
 			Expected: "Sends message to all specified channels simultaneously",
@@ -176,7 +176,7 @@ func (t *MessageTool) GetSchemaHints() map[string]schema.SchemaHints {
 			},
 		},
 		"target": {
-			Examples:          []interface{}{"telegram", "discord", "123456789"},
+			Examples:          []interface{}{"telegram", "discord", "telegram:123456789"},
 			DiscoveryType:     "channels",
 			EnumFromDiscovery: false, // Show available channels as examples, don't restrict
 			ValidationHints: []string{
@@ -188,7 +188,7 @@ func (t *MessageTool) GetSchemaHints() map[string]schema.SchemaHints {
 		"targets": {
 			Examples: []interface{}{
 				[]string{"telegram", "discord"},
-				[]string{"123456789", "1234567890"},
+				[]string{"telegram:123456789", "1234567890"},
 			},
 			ValidationHints: []string{
 				"Array of channel IDs for broadcast action",

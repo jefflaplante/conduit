@@ -75,7 +75,7 @@ func (t *ImageTool) Name() string {
 }
 
 func (t *ImageTool) Description() string {
-	return "Analyze images with vision models for description, object detection, and text extraction"
+	return "Ask a vision model about an image: describe it, read its text, find something in it."
 }
 
 func (t *ImageTool) Parameters() map[string]interface{} {
@@ -84,31 +84,17 @@ func (t *ImageTool) Parameters() map[string]interface{} {
 		"properties": map[string]interface{}{
 			"image": map[string]interface{}{
 				"type":        "string",
-				"description": "Image path, URL, or base64 data",
+				"description": "Path, URL or base64 data",
 			},
 			"prompt": map[string]interface{}{
 				"type":        "string",
-				"description": "Specific question or analysis prompt for the image",
+				"description": "What to find out, e.g. \"Transcribe the text\"",
 				"default":     "Describe what you see in this image",
-			},
-			"model": map[string]interface{}{
-				"type":        "string",
-				"description": "Vision model to use (e.g., gpt-4-vision, claude-3-vision)",
 			},
 			"maxBytesMb": map[string]interface{}{
 				"type":        "number",
-				"description": "Maximum image size in MB",
+				"description": "Refuse an image larger than this many MB",
 				"default":     5.0,
-			},
-			"extractText": map[string]interface{}{
-				"type":        "boolean",
-				"description": "Enable OCR text extraction",
-				"default":     false,
-			},
-			"detectObjects": map[string]interface{}{
-				"type":        "boolean",
-				"description": "Enable object detection",
-				"default":     false,
 			},
 		},
 		"required": []string{"image"},

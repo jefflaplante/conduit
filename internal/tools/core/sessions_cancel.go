@@ -33,10 +33,9 @@ func NewSessionsCancelTool(services *types.ToolServices) *SessionsCancelTool {
 func (t *SessionsCancelTool) Name() string { return "SessionsCancel" }
 
 func (t *SessionsCancelTool) Description() string {
-	return "Cancel a running sub-agent that this session spawned with SessionsSpawn (by session key or label). " +
-		"Its current LLM call and tool loop stop and any sub-agents it spawned are canceled too. " +
-		"The cancel takes effect immediately, and a cancellation notice is delivered back to you automatically as a new turn (like a finished sub-agent's result) — no need to poll SessionStatus to confirm it. " +
-		"Only the spawning session, an ancestor of it, or the owner can cancel a sub-agent."
+	return "Stop a sub-agent you started with SessionsSpawn, and any it started, by session key or label. " +
+		"It stops at once and a cancellation notice comes back to you as a new turn, so there is nothing to poll. " +
+		"Only the session that started it, a session above that one, or the owner can cancel it."
 }
 
 func (t *SessionsCancelTool) Parameters() map[string]interface{} {
@@ -45,15 +44,15 @@ func (t *SessionsCancelTool) Parameters() map[string]interface{} {
 		"properties": map[string]interface{}{
 			"sessionKey": map[string]interface{}{
 				"type":        "string",
-				"description": "Session key of the sub-agent (returned by SessionsSpawn)",
+				"description": "Key that SessionsSpawn returned",
 			},
 			"label": map[string]interface{}{
 				"type":        "string",
-				"description": "Label given at spawn time (alternative to sessionKey)",
+				"description": "Label given at spawn, instead of sessionKey",
 			},
 			"reason": map[string]interface{}{
 				"type":        "string",
-				"description": "Why it is being canceled (optional; recorded and shown in the cancel notice)",
+				"description": "Why; shown in the cancellation notice",
 			},
 		},
 	}

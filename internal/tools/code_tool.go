@@ -72,7 +72,7 @@ func (t *CodeTool) Description() string {
 
 Inside the script:
 - tools.<Name>(param=value, ...) calls any enabled tool with its normal parameters and returns {"ok": bool, "content": str, "error": str, "data": dict}. A failed call returns ok=False; it does not stop the script.
-- parallel([call("Read", file_path="a"), call("Read", file_path="b")]) runs calls concurrently and returns a list of results in order.
+- parallel([call("Read", path="a"), call("Read", path="b")]) runs calls concurrently and returns a list of results in order.
 - json.encode / json.decode / json.encode_indent work on values.
 - print(...) writes to stdout, which is returned.
 - Assign the value to return to the global "result".
@@ -80,7 +80,7 @@ Inside the script:
 Example:
     hits = tools.MemorySearch(query="retry policy")
     paths = [l.split(":")[0] for l in hits["content"].splitlines() if l.endswith(".md")][:5]
-    reads = parallel([call("Read", file_path=p) for p in paths])
+    reads = parallel([call("Read", path=p) for p in paths])
     result = {p: r["content"][:300] for p, r in zip(paths, reads) if r["ok"]}
 
 Limits: ` + fmt.Sprint(codeMaxCalls) + ` tool calls per script; Code, Chain and SessionsSpawn cannot be called from a script; no imports, files or network except through tools. Tool calls already made are reported even if the script fails, so check before re-running side-effecting work.`

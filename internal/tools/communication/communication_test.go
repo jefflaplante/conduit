@@ -101,8 +101,8 @@ func TestMessageTool_Name(t *testing.T) {
 func TestMessageTool_Description(t *testing.T) {
 	tool := NewMessageTool(nil)
 	desc := tool.Description()
-	assert.Contains(t, desc, "Send messages")
-	assert.Contains(t, desc, "channels")
+	assert.Contains(t, desc, "Send a message or an image")
+	assert.Contains(t, desc, "action=status lists the channels")
 }
 
 func TestMessageTool_Parameters(t *testing.T) {
@@ -1202,7 +1202,7 @@ func TestTTSTool_Name(t *testing.T) {
 func TestTTSTool_Description(t *testing.T) {
 	tool := NewTTSTool(nil)
 	desc := tool.Description()
-	assert.Contains(t, desc, "text to speech")
+	assert.Contains(t, desc, "speech file")
 }
 
 func TestTTSTool_Parameters(t *testing.T) {

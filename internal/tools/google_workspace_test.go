@@ -26,8 +26,8 @@ func TestGoogleWorkspaceTool_Description(t *testing.T) {
 	if desc == "" {
 		t.Error("description should not be empty")
 	}
-	if !strings.Contains(desc, "gws") {
-		t.Error("description should mention gws CLI")
+	if !strings.Contains(desc, "Gmail") || !strings.Contains(desc, "Calendar") {
+		t.Error("description should name the services it reaches")
 	}
 }
 

@@ -1,20 +1,21 @@
 package gateway
 
 import (
-	"context"
 	"fmt"
 	"sort"
 	"strings"
 
 	"conduit/internal/ai"
 	"conduit/internal/tools"
-	"conduit/internal/tools/schema"
 	"conduit/internal/tools/types"
 )
 
 // convertToolsToAIFormat converts tools registry tools to the AI layer's Tool
-// format, applying schema hints, usage examples, and per-action docs from the
-// optional tool interfaces.
+// format: each tool's own description and parameters, plus its per-action
+// docs. Schema hints, usage examples and what an action returns are not
+// sent: they are for the CLI and tool help, the model reads this text on
+// every request, and "examples"/"validation_hints" mostly restate the
+// parameter. A fact the model needs belongs in the parameter's description.
 func convertToolsToAIFormat(registry *tools.Registry) []ai.Tool {
 	var aiTools []ai.Tool
 
@@ -35,26 +36,6 @@ func convertToolsToAIFormat(registry *tools.Registry) []ai.Tool {
 		tool := availableTools[name]
 		description := tool.Description()
 		params := tool.Parameters()
-
-		// Apply schema hints from EnhancedSchemaProvider.
-		if esp, ok := tool.(types.EnhancedSchemaProvider); ok {
-			hints := esp.GetSchemaHints()
-			if len(hints) > 0 {
-				builder := schema.NewBuilder(nil)
-				params = builder.EnhanceSchema(context.Background(), params, hints)
-			}
-		}
-
-		// Append usage examples to description.
-		if uep, ok := tool.(types.UsageExampleProvider); ok {
-			examples := uep.GetUsageExamples()
-			if len(examples) > 0 {
-				description += "\n\nUsage examples:"
-				for _, ex := range examples {
-					description += fmt.Sprintf("\n- %s: %s", ex.Name, ex.Description)
-				}
-			}
-		}
 
 		// Append per-action documentation.
 		if adp, ok := tool.(types.ActionDocProvider); ok {
@@ -78,9 +59,6 @@ func convertToolsToAIFormat(registry *tools.Registry) []ai.Tool {
 					if len(doc.OptionalParams) > 0 {
 						description += fmt.Sprintf(" Optional: %s.", strings.Join(doc.OptionalParams, ", "))
 					}
-					if doc.Returns != "" {
-						description += fmt.Sprintf(" Returns: %s.", doc.Returns)
-					}
 				}
 			}
 		}
@@ -90,8 +68,7 @@ func convertToolsToAIFormat(registry *tools.Registry) []ai.Tool {
 			Description: description,
 			Parameters:  params,
 		}
-		// Multi-user phase 2: a tool's member variant (no owner examples,
-		// action docs or schema hints) for members' catalogs.
+		// Multi-user phase 2: a tool's member variant (no owner action docs) for members' catalogs.
 		if mtd, ok := tool.(types.MemberToolDefinition); ok {
 			aiTool.MemberDescription = mtd.MemberDescription()
 			aiTool.MemberParameters = mtd.MemberParameters()

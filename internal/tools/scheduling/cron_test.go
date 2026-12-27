@@ -115,7 +115,7 @@ func TestCronToolBasics(t *testing.T) {
 		assert.Contains(t, props, "name")
 		assert.Contains(t, props, "jobType")
 		assert.Contains(t, props, "model")
-		assert.Contains(t, props, "target")
+		assert.NotContains(t, props, "target", "go jobs always go to the current chat")
 		assert.Contains(t, props, "jobId")
 		assert.Contains(t, props, "oneshot")
 		assert.Contains(t, props, "delayMinutes")

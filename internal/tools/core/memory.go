@@ -52,7 +52,8 @@ func (t *MemorySearchTool) Name() string {
 }
 
 func (t *MemorySearchTool) Description() string {
-	return "Search memory in one call: Brain entries, MEMORY.md and memory/*.md, and past session messages (semantic and keyword matching)"
+	return "Search everything you remember in one call: Brain entries, MEMORY.md and memory/*.md, and past session messages, by meaning and by keyword. " +
+		"tags, people, projects, category, date_after and date_before filter on the frontmatter of memory files: they combine with AND (values within one list with OR), and any of them limits the results to memory files."
 }
 
 func (t *MemorySearchTool) Parameters() map[string]interface{} {
@@ -61,64 +62,64 @@ func (t *MemorySearchTool) Parameters() map[string]interface{} {
 		"properties": map[string]interface{}{
 			"query": map[string]interface{}{
 				"type":        "string",
-				"description": "Search query to find relevant content",
+				"description": "What to look for (not needed with summary_only)",
 			},
 			"maxResults": map[string]interface{}{
 				"type":        "integer",
-				"description": "Maximum number of results to return",
+				"description": "Maximum results",
 				"default":     10,
 			},
 			"minScore": map[string]interface{}{
 				"type":        "number",
-				"description": "Minimum relevance score (0.0-1.0)",
+				"description": "Minimum relevance, 0 to 1",
 				"default":     0.3,
 			},
 			"searchSessions": map[string]interface{}{
 				"type":        "boolean",
-				"description": "Whether to search session history in addition to memory files",
+				"description": "Include past session messages",
 				"default":     true,
 			},
 			"sessionLimit": map[string]interface{}{
 				"type":        "integer",
-				"description": "Maximum number of messages to search from session history",
+				"description": "Maximum session messages to search",
 				"default":     50,
 			},
 			"searchMode": map[string]interface{}{
 				"type":        "string",
-				"description": "Search strategy: 'auto' (hybrid when vector available, FTS5 otherwise), 'hybrid' (both vector+FTS5), 'vector' (semantic only), 'fts5' (keyword only)",
+				"description": "auto: hybrid when a vector index exists, else keywords. vector: meaning only. fts5: keywords only.",
 				"enum":        []string{"auto", "hybrid", "vector", "fts5"},
 				"default":     "auto",
 			},
 			"tags": map[string]interface{}{
 				"type":        "array",
 				"items":       map[string]interface{}{"type": "string"},
-				"description": "Only search memory files whose frontmatter tags include any of these (case-insensitive). Filters combine with AND; values within one list OR. Any filter limits results to memory files (no brain/session results).",
+				"description": "Files with any of these tags",
 			},
 			"people": map[string]interface{}{
 				"type":        "array",
 				"items":       map[string]interface{}{"type": "string"},
-				"description": "Only search memory files whose frontmatter people include any of these",
+				"description": "Files that name any of these people",
 			},
 			"projects": map[string]interface{}{
 				"type":        "array",
 				"items":       map[string]interface{}{"type": "string"},
-				"description": "Only search memory files whose frontmatter projects include any of these",
+				"description": "Files that name any of these projects",
 			},
 			"category": map[string]interface{}{
 				"type":        "string",
-				"description": "Only search memory files whose frontmatter category equals this (case-insensitive)",
+				"description": "Files of this category",
 			},
 			"date_after": map[string]interface{}{
 				"type":        "string",
-				"description": "Only search memory files whose frontmatter date is on or after this YYYY-MM-DD date (files without a valid date never match)",
+				"description": "Files dated on or after YYYY-MM-DD; undated files never match",
 			},
 			"date_before": map[string]interface{}{
 				"type":        "string",
-				"description": "Only search memory files whose frontmatter date is on or before this YYYY-MM-DD date (files without a valid date never match)",
+				"description": "Files dated on or before YYYY-MM-DD; undated files never match",
 			},
 			"summary_only": map[string]interface{}{
 				"type":        "boolean",
-				"description": "Skip search and list one line per memory file with frontmatter (path, date, category, summary), newest first, honoring the filters above, up to maxResults (default 100). query is not needed. Use it to scan many files cheaply, then Read the relevant ones.",
+				"description": "List one line per memory file (path, date, category, summary), newest first, instead of searching (maxResults then defaults to 100). A cheap way to pick files to Read.",
 				"default":     false,
 			},
 		},

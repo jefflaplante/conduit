@@ -27,16 +27,13 @@ var canvasActions = []string{"set", "patch", "clear", "get", "templates", "descr
 func (t *CanvasTool) Name() string { return "Canvas" }
 
 func (t *CanvasTool) Description() string {
-	return "Draw on the user's canvas: the large visual work area of a rich client. " +
-		"Use it for anything better seen than read (dashboards, topologies, timelines, incident views, comparisons). " +
-		"You describe a scene as typed nodes; the client renders them in its own visual style, so never send colors, HTML or code. " +
-		"You decide the layout: arrange and size the nodes however best fits what you are showing. " +
-		"`set` replaces the whole canvas, `patch` swaps one node by id (cheap live updates), `clear` empties it, `get` returns what is shown, `templates` lists optional ready-made layouts the client offers, `describe` returns the properties of the node types you name and the guides (it draws nothing). " +
-		"To show a picture (a chart you rendered, a screenshot, a photo, a diagram, an SVG) put an `image` node on the canvas with `path` to the file in your workspace, or `url`. " +
-		"`save`/`show`/`views`/`forget`: saved views, shown again with only the changed `data` (guide `views`). " +
-		"The canvas is a view, not a record: keep conclusions in your text reply too. " +
-		"Whether anyone is looking: when a canvas is attached to the conversation you are answering, your instructions contain a Display section saying so. " +
-		"Without that section nobody is watching a canvas right now (a scene you set is kept and shown if a client connects later), so answer in text.\n\n" +
+	return "Draw on the user's canvas: the large visual work area of a rich client, for anything better seen than read " +
+		"(dashboards, topologies, timelines, incident views, comparisons). " +
+		"You describe a scene as typed nodes and decide its layout; the client draws them in its own style, so never send colors, HTML or code. " +
+		"To show a picture (a rendered chart, a screenshot, a photo, an SVG) use an `image` node with `path` to a file in your workspace, or `url`. " +
+		"The canvas is a view, not a record: put your conclusions in the text reply too. " +
+		"A Display section in your instructions says when a canvas is attached to this conversation. " +
+		"Without it nobody is watching, so answer in text (a scene you set is kept for a client that connects later).\n\n" +
 		surface.SchemaIndex()
 }
 
@@ -64,23 +61,23 @@ func (t *CanvasTool) Parameters() map[string]interface{} {
 		"action": map[string]interface{}{
 			"type":        "string",
 			"enum":        canvasActions,
-			"description": "set: replace the canvas with `root`. patch: replace the node `node_id` with `node`. clear: empty the canvas. get: return the current canvas. templates: list the client's optional ready-made layouts. describe: return the properties of the node types in `nodes` and the guide in `guide`. save, show, views, forget: saved views (guide views).",
+			"description": "set: replace the whole canvas with `root`. patch: replace node `node_id` with `node` (cheap live updates). clear: empty it. get: return what is shown. templates: list ready-made layouts the client offers. describe: return the properties of the types in `nodes`, or a `guide`; draws nothing. save, show, views, forget: saved views, shown again with only the changed `data` (guide views).",
 		},
 		"title": map[string]interface{}{
 			"type":        "string",
-			"description": "Canvas title (set only).",
+			"description": "set: canvas title.",
 		},
 		"root": map[string]interface{}{
 			"type":        "object",
-			"description": "Root node of the scene (set only). Give ids to nodes you intend to patch.",
+			"description": "set: root node of the scene. Give ids to nodes you intend to patch.",
 		},
 		"node_id": map[string]interface{}{
 			"type":        "string",
-			"description": "Id of the node to replace (patch only).",
+			"description": "patch: id of the node to replace.",
 		},
 		"node": map[string]interface{}{
 			"type":        "object",
-			"description": "Replacement node (patch only). It keeps node_id unless it sets its own id.",
+			"description": "patch: the new node. It keeps node_id unless it sets its own id.",
 		},
 		"name": map[string]interface{}{"type": "string", "description": "View name (save, show, forget)."},
 	}

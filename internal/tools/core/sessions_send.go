@@ -23,7 +23,7 @@ func (t *SessionsSendTool) Name() string {
 }
 
 func (t *SessionsSendTool) Description() string {
-	return "Send a message to another session by session key or label. Only your own user's sessions, your sub-agents and the sessions above you can be reached; wake chains stop after 3 hops."
+	return "Send a message to another session: one of the same user's, a sub-agent of yours or a session above you. Chains of wakes stop after 3 hops."
 }
 
 func (t *SessionsSendTool) Parameters() map[string]interface{} {
@@ -32,7 +32,7 @@ func (t *SessionsSendTool) Parameters() map[string]interface{} {
 		"properties": map[string]interface{}{
 			"message": map[string]interface{}{
 				"type":        "string",
-				"description": "Message content to send",
+				"description": "Message text",
 			},
 			"sessionKey": map[string]interface{}{
 				"type":        "string",
@@ -40,11 +40,11 @@ func (t *SessionsSendTool) Parameters() map[string]interface{} {
 			},
 			"label": map[string]interface{}{
 				"type":        "string",
-				"description": "Target session label (alternative to sessionKey)",
+				"description": "Target session's label, instead of sessionKey",
 			},
 			"wake": map[string]interface{}{
 				"type":        "boolean",
-				"description": "If true, immediately re-activate the target session so it processes the message now (like receiving a new user message). Defaults to false (message is queued for next activation).",
+				"description": "true: the target handles it now, like a new user message. false (default): it reads it in its next turn.",
 			},
 		},
 		"required": []string{"message"},

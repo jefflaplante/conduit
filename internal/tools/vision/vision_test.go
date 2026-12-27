@@ -52,8 +52,7 @@ func TestImageTool_Name(t *testing.T) {
 func TestImageTool_Description(t *testing.T) {
 	tool := NewImageTool(nil)
 	desc := tool.Description()
-	assert.Contains(t, desc, "Analyze images")
-	assert.Contains(t, desc, "vision")
+	assert.Contains(t, desc, "vision model")
 }
 
 func TestImageTool_Parameters(t *testing.T) {
@@ -88,17 +87,10 @@ func TestImageTool_Parameters(t *testing.T) {
 	assert.Equal(t, "number", maxBytesMb["type"])
 	assert.Equal(t, 5.0, maxBytesMb["default"])
 
-	// Check extractText parameter
-	extractText, ok := props["extractText"].(map[string]interface{})
-	require.True(t, ok)
-	assert.Equal(t, "boolean", extractText["type"])
-	assert.Equal(t, false, extractText["default"])
-
-	// Check detectObjects parameter
-	detectObjects, ok := props["detectObjects"].(map[string]interface{})
-	require.True(t, ok)
-	assert.Equal(t, "boolean", detectObjects["type"])
-	assert.Equal(t, false, detectObjects["default"])
+	// Only the prompt reaches the vision model, so these are not offered.
+	for _, ignored := range []string{"model", "extractText", "detectObjects"} {
+		assert.NotContains(t, props, ignored)
+	}
 }
 
 func TestImageTool_Execute_MissingImage(t *testing.T) {

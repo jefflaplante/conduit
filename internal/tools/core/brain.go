@@ -48,33 +48,23 @@ func NewBrainTool(services *types.ToolServices) *BrainTool {
 func (t *BrainTool) Name() string { return "Brain" }
 
 func (t *BrainTool) Description() string {
-	return `Tiered memory system with long-term (LTM), working, and scratchpad storage.
+	return `Your memory across tiers: long-term (persists), working (this process, session-scoped facts) and a scratchpad stack.
 
 Actions:
-- store: Save a single key-value fact to a memory tier (longterm or working). Optional 'ttl' (e.g. "24h", "7d", "2w") sets an expiry — the entry is skipped by get/recall after expiry and deleted during consolidate/prune.
-- store_bulk: Save many key-value facts in one atomic transaction (array of {key, value, tier?, source?})
-- get: Retrieve a specific fact by key (checks working memory first, then LTM)
-- recall: Fuzzy search across all tiers by query string, ranked by salience. Optional 'context' param biases ranking toward entries whose key/value overlap with context tokens (keyword overlap only, no semantic similarity).
-- list: List all entries matching a key prefix
-- delete: Remove a key from all tiers
-- push: Push a value onto the per-user scratchpad stack (LIFO)
-- pop: Pop the top value from the scratchpad stack
-- peek: View the top value without removing it
-- promote: Move a working-memory key to long-term storage
-- consolidate: Sweep working memory — auto-promote high-salience keys, evict stale ones
-- status: Report entry counts, scratchpad depth, and both the hottest keys (by salience) and the coldest keys (by access_count)
-- rem_cycle: Run REM sleep consolidation phases (triage, reflect, consolidate, prune, integrate, groom)
+- store: save one fact (key, value) to a tier. Use tier=longterm for anything that must outlast the session.
+- store_bulk: save many facts in one transaction (entries)
+- get: one fact by exact key (working memory first, then long-term)
+- recall: search all tiers by words in query, ranked by salience; use it before answering from memory
+- recall_cluster: the same results as recall, with direct matches and related entries listed apart
+- list: entries whose key starts with key
+- delete: remove a key from all tiers
+- push / pop / peek: scratchpad (last in, first out) for multi-step work
+- promote: move a working-memory key to long-term
+- consolidate: promote salient working-memory keys and evict stale ones
+- status: entry counts, scratchpad depth, hottest and coldest keys
+- rem_cycle: run the nightly memory maintenance now
 
-Auto-extraction from files:
-Files read via the Read tool are scanned for HTML comment blocks of the form
-"<!-- brain-extract ... /brain-extract -->". Each "key: \"value\"" line inside
-the block is auto-stored into working memory (source="file:<relpath>") via
-StoreBulk, so reference docs can publish facts without explicit tool calls.
-
-Typical Workflow:
-1. Store important facts as they come up (tier=working for session-scoped, tier=longterm for persistent)
-2. Use recall to find relevant facts when answering questions
-3. Use push/pop/peek for temporary scratchpad notes during multi-step reasoning`
+Reading a file that contains a "<!-- brain-extract ... /brain-extract -->" comment stores its key: "value" lines in working memory by itself.`
 }
 
 func (t *BrainTool) Parameters() map[string]interface{} {
@@ -84,77 +74,69 @@ func (t *BrainTool) Parameters() map[string]interface{} {
 			"action": map[string]interface{}{
 				"type":        "string",
 				"enum":        []string{"store", "store_bulk", "get", "recall", "recall_cluster", "list", "delete", "push", "pop", "peek", "promote", "consolidate", "status", "rem_cycle"},
-				"description": "Action to perform on the brain memory system",
+				"description": "See the list above",
 			},
 			"key": map[string]interface{}{
 				"type":        "string",
-				"description": "Memory key for store/get/delete/promote actions, or prefix for list action",
+				"description": "Key (store, get, delete, promote) or key prefix (list)",
 			},
 			"value": map[string]interface{}{
 				"type":        "string",
-				"description": "Value to store (for store action) or push onto scratchpad (for push action)",
+				"description": "Value to store or push",
 			},
 			"tier": map[string]interface{}{
 				"type":        "string",
 				"enum":        []string{"longterm", "working"},
-				"description": "Memory tier for store action (default: working)",
+				"description": "store: default working",
 			},
 			"source": map[string]interface{}{
 				"type":        "string",
-				"description": "Source label for store action (e.g. 'user', 'tool', 'observation')",
-			},
-			"entry_context": map[string]interface{}{
-				"type":        "string",
-				"description": "Optional situational context for store action (bd-lfrd): terse 'why / what was happening' when this fact was learned (≤ ~200 chars, don't restate the value). Folded into recall matching and FTS search — a later query sharing a token with the context retrieves the fact even when the value doesn't match.",
+				"description": "store: where the fact came from, e.g. 'user', 'tool', 'observation'",
 			},
 			"ttl": map[string]interface{}{
 				"type":        "string",
-				"description": "Optional TTL for store action. Accepts Go duration strings (\"24h\", \"90m\") plus \"Nd\" (days) and \"Nw\" (weeks). After expiry, the entry is hidden from get/recall and deleted during the next consolidate/prune sweep. Omit for no expiry (default).",
+				"description": "store: expire after this long, e.g. 90m, 24h, 7d, 2w; omit for no expiry",
 			},
 			"source_prefix": map[string]interface{}{
 				"type":        "string",
-				"description": "Filter list results by source prefix (e.g. 'file:', 'skill:')",
+				"description": "list: only entries whose source starts with this, e.g. 'file:'",
 			},
 			"query": map[string]interface{}{
 				"type":        "string",
-				"description": "Search query for recall action",
+				"description": "recall: words to search for",
 			},
 			"context": map[string]interface{}{
 				"type":        "string",
-				"description": "Action-dependent. For recall: optional rerank bias — entries whose key/value overlap with context tokens get a ranking boost (keyword overlap only, never filters results). For store: optional situational context (bd-lfrd) — terse 'why / what was happening' when the fact was learned (≤ ~200 chars, don't restate the value); folded into recall matching and FTS search.",
+				"description": "store: why the fact matters or what was going on, up to about 200 characters; later recalls match on it too. recall: extra words that rank overlapping entries higher, without filtering.",
 			},
 			"limit": map[string]interface{}{
 				"type":        "integer",
-				"description": "Maximum results for recall/list (default: 20)",
+				"description": "recall: maximum results (default 20)",
 			},
 			"auto_promote": map[string]interface{}{
 				"type":        "boolean",
-				"description": "Whether to auto-promote high-salience keys during consolidation (default: true)",
+				"description": "consolidate: promote salient keys (default true)",
 			},
 			"phases": map[string]interface{}{
 				"type":        "array",
 				"items":       map[string]interface{}{"type": "string"},
-				"description": "REM cycle phases to run (default: [\"triage\", \"reflect\", \"consolidate\", \"prune\", \"integrate\", \"groom\"])",
+				"description": "rem_cycle: only these of triage, reflect, consolidate, prune, integrate, groom (default all)",
 			},
 			"dry_run": map[string]interface{}{
 				"type":        "boolean",
-				"description": "Preview REM cycle changes without applying (default: false)",
-			},
-			"force_groom": map[string]interface{}{
-				"type":        "boolean",
-				"description": "Re-extract groom data even if hashes match (default: false)",
+				"description": "rem_cycle: report the changes without making them",
 			},
 			"entries": map[string]interface{}{
 				"type":        "array",
-				"description": "Array of entries for store_bulk action (at least one required)",
+				"description": "store_bulk: the facts",
 				"items": map[string]interface{}{
 					"type": "object",
 					"properties": map[string]interface{}{
-						"key":     map[string]interface{}{"type": "string", "description": "Memory key"},
-						"value":   map[string]interface{}{"type": "string", "description": "Value to store"},
-						"tier":    map[string]interface{}{"type": "string", "enum": []string{"longterm", "working"}, "description": "Memory tier (default: working)"},
-						"source":  map[string]interface{}{"type": "string", "description": "Source label (default: tool)"},
-						"context": map[string]interface{}{"type": "string", "description": "Optional situational context (bd-lfrd): terse 'why / what was happening' (≤ ~200 chars)"},
+						"key":     map[string]interface{}{"type": "string"},
+						"value":   map[string]interface{}{"type": "string"},
+						"tier":    map[string]interface{}{"type": "string", "enum": []string{"longterm", "working"}},
+						"source":  map[string]interface{}{"type": "string"},
+						"context": map[string]interface{}{"type": "string"},
 					},
 					"required": []string{"key", "value"},
 				},

@@ -94,7 +94,7 @@ func (t *WebFetchTool) Name() string {
 }
 
 func (t *WebFetchTool) Description() string {
-	return "Fetch and extract readable content from a URL, converting HTML to markdown or text"
+	return "Fetch a URL and return its readable content as markdown or plain text."
 }
 
 func (t *WebFetchTool) Parameters() map[string]interface{} {
@@ -108,12 +108,12 @@ func (t *WebFetchTool) Parameters() map[string]interface{} {
 			"extractMode": map[string]interface{}{
 				"type":        "string",
 				"enum":        []string{"markdown", "text"},
-				"description": "Content extraction mode",
+				"description": "Output format",
 				"default":     "markdown",
 			},
 			"maxChars": map[string]interface{}{
 				"type":        "integer",
-				"description": "Maximum characters to return (truncates when exceeded)",
+				"description": "Cut the content after this many characters",
 				"default":     50000,
 			},
 		},

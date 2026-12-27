@@ -27,7 +27,7 @@ func (t *ReadFileTool) Description() string {
 	// conduit-31jg.39
 	return "Read a text file. Returns lines in `cat -n` format (line number, tab, content); " +
 		"the number prefix is not part of the file, so strip it before using text in Edit. " +
-		"Relative paths resolve from the workspace. Large files are returned a page at a time: " +
+		"Large files are returned a page at a time: " +
 		"when output is cut, a marker gives the offset to continue from. Use offset/limit to read " +
 		"a specific region (e.g. around a line from a grep hit) instead of re-reading the whole file."
 }
@@ -38,16 +38,16 @@ func (t *ReadFileTool) Parameters() map[string]interface{} {
 		"properties": map[string]interface{}{
 			"path": map[string]interface{}{
 				"type":        "string",
-				"description": "Path to the file to read (absolute, or relative to the workspace)",
+				"description": "File to read (absolute, or relative to the workspace)",
 			},
 			"offset": map[string]interface{}{
 				"type":        "integer",
-				"description": "1-based line number to start reading from (default 1)",
+				"description": "First line to return, counted from 1",
 				"minimum":     1,
 			},
 			"limit": map[string]interface{}{
 				"type":        "integer",
-				"description": fmt.Sprintf("Maximum number of lines to return (default %d). Output is also capped by size; follow the continuation marker.", DefaultReadLimit),
+				"description": fmt.Sprintf("Maximum lines (default %d); output is also capped by size", DefaultReadLimit),
 				"minimum":     1,
 			},
 		},

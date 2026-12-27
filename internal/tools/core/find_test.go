@@ -73,7 +73,7 @@ func TestFindToolName(t *testing.T) {
 func TestFindToolDescription(t *testing.T) {
 	tool := NewFindTool(nil)
 	desc := tool.Description()
-	assert.Contains(t, desc, "Universal search")
+	assert.Contains(t, desc, "Keyword search")
 	assert.Contains(t, desc, "workspace documents")
 	assert.Contains(t, desc, "session messages")
 	assert.Contains(t, desc, "beads issues")

@@ -23,7 +23,7 @@ func (t *WriteFileTool) Name() string {
 }
 
 func (t *WriteFileTool) Description() string {
-	return "Write content to a file"
+	return "Write a whole file: creates it, and missing parent directories, or overwrites it. Use Edit to change part of a file."
 }
 
 func (t *WriteFileTool) Parameters() map[string]interface{} {
@@ -32,11 +32,11 @@ func (t *WriteFileTool) Parameters() map[string]interface{} {
 		"properties": map[string]interface{}{
 			"path": map[string]interface{}{
 				"type":        "string",
-				"description": "Path to the file to write",
+				"description": "File to write (absolute, or relative to the workspace)",
 			},
 			"content": map[string]interface{}{
 				"type":        "string",
-				"description": "Content to write to the file",
+				"description": "The complete new content",
 			},
 		},
 		"required": []string{"path", "content"},

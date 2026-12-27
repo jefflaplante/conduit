@@ -36,17 +36,8 @@ func (t *FindTool) Name() string {
 
 // Description returns the tool description.
 func (t *FindTool) Description() string {
-	return `Universal search across all indexed sources: workspace documents (memory), session messages, and beads issues.
-
-Supports scope filtering:
-- "all": Search all sources (default)
-- "memory": Search workspace documents only
-- "session": Search session messages only
-- "beads": Search beads issues only
-
-For beads searches, optionally filter by status: "open", "done", "in_progress", or "any".
-
-Results are ranked by relevance using BM25 scoring and normalized for cross-source comparison.`
+	return "Keyword search over indexed sources: workspace documents, session messages and beads issues, ranked together. " +
+		"To recall something you should remember, use MemorySearch, which also covers the Brain."
 }
 
 // Parameters returns the tool's parameter schema.
@@ -56,30 +47,30 @@ func (t *FindTool) Parameters() map[string]interface{} {
 		"properties": map[string]interface{}{
 			"query": map[string]interface{}{
 				"type":        "string",
-				"description": "Search query - keywords or phrases to find",
+				"description": "Keywords or phrases",
 			},
 			"scope": map[string]interface{}{
 				"type":        "string",
-				"description": "Search scope: 'all' (default), 'memory', 'session', or 'beads'",
+				"description": "What to search; memory means workspace documents",
 				"enum":        []string{"all", "memory", "session", "beads"},
 				"default":     "all",
 			},
 			"limit": map[string]interface{}{
 				"type":        "integer",
-				"description": "Maximum number of results (1-50, default 10)",
+				"description": "Maximum results",
 				"default":     10,
 				"minimum":     1,
 				"maximum":     50,
 			},
 			"status": map[string]interface{}{
 				"type":        "string",
-				"description": "Filter beads by status: 'open', 'done', 'in_progress', or 'any' (default)",
+				"description": "beads: only issues with this status",
 				"enum":        []string{"any", "open", "done", "in_progress"},
 				"default":     "any",
 			},
 			"semantic": map[string]interface{}{
 				"type":        "boolean",
-				"description": "Enable semantic/vector search if available (default false)",
+				"description": "Also search by meaning, when a vector index exists",
 				"default":     false,
 			},
 		},

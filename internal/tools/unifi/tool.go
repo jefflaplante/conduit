@@ -52,7 +52,7 @@ func (t *UniFiTool) Name() string {
 }
 
 func (t *UniFiTool) Description() string {
-	return "Interact with UniFi Network and Protect systems (cameras, devices, etc.). action=cameras lists the cameras; action=show puts a camera's live picture in front of the user, on the conversation's canvas (target=chat) or as a home tile (target=tile); action=snapshot saves one still image to a file."
+	return "UniFi Protect cameras."
 }
 
 func (t *UniFiTool) Parameters() map[string]interface{} {
@@ -61,30 +61,25 @@ func (t *UniFiTool) Parameters() map[string]interface{} {
 		"properties": map[string]interface{}{
 			"action": map[string]interface{}{
 				"type":        "string",
-				"enum":        []string{"snapshot", "devices", "cameras", "status", "show"},
-				"description": "Action to perform",
+				"enum":        []string{"cameras", "show", "snapshot"},
+				"description": "cameras lists them, show puts a live picture in front of the user, snapshot saves one still image to a file",
 			},
 			"camera": map[string]interface{}{
 				"type":        "string",
-				"description": "Camera name or ID for the snapshot and show actions (optional when there is only one camera)",
+				"description": "show: name or id, optional when there is only one camera. snapshot: name; without it, the first camera.",
 			},
 			"target": map[string]interface{}{
 				"type":        "string",
 				"enum":        showTargets,
-				"description": "show: where the camera goes. chat (default) = the conversation's canvas; tile = a tile on the home screen",
+				"description": "show: chat (default) is the conversation's canvas, tile a tile on the home screen",
 			},
 			"label": map[string]interface{}{
 				"type":        "string",
-				"description": "show: caption instead of the camera's name (optional)",
+				"description": "show: caption instead of the camera's name",
 			},
 			"refresh_seconds": map[string]interface{}{
 				"type":        "number",
-				"description": "show: how often the client refreshes the still picture, 2-3600 (default 10)",
-			},
-			"system": map[string]interface{}{
-				"type":        "string",
-				"enum":        []string{"network", "protect"},
-				"description": "UniFi system to query (defaults to protect for cameras)",
+				"description": "show: how often the still picture refreshes, 2-3600 (default 10)",
 			},
 		},
 		"required": []string{"action"},

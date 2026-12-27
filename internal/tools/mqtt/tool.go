@@ -26,36 +26,10 @@ func NewMQTTTool(services *types.ToolServices) *MQTTTool {
 
 func (t *MQTTTool) Name() string { return "MQTT" }
 func (t *MQTTTool) Description() string {
-	return `Query home automation sensors and control smart devices via MQTT (zigbee2mqtt, Home Assistant).
+	return `Read home automation sensors and control devices over MQTT (zigbee2mqtt, Home Assistant).
 
-Actions:
-- devices: Discover all paired devices and MQTT sources (START HERE)
-- status: Check MQTT connection and event counts
-- topics: List active event streams with current values
-- recent: Get recent events across all topics, optionally filtered by pattern
-- history: Get event history for one specific device/topic
-- publish: Send a command to control a device (lights, switches, etc.)
-
-Typical Workflow:
-1. Use action=devices to discover all paired devices and MQTT sources
-2. Use action=topics to see which devices are actively publishing
-3. Use action=history with a topic to see a device's recent state values
-4. For control: use action=publish with the correct topic and payload format
-
-Examples:
-- Discover devices: action=devices
-- Filter devices: action=devices, name_pattern="*light*"
-- Active streams: action=topics
-- Check connection: action=status
-- Recent motion events: action=recent, topic_pattern="*motion*", limit=10
-- Device history: action=history, topic="zigbee2mqtt/Living Room Sensor", limit=10
-- Control device: action=publish, topic="<topic from discovery>", payload="<format from history>"
-
-Publishing Commands:
-- FIRST check device history (action=topics or action=history) to learn the correct topic and payload format
-- Payload formats vary by device—some use simple values (ON, OFF), others use JSON
-- Store learned device patterns in memory so you don't have to re-learn them
-- A publish does not run immediately: the owner gets an approval prompt in chat and it is sent only if they approve. It is refused in non-interactive turns (cron, heartbeat, sub-agents)`
+Start with action=devices to find a device's topic. Payload formats differ by device (ON/OFF or JSON), so look at history before you publish to a device for the first time, and store what you learn in memory.
+Most publishes wait for the owner's approval in chat and are refused in cron, heartbeat and sub-agent turns; topics the owner exempted are sent at once. The result says which happened.`
 }
 
 func (t *MQTTTool) Parameters() map[string]interface{} {
@@ -65,35 +39,35 @@ func (t *MQTTTool) Parameters() map[string]interface{} {
 			"action": map[string]interface{}{
 				"type":        "string",
 				"enum":        []string{"devices", "status", "topics", "recent", "history", "publish"},
-				"description": "Action: devices (discover all paired devices—START HERE), status (connection info), topics (active event streams), recent (recent events), history (one device's events), publish (control a device)",
+				"description": "Operation; see the action details",
 			},
 			"name_pattern": map[string]interface{}{
 				"type":        "string",
-				"description": "Glob pattern for devices action to filter by name (e.g. '*light*', '*sensor*')",
+				"description": "devices: glob on the name, e.g. '*light*'",
 			},
 			"topic": map[string]interface{}{
 				"type":        "string",
-				"description": "Exact MQTT topic path. Use action=topics first to discover available topics and their naming patterns.",
+				"description": "history, publish: exact topic, as devices or topics shows it",
 			},
 			"topic_pattern": map[string]interface{}{
 				"type":        "string",
-				"description": "Glob pattern for recent action (e.g. '*motion*', 'zigbee2mqtt/*', '*Sensor')",
+				"description": "recent: glob on the topic, e.g. '*motion*' or 'zigbee2mqtt/*'",
 			},
 			"limit": map[string]interface{}{
 				"type":        "integer",
-				"description": "Max events to return for recent/history (default 20, max 100)",
+				"description": "recent, history: maximum events (default 20, max 100)",
 			},
 			"payload": map[string]interface{}{
 				"type":        "string",
-				"description": "Command payload for publish. Check device history first to see the format it expects—many use simple values (ON, OFF, TOGGLE), some use JSON.",
+				"description": "publish: the command in the format the device expects",
 			},
 			"qos": map[string]interface{}{
 				"type":        "integer",
-				"description": "QoS level for publish (0-2, minimum 1 enforced for broker ACK)",
+				"description": "publish: 0-2, raised to at least 1",
 			},
 			"retained": map[string]interface{}{
 				"type":        "boolean",
-				"description": "Whether to publish as retained message (default false)",
+				"description": "publish: the broker keeps the message and replays it to new subscribers (default false)",
 			},
 		},
 		"required": []string{"action"},
@@ -103,32 +77,31 @@ func (t *MQTTTool) Parameters() map[string]interface{} {
 func (t *MQTTTool) GetActionDocs() map[string]types.ActionDoc {
 	return map[string]types.ActionDoc{
 		"devices": {
-			Description:    "Discover all paired devices and MQTT sources (start here)",
+			Description:    "Paired devices and other MQTT sources, with their topics.",
 			OptionalParams: []string{"name_pattern"},
 			Returns:        "zigbee2mqtt devices with mqtt_topic, retained state prefixes for other sources",
 		},
 		"status": {
-			Description: "Check MQTT connection state and event counts",
+			Description: "Connection state, event counts and whether publishing is allowed.",
 			Returns:     "connected, broker_url, active_topics, total_events, publish_allowed",
 		},
 		"topics": {
-			Description:    "List active event streams with current values",
-			OptionalParams: []string{"limit"},
-			Returns:        "array of {topic, event_count, last_event, last_value}",
+			Description: "Active topics with their latest value.",
+			Returns:     "array of {topic, event_count, last_event, last_value}",
 		},
 		"recent": {
-			Description:    "Get recent events, optionally filtered by glob pattern",
+			Description:    "Latest events across topics.",
 			OptionalParams: []string{"topic_pattern", "limit"},
 			Returns:        "array of {topic, payload, timestamp, retained}",
 		},
 		"history": {
-			Description:    "Get event history for one specific device topic",
+			Description:    "Latest events of one topic.",
 			RequiredParams: []string{"topic"},
 			OptionalParams: []string{"limit"},
 			Returns:        "array of {topic, payload, timestamp, retained}",
 		},
 		"publish": {
-			Description:    "Send a command to a device. Check history first to learn payload format",
+			Description:    "Send a command to a device.",
 			RequiredParams: []string{"topic", "payload"},
 			OptionalParams: []string{"qos", "retained"},
 			Returns:        "topic, qos, retained, payload_size, broker_ack",

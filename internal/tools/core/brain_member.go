@@ -91,7 +91,7 @@ func (t *BrainTool) MemberParameters() map[string]interface{} {
 	out := make(map[string]interface{}, len(props))
 	for k, v := range props {
 		switch k {
-		case "phases", "dry_run", "force_groom", "auto_promote", "source_prefix":
+		case "phases", "dry_run", "auto_promote", "source_prefix":
 			continue
 		case "action":
 			out[k] = map[string]interface{}{"type": "string", "enum": memberBrainActions,

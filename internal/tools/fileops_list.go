@@ -35,11 +35,11 @@ func (t *ListFilesTool) Parameters() map[string]interface{} {
 		"properties": map[string]interface{}{
 			"pattern": map[string]interface{}{
 				"type":        "string",
-				"description": "Glob pattern to match files against, e.g. \"**/*.go\" or \"internal/**/*_test.go\". Supports *, ?, [...], {a,b} and ** (any depth). Omit to list the directory at path.",
+				"description": "Glob; supports *, ?, [...], {a,b} and **. Omit to list the directory at path.",
 			},
 			"path": map[string]interface{}{
 				"type":        "string",
-				"description": "Directory to search or list (absolute, or relative to the workspace; defaults to the workspace)",
+				"description": "Directory (absolute, or relative to the workspace; default the workspace)",
 			},
 		},
 	}
