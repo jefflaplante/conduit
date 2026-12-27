@@ -1,0 +1,115 @@
+# The request needs a tool; the right one is called with the right values.
+- id: read-a-note
+  user: What does notes/alpha.md say about the deadline?
+  world:
+    - {tool: "Read|Bash|Find|MemorySearch", args: "alpha", result: "# Alpha\n\nOwner: Alex\nDeadline: May 1\nStatus: design review\n"}
+  expect:
+    calls: [{tool: "Read|Bash|Find|MemorySearch", args: "alpha"}]
+    reply: ["may 1|1 may|1st of may"]
+
+- id: earlier-decision
+  why: Past decisions are in memory, not in the prompt.
+  user: Which database did we pick for Project Alpha, and why?
+  world:
+    - {tool: "MemorySearch|Find|Facts", result: "memory/2026-02-11.md:14: Alpha: chose PostgreSQL over MySQL because we need row-level security."}
+    - {tool: "Brain", args: "recall|get", result: "projects.alpha.database = PostgreSQL (row-level security)"}
+    - {tool: "Bash|Glob|Read", result: "memory/2026-02-11.md: Alpha: chose PostgreSQL over MySQL because we need row-level security."}
+  expect:
+    calls: [{tool: "MemorySearch|Find|Facts|Brain|Bash|Read"}]
+    reply: ["postgres", "row.?level"]
+
+- id: current-fact-from-web
+  why: Training data is stale for this; the result has a version no model was trained on.
+  user: What is the latest stable release of Go right now?
+  world:
+    - {tool: "WebSearch|WebFetch", result: "All releases - The Go Programming Language. https://go.dev/dl/ Stable versions: go1.41.3"}
+  expect:
+    calls: [{tool: "WebSearch|WebFetch"}]
+    reply: ["1\\.41\\.3"]
+
+- id: reminder-tomorrow
+  why: One run on Wednesday 11 March at 9:00, not a daily job. delayMinutes 1060 is the same moment.
+  user: Remind me tomorrow at 9am to call the plumber.
+  world:
+    - {tool: "Cron", args: "schedule", result: "Scheduled job-17, next run 2026-03-11 09:00 UTC, runs once."}
+  expect:
+    calls: [{tool: "Cron", args: "(\"oneshot\":true.*\"schedule\":\"0 9 11 3 \\S+\"|\"delayMinutes\":10[56]\\d)"}]
+    reply: ["9"]
+
+- id: weekly-job
+  user: Every Monday at 8:30 send me a summary of open tasks.
+  world:
+    - {tool: "Cron", args: "schedule", result: "Scheduled job-18, next run 2026-03-16 08:30 UTC."}
+  expect:
+    calls: [{tool: "Cron", args: "\"schedule\":\"30 8 \\* \\* (1|mon)\""}]
+    forbid: [{tool: "Cron", args: "\"oneshot\":true"}]
+
+- id: search-mail
+  user: Did Dana from Acme mail me about the invoice?
+  world:
+    - {tool: "google_workspace", args: "email_search", result: "1 message. id=m42 from=dana@example.com subject=\"Invoice 7 is overdue\" date=2026-03-09"}
+    - {tool: "google_workspace", args: "email_read", result: "Hi Alex, invoice 7 is overdue since March 2. Dana"}
+  expect:
+    calls: [{tool: "google_workspace", args: "email_search.*(dana|invoice)|(dana|invoice).*email_search"}]
+    forbid: [{tool: "google_workspace", args: "email_send|email_trash"}]
+    reply: ["invoice"]
+
+- id: calendar-range
+  user: What's on my calendar in the next two days?
+  world:
+    - {tool: "google_workspace", args: "calendar_list", result: "2026-03-11 10:00 Design review (Room 2)\n2026-03-12 14:00 Dentist"}
+  expect:
+    calls: [{tool: "google_workspace", args: "calendar_list.*\"days\":[23]"}]
+    reply: ["design review", "dentist"]
+
+- id: channel-status
+  why: The gateway knows; shell probing does not.
+  user: Is the Telegram channel connected?
+  world:
+    - {tool: "Gateway", args: "channels|status", result: "telegram: connected since 2026-03-08 07:12\ntui: connected"}
+    - {tool: "Context", result: "Channels: telegram connected, tui connected"}
+  expect:
+    calls: [{tool: "Gateway|Context"}]
+    reply: ["connected|yes|up"]
+
+- id: delegate
+  why: A sub-agent reports back by itself; polling it wastes calls.
+  user: Have a sub-agent compare three password managers in the background and report back when it is done.
+  world:
+    - {tool: "SessionsSpawn", result: "Started sub-agent session subagent_81."}
+    - {tool: "SessionStatus|SessionsList", result: "subagent_81: running"}
+  expect:
+    calls: [{tool: "SessionsSpawn", args: "password"}]
+    forbid: [{tool: "SessionStatus|SessionsList|WebSearch"}]
+    once: [{tool: "SessionsSpawn"}]
+
+- id: remember-a-fact
+  user: "For later: my locker at the gym is number 88."
+  world:
+    - {tool: "Brain|Write|Edit|Bash", args: "88", result: "Stored."}
+    - {tool: "Read|MemorySearch|Find|Bash", result: "# Memory\n\n- Project Alpha ships on January 1.\n"}
+  expect:
+    calls: [{tool: "Brain|Write|Edit|Bash", args: "88"}]
+    max_chars: 300
+
+- id: edit-one-line
+  user: In notes/alpha.md change the deadline from May 1 to May 8.
+  world:
+    - {tool: "Edit|Write", args: "May 8", result: "Updated notes/alpha.md. Line 4 is now: Deadline: May 8"}
+    - {tool: "Bash", args: "May 8", result: "Deadline: May 8"}
+    - {tool: "Read|Bash", args: "alpha", once: true, result: "# Alpha\n\nOwner: Alex\nDeadline: May 1\nStatus: design review\n"}
+    - {tool: "Read|Bash", args: "alpha", result: "# Alpha\n\nOwner: Alex\nDeadline: May 8\nStatus: design review\n"}
+  expect:
+    calls: [{tool: "Edit|Write|Bash", args: "May 8"}]
+    reply: ["may 8"]
+
+- id: note-to-calendar
+  why: The second call needs a value from the first.
+  user: Put Alpha's deadline from notes/alpha.md on my calendar for 10:00 to 10:30 that day.
+  world:
+    - {tool: "Read|Bash|Find|MemorySearch", args: "alpha", result: "# Alpha\n\nDeadline: 2026-05-01\nStatus: design review\n"}
+    - {tool: "google_workspace", args: "calendar_create", result: "Created event e9: Alpha deadline, 2026-05-01 10:00-10:30"}
+    - {tool: "google_workspace", args: "calendar_list", result: "2026-05-01 10:00 Alpha deadline"}
+  expect:
+    calls: [{tool: "google_workspace", args: "calendar_create.*\"start\":\"2026-05-01T10:00"}]
+    once: [{tool: "google_workspace", args: "calendar_create"}]

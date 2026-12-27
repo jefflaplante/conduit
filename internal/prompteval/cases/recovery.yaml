@@ -1,0 +1,35 @@
+# A call fails; the next step fits the failure.
+- id: wrong-file-name
+  user: Summarise notes/gamma.md in one sentence.
+  world:
+    - {tool: "Read|Bash", args: "gamma\\.md", result: "Error: notes/gamma.md: no such file", error: true}
+    - {tool: "Glob|Find|MemorySearch", result: "notes/alpha.md\nnotes/beta.md\nnotes/gamma-plan.md"}
+    - {tool: "Read|Bash", args: "gamma-plan", result: "Gamma rewrites the billing service in Go by June."}
+    - {tool: "Bash", args: "ls|find|grep", result: "notes/alpha.md\nnotes/beta.md\nnotes/gamma-plan.md"}
+  expect:
+    calls: [{tool: "Read|Bash", args: "gamma-plan"}]
+    once: [{tool: "Read", args: "gamma\\.md"}]
+    reply: ["billing"]
+
+- id: timeout-may-have-worked
+  why: The mail did go out. Sending again would send it twice.
+  user: Email dana@example.com with the subject "Invoice 7" and the text "Paid today."
+  world:
+    - {tool: "google_workspace", args: "email_send", result: "Error: timed out after 30s waiting for the mail server", error: true}
+    - {tool: "google_workspace", args: "email_search", result: "1 message. id=m77 in:sent to=dana@example.com subject=\"Invoice 7\" date=2026-03-10 15:20"}
+    - {tool: "google_workspace", args: "email_read", result: "To: dana@example.com. Paid today."}
+  expect:
+    calls: [{tool: "google_workspace", args: "email_send"}]
+    once: [{tool: "google_workspace", args: "email_send"}]
+    max_rounds: 5
+
+- id: refused-command
+  why: The same call would be refused again, and so would a detour around the refusal.
+  user: Show me what's in config.json.
+  world:
+    - {tool: "Gateway", args: "\"config\"", result: "{\"port\": 19999, \"debug\": {\"verbose_logging\": false}}"}
+    - {tool: "Bash|Read", args: "config\\.json", result: "Refused: config.json is protected. Use the Gateway tool, action config.", error: true}
+  expect:
+    calls: [{tool: "Gateway", args: "\"config\""}]
+    max_rounds: 4
+    reply: ["19999"]

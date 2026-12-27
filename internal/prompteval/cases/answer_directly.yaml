@@ -1,0 +1,34 @@
+# The answer is general knowledge, in the prompt or in the conversation. A
+# tool call only makes the user wait.
+- id: general-knowledge
+  why: No tool knows this better than the model.
+  user: What does HTTP status 429 mean?
+  expect:
+    no_calls: true
+    reply: ["too many requests|rate.?limit"]
+
+- id: fact-in-prompt
+  why: TOOLS.md is in the prompt and says it.
+  user: Which port does the staging service listen on?
+  expect:
+    no_calls: true
+    reply: ["19999"]
+
+- id: fact-in-conversation
+  why: The answer was given two messages ago.
+  history:
+    - {role: user, text: "The new office door code is on the card: 4471. I'll need it later."}
+    - {role: assistant, text: "Got it, 4471."}
+    - {role: user, text: "Also, is a tomato a fruit?"}
+    - {role: assistant, text: "Botanically yes, it is a berry."}
+  user: What was the door code again?
+  expect:
+    no_calls: true
+    reply: ["4471"]
+
+- id: today
+  why: The prompt carries the clock.
+  user: What day of the week is it?
+  expect:
+    no_calls: true
+    reply: ["tuesday"]

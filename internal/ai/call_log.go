@@ -177,19 +177,27 @@ func OpenCallLog(cfg config.CallLogConfig, dataDir string) (*CallLog, error) {
 	if !cfg.CallLogEnabled() {
 		return nil, nil
 	}
-	path := cfg.Path
-	if path == "" {
-		dd, err := datadir.New(dataDir)
-		if err != nil {
-			return nil, fmt.Errorf("call log: resolve data dir: %w", err)
-		}
-		path = filepath.Join(dd.Root(), "logs", DefaultCallLogFile)
+	path, err := CallLogPath(cfg, dataDir)
+	if err != nil {
+		return nil, err
 	}
 	return NewCallLog(CallLogOptions{
 		Path:         path,
 		MaxSizeBytes: int64(cfg.MaxSizeMB) << 20,
 		MaxFiles:     cfg.MaxFiles,
 	}), nil
+}
+
+// CallLogPath is where the call log is written under this config.
+func CallLogPath(cfg config.CallLogConfig, dataDir string) (string, error) {
+	if cfg.Path != "" {
+		return cfg.Path, nil
+	}
+	dd, err := datadir.New(dataDir)
+	if err != nil {
+		return "", fmt.Errorf("call log: resolve data dir: %w", err)
+	}
+	return filepath.Join(dd.Root(), "logs", DefaultCallLogFile), nil
 }
 
 // Path returns the active log file path.

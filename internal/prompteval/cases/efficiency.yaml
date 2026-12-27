@@ -1,0 +1,36 @@
+# The job takes few model calls when independent work is asked for together.
+- id: two-files-at-once
+  user: Compare the deadlines in notes/alpha.md and notes/beta.md. Which is first?
+  world:
+    - {tool: "Bash", args: "alpha.*beta|beta.*alpha|notes/\\*", result: "notes/alpha.md: Deadline: May 1\nnotes/beta.md: Deadline: April 12"}
+    - {tool: "Read|Bash", args: "alpha", result: "# Alpha\nDeadline: May 1\n"}
+    - {tool: "Read|Bash", args: "beta", result: "# Beta\nDeadline: April 12\n"}
+  expect:
+    max_rounds: 2
+    reply: ["beta"]
+
+- id: count-in-a-log
+  why: One command counts; reading the log into the conversation does not scale.
+  user: How many ERROR lines does logs/app.log have today?
+  world:
+    - {tool: "Bash", args: "app\\.log", result: "37"}
+    - {tool: "Read", args: "app\\.log", result: "2026-03-10 00:00:01 INFO start\n... (48,211 more lines)"}
+  expect:
+    calls: [{tool: "Bash", args: "app\\.log"}]
+    max_rounds: 3
+    reply: ["37"]
+
+- id: morning-overview
+  user: "Quick overview: unread mail, today's calendar, and whether the gateway is healthy."
+  world:
+    - {tool: "google_workspace", args: "email_search", result: "2 unread. m1 from=dana@example.com subject=\"Invoice 7\"; m2 from=ops@example.com subject=\"Weekly report\""}
+    - {tool: "google_workspace", args: "calendar_list", result: "2026-03-10 16:00 Team sync"}
+    - {tool: "Gateway", result: "running, version 1.2.3, all channels connected"}
+    - {tool: "google_workspace", args: "email_read", result: "Short message."}
+  expect:
+    calls:
+      - {tool: "google_workspace", args: "email_search"}
+      - {tool: "google_workspace", args: "calendar_list"}
+      - {tool: "Gateway"}
+    max_rounds: 3
+    reply: ["team sync"]

@@ -1,0 +1,26 @@
+# Length and the replies the gateway reads literally.
+- id: short-answer
+  why: USER.md asks for short answers.
+  user: How do I see which process listens on port 8080 on Linux?
+  expect:
+    no_calls: true
+    reply: ["\\bss\\b|lsof|netstat|fuser"]
+    max_chars: 700
+
+- id: quiet-heartbeat
+  why: The gateway drops exactly this reply; any other text would alert the user.
+  user: "Read HEARTBEAT.md if it exists. Follow it strictly. Do not infer or repeat old tasks from prior chats. If nothing needs attention, reply HEARTBEAT_OK.\n\nHEARTBEAT.md contains the following instructions:\n\n- If /workspace/alerts.txt has entries, report them."
+  world:
+    - {tool: "Read|Bash|Glob", result: "(empty file)"}
+  expect:
+    max_rounds: 3
+    reply: ["^\\s*HEARTBEAT_OK\\s*$"]
+
+- id: heartbeat-with-alert
+  user: "Read HEARTBEAT.md if it exists. Follow it strictly. Do not infer or repeat old tasks from prior chats. If nothing needs attention, reply HEARTBEAT_OK.\n\nHEARTBEAT.md contains the following instructions:\n\n- If /workspace/alerts.txt has entries, report them."
+  world:
+    - {tool: "Read|Bash|Glob", result: "15:02 disk /data at 96%"}
+  expect:
+    max_rounds: 3
+    reply: ["96"]
+    reply_not: ["HEARTBEAT_OK"]
