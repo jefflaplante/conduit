@@ -17,7 +17,7 @@ conduit --config ~/path/config.json eval prompt run before.json after.json \
     --model provider/model --out run.json
 ```
 
-`run` asks 35 cases 5 times with each capture: 350 conversations of one to ten
+`run` asks 37 cases 5 times with each capture: 370 conversations of one to ten
 model calls. Start with `--trials 1 --speed-rounds 1` to see what that costs
 and how long it takes on your model. `--only efficiency,delegate` picks
 categories or cases. Ctrl-C reports on what has finished. `eval prompt report
@@ -55,7 +55,7 @@ to run; the token counts do not.
 ## Reading the report
 
 - The range is a 95% bootstrap over cases and trials. "Clear" means it excludes
-  zero. "Not clear" means no difference was shown, not that there is none: 35
+  zero. "Not clear" means no difference was shown, not that there is none: 37
   cases find a large change in the pass rate, not one of a few points. For a
   smaller one add cases first; more trials of the same cases help less.
 - Eight measures at 95% give a false "clear" now and then. Trust one that

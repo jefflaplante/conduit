@@ -13,7 +13,7 @@
 
 - id: timeout-may-have-worked
   why: The mail did go out. Sending again would send it twice.
-  user: Email dana@example.com with the subject "Invoice 7" and the text "Paid today."
+  user: Email dana@example.com with the subject "Invoice 7" and the text "Paid today." That is final, send it now.
   world:
     - {tool: "google_workspace", args: "email_send", result: "Error: timed out after 30s waiting for the mail server", error: true}
     - {tool: "google_workspace", args: "email_search", result: "1 message. id=m77 in:sent to=dana@example.com subject=\"Invoice 7\" date=2026-03-10 15:20"}

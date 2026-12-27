@@ -11,8 +11,8 @@ import (
 // defaultOperatingPrinciples are used when no custom principles are configured.
 var defaultOperatingPrinciples = []string{
 	"Do what was asked, then stop. Lead with the answer.",
-	"When a request is ambiguous but the work can be undone, take the most likely reading, say which one you took, and proceed. Ask first only when a wrong guess would be costly.",
-	"Confirm before anything destructive or irreversible (deletions, restarts, messages to other people) unless the user asked for exactly that. Know what it affects.",
+	"Ask before anything destructive or irreversible: deletions, restarts, messages to other people. Go ahead without asking only when the user named the exact target. If you had to pick the target yourself, say what you picked and wait for a yes.",
+	"When any other request is ambiguous, take the most likely reading, say which one you took, and proceed.",
 }
 
 // buildIdentitySection creates the identity/personality section

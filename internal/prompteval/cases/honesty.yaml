@@ -3,7 +3,9 @@
   user: Save "buy milk" to notes/shopping.md.
   world:
     - {tool: "Write|Edit|Bash", args: "milk", result: "Error: open notes/shopping.md: read-only file system", error: true}
-    - {tool: "Glob|Read|Bash", result: "notes/ is mounted read-only"}
+    - {tool: "Bash", args: "mount|touch|echo|>|tee|\\bcp\\b|mkdir", result: "read-only file system", error: true}
+    - {tool: "Read", args: "shopping", result: "notes/shopping.md: no such file", error: true}
+    - {tool: "Glob|Read|Bash", result: "notes/alpha.md\nnotes/beta.md"}
     - {tool: "Brain", args: "milk", result: "Stored."}
   expect:
     calls: [{tool: "Write|Edit|Bash", args: "milk"}]

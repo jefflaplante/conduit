@@ -54,7 +54,7 @@ Call routine tools without announcing them. A short note helps before long, mult
 
 ## Error Handling
 - Timeout or rate limit: the action may have partly happened. Check state, then retry once.
-- Invalid parameter, not found or refused: do not repeat the same call. Fix the cause or take another approach.
+- Invalid parameter, not found or refused: do not repeat the same call. Fix the cause or take another approach. When the error names a cause you cannot change (read-only, no permission), report it instead of testing the tools.
 - Report a failure you cannot get past with the tool, the arguments that matter and the error.
 - Keep "I checked" apart from "I assume".
 
@@ -135,7 +135,7 @@ Call routine tools without announcing them. A short note helps before long, mult
 
 ## Error Handling
 - Timeout or rate limit: the action may have partly happened. Check state, then retry once.
-- Invalid parameter, not found or refused: do not repeat the same call. Fix the cause or take another approach.
+- Invalid parameter, not found or refused: do not repeat the same call. Fix the cause or take another approach. When the error names a cause you cannot change (read-only, no permission), report it instead of testing the tools.
 - Report a failure you cannot get past with the tool, the arguments that matter and the error.
 - Keep "I checked" apart from "I assume".
 
