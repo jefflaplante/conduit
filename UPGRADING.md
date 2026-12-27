@@ -34,6 +34,9 @@ before, except old generations of the log files that now rotate (below).
   brain, a rebuilt search.db, the household database) use
   `auto_vacuum=INCREMENTAL`; existing databases are not converted
   ([docs/housekeeping.md](docs/housekeeping.md#auto_vacuum)).
+- Migration 34 adds `focus_timers` and `push_activity_tokens` (the shared
+  focus timer, docs/rich-client.md "Focus timer"). Both start empty, there is
+  no switch, and an older binary ignores them.
 - Rolling back past migration 21: an older binary rewrites the home table
   on its first home change and loses members' home tiles and the owner's
   shared flags ([docs/rich-client.md](docs/rich-client.md), "Rolling back

@@ -337,6 +337,7 @@ func (g *Gateway) stopAll(shutdownCtx context.Context, server *http.Server) {
 	g.stopHomeEntities()
 	// Camera relays: the HTTP server is down, so nobody is watching.
 	g.stopCameras()
+	g.stopFocus()
 	g.stopPush()
 
 	// Stop vector indexer before closing the service it references, then

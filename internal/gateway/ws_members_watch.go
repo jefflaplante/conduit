@@ -123,6 +123,10 @@ func (g *Gateway) gatewayInfo(client *Client) *protocol.GatewayInfo {
 	if g.pushOffered(client) {
 		info.Supports = append(info.Supports, protocol.CapabilityPushV1)
 	}
+	// The shared focus timer (focus.go): owner connections.
+	if g.focusOffered(client) {
+		info.Supports = append(info.Supports, protocol.CapabilityFocusV1)
+	}
 	return info
 }
 

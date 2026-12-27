@@ -28,11 +28,11 @@ const (
 	maxRespBytes = 4096
 )
 
-// Request is one alert notification for one device.
+// Request is one notification for one device.
 type Request struct {
 	Token      string // device token, lowercase hex
 	Topic      string // the app's bundle id
-	PushType   string // "alert" (the only type Conduit sends)
+	PushType   string // "alert" (when empty), "liveactivity" or "background"
 	Priority   int    // 10 immediate, 5 power-considerate
 	Expiration time.Time
 	// ExpireNow sends apns-expiration 0: one attempt, nothing stored.

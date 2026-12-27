@@ -30,11 +30,11 @@ func TestPushStatusReportsAKeyThatDoesNotLoad(t *testing.T) {
 	cfg := &config.Config{Push: config.PushConfig{Enabled: true, APNs: config.PushAPNsConfig{TeamID: "ABCDE12345",
 		Topics: []string{"com.example.aegis.ios"}, Sandbox: &config.PushAPNsKey{KeyID: "KEY1234567", KeyFile: t.TempDir() + "/missing.p8"}}}}
 	var out bytes.Buffer
-	if err := writePushStatus(&out, cfg, 2, false); err != nil {
+	if err := writePushStatus(&out, cfg, 2, 3, false); err != nil {
 		t.Fatal(err)
 	}
 	s := out.String()
-	if !strings.Contains(s, "sandbox key KEY1234567: does not load") || !strings.Contains(s, "Devices: 2") {
+	if !strings.Contains(s, "sandbox key KEY1234567: does not load") || !strings.Contains(s, "Devices: 2") || !strings.Contains(s, "(focus timer): 3") {
 		t.Fatalf("status = %s", s)
 	}
 	if _, err := cliPushDispatcher(cfg, nil); err == nil {

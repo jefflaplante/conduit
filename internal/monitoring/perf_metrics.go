@@ -96,6 +96,7 @@ var FrameTypes = []string{
 	"client_hello", "client_result", "command_message", "command_response",
 	"entity_command", "entity_result", "entity_state", "error_response",
 	"gateway_info", "health_check", "incoming_message", "outgoing_message",
+	"focus_activity_token", "focus_get", "focus_result", "focus_state", "focus_update",
 	"push_presence", "push_register", "push_resolve", "push_resolved",
 	"push_result", "push_test", "push_unregister",
 	"relay_mute", "relay_mutes", "relay_notice", "session_info",

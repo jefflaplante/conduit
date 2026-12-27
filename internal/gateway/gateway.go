@@ -184,6 +184,8 @@ type Gateway struct {
 	push        *push.Dispatcher
 	pushKeyErrs map[apns.Environment]string
 	pushRegRate *ratelimit.TokenBuckets
+	// focus is the shared focus timer (focus.go); nil without a database.
+	focus *focusService
 
 	// Cognition (optional): Brain cognitive architecture, REM cycle and SPAR
 	// reflection (session-end detection and metrics). Held by value so a
@@ -553,6 +555,8 @@ func New(cfg *config.Config) (*Gateway, error) {
 	gw.initCameras(cfg)
 	// Push notifications (push.enabled): the APNs provider.
 	gw.initPush(cfg)
+	// The shared focus timer (after push: it tells a sleeping iPhone).
+	gw.initFocus()
 
 	// Register MCP tools now that the registry is fully populated.
 	if mcpServer != nil {

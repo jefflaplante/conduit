@@ -4442,6 +4442,66 @@ sender included, also gets the new `tool_policy` without a request id.
 Only the class table is reachable from a client. The policy mode, the
 owner's targets and the recipient lists are not.
 
+## Focus timer
+
+One focus timer (25 minutes of work, a break, a longer one after four) per
+person, the same on every app of theirs. The apps hold its rules and work
+alone; the gateway keeps the state they agreed on last. It never starts the
+next phase or ends one: a run past `ends_at` is done, and each app works
+that out itself.
+
+The gateway lists `focus.v1` in `gateway_info.supports` for owner
+connections (not for members yet, and never for an automation token). A
+client declares it in `client_hello` and is sent `focus_state` at once.
+
+| Frame | Direction | Fields |
+|-------|-----------|--------|
+| `focus_get` | app → gateway | `device_id` (the app's install id, 8-64 of `[A-Za-z0-9_-]`): names the install behind the connection and asks for the state |
+| `focus_update` | app → gateway | `request_id`, `op_id` (same form as `device_id`), `base_rev`, `acted_at` (when the person did it), `device_id`, `state`, `count_only` |
+| `focus_activity_token` | app → gateway | `request_id`, `device_id`, `kind` start\|update, `token` (hex; empty forgets it), `environment`, `topic`, `activity_id` ([push.md](push.md#the-focus-timer)) |
+| `focus_state` | gateway → app | `rev`, `by`, `acted_at`, `op_id`, `now`, `state`; after the hello, on `focus_get`, and when another connection changed it |
+| `focus_result` | gateway → app | `request_id`, `ok`, `code`, `message`, and the fields of `focus_state` |
+
+```json
+{"type": "focus_update", "request_id": "r1", "op_id": "0f3a9c5e", "base_rev": 6,
+ "acted_at": 1767711600000, "device_id": "install-0001",
+ "state": {"phase": "focus", "state": "running", "ends_at": 1767713100000,
+           "length_ms": 1500000, "span_ms": 1500000, "completed": 1,
+           "day": "2026-01-06", "focus_min": 25, "short_break_min": 5, "long_break_min": 15}}
+```
+
+Times are milliseconds since 1970 on the gateway's clock: `now` lets an app
+whose own clock is wrong correct for it.
+
+| `state` | Meaning |
+|---------|---------|
+| `phase` | `focus`, `short_break`, `long_break` |
+| `state` | `ready`, `running` (`ends_at`), `paused` (`remaining_ms`), `done` (`ends_at`: when it ended) |
+| `length_ms`, `span_ms` | The phase's own length, and what the ring is full at (longer after five more minutes); at most a day |
+| `completed`, `day` | Focus sessions finished on the person's own date |
+| `counted` | This focus is in `completed` already |
+| `focus_min`, `short_break_min`, `long_break_min` | The three lengths, 1 to 180 |
+
+**Revisions.** A change made from the current `rev` is accepted and makes
+the next one. Any other is refused with code `conflict` and the current
+state: the app does the same action on that state, if it still makes sense,
+and sends again. The same `op_id` twice is applied once. `rev` 0 with no
+`state` means the timer was never used.
+
+**Away.** An app keeps what the person did with its `acted_at`, and on
+reconnecting compares it with the state's: the later action wins. A future
+`acted_at` is held to now. The gateway never lets a day's `completed` go
+down, and an app that finished a session while the timer moved on elsewhere
+adds it with `count_only`, which changes nothing else.
+
+**Who rings.** `by` is the install that changed the timer last. That device
+rings when time is up; the others show it silently. An unanswered end is
+said on the person's iPhones after 20 seconds.
+
+Other codes: `invalid_request`, `rate_limited` (a burst of 30, then 2 a
+second per connection), `not_allowed`, `unavailable`, and for tokens
+`unsupported_topic` and `unsupported_environment`.
+
 ## Connecting a client
 
 1. Build from this branch and enable the surface in the config:

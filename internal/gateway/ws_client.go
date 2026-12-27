@@ -76,6 +76,8 @@ type Client struct {
 	cameras           bool                    // owner surface client that declared "cameras.v1" (cameras.go)
 	pushDeclared      bool                    // declared "push.v1" and may use it (push.go)
 	pushActive        bool                    // push.v1: the app said it is in front (push_presence)
+	focus             bool                    // owner client that declared "focus.v1" (focus.go)
+	focusDevice       string                  // the install behind it, as focus_get or focus_update named it
 	entities          bool                    // owner surface client that declared "entities" (rich_client_entities.go)
 	memberHome        bool                    // member surface client with home on that declared surface.home.v1 (rich_client_member_home.go)
 	memberHomeEmptied bool                    // the member's home went off and the client was sent an empty home (watchMembers)
@@ -608,6 +610,13 @@ func (g *Gateway) handleClientRead(ctx context.Context, client *Client) {
 			g.runControl("push_test", client, func() { g.handlePushTest(ctx, client, msg) })
 		case *protocol.PushResolve:
 			g.runControl("push_resolve", client, func() { g.handlePushResolve(client, msg) })
+		case *protocol.FocusGet:
+			g.runSafe("focus_get", client, func() { g.handleFocusGet(ctx, client, msg) })
+		case *protocol.FocusUpdate:
+			// On the read loop, so one device's changes apply in order.
+			g.runSafe("focus_update", client, func() { g.handleFocusUpdate(ctx, client, msg) })
+		case *protocol.FocusActivityToken:
+			g.runSafe("focus_activity_token", client, func() { g.handleFocusActivityToken(ctx, client, msg) })
 		case *protocol.ThreadSync:
 			g.runSafe("thread_sync", client, func() { g.handleThreadSync(client, msg) })
 		case *protocol.ThreadUpdate:

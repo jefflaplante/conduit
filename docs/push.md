@@ -3,7 +3,8 @@
 Conduit can wake the owner's phone through Apple Push Notification service
 (APNs) when something needs them and no app of theirs is in front: an
 approval waiting for a yes, a question at the end of a reply, a long reply,
-a notify call queued for an app that is away, or a household relay.
+a notify call queued for an app that is away, or a household relay. It also
+keeps the focus timer on a sleeping iPhone's lock screen right.
 
 The gateway is the APNs provider. It keeps each app install's device token
 and signs requests with the owner's APNs key (token-based auth, a `.p8`
@@ -21,6 +22,11 @@ Never the conversation. A notification carries:
   derived from the gateway's token secret, so session keys and chat ids
   never leave the gateway;
 - `c` = `{v, k, n}`: payload version, kind, and a random notification id.
+
+The focus timer's Live Activity (below) carries more, because the lock
+screen is drawn from the push: the phase (focus, short or long break), when
+it began and ends or how much is left, "2 of 4" and the phase after it. No
+text and no name; a wake carries only the timer's revision number.
 
 On a tap the app sends `push_resolve` with `n` over its own authenticated
 connection and the gateway answers with what to open (the thread id). The
@@ -52,6 +58,27 @@ pauses for 5 minutes and the `push` status check warns.
 
 v1 scope: the owner only, iPhone first (a watch shows the phone's
 notifications), generic text, no action buttons on the notification.
+
+## The focus timer
+
+The shared focus timer ([rich-client.md](rich-client.md#focus-timer)) shows
+on the iPhone's lock screen as a Live Activity. When another device changes
+the timer, the gateway tells each iPhone whose app is not in front, about
+half a second later so that two quick changes make one push:
+
+| Audit kind | Push | When |
+|------------|------|------|
+| `focus_start` | `liveactivity`, `start`, with an alert (Apple requires one) and no sound | The timer was started and the phone has no activity |
+| `focus_update` | `liveactivity`, `update` | Anything else changed |
+| `focus_end` | `liveactivity`, `end`, removed at once | The timer was put away |
+| `focus_done` | `liveactivity`, with an alert and a sound | Time has been up for 20 s, nobody answered, and another device was the one to ring. Not sent when the gateway finds it over 2 minutes late |
+| `focus_wake` | `background`, priority 5 | The phone set its own alarm, and another device changed the timer: the app wakes for a moment and takes the alarm back. At most three, then one every 20 minutes |
+
+These have no switch in `kinds`: a phone gets them while its app hands over
+ActivityKit tokens, also with notifications off (a wake needs the
+registration). Each phone may receive a burst of 60, then one a minute.
+Apple delivers background pushes as it sees fit, and none to an app the
+user has force-quit: an alarm set on the phone can then still ring.
 
 ## Setting it up
 
@@ -120,13 +147,22 @@ token another row holds moves it. Apple's 410 or `BadDeviceToken` removes
 the row (unless the app re-registered after the push was sent). Revoking
 the token a device registered through removes its rows.
 
+ActivityKit tokens come in `focus_activity_token` (`focus.v1`,
+[rich-client.md](rich-client.md#focus-timer)), for the configured topics and
+environments; the pushes go to `<topic>.push-type.liveactivity` with the
+same key. A token goes when Apple calls it dead, when the activity is put
+away, with `push_unregister` and `conduit push remove`, and when the
+gateway token it came through is revoked.
+
 ## Files
 
 - `push_devices` in gateway.db (migration 33): device tokens, never logged.
+- `push_activity_tokens` in gateway.db (migration 34): Live Activity tokens,
+  never logged; `conduit push status` counts them.
 - `<data_dir>/logs/push.jsonl`: one line per send or suppression (kind,
   principal, device row id, apns-id, collapse id, result, status, reason),
   10 MiB × 5. No tokens, no text.
 
-Code: `internal/push` (payload, store, dispatcher), `internal/push/apns`
+Code: `internal/push` (payload, store, dispatcher, focus), `internal/push/apns`
 (key, JWT, HTTP/2 client), `internal/gateway/push.go`,
 `cmd/gateway/push.go`.

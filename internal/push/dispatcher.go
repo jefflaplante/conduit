@@ -91,6 +91,9 @@ type Dispatcher struct {
 	breakers  map[apns.Environment]*breaker
 	lastReply map[string]time.Time // collapse id -> last reply push
 	busyUntil map[string]time.Time // device row id -> 429 backoff
+
+	focusMu    sync.Mutex // one focus change is sent at a time (focus.go)
+	focusStamp int64      // the last ActivityKit timestamp; under focusMu
 }
 
 type resolveEntry struct {
@@ -375,17 +378,28 @@ func (d *Dispatcher) allow(n Notification, dev Device) bool {
 // errNoSender: the device's environment has no key.
 var errNoSender = errors.New("no key for this environment")
 
-// send makes one request (and one bounded retry on a 5xx or a transport
-// failure while the notification still matters). It reports acceptance.
+// send makes one request to a registered device and notes the answer on its
+// row. It reports acceptance.
 func (d *Dispatcher) send(n Notification, dev Device, req apns.Request, cid string) bool {
-	s := d.senders[dev.Environment]
+	return d.deliver(n, dev.Environment, dev.ID, req, cid,
+		func(status string, ok bool) { d.o.Store.RecordResult(context.Background(), dev.ID, status, ok) },
+		func(at time.Time) error { return d.o.Store.DeleteGone(context.Background(), dev.ID, at) })
+}
+
+// deliver makes one request (and one bounded retry on a 5xx or a transport
+// failure while the notification still matters) and reports acceptance. id
+// names the device in the audit and for its back-off; record takes the
+// outcome, gone a token Apple called dead (since when, if it said).
+func (d *Dispatcher) deliver(n Notification, env apns.Environment, id string, req apns.Request, cid string,
+	record func(status string, ok bool), gone func(at time.Time) error) bool {
+	s := d.senders[env]
 	if s == nil {
-		d.audit(n, dev.ID, cid, "failed", errNoSender.Error())
+		d.audit(n, id, cid, "failed", errNoSender.Error())
 		return false
 	}
-	br := d.breakers[dev.Environment]
+	br := d.breakers[env]
 	if br.open(d.now()) {
-		d.audit(n, dev.ID, cid, "suppressed", "breaker_open")
+		d.audit(n, id, cid, "suppressed", "breaker_open")
 		return false
 	}
 	for attempt := 0; ; attempt++ {
@@ -398,11 +412,11 @@ func (d *Dispatcher) send(n Notification, dev Device, req apns.Request, cid stri
 			outcome = apns.Classify(res)
 			status = statusText(res)
 		}
-		d.auditSend(n, dev.ID, cid, req.ID, res, outcome, err)
+		d.auditSend(n, id, cid, req.ID, res, outcome, err)
 		switch outcome {
 		case apns.Accepted:
 			br.ok()
-			d.o.Store.RecordResult(context.Background(), dev.ID, status, true)
+			record(status, true)
 			return true
 		case apns.DropDevice:
 			br.ok()
@@ -410,8 +424,8 @@ func (d *Dispatcher) send(n Notification, dev Device, req apns.Request, cid stri
 			if res.Status == 410 {
 				at = res.Timestamp
 			}
-			if err := d.o.Store.DeleteGone(context.Background(), dev.ID, at); err != nil {
-				d.logger.Warn("push: removing a dead device failed", "device", dev.ID, "error", err)
+			if err := gone(at); err != nil {
+				d.logger.Warn("push: removing a dead device failed", "device", id, "error", err)
 			}
 			return false
 		case apns.ProviderFault:
@@ -419,24 +433,24 @@ func (d *Dispatcher) send(n Notification, dev Device, req apns.Request, cid stri
 				s.HoldToken()
 			}
 			if br.fail(d.now()) {
-				d.logger.Error("push: APNs refused the provider key; pushes paused 5 minutes", "environment", dev.Environment, "reason", res.Reason)
+				d.logger.Error("push: APNs refused the provider key; pushes paused 5 minutes", "environment", env, "reason", res.Reason)
 			}
-			d.o.Store.RecordResult(context.Background(), dev.ID, status, false)
+			record(status, false)
 			return false
 		case apns.DeviceBusy:
 			d.mu.Lock()
-			d.busyUntil[dev.ID] = d.now().Add(deviceBusyWait)
+			d.busyUntil[id] = d.now().Add(deviceBusyWait)
 			d.mu.Unlock()
-			d.o.Store.RecordResult(context.Background(), dev.ID, status, false)
+			record(status, false)
 			return false
 		case apns.Bug:
 			d.logger.Error("push: APNs refused a request Conduit built", "status", res.Status, "reason", res.Reason)
-			d.o.Store.RecordResult(context.Background(), dev.ID, status, false)
+			record(status, false)
 			return false
 		}
 		// Retry: once, on a fresh connection, if it still matters.
 		if attempt > 0 || d.ctx.Err() != nil || (!req.Expiration.IsZero() && d.now().Add(d.retryGap).After(req.Expiration)) || req.ExpireNow {
-			d.o.Store.RecordResult(context.Background(), dev.ID, status, false)
+			record(status, false)
 			return false
 		}
 		s.Close()

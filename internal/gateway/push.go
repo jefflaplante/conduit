@@ -218,11 +218,12 @@ func (g *Gateway) handlePushPresence(client *Client, msg *protocol.PushPresence)
 
 // validPushToken: an APNs device token in hex, 32 to 200 bytes.
 func validPushToken(s string) bool {
-	if len(s) < 64 || len(s) > 400 || len(s)%2 != 0 {
-		return false
-	}
+	return len(s) <= 400 && validHexToken(s)
+}
+
+func validHexToken(s string) bool {
 	_, err := hex.DecodeString(s)
-	return err == nil
+	return len(s) >= 64 && err == nil
 }
 
 // validInstallID: the app's own install id, 8 to 64 of [A-Za-z0-9_-].
@@ -266,7 +267,7 @@ func (g *Gateway) handlePushRegister(ctx context.Context, client *Client, msg *p
 	}
 	if msg.Authorized != nil && !*msg.Authorized {
 		// The person turned notifications off on the device.
-		if _, err := g.push.Store().Unregister(ctx, p.ID, msg.DeviceID); err != nil {
+		if _, err := g.push.Store().Mute(ctx, p.ID, msg.DeviceID); err != nil {
 			fail("unavailable", "could not update the device")
 			return
 		}

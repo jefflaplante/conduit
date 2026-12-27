@@ -1,0 +1,102 @@
+{
+  "end": {
+    "aps": {
+      "content-state": {
+        "phase": "focus",
+        "fraction": 0,
+        "sessions": "2 of 4",
+        "next": "shortBreak"
+      },
+      "dismissal-date": 1767711599,
+      "event": "end",
+      "timestamp": 1767711600
+    }
+  },
+  "start_running": {
+    "aps": {
+      "alert": {
+        "body": {
+          "loc-key": "PUSH_FOCUS_START_BODY",
+          "loc-args": []
+        },
+        "title": {
+          "loc-key": "PUSH_FOCUS_START_TITLE",
+          "loc-args": []
+        }
+      },
+      "attributes": {},
+      "attributes-type": "FocusActivityAttributes",
+      "content-state": {
+        "phase": "focus",
+        "start": 789404400,
+        "end": 789405900,
+        "fraction": 1,
+        "sessions": "2 of 4",
+        "next": "shortBreak"
+      },
+      "event": "start",
+      "input-push-token": 1,
+      "stale-date": 1767713100,
+      "timestamp": 1767711600
+    }
+  },
+  "update_break": {
+    "aps": {
+      "content-state": {
+        "phase": "longBreak",
+        "start": 789404400,
+        "end": 789405900,
+        "fraction": 1,
+        "sessions": "4 of 4",
+        "next": "focus"
+      },
+      "event": "update",
+      "stale-date": 1767713100,
+      "timestamp": 1767711600
+    }
+  },
+  "update_paused": {
+    "aps": {
+      "content-state": {
+        "phase": "focus",
+        "remaining": 750,
+        "fraction": 0.5,
+        "sessions": "2 of 4",
+        "next": "shortBreak"
+      },
+      "event": "update",
+      "timestamp": 1767711600
+    }
+  },
+  "update_time_up": {
+    "aps": {
+      "alert": {
+        "body": {
+          "loc-key": "PUSH_FOCUS_DONE_BODY",
+          "loc-args": []
+        },
+        "sound": "default",
+        "title": {
+          "loc-key": "PUSH_FOCUS_DONE_TITLE",
+          "loc-args": []
+        }
+      },
+      "content-state": {
+        "phase": "focus",
+        "fraction": 0,
+        "sessions": "2 of 4",
+        "next": "shortBreak"
+      },
+      "event": "update",
+      "timestamp": 1767711600
+    }
+  },
+  "wake": {
+    "aps": {
+      "content-available": 1
+    },
+    "f": {
+      "r": 7
+    }
+  }
+}

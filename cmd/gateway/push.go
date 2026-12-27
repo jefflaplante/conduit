@@ -52,7 +52,11 @@ func pushStatusCmd() *cobra.Command {
 			if err != nil {
 				devs = nil
 			}
-			return writePushStatus(cmd.OutOrStdout(), cfg, len(devs), asJSON)
+			live, err := push.NewStore(db).ActivityTokens(cmd.Context(), "")
+			if err != nil {
+				live = nil
+			}
+			return writePushStatus(cmd.OutOrStdout(), cfg, len(devs), len(live), asJSON)
 		},
 	}
 	c.Flags().BoolVar(&asJSON, "json", false, "Print JSON")
@@ -72,6 +76,8 @@ type pushStatusOut struct {
 	Topics  []string        `json:"topics"`
 	Keys    []pushKeyStatus `json:"keys"`
 	Devices int             `json:"devices"`
+	// LiveActivityTokens start and update the focus timer's Live Activity.
+	LiveActivityTokens int `json:"live_activity_tokens"`
 }
 
 func pushKeys(cfg *config.Config) []pushKeyStatus {
@@ -94,9 +100,9 @@ func pushKeys(cfg *config.Config) []pushKeyStatus {
 	return out
 }
 
-func writePushStatus(out io.Writer, cfg *config.Config, devices int, asJSON bool) error {
+func writePushStatus(out io.Writer, cfg *config.Config, devices, live int, asJSON bool) error {
 	st := pushStatusOut{Enabled: cfg.Push.Enabled, TeamID: cfg.Push.APNs.TeamID, Topics: cfg.Push.APNs.Topics,
-		Keys: pushKeys(cfg), Devices: devices}
+		Keys: pushKeys(cfg), Devices: devices, LiveActivityTokens: live}
 	if st.Topics == nil {
 		st.Topics = []string{}
 	}
@@ -123,6 +129,7 @@ func writePushStatus(out io.Writer, cfg *config.Config, devices int, asJSON bool
 		fmt.Fprintf(out, "%s key %s: %s\n", k.Environment, k.KeyID, state)
 	}
 	fmt.Fprintf(out, "Devices: %d\n", st.Devices)
+	fmt.Fprintf(out, "Live Activity tokens (focus timer): %d\n", st.LiveActivityTokens)
 	return nil
 }
 

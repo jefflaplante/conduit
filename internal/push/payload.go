@@ -7,7 +7,8 @@
 // opaque ids only. No text from a turn, a tool call, a member, a thread
 // title or the config can reach Apple: the words people see come from
 // the app bundle (loc-key), and the app fetches what a tap opens from the
-// gateway after it connects (push_resolve).
+// gateway after it connects (push_resolve). The focus timer's Live Activity
+// (focus.go) carries the phase, its times and "2 of 4", and no text.
 package push
 
 import (
@@ -30,6 +31,14 @@ const (
 	KindNotify       Kind = "notify"        // the agent called the notify device tool
 	KindRelay        Kind = "relay"         // a household member relayed a message
 	KindTest         Kind = "test"          // conduit push test, the app's test button
+
+	// The focus timer (focus.go), in the audit only: these are Live
+	// Activity and background pushes, with no switch of their own.
+	KindFocusStart  Kind = "focus_start"
+	KindFocusUpdate Kind = "focus_update"
+	KindFocusEnd    Kind = "focus_end"
+	KindFocusDone   Kind = "focus_done" // time is up, with an alert
+	KindFocusWake   Kind = "focus_wake" // lets the app cancel its alarm
 )
 
 // SwitchKinds are the kinds the config and a device's switches turn on
