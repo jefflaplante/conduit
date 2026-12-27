@@ -174,6 +174,10 @@ func (o *OpenAIProvider) applyThinking(openaiReq map[string]interface{}, maxToke
 	if o.thinking == nil {
 		return
 	}
+	if o.thinking.Style == config.ThinkingStyleOMLX {
+		o.applyOMLXThinking(openaiReq, maxTokens)
+		return
+	}
 	switch o.thinking.Type {
 	case "disabled":
 		openaiReq["thinking"] = map[string]interface{}{"type": "disabled"}
@@ -187,6 +191,31 @@ func (o *OpenAIProvider) applyThinking(openaiReq map[string]interface{}, maxToke
 		openaiReq["thinking"] = thinking
 		if maxTokens > 0 {
 			openaiReq["max_tokens"] = maxTokens + budget
+		}
+	}
+}
+
+// applyOMLXThinking writes the thinking control in the fields oMLX reads; it
+// ignores z.ai's "thinking" object. chat_template_kwargs.enable_thinking is
+// the switch most templates have. GLM's has none and always opens a think
+// block, so "disabled" also sends a zero budget, which makes oMLX close the
+// block at once. Unlike z.ai, oMLX enforces the budget. Its thinking counts
+// against max_tokens, hence the same headroom.
+func (o *OpenAIProvider) applyOMLXThinking(openaiReq map[string]interface{}, maxTokens int) {
+	if o.thinking.Effort != "" {
+		openaiReq["reasoning_effort"] = o.thinking.Effort
+	}
+	switch o.thinking.Type {
+	case "disabled":
+		openaiReq["chat_template_kwargs"] = map[string]interface{}{"enable_thinking": false}
+		openaiReq["thinking_budget"] = 0
+	case "enabled":
+		openaiReq["chat_template_kwargs"] = map[string]interface{}{"enable_thinking": true}
+		if b := o.thinking.BudgetTokens; b > 0 {
+			openaiReq["thinking_budget"] = b
+			if maxTokens > 0 {
+				openaiReq["max_tokens"] = maxTokens + b
+			}
 		}
 	}
 }
@@ -249,11 +278,12 @@ func (o *OpenAIProvider) GenerateResponse(ctx context.Context, req *GenerateRequ
 		return nil, fmt.Errorf("failed to decode response: %w", err)
 	}
 
-	content, toolCalls, finishReason := o.parseOpenAIContent(openaiResp)
+	content, reasoning, toolCalls, finishReason := o.parseOpenAIContent(openaiResp)
 	usage := o.parseOpenAIUsage(openaiResp)
 
 	return &GenerateResponse{
 		Content:      content,
+		Reasoning:    reasoning,
 		ToolCalls:    toolCalls,
 		Usage:        usage,
 		FinishReason: finishReason,
@@ -307,7 +337,8 @@ func (o *OpenAIProvider) GenerateResponseStreaming(ctx context.Context, req *Gen
 func (o *OpenAIProvider) parseOpenAISSEStream(body io.Reader, onDelta StreamCallback) (*GenerateResponse, error) {
 	scanner := bufio.NewScanner(body)
 
-	var contentBuilder strings.Builder
+	var contentBuilder, reasoningBuilder strings.Builder
+	var reasoningField string
 	var usage Usage
 	var finishReason string // bd-1k3o: captured from the terminal chunk's choice.finish_reason
 
@@ -372,6 +403,11 @@ func (o *OpenAIProvider) parseOpenAISSEStream(body io.Reader, onDelta StreamCall
 			continue
 		}
 
+		if text, field := reasoningIn(delta); text != "" {
+			reasoningBuilder.WriteString(text)
+			reasoningField = field
+		}
+
 		// Text content delta
 		if text, ok := delta["content"].(string); ok && text != "" {
 			contentBuilder.WriteString(text)
@@ -424,15 +460,20 @@ func (o *OpenAIProvider) parseOpenAISSEStream(body io.Reader, onDelta StreamCall
 			continue
 		}
 		var args map[string]interface{}
-		if argsStr := pending.arguments.String(); argsStr != "" {
+		argsStr := pending.arguments.String()
+		if argsStr != "" {
 			if err := json.Unmarshal([]byte(argsStr), &args); err != nil {
 				log.Printf("[OpenAI] Failed to parse tool call args: %v", err)
 			}
 		}
+		if args == nil {
+			argsStr = "" // not an object: nothing valid to send back
+		}
 		toolCalls = append(toolCalls, ToolCall{
-			ID:   pending.id,
-			Name: pending.name,
-			Args: args,
+			ID:      pending.id,
+			Name:    pending.name,
+			Args:    args,
+			RawArgs: argsStr,
 		})
 	}
 
@@ -443,6 +484,7 @@ func (o *OpenAIProvider) parseOpenAISSEStream(body io.Reader, onDelta StreamCall
 
 	return &GenerateResponse{
 		Content:      contentBuilder.String(),
+		Reasoning:    o.newReasoning(reasoningBuilder.String(), reasoningField),
 		ToolCalls:    toolCalls,
 		Usage:        usage,
 		FinishReason: finishReason,
@@ -526,6 +568,7 @@ func (o *OpenAIProvider) convertMessagesToOpenAI(messages []ChatMessage) []map[s
 		converted := map[string]interface{}{
 			"role": msg.Role,
 		}
+		o.addReasoning(converted, msg)
 
 		// Handle tool result messages
 		if msg.Role == "tool" && msg.ToolCallID != "" {
@@ -545,15 +588,12 @@ func (o *OpenAIProvider) convertMessagesToOpenAI(messages []ChatMessage) []map[s
 			// Convert tool calls to OpenAI format
 			openaiToolCalls := make([]map[string]interface{}, len(msg.ToolCalls))
 			for i, tc := range msg.ToolCalls {
-				// Serialize arguments to JSON string as OpenAI expects
-				argsJSON, _ := json.Marshal(tc.Args)
-
 				openaiToolCalls[i] = map[string]interface{}{
 					"id":   tc.ID,
 					"type": "function",
 					"function": map[string]interface{}{
 						"name":      tc.Name,
-						"arguments": string(argsJSON),
+						"arguments": tc.argumentsJSON(),
 					},
 				}
 			}
@@ -594,11 +634,12 @@ func (o *OpenAIProvider) convertMessagesToOpenAI(messages []ChatMessage) []map[s
 	return result
 }
 
-// parseOpenAIContent extracts content, tool calls, and finish_reason from an
+// parseOpenAIContent extracts content, thinking, tool calls, and finish_reason from an
 // OpenAI response. finish_reason (bd-1k3o): "length" means the generation was
 // truncated at max_tokens — callers must NOT treat such content as complete.
-func (o *OpenAIProvider) parseOpenAIContent(resp map[string]interface{}) (string, []ToolCall, string) {
+func (o *OpenAIProvider) parseOpenAIContent(resp map[string]interface{}) (string, *Reasoning, []ToolCall, string) {
 	var content string
+	var reasoning *Reasoning
 	var toolCalls []ToolCall
 	var finishReason string
 
@@ -611,6 +652,7 @@ func (o *OpenAIProvider) parseOpenAIContent(resp map[string]interface{}) (string
 				if text, ok := message["content"].(string); ok {
 					content = text
 				}
+				reasoning = o.newReasoning(reasoningIn(message))
 
 				if toolCallsArray, ok := message["tool_calls"].([]interface{}); ok {
 					for _, tc := range toolCallsArray {
@@ -625,7 +667,7 @@ func (o *OpenAIProvider) parseOpenAIContent(resp map[string]interface{}) (string
 		}
 	}
 
-	return content, toolCalls, finishReason
+	return content, reasoning, toolCalls, finishReason
 }
 
 // parseOpenAIToolCall extracts a tool call from OpenAI tool_calls array
@@ -648,10 +690,15 @@ func (o *OpenAIProvider) parseOpenAIToolCall(toolObj map[string]interface{}) *To
 		return nil
 	}
 
+	if args == nil {
+		argumentsStr = "" // "null": nothing valid to send back
+	}
+
 	return &ToolCall{
-		ID:   id,
-		Name: name,
-		Args: args,
+		ID:      id,
+		Name:    name,
+		Args:    args,
+		RawArgs: argumentsStr,
 	}
 }
 

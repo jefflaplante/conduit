@@ -122,9 +122,15 @@ func DefaultModelAliases() map[string]string {
 // cap — observed 50 → 125 reasoning tokens; visible-output headroom is what
 // actually prevents empty responses).
 type ThinkingConfig struct {
-	Type         string `json:"type"`          // "enabled" | "disabled" (required)
-	BudgetTokens int    `json:"budget_tokens"` // with type=enabled: reasoning token budget; 0 = provider default
+	Type         string `json:"type"`                                 // "enabled" | "disabled" (required)
+	BudgetTokens int    `json:"budget_tokens"`                        // with type=enabled: reasoning token budget; 0 = provider default
+	Style        string `json:"style,omitempty" validate:"enum=omlx"` // which request fields carry the control: "" = z.ai's thinking object; "omlx" = oMLX (enable_thinking, thinking_budget, reasoning_effort)
+	Effort       string `json:"effort,omitempty"`                     // with style=omlx: reasoning_effort, in the model's own words (GLM: low, high; its default is max)
+	SendBack     *bool  `json:"send_back,omitempty"`                  // send the model's thinking back with its tool calls during a turn; nil = true
 }
+
+// ThinkingStyleOMLX is ThinkingConfig.Style for an oMLX server.
+const ThinkingStyleOMLX = "omlx"
 
 // ProviderConfig contains settings for a specific AI provider
 type ProviderConfig struct {

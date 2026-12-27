@@ -76,6 +76,8 @@ to run; the token counts do not.
   written readable by you only and must not be committed.
 - Plugins, skills, MQTT, Home and other tools that need a service are not in a
   capture.
+- Between tool calls the model gets its own thinking back, as in the gateway.
+  Runs made before that change are not comparable with later ones.
 - The gateway's own help during a turn (claim check, retry of empty replies,
   stall watchdog) is not simulated, so this measures the prompt and the schemas
   alone.

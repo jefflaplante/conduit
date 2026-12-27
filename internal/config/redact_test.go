@@ -111,6 +111,8 @@ var reviewedNonSecretFields = map[string]bool{
 	".ai.providers[].model":                             true,
 	".ai.providers[].name":                              true,
 	".ai.providers[].thinking.type":                     true,
+	".ai.providers[].thinking.style":                    true,
+	".ai.providers[].thinking.effort":                   true,
 	".ai.providers[].type":                              true,
 	".ai.subagent_default_model":                        true,
 	".workspace.context_dir":                            true,

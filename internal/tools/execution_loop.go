@@ -147,6 +147,7 @@ func (e *ExecutionEngine) runToolLoop(ctx context.Context, ts *turnState) (*Conv
 			Role:      "assistant",
 			Content:   ts.resp.Content,
 			ToolCalls: ts.resp.ToolCalls,
+			Reasoning: ts.resp.Reasoning,
 		})
 		roundStart := time.Now()
 		toolResults, err := e.ExecuteToolCalls(ctx, ts.resp.ToolCalls)
@@ -216,7 +217,7 @@ func (e *ExecutionEngine) runToolLoop(ctx context.Context, ts *turnState) (*Conv
 			// itself. The challenge stays in the turn's history.
 			if phrase := ts.claimVerdict(resp.Content); phrase != "" {
 				log.Printf("[ExecutionEngine] claim check: final reply reports %q, not backed by this turn's %d tool calls; challenging once", phrase, len(ts.ledger))
-				rejected := resp.Content
+				rejected := resp
 				ts.advance(req, guidanceAt, resp) // settle history (drops the guidance slot)
 				ts.challengeClaim(rejected, phrase)
 				creq := ts.request()

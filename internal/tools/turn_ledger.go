@@ -171,10 +171,10 @@ func (ts *turnState) claimVerdict(content string) string {
 
 // challengeClaim appends the rejected reply and the gateway's challenge to
 // the turn's history. The next round trip answers it.
-func (ts *turnState) challengeClaim(content, phrase string) {
+func (ts *turnState) challengeClaim(rejected *ai.GenerateResponse, phrase string) {
 	ts.claimChallenged = true
 	ts.history = append(ts.history,
-		ai.ChatMessage{Role: "assistant", Content: content},
+		ai.ChatMessage{Role: "assistant", Content: rejected.Content, Reasoning: rejected.Reasoning},
 		ai.ChatMessage{Role: "user", Content: ai.ClaimChallenge(phrase, ts.ledger), Injected: true},
 	)
 }

@@ -188,7 +188,7 @@ func challengeFirstReply(ctx context.Context, provider Provider, req *GenerateRe
 	log.Printf("[Router] (%s) claim check: reply reports %q with no tool call this turn; challenging once", label, phrase)
 	n := len(req.Messages)
 	msgs := append(req.Messages[:n:n],
-		ChatMessage{Role: "assistant", Content: resp.Content},
+		ChatMessage{Role: "assistant", Content: resp.Content, Reasoning: resp.Reasoning},
 		ChatMessage{Role: "user", Content: ClaimChallenge(phrase, nil), Injected: true},
 	)
 	prev := req.Messages

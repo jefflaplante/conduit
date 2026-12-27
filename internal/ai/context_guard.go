@@ -36,6 +36,9 @@ func estimateChatMessageChars(m ChatMessage) int {
 		}
 	}
 	n += len(m.Attachments) * guardAttachmentChars
+	if m.Reasoning != nil {
+		n += len(m.Reasoning.Text)
+	}
 	return n
 }
 

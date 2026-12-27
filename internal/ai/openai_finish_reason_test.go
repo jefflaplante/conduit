@@ -86,7 +86,7 @@ func TestParseOpenAIContent_FinishReason(t *testing.T) {
 	p := &OpenAIProvider{}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			content, toolCalls, fr := p.parseOpenAIContent(openaiBodyWithFinishReason(t, tc.body))
+			content, _, toolCalls, fr := p.parseOpenAIContent(openaiBodyWithFinishReason(t, tc.body))
 			if fr != tc.want {
 				t.Errorf("finish_reason: want %q, got %q", tc.want, fr)
 			}

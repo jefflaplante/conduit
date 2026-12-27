@@ -144,7 +144,7 @@ func (r *Runner) ask(ctx context.Context, capture *Capture, c *Case) *Trial {
 			t.Unfinished = true
 			break
 		}
-		msgs = append(msgs, ai.ChatMessage{Role: "assistant", Content: resp.Content, ToolCalls: resp.ToolCalls})
+		msgs = append(msgs, ai.ChatMessage{Role: "assistant", Content: resp.Content, ToolCalls: resp.ToolCalls, Reasoning: resp.Reasoning})
 		for _, tc := range resp.ToolCalls {
 			args, _ := json.Marshal(tc.Args)
 			call := Call{Tool: tc.Name, Args: string(args), Invalid: checkSchema(capture, tc)}
