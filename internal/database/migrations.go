@@ -505,6 +505,14 @@ func GetMigrations() []Migration {
 			Name:    "create_push_devices",
 			Func:    addPushDevices,
 		},
+		{
+			// The shared focus timer (internal/focus) and its Live
+			// Activity's push tokens. Additive and replay-safe; applied by
+			// its own schema_migrations row.
+			Version: 34,
+			Name:    "create_focus",
+			Func:    addFocus,
+		},
 	}
 }
 

@@ -123,9 +123,18 @@ func (s *Store) Register(ctx context.Context, d Device, max int) (string, error)
 	return id, tx.Commit()
 }
 
-// Unregister removes the principal's rows for an install; it reports
-// whether one existed.
+// Unregister forgets an install: its rows and its Live Activity tokens. It
+// reports whether a row existed.
 func (s *Store) Unregister(ctx context.Context, principal, deviceID string) (bool, error) {
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM push_activity_tokens WHERE principal = ? AND device_id = ?`, principal, deviceID); err != nil {
+		return false, err
+	}
+	return s.Mute(ctx, principal, deviceID)
+}
+
+// Mute removes only the install's device rows: notifications were turned
+// off there. Live Activities have a switch of their own on the device.
+func (s *Store) Mute(ctx context.Context, principal, deviceID string) (bool, error) {
 	res, err := s.db.ExecContext(ctx, `DELETE FROM push_devices WHERE principal = ? AND device_id = ?`, principal, deviceID)
 	if err != nil {
 		return false, err
@@ -171,8 +180,12 @@ func (s *Store) ByInstall(ctx context.Context, principal, deviceID string) (Devi
 	return list[0], nil
 }
 
-// Delete removes one row.
+// Delete removes one row and the install's Live Activity tokens.
 func (s *Store) Delete(ctx context.Context, id string) (bool, error) {
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM push_activity_tokens WHERE EXISTS (SELECT 1 FROM push_devices d
+		WHERE d.id = ? AND d.principal = push_activity_tokens.principal AND d.device_id = push_activity_tokens.device_id)`, id); err != nil {
+		return false, err
+	}
 	res, err := s.db.ExecContext(ctx, `DELETE FROM push_devices WHERE id = ?`, id)
 	if err != nil {
 		return false, err
@@ -205,6 +218,9 @@ func (s *Store) DeleteForAuthToken(ctx context.Context, tokenID string) (int64, 
 	if tokenID == "" {
 		return 0, nil
 	}
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM push_activity_tokens WHERE auth_token_id = ?`, tokenID); err != nil {
+		return 0, err
+	}
 	res, err := s.db.ExecContext(ctx, `DELETE FROM push_devices WHERE auth_token_id = ?`, tokenID)
 	if err != nil {
 		return 0, err
@@ -214,6 +230,9 @@ func (s *Store) DeleteForAuthToken(ctx context.Context, tokenID string) (int64, 
 
 // DeleteForPrincipal removes a principal's rows (member disabled or purged).
 func (s *Store) DeleteForPrincipal(ctx context.Context, principal string) (int64, error) {
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM push_activity_tokens WHERE principal = ?`, principal); err != nil {
+		return 0, err
+	}
 	res, err := s.db.ExecContext(ctx, `DELETE FROM push_devices WHERE principal = ?`, principal)
 	if err != nil {
 		return 0, err

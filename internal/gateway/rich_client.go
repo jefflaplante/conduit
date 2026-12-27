@@ -291,6 +291,9 @@ func (g *Gateway) handleClientHello(client *Client, msg *protocol.ClientHello) {
 	// Push notifications (push.go): the owner's connections, while the
 	// APNs provider runs. Does not depend on the surface.
 	g.helloPush(client, hasCapability(msg.Capabilities, protocol.CapabilityPushV1))
+	// The shared focus timer (focus.go): the owner's connections. The state
+	// goes out now, whatever the surface.
+	g.helloFocus(client, hasCapability(msg.Capabilities, protocol.CapabilityFocusV1))
 	g.logger.Info("client hello", "client_id", client.ID, "client", msg.Client,
 		"version", msg.Version, "surface", client.SurfaceCapable(), "templates", len(client.offeredTemplates()))
 
