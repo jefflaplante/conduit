@@ -174,7 +174,7 @@ func (ts *turnState) claimVerdict(content string) string {
 func (ts *turnState) challengeClaim(content, phrase string) {
 	ts.claimChallenged = true
 	ts.history = append(ts.history,
-		ai.ChatMessage{Role: "assistant", Content: content},
+		ai.ChatMessage{Role: "assistant", Content: content, Reasoning: ts.resp.Reasoning},
 		ai.ChatMessage{Role: "user", Content: ai.ClaimChallenge(phrase, ts.ledger), Injected: true},
 	)
 }

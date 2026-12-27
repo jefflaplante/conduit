@@ -86,7 +86,7 @@ func TestParseOpenAIContent_FinishReason(t *testing.T) {
 	p := &OpenAIProvider{}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			content, toolCalls, fr := p.parseOpenAIContent(openaiBodyWithFinishReason(t, tc.body))
+			content, toolCalls, fr, _ := p.parseOpenAIContent(openaiBodyWithFinishReason(t, tc.body), "m")
 			if fr != tc.want {
 				t.Errorf("finish_reason: want %q, got %q", tc.want, fr)
 			}
@@ -158,7 +158,7 @@ func TestParseOpenAISSEStream_FinishReason_Length(t *testing.T) {
 		`data: [DONE]`,
 	}
 	p := &OpenAIProvider{}
-	resp, err := p.parseOpenAISSEStream(strings.NewReader(strings.Join(chunks, "\n")), nil)
+	resp, err := p.parseOpenAISSEStream(strings.NewReader(strings.Join(chunks, "\n")), "m", nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -177,7 +177,7 @@ func TestParseOpenAISSEStream_FinishReason_Stop(t *testing.T) {
 		`data: [DONE]`,
 	}
 	p := &OpenAIProvider{}
-	resp, err := p.parseOpenAISSEStream(strings.NewReader(strings.Join(chunks, "\n")), nil)
+	resp, err := p.parseOpenAISSEStream(strings.NewReader(strings.Join(chunks, "\n")), "m", nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -192,7 +192,7 @@ func TestParseOpenAISSEStream_FinishReason_Absent(t *testing.T) {
 		`data: [DONE]`,
 	}
 	p := &OpenAIProvider{}
-	resp, err := p.parseOpenAISSEStream(strings.NewReader(strings.Join(chunks, "\n")), nil)
+	resp, err := p.parseOpenAISSEStream(strings.NewReader(strings.Join(chunks, "\n")), "m", nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}

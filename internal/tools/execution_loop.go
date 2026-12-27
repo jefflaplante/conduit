@@ -147,6 +147,7 @@ func (e *ExecutionEngine) runToolLoop(ctx context.Context, ts *turnState) (*Conv
 			Role:      "assistant",
 			Content:   ts.resp.Content,
 			ToolCalls: ts.resp.ToolCalls,
+			Reasoning: ts.resp.Reasoning,
 		})
 		roundStart := time.Now()
 		toolResults, err := e.ExecuteToolCalls(ctx, ts.resp.ToolCalls)

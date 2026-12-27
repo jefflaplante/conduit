@@ -85,6 +85,9 @@ type GenerateResponse struct {
 	// send it. ContinueLengthTruncated reads it to keep continuations on the
 	// fragment's model (sticky) instead of the request's original model.
 	ServedBy string `json:"-"`
+	// Reasoning is the model's thinking, kept to be sent back with the
+	// results of this response's tool calls (reasoning.go).
+	Reasoning *Reasoning `json:"-"`
 }
 
 // ChatMessage represents a message in a conversation
@@ -113,6 +116,9 @@ type ChatMessage struct {
 	// front of Content (PromptText); it is kept apart so that code reading
 	// Content still sees only what the user wrote. See turn_context.go.
 	TurnContext string `json:"-"`
+	// Reasoning is what the model thought before this assistant message.
+	// Only the model that produced it is sent it (reasoning.go).
+	Reasoning *Reasoning `json:"-"`
 }
 
 // Attachment represents media content attached to a message (e.g., images from Telegram).
@@ -150,6 +156,8 @@ type ToolCall struct {
 	ID   string                 `json:"id"`
 	Name string                 `json:"name"`
 	Args map[string]interface{} `json:"arguments"`
+	// RawArgs is Args as the model wrote it (toolArguments).
+	RawArgs string `json:"-"`
 }
 
 // Usage represents token usage statistics

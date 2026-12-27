@@ -122,8 +122,11 @@ func DefaultModelAliases() map[string]string {
 // cap — observed 50 → 125 reasoning tokens; visible-output headroom is what
 // actually prevents empty responses).
 type ThinkingConfig struct {
-	Type         string `json:"type"`          // "enabled" | "disabled" (required)
-	BudgetTokens int    `json:"budget_tokens"` // with type=enabled: reasoning token budget; 0 = provider default
+	Type         string `json:"type"`                                     // "enabled" | "disabled"; empty = the model's or server's own setting
+	BudgetTokens int    `json:"budget_tokens"`                            // with type=enabled: reasoning token budget; 0 = provider default
+	Effort       string `json:"effort,omitempty"`                         // sent as reasoning_effort, in the model's own words (GLM: low, high); empty = the model's default
+	Style        string `json:"style,omitempty" validate:"enum=zai|omlx"` // which request fields carry type and budget: "zai" (thinking object) or "omlx" (chat template switch, thinking_budget); empty = omlx for a server on the local network, else zai
+	SendBack     *bool  `json:"send_back,omitempty"`                      // send the model's thinking back with its tool calls during a turn; nil = true
 }
 
 // ProviderConfig contains settings for a specific AI provider

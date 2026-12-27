@@ -99,7 +99,7 @@ func ContinueLengthTruncated(ctx context.Context, provider Provider, req *Genera
 			label, cont+1, maxLengthAutoContinues, fragmentModel(resp, req))
 		fragments = append(fragments, resp.Content)
 		req.Messages = append(req.Messages,
-			ChatMessage{Role: "assistant", Content: resp.Content},
+			ChatMessage{Role: "assistant", Content: resp.Content, Reasoning: resp.Reasoning},
 			ChatMessage{Role: "user", Content: autoContinuePrompt, Injected: true},
 		)
 		start := time.Now()

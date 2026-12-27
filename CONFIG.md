@@ -287,6 +287,19 @@ Keys are bare model IDs or provider-prefixed IDs; values are USD per million tok
 | `base_url` | string | no | Custom API base URL for local/compatible servers (e.g., Ollama) |
 | `model` | string | yes | Model identifier (e.g., `"claude-sonnet-4-20250514"`, `"claude-opus-4-6"`) |
 | `auth` | object | no | OAuth configuration (alternative to api_key) |
+| `thinking` | object | no | Thinking control for an `openai` provider, see [Thinking](#thinking) |
+
+### Thinking
+
+For `openai` providers whose model reasons before it answers. Leave the block out to keep the model's or server's own setting. Self-hosted models: [reference/omlx.md](reference/omlx.md).
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `type` | string | `"enabled"` or `"disabled"` |
+| `budget_tokens` | int | With `enabled`: most tokens to think with. `max_tokens` is raised by the same amount, so the answer keeps its room |
+| `effort` | string | Sent as `reasoning_effort`, e.g. `"low"` or `"high"`; the model decides which values it takes. Works without `type` |
+| `style` | string | Which request fields carry `type` and `budget_tokens`: `"zai"` or `"omlx"`. Default: `omlx` when `base_url` is on this machine, the local network or a tailnet, else `zai` |
+| `send_back` | bool | Return the model's thinking with its tool calls during a turn. Default true |
 
 ### Auth (OAuth) fields
 
@@ -2002,3 +2015,5 @@ Use a local model server (like Ollama) with the OpenAI-compatible endpoint:
   }
 }
 ```
+
+Reasoning models on oMLX: [reference/omlx.md](reference/omlx.md).

@@ -75,7 +75,8 @@ func TestOpenAIProvider_ThinkingDisabled_Injected(t *testing.T) {
 		BaseURL: server.URL,
 		Model:   "glm-5.3-flash",
 		Thinking: &config.ThinkingConfig{
-			Type: "disabled",
+			Style: "zai",
+			Type:  "disabled",
 		},
 	})
 	if err != nil {
@@ -110,6 +111,7 @@ func TestOpenAIProvider_ThinkingEnabledWithBudget_Injected(t *testing.T) {
 		BaseURL: server.URL,
 		Model:   "glm-5.3-flash",
 		Thinking: &config.ThinkingConfig{
+			Style:        "zai",
 			Type:         "enabled",
 			BudgetTokens: 2048,
 		},
@@ -172,7 +174,8 @@ func TestOpenAIProvider_Thinking_StreamingPath_Too(t *testing.T) {
 		BaseURL: server.URL,
 		Model:   "glm-5.3-flash",
 		Thinking: &config.ThinkingConfig{
-			Type: "disabled",
+			Style: "zai",
+			Type:  "disabled",
 		},
 	})
 	if err != nil {
@@ -203,6 +206,7 @@ func TestOpenAIProvider_ThinkingBudget_InflatesMaxTokens(t *testing.T) {
 		BaseURL: server.URL,
 		Model:   "glm-5.3-flash",
 		Thinking: &config.ThinkingConfig{
+			Style:        "zai",
 			Type:         "enabled",
 			BudgetTokens: 1500,
 		},
@@ -232,6 +236,7 @@ func TestOpenAIProvider_ThinkingDisabled_MaxTokensUntouched(t *testing.T) {
 		BaseURL: server.URL,
 		Model:   "glm-5.3-flash",
 		Thinking: &config.ThinkingConfig{
+			Style:        "zai",
 			Type:         "disabled",
 			BudgetTokens: 1500, // set but meaningless when disabled — must be ignored
 		},

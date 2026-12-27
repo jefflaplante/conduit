@@ -1600,6 +1600,7 @@ cp configs/examples/config.example.json config.json
 ## See Also
 
 - [z.ai / GLM](z-ai.md) — Setup guide for z.ai's GLM models
+- [oMLX](omlx.md) — Self-hosted models on a Mac: provider entry, thinking, prefix cache
 - [Brain & REM Sleep](brain.md) — Full architecture reference for cognitive memory
 - [Vecgo (Semantic Search)](vecgo.md) — Vector search setup, Ollama/OpenAI embeddings
 - [SRE Tools](sre-tools.md) — PagerDuty, Datadog, and incident correlation

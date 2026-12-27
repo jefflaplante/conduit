@@ -170,24 +170,46 @@ func NewOpenAIProvider(cfg config.ProviderConfig) (*OpenAIProvider, error) {
 // drains the budget and the API returns 200 with content:"" — the exact z.ai
 // empty-response signature. With type=enabled, max_tokens is raised by
 // budget_tokens so reasoning + a complete answer both fit.
+//
+// A self-hosted server (thinkingStyle) takes the switch as a chat-template
+// variable and the budget as thinking_budget; oMLX counts both against
+// max_tokens too. Effort is OpenAI's reasoning_effort for every server.
 func (o *OpenAIProvider) applyThinking(openaiReq map[string]interface{}, maxTokens int) {
 	if o.thinking == nil {
 		return
 	}
+	omlx := thinkingStyle(o.thinking.Style, o.baseURL) == thinkingStyleOMLX
 	switch o.thinking.Type {
 	case "disabled":
-		openaiReq["thinking"] = map[string]interface{}{"type": "disabled"}
-	case "enabled":
-		thinking := map[string]interface{}{"type": "enabled"}
-		budget := 0
-		if o.thinking.BudgetTokens > 0 {
-			thinking["budget_tokens"] = o.thinking.BudgetTokens
-			budget = o.thinking.BudgetTokens
+		if omlx {
+			// GLM's template has no switch and always opens a think block;
+			// a zero budget makes oMLX close it at once.
+			openaiReq["chat_template_kwargs"] = map[string]interface{}{"enable_thinking": false}
+			openaiReq["thinking_budget"] = 0
+		} else {
+			openaiReq["thinking"] = map[string]interface{}{"type": "disabled"}
 		}
-		openaiReq["thinking"] = thinking
+		return
+	case "enabled":
+		budget := max(o.thinking.BudgetTokens, 0)
+		if omlx {
+			openaiReq["chat_template_kwargs"] = map[string]interface{}{"enable_thinking": true}
+			if budget > 0 {
+				openaiReq["thinking_budget"] = budget
+			}
+		} else {
+			thinking := map[string]interface{}{"type": "enabled"}
+			if budget > 0 {
+				thinking["budget_tokens"] = budget
+			}
+			openaiReq["thinking"] = thinking
+		}
 		if maxTokens > 0 {
 			openaiReq["max_tokens"] = maxTokens + budget
 		}
+	}
+	if o.thinking.Effort != "" {
+		openaiReq["reasoning_effort"] = o.thinking.Effort
 	}
 }
 
@@ -222,7 +244,7 @@ func (o *OpenAIProvider) GenerateResponse(ctx context.Context, req *GenerateRequ
 
 	openaiReq := map[string]interface{}{
 		"model":      model,
-		"messages":   o.convertMessagesToOpenAI(req.Messages),
+		"messages":   o.convertMessagesToOpenAI(req.Messages, model),
 		"max_tokens": req.MaxTokens,
 	}
 
@@ -249,7 +271,7 @@ func (o *OpenAIProvider) GenerateResponse(ctx context.Context, req *GenerateRequ
 		return nil, fmt.Errorf("failed to decode response: %w", err)
 	}
 
-	content, toolCalls, finishReason := o.parseOpenAIContent(openaiResp)
+	content, toolCalls, finishReason, reasoning := o.parseOpenAIContent(openaiResp, model)
 	usage := o.parseOpenAIUsage(openaiResp)
 
 	return &GenerateResponse{
@@ -257,6 +279,7 @@ func (o *OpenAIProvider) GenerateResponse(ctx context.Context, req *GenerateRequ
 		ToolCalls:    toolCalls,
 		Usage:        usage,
 		FinishReason: finishReason,
+		Reasoning:    reasoning,
 	}, nil
 }
 
@@ -269,7 +292,7 @@ func (o *OpenAIProvider) GenerateResponseStreaming(ctx context.Context, req *Gen
 
 	openaiReq := map[string]interface{}{
 		"model":      model,
-		"messages":   o.convertMessagesToOpenAI(req.Messages),
+		"messages":   o.convertMessagesToOpenAI(req.Messages, model),
 		"max_tokens": req.MaxTokens,
 		"stream":     true,
 		"stream_options": map[string]interface{}{
@@ -297,17 +320,30 @@ func (o *OpenAIProvider) GenerateResponseStreaming(ctx context.Context, req *Gen
 	}
 	defer resp.Body.Close()
 
-	return o.parseOpenAISSEStream(resp.Body, onDelta)
+	return o.parseOpenAISSEStream(resp.Body, model, onDelta)
 }
 
 // parseOpenAISSEStream parses OpenAI-format Server-Sent Events.
 // Text: data: {"choices":[{"delta":{"content":"token"}}]}
 // Tool calls: incremental by index via delta.tool_calls[].function.{name,arguments}
 // Done: data: [DONE]
-func (o *OpenAIProvider) parseOpenAISSEStream(body io.Reader, onDelta StreamCallback) (*GenerateResponse, error) {
+func (o *OpenAIProvider) parseOpenAISSEStream(body io.Reader, model string, onDelta StreamCallback) (*GenerateResponse, error) {
 	scanner := bufio.NewScanner(body)
+	// oMLX sends a finished tool call as one line, so a Write of a large
+	// file passes the scanner's 64 KiB default.
+	scanner.Buffer(make([]byte, 0, 64<<10), int(providerResponseBodyLimit))
 
 	var contentBuilder strings.Builder
+	var thinking reasoningCollector
+	emit := func(text string) {
+		if text == "" {
+			return
+		}
+		contentBuilder.WriteString(text)
+		if onDelta != nil {
+			onDelta(text, false)
+		}
+	}
 	var usage Usage
 	var finishReason string // bd-1k3o: captured from the terminal chunk's choice.finish_reason
 
@@ -334,6 +370,7 @@ func (o *OpenAIProvider) parseOpenAISSEStream(body io.Reader, onDelta StreamCall
 		}
 
 		if data == "[DONE]" {
+			emit(thinking.finish())
 			if onDelta != nil {
 				onDelta("", true)
 			}
@@ -344,6 +381,12 @@ func (o *OpenAIProvider) parseOpenAISSEStream(body io.Reader, onDelta StreamCall
 		if err := json.Unmarshal([]byte(data), &chunk); err != nil {
 			log.Printf("[OpenAI] Failed to parse SSE chunk: %v", err)
 			continue
+		}
+
+		// A failure after the stream began has no HTTP status. The reply ends
+		// here; an empty one goes to the empty-response guard as before.
+		if e, ok := chunk["error"]; ok && e != nil {
+			log.Printf("[OpenAI:%s] server reported an error mid-stream: %.500v", o.name, e)
 		}
 
 		// Extract usage from chunk (sent when stream_options.include_usage is true)
@@ -373,12 +416,7 @@ func (o *OpenAIProvider) parseOpenAISSEStream(body io.Reader, onDelta StreamCall
 		}
 
 		// Text content delta
-		if text, ok := delta["content"].(string); ok && text != "" {
-			contentBuilder.WriteString(text)
-			if onDelta != nil {
-				onDelta(text, false)
-			}
-		}
+		emit(thinking.read(delta))
 
 		// Tool call deltas (incremental by index)
 		if tcArray, ok := delta["tool_calls"].([]interface{}); ok {
@@ -415,6 +453,7 @@ func (o *OpenAIProvider) parseOpenAISSEStream(body io.Reader, onDelta StreamCall
 	if err := scanner.Err(); err != nil {
 		return nil, fmt.Errorf("error reading stream: %w", err)
 	}
+	emit(thinking.finish()) // a server that closes without [DONE]
 
 	// Assemble tool calls from pending map
 	var toolCalls []ToolCall
@@ -433,6 +472,8 @@ func (o *OpenAIProvider) parseOpenAISSEStream(body io.Reader, onDelta StreamCall
 			ID:   pending.id,
 			Name: pending.name,
 			Args: args,
+
+			RawArgs: pending.arguments.String(),
 		})
 	}
 
@@ -446,6 +487,7 @@ func (o *OpenAIProvider) parseOpenAISSEStream(body io.Reader, onDelta StreamCall
 		ToolCalls:    toolCalls,
 		Usage:        usage,
 		FinishReason: finishReason,
+		Reasoning:    thinking.result(o.name, model),
 	}, nil
 }
 
@@ -499,7 +541,7 @@ func (o *OpenAIProvider) convertToolsToOpenAI(tools []Tool) []interface{} {
 // This is required because some backends (llama.cpp, vLLM) enforce that system
 // messages appear only at the start, but the tool execution engine may inject
 // mid-conversation system messages (goal refocus, failure pivot suggestions).
-func (o *OpenAIProvider) convertMessagesToOpenAI(messages []ChatMessage) []map[string]interface{} {
+func (o *OpenAIProvider) convertMessagesToOpenAI(messages []ChatMessage, model string) []map[string]interface{} {
 	result := make([]map[string]interface{}, 0, len(messages))
 
 	// First pass: collect any system messages that appear after index 0.
@@ -545,19 +587,17 @@ func (o *OpenAIProvider) convertMessagesToOpenAI(messages []ChatMessage) []map[s
 			// Convert tool calls to OpenAI format
 			openaiToolCalls := make([]map[string]interface{}, len(msg.ToolCalls))
 			for i, tc := range msg.ToolCalls {
-				// Serialize arguments to JSON string as OpenAI expects
-				argsJSON, _ := json.Marshal(tc.Args)
-
 				openaiToolCalls[i] = map[string]interface{}{
 					"id":   tc.ID,
 					"type": "function",
 					"function": map[string]interface{}{
 						"name":      tc.Name,
-						"arguments": string(argsJSON),
+						"arguments": toolArguments(tc),
 					},
 				}
 			}
 			converted["tool_calls"] = openaiToolCalls
+			o.attachReasoning(converted, msg, model)
 			result = append(result, converted)
 			continue
 		}
@@ -587,6 +627,7 @@ func (o *OpenAIProvider) convertMessagesToOpenAI(messages []ChatMessage) []map[s
 			}
 		} else {
 			converted["content"] = msg.PromptText()
+			o.attachReasoning(converted, msg, model)
 		}
 		result = append(result, converted)
 	}
@@ -597,8 +638,9 @@ func (o *OpenAIProvider) convertMessagesToOpenAI(messages []ChatMessage) []map[s
 // parseOpenAIContent extracts content, tool calls, and finish_reason from an
 // OpenAI response. finish_reason (bd-1k3o): "length" means the generation was
 // truncated at max_tokens — callers must NOT treat such content as complete.
-func (o *OpenAIProvider) parseOpenAIContent(resp map[string]interface{}) (string, []ToolCall, string) {
+func (o *OpenAIProvider) parseOpenAIContent(resp map[string]interface{}, model string) (string, []ToolCall, string, *Reasoning) {
 	var content string
+	var thinking reasoningCollector
 	var toolCalls []ToolCall
 	var finishReason string
 
@@ -608,9 +650,8 @@ func (o *OpenAIProvider) parseOpenAIContent(resp map[string]interface{}) (string
 				finishReason = fr
 			}
 			if message, ok := choice["message"].(map[string]interface{}); ok {
-				if text, ok := message["content"].(string); ok {
-					content = text
-				}
+				content = thinking.read(message)
+				content += thinking.finish()
 
 				if toolCallsArray, ok := message["tool_calls"].([]interface{}); ok {
 					for _, tc := range toolCallsArray {
@@ -625,7 +666,7 @@ func (o *OpenAIProvider) parseOpenAIContent(resp map[string]interface{}) (string
 		}
 	}
 
-	return content, toolCalls, finishReason
+	return content, toolCalls, finishReason, thinking.result(o.name, model)
 }
 
 // parseOpenAIToolCall extracts a tool call from OpenAI tool_calls array
@@ -652,6 +693,8 @@ func (o *OpenAIProvider) parseOpenAIToolCall(toolObj map[string]interface{}) *To
 		ID:   id,
 		Name: name,
 		Args: args,
+
+		RawArgs: argumentsStr,
 	}
 }
 

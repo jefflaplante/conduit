@@ -50,7 +50,7 @@ func TestTurnContext_HistoryStaysInSharedPrefixOpenAI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, b := p.convertMessagesToOpenAI(first), p.convertMessagesToOpenAI(second)
+	a, b := p.convertMessagesToOpenAI(first, "m"), p.convertMessagesToOpenAI(second, "m")
 	for i := range a[:len(a)-1] {
 		x, _ := json.Marshal(a[i])
 		y, _ := json.Marshal(b[i])
@@ -117,7 +117,7 @@ func TestTurnContext_KeptApartFromContent(t *testing.T) {
 	}
 	// The attachment paths of both wire formats carry it too.
 	enc := base64.StdEncoding.EncodeToString(img.Data)
-	o, _ := json.Marshal((&OpenAIProvider{}).convertMessagesToOpenAI(msgs))
+	o, _ := json.Marshal((&OpenAIProvider{}).convertMessagesToOpenAI(msgs, "m"))
 	a, _ := json.Marshal((&AnthropicProvider{}).convertMessagesToAnthropic(msgs[1:]))
 	for name, wire := range map[string]string{"openai": string(o), "anthropic": string(a)} {
 		if !strings.Contains(wire, enc) || !strings.Contains(wire, "turn_context") || !strings.Contains(wire, "look") {
