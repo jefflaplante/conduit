@@ -259,7 +259,7 @@ func TestParseOpenAISSEStream_TextDeltas(t *testing.T) {
 	var gotDone bool
 
 	p := &OpenAIProvider{}
-	resp, err := p.parseOpenAISSEStream(body, func(delta string, done bool) {
+	resp, err := p.parseOpenAISSEStream(body, "m", func(delta string, done bool) {
 		if done {
 			gotDone = true
 		} else {
@@ -292,7 +292,7 @@ func TestParseOpenAISSEStream_ToolCalls(t *testing.T) {
 	body := strings.NewReader(strings.Join(chunks, "\n"))
 
 	p := &OpenAIProvider{}
-	resp, err := p.parseOpenAISSEStream(body, nil)
+	resp, err := p.parseOpenAISSEStream(body, "m", nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -322,7 +322,7 @@ func TestParseOpenAISSEStream_Done(t *testing.T) {
 
 	doneCount := 0
 	p := &OpenAIProvider{}
-	_, err := p.parseOpenAISSEStream(body, func(delta string, done bool) {
+	_, err := p.parseOpenAISSEStream(body, "m", func(delta string, done bool) {
 		if done {
 			doneCount++
 		}
@@ -344,7 +344,7 @@ func TestParseOpenAISSEStream_Usage(t *testing.T) {
 	body := strings.NewReader(strings.Join(chunks, "\n"))
 
 	p := &OpenAIProvider{}
-	resp, err := p.parseOpenAISSEStream(body, nil)
+	resp, err := p.parseOpenAISSEStream(body, "m", nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -441,7 +441,7 @@ func TestConvertMessagesToOpenAI(t *testing.T) {
 		{Role: "assistant", Content: "It's 72 degrees in NYC."},
 	}
 
-	converted := p.convertMessagesToOpenAI(messages)
+	converted := p.convertMessagesToOpenAI(messages, "m")
 
 	if len(converted) != 5 {
 		t.Fatalf("expected 5 messages, got %d", len(converted))

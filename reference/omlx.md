@@ -12,7 +12,7 @@ OpenAI-compatible API. Checked against oMLX 0.8.9.
   "model": "GLM-5.3-Flash-oQ4e-mtp",
   "context_window": 200000,
   "timeout_seconds": 600,
-  "thinking": { "style": "omlx", "effort": "high" }
+  "thinking": { "effort": "high" }
 }
 ```
 
@@ -22,8 +22,9 @@ name prefix, so oMLX's model names and aliases usually miss them.
 ## Thinking between tool calls
 
 A model thinks, calls a tool, gets the result and goes on. Conduit returns the
-thinking with the call, in the field the server used (`reasoning_content` or
-`reasoning`), and the call's arguments exactly as the model wrote them. This
+thinking with the call, in the form the server used (`reasoning_content`,
+`reasoning`, Mistral's list of parts, or `<think>` text left at the start of the
+answer, which is never shown), and the call's arguments exactly as the model wrote them. This
 needs no setting and does not depend on the model: oMLX puts the text where the
 model's own template expects it.
 
@@ -31,15 +32,19 @@ Without it, GLM's template writes an empty think block into the history. The
 model then no longer sees why it made the call. The prompt also stops matching
 oMLX's cached copy of the reply, so the call is read again; that part is small.
 
-- Only the provider that produced the thinking gets it back.
+- Only the provider and model that produced the thinking get it back.
 - It lasts for the turn. It is not stored, shown or sent in later turns.
+- DeepSeek's own API wants the thinking of earlier turns too once tools were
+  used. Conduit does not keep it, so that API may refuse a follow-up message.
 - It counts toward the context window.
 - `"thinking": { "send_back": false }` switches it off, for a server that
   rejects the field.
 
 ## Thinking control
 
-oMLX ignores z.ai's `thinking` object, so set `"style": "omlx"`:
+oMLX ignores z.ai's `thinking` object. Conduit uses the fields below when
+`base_url` is on this machine, the local network or a tailnet; set
+`"style": "omlx"` for a server elsewhere (or `"zai"` for a local proxy to z.ai).
 
 | Key | Sent as |
 |-----|---------|
