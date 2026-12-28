@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"math"
+	"time"
 
 	"github.com/bluenviron/mediacommon/v2/pkg/codecs/mpeg4audio"
 	"github.com/bluenviron/mediacommon/v2/pkg/formats/fmp4"
@@ -106,4 +107,9 @@ func muxClip(w io.Writer, m *movie) error {
 		return errors.New("nothing to write")
 	}
 	return out.Marshal(w)
+}
+
+func timeToUnits(d time.Duration, scale int64) int64 {
+	s := int64(d / time.Second)
+	return s*scale + int64(d%time.Second)*scale/int64(time.Second)
 }

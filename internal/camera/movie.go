@@ -408,11 +408,6 @@ func unitsToTime(units, scale int64) time.Duration {
 	return time.Duration(units/scale)*time.Second + time.Duration(units%scale)*time.Second/time.Duration(scale)
 }
 
-func timeToUnits(d time.Duration, scale int64) int64 {
-	s := int64(d / time.Second)
-	return s*scale + int64(d%time.Second)*scale/int64(time.Second)
-}
-
 func (m *movie) read(s movieSample) ([]byte, error) {
 	b := make([]byte, s.size)
 	if _, err := io.ReadFull(io.NewSectionReader(m.src, s.off, int64(s.size)), b); err != nil {

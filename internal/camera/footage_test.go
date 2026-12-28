@@ -70,7 +70,6 @@ type watcher struct {
 	next    int
 	scale   map[int]uint32
 	frames  []shown
-	sounds  []shown
 	soundTo uint64
 	ended   bool
 }

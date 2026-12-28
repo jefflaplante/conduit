@@ -47,6 +47,7 @@ type Footage struct {
 	blocked              time.Time // no sign-in before this
 	fault                error     // why there is no session, or what last came unreadable
 	noSmall              bool      // the console exports the full size only
+	smallFails           int       // in a row
 	cams                 []RecordedCamera
 	camsAt               time.Time
 	gaps                 map[string][]Gap
@@ -379,22 +380,30 @@ func (f *Footage) export(ctx context.Context, id, quality string, from, to time.
 		channel = 0
 	}
 	f.mu.Unlock()
-	for {
-		m, err := f.exportChannel(ctx, id, channel, from, to, limit)
-		if channel == 0 || err == nil || ctx.Err() != nil || errors.Is(err, ErrFootageRefused) || causeOf(err) == CauseRateLimited {
-			return m, err
-		}
-		// Is it the smaller size that the console does not have?
-		full, ferr := f.exportChannel(ctx, id, 0, from, to, limit)
-		if ferr != nil {
-			return nil, ferr
-		}
+	m, err := f.exportChannel(ctx, id, channel, from, to, limit)
+	if channel != 0 && err == nil {
 		f.mu.Lock()
-		f.noSmall = true
+		f.smallFails = 0
 		f.mu.Unlock()
-		f.log.Info("cameras: the console exports recorded video in full size only")
-		return full, nil
 	}
+	if channel == 0 || err == nil || ctx.Err() != nil || errors.Is(err, ErrFootageRefused) || causeOf(err) == CauseRateLimited {
+		return m, err
+	}
+	// Is it the smaller size that the console does not have? One failure may
+	// be chance; after two in a row it is not asked for again.
+	full, err := f.exportChannel(ctx, id, 0, from, to, limit)
+	if err != nil {
+		return nil, err
+	}
+	f.mu.Lock()
+	f.smallFails++
+	f.noSmall = f.smallFails > 1
+	gone := f.noSmall
+	f.mu.Unlock()
+	if gone {
+		f.log.Info("cameras: the console exports recorded video in full size only")
+	}
+	return full, nil
 }
 
 func (f *Footage) exportChannel(ctx context.Context, id string, channel int, from, to time.Time, limit int64) (*movie, error) {
