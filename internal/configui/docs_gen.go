@@ -61,6 +61,7 @@ var fieldDocs = map[string]string{
 	"config.CamerasConfig.SnapshotCacheSeconds":            "SnapshotCacheSeconds is how long one snapshot is reused (default 2).",
 	"config.CamerasConfig.StillsMB":                        "StillsMB is how much room the detections' stills may take, in megabytes (default 1024). The oldest go first.",
 	"config.CamerasConfig.URL":                             "URL is the console's address, e.g. \"${UNVR_URL}\".",
+	"config.CamerasConfig.Username":                        "Username and Password are a local, view-only user of the console, e.g. \"${UNVR_USERNAME}\" and \"${UNVR_PASSWORD}\". Only `conduit cameras probe` uses them, to try the console's own unofficial API for recorded video, which the integration API does not offer. The password must be a ${VAR} reference.",
 	"config.ClaudeCodeConfig.AllowedTools":                 "Claude Code native tools to enable",
 	"config.ClaudeCodeConfig.ClaudePath":                   "Path to claude binary; default: \"claude\"",
 	"config.ClaudeCodeConfig.MCPPort":                      "Conduit's MCP server port; default: DefaultMCPPort (18791)",

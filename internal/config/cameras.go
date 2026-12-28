@@ -16,6 +16,13 @@ type CamerasConfig struct {
 	URL string `json:"url,omitempty" cfg:"env"`
 	// APIKey is a Protect integration API key, e.g. "${UNVR_API_KEY}".
 	APIKey string `json:"api_key,omitempty" cfg:"env"`
+	// Username and Password are a local, view-only user of the console,
+	// e.g. "${UNVR_USERNAME}" and "${UNVR_PASSWORD}". Only `conduit cameras
+	// probe` uses them, to try the console's own unofficial API for recorded
+	// video, which the integration API does not offer. The password must be
+	// a ${VAR} reference.
+	Username string `json:"username,omitempty" cfg:"env"`
+	Password string `json:"password,omitempty" cfg:"env"`
 	// InsecureTLS skips certificate verification for the console and its
 	// RTSPS streams (a console with its factory self-signed certificate).
 	InsecureTLS bool `json:"insecure_tls,omitempty"`
@@ -44,6 +51,15 @@ type CamerasConfig struct {
 	NoStills bool `json:"no_stills,omitempty"`
 	// NoDetections stores no detections.
 	NoDetections bool `json:"no_detections,omitempty"`
+}
+
+// checkPassword refuses a password written out in the config file. Called
+// before ${VAR} references are replaced by their values.
+func (c *CamerasConfig) checkPassword() error {
+	if c.Password != "" && !IsEnvPlaceholder(c.Password) {
+		return fmt.Errorf("cameras: password must be an environment reference like \"${UNVR_PASSWORD}\"; put the value in the environment or secrets_file")
+	}
+	return nil
 }
 
 // Validate checks the section. An enabled section without its address or

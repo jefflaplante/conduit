@@ -2463,6 +2463,30 @@ live view of a camera may create an RTSPS stream for it on the NVR (the
 integration API has no stream until one is asked for); the gateway logs
 when it does.
 
+#### Recorded video
+
+There is no recorded video for clients yet: the console's integration API
+has none. `conduit cameras probe` measures what the console's own,
+undocumented API gives, to decide how to build it. The owner runs it on the
+server; it is refused from the agent's shell.
+
+1. On the console, add a local user that may only view, without a second
+   factor.
+2. Put its password in the gateway's `secrets_file`, such as
+   `UNVR_PASSWORD=...`, and set `cameras.username` and `cameras.password`
+   (`"${UNVR_PASSWORD}"`).
+3. Run `conduit cameras probe`.
+
+It signs in once and asks, one request every two seconds, for the cameras,
+the events of the last 24 hours, 5 stills from the past and 3 exports of 10
+seconds. For each it prints the status, the time to the first byte and in
+all, the size, and the codec, resolution, length and start the file states.
+Cameras are numbered in the order of `GET /api/cameras`; the report holds
+no name, address or token. Nothing is written to disk, unless `--save DIR`
+is given: then the stills and clips can be opened and the clock in the
+picture compared with the time asked for. The gateway itself never uses the
+user.
+
 ### Split-flap boards
 
 A `flapboard` node is a split-flap message board, drawn flap by flap. It is

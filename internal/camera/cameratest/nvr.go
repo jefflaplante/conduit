@@ -105,6 +105,9 @@ type NVR struct {
 
 	faults faults
 
+	footage Footage  // the unofficial API (footage.go)
+	asked   []string // requests to it
+
 	Snapshots atomic.Int64 // snapshot requests answered
 	Creates   atomic.Int64 // stream creations (POST rtsps-stream)
 	Plays     atomic.Int64 // RTSP PLAY requests
@@ -278,6 +281,9 @@ func (n *NVR) Viewers() int {
 
 func (n *NVR) serveAPI(w http.ResponseWriter, r *http.Request) {
 	const prefix = "/proxy/protect/integration/v1"
+	if n.serveFootage(w, r) {
+		return
+	}
 	if r.Header.Get("X-API-KEY") != n.APIKey {
 		http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
 		return

@@ -264,6 +264,10 @@ func Parse(data []byte) (*Config, error) {
 		return nil, fmt.Errorf("failed to load secrets file: %w", err)
 	}
 
+	if err := cfg.Cameras.checkPassword(); err != nil {
+		return nil, fmt.Errorf("configuration validation failed: %w", err)
+	}
+
 	// Expand environment variables
 	if err := cfg.expandEnvVars(); err != nil {
 		return nil, fmt.Errorf("failed to expand environment variables: %w", err)

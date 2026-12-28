@@ -44,6 +44,9 @@ func main() {
 	offlineAfter := flag.Duration("offline-after", 0, "disconnect them only after this long")
 	detect := flag.Duration("detect", 0, "send a detection of the next camera this often (0: none)")
 	detectFor := flag.Duration("detect-for", 20*time.Second, "how long each of them lasts (0: its end is never sent)")
+	user := flag.String("user", "", "local user of the unofficial API with recorded video (none: every sign-in is refused)")
+	pass := flag.String("pass", "", "that user's password")
+	late := flag.Duration("late", 0, "how much later than asked its stills and exports start")
 	flag.Parse()
 
 	// Snapshots show the time they were taken, so a client's refresh can
@@ -97,6 +100,7 @@ func main() {
 	fmt.Printf("fake NVR: playing since %s\n", time.Now().Format(time.RFC3339Nano))
 	fmt.Printf("fake NVR: url %s  api key %s  rtsps %s\n", nvr.URL, nvr.APIKey, nvr.RTSPAddr())
 
+	nvr.SetFootage(cameratest.Footage{Username: *user, Password: *pass, Late: *late, Events: cameratest.PastEvents(opt.Cameras, 150, 7*time.Minute)})
 	nvr.SetRateLimit(*limit, *burst)
 	if *hang > 0 || *fail > 0 {
 		nvr.SetFaults(func(string) cameratest.Fault {

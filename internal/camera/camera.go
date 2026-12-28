@@ -134,19 +134,9 @@ func newService(opt Options, start relayStarter) (*Service, error) {
 	if strings.TrimSpace(opt.APIKey) == "" {
 		return nil, fmt.Errorf("cameras: api_key is empty")
 	}
-	tlsCfg := &tls.Config{MinVersion: tls.VersionTLS12}
-	if opt.InsecureTLS {
-		tlsCfg.InsecureSkipVerify = true //nolint:gosec // the owner's choice for a self-signed console
-	} else if opt.CAFile != "" {
-		pem, err := os.ReadFile(opt.CAFile)
-		if err != nil {
-			return nil, fmt.Errorf("cameras: ca_file: %w", err)
-		}
-		pool := x509.NewCertPool()
-		if !pool.AppendCertsFromPEM(pem) {
-			return nil, fmt.Errorf("cameras: ca_file holds no certificate")
-		}
-		tlsCfg.RootCAs = pool
+	tlsCfg, err := consoleTLS(opt.InsecureTLS, opt.CAFile)
+	if err != nil {
+		return nil, err
 	}
 	quality := opt.Quality
 	if quality == "" {
@@ -209,6 +199,26 @@ func newService(opt Options, start relayStarter) (*Service, error) {
 		return start(ctx, url, relayOptions{TLS: tlsCfg.Clone(), Logger: logger, Camera: id, NoAudio: opt.NoAudio})
 	})
 	return s, nil
+}
+
+// consoleTLS is how the console's certificate is checked.
+func consoleTLS(insecure bool, caFile string) (*tls.Config, error) {
+	cfg := &tls.Config{MinVersion: tls.VersionTLS12}
+	switch {
+	case insecure:
+		cfg.InsecureSkipVerify = true //nolint:gosec // the owner's choice for a self-signed console
+	case caFile != "":
+		pem, err := os.ReadFile(caFile)
+		if err != nil {
+			return nil, fmt.Errorf("cameras: ca_file: %w", err)
+		}
+		pool := x509.NewCertPool()
+		if !pool.AppendCertsFromPEM(pem) {
+			return nil, fmt.Errorf("cameras: ca_file holds no certificate")
+		}
+		cfg.RootCAs = pool
+	}
+	return cfg, nil
 }
 
 func validQuality(q string) bool {

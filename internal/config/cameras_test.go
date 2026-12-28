@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -49,5 +50,32 @@ func TestCamerasConfigExpandsEnv(t *testing.T) {
 	}
 	if !IsSecretKey("api_key") {
 		t.Fatal("cameras.api_key must be treated as a secret key")
+	}
+}
+
+func TestCamerasPasswordIsAReference(t *testing.T) {
+	t.Setenv("TEST_NVR_WORD", "synthetic-word")
+	file := func(password string) []byte {
+		return []byte(`{"ai":{},"port":19999,"tools":{"max_tool_chains":25,"enabled_tools":["Read"]},"cameras": {"username": "viewer", "password": "` + password + `"}}`)
+	}
+	cfg, err := Parse(file("${TEST_NVR_WORD}"))
+	if err != nil || cfg.Cameras.Password != "synthetic-word" || cfg.Cameras.Username != "viewer" {
+		t.Fatalf("err = %v", err)
+	}
+	if _, err := Parse(file("synthetic-word")); err == nil || !strings.Contains(err.Error(), "environment reference") || strings.Contains(err.Error(), "synthetic-word") {
+		t.Fatalf("a written-out password: err = %v", err)
+	}
+	shown, err := Redacted(cfg.Cameras)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := json.Marshal(shown)
+	if err != nil || strings.Contains(string(out), "synthetic-word") || !strings.Contains(string(out), RedactedValue) {
+		t.Fatalf("redacted = %s, %v", out, err)
+	}
+	for value, ok := range map[string]bool{"synthetic-word": false, "${TEST_NVR_WORD}": true} {
+		if err := CheckPatchSecrets(PatchOp{Path: []string{"cameras", "password"}, Value: value}); (err == nil) != ok {
+			t.Errorf("update_config with %q: err = %v", value, err)
+		}
 	}
 }

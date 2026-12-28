@@ -138,6 +138,7 @@ func init() {
 	rootCmd.AddCommand(ThreadRootCmd()) // thread sync (docs/rich-client.md, "Threads")
 	rootCmd.AddCommand(PushRootCmd())   // Apple push notifications (docs/push.md)
 	rootCmd.AddCommand(HomeRootCmd())   // home rules (docs/rich-client.md, "Tile sizes, page layouts and rules")
+	rootCmd.AddCommand(CamerasRootCmd())
 
 	// If no command is specified, default to server
 	rootCmd.RunE = func(cmd *cobra.Command, args []string) error {
