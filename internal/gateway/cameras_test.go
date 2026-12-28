@@ -108,7 +108,11 @@ func TestCameraRoutesServeOwnerTokens(t *testing.T) {
 		}
 	}
 	nvr.SetOnline("cam0000000000000000000002", false)
-	if status, _, body = cameraGet(t, srv.URL, "/api/cameras/cam0000000000000000000002/snapshot", owner.Token); status != http.StatusConflict {
+	// The camera list says so, and is not asked for again within seconds.
+	for end := time.Now().Add(8 * time.Second); status != http.StatusConflict && time.Now().Before(end); {
+		status, _, body = cameraGet(t, srv.URL, "/api/cameras/cam0000000000000000000002/snapshot", owner.Token)
+	}
+	if status != http.StatusConflict {
 		t.Errorf("offline snapshot = %d %s, want 409", status, body)
 	}
 

@@ -230,7 +230,7 @@ func (g *Gateway) handleCameras(w http.ResponseWriter, r *http.Request) {
 	case len(parts) == 2 && parts[1] == "snapshot":
 		start := time.Now()
 		width, _ := strconv.Atoi(r.URL.Query().Get("width"))
-		p, err := svc.Picture(r.Context(), parts[0], camera.PictureOptions{AnyAge: staleOK(r), Width: width})
+		p, err := svc.Picture(r.Context(), parts[0], camera.PictureOptions{AnyAge: staleOK(r), Width: width, Sharp: r.URL.Query().Get("quality") == "high"})
 		data := p.Data
 		monitoring.Perf().CameraSnapshotDuration.At(monitoring.OutcomeOf(err)).ObserveSince(start)
 		if err != nil {

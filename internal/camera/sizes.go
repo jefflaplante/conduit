@@ -10,6 +10,9 @@ import (
 // Widths are the widths a picture can be asked for in, beside its own.
 var Widths = []int{320, 640, 1280}
 
+// SharpWidths are the widths a sharp picture can be asked for in.
+var SharpWidths = []int{1280, 1920, 2560, 3840}
+
 const (
 	// maxScalePixels bounds the pictures that are decoded: 8K.
 	maxScalePixels = 7680 * 4320

@@ -197,6 +197,7 @@ func mediaPlaylist(t *testing.T, base string) (url, body string) {
 }
 
 func TestLiveStreamServesFMP4HLS(t *testing.T) {
+	t.Parallel()
 	nvr := startNVR(t)
 	svc := newService(t, nvr, nil)
 	srv := liveServer(t, svc)
@@ -232,6 +233,7 @@ func TestLiveStreamServesFMP4HLS(t *testing.T) {
 }
 
 func TestLiveStreamStopsWhenIdleAndRestarts(t *testing.T) {
+	t.Parallel()
 	nvr := startNVR(t)
 	svc := newService(t, nvr, func(o *camera.Options) { o.IdleTimeout = time.Second })
 	srv := liveServer(t, svc)
@@ -255,6 +257,7 @@ func TestLiveStreamStopsWhenIdleAndRestarts(t *testing.T) {
 }
 
 func TestLiveStreamCapAndUnknownCamera(t *testing.T) {
+	t.Parallel()
 	nvr := startNVR(t)
 	svc := newService(t, nvr, func(o *camera.Options) { o.MaxStreams = 1 })
 	srv := liveServer(t, svc)
@@ -284,6 +287,7 @@ func TestLiveStreamCapAndUnknownCamera(t *testing.T) {
 }
 
 func TestLiveQualities(t *testing.T) {
+	t.Parallel()
 	nvr := startNVR(t)
 	svc := newService(t, nvr, func(o *camera.Options) { o.MaxStreams = 2 })
 	srv := liveServer(t, svc)
@@ -306,6 +310,7 @@ func TestLiveQualities(t *testing.T) {
 }
 
 func TestLiveStreamSurvivesAnNVRDisconnect(t *testing.T) {
+	t.Parallel()
 	nvr := startNVR(t)
 	svc := newService(t, nvr, nil)
 	srv := liveServer(t, svc)
@@ -321,6 +326,7 @@ func TestLiveStreamSurvivesAnNVRDisconnect(t *testing.T) {
 }
 
 func TestOfflineCameraDoesNotStartAndIsRememberedBriefly(t *testing.T) {
+	t.Parallel()
 	nvr := startNVR(t)
 	svc := newService(t, nvr, nil)
 	srv := liveServer(t, svc)
@@ -343,6 +349,7 @@ func TestOfflineCameraDoesNotStartAndIsRememberedBriefly(t *testing.T) {
 }
 
 func TestCloseStopsEveryStream(t *testing.T) {
+	t.Parallel()
 	nvr := startNVR(t)
 	svc := newService(t, nvr, nil)
 	srv := liveServer(t, svc)
@@ -378,6 +385,7 @@ func liveCodecs(t *testing.T, audio string, mod func(*camera.Options)) string {
 }
 
 func TestLiveStreamCarriesAudio(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, audio, want string
 		mod               func(*camera.Options)
@@ -389,6 +397,7 @@ func TestLiveStreamCarriesAudio(t *testing.T) {
 		{name: "no_audio turns it off", audio: cameratest.AudioAAC, mod: func(o *camera.Options) { o.NoAudio = true }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			index := liveCodecs(t, tc.audio, tc.mod)
 			if !strings.Contains(index, "avc1.") {
 				t.Fatalf("no video in the playlist:\n%s", index)
@@ -401,5 +410,75 @@ func TestLiveStreamCarriesAudio(t *testing.T) {
 				t.Fatalf("playlist does not list %s:\n%s", tc.want, index)
 			}
 		})
+	}
+}
+
+func TestAStreamAddressIsKnownAhead(t *testing.T) {
+	t.Parallel()
+	nvr := startNVR(t)
+	svc := newService(t, nvr, func(o *camera.Options) { o.IdleTimeout = time.Second })
+	srv := liveServer(t, svc)
+	base := srv.URL + "/" + cam1
+	mediaPlaylist(t, base) // the console makes the stream
+	asked := nvr.AddressAsks.Load()
+	eventually(t, "the relay to stop", 5*time.Second, func() bool { return svc.ActiveStreams() == 0 })
+	mediaPlaylist(t, base)
+	if nvr.AddressAsks.Load() != asked {
+		t.Fatal("the address was asked for again")
+	}
+
+	// Somebody looks at the pictures of the other camera: its address is
+	// asked for once, and no stream made.
+	creates := nvr.Creates.Load()
+	for range 3 {
+		if _, err := svc.Snapshot(context.Background(), cam2); err != nil {
+			t.Fatal(err)
+		}
+	}
+	eventually(t, "the address ahead", 6*time.Second, func() bool { return nvr.AddressAsks.Load() == asked+1 })
+	if nvr.Creates.Load() != creates {
+		t.Fatal("a stream was made ahead")
+	}
+}
+
+func TestASharpPictureComesFirstAndIsOptional(t *testing.T) {
+	sharp := true
+	nvr, err := cameratest.Start(cameratest.Options{SharpSnapshot: func(string) []byte { return []byte{0xff, 0xd8, 0xff, 1} }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(nvr.Close)
+	svc := newService(t, nvr, nil)
+	ask := func(id string) []byte {
+		p, err := svc.Picture(context.Background(), id, camera.PictureOptions{Sharp: sharp, AnyAge: true, Width: 1920})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p.Data
+	}
+	done := make(chan int)
+	for range 4 {
+		go func() { done <- len(ask(cam1)) }()
+	}
+	for range 4 {
+		if n := <-done; n != 4 {
+			t.Fatalf("%d bytes, want the sharp picture", n)
+		}
+	}
+	if nvr.SharpSnapshots.Load() != 1 || nvr.Snapshots.Load() != 0 {
+		t.Fatalf("%d sharp and %d other requests, want 1 and 0", nvr.SharpSnapshots.Load(), nvr.Snapshots.Load())
+	}
+
+	// A camera without one gives the ordinary picture, and is not asked
+	// again each time.
+	plain := startNVR(t)
+	svc = newService(t, plain, nil)
+	for range 3 {
+		if len(ask(cam1)) <= 4 {
+			t.Fatal("no picture")
+		}
+	}
+	if n := plain.SharpSnapshots.Load(); n != 1 {
+		t.Fatalf("asked %d times for a sharp picture there is not", n)
 	}
 }

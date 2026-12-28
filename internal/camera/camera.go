@@ -114,6 +114,8 @@ type Service struct {
 	keep    *keeper
 	events  *events
 	scaleMu sync.Mutex
+	addrs   *addresses
+	sharp   *sharpStills
 	listMu  sync.Mutex
 	list    listing
 }
@@ -183,20 +185,28 @@ func newService(opt Options, start relayStarter) (*Service, error) {
 		keep:    newKeeper(ctx),
 		events:  newEvents(),
 	}
+	s.addrs = newAddresses(s)
+	s.sharp = newSharpStills(s)
 	s.keep.fetch, s.keep.offline, s.keep.ended = s.nvr.snapshot, s.listedOffline, s.noteSnapshot
 	s.keep.refused = s.noteRefused
 	s.streams = newStreams(ctx, maxStreams, idle, logger, func(ctx context.Context, key streamKey) (relay, error) {
 		id, quality := key.camera, key.quality
-		// Somebody waits for the video: before every picture in the queue.
-		url, created, err := s.nvr.streamURL(ctx, id, quality, func(ctx context.Context) error { return s.keep.turn(ctx, true) })
-		s.keep.answered(err)
-		if err != nil {
-			return nil, err
+		began := time.Now()
+		for {
+			url, known, err := s.addrs.get(ctx, id, quality)
+			if err != nil {
+				return nil, err
+			}
+			rl, err := start(ctx, url, relayOptions{TLS: tlsCfg.Clone(), Logger: logger, Camera: id, Quality: quality, NoAudio: opt.NoAudio, Began: began, Addressed: time.Now()})
+			if err == nil {
+				return rl, nil
+			}
+			// The address may be an old one.
+			s.addrs.forget(id)
+			if !known || ctx.Err() != nil {
+				return nil, err
+			}
 		}
-		if created {
-			logger.Info("camera: created an RTSPS stream on the NVR", "camera", id, "quality", quality)
-		}
-		return start(ctx, url, relayOptions{TLS: tlsCfg.Clone(), Logger: logger, Camera: id, NoAudio: opt.NoAudio})
 	})
 	return s, nil
 }
@@ -244,9 +254,14 @@ type PictureOptions struct {
 	// AnyAge: the caller shows a picture's age and state, so it wants the
 	// last good one however old it is.
 	AnyAge bool
-	// Width asks for the picture scaled down to one of Widths. Anything
-	// else is the picture as the camera took it.
+	// Width asks for the picture scaled down to one of Widths, or of
+	// SharpWidths for a sharp one. Anything else is the picture as the
+	// camera took it.
 	Width int
+	// Sharp asks for a new picture in the best quality the camera gives,
+	// before every other one: somebody opened the camera and waits. It is
+	// the ordinary picture when there is no sharp one.
+	Sharp bool
 }
 
 // Picture is Snapshot with the picture's age and the camera's state.
@@ -254,10 +269,17 @@ func (s *Service) Picture(ctx context.Context, id string, opt PictureOptions) (P
 	if !ValidID(id) {
 		return Picture{}, ErrNotFound
 	}
+	if opt.Sharp {
+		if p, ok := s.sharp.get(ctx, id, opt.Width); ok {
+			return p, nil
+		}
+	}
 	p, err := s.keep.get(ctx, id, s.snapTTL, opt.AnyAge)
 	if err != nil {
 		return Picture{}, err
 	}
+	// Somebody looks at this camera and may open it.
+	s.addrs.ahead(id)
 	p.Data = s.scaled(id, p, opt.Width)
 	return p, nil
 }

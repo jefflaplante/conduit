@@ -152,7 +152,16 @@ func cleanName(raw json.RawMessage) string {
 }
 
 func (p *protect) snapshot(ctx context.Context, id string) ([]byte, error) {
-	resp, err := p.do(ctx, http.MethodGet, "/cameras/"+id+"/snapshot", nil, "image/jpeg")
+	return p.picture(ctx, "/cameras/"+id+"/snapshot")
+}
+
+// sharpSnapshot is a snapshot in 1080p or more. Not every camera has one.
+func (p *protect) sharpSnapshot(ctx context.Context, id string) ([]byte, error) {
+	return p.picture(ctx, "/cameras/"+id+"/snapshot?highQuality=true")
+}
+
+func (p *protect) picture(ctx context.Context, path string) ([]byte, error) {
+	resp, err := p.do(ctx, http.MethodGet, path, nil, "image/jpeg")
 	if err != nil {
 		return nil, err
 	}
@@ -179,50 +188,37 @@ func (p *protect) snapshot(ctx context.Context, id string) ([]byte, error) {
 	return data, nil
 }
 
-// streamURL returns the camera's RTSPS address for quality. The NVR keeps
-// such streams once made, so one is created only when none exists yet;
-// created says so. turn is waited for before each request.
-func (p *protect) streamURL(ctx context.Context, id, quality string, turn func(context.Context) error) (url string, created bool, err error) {
-	read := func(resp *http.Response) (string, error) {
-		defer resp.Body.Close()
-		if resp.StatusCode != http.StatusOK {
-			return "", statusError(resp)
-		}
-		var m map[string]*string
-		if err := json.NewDecoder(httpsafe.LimitReader(resp.Body, httpsafe.APIBodyLimit)).Decode(&m); err != nil {
-			return "", fmt.Errorf("%w: unreadable stream list", ErrUpstream)
-		}
-		if v := m[quality]; v != nil {
-			return *v, nil
-		}
-		return "", nil
-	}
-	if err := turn(ctx); err != nil {
-		return "", false, err
-	}
-	resp, err := p.do(ctx, http.MethodGet, "/cameras/"+id+"/rtsps-stream", nil, "application/json")
+// streamURLs returns the camera's RTSPS addresses by quality, as far as the
+// NVR has made any.
+func (p *protect) streamURLs(ctx context.Context, id string) (map[string]string, error) {
+	return p.streams(ctx, http.MethodGet, id, nil)
+}
+
+// createStream has the NVR make the camera's stream in quality. It keeps
+// such streams once made.
+func (p *protect) createStream(ctx context.Context, id, quality string) (map[string]string, error) {
+	body, _ := json.Marshal(map[string][]string{"qualities": {quality}})
+	return p.streams(ctx, http.MethodPost, id, body)
+}
+
+func (p *protect) streams(ctx context.Context, method, id string, body []byte) (map[string]string, error) {
+	resp, err := p.do(ctx, method, "/cameras/"+id+"/rtsps-stream", body, "application/json")
 	if err != nil {
-		return "", false, err
+		return nil, err
 	}
-	if url, err = read(resp); err != nil {
-		return "", false, err
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, statusError(resp)
 	}
-	if url == "" {
-		if err := turn(ctx); err != nil {
-			return "", false, err
+	var m map[string]*string
+	if err := json.NewDecoder(httpsafe.LimitReader(resp.Body, httpsafe.APIBodyLimit)).Decode(&m); err != nil {
+		return nil, fmt.Errorf("%w: unreadable stream list", ErrUpstream)
+	}
+	out := map[string]string{}
+	for q, v := range m {
+		if v != nil && (strings.HasPrefix(*v, "rtsps://") || strings.HasPrefix(*v, "rtsp://")) {
+			out[q] = *v
 		}
-		body, _ := json.Marshal(map[string][]string{"qualities": {quality}})
-		resp, err = p.do(ctx, http.MethodPost, "/cameras/"+id+"/rtsps-stream", body, "application/json")
-		if err != nil {
-			return "", false, err
-		}
-		if url, err = read(resp); err != nil {
-			return "", false, err
-		}
-		created = true
 	}
-	if !strings.HasPrefix(url, "rtsps://") && !strings.HasPrefix(url, "rtsp://") {
-		return "", false, fmt.Errorf("%w: no stream address for quality %s", ErrUpstream, quality)
-	}
-	return url, created, nil
+	return out, nil
 }

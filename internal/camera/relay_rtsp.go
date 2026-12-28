@@ -13,45 +13,36 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/bluenviron/gohlslib/v2"
-	"github.com/bluenviron/gohlslib/v2/pkg/codecs"
 	"github.com/bluenviron/gortsplib/v5"
 	"github.com/bluenviron/gortsplib/v5/pkg/base"
 	"github.com/bluenviron/gortsplib/v5/pkg/description"
 	"github.com/bluenviron/gortsplib/v5/pkg/format"
 	"github.com/bluenviron/mediacommon/v2/pkg/codecs/h264"
 	"github.com/bluenviron/mediacommon/v2/pkg/codecs/h265"
+	"github.com/bluenviron/mediacommon/v2/pkg/codecs/mpeg4audio"
+	"github.com/bluenviron/mediacommon/v2/pkg/formats/mp4/codecs"
 	"github.com/pion/rtp"
 )
 
 // Available reports whether the live relay is compiled in.
 const Available = true
 
-// HLS shape. Segments of about a second with a short list keep a player
-// two to five seconds behind the camera: it buffers about three segments,
-// and each segment starts at a keyframe, so a camera that sends keyframes
-// less often than once a second is as far behind as three of its keyframe
-// intervals.
-const (
-	hlsSegmentCount = 7
-	hlsSegmentMin   = 1 * time.Second
-	hlsSegmentMax   = 32 << 20
-	rtspTimeout     = 10 * time.Second
-)
+const rtspTimeout = 10 * time.Second
 
 // rtspRelay pulls one RTSP(S) stream and serves it as fMP4 HLS. The video
 // is passed through as it is (H.264 or H.265), and so is the audio when it
 // is AAC or Opus. Nothing is transcoded.
 type rtspRelay struct {
 	client *gortsplib.Client
-	mux    *gohlslib.Muxer
+	mux    *liveMux
 	audio  bool // the stream's audio is relayed
 	once   sync.Once
+	played atomic.Int64 // when the console was told to send, Unix nanos
 	done   chan struct{}
 	err    error
 }
 
-func (r *rtspRelay) ServeHTTP(w http.ResponseWriter, req *http.Request) { r.mux.Handle(w, req) }
+func (r *rtspRelay) ServeHTTP(w http.ResponseWriter, req *http.Request) { r.mux.ServeHTTP(w, req) }
 
 // HasAudio reports whether the stream carries sound.
 func (r *rtspRelay) HasAudio() bool { return r.audio }
@@ -64,7 +55,7 @@ func (r *rtspRelay) Wait() error {
 func (r *rtspRelay) Close() {
 	r.once.Do(func() {
 		r.client.Close()
-		r.mux.Close()
+		r.mux.close()
 	})
 }
 
@@ -164,14 +155,11 @@ func openRelay(ctx context.Context, rawURL string, opt relayOptions) (*rtspRelay
 		c.Close()
 		return nil, err
 	}
-	if err := r.mux.Start(); err != nil {
-		c.Close()
-		return nil, err
-	}
+	r.played.Store(time.Now().UnixNano())
 	onPacket()
 	if _, err := c.Play(nil); err != nil {
 		c.Close()
-		r.mux.Close()
+		r.mux.close()
 		return nil, err
 	}
 	go func() {
@@ -188,7 +176,7 @@ type trackSetup struct {
 	medi    *description.Media
 	codec   codecs.Codec
 	clock   int
-	install func(track *gohlslib.Track)
+	install func()
 }
 
 // setupTracks picks the stream's video and, unless turned off, its audio,
@@ -218,24 +206,26 @@ func (r *rtspRelay) setupTracks(desc *description.Session, opt relayOptions) ([]
 			setups = append(setups, audio)
 		}
 	}
-	tracks := make([]*gohlslib.Track, len(setups))
-	medias := make([]*description.Media, len(setups))
-	for i, s := range setups {
-		tracks[i] = &gohlslib.Track{Codec: s.codec, ClockRate: s.clock}
-		medias[i] = s.medi
+	medias := []*description.Media{video.medi}
+	var sound codecs.Codec
+	clock := 0
+	if len(setups) > 1 {
+		medias = append(medias, setups[1].medi)
+		sound, clock = setups[1].codec, setups[1].clock
 	}
-	r.mux = &gohlslib.Muxer{
-		Tracks:             tracks,
-		Variant:            gohlslib.MuxerVariantFMP4,
-		SegmentCount:       hlsSegmentCount,
-		SegmentMinDuration: hlsSegmentMin,
-		SegmentMaxSize:     hlsSegmentMax,
-		OnEncodeError:      func(error) {},
+	r.mux = newLiveMux(video.codec, video.clock, sound, clock)
+	r.audio = sound != nil
+	r.mux.first = func() {
+		if opt.Logger != nil {
+			played := time.Unix(0, r.played.Load())
+			opt.Logger.Info("camera: live stream has its first picture", "camera", opt.Camera, "quality", opt.Quality,
+				"address_ms", opt.Addressed.Sub(opt.Began).Milliseconds(), "handshake_ms", played.Sub(opt.Addressed).Milliseconds(),
+				"keyframe_ms", time.Since(played).Milliseconds())
+		}
 	}
-	r.audio = len(setups) > 1
 	return medias, func() {
-		for i, s := range setups {
-			s.install(tracks[i])
+		for _, s := range setups {
+			s.install()
 		}
 	}, nil
 }
@@ -251,7 +241,7 @@ func (r *rtspRelay) setupVideo(desc *description.Session, synced *atomic.Bool, f
 		}
 		// Read once, before any packet flows: nothing else holds the format yet.
 		sps, pps := f264.SPS, f264.PPS
-		return trackSetup{medi: medi, codec: &codecs.H264{SPS: sps, PPS: pps}, clock: 90000, install: func(track *gohlslib.Track) {
+		return trackSetup{medi: medi, codec: &codecs.H264{SPS: sps, PPS: pps}, clock: 90000, install: func() {
 			failed := false
 			c.OnPacketRTP(medi, f264, func(pkt *rtp.Packet) {
 				pts, ok := c.PacketPTS(medi, pkt)
@@ -268,7 +258,7 @@ func (r *rtspRelay) setupVideo(desc *description.Session, synced *atomic.Bool, f
 					}
 					synced.Store(true)
 				}
-				if err := r.mux.WriteH264(track, packetTime(c, medi, pkt), pts, au); err != nil {
+				if err := r.mux.writeVideo(packetTime(c, medi, pkt), pts, au); err != nil {
 					failed = true
 					fail(err)
 				}
@@ -283,7 +273,7 @@ func (r *rtspRelay) setupVideo(desc *description.Session, synced *atomic.Bool, f
 			return trackSetup{}, err
 		}
 		vps, sps, pps := f265.VPS, f265.SPS, f265.PPS
-		return trackSetup{medi: medi, codec: &codecs.H265{VPS: vps, SPS: sps, PPS: pps}, clock: 90000, install: func(track *gohlslib.Track) {
+		return trackSetup{medi: medi, codec: &codecs.H265{VPS: vps, SPS: sps, PPS: pps}, clock: 90000, install: func() {
 			failed := false
 			c.OnPacketRTP(medi, f265, func(pkt *rtp.Packet) {
 				pts, ok := c.PacketPTS(medi, pkt)
@@ -300,7 +290,7 @@ func (r *rtspRelay) setupVideo(desc *description.Session, synced *atomic.Bool, f
 					}
 					synced.Store(true)
 				}
-				if err := r.mux.WriteH265(track, packetTime(c, medi, pkt), pts, au); err != nil {
+				if err := r.mux.writeVideo(packetTime(c, medi, pkt), pts, au); err != nil {
 					failed = true
 					fail(err)
 				}
@@ -318,20 +308,19 @@ func (r *rtspRelay) setupAudio(desc *description.Session, synced *atomic.Bool, f
 	var aac *format.MPEG4Audio
 	if medi := desc.FindFormat(&aac); medi != nil && aac.Config != nil && aac.Config.SampleRate > 0 {
 		if dec, err := aac.CreateDecoder(); err == nil {
-			return trackSetup{medi: medi, codec: &codecs.MPEG4Audio{Config: *aac.Config}, clock: aac.Config.SampleRate, install: func(track *gohlslib.Track) {
-				failed := false
+			return trackSetup{medi: medi, codec: &codecs.MPEG4Audio{Config: *aac.Config}, clock: aac.Config.SampleRate, install: func() {
 				c.OnPacketRTP(medi, aac, func(pkt *rtp.Packet) {
 					pts, ok := c.PacketPTS(medi, pkt)
-					if !ok || failed || !synced.Load() {
+					if !ok || !synced.Load() {
 						return
 					}
 					aus, err := dec.Decode(pkt)
 					if err != nil || len(aus) == 0 {
 						return
 					}
-					if err := r.mux.WriteMPEG4Audio(track, packetTime(c, medi, pkt), pts, aus); err != nil {
-						failed = true
-						fail(err)
+					ntp := packetTime(c, medi, pkt)
+					for i, au := range aus {
+						r.mux.writeAudio(ntp, pts+int64(i)*mpeg4audio.SamplesPerAccessUnit, au)
 					}
 				})
 			}}, true
@@ -341,21 +330,17 @@ func (r *rtspRelay) setupAudio(desc *description.Session, synced *atomic.Bool, f
 	var opus *format.Opus
 	if medi := desc.FindFormat(&opus); medi != nil && opus.ChannelCount >= 1 && opus.ChannelCount <= 2 {
 		if dec, err := opus.CreateDecoder(); err == nil {
-			return trackSetup{medi: medi, codec: &codecs.Opus{ChannelCount: opus.ChannelCount}, clock: 48000, install: func(track *gohlslib.Track) {
-				failed := false
+			return trackSetup{medi: medi, codec: &codecs.Opus{ChannelCount: opus.ChannelCount}, clock: 48000, install: func() {
 				c.OnPacketRTP(medi, opus, func(pkt *rtp.Packet) {
 					pts, ok := c.PacketPTS(medi, pkt)
-					if !ok || failed || !synced.Load() {
+					if !ok || !synced.Load() {
 						return
 					}
 					frame, err := dec.Decode(pkt)
 					if err != nil || len(frame) == 0 {
 						return
 					}
-					if err := r.mux.WriteOpus(track, packetTime(c, medi, pkt), pts, [][]byte{frame}); err != nil {
-						failed = true
-						fail(err)
-					}
+					r.mux.writeAudio(packetTime(c, medi, pkt), pts, frame)
 				})
 			}}, true
 		}

@@ -61,6 +61,8 @@ type Options struct {
 	FPS int
 	// Snapshot returns the JPEG for a camera. Default: one gray frame.
 	Snapshot func(id string) []byte
+	// SharpSnapshot is the same for highQuality=true. Nil: refused.
+	SharpSnapshot func(id string) []byte
 	// APIKey the fake accepts. Default "test-key".
 	APIKey string
 	// HTTPAddr and RTSPAddr are listen addresses. Default: loopback, any port.
@@ -108,10 +110,12 @@ type NVR struct {
 	footage Footage  // the unofficial API (footage.go)
 	asked   []string // requests to it
 
-	Snapshots atomic.Int64 // snapshot requests answered
-	Creates   atomic.Int64 // stream creations (POST rtsps-stream)
-	Plays     atomic.Int64 // RTSP PLAY requests
-	sessions  map[*gortsplib.ServerSession]struct{}
+	Snapshots      atomic.Int64 // snapshot requests answered
+	SharpSnapshots atomic.Int64 // snapshot requests with highQuality
+	AddressAsks    atomic.Int64 // requests for stream addresses
+	Creates        atomic.Int64 // stream creations (POST rtsps-stream)
+	Plays          atomic.Int64 // RTSP PLAY requests
+	sessions       map[*gortsplib.ServerSession]struct{}
 }
 
 // Start runs a fake NVR until Close.
@@ -341,10 +345,21 @@ func (n *NVR) serveAPI(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, `{"error":"camera offline"}`, http.StatusServiceUnavailable)
 			return
 		}
+		if r.URL.Query().Get("highQuality") == "true" {
+			n.SharpSnapshots.Add(1)
+			if n.opt.SharpSnapshot == nil {
+				http.Error(w, `{"error":"no such picture"}`, http.StatusBadRequest)
+				return
+			}
+			w.Header().Set("Content-Type", "image/jpeg")
+			_, _ = w.Write(n.opt.SharpSnapshot(cam.ID))
+			return
+		}
 		n.Snapshots.Add(1)
 		w.Header().Set("Content-Type", "image/jpeg")
 		_, _ = w.Write(n.opt.Snapshot(cam.ID))
 	case "rtsps-stream":
+		n.AddressAsks.Add(1)
 		n.mu.Lock()
 		have := n.streams[cam.ID]
 		if r.Method == http.MethodPost {

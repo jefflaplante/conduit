@@ -27,6 +27,9 @@ type relayOptions struct {
 	Camera string
 	// NoAudio relays the picture only (config cameras.no_audio).
 	NoAudio bool
+	// For the log line that says what a start waited for.
+	Quality          string
+	Began, Addressed time.Time
 }
 
 type reserveKey struct{}
