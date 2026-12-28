@@ -169,8 +169,11 @@ func (g *Gateway) memberViewAllowed(p principal.Principal) func(string) bool {
 		return entity
 	}
 	return func(id string) bool {
-		if id == surface.CameraGrant {
+		switch id {
+		case surface.CameraGrant:
 			return true
+		case surface.RecordingsGrant:
+			return g.memberRecordingsOn(p)
 		}
 		return entity != nil && entity(id)
 	}
@@ -275,22 +278,23 @@ func (g *Gateway) sendMemberHomes(match func(principal.Principal) bool) int {
 	// One snapshot per member and form: as stored, flapboards as text, health nodes as
 	// nodes every client knows, media nodes so.
 	type form struct {
-		id      string
-		flap    bool
-		health  bool
-		media   bool
-		rich    bool
-		layout  bool
-		compact bool
-		bars    bool
-		forms   bool
-		wall    bool
+		id       string
+		flap     bool
+		health   bool
+		media    bool
+		rich     bool
+		layout   bool
+		compact  bool
+		bars     bool
+		forms    bool
+		wall     bool
+		timeline bool
 	}
 	ops := map[string]*surface.Op{}
 	msgs := map[form]interface{}{}
 	for _, c := range targets {
 		p := c.TurnPrincipal()
-		f := form{id: p.ID, flap: c.FlapCapable(), health: c.HealthCapable(), media: c.MediaNodesCapable(), rich: c.RichCapable(), layout: c.LayoutCapable(), compact: c.CompactCapable(), bars: c.BarsCapable(), forms: c.FormsCapable(), wall: c.CameraWallCapable()}
+		f := form{id: p.ID, flap: c.FlapCapable(), health: c.HealthCapable(), media: c.MediaNodesCapable(), rich: c.RichCapable(), layout: c.LayoutCapable(), compact: c.CompactCapable(), bars: c.BarsCapable(), forms: c.FormsCapable(), wall: c.CameraWallCapable(), timeline: c.CameraEventsDeclared()}
 		msg, ok := msgs[f]
 		if !ok {
 			op, built := ops[p.ID]

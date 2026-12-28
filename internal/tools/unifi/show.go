@@ -23,6 +23,10 @@ import (
 // showTargets are where show can put a camera.
 var showTargets = []string{"chat", "tile"}
 
+// showViews are what show can put there: the cameras' pictures, or what
+// they detected over a day.
+var showViews = []string{"picture", "timeline"}
+
 func (t *UniFiTool) cameraService() types.CameraService {
 	if t.services == nil || t.services.Cameras == nil {
 		return nil
@@ -81,6 +85,14 @@ func (t *UniFiTool) showCamera(ctx context.Context, args map[string]interface{})
 	}
 
 	ref := strings.TrimSpace(toolargs.GetString(args, "camera", ""))
+	switch view := toolargs.GetString(args, "view", "picture"); view {
+	case "picture":
+	case "timeline":
+		return t.showTimeline(ctx, svc, args, ref, target)
+	default:
+		return types.NewErrorResult("invalid_view", fmt.Sprintf("Unknown view: %s", view)).
+			WithParameter("view", view).WithAvailableValues(showViews), nil
+	}
 	if strings.EqualFold(ref, "all") || strings.Contains(ref, ",") {
 		return t.showWall(ctx, svc, args, ref, target)
 	}
@@ -151,45 +163,13 @@ func setRefresh(node surface.Node, args map[string]interface{}) *types.ToolResul
 // showWall shows all cameras, or the ones ref names, as one mosaic
 // (surface/camera_wall_node.go).
 func (t *UniFiTool) showWall(ctx context.Context, svc types.CameraService, args map[string]interface{}, ref, target string) (*types.ToolResult, error) {
-	find := func(name string) (types.CameraInfo, *types.ToolResult) {
-		c, err := svc.CameraFind(ctx, strings.TrimSpace(name))
-		if err != nil {
-			res := types.NewErrorResult("camera_not_found", fmt.Sprintf("Camera '%s': %v", strings.TrimSpace(name), err)).
-				WithParameter("camera", name)
-			if list, lerr := svc.CameraList(ctx); lerr == nil {
-				res = res.WithAvailableValues(cameraNames(list))
-			}
-			return c, res
-		}
-		return c, nil
-	}
 	node := surface.Node{"type": "camera_wall"}
-	names := []string{"all"}
-	if !strings.EqualFold(ref, "all") {
-		names = nil
-		var cams []interface{}
-		seen := map[string]bool{}
-		for _, name := range strings.Split(ref, ",") {
-			if strings.TrimSpace(name) == "" {
-				continue
-			}
-			c, bad := find(name)
-			if bad != nil {
-				return bad, nil
-			}
-			if !seen[c.ID] {
-				seen[c.ID] = true
-				names = append(names, c.Name)
-				cams = append(cams, map[string]interface{}{"camera": c.ID})
-			}
-		}
-		if len(cams) == 0 {
-			return types.NewErrorResult("camera_required", "Name the cameras to show").WithParameter("camera", ref), nil
-		}
-		node["cameras"] = cams
+	names, bad := setCameras(ctx, svc, node, ref)
+	if bad != nil {
+		return bad, nil
 	}
 	if lead := strings.TrimSpace(toolargs.GetString(args, "lead", "")); lead != "" {
-		c, bad := find(lead)
+		c, bad := findCamera(ctx, svc, lead)
 		if bad != nil {
 			return bad, nil
 		}
@@ -209,6 +189,73 @@ func (t *UniFiTool) showWall(ctx context.Context, svc types.CameraService, args 
 	}
 	content += " The client keeps the pictures current itself and opens a camera's live view on a tap; there is nothing for you to refresh."
 	return &types.ToolResult{Success: true, Content: content, Data: data}, nil
+}
+
+// showTimeline shows what all cameras, or the ones ref names, detected over
+// a day (surface/camera_timeline_node.go).
+func (t *UniFiTool) showTimeline(ctx context.Context, svc types.CameraService, args map[string]interface{}, ref, target string) (*types.ToolResult, error) {
+	node := surface.Node{"type": "camera_timeline"}
+	if ref == "" {
+		ref = "all"
+	}
+	names, bad := setCameras(ctx, svc, node, ref)
+	if bad != nil {
+		return bad, nil
+	}
+	data := map[string]interface{}{"cameras": names, "target": target, "view": "timeline"}
+	title := strings.TrimSpace(toolargs.GetString(args, "label", ""))
+	if title == "" {
+		title = "Detections"
+	}
+	content, bad := t.place(ctx, svc, target, placement{id: "camera-timeline", title: title, what: "What the cameras (" + strings.Join(names, ", ") + ") detected", node: node}, data)
+	if bad != nil {
+		return bad, nil
+	}
+	content += " The client fetches the detections itself and adds new ones as they come. You do not see them."
+	return &types.ToolResult{Success: true, Content: content, Data: data}, nil
+}
+
+func findCamera(ctx context.Context, svc types.CameraService, name string) (types.CameraInfo, *types.ToolResult) {
+	name = strings.TrimSpace(name)
+	c, err := svc.CameraFind(ctx, name)
+	if err != nil {
+		res := types.NewErrorResult("camera_not_found", fmt.Sprintf("Camera '%s': %v", name, err)).WithParameter("camera", name)
+		if list, lerr := svc.CameraList(ctx); lerr == nil {
+			res = res.WithAvailableValues(cameraNames(list))
+		}
+		return c, res
+	}
+	return c, nil
+}
+
+// setCameras puts the cameras ref names ("all", or names separated by
+// commas) on a node that takes several, and returns their names.
+func setCameras(ctx context.Context, svc types.CameraService, node surface.Node, ref string) ([]string, *types.ToolResult) {
+	if strings.EqualFold(ref, "all") {
+		return []string{"all"}, nil
+	}
+	var names []string
+	var cams []interface{}
+	seen := map[string]bool{}
+	for _, name := range strings.Split(ref, ",") {
+		if strings.TrimSpace(name) == "" {
+			continue
+		}
+		c, bad := findCamera(ctx, svc, name)
+		if bad != nil {
+			return nil, bad
+		}
+		if !seen[c.ID] {
+			seen[c.ID] = true
+			names = append(names, c.Name)
+			cams = append(cams, map[string]interface{}{"camera": c.ID})
+		}
+	}
+	if len(cams) == 0 {
+		return nil, types.NewErrorResult("camera_required", "Name the cameras to show").WithParameter("camera", ref)
+	}
+	node["cameras"] = cams
+	return names, nil
 }
 
 // placement is a node on its way to the canvas or a home tile.

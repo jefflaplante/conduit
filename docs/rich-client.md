@@ -2219,7 +2219,7 @@ in a chat canvas, a home tile and a saved view.
 
 The gateway is the only party that talks to the NVR. A client talks to
 these routes with its token, on whichever listener it already uses (plain,
-TLS or tailnet). All three need an owner token, or the token of a household
+TLS or tailnet). All of them need an owner token, or the token of a household
 member the owner gave the cameras switch (below).
 
 | Route | Response |
@@ -2231,9 +2231,10 @@ member the owner gave the cameras switch (below).
 `offline_since` (Unix milliseconds) is when the gateway first saw the camera
 disconnected, left out when it does not know. `last_detection` is
 `{"kind", "at", "active"}`: the last person, vehicle, animal or package the
-camera recognized since the gateway started, when it began, and whether it
-is still under way. The gateway reads it from the console's event feed and
-keeps the last one per camera, in memory only.
+camera recognized, when it began, and whether it is still under way. The
+gateway reads it from the console's event feed. What it stores of that feed
+is under "Detections" below; with `cameras.no_detections` it knows only what
+came since it started.
 
 #### Late pictures
 
@@ -2324,6 +2325,82 @@ first. The client should hold a lead for at least 30 seconds before it
 follows a newer detection. Members see it under the same rule as a `camera`
 node.
 
+#### Detections
+
+The gateway stores what the console's event feed says the cameras
+recognized, in `gateway.db`: camera, kind, start and end. The kinds are
+`person` (faces too), `vehicle` (licence plates too), `animal` and
+`package`. For each it takes one still a moment after it began, through the
+same queue as every other picture; while the console limits requests the
+still is skipped and the detection kept. Stills are JPEGs, 1280 pixels wide at
+most, under `<data_dir>/camera-stills` (directory 0700, files 0600), a
+directory the agent's file tools refuse.
+
+| Config (`cameras`) | |
+|---|---|
+| `detection_days` | How long both are kept, 1 to 365 days (default 30) |
+| `stills_mb` | Room for the stills (default 1024). The oldest go first, their detections stay |
+| `no_stills` | Detections without stills |
+| `no_detections` | Store nothing |
+
+The housekeeping task `camera_detections_retention` deletes what is over
+those limits once a day (docs/housekeeping.md). Backups hold the
+detections, as part of `gateway.db`, and leave the stills out: they are
+large, private and short-lived.
+
+| Route | Response |
+|---|---|
+| `GET /api/cameras/detections` | `{"detections": [...], "next", "watched": [{"from", "to"}], "listening", "from", "to", "now", "days"}`, newest first |
+| `GET /api/cameras/detections/<id>/still` | The JPEG, `width` as for a snapshot. 404 when there is none |
+
+Query of the list: `from` and `to` (Unix milliseconds; without them the last
+24 hours) find every detection that overlaps the period; `camera` and `kind`
+take several, separated by commas; `limit` is 200 unless given, 1000 at
+most; `before` takes the `next` of the page before. `next` is left out on
+the last page. Times in the answer are Unix milliseconds.
+
+```json
+{"id": 41, "camera": "cam0000000000000000000001", "kind": "person", "kinds": ["person", "vehicle"], "start": 1767000000000, "end": 1767000012000, "still": true}
+```
+
+One console event is one detection, whatever kinds it names: `kinds` has all
+of them, `kind` the first in the order above. `end` is left out while it is
+under way. `end_unknown` says that the gateway lost the feed, or stopped,
+before it heard the end: `end` is then when it last listened.
+
+`watched` are the periods within `from` and `to` in which the gateway was
+listening. It cannot know what happened outside them, so a client shows
+those as not recorded, never as quiet.
+
+A client declares `cameras.events.v1`. The gateway lists it in
+`gateway_info.supports` while it stores detections, for the owner and for a
+member with the recordings switch, and sends each of those connections a
+frame when a detection is new or changed, or when it began or stopped
+listening:
+
+```json
+{"type": "camera_event", "detection": {"id": 41, "camera": "...", "kind": "person", "kinds": ["person"], "start": 1767000000000, "still": false}}
+{"type": "camera_event", "listening": false}
+```
+
+Frames are not repeated: after a reconnect the client asks for the list
+again.
+
+A `camera_timeline` node is a day of detections, a lane per camera:
+
+```json
+{"type": "camera_timeline", "cameras": [{"camera": "cam0000000000000000000001", "label": "Front door"}], "kinds": ["person", "vehicle"]}
+```
+
+| Property | | |
+|---|---|---|
+| `cameras` | optional | As for `camera_wall`. Left out: every camera |
+| `kinds` | optional | The kinds to show at first. Left out: all four |
+
+A client that did not declare `cameras.events.v1` is sent a line of text in
+its place. The UniFi tool puts one there with `action=show`,
+`view=timeline`.
+
 Cameras are the owner's, and security devices: an automation token is
 always refused, and so is a household member unless the owner turns the
 member's cameras switch on:
@@ -2334,8 +2411,8 @@ conduit member set <name> --cameras on|off
 
 It is off for every member until then, `conduit member list` shows it, and
 a guest can never have it. No home entity or area grant covers a camera;
-this switch is the only way. With it on, the member's token is served all
-three routes (every camera the gateway relays, with sound), the member's
+this switch is the only way. With it on, the member's token is served the
+list, the snapshots and the live views (every camera the gateway relays, with sound), the member's
 `gateway_info.supports` lists `cameras.v1`, and a `camera` node is drawn on
 the owner's shared tiles and on the member's own home screen. Without it
 the routes answer 403 and the node is shown as "Unavailable".
@@ -2345,6 +2422,18 @@ disabling the member, refuses their next still and the next file of a live
 view they have open, within a second or two; `gateway_info` and their home
 screen are sent again without cameras. The relay itself runs on until it is
 idle.
+
+Looking back is a second switch, off until the owner turns it on, and only
+of use with the first:
+
+```
+conduit member set <name> --recordings on|off
+```
+
+Without it the detections routes answer 403, `cameras.events.v1` is not
+offered and a `camera_timeline` node is shown as "Unavailable", while live
+views and current pictures work as before. The first page of each look back
+is logged like a live view, with `action` `detections`.
 
 Members share `max_streams` with the owner but leave one stream free: a
 member cannot start the last one (with `max_streams` 1 there is nothing to

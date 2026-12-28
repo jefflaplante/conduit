@@ -30,6 +30,10 @@ func ViewForMember(root Node, allowed func(entity string) bool) Node {
 // hold no colon), so a test of entity grants refuses it.
 const CameraGrant = "camera:*"
 
+// RecordingsGrant is the same for camera_timeline nodes: what the cameras
+// detected is behind a switch of its own.
+const RecordingsGrant = "camera:recordings"
+
 // UnavailableText is what a member sees in place of a device they were
 // not granted.
 const UnavailableText = "Unavailable"
@@ -63,6 +67,10 @@ func filterForMember(v interface{}, allowed func(string) bool, depth int) interf
 			// owner gave the cameras switch, which allowed answers for
 			// CameraGrant. No entity or area grant covers one.
 			if allowed == nil || !allowed(CameraGrant) {
+				return unavailableNode()
+			}
+		case "camera_timeline":
+			if allowed == nil || !allowed(CameraGrant) || !allowed(RecordingsGrant) {
 				return unavailableNode()
 			}
 		case "action":

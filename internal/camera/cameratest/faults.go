@@ -131,18 +131,31 @@ func (n *NVR) misbehave(w http.ResponseWriter, r *http.Request, id string) bool 
 }
 
 // Detect sends one smart detection event of a camera to every client of
-// the event feed: its start, or with ended its end too.
-func (n *NVR) Detect(id, kind string, start time.Time, ended bool) {
+// the event feed: its start, or with ended its end too. It returns the
+// event's id.
+func (n *NVR) Detect(id, kind string, start time.Time, ended bool) string {
 	n.faults.mu.Lock()
 	n.faults.event++
-	name := fmt.Sprintf("event%04d", n.faults.event)
+	name := fmt.Sprintf("event%04d-%d", n.faults.event, start.UnixMilli())
 	n.faults.mu.Unlock()
 	item := map[string]any{"id": name, "modelKey": "event", "type": "smartDetectZone",
 		"start": start.UnixMilli(), "device": id, "smartDetectTypes": []string{kind}}
 	n.send(map[string]any{"type": "add", "item": item})
 	if ended {
-		n.send(map[string]any{"type": "update", "item": map[string]any{"id": name, "end": time.Now().UnixMilli()}})
+		n.EndDetection(name, time.Now())
 	}
+	return name
+}
+
+// EndDetection sends the end of an event, as an update that names only
+// that.
+func (n *NVR) EndDetection(event string, end time.Time) {
+	n.send(map[string]any{"type": "update", "item": map[string]any{"id": event, "end": end.UnixMilli()}})
+}
+
+// AlsoDetected sends an update of an event that names one more kind.
+func (n *NVR) AlsoDetected(event string, kinds ...string) {
+	n.send(map[string]any{"type": "update", "item": map[string]any{"id": event, "smartDetectTypes": kinds}})
 }
 
 func (n *NVR) send(v any) {

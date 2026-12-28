@@ -42,6 +42,7 @@ func main() {
 	offline := flag.Int("offline", 0, "how many cameras (the last ones) are disconnected")
 	offlineAfter := flag.Duration("offline-after", 0, "disconnect them only after this long")
 	detect := flag.Duration("detect", 0, "send a detection of the next camera this often (0: none)")
+	detectFor := flag.Duration("detect-for", 20*time.Second, "how long each of them lasts (0: its end is never sent)")
 	flag.Parse()
 
 	// Snapshots show the time they were taken, so a client's refresh can
@@ -110,7 +111,10 @@ func main() {
 		go func() {
 			kinds := []string{"person", "vehicle", "animal", "package"}
 			for i := 0; ; i++ {
-				nvr.Detect(opt.Cameras[i%*count].ID, kinds[i%len(kinds)], time.Now(), false)
+				id := nvr.Detect(opt.Cameras[i%*count].ID, kinds[i%len(kinds)], time.Now(), false)
+				if *detectFor > 0 {
+					time.AfterFunc(*detectFor, func() { nvr.EndDetection(id, time.Now()) })
+				}
 				time.Sleep(*detect)
 			}
 		}()

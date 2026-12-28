@@ -31,6 +31,24 @@ var cameraWallNodeSpec = nodeSpec{props: map[string]propSpec{
 // validateCameraWall checks what the property specs cannot: the number of
 // cameras, that each is named once, and that the lead is one of them.
 func validateCameraWall(n Node, path string) error {
+	if err := validateCameraList(n, path); err != nil {
+		return err
+	}
+	cams := asObjects(n["cameras"])
+	lead, _ := n["lead"].(string)
+	if lead == "" || len(cams) == 0 {
+		return nil
+	}
+	for _, c := range cams {
+		if id, _ := c["camera"].(string); id == lead {
+			return nil
+		}
+	}
+	return verr(path+".lead", "is not one of this node's cameras")
+}
+
+// validateCameraList checks a node's optional list of cameras.
+func validateCameraList(n Node, path string) error {
 	cams := asObjects(n["cameras"])
 	if _, has := n["cameras"]; has && len(cams) == 0 {
 		return verr(path+".cameras", "is empty; leave it out for every camera")
@@ -38,7 +56,6 @@ func validateCameraWall(n Node, path string) error {
 	if len(cams) > MaxWallCameras {
 		return verr(path+".cameras", "has %d cameras, limit is %d", len(cams), MaxWallCameras)
 	}
-	lead, _ := n["lead"].(string)
 	seen := map[string]bool{}
 	for i, c := range cams {
 		id, _ := c["camera"].(string)
@@ -46,9 +63,6 @@ func validateCameraWall(n Node, path string) error {
 			return verr(fmt.Sprintf("%s.cameras[%d].camera", path, i), "names a camera that is listed already")
 		}
 		seen[id] = true
-	}
-	if lead != "" && len(cams) > 0 && !seen[lead] {
-		return verr(path+".lead", "is not one of this node's cameras")
 	}
 	return nil
 }

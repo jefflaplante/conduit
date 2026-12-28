@@ -33,6 +33,16 @@ type CamerasConfig struct {
 	// NoAudio relays the picture without the camera's sound. Sound is
 	// relayed by default when the camera sends AAC or Opus.
 	NoAudio bool `json:"no_audio,omitempty"`
+	// DetectionDays is how long detections (what the cameras recognized,
+	// and when) and their stills are kept (default 30, at most 365).
+	DetectionDays int `json:"detection_days,omitempty"`
+	// StillsMB is how much room the detections' stills may take, in
+	// megabytes (default 1024). The oldest go first.
+	StillsMB int `json:"stills_mb,omitempty"`
+	// NoStills keeps detections without a picture of each.
+	NoStills bool `json:"no_stills,omitempty"`
+	// NoDetections stores no detections.
+	NoDetections bool `json:"no_detections,omitempty"`
 }
 
 // Validate checks the section. An enabled section without its address or
@@ -51,6 +61,12 @@ func (c *CamerasConfig) Validate() error {
 	}
 	if c.SnapshotCacheSeconds < 0 || c.SnapshotCacheSeconds > 60 {
 		return fmt.Errorf("cameras: snapshot_cache_seconds must be between 1 and 60")
+	}
+	if c.DetectionDays < 0 || c.DetectionDays > 365 {
+		return fmt.Errorf("cameras: detection_days must be between 1 and 365")
+	}
+	if c.StillsMB < 0 || c.StillsMB > 1<<20 {
+		return fmt.Errorf("cameras: stills_mb must be between 1 and %d", 1<<20)
 	}
 	if !c.Enabled {
 		return nil

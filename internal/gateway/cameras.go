@@ -27,6 +27,8 @@ import (
 //	GET /api/cameras/<id>/snapshot         the current JPEG (stale=1: or the last
 //	                                       good one; width=320|640|1280: smaller)
 //	GET /api/cameras/<id>/live/index.m3u8  live fMP4 HLS, started on demand
+//	GET /api/cameras/detections            what they recognized (camera_detections.go)
+//	GET /api/cameras/detections/<n>/still  a picture of one
 //
 // Owner tokens, and the tokens of household members the owner gave the
 // cameras switch (`conduit member set <name> --cameras on`; never a
@@ -78,6 +80,7 @@ func (g *Gateway) initCameras(cfg *config.Config) {
 		g.logger.Warn("cameras: certificate verification for the NVR is off (cameras.insecure_tls)")
 	}
 	g.cameras = svc
+	g.initDetections(cfg)
 	svc.WatchDetections()
 	g.logger.Info("cameras: relay ready", "quality", svc.Quality(), "max_streams", svc.MaxStreams())
 }
@@ -87,6 +90,9 @@ func (g *Gateway) initCameras(cfg *config.Config) {
 func (g *Gateway) stopCameras() {
 	if g.cameras != nil {
 		g.cameras.Close()
+		if g.detections != nil {
+			g.detections.Close() // after the feed: its last words are written
+		}
 	}
 }
 
@@ -105,7 +111,16 @@ func (g *Gateway) camerasGate(next http.Handler) http.Handler {
 		p := httpPrincipal(info)
 		switch {
 		case p.IsOwner():
+		case p.IsMember() && isDetections(r.URL.Path) && !g.memberRecordingsOn(p):
+			g.auditMember(members.Event{Event: members.EventCamera, Principal: p.ID, Channel: "http",
+				Action: "detections", Reason: "off"})
+			writeJSONError(w, http.StatusForbidden, "recordings are not available to this token")
+			return
 		case p.IsMember() && g.memberCamerasOn(p):
+			if isDetections(r.URL.Path) && r.URL.Path == detectionsPath && r.URL.Query().Get("before") == "" {
+				g.auditMember(members.Event{Event: members.EventCamera, Principal: p.ID, Channel: "http",
+					Action: "detections", Reason: "ok"})
+			}
 			if isLivePlaylist(r.URL.Path) {
 				g.auditMember(members.Event{Event: members.EventCamera, Principal: p.ID, Channel: "http",
 					Action: "live", Item: cameraIDOf(r.URL.Path), Reason: "ok"})
@@ -144,7 +159,7 @@ func cameraParts(path string) []string {
 // cameraIDOf is the camera a route names ("" for the list, or for an id
 // that is not one: the audit log holds no text a member chose).
 func cameraIDOf(path string) string {
-	if parts := cameraParts(path); camera.ValidID(parts[0]) {
+	if parts := cameraParts(path); camera.ValidID(parts[0]) && !isDetections(path) {
 		return parts[0]
 	}
 	return ""
@@ -181,6 +196,8 @@ func (g *Gateway) handleCameras(w http.ResponseWriter, r *http.Request) {
 	}
 	parts := cameraParts(r.URL.Path)
 	switch {
+	case isDetections(r.URL.Path):
+		g.handleDetections(w, r, parts[1:])
 	case len(parts) == 1 && parts[0] == "":
 		ask := svc.LastCameras
 		if !staleOK(r) {
@@ -322,6 +339,13 @@ func (g *Gateway) camerasCheck() (hoststat.Check, bool) {
 	}
 	if !st.Events {
 		notes = append(notes, "detections not connected")
+	}
+	if g.detections != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		if t, err := g.detections.Totals(ctx); err == nil {
+			notes = append(notes, fmt.Sprintf("%d detections kept, %d stills (%d MB)", t.Detections, t.Stills, t.Bytes>>20))
+		}
 	}
 	c.Detail = strings.Join(notes, "; ")
 	return c, true

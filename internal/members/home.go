@@ -202,6 +202,10 @@ func (m Member) HomeOn() bool { return m.Limits.Home }
 // switch, and never for a guest whatever the file says.
 func (m Member) CamerasOn() bool { return m.Limits.Cameras && m.Kind != KindGuest }
 
+// RecordingsOn reports whether the member may look back at what the cameras
+// saw: its own switch, on top of the cameras one.
+func (m Member) RecordingsOn() bool { return m.CamerasOn() && m.Limits.Recordings }
+
 // MemoryOn reports whether the member's own memory is on. A guest never
 // has memory (design 6.4), whatever the entry says.
 func (m Member) MemoryOn() bool { return m.Limits.Memory && m.Kind != KindGuest }

@@ -66,9 +66,10 @@ const (
 	// device moved into a granted area is now the member's to control.
 	EventAreaGrant = "area_grant_covers"
 	// EventCamera is a member's camera request the owner would want to
-	// know of: Item the camera id, Action "live" (a live view opened;
+	// know of: Item the camera id, Action "live" (a live view opened) or
+	// "detections" (they looked back at what the cameras saw;
 	// stills and the list are not logged, a tile asks every few seconds),
-	// Reason "ok" or why it was refused ("off": no cameras switch).
+	// Reason "ok" or why it was refused ("off": no cameras or recordings switch).
 	EventCamera = "camera"
 )
 

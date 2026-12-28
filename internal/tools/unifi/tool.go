@@ -73,6 +73,11 @@ func (t *UniFiTool) Parameters() map[string]interface{} {
 				"enum":        showTargets,
 				"description": "show: chat (default) is the conversation's canvas, tile a tile on the home screen",
 			},
+			"view": map[string]interface{}{
+				"type":        "string",
+				"enum":        showViews,
+				"description": "show: picture (default), or timeline: what the cameras detected over a day (all of them unless camera names some)",
+			},
 			"label": map[string]interface{}{
 				"type":        "string",
 				"description": "show: caption instead of the camera's name",

@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strings"
 
+	"conduit/internal/camera/detections"
 	"conduit/internal/config"
 	"conduit/internal/sandbox"
 )
@@ -40,6 +41,9 @@ func deniedTreeDenial(command, cwd string) string {
 		why := membersWhy
 		if filepath.Base(t) == config.PluginDataDirName {
 			why = "the command names a plugin's private data, which the agent may not read or change"
+		}
+		if filepath.Base(t) == detections.DirName {
+			why = "the command names the pictures of the cameras' detections, which the agent may not read or change"
 		}
 		spellings := []string{t, filepath.Base(filepath.Dir(t)) + "/" + filepath.Base(t)}
 		if real, err := sandbox.Canonicalize(t); err == nil && real != t {

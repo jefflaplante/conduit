@@ -10,14 +10,16 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+
+	"conduit/internal/camera/detections"
 )
 
 // The kinds of detection a client is told, by how much they matter when
 // one event names several.
-var DetectionKinds = []string{"person", "vehicle", "animal", "package"}
+var DetectionKinds = detections.Kinds
 
-// Detection is the last thing a camera recognized. Only the last one per
-// camera is kept, in memory.
+// Detection is the last thing a camera recognized. The history of them is
+// the recorder's (detections.Recorder), when there is one.
 type Detection struct {
 	Kind string `json:"kind"`
 	At   int64  `json:"at"` // when it began, Unix milliseconds
@@ -56,6 +58,7 @@ type events struct {
 	byCam map[string]Detection
 	open  map[string]openEvent
 	order []string // the ids of open, oldest first
+	rec   *detections.Recorder
 }
 
 func newEvents() *events {
@@ -71,6 +74,9 @@ func (e *events) connected() bool {
 func (e *events) setUp(up bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if e.rec != nil && e.up != up {
+		e.rec.Feed(up)
+	}
 	e.up = up
 	if !up {
 		// The end of an event may be missed now: none is under way.
@@ -144,6 +150,16 @@ func (e *events) add(raw []byte, now time.Time) {
 		e.order = append(e.order, f.Item.ID)
 	}
 	e.open[f.Item.ID] = ev
+	if e.rec != nil {
+		told := detections.Event{ID: f.Item.ID, Camera: ev.camera, Kinds: f.Item.Types, End: millis(f.Item.End)}
+		if len(told.Kinds) == 0 && ev.kind != "" {
+			told.Kinds = []string{ev.kind}
+		}
+		if millis(f.Item.Start) > 0 || !known {
+			told.Start = ev.start
+		}
+		e.rec.Event(told)
+	}
 	if ev.camera == "" || ev.kind == "" {
 		return
 	}
@@ -169,13 +185,7 @@ func millis(raw json.RawMessage) int64 {
 func detectionKind(types []string) string {
 	best := -1
 	for _, t := range types {
-		switch t {
-		case "face":
-			t = "person"
-		case "licensePlate":
-			t = "vehicle"
-		}
-		if i := slices.Index(DetectionKinds, t); i >= 0 && (best < 0 || i < best) {
+		if i := slices.Index(DetectionKinds, detections.KindOf(t)); i >= 0 && (best < 0 || i < best) {
 			best = i
 		}
 	}

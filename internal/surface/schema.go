@@ -444,6 +444,8 @@ var specs = map[string]nodeSpec{
 	"camera": cameraNodeSpec,
 	// Several of them, one large (camera_wall_node.go).
 	"camera_wall": cameraWallNodeSpec,
+	// What they detected, over a day (camera_timeline_node.go).
+	"camera_timeline": cameraTimelineNodeSpec,
 	// A split-flap message board, flap by flap (flapboard_node.go).
 	"flapboard": flapboardNodeSpec,
 	// Rows the user reads and opens, with named actions (list_node.go).
@@ -709,6 +711,10 @@ func (v *validator) node(n Node, path string, depth int) error {
 		}
 	case "camera_wall":
 		if err := validateCameraWall(n, path); err != nil {
+			return err
+		}
+	case "camera_timeline":
+		if err := validateCameraTimeline(n, path); err != nil {
 			return err
 		}
 	case "rings":

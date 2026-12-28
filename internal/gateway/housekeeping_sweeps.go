@@ -56,6 +56,7 @@ func (g *Gateway) gatewayTasks() []housekeeping.Task {
 		maintenance.TaskMediaSweep:           g.sweepMedia,
 		maintenance.TaskUploadsSweep:         g.sweepUploads,
 		maintenance.TaskListActionsRetention: g.sweepListActions,
+		maintenance.TaskCameraDetections:     g.sweepDetections,
 		maintenance.TaskREMCycle:             g.runREMCycle,
 	}
 	var out []housekeeping.Task

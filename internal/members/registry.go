@@ -107,6 +107,11 @@ type Limits struct {
 	// camera. Off refuses the member's very next camera request, a
 	// running live view included, and deletes nothing.
 	Cameras bool `json:"cameras,omitempty"`
+	// Recordings lets a member who has the cameras also look back: the
+	// stored detections and their stills. Off unless `conduit member set
+	// <name> --recordings on`; it means nothing without Cameras
+	// (RecordingsOn).
+	Recordings bool `json:"recordings,omitempty"`
 }
 
 // Default limits, applied to every zero field (design 5.7 proposal).
@@ -451,6 +456,21 @@ func (f *File) SetCameras(id string, on bool) error {
 				return fmt.Errorf("%w: %s", ErrGuestCameras, id)
 			}
 			f.Members[i].Limits.Cameras = on
+			return nil
+		}
+	}
+	return fmt.Errorf("%w: %s", ErrNotFound, id)
+}
+
+// SetRecordings turns member id's look back at the cameras on or off
+// (Limits.Recordings). A guest never has it.
+func (f *File) SetRecordings(id string, on bool) error {
+	for i := range f.Members {
+		if f.Members[i].ID == id {
+			if on && f.Members[i].Kind == KindGuest {
+				return fmt.Errorf("%w: %s", ErrGuestCameras, id)
+			}
+			f.Members[i].Limits.Recordings = on
 			return nil
 		}
 	}

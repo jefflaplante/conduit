@@ -39,6 +39,7 @@ const (
 	ReasonSidecar    = "SQLite sidecar: the database is snapshotted consistently instead"
 	ReasonLock       = "transient: a plugin's lock file"
 	ReasonElsewhere  = "archived in its own section of the backup"
+	ReasonStills     = "camera stills: large, private and kept for weeks only"
 	ReasonDerived    = "derived: index rebuilt by the gateway"
 	ReasonArchive    = "backup archive"
 	ReasonDBBackup   = "maintenance database backup (a redundant copy)"
@@ -54,6 +55,7 @@ var Rules = []string{
 	".conduit-restart.json: " + ReasonBreadcrumb,
 	"logs/: " + ReasonLogs,
 	"plugin-data/: " + ReasonPluginData,
+	"camera-stills/: " + ReasonStills,
 	"*-wal, *-shm, *-journal beside a database: " + ReasonSidecar,
 	"plugin-data/<name>/**/*.lock: " + ReasonLock,
 	"gateway.db, brain.db, config file, workspace, skills: " + ReasonElsewhere,
@@ -105,6 +107,10 @@ func IsPartialArchive(name string) bool {
 // PluginDataDir is the data directory's subdirectory that holds plugins'
 // private data (config.PluginDataDirName; this package is stdlib only).
 const PluginDataDir = "plugin-data"
+
+// StillsDir holds the pictures of camera detections
+// (camera/detections.DirName).
+const StillsDir = "camera-stills"
 
 // Options configures Scan. Paths may be relative or contain symlinks; they
 // are resolved before comparison.
@@ -269,6 +275,8 @@ func Scan(opts Options) (*Plan, error) {
 				reason = ReasonDerived
 			case atTop && name == "logs" && !opts.IncludeLogs:
 				reason = ReasonLogs
+			case atTop && name == StillsDir:
+				reason = ReasonStills
 			case atTop && name == PluginDataDir && !opts.IncludePluginData && len(keptPlugins) == 0:
 				reason = ReasonPluginData
 			case inPluginData(rel) && !keptPlugins[rel]:

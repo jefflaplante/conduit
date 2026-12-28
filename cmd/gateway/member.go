@@ -161,23 +161,27 @@ func onOff(b bool) string {
 	return "off"
 }
 
-// memberSetCmd is `conduit member set <name> [--memory on|off] [--sharing on|off] [--home on|off] [--cameras on|off]`.
+// memberSetCmd is `conduit member set <name> [--memory on|off] [--sharing on|off] [--home on|off] [--cameras on|off] [--recordings on|off]`.
 func memberSetCmd() *cobra.Command {
-	var memory, sharing, home, cameras string
+	var memory, sharing, home, cameras, recordings string
 	cmd := &cobra.Command{
 		Use:     "set <name>",
-		Short:   "Change a member's settings (--memory on|off, --sharing on|off, --home on|off, --cameras on|off)",
-		Example: "  conduit member set ana --memory off\n  conduit member set ana --sharing on\n  conduit member set ana --home on\n  conduit member set ana --cameras on",
+		Short:   "Change a member's settings (--memory on|off, --sharing on|off, --home on|off, --cameras on|off, --recordings on|off)",
+		Example: "  conduit member set ana --memory off\n  conduit member set ana --sharing on\n  conduit member set ana --home on\n  conduit member set ana --cameras on\n  conduit member set ana --cameras on --recordings on",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id, err := members.IDFromSlug(args[0])
 			if err != nil {
 				return err
 			}
-			if memory == "" && sharing == "" && home == "" && cameras == "" {
-				return errors.New("give --memory on|off, --sharing on|off, --home on|off and/or --cameras on|off")
+			if memory == "" && sharing == "" && home == "" && cameras == "" && recordings == "" {
+				return errors.New("give --memory on|off, --sharing on|off, --home on|off, --cameras on|off and/or --recordings on|off")
 			}
 			camOn, err := parseOnOff("--cameras", cameras)
+			if err != nil {
+				return err
+			}
+			recOn, err := parseOnOff("--recordings", recordings)
 			if err != nil {
 				return err
 			}
@@ -217,10 +221,26 @@ func memberSetCmd() *cobra.Command {
 					return err
 				}
 			}
+			if recordings != "" {
+				if err := f.SetRecordings(id, recOn); err != nil {
+					return err
+				}
+			}
 			if err := members.Save(path, f); err != nil {
 				return err
 			}
 			out := cmd.OutOrStdout()
+			if recordings != "" {
+				m, _ := f.Get(id)
+				switch {
+				case m.RecordingsOn():
+					fmt.Fprintf(out, "Recordings on for %s: they can look back at what the cameras detected, with a still of each.\n", id)
+				case recOn:
+					fmt.Fprintf(out, "Recordings on for %s, but their cameras are off, so they see neither: `conduit member set %s --cameras on`.\n", id, strings.TrimPrefix(id, "m_"))
+				default:
+					fmt.Fprintf(out, "Recordings off for %s: their next look back is refused. What the cameras switch allows is unchanged.\n", id)
+				}
+			}
 			if cameras != "" {
 				if camOn {
 					fmt.Fprintf(out, "Cameras on for %s: they can see every camera the gateway relays (stills and live view, with sound) in their app.\n", id)
@@ -254,6 +274,7 @@ func memberSetCmd() *cobra.Command {
 	cmd.Flags().StringVar(&memory, "memory", "", "on or off")
 	cmd.Flags().StringVar(&sharing, "sharing", "", "on or off")
 	cmd.Flags().StringVar(&cameras, "cameras", "", "on or off: the owner's cameras (stills and live view) in their app; never for a guest")
+	cmd.Flags().StringVar(&recordings, "recordings", "", "on or off: looking back at what the cameras detected, on top of --cameras; never for a guest")
 	cmd.Flags().StringVar(&home, "home", "", "on or off: their own home screen, the owner's shared tiles and the devices granted to them")
 	return cmd
 }
@@ -284,7 +305,7 @@ func memberListCmd() *cobra.Command {
 				return nil
 			}
 			w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-			fmt.Fprintln(w, "ID\tNAME\tKIND\tSTATUS\tMEMORY\tSHARING\tHOME\tCAMERAS\tCREATED")
+			fmt.Fprintln(w, "ID\tNAME\tKIND\tSTATUS\tMEMORY\tSHARING\tHOME\tCAMERAS\tRECORDINGS\tCREATED")
 			now := time.Now()
 			for _, m := range f.Members {
 				status := "enabled"
@@ -294,8 +315,8 @@ func memberListCmd() *cobra.Command {
 				case !m.Active(now):
 					status = "expired"
 				}
-				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", m.ID, m.DisplayName, m.Kind, status, onOff(m.MemoryOn()),
-					onOff(m.Limits.Sharing), homeSummary(m), onOff(m.CamerasOn()), m.CreatedAt.Format("2006-01-02"))
+				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", m.ID, m.DisplayName, m.Kind, status, onOff(m.MemoryOn()),
+					onOff(m.Limits.Sharing), homeSummary(m), onOff(m.CamerasOn()), onOff(m.RecordingsOn()), m.CreatedAt.Format("2006-01-02"))
 			}
 			return w.Flush()
 		},

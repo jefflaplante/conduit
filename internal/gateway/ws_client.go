@@ -75,6 +75,7 @@ type Client struct {
 	forms             bool                    // declared "surface.forms.v1": long text and mail fields of forms go out as stored (rich_client_forms.go)
 	mediaNodes        bool                    // declared "surface.media.v1": sliders, playheads and icon buttons go out as stored (rich_client_media_nodes.go)
 	cameraWall        bool                    // declared "cameras.wall.v1": camera walls go out as stored (rich_client_camera_wall.go)
+	cameraEvents      bool                    // declared "cameras.events.v1": timelines as stored, detections as they come (camera_detections.go)
 	cameras           bool                    // owner surface client that declared "cameras.v1" (cameras.go)
 	pushDeclared      bool                    // declared "push.v1" and may use it (push.go)
 	pushActive        bool                    // push.v1: the app said it is in front (push_presence)

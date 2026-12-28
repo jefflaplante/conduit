@@ -136,8 +136,15 @@ var LegacyTaskNames = []string{"session_cleanup", "thread_retention", "fts_rebui
 // override, tool shell, audit).
 var InheritedDestructive = []string{"media_sweep", "surface_sessions_prune", "rem_cycle"}
 
+// OwnRetention are the tasks that keep a store within the age and size its
+// own config promises (cameras.detection_days, cameras.stills_mb). The
+// store holds nothing the gateway did not record itself after the limit
+// was in place, and keeping it longer would break the promise, so they
+// delete by default. They obey every other rule.
+var OwnRetention = []string{"camera_detections_retention"}
+
 func isInherited(name string) bool {
-	for _, n := range InheritedDestructive {
+	for _, n := range append(OwnRetention, InheritedDestructive...) {
 		if n == name {
 			return true
 		}

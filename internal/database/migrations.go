@@ -513,6 +513,14 @@ func GetMigrations() []Migration {
 			Name:    "create_focus",
 			Func:    addFocus,
 		},
+		{
+			// What the cameras recognized (internal/camera/detections).
+			// Additive and replay-safe; applied by its own
+			// schema_migrations row.
+			Version: 35,
+			Name:    "create_camera_detections",
+			Func:    addCameraDetections,
+		},
 	}
 }
 

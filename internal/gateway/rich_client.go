@@ -164,10 +164,10 @@ func (g *Gateway) deliverSurfaceOp(sessionKey string, op *surface.Op) int {
 	// A few forms: as stored, with flapboards as text, with the health
 	// nodes as nodes every client knows, with the media nodes so, or any
 	// of them together.
-	type form struct{ flap, health, media, rich, layout, compact, bars, forms, wall bool }
+	type form struct{ flap, health, media, rich, layout, compact, bars, forms, wall, timeline bool }
 	msgs := map[form]*protocol.SurfaceOp{}
 	for _, c := range targets {
-		f := form{flap: c.FlapCapable(), health: c.HealthCapable(), media: c.MediaNodesCapable(), rich: c.RichCapable(), layout: c.LayoutCapable(), compact: c.CompactCapable(), bars: c.BarsCapable(), forms: c.FormsCapable(), wall: c.CameraWallCapable()}
+		f := form{flap: c.FlapCapable(), health: c.HealthCapable(), media: c.MediaNodesCapable(), rich: c.RichCapable(), layout: c.LayoutCapable(), compact: c.CompactCapable(), bars: c.BarsCapable(), forms: c.FormsCapable(), wall: c.CameraWallCapable(), timeline: c.CameraEventsDeclared()}
 		msg, ok := msgs[f]
 		if !ok {
 			msg = surfaceOpMessage(sessionKey, flapOp(c, healthOp(c, mediaOp(c, richOp(c, layoutOp(c, compactOp(c, barsOp(c, formsOp(c, g.wallOp(c, op))))))))))
@@ -273,6 +273,8 @@ func (g *Gateway) handleClientHello(client *Client, msg *protocol.ClientHello) {
 	// Home device state (rich_client_entities.go): owner surface clients
 	// that declared it, when home devices are on.
 	g.helloEntities(client, hasCapability(msg.Capabilities, protocol.CapabilityEntities))
+	// Camera timelines and live detections (camera_detections.go).
+	client.setCameraEvents(hasCapability(msg.Capabilities, protocol.CapabilityCamerasEventsV1))
 	// Camera nodes (cameras.go): owner surface clients that declared it,
 	// when the relay is on.
 	g.helloCameras(client, hasCapability(msg.Capabilities, protocol.CapabilityCamerasV1))

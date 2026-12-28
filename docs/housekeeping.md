@@ -37,6 +37,7 @@ what they deleted before (images now less: see `media_sweep`).
 | `surface_sessions_prune` | deletes saved session surfaces unchanged for 30 days (as before, now recorded) | yes (as before) | 24 h | gateway only |
 | `media_sweep` | deletes stored images older than 7 days that no surface, home tile, member home or chat message refers to (as before, plus chat messages) | yes (as before, fewer) | 24 h | gateway only |
 | `uploads_sweep` | deletes `<workspace>/uploads` copies older than 90 days whose image is gone and that no message names; policy `report` | files (with policy `on`) | 7 days | gateway only |
+| `camera_detections_retention` | deletes camera detections and their stills older than `cameras.detection_days` (30), and the oldest stills over `cameras.stills_mb` (1024); on by default, since those limits are what the store promises | rows and files | 24 h | gateway only |
 | `list_actions_retention` | deletes finished list row actions (`surface_item_actions`: done, failed or cancelled; ids only) older than 7 days; policy `report` | rows (with policy `on`) | 24 h | gateway only |
 | `rem_cycle` | the owner brain's REM cycle, run when the REM cron job fires (never by a due run) | as before | cron | gateway only |
 | `brain_archive_retention` | deletes `brain_archive` rows older than `maintenance.retention.brain_archive_days` (180) from the owner's and members' `brain.db`; policy `report` | rows (with policy `on`) | 7 days | CLI and scheduler |

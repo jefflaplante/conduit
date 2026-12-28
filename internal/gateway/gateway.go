@@ -15,6 +15,7 @@ import (
 	"conduit/internal/approval"
 	"conduit/internal/auth"
 	"conduit/internal/camera"
+	"conduit/internal/camera/detections"
 	"conduit/internal/channels"
 	"conduit/internal/channels/telegram"
 	tuiAdapter "conduit/internal/channels/tui"
@@ -178,6 +179,9 @@ type Gateway struct {
 	// cameras relays UniFi Protect cameras to rich clients (cameras.go);
 	// nil unless config `cameras` is enabled in a with_unifi build.
 	cameras *camera.Service
+	// detections stores what they recognized (camera_detections.go); nil
+	// without cameras or with cameras.no_detections.
+	detections *detections.Recorder
 	// push is the APNs provider (push.go); nil unless push.enabled and a
 	// key loaded. pushKeyErrs keeps why a configured key did not load;
 	// pushRegRate bounds registrations and tests per connection.
