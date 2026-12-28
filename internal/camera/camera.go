@@ -194,8 +194,11 @@ func newService(opt Options, start relayStarter) (*Service, error) {
 		events:  newEvents(),
 	}
 	s.keep.fetch, s.keep.offline, s.keep.ended = s.nvr.snapshot, s.listedOffline, s.noteSnapshot
+	s.keep.refused = s.noteRefused
 	s.streams = newStreams(ctx, maxStreams, idle, logger, func(ctx context.Context, id string) (relay, error) {
-		url, created, err := s.nvr.streamURL(ctx, id, quality)
+		// Somebody waits for the video: before every picture in the queue.
+		url, created, err := s.nvr.streamURL(ctx, id, quality, func(ctx context.Context) error { return s.keep.turn(ctx, true) })
+		s.keep.answered(err)
 		if err != nil {
 			return nil, err
 		}

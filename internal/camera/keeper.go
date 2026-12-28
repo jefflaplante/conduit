@@ -12,8 +12,6 @@ import (
 // clients together: a console refuses or stalls when it is asked for many
 // pictures at once.
 const (
-	// keepGap is the least time between two requests: five a second.
-	keepGap = 200 * time.Millisecond
 	// keepSlots is how many requests run at once, and keepFailingSlots how
 	// many of them cameras that keep failing may hold, so a few dead
 	// cameras do not stall the healthy ones.
@@ -43,11 +41,6 @@ const (
 	// giveUpAfter is how many failures in a row end the wait of a caller
 	// that has no picture yet.
 	giveUpAfter = 3
-
-	// pauseFirst is the pause after a 429 that names none, doubled each
-	// time up to pauseMax, which also bounds a Retry-After.
-	pauseFirst = 2 * time.Second
-	pauseMax   = 60 * time.Second
 
 	// maxShots and maxShotBytes bound the pictures in memory. The one
 	// asked for longest ago goes first.
@@ -89,17 +82,17 @@ type keeper struct {
 	offline func(id string) bool
 	// ended is told how each request ended and how many failed in a row.
 	ended func(id string, err error, fails int)
-	wake  chan struct{}
-	wg    sync.WaitGroup
+	// refused is told each 429, the pause it makes, and the rate before and after.
+	refused func(err error, wait time.Duration, before, now float64)
+	wake    chan struct{}
+	wg      sync.WaitGroup
 
 	mu      sync.Mutex
 	running bool
 	closed  bool
 	shots   map[string]*shot
 	busy    int
-	next    time.Time // no request starts before this
-	paused  time.Time // the console asked for a pause until then
-	pauses  int       // 429 answers in a row
+	pace    pace
 }
 
 func newKeeper(ctx context.Context) *keeper {
@@ -153,7 +146,7 @@ func (k *keeper) get(ctx context.Context, id string, ttl time.Duration, anyAge b
 		usable := s.data != nil && (anyAge || (now.Sub(s.at) < recentPicture && !offline))
 		// No newer picture will come in time: the camera is waiting out a
 		// failure or the console asked for a pause.
-		hold := later(s.after, k.paused)
+		hold := later(s.after, k.pace.paused)
 		switch {
 		case usable && (!now.Before(fresh) || (!s.busy && hold.After(fresh))):
 			p := k.pictureLocked(s)
@@ -168,10 +161,10 @@ func (k *keeper) get(ctx context.Context, id string, ttl time.Duration, anyAge b
 			k.mu.Unlock()
 			return Picture{}, err
 		case !usable && !now.Before(first):
-			paused := now.Before(k.paused)
+			paused := now.Before(k.pace.paused)
 			k.mu.Unlock()
 			if paused {
-				return Picture{}, &fault{cause: CauseRateLimited, detail: "waiting out a pause the console asked for"}
+				return Picture{}, errPaused
 			}
 			return Picture{}, &fault{cause: CauseTimeout, detail: "no picture in time"}
 		}
@@ -270,7 +263,7 @@ func (k *keeper) run() {
 		if s != nil {
 			s.busy, s.due = true, false
 			k.busy++
-			k.next = now.Add(keepGap)
+			k.pace.take(now)
 			k.wg.Add(1)
 			go k.ask(s)
 			k.mu.Unlock()
@@ -293,7 +286,7 @@ func (k *keeper) run() {
 // pickLocked is the camera to ask for now, or when to look again (zero:
 // when something changes).
 func (k *keeper) pickLocked(now time.Time) (*shot, time.Time) {
-	if k.busy >= keepSlots {
+	if k.busy >= keepSlots || k.pace.urgent > 0 {
 		return nil, time.Time{}
 	}
 	failing := 0
@@ -302,7 +295,7 @@ func (k *keeper) pickLocked(now time.Time) (*shot, time.Time) {
 			failing++
 		}
 	}
-	gate := later(k.next, k.paused)
+	gate := k.pace.gate()
 	var best *shot
 	var soonest time.Time
 	for _, s := range k.shots {
@@ -334,6 +327,7 @@ func (k *keeper) ask(s *shot) {
 	defer cancel()
 	start := time.Now()
 	data, err := k.fetch(ctx, s.id)
+	k.answered(err)
 
 	k.mu.Lock()
 	now := time.Now()
@@ -345,7 +339,6 @@ func (k *keeper) ask(s *shot) {
 		// The picture is as old as the request at most.
 		s.data, s.at, s.sized = data, start, nil
 		s.fails, s.after = 0, time.Time{}
-		k.pauses = 0
 		k.trimLocked(s)
 	case errors.Is(err, ErrNotFound):
 		s.fails++
@@ -353,7 +346,7 @@ func (k *keeper) ask(s *shot) {
 			delete(k.shots, s.id)
 		}
 	case cause == CauseRateLimited:
-		k.pauseLocked(now, err)
+		// Not the camera's failure: it is asked again after the pause.
 	default:
 		s.fails++
 		wait := retrySlow
@@ -376,17 +369,6 @@ func (k *keeper) signalLocked(s *shot) {
 	s.change = make(chan struct{})
 }
 
-// pauseLocked holds every request back after a 429.
-func (k *keeper) pauseLocked(now time.Time, err error) {
-	wait := min(pauseFirst<<min(k.pauses, 10), pauseMax)
-	k.pauses++
-	var f *fault
-	if errors.As(err, &f) && f.retryAfter > 0 {
-		wait = min(f.retryAfter, pauseMax)
-	}
-	k.paused = later(k.paused, now.Add(wait))
-}
-
 // jitter spreads d over 75 to 125 percent of itself.
 func jitter(d time.Duration) time.Duration {
 	return d*3/4 + rand.N(d/2)
@@ -407,41 +389,8 @@ func (k *keeper) stateChanged(id string, online bool) {
 	k.poke()
 }
 
-// turn waits until one request other than a picture may start, so the
-// camera list keeps to the same pace and pauses.
-func (k *keeper) turn(ctx context.Context) error {
-	for {
-		k.mu.Lock()
-		now := time.Now()
-		at := later(k.next, k.paused)
-		if !at.After(now) {
-			k.next = now.Add(keepGap)
-			k.mu.Unlock()
-			return nil
-		}
-		k.mu.Unlock()
-		if dl, ok := ctx.Deadline(); ok && at.After(dl) {
-			return &fault{cause: CauseRateLimited, detail: "waiting out a pause the console asked for"}
-		}
-		t := time.NewTimer(at.Sub(now))
-		select {
-		case <-t.C:
-		case <-ctx.Done():
-			t.Stop()
-			return ctx.Err()
-		}
-	}
-}
-
-// limited records a 429 answered to a request made with turn.
-func (k *keeper) limited(err error) {
-	k.mu.Lock()
-	k.pauseLocked(time.Now(), err)
-	k.mu.Unlock()
-}
-
 // stats counts the cameras being refreshed for GET /api/status.
-func (k *keeper) stats() (watched, late int, oldest time.Duration) {
+func (k *keeper) stats() (watched, late int, oldest time.Duration, rate float64) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	now := time.Now()
@@ -457,7 +406,7 @@ func (k *keeper) stats() (watched, late int, oldest time.Duration) {
 			oldest = max(oldest, now.Sub(s.at))
 		}
 	}
-	return watched, late, oldest
+	return watched, late, oldest, k.pace.rate
 }
 
 // close ends the requests under way and waits for them.

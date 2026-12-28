@@ -2238,9 +2238,12 @@ keeps the last one per camera, in memory only.
 #### Late pictures
 
 The gateway asks the NVR for pictures through one queue for all cameras and
-clients: at most five requests a second and three at once, the camera with
-the oldest picture first, four seconds for each, and a quick retry after a
-miss. A 429 answer pauses the queue for as long as it says. A camera is
+clients: evenly spaced, three at once at most, the camera with the oldest
+picture first, four seconds for each, and a quick retry after a miss. It
+starts at four requests a second; a 429 answer pauses it for as long as the
+answer says and halves the rate, which then grows back slowly to at most
+five. The camera list, the event feed and the start of a live view (which
+goes first) use the same budget. A camera is
 refreshed about every ten seconds until 30 seconds after the last request
 for it. A client that leaves does not end the request it waited for.
 

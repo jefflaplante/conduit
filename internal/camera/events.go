@@ -226,6 +226,9 @@ func (s *Service) followEvents() error {
 	d := websocket.Dialer{HandshakeTimeout: eventsHandshake, TLSClientConfig: s.tls.Clone()}
 	ctx, cancel := context.WithTimeout(s.ctx, eventsHandshake)
 	defer cancel()
+	if err := s.keep.turn(ctx, false); err != nil {
+		return err
+	}
 	conn, resp, err := d.DialContext(ctx, "ws"+strings.TrimPrefix(s.nvr.base, "http")+eventsPath,
 		http.Header{"X-API-KEY": []string{s.nvr.key}})
 	if resp != nil && resp.Body != nil {
@@ -234,7 +237,9 @@ func (s *Service) followEvents() error {
 	if err != nil {
 		switch {
 		case resp != nil && resp.StatusCode != http.StatusSwitchingProtocols:
-			if err := statusError(resp); causeOf(err) != CauseOther {
+			err := statusError(resp)
+			s.keep.answered(err)
+			if causeOf(err) != CauseOther {
 				return err
 			}
 			return &fault{cause: CauseOther, status: resp.StatusCode, detail: "no event feed"}

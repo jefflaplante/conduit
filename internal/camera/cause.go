@@ -42,6 +42,7 @@ type fault struct {
 	base   error // what errors.Is finds; nil is ErrUpstream
 	// retryAfter is how long a 429 or 503 asked to wait, 0 without word.
 	retryAfter time.Duration
+	limits     string // its rate-limit headers
 }
 
 func (f *fault) Unwrap() error {

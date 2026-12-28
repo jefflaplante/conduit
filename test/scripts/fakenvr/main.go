@@ -34,7 +34,8 @@ func main() {
 	fps := flag.Int("fps", 0, "frames per second of -clip (default: the built-in clip's)")
 	audio := flag.String("audio", "aac", "audio track of every camera: aac, opus, g711 or none")
 	count := flag.Int("cameras", 2, "number of cameras")
-	limit := flag.Int("limit", 0, "API requests a second before the fake answers 429 (0: no limit)")
+	limit := flag.Float64("limit", 0, "API requests a second before the fake answers 429 (0: no limit)")
+	burst := flag.Int("burst", 3, "how many requests of -limit may come at once")
 	hang := flag.Float64("hang", 0, "share of snapshot requests that hang, 0 to 1")
 	hangFor := flag.Duration("hang-for", 30*time.Second, "how long a hanging snapshot request is held")
 	fail := flag.Float64("fail", 0, "share of snapshot requests answered 500, 0 to 1")
@@ -86,7 +87,7 @@ func main() {
 	fmt.Printf("fake NVR: playing since %s\n", time.Now().Format(time.RFC3339Nano))
 	fmt.Printf("fake NVR: url %s  api key %s  rtsps %s\n", nvr.URL, nvr.APIKey, nvr.RTSPAddr())
 
-	nvr.SetRateLimit(*limit)
+	nvr.SetRateLimit(*limit, *burst)
 	if *hang > 0 || *fail > 0 {
 		nvr.SetFaults(func(string) cameratest.Fault {
 			switch v := rand.Float64(); {

@@ -31,9 +31,11 @@ type faults struct {
 	mu        sync.Mutex
 	byCamera  map[string]Fault
 	pick      func(id string) Fault
-	perSecond int
+	perSecond float64
+	burst     float64
+	tokens    float64
+	filled    time.Time
 	limited   int64
-	recent    []time.Time
 	feeds     map[*websocket.Conn]struct{}
 	event     int
 }
@@ -57,12 +59,13 @@ func (n *NVR) SetFaults(pick func(id string) Fault) {
 	n.faults.pick = pick
 }
 
-// SetRateLimit answers 429 to API requests beyond perSecond in any one
-// second. 0 is no limit.
-func (n *NVR) SetRateLimit(perSecond int) {
+// SetRateLimit answers 429 to API requests beyond perSecond, of which
+// burst may come at once. 0 is no limit.
+func (n *NVR) SetRateLimit(perSecond float64, burst int) {
 	n.faults.mu.Lock()
 	defer n.faults.mu.Unlock()
-	n.faults.perSecond, n.faults.recent = perSecond, nil
+	f := &n.faults
+	f.perSecond, f.burst, f.tokens, f.filled = perSecond, float64(max(burst, 1)), float64(max(burst, 1)), time.Now()
 }
 
 // RateLimited is how many requests were answered 429 by the rate limit.
@@ -81,14 +84,13 @@ func (n *NVR) overRate() bool {
 		return false
 	}
 	now := time.Now()
-	for len(f.recent) > 0 && now.Sub(f.recent[0]) >= time.Second {
-		f.recent = f.recent[1:]
-	}
-	if len(f.recent) >= f.perSecond {
+	f.tokens = min(f.burst, f.tokens+now.Sub(f.filled).Seconds()*f.perSecond)
+	f.filled = now
+	if f.tokens < 1 {
 		f.limited++
 		return true
 	}
-	f.recent = append(f.recent, now)
+	f.tokens--
 	return false
 }
 

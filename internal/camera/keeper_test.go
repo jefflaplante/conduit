@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -137,7 +138,7 @@ func TestRequestsArePaced(t *testing.T) {
 		now.Add(-1)
 		return cameratest.SampleJPEG()
 	}})
-	nvr.SetRateLimit(6)
+	nvr.SetRateLimit(6, 1)
 	svc := newService(t, nvr, nil)
 	var wg sync.WaitGroup
 	for _, c := range manyCameras(12) {
@@ -153,6 +154,66 @@ func TestRequestsArePaced(t *testing.T) {
 	if peak.Load() > 3 || nvr.RateLimited() != 0 {
 		t.Fatalf("peak %d at once and %d refused, want at most 3 and none", peak.Load(), nvr.RateLimited())
 	}
+}
+
+// A console with a lower limit than the first guess: the rate is found, and
+// every camera keeps its picture current meanwhile.
+func TestThePaceFindsTheConsolesLimit(t *testing.T) {
+	t.Parallel()
+	var log lockedBuffer
+	nvr := startWith(t, cameratest.Options{Cameras: manyCameras(6)})
+	nvr.SetRateLimit(2, 2)
+	svc := newService(t, nvr, func(o *camera.Options) { o.Logger = slog.New(slog.NewTextHandler(&log, nil)) })
+	end := time.Now().Add(20 * time.Second)
+	var wg sync.WaitGroup
+	var worst atomic.Int64
+	for _, c := range manyCameras(6) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for time.Now().Before(end) {
+				p, err := svc.Picture(context.Background(), c.ID, anyAge)
+				if err != nil {
+					if time.Until(end) < 10*time.Second {
+						t.Errorf("%s: %v", c.ID, err)
+					}
+				} else if age := int64(time.Since(p.At)); age > worst.Load() {
+					worst.Store(age)
+				}
+				time.Sleep(3 * time.Second)
+			}
+		}()
+	}
+	wg.Wait()
+	if n := nvr.RateLimited(); n == 0 || n > 6 {
+		t.Errorf("%d requests refused, want a few until the rate is found", n)
+	}
+	if w := time.Duration(worst.Load()); w > 20*time.Second {
+		t.Errorf("the oldest picture was %v", w)
+	}
+	if out := log.String(); !strings.Contains(out, "limits requests") || !strings.Contains(out, "rate_now=2") {
+		t.Errorf("the log does not say the rate: %s", out)
+	}
+	if st := svc.Stats(); st.Rate <= 0 || st.Rate > 3 {
+		t.Errorf("rate = %v", st.Rate)
+	}
+}
+
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (l *lockedBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
 }
 
 func TestA429PausesTheWholeQueue(t *testing.T) {

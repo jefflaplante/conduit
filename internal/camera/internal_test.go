@@ -128,3 +128,54 @@ func TestDetectionsFromTheFeed(t *testing.T) {
 		t.Error("a detection is under way without a feed")
 	}
 }
+
+func TestPace(t *testing.T) {
+	var p pace
+	now := time.Unix(1_800_000_000, 0)
+	p.take(now)
+	if p.rate != paceStart || !p.gate().Equal(now.Add(250*time.Millisecond)) {
+		t.Fatalf("first request: rate %v, next %v", p.rate, p.gate().Sub(now))
+	}
+	if w := p.refuse(now, errPaused); w != pauseFirst || p.rate != 2 {
+		t.Fatalf("a 429: pause %v rate %v", w, p.rate)
+	}
+	// The answers of requests already on their way are the same news.
+	p.refuse(now.Add(300*time.Millisecond), errPaused)
+	if p.rate != 2 || p.pauses != 1 {
+		t.Fatalf("a second 429 of the same moment: rate %v", p.rate)
+	}
+	if w := p.refuse(now.Add(3*time.Second), &fault{cause: CauseRateLimited, retryAfter: 7 * time.Second}); w != 7*time.Second || p.rate != 1 {
+		t.Fatalf("Retry-After: pause %v rate %v", w, p.rate)
+	}
+	for i := range 20 {
+		p.refuse(now.Add(time.Duration(i+10)*time.Second), errPaused)
+	}
+	if p.rate != paceMin {
+		t.Fatalf("floor: rate %v", p.rate)
+	}
+	if w := p.refuse(now.Add(time.Minute), &fault{cause: CauseRateLimited, retryAfter: time.Hour}); w != pauseMax {
+		t.Fatalf("Retry-After is not bounded: %v", w)
+	}
+	at := now.Add(time.Hour)
+	for range 3 {
+		at = at.Add(paceEvery)
+		p.take(at)
+	}
+	if p.rate < 0.69 || p.rate > 1.11 {
+		t.Fatalf("grows slowly: rate %v", p.rate)
+	}
+	for range 2000 {
+		at = at.Add(paceProbe)
+		p.take(at)
+	}
+	if p.rate != paceMax {
+		t.Fatalf("ceiling: rate %v", p.rate)
+	}
+}
+
+func TestLimitHeadersNameOnlyTheLimit(t *testing.T) {
+	h := http.Header{"X-Ratelimit-Limit": {"10"}, "Ratelimit-Reset": {"3"}, "Set-Cookie": {"secret"}, "X-Request-Id": {"abc"}}
+	if got := limitHeaders(h); got != "ratelimit-reset=3 x-ratelimit-limit=10" {
+		t.Errorf("headers = %q", got)
+	}
+}

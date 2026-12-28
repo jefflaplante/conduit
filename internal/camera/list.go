@@ -166,15 +166,13 @@ func (s *Service) fetchList(flight chan struct{}) {
 func (s *Service) askList() ([]Camera, error) {
 	turn, cancel := context.WithTimeout(s.ctx, listTimeout)
 	defer cancel()
-	if err := s.keep.turn(turn); err != nil {
+	if err := s.keep.turn(turn, false); err != nil {
 		return nil, err
 	}
 	ctx, cancel := context.WithTimeout(s.ctx, listTimeout)
 	defer cancel()
 	cams, err := s.nvr.cameras(ctx)
-	if causeOf(err) == CauseRateLimited {
-		s.keep.limited(err)
-	}
+	s.keep.answered(err)
 	return cams, err
 }
 
@@ -244,6 +242,7 @@ type Stats struct {
 	Watched int // refreshed now because somebody looks at them
 	Late    int // of them, the last request brought no picture
 	Oldest  time.Duration
+	Rate    float64 // requests a second allowed now, 0 before the first
 	Console Console
 	Asked   bool // the console was asked at least once
 	Events  bool // the detection feed is connected
@@ -262,9 +261,19 @@ func (s *Service) Stats() Stats {
 	st.Asked = s.list.cams != nil || s.list.err != nil
 	st.Console = s.consoleLocked()
 	s.listMu.Unlock()
-	st.Watched, st.Late, st.Oldest = s.keep.stats()
+	st.Watched, st.Late, st.Oldest, st.Rate = s.keep.stats()
 	st.Events = s.events.connected()
 	return st
+}
+
+// noteRefused logs a 429 with everything that tells the console's limit.
+func (s *Service) noteRefused(err error, wait time.Duration, before, now float64) {
+	var f *fault
+	if !errors.As(err, &f) {
+		return
+	}
+	s.log.Warn("camera: the camera system limits requests", "cause", CauseRateLimited.String(),
+		"retry_after", f.retryAfter, "limit_headers", f.limits, "pause", wait, "rate_before", before, "rate_now", now)
 }
 
 // noteSnapshot counts one snapshot request by how it ended and logs a
@@ -278,7 +287,7 @@ func (s *Service) noteSnapshot(id string, err error, fails int) {
 	if err == nil {
 		return
 	}
-	if cause == CauseRateLimited || fails%10 == 1 {
+	if cause != CauseRateLimited && fails%10 == 1 { // a 429 is logged by noteRefused
 		s.log.Warn("camera: no snapshot", "camera", id, "cause", cause.String(), "failures", fails, "error", err)
 	}
 	if cause != CauseAuth && cause != CauseRateLimited && !errors.Is(err, ErrNotFound) {

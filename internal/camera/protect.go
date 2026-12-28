@@ -73,7 +73,7 @@ func statusError(resp *http.Response) error {
 	case code == http.StatusUnauthorized || code == http.StatusForbidden:
 		return &fault{cause: CauseAuth, status: code, detail: "the API key was refused"}
 	case code == http.StatusTooManyRequests:
-		return &fault{cause: CauseRateLimited, status: code, detail: "too many requests", retryAfter: retryAfter(resp.Header.Get("Retry-After"), time.Now())}
+		return &fault{cause: CauseRateLimited, status: code, detail: "too many requests", retryAfter: retryAfter(resp.Header.Get("Retry-After"), time.Now()), limits: limitHeaders(resp.Header)}
 	case code >= 500:
 		return &fault{cause: CauseServerError, status: code, detail: "server error"}
 	default:
@@ -181,8 +181,8 @@ func (p *protect) snapshot(ctx context.Context, id string) ([]byte, error) {
 
 // streamURL returns the camera's RTSPS address for quality. The NVR keeps
 // such streams once made, so one is created only when none exists yet;
-// created says so.
-func (p *protect) streamURL(ctx context.Context, id, quality string) (url string, created bool, err error) {
+// created says so. turn is waited for before each request.
+func (p *protect) streamURL(ctx context.Context, id, quality string, turn func(context.Context) error) (url string, created bool, err error) {
 	read := func(resp *http.Response) (string, error) {
 		defer resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {
@@ -197,6 +197,9 @@ func (p *protect) streamURL(ctx context.Context, id, quality string) (url string
 		}
 		return "", nil
 	}
+	if err := turn(ctx); err != nil {
+		return "", false, err
+	}
 	resp, err := p.do(ctx, http.MethodGet, "/cameras/"+id+"/rtsps-stream", nil, "application/json")
 	if err != nil {
 		return "", false, err
@@ -205,6 +208,9 @@ func (p *protect) streamURL(ctx context.Context, id, quality string) (url string
 		return "", false, err
 	}
 	if url == "" {
+		if err := turn(ctx); err != nil {
+			return "", false, err
+		}
 		body, _ := json.Marshal(map[string][]string{"qualities": {quality}})
 		resp, err = p.do(ctx, http.MethodPost, "/cameras/"+id+"/rtsps-stream", body, "application/json")
 		if err != nil {

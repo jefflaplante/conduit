@@ -317,6 +317,9 @@ func (g *Gateway) camerasCheck() (hoststat.Check, bool) {
 		c.State = hoststat.Warn
 		notes = append(notes, fmt.Sprintf("%d without a new picture", st.Late))
 	}
+	if st.Rate > 0 {
+		notes = append(notes, fmt.Sprintf("at most %.1f requests/s", st.Rate))
+	}
 	if !st.Events {
 		notes = append(notes, "detections not connected")
 	}
