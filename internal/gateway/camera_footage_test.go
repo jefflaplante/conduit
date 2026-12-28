@@ -179,7 +179,7 @@ func TestFootageInTheStatusCheck(t *testing.T) {
 	gw.cameras = svc
 	_, _ = svc.Cameras(t.Context())
 	_, _ = svc.Footage().Cameras(t.Context())
-	if c, _ := gw.camerasCheck(); c.State != hoststat.Warn || !strings.Contains(c.Detail, "refuses the user") {
+	if c, _ := gw.camerasCheck(); c.State != hoststat.Warn || !strings.Contains(c.Detail, "refuses the sign-in") {
 		t.Errorf("check says %v %q", c.State, c.Detail)
 	}
 }

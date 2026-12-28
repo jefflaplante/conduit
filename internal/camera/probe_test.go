@@ -120,7 +120,9 @@ func TestProbeSaysHowExportsJoin(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := regexp.MustCompile(`repeats the first's last ([\d.]+) s \(they are [\d.]+ s and ([\d.]+) s longer`).FindStringSubmatch(out)
-	if m == nil || m[1] != m[2] || !strings.Contains(out, "in a smaller size: 400") || !strings.Contains(out, "as a time-lapse: 200") || !strings.Contains(out, "of a detection: 200") {
+	// The second export may happen to begin at a keyframe: nothing repeats.
+	even := strings.Contains(out, "s and 0.00 s longer than asked)") && strings.Contains(out, "repeats none of the first's pictures")
+	if !(even || (m != nil && m[1] == m[2])) || !strings.Contains(out, "in a smaller size: 400") || !strings.Contains(out, "as a time-lapse: 200") || !strings.Contains(out, "of a detection: 200") {
 		t.Errorf("%q in\n%s", m, out)
 	}
 }

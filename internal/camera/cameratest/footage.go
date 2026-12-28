@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -32,6 +33,8 @@ type Footage struct {
 	// Status answers every request for this path's last word with a status
 	// ("events", "thumbnail", "recording-snapshot", "export", "cameras").
 	Status map[string]int
+	// Deny is the status to refuse a request with, 0 for none.
+	Deny func(path string, query url.Values) int
 	// Recording, when set, is what exports and stills are parts of.
 	Recording *Recording
 	// Oldest is when the recordings begin (zero: 250 hours ago).
@@ -102,7 +105,11 @@ func (n *NVR) serveFootage(w http.ResponseWriter, r *http.Request) bool {
 		return true
 	}
 	parts := strings.Split(path, "/")
-	if status := f.Status[parts[len(parts)-1]]; status != 0 {
+	status := f.Status[parts[len(parts)-1]]
+	if f.Deny != nil && status == 0 {
+		status = f.Deny(path, r.URL.Query())
+	}
+	if status != 0 {
 		http.Error(w, `{"error":"synthetic"}`, status)
 		return true
 	}

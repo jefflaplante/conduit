@@ -270,8 +270,10 @@ func (g *Gateway) footageError(w http.ResponseWriter, r *http.Request, err error
 		status = http.StatusTooEarly
 	case errors.Is(err, camera.ErrSuperseded):
 		status = http.StatusConflict
-	case errors.Is(err, camera.ErrBusy), errors.Is(err, camera.ErrClosed), errors.Is(err, camera.ErrFootageRefused):
+	case errors.Is(err, camera.ErrBusy), errors.Is(err, camera.ErrClosed), errors.Is(err, camera.ErrFootageRefused), errors.Is(err, camera.ErrFootageNoRight):
 		status = http.StatusServiceUnavailable
+	case errors.Is(err, camera.ErrFootageDenied):
+		status = http.StatusForbidden
 	case r.Context().Err() != nil:
 		return // the client went away
 	default:

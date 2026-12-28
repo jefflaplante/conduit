@@ -209,7 +209,7 @@ func (f *Footage) Clip(ctx context.Context, id, quality string, from, to time.Ti
 	c := &Clip{file: file, free: free}
 	f.mu.Lock()
 	channel := channelOf(quality)
-	if f.noSmall {
+	if f.noSmall[id] {
 		channel = 0
 	}
 	f.mu.Unlock()

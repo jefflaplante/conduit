@@ -9,8 +9,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -395,13 +397,167 @@ func TestFootageOverTheLimit(t *testing.T) {
 	}
 }
 
+func signIns(nvr *cameratest.NVR) int {
+	return strings.Count(strings.Join(nvr.Asked(), "\n"), "/api/auth/login")
+}
+
+// One thing the user may not see does not take the rest away, whichever of
+// the two refusals the console uses for it.
+func TestFootageRefusedInPart(t *testing.T) {
+	const other = "cam0000000000000000000002"
+	for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden} {
+		nvr, f := footageNVR(t, cameratest.Recording{}, func(f *cameratest.Footage) {
+			f.Deny = func(path string, q url.Values) int {
+				if strings.HasSuffix(path, "/thumbnail") || strings.Contains(path, other) || q.Get("camera") == other {
+					return status
+				}
+				return 0
+			}
+		})
+		var log bytes.Buffer
+		f.log = slog.New(slog.NewTextHandler(&log, nil))
+		at := time.Now().Add(-time.Hour)
+		for range 3 {
+			if _, err := f.Thumbnail(t.Context(), "event0000000000000000001"); !errors.Is(err, ErrFootageDenied) {
+				t.Errorf("%d thumbnail: %v", status, err)
+			}
+		}
+		if _, _, err := f.Still(t.Context(), other, at, 640, ""); !errors.Is(err, ErrFootageDenied) {
+			t.Errorf("%d still: %v", status, err)
+		}
+		for _, quality := range []string{"high", "medium"} {
+			if _, err := f.export(t.Context(), other, quality, at, at.Add(10*time.Second), clipLimit); !errors.Is(err, ErrFootageDenied) {
+				t.Errorf("%d export: %v", status, err)
+			}
+		}
+		if _, _, err := f.Still(t.Context(), recCam, at, 640, ""); err != nil {
+			t.Errorf("%d the other camera: %v", status, err)
+		}
+		if _, err := f.export(t.Context(), recCam, "medium", at, at.Add(10*time.Second), clipLimit); err != nil {
+			t.Errorf("%d the other camera: %v", status, err)
+		}
+		if f.State() != "ok" || signIns(nvr) != 1 {
+			t.Errorf("%d: state %s, %d sign-ins", status, f.State(), signIns(nvr))
+		}
+		if n := strings.Count(log.String(), "request=thumbnail"); n != 1 || !strings.Contains(log.String(), fmt.Sprintf(`request="export, channel 0" status=%d`, status)) {
+			t.Errorf("%d: %d lines for thumbnails in\n%s", status, n, &log)
+		}
+		if strings.Contains(log.String(), "event0000") || strings.Contains(log.String(), "cam0000") {
+			t.Errorf("an id in\n%s", &log)
+		}
+	}
+}
+
+// Where the user may not export the smaller size, the full one is played.
+func TestFootageSmallSizeRefused(t *testing.T) {
+	nvr, f := footageNVR(t, cameratest.Recording{}, func(f *cameratest.Footage) {
+		f.Deny = func(path string, q url.Values) int {
+			if path == "video/export" && q.Get("channel") != "0" {
+				return http.StatusForbidden
+			}
+			return 0
+		}
+	})
+	at := time.Now().Add(-time.Hour)
+	c, err := f.Clip(t.Context(), recCam, "medium", at, at.Add(10*time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Close()
+	for i := range 4 {
+		from := at.Add(time.Duration(i) * time.Minute)
+		if _, err := f.export(t.Context(), recCam, "medium", from, from.Add(10*time.Second), clipLimit); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Asked for by the clip and twice more, then no longer.
+	small := 0
+	for _, r := range nvr.Asked() {
+		if strings.Contains(r, "video/export") && !strings.Contains(r, "channel=0") {
+			small++
+		}
+	}
+	if small != 3 || f.State() != "ok" {
+		t.Errorf("%d requests for the small size, state %s", small, f.State())
+	}
+}
+
+// Many requests at once when the session has run out: one sign-in, and
+// nobody is taken for refused.
+func TestFootageSessionEndsUnderMany(t *testing.T) {
+	nvr, f := footageNVR(t, cameratest.Recording{}, nil)
+	if _, err := f.Cameras(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for round := range 10 {
+		f.mu.Lock()
+		f.signed = f.signed.Add(-time.Hour)
+		f.mu.Unlock()
+		nvr.ExpireSession()
+		before := signIns(nvr)
+		got := make(chan error, 12)
+		for i := range 12 {
+			go func() {
+				_, _, err := f.Still(t.Context(), recCam, time.Now().Add(-time.Duration(round*12+i+60)*time.Minute), 640, "")
+				got <- err
+			}()
+		}
+		for range 12 {
+			if err := <-got; err != nil {
+				t.Errorf("round %d: %v", round, err)
+			}
+		}
+		if n := signIns(nvr) - before; n != 1 || f.State() != "ok" {
+			t.Errorf("round %d: %d sign-ins, state %s", round, n, f.State())
+		}
+	}
+}
+
+// A late answer of an old session does not spoil the new one.
+func TestPrivateAPIKeepsSessionsApart(t *testing.T) {
+	p, err := newPrivateAPI("https://192.0.2.1", true, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := p.session
+	p.forget()
+	p.cookies["TOKEN"] = "new"
+	p.keepSession(&http.Response{Header: http.Header{"Set-Cookie": {"TOKEN=old"}, "X-Csrf-Token": {"old"}}}, old)
+	if p.cookies["TOKEN"] != "new" || p.csrf != "" {
+		t.Errorf("%v %q", p.cookies, p.csrf)
+	}
+	p.keepSession(&http.Response{Header: http.Header{"Set-Cookie": {"TOKEN=newer"}}}, p.session)
+	if p.cookies["TOKEN"] != "newer" {
+		t.Errorf("%v", p.cookies)
+	}
+}
+
+// A session refused although the sign-in was good: no storm of sign-ins,
+// and another try soon.
+func TestFootageSessionRefused(t *testing.T) {
+	nvr, f := footageNVR(t, cameratest.Recording{}, func(f *cameratest.Footage) { f.Status = map[string]int{"cameras": 401} })
+	for range 4 {
+		if _, err := f.Cameras(t.Context()); !errors.Is(err, ErrFootageRefused) {
+			t.Fatalf("got %v", err)
+		}
+	}
+	if signIns(nvr) != 1 || f.State() != "refused" {
+		t.Errorf("%d sign-ins, %s", signIns(nvr), f.State())
+	}
+	nvr.SetFootage(cameratest.Footage{Username: "viewer", Password: "synthetic-word", Recording: &cameratest.Recording{}})
+	f.now = func() time.Time { return time.Now().Add(rejectedFirst + time.Second) }
+	if _, err := f.Cameras(t.Context()); err != nil || f.State() != "ok" {
+		t.Errorf("later: %v, %s", err, f.State())
+	}
+}
+
 func TestFootageInANewShape(t *testing.T) {
 	nvr, f := footageNVR(t, cameratest.Recording{}, func(f *cameratest.Footage) { f.Status = map[string]int{"cameras": 500} })
 	if _, err := f.Cameras(t.Context()); err == nil {
 		t.Error("no error")
 	}
 	nvr.SetFootage(cameratest.Footage{Username: "viewer", Password: "synthetic-word", Status: map[string]int{"cameras": 403}})
-	if _, err := f.Cameras(t.Context()); !errors.Is(err, ErrFootageRefused) || f.State() != "refused" {
+	if _, err := f.Cameras(t.Context()); !errors.Is(err, ErrFootageNoRight) || f.State() != "no_right" {
 		t.Errorf("%v, %s", err, f.State())
 	}
 }

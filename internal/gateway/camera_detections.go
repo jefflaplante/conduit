@@ -106,7 +106,7 @@ func (g *Gateway) handleDetections(w http.ResponseWriter, r *http.Request, rest 
 		case errors.Is(err, detections.ErrNotFound):
 			writeJSONError(w, http.StatusNotFound, "there is no picture of this detection")
 			return
-		case errors.Is(err, camera.ErrFootageRefused), errors.Is(err, camera.ErrUpstream):
+		case errors.Is(err, camera.ErrFootageRefused), errors.Is(err, camera.ErrFootageNoRight), errors.Is(err, camera.ErrFootageDenied), errors.Is(err, camera.ErrUpstream):
 			g.footageError(w, r, err)
 			return
 		case err != nil:

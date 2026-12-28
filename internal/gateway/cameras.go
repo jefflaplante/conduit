@@ -382,7 +382,10 @@ func (g *Gateway) camerasCheck() (hoststat.Check, bool) {
 			notes = append(notes, fmt.Sprintf("recorded video on, %d playing", f.Playing()))
 		case "refused":
 			c.State = hoststat.Warn
-			notes = append(notes, "recorded video: the camera system refuses the user (cameras.username)")
+			notes = append(notes, "recorded video: the camera system refuses the sign-in of the user (cameras.username, cameras.password)")
+		case "no_right":
+			c.State = hoststat.Warn
+			notes = append(notes, "recorded video: the user is let in, but has no right to see the cameras (its role in the camera system)")
 		case "unreadable":
 			c.State = hoststat.Warn
 			notes = append(notes, "recorded video: the camera system answers in a new way (conduit cameras probe shows which part)")

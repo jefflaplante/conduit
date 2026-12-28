@@ -45,6 +45,7 @@ type privateAPI struct {
 	mu       sync.Mutex
 	cookies  map[string]string
 	csrf     string
+	session  int // counts sessions, so late answers of an old one are told apart
 	requests int
 }
 
@@ -95,6 +96,7 @@ func newPrivateAPI(address string, insecure bool, caFile string) (*privateAPI, e
 func (p *privateAPI) forget() {
 	p.mu.Lock()
 	p.cookies, p.csrf = map[string]string{}, ""
+	p.session++
 	p.mu.Unlock()
 }
 
@@ -127,6 +129,7 @@ func (p *privateAPI) do(ctx context.Context, method, path string, query url.Valu
 		req.Header.Set("X-CSRF-Token", p.csrf)
 	}
 	p.requests++
+	session := p.session
 	p.mu.Unlock()
 	began := time.Now()
 	resp, err := p.http.Do(req)
@@ -135,18 +138,7 @@ func (p *privateAPI) do(ctx context.Context, method, path string, query url.Valu
 	}
 	defer resp.Body.Close()
 	a.Status, a.Header = resp.StatusCode, resp.Header
-	p.mu.Lock()
-	for _, c := range resp.Cookies() {
-		if c.Value != "" {
-			p.cookies[c.Name] = c.Value
-		}
-	}
-	for _, h := range []string{"X-CSRF-Token", "X-Updated-CSRF-Token"} {
-		if v := resp.Header.Get(h); v != "" {
-			p.csrf = v
-		}
-	}
-	p.mu.Unlock()
+	p.keepSession(resp, session)
 	first := make([]byte, 1)
 	n, err := io.ReadFull(resp.Body, first)
 	a.FirstByte = time.Since(began)
@@ -174,6 +166,26 @@ func (p *privateAPI) do(ctx context.Context, method, path string, query url.Valu
 		return a, plainFailure(ctx, err)
 	}
 	return a, nil
+}
+
+// keepSession takes over what an answer says about the session, unless the
+// request was made in one that has been replaced since.
+func (p *privateAPI) keepSession(resp *http.Response, session int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.session != session {
+		return
+	}
+	for _, c := range resp.Cookies() {
+		if c.Value != "" {
+			p.cookies[c.Name] = c.Value
+		}
+	}
+	for _, h := range []string{"X-CSRF-Token", "X-Updated-CSRF-Token"} {
+		if v := resp.Header.Get(h); v != "" {
+			p.csrf = v
+		}
+	}
 }
 
 func (p *privateAPI) get(ctx context.Context, path string, query url.Values, limit int64) (answer, error) {

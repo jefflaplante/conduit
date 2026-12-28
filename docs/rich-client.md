@@ -2496,7 +2496,7 @@ of the other camera requests, those of a person waiting first.
 
 | Route | |
 |---|---|
-| `GET /api/cameras/footage` | `{"state": "ok", "cameras": [{"id": "...", "from": 1767000000000, "always": true, "gaps": [{"from": ..., "to": ...}]}], "now": ..., "max_clip_ms": 300000}`. `from` is the oldest recording (0: none), `always` whether the camera records all the time, `gaps` what playback found missing. `state` is `ok`, `refused`, `no_answer` or `unreadable` |
+| `GET /api/cameras/footage` | `{"state": "ok", "cameras": [{"id": "...", "from": 1767000000000, "always": true, "gaps": [{"from": ..., "to": ...}]}], "now": ..., "max_clip_ms": 300000}`. `from` is the oldest recording (0: none), `always` whether the camera records all the time, `gaps` what playback found missing. `state` is `ok`, `refused` (the console does not take the sign-in), `no_right` (it takes it, but the user may not see the cameras), `no_answer` or `unreadable`. A client takes a value it does not know for `no_answer`. One recording, size or picture the user may not see changes none of this: that request alone answers 403 |
 | `POST /api/cameras/<id>/footage/play` | Starts a stream at a moment: `{"at": 1767000000000, "quality": "medium", "client": "a1b2"}`. `quality` is `high` (full size), `medium` or `low`; a console without smaller sizes gives the full one. `client` names the viewer: its new stream replaces its last one |
 | `GET /api/cameras/<id>/footage/play/<session>/index.m3u8` | The stream, HLS with fMP4 segments, and the files it names |
 | `DELETE /api/cameras/<id>/footage/play/<session>` | Ends it. It also ends 45 seconds after its last request (then 410) |

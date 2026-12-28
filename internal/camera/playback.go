@@ -281,7 +281,7 @@ func (p *Playback) run(at time.Time) {
 				p.finish(err)
 				return
 			}
-		case errors.Is(err, ErrFootageRefused), errors.Is(err, errUnreadable):
+		case errors.Is(err, ErrFootageRefused), errors.Is(err, ErrFootageNoRight), errors.Is(err, ErrFootageDenied), errors.Is(err, errUnreadable):
 			p.finish(err)
 			return
 		case err != nil:
@@ -365,7 +365,7 @@ func (p *Playback) search(from time.Time) (*movie, time.Time, time.Time, error) 
 	for range searchRequests {
 		p.f.mu.Lock()
 		most := searchSmall
-		if channelOf(p.quality) == 0 || p.f.noSmall {
+		if channelOf(p.quality) == 0 || p.f.noSmall[p.Camera] {
 			most = searchFull
 		}
 		p.f.mu.Unlock()
