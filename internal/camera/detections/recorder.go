@@ -420,5 +420,8 @@ func (r *Recorder) PrunePlan(ctx context.Context) (gone, stills int, err error) 
 	return gone, len(over), err
 }
 
+// Dir is where the stills are.
+func (r *Recorder) Dir() string { return r.opt.Dir }
+
 // Days is the retention in effect.
 func (r *Recorder) Days() int { return r.opt.Days }

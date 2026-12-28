@@ -62,6 +62,9 @@ func (g *Gateway) initFootage() {
 		}
 		return time.UnixMilli(at)
 	}
+	if rec.Dir() != "" {
+		f.StripRoot = rec.Dir()
+	}
 	f.Backfill(rec)
 }
 
@@ -152,6 +155,8 @@ type footageList struct {
 	Cameras []camera.RecordedCamera `json:"cameras"`
 	Now     int64                   `json:"now"`
 	MaxClip int64                   `json:"max_clip_ms"`
+	// Strip is how far apart the pictures of still?strip=1 are.
+	Strip int64 `json:"strip_ms"`
 }
 
 func (g *Gateway) listFootage(w http.ResponseWriter, r *http.Request, f *camera.Footage) {
@@ -159,7 +164,7 @@ func (g *Gateway) listFootage(w http.ResponseWriter, r *http.Request, f *camera.
 	if errors.Is(err, context.Canceled) {
 		return
 	}
-	out := footageList{State: f.State(), Cameras: list, Now: time.Now().UnixMilli(), MaxClip: camera.MaxClip.Milliseconds()}
+	out := footageList{State: f.State(), Cameras: list, Now: time.Now().UnixMilli(), MaxClip: camera.MaxClip.Milliseconds(), Strip: camera.StripStep.Milliseconds()}
 	if err != nil && out.State == "ok" {
 		out.State = "no_answer"
 	}
@@ -211,7 +216,13 @@ func (g *Gateway) footageStill(w http.ResponseWriter, r *http.Request, f *camera
 		return
 	}
 	width, _ := strconv.Atoi(q.Get("width"))
-	data, taken, err := f.Still(r.Context(), id, time.UnixMilli(at), width, viewerName(who, q.Get("client")))
+	var data []byte
+	var taken time.Time
+	if q.Get("strip") == "1" {
+		data, taken, err = f.StripStill(r.Context(), id, time.UnixMilli(at))
+	} else {
+		data, taken, err = f.Still(r.Context(), id, time.UnixMilli(at), width, viewerName(who, q.Get("client")))
+	}
 	if err != nil {
 		g.footageError(w, r, err)
 		return

@@ -276,16 +276,28 @@ func (g *Gateway) sweepDetections(ctx context.Context, dryRun bool) housekeeping
 	if rec == nil {
 		return housekeeping.Result{OK: true, Summary: "detections are not stored"}
 	}
-	const what = "%s %d detections older than %d days and %d stills over the size limit"
+	const what = "%s %d detections older than %d days, %d stills over the size limit and %d small pictures of recordings"
+	strip := func() (int, error) {
+		if f := g.footage(); f != nil {
+			return f.PruneStrip(time.UnixMilli(rec.Cutoff()), dryRun)
+		}
+		return 0, nil
+	}
 	if dryRun {
 		gone, stills, err := rec.PrunePlan(ctx)
 		if err != nil {
 			return failResult(err)
 		}
-		return housekeeping.Result{OK: true, Summary: fmt.Sprintf(what, "would delete", gone, rec.Days(), stills)}
+		small, err := strip()
+		if err != nil {
+			return failResult(err)
+		}
+		return housekeeping.Result{OK: true, Summary: fmt.Sprintf(what, "would delete", gone, rec.Days(), stills, small)}
 	}
 	gone, stills, err := rec.Prune(ctx)
-	res := housekeeping.Result{OK: err == nil, Err: err, Removed: len(gone), Summary: fmt.Sprintf(what, "deleted", len(gone), rec.Days(), stills)}
+	small, serr := strip()
+	err = errors.Join(err, serr)
+	res := housekeeping.Result{OK: err == nil, Err: err, Removed: len(gone), Summary: fmt.Sprintf(what, "deleted", len(gone), rec.Days(), stills, small)}
 	if len(gone) > 0 {
 		ids := make([]string, len(gone))
 		for i, id := range gone {

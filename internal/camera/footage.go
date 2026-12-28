@@ -39,6 +39,11 @@ type Footage struct {
 	// nil when nobody knows.
 	Next func(ctx context.Context, camera string, after time.Time) time.Time
 
+	// StripRoot is the directory the small pictures are kept under; empty
+	// keeps none.
+	StripRoot string
+	strips    chan struct{} // one is fetched at a time
+
 	signMu sync.Mutex // one sign-in at a time
 
 	mu                   sync.Mutex
@@ -122,7 +127,7 @@ func newFootage(ctx context.Context, opt Options, keep *keeper, logger *slog.Log
 	}
 	api.http.Timeout = clipTimeout // each request has a shorter one of its own
 	return &Footage{ctx: ctx, keep: keep, log: logger, api: api, user: opt.Username, pass: opt.Password, now: time.Now, fillFirst: backfillFirst, fillPause: backfillPause,
-		gaps: map[string][]Gap{}, refusals: map[refusal]bool{}, noSmall: map[string]bool{}, smallFails: map[string]int{}, sessions: map[string]*Playback{}, clips: make(chan struct{}, 1)}, nil
+		gaps: map[string][]Gap{}, refusals: map[refusal]bool{}, noSmall: map[string]bool{}, smallFails: map[string]int{}, sessions: map[string]*Playback{}, clips: make(chan struct{}, 1), strips: make(chan struct{}, 1)}, nil
 }
 
 // Footage is the console's recorded video, nil without a user for it.

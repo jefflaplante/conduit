@@ -2504,6 +2504,7 @@ of the other camera requests, those of a person waiting first.
 | `GET /api/cameras/<id>/footage/play/<session>/index.m3u8` | The stream, HLS with fMP4 segments, and the files it names |
 | `DELETE /api/cameras/<id>/footage/play/<session>` | Ends it. It also ends 45 seconds after its last request (then 410) |
 | `GET /api/cameras/<id>/footage/still?at=<ms>&width=640&client=a1b2` | A JPEG of that second, 320, 640 or 1280 wide. A newer request of the same `client` ends one that still waits with 409, so a client may ask while somebody scrubs |
+| `GET /api/cameras/<id>/footage/still?at=<ms>&strip=1` | A small JPEG (320 wide) of the quarter of an hour that `at` is in, for something to show at once while somebody scrubs; `X-Camera-Captured-At` is its moment. Offered where the list has `strip_ms`, their distance. It gives way to every other camera request and may take many seconds the first time, so ask for one after the other. The gateway keeps them under `camera-stills/strip`, which backups leave out, for as long as the detections and no longer than the recording |
 | `GET /api/cameras/<id>/footage/clip?from=<ms>&to=<ms>&quality=high` | The recording of up to 5 minutes as one MP4, its index first. It begins at the keyframe before `from`; `X-Camera-Captured-At` is when |
 
 `play` answers once the first pictures are there:

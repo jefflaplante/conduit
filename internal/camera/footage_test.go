@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -727,5 +728,87 @@ func TestReadMovieRefusesNonsense(t *testing.T) {
 	}
 	for n := range 40 {
 		_, _ = readMovie(io.NewSectionReader(bytes.NewReader(body), 0, int64(len(body)*n/40)), int64(len(body)*n/40))
+	}
+}
+
+// The small pictures of a day come from disk the second time, and go with
+// the recordings.
+func TestFootageStrip(t *testing.T) {
+	nvr, f := footageNVR(t, cameratest.Recording{}, nil)
+	f.StripRoot = filepath.Join(t.TempDir(), "camera-stills")
+	at := time.Now().Add(-5 * time.Hour)
+	stills := func() int { return strings.Count(strings.Join(nvr.Asked(), "\n"), "recording-snapshot") }
+	for range 3 {
+		data, taken, err := f.StripStill(t.Context(), recCam, at)
+		if err != nil || len(data) == 0 || !taken.Equal(at.Truncate(StripStep)) {
+			t.Fatalf("%v, taken %v", err, taken)
+		}
+	}
+	if stills() != 1 {
+		t.Errorf("%d requests", stills())
+	}
+	if _, _, err := f.StripStill(t.Context(), recCam, at.Add(-24*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.StripStill(t.Context(), recCam, time.Now().Add(StripStep)); !errors.Is(err, ErrTooRecent) {
+		t.Errorf("the future: %v", err)
+	}
+	if _, _, err := f.StripStill(t.Context(), "../x", at); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a path: %v", err)
+	}
+	entries, err := os.ReadDir(f.stripDir())
+	if err != nil || len(entries) != 2 {
+		t.Fatalf("%v %v", entries, err)
+	}
+	for _, path := range []string{f.StripRoot, f.stripDir(), filepath.Join(f.stripDir(), entries[0].Name())} {
+		if info, err := os.Stat(path); err != nil || info.Mode().Perm()&0o077 != 0 {
+			t.Errorf("%s: %v %v", path, info.Mode(), err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(f.stripDir(), "mine.txt"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cutoff := time.Now().Add(-10 * time.Hour)
+	for _, want := range []struct {
+		dry  bool
+		gone int
+	}{{true, 1}, {false, 1}, {false, 0}} {
+		if n, err := f.PruneStrip(cutoff, want.dry); n != want.gone || err != nil {
+			t.Errorf("dry %v: %d gone, %v", want.dry, n, err)
+		}
+	}
+	// The console has deleted the rest.
+	f.mu.Lock()
+	f.cams = []RecordedCamera{{ID: recCam, From: time.Now().UnixMilli()}}
+	f.mu.Unlock()
+	if n, err := f.PruneStrip(cutoff, false); n != 1 || err != nil {
+		t.Errorf("%d gone, %v", n, err)
+	}
+	if entries, _ := os.ReadDir(f.stripDir()); len(entries) != 1 {
+		t.Errorf("left: %v", entries)
+	}
+}
+
+// A small picture waits while others ask, but not for ever.
+func TestStripGivesWay(t *testing.T) {
+	_, f := footageNVR(t, cameratest.Recording{}, nil)
+	if _, err := f.Cameras(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() {
+		for f.keep.turn(ctx, true) == nil {
+		}
+	}()
+	time.Sleep(300 * time.Millisecond)
+	short, stop := context.WithTimeout(t.Context(), time.Second)
+	defer stop()
+	if err := f.keep.idle(short); err == nil {
+		t.Error("it did not wait for a person")
+	}
+	cancel()
+	if err := f.keep.idle(t.Context()); err != nil {
+		t.Error(err)
 	}
 }

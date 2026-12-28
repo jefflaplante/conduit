@@ -28,6 +28,7 @@ const (
 	paceEvery = 15 * time.Second
 	paceProbe = 2 * time.Minute
 	paceNear  = 0.8
+	paceIdle  = 4 * time.Second // the longest that idle waits
 
 	// pauseFirst is the pause after a 429 that names none, doubled each
 	// time up to pauseMax, which also bounds a Retry-After.
@@ -120,6 +121,30 @@ func (k *keeper) turn(ctx context.Context, urgent bool) error {
 		case <-t.C:
 		case <-ctx.Done():
 			t.Stop()
+			return ctx.Err()
+		}
+	}
+}
+
+// idle waits until nobody else wants a request: until one could have started
+// and none did for as long as one takes its turn. After paceIdle it goes
+// ahead anyway, so that something busy all the time does not keep it out.
+func (k *keeper) idle(ctx context.Context) error {
+	latest := time.Now().Add(paceIdle)
+	for {
+		k.mu.Lock()
+		now := time.Now()
+		rate := k.pace.rate
+		if rate == 0 {
+			rate = paceStart
+		}
+		at := k.pace.gate().Add(time.Duration(float64(time.Second) / rate))
+		urgent := k.pace.urgent > 0
+		k.mu.Unlock()
+		if !urgent && (!at.After(now) || now.After(latest)) {
+			return nil
+		}
+		if !pause(ctx, 50*time.Millisecond) {
 			return ctx.Err()
 		}
 	}

@@ -47,6 +47,7 @@ func main() {
 	user := flag.String("user", "", "local user of the unofficial API with recorded video (none: every sign-in is refused)")
 	pass := flag.String("pass", "", "that user's password")
 	late := flag.Duration("late", 0, "how much later than asked its stills and exports start")
+	stillTime := flag.Duration("still-time", 0, "the longest a still of the past takes; the shortest is half of it")
 	recorded := flag.Bool("recorded", false, "exports and stills are parts of one recording: the frame of -clip at a moment is that moment's number modulo its length")
 	hole := flag.Duration("hole", 0, "with -recorded, 3 minutes are missing this long ago (0: none)")
 	oneSize := flag.Bool("one-size", false, "with -recorded, exports come in full size only")
@@ -106,7 +107,7 @@ func main() {
 	fmt.Printf("fake NVR: playing since %s\n", time.Now().Format(time.RFC3339Nano))
 	fmt.Printf("fake NVR: url %s  api key %s  rtsps %s\n", nvr.URL, nvr.APIKey, nvr.RTSPAddr())
 
-	footage := cameratest.Footage{Username: *user, Password: *pass, Late: *late, Events: cameratest.PastEvents(opt.Cameras, 150, 7*time.Minute)}
+	footage := cameratest.Footage{Username: *user, Password: *pass, Late: *late, StillTime: stillTook(*stillTime), Events: cameratest.PastEvents(opt.Cameras, 150, 7*time.Minute)}
 	if *recorded {
 		footage.Recording = &cameratest.Recording{OneSize: *oneSize}
 		if *hole > 0 {
@@ -236,4 +237,12 @@ func clockJPEG(id string, now time.Time, scale int) []byte {
 	var buf bytes.Buffer
 	_ = jpeg.Encode(&buf, img, &jpeg.Options{Quality: 80})
 	return buf.Bytes()
+}
+
+// stillTook spreads the time a still takes between half of longest and all.
+func stillTook(longest time.Duration) func() time.Duration {
+	if longest <= 0 {
+		return nil
+	}
+	return func() time.Duration { return longest/2 + rand.N(longest/2) } //nolint:gosec // a test program
 }

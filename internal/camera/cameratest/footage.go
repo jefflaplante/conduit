@@ -41,6 +41,8 @@ type Footage struct {
 	Oldest time.Time
 	// SlowFirst is how long the first page of events takes.
 	SlowFirst time.Duration
+	// StillTime is how long a still takes, nil for no time.
+	StillTime func() time.Duration
 }
 
 // Event is one past event of a camera.
@@ -130,6 +132,9 @@ func (n *NVR) serveFootage(w http.ResponseWriter, r *http.Request) bool {
 		if !ok {
 			http.Error(w, `{"error":"ts"}`, http.StatusBadRequest)
 			return true
+		}
+		if f.StillTime != nil {
+			time.Sleep(f.StillTime())
 		}
 		if !f.NoClock {
 			w.Header().Set("Last-Modified", at.Add(f.Late).UTC().Format(http.TimeFormat))

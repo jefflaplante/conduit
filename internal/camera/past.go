@@ -110,7 +110,7 @@ func (f *Footage) Still(ctx context.Context, id string, at time.Time, width int,
 		c.flight[key] = fl
 		c.mu.Unlock()
 
-		fl.data, fl.err = f.fetchStill(ctx, key)
+		fl.data, fl.err = f.fetchStill(ctx, key, true)
 		if ctx.Err() != nil {
 			fl.err = context.Cause(ctx)
 		}
@@ -130,10 +130,10 @@ func (f *Footage) Still(ctx context.Context, id string, at time.Time, width int,
 	}
 }
 
-func (f *Footage) fetchStill(ctx context.Context, key pastKey) ([]byte, error) {
+func (f *Footage) fetchStill(ctx context.Context, key pastKey, urgent bool) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, pastTimeout)
 	defer cancel()
-	a, err := f.ask(ctx, "cameras/"+key.camera+"/recording-snapshot", url.Values{"ts": {queryTime(time.UnixMilli(key.at))}}, pictureLimit, true)
+	a, err := f.ask(ctx, "cameras/"+key.camera+"/recording-snapshot", url.Values{"ts": {queryTime(time.UnixMilli(key.at))}}, pictureLimit, urgent)
 	if err != nil {
 		return nil, err
 	}
