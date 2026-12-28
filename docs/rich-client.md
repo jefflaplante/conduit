@@ -2484,8 +2484,11 @@ and the `cameras` line of `GET /api/status` says so.
 1. On the console, add a local user that may only view, without a second
    factor.
 2. Put its password in the gateway's `secrets_file`, such as
-   `UNVR_PASSWORD=...`, and set `cameras.username` and `cameras.password`
-   (`"${UNVR_PASSWORD}"`).
+   `UNVR_PASSWORD='...'`, and set `cameras.username` and `cameras.password`
+   (`"${UNVR_PASSWORD}"`). Keep the single quotes: without them systemd, a
+   shell and the gateway read a backslash, `$` or `#` differently, and
+   `conduit cameras probe` may sign in where the service is refused. Write no
+   `export` in front: the gateway and systemd skip such a line.
 3. Restart the gateway. `gateway_info.supports` then lists
    `cameras.footage.v1` wherever it lists `cameras.events.v1`: for the
    owner, and for a member with the recordings switch.
