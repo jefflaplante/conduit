@@ -198,9 +198,10 @@ func (g *Gateway) handleSurfaceSheetOpen(ctx context.Context, client *Client, ms
 	ts.dirty[id] = true
 	ts.mu.Unlock()
 
-	// Drawn now, with anything else waiting, so the answer holds the
+	// Drawn now, whatever else is being drawn, so the answer holds the
 	// sheet as it stands. A view that fails is drawn as a short note.
-	g.drawDirtyPluginTiles(ctx)
+	start := time.Now()
+	g.drawPluginTileNow(ctx, id)
 	sw, ok := g.surface.HomeWidget(id)
 	if !ok {
 		g.releaseSheet(client.ID, id)
@@ -221,7 +222,7 @@ func (g *Gateway) handleSurfaceSheetOpen(ctx context.Context, client *Client, ms
 	if len(op.ItemStates) > 0 {
 		res.ItemStates, _ = json.Marshal(op.ItemStates)
 	}
-	g.logger.Info("plugin sheet opened", "component", "plugins", "client_id", client.ID, "sheet", id, "from", msg.WidgetID)
+	g.logger.Info("plugin sheet opened", "component", "plugins", "client_id", client.ID, "sheet", id, "from", msg.WidgetID, "ms", time.Since(start).Milliseconds())
 	g.sendSheetResult(client, res)
 }
 
@@ -255,8 +256,7 @@ func (g *Gateway) releaseSheet(clientID, id string) {
 		return
 	}
 	// A draw in flight may be writing it: wait, then remove what is there.
-	ts.drawMu.Lock()
-	defer ts.drawMu.Unlock()
+	defer ts.lockDraw(id)()
 	ts.mu.Lock()
 	_, reopened := ts.sheets[id]
 	ts.mu.Unlock()

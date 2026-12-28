@@ -138,7 +138,7 @@ func (g *Gateway) runItemPlugin(ctx context.Context, e itemEntry) error {
 	// so a row that stays (effect keep, with its pending_icon) goes from
 	// its waiting look straight to the new one.
 	if g.surface != nil && g.pluginTiles.wake != nil {
-		g.drawDirtyPluginTiles(ctx)
+		g.drawChangedPluginTiles(ctx, b.Plugin)
 	}
 	return nil
 }

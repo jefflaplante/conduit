@@ -29,6 +29,8 @@ const (
 	pluginTileEvery = 5 * time.Minute
 	// pluginTileDrawTimeout bounds one draw beyond the plugin's timeout.
 	pluginTileDrawTimeout = 10 * time.Second
+	// pluginTileSlow is how long a draw may take before the log names it.
+	pluginTileSlow = 5 * time.Second
 )
 
 // pluginTile is one configured tile.
@@ -54,11 +56,12 @@ type pluginTileState struct {
 // pluginTileSet keeps the configured tiles and their redraw loop.
 type pluginTileSet struct {
 	mu sync.Mutex
-	// drawMu makes draws one at a time: the loop's and the one a swipe
-	// waits for (list_actions_plugin.go).
-	drawMu sync.Mutex
-	tiles  []pluginTile
-	sheets map[string]*openSheet // open sheets by widget id (plugin_sheets.go)
+	// drawing holds the lock of each tile being drawn or waited for, by
+	// tile id: one draw of a tile at a time, while different tiles never
+	// wait for each other (lockDraw).
+	drawing map[string]*tileDrawLock
+	tiles   []pluginTile
+	sheets  map[string]*openSheet // open sheets by widget id (plugin_sheets.go)
 	// closing names, while a sheet is being removed, the connection that
 	// closed it last.
 	closing map[string]string
@@ -240,63 +243,123 @@ func (g *Gateway) markAllPluginTiles() {
 	}
 }
 
-// drawDirtyPluginTiles draws the tiles marked since the last pass, in
-// config order.
-func (g *Gateway) drawDirtyPluginTiles(ctx context.Context) {
-	ts := &g.pluginTiles
-	ts.drawMu.Lock()
-	defer ts.drawMu.Unlock()
-	ts.mu.Lock()
-	var todo []pluginTile
-	for _, t := range ts.tiles {
-		if ts.dirty[t.id] {
-			todo = append(todo, t)
-			delete(ts.dirty, t.id)
-		}
-	}
-	sheetIDs := make([]string, 0, len(ts.sheets))
-	for id := range ts.sheets {
-		if ts.dirty[id] {
-			sheetIDs = append(sheetIDs, id)
-		}
-	}
-	sort.Strings(sheetIDs)
-	for _, id := range sheetIDs {
-		todo = append(todo, ts.sheets[id].tile)
-		delete(ts.dirty, id)
-	}
-	ts.mu.Unlock()
-	g.drawPluginTilesLocked(ctx, todo)
+// tileDrawLock is one tile's draw lock and how many hold or wait for it.
+type tileDrawLock struct {
+	mu    sync.Mutex
+	users int
 }
 
-// drawPluginTilesLocked draws todo in order and records how each draw
-// went. The caller holds drawMu. It returns the tiles that show an error.
-func (g *Gateway) drawPluginTilesLocked(ctx context.Context, todo []pluginTile) (failed []string) {
-	ts := &g.pluginTiles
-	for _, t := range todo {
-		if ctx.Err() != nil {
-			return failed
-		}
-		err := g.drawPluginTile(ctx, t)
+// lockDraw waits for the draw of tile id in flight, if any, and keeps
+// others out until the returned function is called. A caller holds at most
+// one, and never ts.mu while it waits.
+func (ts *pluginTileSet) lockDraw(id string) (unlock func()) {
+	ts.mu.Lock()
+	if ts.drawing == nil {
+		ts.drawing = map[string]*tileDrawLock{}
+	}
+	l := ts.drawing[id]
+	if l == nil {
+		l = &tileDrawLock{}
+		ts.drawing[id] = l
+	}
+	l.users++
+	ts.mu.Unlock()
+	l.mu.Lock()
+	return func() {
+		l.mu.Unlock()
 		ts.mu.Lock()
-		if _, open := ts.sheets[t.id]; t.sheet && !open {
-			// Closed while it was drawn: releaseSheet removes it.
-			ts.mu.Unlock()
-			continue
+		if l.users--; l.users == 0 {
+			delete(ts.drawing, id)
 		}
-		st := pluginTileState{at: time.Now()}
-		if err != nil {
-			st.err = err.Error()
-			failed = append(failed, t.id)
-		}
-		prev := ts.state[t.id]
-		ts.state[t.id] = st
 		ts.mu.Unlock()
-		if err != nil && prev.err != st.err {
-			g.logger.Warn("plugin tile shows an error", "component", "plugins", "tile", t.id, "error", err)
+	}
+}
+
+// drawDirtyPluginTiles draws every tile marked since it was last drawn,
+// one after another in config order. The redraw loop's: someone who waits
+// for an answer uses the two below, so that a slow tile of another plugin
+// is not theirs to wait for.
+func (g *Gateway) drawDirtyPluginTiles(ctx context.Context) {
+	g.drawDirtyTiles(ctx, func(pluginTile) bool { return true })
+}
+
+// drawChangedPluginTiles draws the marked tiles and sheets of one plugin,
+// and returns once those already being drawn are done too.
+func (g *Gateway) drawChangedPluginTiles(ctx context.Context, plugin string) {
+	g.drawDirtyTiles(ctx, func(t pluginTile) bool { return t.plugin == plugin })
+}
+
+// drawPluginTileNow is drawChangedPluginTiles for one tile or sheet.
+func (g *Gateway) drawPluginTileNow(ctx context.Context, id string) {
+	g.drawDirtyTiles(ctx, func(t pluginTile) bool { return t.id == id })
+}
+
+func (g *Gateway) drawDirtyTiles(ctx context.Context, in func(pluginTile) bool) {
+	ts := &g.pluginTiles
+	ts.mu.Lock()
+	var tiles, sheets []pluginTile
+	for _, t := range ts.tiles {
+		if in(t) {
+			tiles = append(tiles, t)
 		}
 	}
-	return failed
+	for _, s := range ts.sheets {
+		if in(s.tile) {
+			sheets = append(sheets, s.tile)
+		}
+	}
+	ts.mu.Unlock()
+	sort.Slice(sheets, func(i, j int) bool { return sheets[i].id < sheets[j].id })
+	for _, t := range append(tiles, sheets...) {
+		_, _ = g.drawTileIf(ctx, t, func(_ pluginTileState, dirty bool) bool { return dirty })
+	}
+}
+
+// drawTileIf waits for a draw of t in flight, then draws t when want says
+// so from its last draw (the zero state for none) and whether it is
+// marked. The mark is taken off only then, so whoever comes to a marked
+// tile first draws it and the others wait for that draw. It returns
+// whether it drew and why the tile shows an error.
+func (g *Gateway) drawTileIf(ctx context.Context, t pluginTile, want func(last pluginTileState, dirty bool) bool) (drawn bool, why error) {
+	ts := &g.pluginTiles
+	defer ts.lockDraw(t.id)()
+	if ctx.Err() != nil {
+		return false, nil
+	}
+	ts.mu.Lock()
+	prev := ts.state[t.id]
+	s, open := ts.sheets[t.id]
+	if (t.sheet && !open) || !want(prev, ts.dirty[t.id]) {
+		ts.mu.Unlock()
+		return false, nil
+	}
+	if open {
+		t = s.tile // a reload may have changed its plugin
+	}
+	delete(ts.dirty, t.id)
+	ts.mu.Unlock()
+
+	start := time.Now()
+	why = g.drawPluginTile(ctx, t)
+	st := pluginTileState{at: time.Now()}
+	if why != nil {
+		st.err = why.Error()
+	}
+	if took := st.at.Sub(start); took >= pluginTileSlow {
+		g.logger.Warn("plugin tile was slow to draw", "component", "plugins", "tile", t.id, "seconds", int(took.Seconds()))
+	}
+	ts.mu.Lock()
+	if _, open := ts.sheets[t.id]; t.sheet && !open {
+		// Closed while it was drawn: releaseSheet removes it.
+		ts.mu.Unlock()
+		return true, nil
+	}
+	ts.state[t.id] = st
+	ts.mu.Unlock()
+	if why != nil && prev.err != st.err {
+		g.logger.Warn("plugin tile shows an error", "component", "plugins", "tile", t.id, "error", why)
+	}
+	return true, why
 }
 
 // drawPluginTile draws one tile: the plugin's view, or a short note of

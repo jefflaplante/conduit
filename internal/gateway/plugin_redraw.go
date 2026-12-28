@@ -106,10 +106,6 @@ func (g *Gateway) redrawPluginTiles(ctx context.Context, sc pluginRedrawScope) p
 		return page == sc.page
 	}
 
-	// One draw at a time, the loop's included: what is fresh is judged
-	// once the draw in flight is done.
-	ts.drawMu.Lock()
-	defer ts.drawMu.Unlock()
 	ts.mu.Lock()
 	var candidates []pluginTile
 	for _, t := range ts.tiles {
@@ -140,21 +136,24 @@ func (g *Gateway) redrawPluginTiles(ctx context.Context, sc pluginRedrawScope) p
 	}
 	inScope = append(inScope, sheets...)
 
+	// What is fresh is judged per tile, once a draw of it in flight is done.
 	var res pluginRedrawResult
-	var todo []pluginTile
-	now := time.Now()
-	ts.mu.Lock()
 	for _, t := range inScope {
-		if st, ok := ts.state[t.id]; ok && !ts.dirty[t.id] && now.Sub(st.at) < pluginRedrawFresh {
+		fresh := false
+		drawn, why := g.drawTileIf(ctx, t, func(last pluginTileState, dirty bool) bool {
+			fresh = !dirty && !last.at.IsZero() && time.Since(last.at) < pluginRedrawFresh
+			return !fresh
+		})
+		if fresh {
 			res.Fresh++
-			continue
 		}
-		delete(ts.dirty, t.id)
-		todo = append(todo, t)
+		if drawn {
+			res.Drawn++
+		}
+		if why != nil {
+			res.Failed = append(res.Failed, t.id)
+		}
 	}
-	ts.mu.Unlock()
-	res.Failed = g.drawPluginTilesLocked(ctx, todo)
-	res.Drawn = len(todo)
 	return res
 }
 

@@ -763,8 +763,11 @@ the ids of the tiles that now show an error. It prints one line and exits
 non-zero when a tile shows an error.
 
 Each connection or token may ask 5 times at once and then once every 2
-seconds. Draws still run one at a time, so a redraw waits for the draw in
-flight. Only plugin tiles are drawn: a tile the agent draws costs a model
+seconds. One tile is drawn by one draw at a time, so a redraw waits for a
+draw of the same tile in flight, never for another tile's: opening a sheet
+or tapping a row does not wait while the gateway draws a slow plugin's
+tile. A draw that takes 5 seconds or more is logged as `plugin tile was
+slow to draw`, with the tile and the seconds. Only plugin tiles are drawn: a tile the agent draws costs a model
 turn, and a redraw never starts one.
 
 ### Row actions on a plugin tile

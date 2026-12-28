@@ -131,7 +131,7 @@ func (g *Gateway) handleSurfaceSlider(ctx context.Context, client *Client, msg *
 }
 
 // redrawPluginTile marks one plugin tile or open sheet for drawing and
-// draws it now, with whatever else waits.
+// draws it now, with whatever else of its plugin waits.
 func (g *Gateway) redrawPluginTile(ctx context.Context, id string) {
 	ts := &g.pluginTiles
 	ts.mu.Lock()
@@ -140,7 +140,7 @@ func (g *Gateway) redrawPluginTile(ctx context.Context, id string) {
 		ts.dirty[id] = true
 	}
 	ts.mu.Unlock()
-	if ready {
-		g.drawDirtyPluginTiles(ctx)
+	if plugin, _, ok := surface.ParsePluginTileID(id); ready && ok {
+		g.drawChangedPluginTiles(ctx, plugin)
 	}
 }

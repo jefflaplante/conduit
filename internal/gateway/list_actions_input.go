@@ -205,7 +205,7 @@ func (g *Gateway) runPluginButton(ctx context.Context, client *Client, sessionKe
 		g.logger.Info("plugin tool run from a button", "component", "plugins", "plugin", plugin, "tool", t.Name,
 			"action_id", msg.ActionID, "changed", fmt.Sprint(res.Changed))
 		if g.pluginTiles.wake != nil {
-			g.drawDirtyPluginTiles(runCtx)
+			g.drawChangedPluginTiles(runCtx, plugin)
 		}
 		g.recordItem(client, audit, "done")
 		g.sendToClient(client, &protocol.SurfaceAck{
