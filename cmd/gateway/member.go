@@ -89,7 +89,7 @@ to the owner and other members).
 Members are kept in <data_dir>/members/members.json. Before adding the
 first member, review SOUL.md: it is shown to members.`,
 	}
-	cmd.AddCommand(memberAddCmd(), memberListCmd(), memberSetDisabledCmd(true), memberSetDisabledCmd(false),
+	cmd.AddCommand(memberAddCmd(), memberListCmd(), memberShowCmd(), memberSetDisabledCmd(true), memberSetDisabledCmd(false),
 		memberSetCmd(), memberRemoveCmd(), memberInviteCmd(), memberAuditCmd(), memberHouseholdCmd(),
 		memberGrantCmd(), memberUngrantCmd(), memberGrantsCmd())
 	return cmd
@@ -161,21 +161,33 @@ func onOff(b bool) string {
 	return "off"
 }
 
-// memberSetCmd is `conduit member set <name> [--memory on|off] [--sharing on|off] [--home on|off] [--cameras on|off]`.
+// memberSetCmd is `conduit member set <name>`: the on/off switches here and
+// the limits (member_limits.go).
 func memberSetCmd() *cobra.Command {
 	var memory, sharing, home, cameras string
+	var limits memberLimitFlags
 	cmd := &cobra.Command{
-		Use:     "set <name>",
-		Short:   "Change a member's settings (--memory on|off, --sharing on|off, --home on|off, --cameras on|off)",
-		Example: "  conduit member set ana --memory off\n  conduit member set ana --sharing on\n  conduit member set ana --home on\n  conduit member set ana --cameras on",
+		Use:   "set <name>",
+		Short: "Change a member's settings and limits",
+		Long: `Change a member's settings (--memory, --sharing, --home, --cameras) and
+limits (--model, --models, --daily-usd, --monthly-usd, --turns-per-hour,
+--web-searches). A limit set to "default" follows Conduit's default again.
+Everything given is checked before anything is saved, and the running
+gateway uses it from the member's next turn. "conduit member show <name>"
+prints the limits and what the member has used.
+
+--model is the one model the member's turns run on. It needs a configured
+provider and a price. When it cannot be used, their turns are refused; the
+gateway never answers them on another model instead.`,
+		Example: "  conduit member set ana --memory off\n  conduit member set ana --sharing on\n  conduit member set ana --home on\n  conduit member set ana --cameras on\n  conduit member set ana --model anthropic/claude-haiku-4-5 --daily-usd 1\n  conduit member set ana --model default --daily-usd default",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id, err := members.IDFromSlug(args[0])
 			if err != nil {
 				return err
 			}
-			if memory == "" && sharing == "" && home == "" && cameras == "" {
-				return errors.New("give --memory on|off, --sharing on|off, --home on|off and/or --cameras on|off")
+			if memory == "" && sharing == "" && home == "" && cameras == "" && !limits.given() {
+				return errNoMemberSetting
 			}
 			camOn, err := parseOnOff("--cameras", cameras)
 			if err != nil {
@@ -217,10 +229,18 @@ func memberSetCmd() *cobra.Command {
 					return err
 				}
 			}
+			out := cmd.OutOrStdout()
+			if limits.given() {
+				if err := setMemberLimits(f, id, &limits, out); err != nil {
+					return err
+				}
+			}
 			if err := members.Save(path, f); err != nil {
 				return err
 			}
-			out := cmd.OutOrStdout()
+			if limits.given() {
+				fmt.Fprintf(out, "Limits of %s changed, from their next turn on. `conduit member show %s` prints them.\n", id, strings.TrimPrefix(id, "m_"))
+			}
 			if cameras != "" {
 				if camOn {
 					fmt.Fprintf(out, "Cameras on for %s: they can see every camera the gateway relays (stills and live view, with sound) in their app.\n", id)
@@ -251,6 +271,7 @@ func memberSetCmd() *cobra.Command {
 			return nil
 		},
 	}
+	limits.register(cmd)
 	cmd.Flags().StringVar(&memory, "memory", "", "on or off")
 	cmd.Flags().StringVar(&sharing, "sharing", "", "on or off")
 	cmd.Flags().StringVar(&cameras, "cameras", "", "on or off: the owner's cameras (stills and live view) in their app; never for a guest")
@@ -287,14 +308,7 @@ func memberListCmd() *cobra.Command {
 			fmt.Fprintln(w, "ID\tNAME\tKIND\tSTATUS\tMEMORY\tSHARING\tHOME\tCAMERAS\tCREATED")
 			now := time.Now()
 			for _, m := range f.Members {
-				status := "enabled"
-				switch {
-				case m.DisabledAt != nil:
-					status = "disabled"
-				case !m.Active(now):
-					status = "expired"
-				}
-				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", m.ID, m.DisplayName, m.Kind, status, onOff(m.MemoryOn()),
+				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", m.ID, m.DisplayName, m.Kind, memberStatus(m, now), onOff(m.MemoryOn()),
 					onOff(m.Limits.Sharing), homeSummary(m), onOff(m.CamerasOn()), m.CreatedAt.Format("2006-01-02"))
 			}
 			return w.Flush()

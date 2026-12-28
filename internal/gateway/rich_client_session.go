@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"conduit/internal/ai"
+	"conduit/internal/principal"
 	"conduit/internal/protocol"
 	"conduit/internal/sessions"
 )
@@ -70,10 +71,7 @@ func (g *Gateway) sendSessionInfoState(client *Client, sessionKey string, turnEn
 			session = s
 		}
 	}
-	info := g.buildSessionInfo(session)
-	if client.TurnPrincipal().IsMember() {
-		info.Commands = memberSessionCommands() // multi-user phase 1
-	}
+	info := g.sessionInfoFor(client.TurnPrincipal(), session)
 	info.BaseMessage = protocol.BaseMessage{
 		Type:      protocol.TypeSessionInfo,
 		ID:        fmt.Sprintf("si_%d", time.Now().UnixNano()),
@@ -139,6 +137,26 @@ func (g *Gateway) notifySessionWatchers(sessionKey string, except *Client, turnE
 	for _, c := range targets {
 		g.sendSessionInfoState(c, sessionKey, turnEnding)
 	}
+}
+
+// sessionInfoFor is buildSessionInfo for principal p: a member sees the
+// model their turns run on, as the default they cannot switch, and the
+// commands they may use.
+func (g *Gateway) sessionInfoFor(p principal.Principal, session *sessions.Session) *protocol.SessionState {
+	if !p.IsMember() {
+		return g.buildSessionInfo(session)
+	}
+	as := session
+	if m, err := g.members.Lookup(p.ID); err == nil && m.Limits.Model != "" {
+		if as == nil {
+			as = &sessions.Session{}
+		}
+		as = withMemberModel(g.ai, as, m)
+	}
+	info := g.buildSessionInfo(as)
+	info.ModelIsDefault = info.ModelIsDefault || as != session
+	info.Commands = memberSessionCommands() // multi-user phase 1
+	return info
 }
 
 // buildSessionInfo describes session (nil = a session that does not exist

@@ -56,7 +56,7 @@ func (r *TurnRunner) endTurnState(key string, res *TurnResult, completed bool) {
 	switch {
 	case !completed:
 		r.setTurnState(key, sessions.SessionStateError, errTurnPanicked)
-	case res != nil && res.Err != nil && !res.Cancelled:
+	case res != nil && res.Err != nil && !res.Cancelled && !res.Dropped:
 		r.setTurnState(key, sessions.SessionStateError, res.Err)
 	default:
 		r.setTurnState(key, sessions.SessionStateIdle, nil)

@@ -51,11 +51,21 @@ func TestLiveStop_MemberInterrupt(t *testing.T) {
 	waitEntered(t, p, 1)
 	reg.waitEntered(t) // turn 1's tool is running
 
-	// One running turn per member: another session's turn is refused.
-	gw.handleWebSocketChat(context.Background(), b, &protocol.ChatMessage{SessionKey: s2.Key, RequestID: "x1", Text: "other thing"})
+	// One running turn per member: another session's turn waits, told so
+	// once, and /stop there ends the wait.
+	other := make(chan struct{})
+	go func() {
+		defer close(other)
+		gw.handleWebSocketChat(context.Background(), b, &protocol.ChatMessage{SessionKey: s2.Key, RequestID: "x1", Text: "other thing"})
+	}()
+	waitForCond(t, "the other turn is told it waits", func() bool {
+		return len(rb.withRequest("command_response", "x1")) == 1
+	})
 	if n := p.callCount(); n != 1 {
 		t.Fatalf("a second running turn reached the model (%d calls)", n)
 	}
+	gw.turns().Stop(s2.Key)
+	<-other
 
 	// The interrupt: turn 1 stops; its round is charged before turn 2 is
 	// admitted; turn 2 reaches the cap after its first call and stops

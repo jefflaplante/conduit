@@ -59,15 +59,17 @@ func (r *TurnRunner) runLocked(ctx, parentCtx context.Context, req TurnRequest, 
 	// Phase 1: a member's turn is checked against the registry and its
 	// limits before anything is stored or sent to a model, and no turn
 	// crosses between a member's session and anyone else's.
-	ctx, sink, settle, admitErr := r.admitPrincipal(ctx, session, req, sink)
-	if settle != nil {
-		// Charges a member turn however it ends, panics included.
-		defer settle()
-	}
+	// A member's turn may wait here for another turn of the same member.
+	adm, admitErr := r.admitPrincipal(ctx, session, req, sink, ts.noticed)
 	if admitErr != nil {
-		sink.Finish(parentCtx, &TurnResult{Err: admitErr})
+		sink.Finish(parentCtx, &TurnResult{Err: admitErr, Dropped: turnNeverRan(admitErr)})
 		return nil
 	}
+	if adm.settle != nil {
+		// Charges a member turn however it ends, panics included.
+		defer adm.settle()
+	}
+	ctx, session, sink = adm.ctx, adm.session, adm.sink
 	isMember := turnP.IsMember()
 
 	// conduit-43vk: render the topic prefix before the user message bumps

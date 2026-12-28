@@ -67,7 +67,7 @@ func (g *Gateway) preparePhotoAttachments(ctx context.Context, session *sessions
 	}
 
 	var providerOverride, modelOverride string
-	if session != nil {
+	if session = g.sessionAsRun(session); session != nil {
 		providerOverride = session.Context["provider"]
 		modelOverride = session.Context["model"]
 	}

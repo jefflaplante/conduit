@@ -1,6 +1,7 @@
 package members
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -9,9 +10,15 @@ import (
 	"time"
 )
 
+// tryAdmit admits a turn of m on model without waiting.
+func tryAdmit(s *Store, m Member, model string) (func(), error) {
+	_, _, release, err := s.AdmitTurn(context.Background(), m.ID, func() (Member, string, error) { return m, model, nil }, TurnWait{})
+	return release, err
+}
+
 func admit(t *testing.T, s *Store, m Member, model string) func() {
 	t.Helper()
-	release, err := s.AdmitTurn(m, model)
+	release, err := tryAdmit(s, m, model)
 	if err != nil {
 		t.Fatalf("AdmitTurn: %v", err)
 	}
@@ -25,18 +32,18 @@ func TestAdmitTurnLimits(t *testing.T) {
 	s.SetClock(func() time.Time { return now })
 	m := Member{ID: "m_ana", Limits: Limits{DailyUSD: 1, MonthlyUSD: 1.5, MaxTurnsPerHour: 2, Models: []string{"sonnet"}, TurnReserveUSD: 0.1}}
 
-	if _, err := s.AdmitTurn(m, "claude-opus-4"); !errors.Is(err, ErrModel) {
+	if _, err := tryAdmit(s, m, "claude-opus-4"); !errors.Is(err, ErrModel) {
 		t.Fatalf("model = %v", err)
 	}
 	release := admit(t, s, m, "claude-sonnet-4-6")
 	// One running turn per member, whatever the session.
-	if _, err := s.AdmitTurn(m, "claude-sonnet-4-6"); !errors.Is(err, ErrBusy) {
+	if _, err := tryAdmit(s, m, "claude-sonnet-4-6"); !errors.Is(err, ErrBusy) {
 		t.Fatalf("second concurrent turn = %v", err)
 	}
 	release()
 	release() // idempotent
 	admit(t, s, m, "claude-sonnet-4-6")()
-	if _, err := s.AdmitTurn(m, "claude-sonnet-4-6"); !errors.Is(err, ErrTurnRate) {
+	if _, err := tryAdmit(s, m, "claude-sonnet-4-6"); !errors.Is(err, ErrTurnRate) {
 		t.Fatalf("rate = %v", err)
 	}
 	now = now.Add(61 * time.Minute)
@@ -44,7 +51,7 @@ func TestAdmitTurnLimits(t *testing.T) {
 	if err := s.AddCost("m_ana", 0.95); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.AdmitTurn(m, "claude-sonnet-4-6"); !errors.Is(err, ErrDailyBudget) {
+	if _, err := tryAdmit(s, m, "claude-sonnet-4-6"); !errors.Is(err, ErrDailyBudget) {
 		t.Fatalf("daily with reserve = %v", err)
 	}
 	info, err := os.Stat(filepath.Join(s.MemberDir("m_ana"), usageFile))
@@ -55,7 +62,7 @@ func TestAdmitTurnLimits(t *testing.T) {
 	if err := s.AddCost("m_ana", 0.5); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.AdmitTurn(m, "claude-sonnet-4-6"); !errors.Is(err, ErrMonthlyBudget) {
+	if _, err := tryAdmit(s, m, "claude-sonnet-4-6"); !errors.Is(err, ErrMonthlyBudget) {
 		t.Fatalf("monthly = %v", err)
 	}
 	if l, _ := s.Ledger("m_ana"); l.DayUSD != 0.5 || l.MonthUSD != 1.45 {
@@ -92,7 +99,7 @@ func TestCountersSurviveRestart(t *testing.T) {
 	}
 	s2 := NewStore(root)
 	s2.SetClock(func() time.Time { return now })
-	if _, err := s2.AdmitTurn(m, "x"); !errors.Is(err, ErrTurnRate) {
+	if _, err := tryAdmit(s2, m, "x"); !errors.Is(err, ErrTurnRate) {
 		t.Fatalf("turn rate after restart = %v", err)
 	}
 	if err := s2.AdmitTool(m, "WebSearch"); !errors.Is(err, ErrToolQuota) {
@@ -104,7 +111,7 @@ func TestCountersSurviveRestart(t *testing.T) {
 	if err := s3.AdmitSteer(m); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s3.AdmitTurn(m, "x"); !errors.Is(err, ErrTurnRate) {
+	if _, err := tryAdmit(s3, m, "x"); !errors.Is(err, ErrTurnRate) {
 		t.Fatalf("steer not counted: %v", err)
 	}
 }
@@ -126,7 +133,7 @@ func TestLedgerFailsClosed(t *testing.T) {
 	if err := a.Record(Event{Event: EventTurnStart, Principal: "m_ana"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := NewStore(root).AdmitTurn(m, "x"); !errors.Is(err, ErrLedgerMissing) {
+	if _, err := tryAdmit(NewStore(root), m, "x"); !errors.Is(err, ErrLedgerMissing) {
 		t.Fatalf("missing ledger with history = %v", err)
 	}
 
@@ -139,7 +146,7 @@ func TestLedgerFailsClosed(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(s.MemberDir("m_ana"), usageFile), []byte("{nope"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.AdmitTurn(m, "x"); !errors.Is(err, ErrLedgerUnreadable) {
+	if _, err := tryAdmit(s, m, "x"); !errors.Is(err, ErrLedgerUnreadable) {
 		t.Fatalf("corrupt ledger = %v", err)
 	}
 }
@@ -159,7 +166,7 @@ func TestLedgerWriteFailureRefusesUntilFixed(t *testing.T) {
 	if err := s.AddCost("m_ana", 0.5); !errors.Is(err, ErrLedgerWrite) {
 		t.Fatalf("AddCost on a read-only dir = %v", err)
 	}
-	if _, err := s.AdmitTurn(m, "x"); !errors.Is(err, ErrLedgerWrite) {
+	if _, err := tryAdmit(s, m, "x"); !errors.Is(err, ErrLedgerWrite) {
 		t.Fatalf("turn after a failed write = %v", err)
 	}
 	if err := os.Chmod(dir, 0o700); err != nil {

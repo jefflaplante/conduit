@@ -1235,7 +1235,7 @@ Thread sync for rich clients and the retention of archived threads (see [docs/ri
 | `summary_review_days` | `7` | How long a summary memo is ready before its thread may be deleted (1 to 365). Refused by `update_config` |
 | `memo_max_calls_per_run` | `200` | Summariser model calls per retention run (at most 10000) |
 | `memo_daily_usd` | `1.00` | Cap on the owner's memo model spend per UTC day; `0` turns the owner's model memos off |
-| `memo_model` | default model | Model for memos: priced, on a text-only provider (not claude-code) |
+| `memo_model` | default model (a member's own model, if set, for their threads) | Model for memos: priced, on a text-only provider (not claude-code) |
 
 `update_config` also refuses shortening `archive_retention_days` (raising it is allowed). Retention measures time on a trusted clock; a wall clock found far ahead of it suspends deletion until `conduit thread retention accept-clock` ([cli-reference.md](cli-reference.md#thread)).
 

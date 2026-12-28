@@ -71,10 +71,16 @@ type memoSummarizer struct{ g *Gateway }
 
 func refuse(reason string, err error) error { return &threads.ReasonError{Reason: reason, Err: err} }
 
-// memoRoute is the provider and model memo calls use.
-func (g *Gateway) memoRoute() (provider, model string) {
+// memoRoute is the provider and model memo calls use: threads.memo_model,
+// else the model the principal's turns run on (own is a member's own model,
+// "" = none).
+func (g *Gateway) memoRoute(own string) (provider, model string) {
 	if g.config != nil {
 		model = strings.TrimSpace(g.config.Threads.MemoModel)
+	}
+	if model == "" && own != "" {
+		s := withMemberModel(g.ai, &sessions.Session{}, members.Member{Limits: members.Limits{Model: own}})
+		return s.Context["provider"], s.Context["model"]
 	}
 	if model == "" {
 		model = g.ai.DefaultModel()
@@ -98,7 +104,16 @@ func (s memoSummarizer) Open(ctx context.Context, principalID string) (threads.M
 	if err != nil || !(p.IsOwner() || p.IsMember()) {
 		return nil, refuse("principal", fmt.Errorf("no memos for %q", principalID))
 	}
-	provider, model := g.memoRoute()
+	// A member: active and allowed this model, within budget. A memo is
+	// not a turn: it takes no turn slot and counts toward no turn rate,
+	// so a member who is chatting does not hold it up.
+	var mem members.Member
+	if p.IsMember() {
+		if mem, err = g.memberFor(p); err != nil {
+			return nil, refuse("member_refused", err)
+		}
+	}
+	provider, model := g.memoRoute(mem.Limits.Model)
 	if meta, ok := g.ai.GetProviderMeta(provider); !ok || !memoProviderTypes[meta.Type] {
 		return nil, refuse(threads.ReasonUnsupported, fmt.Errorf("provider %q does not only generate text", provider))
 	}
@@ -117,14 +132,7 @@ func (s memoSummarizer) Open(ctx context.Context, principalID string) (threads.M
 		}
 		return sess, nil
 	}
-	// A member: active and allowed this model, within budget. A memo is
-	// not a turn: it takes no turn slot and counts toward no turn rate,
-	// so a member who is chatting does not hold it up.
-	mem, err := g.memberFor(p)
-	if err != nil {
-		return nil, refuse("member_refused", err)
-	}
-	if !mem.Limits.Effective().ModelAllowed(model) {
+	if lim := mem.Limits; !lim.ModelAllowed(model) && !lim.ModelAllowed(provider+"/"+model) {
 		return nil, refuse("model_not_allowed", fmt.Errorf("%w (%s)", members.ErrModel, model))
 	}
 	sess.member = mem

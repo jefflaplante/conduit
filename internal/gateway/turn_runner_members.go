@@ -20,11 +20,12 @@ import (
 
 // turnMembers is the runner's view of the members registry.
 type turnMembers interface {
-	// AdmitMemberTurn returns member p's registry entry when p may run a
-	// turn on model now (enabled, trustworthy ledger, no other turn of p
-	// running, within budget with a reserve, rate and model limits), and
-	// the release of p's running slot.
-	AdmitMemberTurn(p principal.Principal, model string) (members.Member, func(), error)
+	// AdmitMemberTurn returns member p's registry entry and the turn's
+	// model when p may run a turn now (enabled, trustworthy ledger, within
+	// budget with a reserve, rate and model limits), and the release of
+	// p's running slot. route picks the model for an entry. While another
+	// turn of p runs it waits as w allows (members.Store.AdmitTurn).
+	AdmitMemberTurn(ctx context.Context, p principal.Principal, route func(members.Member) (string, error), w members.TurnWait) (members.Member, string, func(), error)
 	// AdmitMemberSteer counts a message folded into p's running turn.
 	AdmitMemberSteer(p principal.Principal) error
 	// MemberOverBudget reports whether m is at a cap with running, the
@@ -48,15 +49,36 @@ var errForeignSession = errors.New("this conversation belongs to someone else")
 // tool rounds; the rounds already run are charged.
 const memberLimitReply = "I had to stop here: this account's spending limit has been reached."
 
+// memberTurnWait bounds how long a member's turn waits for another of
+// theirs (a variable for tests).
+var memberTurnWait = members.MaxTurnWait
+
+// admission is what admitPrincipal decided a turn runs with.
+type admission struct {
+	ctx     context.Context
+	session *sessions.Session
+	sink    TurnSink
+	// settle charges a member's turn and frees the running slot; nil for
+	// the owner and the system.
+	settle func()
+}
+
 // admitPrincipal runs before the user message is stored. For a member's
 // turn it checks the registry and limits, takes the member's single
-// running-turn slot, puts the display name, the tool-round cap, a call
-// ledger and the mid-turn budget guard on ctx, and returns settle, which
-// charges every metered call of the turn and frees the slot. The caller
-// defers settle, so the charge happens however the turn ends (reply, error,
-// /stop, panic). Owner and system turns pass unchanged unless they target
-// a member's session.
-func (r *TurnRunner) admitPrincipal(ctx context.Context, session *sessions.Session, req TurnRequest, sink TurnSink) (context.Context, TurnSink, func(), error) {
+// running-turn slot (waiting while another of their turns runs; noticed
+// says the sender was already told the message is queued), puts the display
+// name, the tool-round cap, a call ledger and the mid-turn budget guard on
+// ctx and the member's own model on a copy of the session, and returns
+// settle, which charges every metered call of the turn and frees the slot.
+// The caller defers settle, so the charge happens however the turn ends
+// (reply, error, /stop, panic). Owner and system turns pass unchanged
+// unless they target a member's session.
+//
+// A wait that ended because the turn was stopped or the gateway drains
+// returns an error that turnNeverRan recognizes: the turn is dropped like
+// any other queued one.
+func (r *TurnRunner) admitPrincipal(ctx context.Context, session *sessions.Session, req TurnRequest, sink TurnSink, noticed bool) (admission, error) {
+	adm := admission{ctx: ctx, session: session, sink: sink}
 	p, _ := principal.From(ctx)
 	if stored, rec := sessionPrincipal(session); rec && stored != p && (stored.IsMember() || p.IsMember()) {
 		r.logger.Warn("turn: refused, principal does not own the session", "session_key", session.Key,
@@ -64,45 +86,58 @@ func (r *TurnRunner) admitPrincipal(ctx context.Context, session *sessions.Sessi
 		if r.members != nil {
 			r.members.Audit(members.Event{Event: members.EventTurnRefused, Principal: p.ID, SessionKey: session.Key, Reason: "foreign_session"})
 		}
-		return ctx, sink, nil, errForeignSession
+		return adm, errForeignSession
 	}
 	if !p.IsMember() {
 		// Phase 3: the owner has the household tools once the household
 		// has members; the system never does.
 		if p.IsOwner() && r.members != nil {
-			ctx = principal.WithSharing(ctx, r.members.OwnerSharing())
+			adm.ctx = principal.WithSharing(ctx, r.members.OwnerSharing())
 		}
-		return ctx, sink, nil, nil
+		return adm, nil
 	}
 	// A member's session must be recorded as the member's before anything
 	// is stored in it (turnPrincipal stamps it; a failed write refuses).
 	if _, rec := sessionPrincipal(session); !rec {
-		return ctx, sink, nil, errors.New(memberRefusalText(members.ErrUnreadable))
+		return adm, errors.New(memberRefusalText(members.ErrUnreadable))
 	}
 	if r.members == nil {
-		return ctx, sink, nil, errors.New(memberRefusalText(members.ErrUnreadable))
+		return adm, errors.New(memberRefusalText(members.ErrUnreadable))
 	}
-	provider, override := session.Context["provider"], session.Context["model"]
-	model := override
-	if model == "" {
-		model = r.ai.DefaultModel()
+	route := func(m members.Member) (string, error) {
+		adm.session = withMemberModel(r.ai, session, m)
+		return checkMemberRoute(r.ai, m, adm.session)
 	}
-	refuse := func(err error) (context.Context, TurnSink, func(), error) {
+	mem, model, release, err := r.members.AdmitMemberTurn(ctx, p, route, members.TurnWait{
+		Max: memberTurnWait,
+		Stop: func() error {
+			if req.ScheduledJob == "" && r.draining != nil && r.draining() {
+				return errTurnDraining
+			}
+			return nil
+		},
+		Waiting: func() {
+			r.logger.Info("turn waits for another turn of this member", "session_key", session.Key, "principal", p.ID)
+			if !noticed {
+				sink.Queued(ctx)
+			}
+		},
+	})
+	if err != nil {
+		if turnNeverRan(err) {
+			return adm, err
+		}
 		r.members.Audit(members.Event{Event: members.EventTurnRefused, Principal: p.ID, SessionKey: session.Key,
 			Channel: req.ChannelID, Model: model, Reason: err.Error()})
-		if isLedgerFault(err) {
+		switch {
+		case isLedgerFault(err):
 			r.logger.Error("members: member turns refused until the spend ledger is fixed", "principal", p.ID, "error", err)
+		case errors.Is(err, errMemberModel):
+			r.logger.Error("members: member turns refused until their model is fixed (conduit member set --model)", "principal", p.ID, "error", err)
 		}
-		return ctx, sink, nil, errors.New(memberRefusalText(err))
+		return adm, errors.New(memberRefusalText(err))
 	}
-	// An unpriced model's cost cannot be capped.
-	if _, priced := r.ai.TurnCost(provider, override, ai.Usage{PromptTokens: 1}); !priced {
-		return refuse(errUnpricedModel)
-	}
-	mem, release, err := r.members.AdmitMemberTurn(p, model)
-	if err != nil {
-		return refuse(err)
-	}
+	ctx = ai.WithFallbackGate(ctx, memberFallbackGate(mem.Limits))
 	ctx, calls := ai.WithCallLedger(ctx)
 	calls.Add(req.IngestSideCalls) // metered at ingress, before this ledger existed
 	ctx = principal.WithDisplayName(ctx, mem.DisplayName)
@@ -127,7 +162,15 @@ func (r *TurnRunner) admitPrincipal(ctx context.Context, session *sessions.Sessi
 		Channel: req.ChannelID, Model: model})
 	ms := &memberTurnSink{TurnSink: sink, m: r.members, p: p, session: session.Key,
 		channel: req.ChannelID, model: model, start: time.Now(), calls: calls, release: release}
-	return ctx, ms, ms.settle, nil
+	adm.ctx, adm.sink, adm.settle = ctx, ms, ms.settle
+	return adm, nil
+}
+
+// turnNeverRan reports whether an admission error means the turn was
+// dropped while it waited (stopped, or the gateway is shutting down)
+// rather than refused.
+func turnNeverRan(err error) bool {
+	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, errTurnDraining)
 }
 
 // memberTurnSink charges a member turn and records its end exactly once,

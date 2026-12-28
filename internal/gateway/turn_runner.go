@@ -290,8 +290,9 @@ type TurnResult struct {
 	Err error
 	// Cancelled: the running turn was cancelled (/stop, shutdown).
 	Cancelled bool
-	// Dropped: cancelled while queued; the turn never ran and its user
-	// message was not persisted.
+	// Dropped: cancelled while queued, for the session or for a member's
+	// other turn; the turn never ran and its user message was not
+	// persisted.
 	Dropped bool
 	// Steered: the message was folded into the session's running turn
 	// (conduit-5uw3); that turn's reply answers it. Nothing to deliver.
@@ -481,6 +482,7 @@ func (r *TurnRunner) Run(ctx context.Context, req TurnRequest, sink TurnSink) *T
 		if steer != nil {
 			qctx = withSteerOffered(reqCtx)
 		}
+		ts.noticed = true
 		rec.Queued(qctx)
 	}
 
@@ -585,8 +587,12 @@ func (r *TurnRunner) Run(ctx context.Context, req TurnRequest, sink TurnSink) *T
 			// Runs on panic too: never leave the session in Processing.
 			r.endTurnState(key, rec.res, completed)
 			outcome := TurnCompleted
-			if rec.res != nil && rec.res.Cancelled {
+			switch {
+			case rec.res == nil:
+			case rec.res.Cancelled, rec.res.Dropped && !errors.Is(rec.res.Err, errTurnDraining):
 				outcome = TurnStopped
+			case rec.res.Dropped: // drained while waiting for the member's other turn
+				outcome = TurnDropped
 			}
 			r.mu.Lock()
 			r.endTurnLocked(ts, outcome)

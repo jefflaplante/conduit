@@ -173,6 +173,9 @@ func GuardEmptyResponse(
 			resolved = true
 			if emptyFailoverRouter != nil {
 				failover = resolveEmptyFailoverRoute(emptyFailoverRouter, provider, req, label)
+				if failover != nil && !fallbackAllowed(ctx, failover.model) {
+					failover = nil
+				}
 			}
 		}
 		return failover

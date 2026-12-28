@@ -45,8 +45,13 @@ const (
 // Limits caps what a member's turns may spend (design 5.7). Zero values
 // mean the defaults below; there is no "unlimited".
 type Limits struct {
-	DailyUSD        float64  `json:"daily_usd,omitempty"`
-	MonthlyUSD      float64  `json:"monthly_usd,omitempty"`
+	DailyUSD   float64 `json:"daily_usd,omitempty"`
+	MonthlyUSD float64 `json:"monthly_usd,omitempty"`
+	// Model ("provider/model") is what the member's turns run on; ""
+	// follows the gateway's default model. The gateway refuses the turn
+	// when it cannot be used (unknown provider, no price, not in Models)
+	// and never answers on another model instead.
+	Model           string   `json:"model,omitempty"`
 	Models          []string `json:"models,omitempty"`
 	MaxTurnsPerHour int      `json:"max_turns_per_hour,omitempty"`
 	MaxToolRounds   int      `json:"max_tool_rounds,omitempty"`
@@ -200,6 +205,16 @@ func (l Limits) ModelAllowed(model string) bool {
 		}
 	}
 	return false
+}
+
+// SplitModel splits a member's own model ("provider/model") at its first
+// slash. The provider is lower case, as the router matches it.
+func SplitModel(s string) (provider, model string, err error) {
+	provider, model, ok := strings.Cut(strings.TrimSpace(s), "/")
+	if !ok || provider == "" || model == "" || strings.ContainsAny(s, " \t\r\n") {
+		return "", "", fmt.Errorf("model %q is not of the form provider/model", s)
+	}
+	return strings.ToLower(provider), model, nil
 }
 
 // Member is one registry entry.
@@ -492,6 +507,22 @@ func (f *File) SetDisabled(id string, disabled bool, now time.Time) error {
 		return nil
 	}
 	return fmt.Errorf("%w: %s", ErrNotFound, id)
+}
+
+// UpdateLimits applies change to member id's limits; an error from it
+// leaves them as they were.
+func (f *File) UpdateLimits(id string, change func(*Limits) error) (Member, error) {
+	for i := range f.Members {
+		if f.Members[i].ID == id {
+			lim := f.Members[i].Limits
+			if err := change(&lim); err != nil {
+				return f.Members[i], err
+			}
+			f.Members[i].Limits = lim
+			return f.Members[i], nil
+		}
+	}
+	return Member{}, fmt.Errorf("%w: %s", ErrNotFound, id)
 }
 
 // WasRemoved reports whether id belongs to a removed member.

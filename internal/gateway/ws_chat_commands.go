@@ -207,7 +207,7 @@ func (g *Gateway) handleWebSocketCommandFromChat(ctx context.Context, client *Cl
 			sendResponse("Could not retrieve session info.")
 			return
 		}
-		sendResponse(formatContextUsage(session, g.ai.DefaultModel()))
+		sendResponse(formatContextUsage(g.sessionAsRun(session), g.ai.DefaultModel()))
 
 	case text == "/cost" || strings.HasPrefix(text, "/cost "):
 		if sessionKey == "" {

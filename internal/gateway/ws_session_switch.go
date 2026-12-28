@@ -85,7 +85,7 @@ func (g *Gateway) handleWebSocketSessionSwitch(client *Client, msg *protocol.Ses
 			},
 			SessionKey: session.Key,
 			Action:     "switched",
-			Model:      session.Context["model"],
+			Model:      g.sessionAsRun(session).Context["model"],
 			CreatedAt:  session.CreatedAt,
 			History:    history,
 		})

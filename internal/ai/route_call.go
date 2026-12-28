@@ -59,9 +59,9 @@ func (r *Router) routeModel(rt providerRoute) string {
 // (z-ai's fallback_model "z-ai/glm-5.3" while already on glm-5.3 — a
 // "handoff" to the same backend and model is just a third attempt).
 // conduit-1w48.
-func (r *Router) distinctFallbackRoute(rt providerRoute) *providerRoute {
+func (r *Router) distinctFallbackRoute(ctx context.Context, rt providerRoute) *providerRoute {
 	fbModel, fbProvider, ok := r.resolveFallbackRoute(rt.name)
-	if !ok {
+	if !ok || !fallbackAllowed(ctx, fbModel) {
 		return nil
 	}
 	fb := providerRoute{name: fbProvider.Name(), provider: fbProvider, model: fbModel}
@@ -150,11 +150,11 @@ func (r *Router) callWithRecovery(ctx context.Context, primary providerRoute, re
 
 	resp, latencyMs, err := attempt(ctx, cur)
 
-	fallbackAllowed := !(opts.quotaFallbackNeedsModel && primary.model == "")
+	mayFallBack := !(opts.quotaFallbackNeedsModel && primary.model == "")
 	handedOff := false // at most ONE move to the fallback route per call (conduit-1w48)
 
-	if err != nil && IsQuotaError(err) && fallbackAllowed {
-		if fbModel, fbProvider, ok := r.resolveFallbackRoute(primary.name); ok {
+	if err != nil && IsQuotaError(err) && mayFallBack {
+		if fbModel, fbProvider, ok := r.resolveFallbackRoute(primary.name); ok && fallbackAllowed(ctx, fbModel) {
 			fb := providerRoute{name: fbProvider.Name(), provider: fbProvider, model: fbModel}
 			log.Printf("[Router] (%s) quota error on %q model=%q, retrying with fallback model %q on provider %q (bd-27ud)",
 				opts.phase, primary.name, primary.model, fb.model, fb.name)
@@ -175,8 +175,8 @@ func (r *Router) callWithRecovery(ctx context.Context, primary providerRoute, re
 		// to its fallback route — once, and only when that is a genuinely
 		// different route and the quota step has not already moved there.
 		var timeoutFB *providerRoute
-		if fallbackAllowed && !handedOff {
-			timeoutFB = r.distinctFallbackRoute(cur)
+		if mayFallBack && !handedOff {
+			timeoutFB = r.distinctFallbackRoute(ctx, cur)
 		}
 		// conduit-10ip/1w48: under a deadline the same-route retry leaves
 		// the fallback a reserved slice, or is skipped when it cannot.
@@ -464,7 +464,7 @@ func (g *contextGuardProvider) GenerateResponse(ctx context.Context, req *Genera
 		if !canMove {
 			return resp, err
 		}
-		fb := g.router.distinctFallbackRoute(cur.rt)
+		fb := g.router.distinctFallbackRoute(ctx, cur.rt)
 		if fb == nil {
 			return resp, err
 		}
@@ -501,7 +501,7 @@ func (g *contextGuardProvider) switchTo(ctx context.Context, fb providerRoute, r
 func (g *contextGuardProvider) recoverTimeout(ctx context.Context, cur guardTarget, creq, req *GenerateRequest, canMove bool, resp *GenerateResponse, err error) (*GenerateResponse, error) {
 	var fb *providerRoute
 	if canMove {
-		fb = g.router.distinctFallbackRoute(cur.rt)
+		fb = g.router.distinctFallbackRoute(ctx, cur.rt)
 	}
 	reserve := time.Duration(0)
 	if _, hasDeadline := ctx.Deadline(); hasDeadline && fb != nil {

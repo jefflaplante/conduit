@@ -3107,7 +3107,8 @@ edits the file and runs `conduit config accept`), `memo_max_calls_per_run` (defa
 200, at most 10000: summariser calls per retention run; a summary that
 needs more continues at the next run), `memo_daily_usd` (default 1.0, 0 to
 1000; 0 = no model calls for the owner, so the owner's long threads stay),
-`memo_model` (default: the default model; it must be priced and on a
+`memo_model` (default: the model the thread's person uses, which is the
+default model unless a member has one of their own; it must be priced and on a
 plain text provider, otherwise memos stop with `unpriced_model` or
 `unsupported_provider`). See Memos below for how many calls a memo takes.
 
@@ -4579,8 +4580,26 @@ token from `conduit member invite <name>` (`role: member`, client name and
   only when shown on one of the member's own conversations' surfaces);
   its scenes may name a stored image id only when it is recorded for the
   member (otherwise: give the url again);
-- runs one turn at a time across all of the member's sessions (another is
-  refused, not queued) and is told when a spending limit ends a turn;
+- runs one turn at a time across all of the member's sessions, and is told
+  when a spending limit ends a turn. A turn started while another runs
+  waits for it, first come first served: at most 4 wait per member and none
+  longer than 5 minutes, after which it is refused. The client gets the
+  `queued` `command_response` with the request id, as for a message queued
+  behind its own session's turn, and the session is `busy` until the turn
+  has run. `/stop` in that session, the disconnect policy, a shutdown and
+  disabling the member end the wait; the message is then not stored. When
+  the wait is over the member's switches, limits, spend and model are
+  checked again as they are at that moment, and only then does the turn
+  count. A turn already over a limit is refused at once, without waiting;
+- answers on the model the owner chose for the member (`conduit member set
+  <name> --model provider/model`), else on the gateway's default model;
+  members have no `/model`. `session_info` names that model with
+  `model_is_default` true. It must belong to a configured, routable
+  provider, have a price and be in the member's `--models` list if there is
+  one. If it cannot be used the turn is refused with a message that says to
+  ask the person who runs the assistant: nothing else answers in its place,
+  and the provider's `fallback_model` is not used for a member with a model
+  of their own (for other members only when their list allows it);
 - may answer only its own approval prompts;
 - is closed (code 4403) as soon as the member is disabled, removed or
   expires, or its token is revoked.

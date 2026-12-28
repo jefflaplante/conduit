@@ -408,9 +408,13 @@ Household members (multi-user; see [docs/rich-client.md](../docs/rich-client.md#
 conduit member add alice [--name "Alice"] [--kind member|guest] [--expires-in 72h] [--no-memory] [--no-sharing]
 conduit member invite alice [--expires-in 30d]   # member token, shown once
 conduit member list
+conduit member show alice                        # switches, model, limits, and what they have spent and used so far
 conduit member disable alice                     # refuse their turns, revoke their tokens, unpair their chats
 conduit member enable alice                      # tokens and pairings must be issued again
-conduit member set alice --memory on|off --sharing on|off --home on|off
+conduit member set alice --memory on|off --sharing on|off --home on|off --cameras on|off
+conduit member set alice --model anthropic/claude-haiku-4-5      # their model; default = the gateway's default model
+conduit member set alice --daily-usd 1 --monthly-usd 15 --turns-per-hour 20 --web-searches 10
+conduit member set alice --models haiku,sonnet                   # models they may use at all; default = any with a price
 conduit member grant alice --entity light.kitchen_ceiling --area living_room [--max-tier direct|confirm] [--deny-entity ID]
 conduit member ungrant alice --entity ID | --area ID | --all | --undeny-entity ID
 conduit member grants alice                      # every device granted or in a granted area, and why it is or is not covered
@@ -421,6 +425,8 @@ conduit member household usage
 conduit member audit [alice] [--since 168h]
 conduit member remove alice [--purge] [--yes]    # --purge also deletes their conversations, notes, profile, memory, shared items and home
 ```
+
+Every limit flag takes `default` to go back to the built-in value. `--model` is written `provider/model`; it is refused when the config has no such provider, the provider is not routable, the model has no price (add one under `ai.pricing_overrides`) or `--models` leaves it out. An entry of `--models` matches any model whose name contains it. Days and months are UTC. A change applies to the member's next turn, a waiting one included.
 
 A guest needs `--expires-in` and never has memory. Locks, alarm panels, scenes and scripts cannot be granted. Pair a member's Telegram chat with `conduit pairing telegram approve <CODE> --principal m_alice`.
 

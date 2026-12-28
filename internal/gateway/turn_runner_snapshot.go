@@ -68,6 +68,9 @@ type turnState struct {
 	// id names the turn for the stop record and its approvals
 	// (turn_runner_turnid.go).
 	id string
+	// noticed: the sender was told the message is queued. Only the turn's
+	// own goroutine uses it.
+	noticed bool
 }
 
 const turnPreviewMax = 120

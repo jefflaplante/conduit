@@ -174,7 +174,7 @@ func TestRouter_NonRoutable_FallbackChainsSkip(t *testing.T) {
 	if _, _, ok := r.ResolveEmptyFailover("z-ai"); ok {
 		t.Error("empty-response failover must skip a routable=false fallback")
 	}
-	if fb := r.distinctFallbackRoute(providerRoute{name: "z-ai", provider: zai, model: "glm-5.3-flash"}); fb != nil {
+	if fb := r.distinctFallbackRoute(context.Background(), providerRoute{name: "z-ai", provider: zai, model: "glm-5.3-flash"}); fb != nil {
 		t.Errorf("timeout handoff / guard switch must skip, got %+v", fb)
 	}
 

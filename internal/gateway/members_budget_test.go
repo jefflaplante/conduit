@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"conduit/internal/ai"
-	"conduit/internal/approval"
 	"conduit/internal/members"
 	"conduit/internal/principal"
 	"conduit/internal/protocol"
@@ -93,39 +92,6 @@ func TestMemberBudget_ErroredTurnIsCharged(t *testing.T) {
 	}
 }
 
-// One running turn per member across sessions: a second session's turn is
-// refused (not queued), so concurrent turns cannot overrun the cap.
-func TestMemberBudget_OneTurnAtATimeAcrossSessions(t *testing.T) {
-	gw, store, p := newTurnTestGateway(t)
-	enableTestMembers(t, gw, "m_ana")
-	ana, _ := principal.Member("m_ana")
-	s1 := mustSession(t, store, "ws_ana_1", "principal:m_ana", "websocket")
-	s2 := mustSession(t, store, "ws_ana_2", "principal:m_ana", "websocket")
-	p.hold(1)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		gw.turns().Run(context.Background(), TurnRequest{Session: s1, Text: "one", Principal: ana,
-			Origin: &approval.Origin{Source: "websocket"}}, discardTurnSink{})
-	}()
-	waitEntered(t, p, 1)
-	res := gw.turns().Run(context.Background(), TurnRequest{Session: s2, Text: "two", Principal: ana,
-		Origin: &approval.Origin{Source: "websocket"}}, discardTurnSink{})
-	if res.Err == nil || !strings.Contains(res.Err.Error(), "still running") {
-		t.Fatalf("second session's turn = %+v", res)
-	}
-	p.release(1)
-	<-done
-	if n := p.callCount(); n != 1 {
-		t.Fatalf("provider calls = %d, want 1", n)
-	}
-	// The slot is free again.
-	if res := gw.turns().Run(context.Background(), TurnRequest{Session: s2, Text: "three", Principal: ana,
-		Origin: &approval.Origin{Source: "websocket"}}, discardTurnSink{}); res.Err != nil {
-		t.Fatalf("turn after release = %v", res.Err)
-	}
-}
-
 // The tool loop stops between rounds once the running turn's own cost
 // reaches the cap; the reply says so and the cost is charged.
 func TestMemberBudget_MidTurnCapStopsLoop(t *testing.T) {
@@ -177,13 +143,13 @@ func TestMemberBudget_SettleChargesWithoutFinish(t *testing.T) {
 	s = mustContextSession(t, store, s.Key)
 	r := gw.turns()
 	ctx := principal.With(context.Background(), ana)
-	ctx, _, settle, err := r.admitPrincipal(ctx, s, TurnRequest{Session: s}, discardTurnSink{})
+	adm, err := r.admitPrincipal(ctx, s, TurnRequest{Session: s}, discardTurnSink{}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	ai.CallLedgerFrom(ctx).Add(ai.Usage{CostUSD: 0.07})
-	settle()
-	settle() // once only
+	ai.CallLedgerFrom(adm.ctx).Add(ai.Usage{CostUSD: 0.07})
+	adm.settle()
+	adm.settle() // once only
 	if got := memberDaySpend(t, gw, "m_ana"); !near(got, 0.07) {
 		t.Fatalf("charged $%v, want $0.07", got)
 	}

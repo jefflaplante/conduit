@@ -1,6 +1,7 @@
 package members
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -105,11 +106,13 @@ func (l *Ledger) roll(now time.Time) {
 type usageState struct {
 	ledgers map[string]*Ledger
 	dirty   map[string]bool // last write failed: refuse until one succeeds
-	running map[string]bool // members with a turn in flight
+	// slots holds the running-turn slot of each member with a turn in
+	// flight, with the turns waiting for it (turn_wait.go).
+	slots map[string]*turnSlot
 }
 
 func newUsageState() usageState {
-	return usageState{ledgers: map[string]*Ledger{}, dirty: map[string]bool{}, running: map[string]bool{}}
+	return usageState{ledgers: map[string]*Ledger{}, dirty: map[string]bool{}, slots: map[string]*turnSlot{}}
 }
 
 func (s *Store) ledgerPath(id string) string { return filepath.Join(s.MemberDir(id), usageFile) }
@@ -201,51 +204,100 @@ func (s *Store) Ledger(id string) (Ledger, error) {
 	return *l, nil
 }
 
-// AdmitTurn checks a member turn before any model call: a trustworthy
-// ledger, the model, one running turn per member (across all sessions),
-// the hourly turn rate, and the daily and monthly budgets with
-// TurnReserveUSD set aside for this turn. An admitted turn counts toward
-// the rate and holds the member's running slot until release is called.
-func (s *Store) AdmitTurn(m Member, model string) (release func(), err error) {
+// ReadLedger reads member id's ledger under dataRoot in the current
+// periods, for the CLI: it writes nothing, so it cannot race the gateway
+// that owns the file. found is false when there is no ledger yet.
+func ReadLedger(dataRoot, id string, now time.Time) (l Ledger, found bool, err error) {
+	raw, err := os.ReadFile(filepath.Join(Dir(dataRoot), id, usageFile))
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+	case err != nil:
+		return Ledger{}, false, fmt.Errorf("%w (%s): %v", ErrLedgerUnreadable, id, err)
+	default:
+		if err := json.Unmarshal(raw, &l); err != nil {
+			return Ledger{}, false, fmt.Errorf("%w (%s): %v", ErrLedgerUnreadable, id, err)
+		}
+		found = true
+	}
+	l.roll(now)
+	return l, found, nil
+}
+
+// AdmitTurn admits one turn of member id before any model call: the checks
+// of checkTurn, then the member's single running-turn slot (across
+// all sessions), waiting for it as w allows, then the same checks again on
+// what the registry says now. Only then does the turn count toward the
+// hourly rate. An admitted turn holds the slot until release is called.
+//
+// entry reads the member's current registry entry and the model the turn
+// would run on, or says why the member may not act. It is called with no
+// lock held, before the wait, during it and after it, so a member who is
+// disabled, or whose limits change, while a turn waits is judged by the
+// new entry.
+func (s *Store) AdmitTurn(ctx context.Context, id string, entry func() (Member, string, error), w TurnWait) (m Member, model string, release func(), err error) {
+	if m, model, err = entry(); err != nil {
+		return m, model, nil, err
+	}
+	// A turn that could not run now does not wait to be told so.
+	if err = s.checkTurn(m, model, false); err != nil {
+		return m, model, nil, err
+	}
+	release, waited, err := s.takeSlot(ctx, id, func() error { _, _, err := entry(); return err }, w)
+	if err != nil {
+		return m, model, nil, err
+	}
+	if waited {
+		m, model, err = entry()
+	}
+	if err == nil {
+		err = s.checkTurn(m, model, true)
+	}
+	if err != nil {
+		release()
+		return m, model, nil, err
+	}
+	return m, model, release, nil
+}
+
+// checkTurn checks a member turn against a trustworthy ledger, the model,
+// the daily and monthly budgets with TurnReserveUSD set aside for this
+// turn, and the hourly turn rate; count adds it to the rate.
+func (s *Store) checkTurn(m Member, model string, count bool) error {
 	lim := m.Limits.Effective()
 	if !lim.ModelAllowed(model) {
-		return nil, fmt.Errorf("%w (%s)", ErrModel, model)
+		return fmt.Errorf("%w (%s)", ErrModel, model)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.now()
 	l, err := s.ledgerLocked(m.ID, now)
 	if err != nil {
-		return nil, err
-	}
-	if s.usage.running[m.ID] {
-		return nil, ErrBusy
+		return err
 	}
 	if l.DayUSD+lim.TurnReserveUSD > lim.DailyUSD {
-		return nil, fmt.Errorf("%w ($%.2f of $%.2f)", ErrDailyBudget, l.DayUSD, lim.DailyUSD)
+		return fmt.Errorf("%w ($%.2f of $%.2f)", ErrDailyBudget, l.DayUSD, lim.DailyUSD)
 	}
 	if l.MonthUSD+lim.TurnReserveUSD > lim.MonthlyUSD {
-		return nil, fmt.Errorf("%w ($%.2f of $%.2f)", ErrMonthlyBudget, l.MonthUSD, lim.MonthlyUSD)
+		return fmt.Errorf("%w ($%.2f of $%.2f)", ErrMonthlyBudget, l.MonthUSD, lim.MonthlyUSD)
 	}
-	if err := s.countTurnLocked(m.ID, l, lim, now); err != nil {
-		return nil, err
+	if !count {
+		return turnRate(l, lim)
 	}
-	s.usage.running[m.ID] = true
-	released := false
-	return func() {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		if !released {
-			released = true
-			delete(s.usage.running, m.ID)
-		}
-	}, nil
+	return s.countTurnLocked(m.ID, l, lim, now)
+}
+
+// turnRate refuses a turn over the hourly limit.
+func turnRate(l *Ledger, lim Limits) error {
+	if len(l.Turns) >= lim.MaxTurnsPerHour {
+		return fmt.Errorf("%w (%d)", ErrTurnRate, lim.MaxTurnsPerHour)
+	}
+	return nil
 }
 
 // countTurnLocked adds one turn to the hourly window and persists it.
 func (s *Store) countTurnLocked(id string, l *Ledger, lim Limits, now time.Time) error {
-	if len(l.Turns) >= lim.MaxTurnsPerHour {
-		return fmt.Errorf("%w (%d)", ErrTurnRate, lim.MaxTurnsPerHour)
+	if err := turnRate(l, lim); err != nil {
+		return err
 	}
 	l.Turns = append(l.Turns, now.Unix())
 	return s.writeLedgerLocked(id, l)

@@ -261,7 +261,8 @@ func TestThreadMemos_OwnerCapAndMemberLedger(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	release, err := gw.members.AdmitTurn(mem, "llama3")
+	_, _, release, err := gw.members.AdmitTurn(context.Background(), mem.ID,
+		func() (members.Member, string, error) { return mem, "llama3", nil }, members.TurnWait{})
 	if err != nil {
 		t.Fatal(err)
 	}

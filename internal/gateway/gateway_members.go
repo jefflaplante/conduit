@@ -133,18 +133,18 @@ func (m gatewayMemberGate) RecordMemberTool(ctx context.Context, p principal.Pri
 // gatewayTurnMembers is the TurnRunner's view of the members registry.
 type gatewayTurnMembers struct{ g *Gateway }
 
-func (m gatewayTurnMembers) AdmitMemberTurn(p principal.Principal, model string) (members.Member, func(), error) {
+func (m gatewayTurnMembers) AdmitMemberTurn(ctx context.Context, p principal.Principal, route func(members.Member) (string, error), w members.TurnWait) (members.Member, string, func(), error) {
 	// Close the memory of members who were disabled or removed since.
 	m.g.memberStores.sweep()
-	mem, err := m.g.memberFor(p)
-	if err != nil {
-		return members.Member{}, nil, err
+	entry := func() (members.Member, string, error) {
+		mem, err := m.g.memberFor(p)
+		if err != nil {
+			return mem, "", err
+		}
+		model, err := route(mem)
+		return mem, model, err
 	}
-	release, err := m.g.members.AdmitTurn(mem, model)
-	if err != nil {
-		return mem, nil, err
-	}
-	return mem, release, nil
+	return m.g.members.AdmitTurn(ctx, p.ID, entry, w)
 }
 
 func (m gatewayTurnMembers) AdmitMemberSteer(p principal.Principal) error {
@@ -178,6 +178,8 @@ func memberRefusalText(err error) string {
 		errors.Is(err, members.ErrTurnRate), errors.Is(err, members.ErrModel), errors.Is(err, errUnpricedModel),
 		errors.Is(err, members.ErrBusy):
 		return err.Error()
+	case errors.Is(err, errMemberModel):
+		return errMemberModel.Error() + "; ask whoever runs this assistant to check it"
 	}
 	return "this account cannot use the assistant right now"
 }
@@ -189,7 +191,7 @@ var errUnpricedModel = errors.New("that model has no price configured, so it is 
 // memberCommands are the slash commands a member may use (phase 1): ones
 // that act only on the member's own session. /topic and /home (topics are
 // not member-scoped yet), /model and /provider (cost; members use the
-// default model), /status and /cost (gateway-wide figures) and anything
+// model the owner chose for them, else the default), /status and /cost (gateway-wide figures) and anything
 // added later are refused.
 var memberCommands = map[string]bool{
 	"/reset": true, "/new": true, "/stop": true, "/help": true, "/commands": true,
