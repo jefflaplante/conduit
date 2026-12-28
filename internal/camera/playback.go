@@ -410,11 +410,11 @@ func (p *Playback) begin(pl placed, asked, first time.Time) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.info = PlayInfo{Session: p.ID, Asked: asked.UnixMilli(), Start: start.UnixMilli(), Skip: skip.Seconds(),
-		Accuracy: accuracy.Milliseconds(), Width: pl.video.width, Height: pl.video.height, Codec: codecName(pl.video.entry), Audio: pl.audio != nil}
+		Accuracy: accuracy.Milliseconds(), Width: pl.video.width, Height: pl.video.height, Codec: recordedCodec(pl.video.entry), Audio: pl.audio != nil}
 	p.wanted = max(0, pl.video.dur(pl.video.samples[0].at+pl.shift)+skip)
 }
 
-func codecName(entry string) string {
+func recordedCodec(entry string) string {
 	if entry == "hvc1" {
 		return "h265"
 	}
@@ -569,6 +569,10 @@ func (f *Footage) ServePlayback(w http.ResponseWriter, r *http.Request, camera, 
 	_, _ = w.Write(body)
 }
 
+// playlist lists what there is. Where to begin is not in it: AVPlayer waits for
+// ever for a list that goes on and has EXT-X-START, and with a long HOLD-BACK
+// (as in live_mux.go) it does not play faster than the clock. The client seeks
+// to Skip seconds after the first segment.
 func (p *Playback) playlist() ([]byte, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -579,9 +583,6 @@ func (p *Playback) playlist() ([]byte, error) {
 	var b strings.Builder
 	fmt.Fprintf(&b, "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:%d\n#EXT-X-MEDIA-SEQUENCE:%d\n#EXT-X-DISCONTINUITY-SEQUENCE:%d\n",
 		segmentTarget, p.segments[0].n, p.breaks)
-	if p.segments[0].n == 0 {
-		fmt.Fprintf(&b, "#EXT-X-START:TIME-OFFSET=%.3f,PRECISE=YES\n", p.info.Skip)
-	}
 	kind := -1
 	for _, s := range p.segments {
 		if s.fresh {

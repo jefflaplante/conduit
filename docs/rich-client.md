@@ -2225,7 +2225,7 @@ member the owner gave the cameras switch (below).
 | Route | Response |
 |---|---|
 | `GET /api/cameras` | `{"cameras": [{"id", "name", "state", "online", "model", "offline_since", "last_detection"}], "console": {"ok", "cause", "since"}}`, by name. `state` is the NVR's word in lower case (`connected`, `connecting`, `disconnected`) |
-| `GET /api/cameras/<id>/snapshot` | A JPEG of the current picture, `Cache-Control: no-store`. The gateway reuses one for `snapshot_cache_seconds`. `width=320`, `640` or `1280` asks for a smaller one, never enlarged |
+| `GET /api/cameras/<id>/snapshot` | A JPEG of the current picture, `Cache-Control: no-store`. The gateway reuses one for `snapshot_cache_seconds`. `width=320`, `640` or `1280` asks for a smaller one, never enlarged. `quality=high` asks for a new one in the best quality the camera gives, before every other request, with `width` also `1920`, `2560` or `3840`: the picture to show while a live view starts. A camera without one gives the ordinary picture, and so does an older gateway |
 | `GET /api/cameras/<id>/live/index.m3u8` | The live stream as HLS (fMP4). The playlist names the other files under the same path |
 | `GET /api/cameras/<id>/live/<quality>/index.m3u8` | The same in `high`, `medium` or `low`, whatever `cameras.quality` says. Offered as `cameras.quality.v1` in `gateway_info.supports` |
 
@@ -2266,8 +2266,17 @@ last list while the NVR is unreachable; `console` then has `ok` false, the
 
 The live route starts a relay on its first request: the gateway pulls the
 camera's RTSPS stream from the NVR and repackages it, without transcoding,
-as HLS with segments of about a second, so a player is two to five seconds
-behind the camera. The relay stops once nothing has asked for it for
+as HLS. Its segments are half a second long, a quarter in the first second,
+and most do not begin with a keyframe. A player therefore has something to
+play a second after the first keyframe and is about two seconds behind the
+camera, not several keyframe intervals. How long a new stream takes is mostly
+the wait for that keyframe: up to five seconds with many cameras. One that is
+already running is there at once, up to six seconds behind. Each
+`index.m3u8` names a list of its own that begins at a keyframe. A segment that
+is no longer kept answers 410: the player fell behind and should open the
+stream again. Every start is logged with what it waited for (`address_ms`,
+`handshake_ms`, `keyframe_ms`). The addresses of cameras whose pictures are
+asked for are fetched ahead, after the pictures, and kept for an hour. The relay stops once nothing has asked for it for
 `idle_timeout_seconds`, and all relays stop with the gateway. The video is
 H.264 or H.265 as the camera sends it.
 
@@ -2503,8 +2512,9 @@ of the other camera requests, those of a person waiting first.
 
 `start` is later than `asked` when nothing was recorded then: the stream
 goes on at the next recording. `skip` is where `start` lies in the stream,
-which begins at the keyframe before it (the playlist says so too, with
-`EXT-X-START`). Each segment carries `EXT-X-PROGRAM-DATE-TIME`, the clock
+in seconds: it begins at the keyframe before. The client seeks there before
+it shows anything (AVPlayer does not start a list that goes on and has
+`EXT-X-START`), and only then plays faster than 1x. Each segment carries `EXT-X-PROGRAM-DATE-TIME`, the clock
 time of its first picture; a period without a recording is an
 `EXT-X-DISCONTINUITY` after which that time has moved on. The playlist is a
 window of about 45 seconds that moves with the viewer: a step beyond it is a

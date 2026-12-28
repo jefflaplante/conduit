@@ -54,7 +54,10 @@ func main() {
 
 	// Snapshots show the time they were taken, so a client's refresh can
 	// be seen.
-	opt := cameratest.Options{HTTPAddr: *httpAddr, RTSPAddr: *rtspAddr, FPS: *fps, Snapshot: func(id string) []byte { return clockJPEG(id, time.Now()) }, SnapshotAt: clockJPEG}
+	opt := cameratest.Options{HTTPAddr: *httpAddr, RTSPAddr: *rtspAddr, FPS: *fps,
+		Snapshot:      func(id string) []byte { return clockJPEG(id, time.Now(), 1) },
+		SharpSnapshot: func(id string) []byte { return clockJPEG(id, time.Now(), 4) },
+		SnapshotAt:    func(id string, at time.Time) []byte { return clockJPEG(id, at, 1) }}
 	switch *audio {
 	case "aac":
 		opt.Audio = cameratest.AudioAAC
@@ -159,9 +162,9 @@ var segments = [10]uint8{0x3f, 0x06, 0x5b, 0x4f, 0x66, 0x6d, 0x7d, 0x07, 0x7f, 0
 // tints tell the cameras apart.
 var tints = []color.RGBA{{18, 28, 44, 255}, {36, 26, 20, 255}, {20, 40, 26, 255}, {40, 22, 36, 255}, {34, 36, 18, 255}, {18, 38, 40, 255}}
 
-// clockJPEG draws a time as HH:MM:SS in seven-segment digits,
-// with a different tint for each camera.
-func clockJPEG(id string, now time.Time) []byte {
+// clockJPEG draws a time as HH:MM:SS in seven-segment digits, with a
+// different tint for each camera, scale times as large as a small one.
+func clockJPEG(id string, now time.Time, scale int) []byte {
 	const w, h = 640, 360
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
 	tint := color.RGBA{R: 18, G: 28, B: 44, A: 255}
@@ -215,6 +218,20 @@ func clockJPEG(id string, now time.Time) []byte {
 			bar(x+14, y+2*dh/3, t, t)
 			x += 40
 		}
+	}
+	if scale > 1 {
+		// The same scene with sharp edges and a fine pattern.
+		big := image.NewRGBA(image.Rect(0, 0, w*scale, h*scale))
+		for y := range h * scale {
+			for x := range w * scale {
+				c := img.RGBAAt(x/scale, y/scale)
+				if y > h*scale*4/5 && (x/2+y/2)%2 == 0 {
+					c.G += 60
+				}
+				big.SetRGBA(x, y, c)
+			}
+		}
+		img = big
 	}
 	var buf bytes.Buffer
 	_ = jpeg.Encode(&buf, img, &jpeg.Options{Quality: 80})
