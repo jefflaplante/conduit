@@ -492,6 +492,7 @@ var allowedLabels = map[string][]string{
 	"kind":        {"snapshot", "delta"},
 	"result":      {"ok", "invalid", "not_allowed", "too_large", "rate_limited", "plugin_failed", "draining"},
 	"peer_result": {"ok", "cached", "not_allowed", "not_found", "timeout", "too_large", "failed"},
+	"cause":       {"ok", "rate_limited", "timeout", "auth", "offline", "server_error", "bad_picture", "other"},
 	"type":        FrameTypes,
 }
 

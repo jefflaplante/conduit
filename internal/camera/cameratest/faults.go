@@ -1,0 +1,125 @@
+//go:build with_unifi
+
+package cameratest
+
+import (
+	"fmt"
+	"net/http"
+	"sync"
+	"time"
+)
+
+// Fault is how the fake misbehaves on snapshot requests. The zero value
+// is a healthy camera.
+type Fault struct {
+	// Status answers with this HTTP status instead of a picture.
+	Status int
+	// RetryAfter is the Retry-After header sent with Status, "" for none.
+	RetryAfter string
+	// Hang holds the request this long (or until the caller leaves)
+	// before it is answered.
+	Hang time.Duration
+	// Body answers 200 with these bytes instead of a picture.
+	Body []byte
+}
+
+// faults is the misbehaviour of a fake: per camera, for all of them, and
+// a request rate limit on the whole API.
+type faults struct {
+	mu        sync.Mutex
+	byCamera  map[string]Fault
+	pick      func(id string) Fault
+	perSecond int
+	limited   int64
+	recent    []time.Time
+}
+
+// SetFault makes every snapshot of a camera fail this way until it is
+// set again. The zero Fault heals it.
+func (n *NVR) SetFault(id string, f Fault) {
+	n.faults.mu.Lock()
+	defer n.faults.mu.Unlock()
+	if n.faults.byCamera == nil {
+		n.faults.byCamera = map[string]Fault{}
+	}
+	n.faults.byCamera[id] = f
+}
+
+// SetFaults asks pick for the fault of every snapshot request of a camera
+// without one of its own, such as a hang now and then. nil stops that.
+func (n *NVR) SetFaults(pick func(id string) Fault) {
+	n.faults.mu.Lock()
+	defer n.faults.mu.Unlock()
+	n.faults.pick = pick
+}
+
+// SetRateLimit answers 429 to API requests beyond perSecond in any one
+// second. 0 is no limit.
+func (n *NVR) SetRateLimit(perSecond int) {
+	n.faults.mu.Lock()
+	defer n.faults.mu.Unlock()
+	n.faults.perSecond, n.faults.recent = perSecond, nil
+}
+
+// RateLimited is how many requests were answered 429 by the rate limit.
+func (n *NVR) RateLimited() int64 {
+	n.faults.mu.Lock()
+	defer n.faults.mu.Unlock()
+	return n.faults.limited
+}
+
+// overRate counts one API request against the limit.
+func (n *NVR) overRate() bool {
+	f := &n.faults
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.perSecond <= 0 {
+		return false
+	}
+	now := time.Now()
+	for len(f.recent) > 0 && now.Sub(f.recent[0]) >= time.Second {
+		f.recent = f.recent[1:]
+	}
+	if len(f.recent) >= f.perSecond {
+		f.limited++
+		return true
+	}
+	f.recent = append(f.recent, now)
+	return false
+}
+
+// misbehave applies the camera's fault to a snapshot request and reports
+// whether it was answered (or abandoned) by it.
+func (n *NVR) misbehave(w http.ResponseWriter, r *http.Request, id string) bool {
+	n.faults.mu.Lock()
+	f, own := n.faults.byCamera[id]
+	pick := n.faults.pick
+	n.faults.mu.Unlock()
+	if !own && pick != nil {
+		f = pick(id)
+	}
+	if f.Hang > 0 {
+		t := time.NewTimer(f.Hang)
+		defer t.Stop()
+		select {
+		case <-t.C:
+		case <-r.Context().Done():
+			return true
+		case <-n.stop:
+			return true
+		}
+	}
+	switch {
+	case f.Status != 0:
+		if f.RetryAfter != "" {
+			w.Header().Set("Retry-After", f.RetryAfter)
+		}
+		http.Error(w, fmt.Sprintf(`{"error":"status %d"}`, f.Status), f.Status)
+		return true
+	case f.Body != nil:
+		w.Header().Set("Content-Type", "image/jpeg")
+		_, _ = w.Write(f.Body)
+		return true
+	}
+	return false
+}

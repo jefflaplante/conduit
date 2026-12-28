@@ -98,6 +98,8 @@ type NVR struct {
 	streams map[string]map[string]string // camera → quality → alias
 	seq     int
 
+	faults faults
+
 	Snapshots atomic.Int64 // snapshot requests answered
 	Creates   atomic.Int64 // stream creations (POST rtsps-stream)
 	Plays     atomic.Int64 // RTSP PLAY requests
@@ -239,6 +241,10 @@ func (n *NVR) serveAPI(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
 		return
 	}
+	if n.overRate() {
+		http.Error(w, `{"error":"too many requests"}`, http.StatusTooManyRequests)
+		return
+	}
 	path := strings.TrimPrefix(r.URL.Path, prefix)
 	if path == r.URL.Path {
 		http.NotFound(w, r)
@@ -277,6 +283,9 @@ func (n *NVR) serveAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	switch parts[2] {
 	case "snapshot":
+		if n.misbehave(w, r, cam.ID) {
+			return
+		}
 		if !cam.Online {
 			http.Error(w, `{"error":"camera offline"}`, http.StatusServiceUnavailable)
 			return

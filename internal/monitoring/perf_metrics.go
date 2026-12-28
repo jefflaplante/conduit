@@ -83,6 +83,24 @@ const (
 var PeerOutcomeLabel = LabelSet{Key: "peer_result", Values: []string{
 	"ok", "cached", "not_allowed", "not_found", "timeout", "too_large", "failed"}}
 
+// Causes of a camera snapshot request's end, as indexes into
+// CameraSnapshotCauseLabel.
+const (
+	CameraSnapshotOK = iota
+	CameraSnapshotRateLimited
+	CameraSnapshotTimeout
+	CameraSnapshotAuth
+	CameraSnapshotOffline
+	CameraSnapshotServerError
+	CameraSnapshotBadPicture
+	CameraSnapshotOther
+)
+
+// CameraSnapshotCauseLabel is how one snapshot request to the camera
+// system ended: a picture, or why there was none.
+var CameraSnapshotCauseLabel = LabelSet{Key: "cause", Values: []string{
+	"ok", "rate_limited", "timeout", "auth", "offline", "server_error", "bad_picture", "other"}}
+
 // FrameTypeOther is the frame type every unlisted type is counted under.
 const FrameTypeOther = "other"
 
@@ -188,6 +206,8 @@ type PerfMetrics struct {
 	MediaGetDuration       *HistogramVec
 	MediaGetBytes          *Counter
 	CameraSnapshotDuration *HistogramVec
+	// CameraSnapshots counts snapshot requests to the camera system.
+	CameraSnapshots *CounterVec // by cause
 
 	// Plugin ingest (gateway/plugin_ingest.go).
 	PluginIngest      *CounterVec // by result
@@ -286,6 +306,7 @@ func NewPerfMetrics() *PerfMetrics {
 		MediaGetDuration:       r.NewHistogramVec("conduit_media_get_duration_seconds", "Serving GET /api/media/<id>, by outcome", ioBuckets, OutcomeLabel),
 		MediaGetBytes:          r.NewCounter("conduit_media_get_bytes_total", "Image bytes served by GET /api/media/<id>"),
 		CameraSnapshotDuration: r.NewHistogramVec("conduit_camera_snapshot_duration_seconds", "Fetching one camera snapshot, by outcome", ioBuckets, OutcomeLabel),
+		CameraSnapshots:        r.NewCounterVec("conduit_camera_snapshots_total", "Snapshot requests to the camera system, by how they ended", CameraSnapshotCauseLabel),
 
 		PluginIngest:      r.NewCounterVec("conduit_plugin_ingest_total", "Bodies posted to POST /api/plugins/<name>/ingest and /call/<tool>, by result", IngestOutcomeLabel),
 		PluginIngestBytes: r.NewCounter("conduit_plugin_ingest_bytes_total", "Bytes of accepted bodies handed to a plugin's ingest and device tools"),

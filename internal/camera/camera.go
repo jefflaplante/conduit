@@ -274,6 +274,7 @@ func (s *Service) Snapshot(ctx context.Context, id string) ([]byte, error) {
 		return e.data, nil
 	}
 	data, err := s.nvr.snapshot(ctx, id)
+	s.noteSnapshot(id, err)
 	if err != nil {
 		return nil, err
 	}

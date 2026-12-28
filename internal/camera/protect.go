@@ -43,7 +43,10 @@ func (p *protect) do(ctx context.Context, method, path string, body []byte, acce
 		if ctx.Err() != nil && ctx.Err() != context.DeadlineExceeded {
 			return nil, ctx.Err()
 		}
-		return nil, fmt.Errorf("%w: request failed", ErrUpstream)
+		if isTimeout(err) {
+			return nil, &fault{cause: CauseTimeout, detail: "no answer in time"}
+		}
+		return nil, &fault{cause: CauseOther, detail: "request failed"}
 	}
 	resp.Body = &cancelBody{ReadCloser: resp.Body, cancel: cancel}
 	return resp, nil
@@ -61,13 +64,17 @@ func (b *cancelBody) Close() error {
 }
 
 func statusError(resp *http.Response) error {
-	switch resp.StatusCode {
-	case http.StatusNotFound:
+	switch code := resp.StatusCode; {
+	case code == http.StatusNotFound:
 		return ErrNotFound
-	case http.StatusUnauthorized, http.StatusForbidden:
-		return fmt.Errorf("%w: the API key was refused (status %d)", ErrUpstream, resp.StatusCode)
+	case code == http.StatusUnauthorized || code == http.StatusForbidden:
+		return &fault{cause: CauseAuth, status: code, detail: "the API key was refused"}
+	case code == http.StatusTooManyRequests:
+		return &fault{cause: CauseRateLimited, status: code, detail: "too many requests"}
+	case code >= 500:
+		return &fault{cause: CauseServerError, status: code, detail: "server error"}
 	default:
-		return fmt.Errorf("%w: status %d", ErrUpstream, resp.StatusCode)
+		return &fault{cause: CauseOther, status: code, detail: "unexpected status"}
 	}
 }
 
@@ -138,17 +145,23 @@ func (p *protect) snapshot(ctx context.Context, id string) ([]byte, error) {
 	if resp.StatusCode != http.StatusOK {
 		if resp.StatusCode >= 500 || resp.StatusCode == http.StatusBadRequest {
 			// The NVR answers a snapshot of a disconnected camera this way.
-			return nil, fmt.Errorf("%w (status %d)", ErrOffline, resp.StatusCode)
+			return nil, &fault{cause: causeOf(statusError(resp)), status: resp.StatusCode, detail: "no picture", base: ErrOffline}
 		}
 		return nil, statusError(resp)
 	}
 	data, err := httpsafe.ReadLimited(resp.Body, snapshotLimit)
 	if err != nil {
-		return nil, fmt.Errorf("%w: unreadable snapshot", ErrUpstream)
+		if ctx.Err() == context.Canceled {
+			return nil, ctx.Err()
+		}
+		if isTimeout(err) {
+			return nil, &fault{cause: CauseTimeout, detail: "the picture did not arrive in time"}
+		}
+		return nil, &fault{cause: CauseBadPicture, detail: "unreadable snapshot"}
 	}
 	// JPEG magic: nothing else is ever passed on as a picture.
 	if len(data) < 3 || data[0] != 0xFF || data[1] != 0xD8 || data[2] != 0xFF {
-		return nil, fmt.Errorf("%w: the snapshot is not a JPEG", ErrUpstream)
+		return nil, &fault{cause: CauseBadPicture, detail: "the snapshot is not a JPEG"}
 	}
 	return data, nil
 }
