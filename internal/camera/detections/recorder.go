@@ -46,6 +46,9 @@ type Options struct {
 	// Take returns the camera's picture taken at after or later, or an
 	// error when none can be had now. It is never called twice at once.
 	Take func(ctx context.Context, camera string, after time.Time) ([]byte, error)
+	// Fetch returns the console's own picture of an event, ErrNotFound when
+	// it has none. nil: there is no way to ask.
+	Fetch func(ctx context.Context, event string) ([]byte, error)
 	// Changed is told each detection that is new or changed. It must not
 	// block.
 	Changed func(Detection)
@@ -329,7 +332,28 @@ func (r *Recorder) Still(ctx context.Context, id int64) ([]byte, error) {
 	if !d.Still || r.opt.Dir == "" {
 		return nil, ErrNotFound
 	}
-	return r.stills.read(id)
+	if r.opt.Fetch == nil {
+		return r.stills.read(id)
+	}
+	event, err := r.consoleEvent(ctx, id)
+	if errors.Is(err, ErrNotFound) {
+		return r.stills.read(id)
+	}
+	if err != nil {
+		return nil, err
+	}
+	data, err := r.opt.Fetch(ctx, event)
+	if errors.Is(err, ErrNotFound) {
+		_, _ = r.SetStill(ctx, id, 0)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if r.stills.write(id, data) == nil {
+		_, _ = r.SetStill(ctx, id, int64(len(data)))
+		r.makeRoom()
+	}
+	return data, nil
 }
 
 // Watched returns the periods of listening in [from, to), the one under way

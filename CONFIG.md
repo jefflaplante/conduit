@@ -1343,7 +1343,7 @@ the `with_unifi` tag. See [Rich client: Cameras](docs/rich-client.md#cameras).
 | `enabled` | bool | `false` | Turn the camera relay on |
 | `url` | string | — | Address of the UniFi console. Required. Supports `${ENV_VAR}` |
 | `api_key` | string | — | Protect integration API key. Required. Supports `${ENV_VAR}` |
-| `username` | string | — | A local, view-only user of the console, for [`conduit cameras probe`](docs/rich-client.md#recorded-video) only. Supports `${ENV_VAR}` |
+| `username` | string | — | A local, view-only user of the console, for [recorded video](docs/rich-client.md#recorded-video); without it there is none. Supports `${ENV_VAR}` |
 | `password` | string | — | That user's password. Must be a `${ENV_VAR}` reference; a written-out one is refused |
 | `insecure_tls` | bool | `false` | Skip certificate verification, for a console with a self-signed certificate |
 | `ca_file` | string | `""` | PEM bundle that signs the console's certificate, instead of `insecure_tls` |

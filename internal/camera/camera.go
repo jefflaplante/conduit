@@ -88,16 +88,19 @@ type Camera struct {
 
 // Options configures a Service.
 type Options struct {
-	URL           string // console address, e.g. https://nvr.example.com
-	APIKey        string
-	InsecureTLS   bool   // skip certificate verification (self-signed console)
-	CAFile        string // PEM bundle that signs the console's certificate
-	Quality       string
-	MaxStreams    int
-	IdleTimeout   time.Duration
-	SnapshotCache time.Duration
-	NoAudio       bool // relay the picture only
-	Logger        *slog.Logger
+	URL    string // console address, e.g. https://nvr.example.com
+	APIKey string
+	// Username and Password are a local user of the console for its recorded
+	// video (footage.go); without them there is none.
+	Username, Password string
+	InsecureTLS        bool   // skip certificate verification (self-signed console)
+	CAFile             string // PEM bundle that signs the console's certificate
+	Quality            string
+	MaxStreams         int
+	IdleTimeout        time.Duration
+	SnapshotCache      time.Duration
+	NoAudio            bool // relay the picture only
+	Logger             *slog.Logger
 }
 
 // Service is the camera relay. Safe for concurrent use.
@@ -116,6 +119,7 @@ type Service struct {
 	scaleMu sync.Mutex
 	listMu  sync.Mutex
 	list    listing
+	footage *Footage
 }
 
 // New builds a Service. Nothing is contacted until the first call.
@@ -185,6 +189,19 @@ func newService(opt Options, start relayStarter) (*Service, error) {
 	}
 	s.keep.fetch, s.keep.offline, s.keep.ended = s.nvr.snapshot, s.listedOffline, s.noteSnapshot
 	s.keep.refused = s.noteRefused
+	if opt.Username != "" && opt.Password != "" && Available {
+		f, err := newFootage(ctx, opt, s.keep, logger)
+		if err != nil {
+			logger.Warn("cameras: no recorded video", "error", err)
+		} else {
+			f.scale = func(data []byte, width int) ([]byte, bool) {
+				s.scaleMu.Lock()
+				defer s.scaleMu.Unlock()
+				return scaleJPEG(data, width)
+			}
+			s.footage = f
+		}
+	}
 	s.streams = newStreams(ctx, maxStreams, idle, logger, func(ctx context.Context, key streamKey) (relay, error) {
 		id, quality := key.camera, key.quality
 		// Somebody waits for the video: before every picture in the queue.
@@ -343,6 +360,9 @@ func (s *Service) Close() {
 	s.listMu.Unlock()
 	s.keep.close()
 	s.wg.Wait()
+	if s.footage != nil {
+		s.footage.close()
+	}
 	s.streams.closeAll()
 	s.nvr.http.CloseIdleConnections()
 }

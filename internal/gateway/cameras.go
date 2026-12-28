@@ -64,6 +64,8 @@ func (g *Gateway) initCameras(cfg *config.Config) {
 	svc, err := camera.New(camera.Options{
 		URL:           c.URL,
 		APIKey:        c.APIKey,
+		Username:      c.Username,
+		Password:      c.Password,
 		InsecureTLS:   c.InsecureTLS,
 		CAFile:        c.CAFile,
 		Quality:       c.Quality,
@@ -83,6 +85,7 @@ func (g *Gateway) initCameras(cfg *config.Config) {
 	g.cameras = svc
 	g.initDetections(cfg)
 	svc.WatchDetections()
+	g.initFootage()
 	g.logger.Info("cameras: relay ready", "quality", svc.Quality(), "max_streams", svc.MaxStreams())
 }
 
@@ -117,7 +120,14 @@ func (g *Gateway) camerasGate(next http.Handler) http.Handler {
 				Action: "detections", Reason: "off"})
 			writeJSONError(w, http.StatusForbidden, "recordings are not available to this token")
 			return
+		case p.IsMember() && isFootage(r.URL.Path) && !g.memberRecordingsOn(p):
+			g.auditFootage(r, p, "off")
+			writeJSONError(w, http.StatusForbidden, "recordings are not available to this token")
+			return
 		case p.IsMember() && g.memberCamerasOn(p):
+			if isFootage(r.URL.Path) {
+				g.auditFootage(r, p, "ok")
+			}
 			if isDetections(r.URL.Path) && r.URL.Path == detectionsPath && r.URL.Query().Get("before") == "" {
 				g.auditMember(members.Event{Event: members.EventCamera, Principal: p.ID, Channel: "http",
 					Action: "detections", Reason: "ok"})
@@ -160,7 +170,7 @@ func cameraParts(path string) []string {
 // cameraIDOf is the camera a route names ("" for the list, or for an id
 // that is not one: the audit log holds no text a member chose).
 func cameraIDOf(path string) string {
-	if parts := cameraParts(path); camera.ValidID(parts[0]) && !isDetections(path) {
+	if parts := cameraParts(path); camera.ValidID(parts[0]) && !isDetections(path) && path != footagePath {
 		return parts[0]
 	}
 	return ""
@@ -199,6 +209,10 @@ func cameraAction(path string) string {
 
 // handleCameras serves the three camera routes. It sits behind camerasGate.
 func (g *Gateway) handleCameras(w http.ResponseWriter, r *http.Request) {
+	if isFootage(r.URL.Path) {
+		g.handleFootage(w, r)
+		return
+	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
@@ -360,6 +374,21 @@ func (g *Gateway) camerasCheck() (hoststat.Check, bool) {
 		defer cancel()
 		if t, err := g.detections.Totals(ctx); err == nil {
 			notes = append(notes, fmt.Sprintf("%d detections kept, %d stills (%d MB)", t.Detections, t.Stills, t.Bytes>>20))
+		}
+	}
+	if f := g.footage(); f != nil {
+		switch state := f.State(); state {
+		case "ok":
+			notes = append(notes, fmt.Sprintf("recorded video on, %d playing", f.Playing()))
+		case "refused":
+			c.State = hoststat.Warn
+			notes = append(notes, "recorded video: the camera system refuses the user (cameras.username)")
+		case "unreadable":
+			c.State = hoststat.Warn
+			notes = append(notes, "recorded video: the camera system answers in a new way (conduit cameras probe shows which part)")
+		default:
+			c.State = hoststat.Warn
+			notes = append(notes, "recorded video: no answer")
 		}
 	}
 	c.Detail = strings.Join(notes, "; ")

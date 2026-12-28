@@ -69,7 +69,7 @@ const (
 	// know of: Item the camera id, Action "live" (a live view opened) or
 	// "detections" (they looked back at what the cameras saw;
 	// stills and the list are not logged, a tile asks every few seconds),
-	// Reason "ok" or why it was refused ("off": no cameras or recordings switch).
+	// "play" (recorded video) or "clip" (a part of it saved), Reason "ok" or why it was refused ("off": no cameras or recordings switch).
 	EventCamera = "camera"
 )
 

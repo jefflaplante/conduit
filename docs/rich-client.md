@@ -2377,7 +2377,8 @@ under way. `end_unknown` says that the gateway lost the feed, or stopped,
 before it heard the end: `end` is then when it last listened.
 
 `watched` are the periods within `from` and `to` in which the gateway was
-listening. It cannot know what happened outside them, so a client shows
+listening, or whose events it read from the console later (Recorded video,
+below). It cannot know what happened outside them, so a client shows
 those as not recorded, never as quiet.
 
 A client declares `cameras.events.v1`. The gateway lists it in
@@ -2465,27 +2466,80 @@ when it does.
 
 #### Recorded video
 
-There is no recorded video for clients yet: the console's integration API
-has none. `conduit cameras probe` measures what the console's own,
-undocumented API gives, to decide how to build it. The owner runs it on the
-server; it is refused from the agent's shell.
+The gateway plays what the console recorded. The integration API has no
+recorded video, so this uses the console's own, undocumented API with a
+local user of its own. Without that user everything else works and nothing
+here is offered; when a console update changes that API, only this stops,
+and the `cameras` line of `GET /api/status` says so.
 
 1. On the console, add a local user that may only view, without a second
    factor.
 2. Put its password in the gateway's `secrets_file`, such as
    `UNVR_PASSWORD=...`, and set `cameras.username` and `cameras.password`
    (`"${UNVR_PASSWORD}"`).
-3. Run `conduit cameras probe`.
+3. Restart the gateway. `gateway_info.supports` then lists
+   `cameras.footage.v1` wherever it lists `cameras.events.v1`: for the
+   owner, and for a member with the recordings switch.
 
-It signs in once and asks, one request every two seconds, for the cameras,
-the events of the last 24 hours, 5 stills from the past and 3 exports of 10
-seconds. For each it prints the status, the time to the first byte and in
-all, the size, and the codec, resolution, length and start the file states.
-Cameras are numbered in the order of `GET /api/cameras`; the report holds
-no name, address or token. Nothing is written to disk, unless `--save DIR`
-is given: then the stills and clips can be opened and the clock in the
-picture compared with the time asked for. The gateway itself never uses the
-user.
+The gateway keeps one session. A sign-in the console refuses is tried
+again only after 15 minutes, then ever more rarely; requests share the pace
+of the other camera requests, those of a person waiting first.
+
+| Route | |
+|---|---|
+| `GET /api/cameras/footage` | `{"state": "ok", "cameras": [{"id": "...", "from": 1767000000000, "always": true, "gaps": [{"from": ..., "to": ...}]}], "now": ..., "max_clip_ms": 300000}`. `from` is the oldest recording (0: none), `always` whether the camera records all the time, `gaps` what playback found missing. `state` is `ok`, `refused`, `no_answer` or `unreadable` |
+| `POST /api/cameras/<id>/footage/play` | Starts a stream at a moment: `{"at": 1767000000000, "quality": "medium", "client": "a1b2"}`. `quality` is `high` (full size), `medium` or `low`; a console without smaller sizes gives the full one. `client` names the viewer: its new stream replaces its last one |
+| `GET /api/cameras/<id>/footage/play/<session>/index.m3u8` | The stream, HLS with fMP4 segments, and the files it names |
+| `DELETE /api/cameras/<id>/footage/play/<session>` | Ends it. It also ends 45 seconds after its last request (then 410) |
+| `GET /api/cameras/<id>/footage/still?at=<ms>&width=640&client=a1b2` | A JPEG of that second, 320, 640 or 1280 wide. A newer request of the same `client` ends one that still waits with 409, so a client may ask while somebody scrubs |
+| `GET /api/cameras/<id>/footage/clip?from=<ms>&to=<ms>&quality=high` | The recording of up to 5 minutes as one MP4, its index first. It begins at the keyframe before `from`; `X-Camera-Captured-At` is when |
+
+`play` answers once the first pictures are there:
+
+```json
+{"session": "...", "asked": 1767000000000, "start": 1767000000000, "skip": 1.4,
+ "accuracy_ms": 250, "width": 3840, "height": 2160, "codec": "h264", "audio": true}
+```
+
+`start` is later than `asked` when nothing was recorded then: the stream
+goes on at the next recording. `skip` is where `start` lies in the stream,
+which begins at the keyframe before it (the playlist says so too, with
+`EXT-X-START`). Each segment carries `EXT-X-PROGRAM-DATE-TIME`, the clock
+time of its first picture; a period without a recording is an
+`EXT-X-DISCONTINUITY` after which that time has moved on. The playlist is a
+window of about 45 seconds that moves with the viewer: a step beyond it is a
+new `play`. 404 means nothing was recorded there or later, 425 that the
+moment is less than about 12 seconds ago.
+
+The stream is made of short exports, remuxed without transcoding. An export
+starts at the keyframe before the time asked for and its file does not say
+when that was. The pictures it repeats from the one before are found by
+comparing them, so joins lose and repeat nothing. The clock time is an
+estimate: a file that is longer than asked is taken to have begun that much
+early, which each join then confirms or corrects. `accuracy_ms` is how far it
+may be off until then. At most four streams run at once, and nothing is kept
+on disk; a clip waits in a temporary file while it is sent.
+
+With the user set, the gateway also reads the console's past events, back to
+the oldest recording or `detection_days`, slowly and once: the periods it
+was not listening in then count as `watched`. The picture of such a
+detection is the console's own, fetched when somebody first looks at it.
+
+A member's stream and saved clip are logged like a live view, with `action`
+`play` and `clip`.
+
+`conduit cameras probe` measures what a console gives. The owner runs it on
+the server; it is refused from the agent's shell. It signs in once and asks,
+one request every two seconds and at most 18, for the cameras, the events of
+the last 24 hours, 5 stills from the past, 3 exports of 10 seconds, and then
+the export after the first one, one in a smaller size, a time-lapse and the
+picture of a detection. For each it prints the status, the time to the first
+byte and in all, the size, and the codec, resolution, length and start the
+file states, and how the two exports join. Cameras are numbered in the
+order of `GET /api/cameras`; the report holds no name, address or token.
+Nothing is written to disk, unless `--save DIR` is given: then the stills
+and clips can be opened and the clock in the picture compared with the time
+asked for.
 
 ### Split-flap boards
 

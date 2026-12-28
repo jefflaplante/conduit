@@ -126,6 +126,9 @@ func (g *Gateway) gatewayInfo(client *Client) *protocol.GatewayInfo {
 	if g.detectionsOffered(client) {
 		info.Supports = append(info.Supports, protocol.CapabilityCamerasEventsV1)
 	}
+	if g.footageOffered(client) {
+		info.Supports = append(info.Supports, protocol.CapabilityCamerasFootageV1)
+	}
 	// Push notifications (push.go): owner connections, when APNs is on.
 	if g.pushOffered(client) {
 		info.Supports = append(info.Supports, protocol.CapabilityPushV1)

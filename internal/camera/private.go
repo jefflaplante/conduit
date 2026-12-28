@@ -11,15 +11,17 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
 // The console's own API, the one its web page uses. It is not documented
 // and may change with any update. The integration API (protect.go) has no
-// recorded video, this one does. Only the probe (probe.go) uses it, and it
-// only reads.
+// recorded video, this one does. Recorded video (footage.go) and the probe
+// (probe.go) use it, and only to read.
 //
 // Checked in December 2026 against the source of two open clients,
 // uilibs/uiprotect (Python) and hjdhjd/unifi-protect (TypeScript):
@@ -37,8 +39,10 @@ import (
 // whether an export's creation time is that of the recording, and which
 // rights a view-only user needs for each.
 type privateAPI struct {
-	base     string // the console's address
-	http     *http.Client
+	base string // the console's address
+	http *http.Client
+
+	mu       sync.Mutex
 	cookies  map[string]string
 	csrf     string
 	requests int
@@ -80,18 +84,25 @@ func newPrivateAPI(address string, insecure bool, caFile string) (*privateAPI, e
 		cookies: map[string]string{},
 		http: &http.Client{
 			Timeout:   privateTimeout,
-			Transport: &http.Transport{TLSClientConfig: cfg, MaxIdleConnsPerHost: 1},
+			Transport: &http.Transport{TLSClientConfig: cfg, MaxIdleConnsPerHost: 3, IdleConnTimeout: 60 * time.Second},
 			// A redirect elsewhere would carry the session along.
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
 	}, nil
 }
 
+// forget drops the session.
+func (p *privateAPI) forget() {
+	p.mu.Lock()
+	p.cookies, p.csrf = map[string]string{}, ""
+	p.mu.Unlock()
+}
+
 func (p *privateAPI) close() { p.http.CloseIdleConnections() }
 
-// do sends one request and reads its answer. Errors never carry the
-// console's address.
-func (p *privateAPI) do(ctx context.Context, method, path string, query url.Values, body []byte, limit int64) (answer, error) {
+// do sends one request and reads its answer, to file when there is one and
+// the answer is good. Errors never carry the console's address.
+func (p *privateAPI) do(ctx context.Context, method, path string, query url.Values, body []byte, limit int64, file *os.File) (answer, error) {
 	var a answer
 	target := p.base + path
 	if len(query) > 0 {
@@ -108,6 +119,7 @@ func (p *privateAPI) do(ctx context.Context, method, path string, query url.Valu
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	p.mu.Lock()
 	for name, value := range p.cookies {
 		req.AddCookie(&http.Cookie{Name: name, Value: value})
 	}
@@ -115,6 +127,7 @@ func (p *privateAPI) do(ctx context.Context, method, path string, query url.Valu
 		req.Header.Set("X-CSRF-Token", p.csrf)
 	}
 	p.requests++
+	p.mu.Unlock()
 	began := time.Now()
 	resp, err := p.http.Do(req)
 	if err != nil {
@@ -122,6 +135,7 @@ func (p *privateAPI) do(ctx context.Context, method, path string, query url.Valu
 	}
 	defer resp.Body.Close()
 	a.Status, a.Header = resp.StatusCode, resp.Header
+	p.mu.Lock()
 	for _, c := range resp.Cookies() {
 		if c.Value != "" {
 			p.cookies[c.Name] = c.Value
@@ -132,11 +146,23 @@ func (p *privateAPI) do(ctx context.Context, method, path string, query url.Valu
 			p.csrf = v
 		}
 	}
+	p.mu.Unlock()
 	first := make([]byte, 1)
 	n, err := io.ReadFull(resp.Body, first)
 	a.FirstByte = time.Since(began)
 	if err == nil {
 		var rest []byte
+		if file != nil && a.Status == http.StatusOK {
+			var wrote int64
+			if _, err = file.Write(first); err == nil {
+				wrote, err = io.Copy(file, io.LimitReader(resp.Body, limit))
+			}
+			a.Cut, a.Total = wrote == limit, time.Since(began)
+			if err != nil {
+				return a, plainFailure(ctx, err)
+			}
+			return a, nil
+		}
 		rest, err = io.ReadAll(io.LimitReader(resp.Body, limit))
 		a.Body = append(first[:n], rest...)
 		a.Cut = int64(len(rest)) == limit
@@ -151,7 +177,11 @@ func (p *privateAPI) do(ctx context.Context, method, path string, query url.Valu
 }
 
 func (p *privateAPI) get(ctx context.Context, path string, query url.Values, limit int64) (answer, error) {
-	return p.do(ctx, http.MethodGet, "/proxy/protect/api/"+path, query, nil, limit)
+	return p.getInto(ctx, path, query, limit, nil)
+}
+
+func (p *privateAPI) getInto(ctx context.Context, path string, query url.Values, limit int64, file *os.File) (answer, error) {
+	return p.do(ctx, http.MethodGet, "/proxy/protect/api/"+path, query, nil, limit, file)
 }
 
 // plainFailure says why a request failed, without an address.
@@ -188,7 +218,7 @@ func (p *privateAPI) login(ctx context.Context, username, password string) (answ
 	if err != nil {
 		return answer{}, errors.New("bad request")
 	}
-	a, err := p.do(ctx, http.MethodPost, "/api/auth/login", nil, body, jsonLimit)
+	a, err := p.do(ctx, http.MethodPost, "/api/auth/login", nil, body, jsonLimit, nil)
 	if err != nil {
 		return a, err
 	}
@@ -202,6 +232,8 @@ func (p *privateAPI) login(ctx context.Context, username, password string) (answ
 		}
 		return a, fmt.Errorf("sign-in refused (%d)", a.Status)
 	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	if len(p.cookies) == 0 {
 		return a, errors.New("signed in, but the console sent no session")
 	}

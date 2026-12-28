@@ -111,7 +111,7 @@ func scan(r scanner) (Detection, error) {
 		d.Kind = d.Kinds[0]
 	}
 	d.EndUnknown = d.End > 0 && known == 0
-	d.Still = still > 0
+	d.Still = still != 0
 	return d, nil
 }
 

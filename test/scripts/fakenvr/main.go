@@ -47,11 +47,14 @@ func main() {
 	user := flag.String("user", "", "local user of the unofficial API with recorded video (none: every sign-in is refused)")
 	pass := flag.String("pass", "", "that user's password")
 	late := flag.Duration("late", 0, "how much later than asked its stills and exports start")
+	recorded := flag.Bool("recorded", false, "exports and stills are parts of one recording: the frame of -clip at a moment is that moment's number modulo its length")
+	hole := flag.Duration("hole", 0, "with -recorded, 3 minutes are missing this long ago (0: none)")
+	oneSize := flag.Bool("one-size", false, "with -recorded, exports come in full size only")
 	flag.Parse()
 
 	// Snapshots show the time they were taken, so a client's refresh can
 	// be seen.
-	opt := cameratest.Options{HTTPAddr: *httpAddr, RTSPAddr: *rtspAddr, FPS: *fps, Snapshot: clockJPEG}
+	opt := cameratest.Options{HTTPAddr: *httpAddr, RTSPAddr: *rtspAddr, FPS: *fps, Snapshot: func(id string) []byte { return clockJPEG(id, time.Now()) }, SnapshotAt: clockJPEG}
 	switch *audio {
 	case "aac":
 		opt.Audio = cameratest.AudioAAC
@@ -100,7 +103,15 @@ func main() {
 	fmt.Printf("fake NVR: playing since %s\n", time.Now().Format(time.RFC3339Nano))
 	fmt.Printf("fake NVR: url %s  api key %s  rtsps %s\n", nvr.URL, nvr.APIKey, nvr.RTSPAddr())
 
-	nvr.SetFootage(cameratest.Footage{Username: *user, Password: *pass, Late: *late, Events: cameratest.PastEvents(opt.Cameras, 150, 7*time.Minute)})
+	footage := cameratest.Footage{Username: *user, Password: *pass, Late: *late, Events: cameratest.PastEvents(opt.Cameras, 150, 7*time.Minute)}
+	if *recorded {
+		footage.Recording = &cameratest.Recording{OneSize: *oneSize}
+		if *hole > 0 {
+			from := time.Now().Add(-*hole)
+			footage.Recording.Missing = []cameratest.Period{{From: from, To: from.Add(3 * time.Minute)}}
+		}
+	}
+	nvr.SetFootage(footage)
 	nvr.SetRateLimit(*limit, *burst)
 	if *hang > 0 || *fail > 0 {
 		nvr.SetFaults(func(string) cameratest.Fault {
@@ -148,9 +159,9 @@ var segments = [10]uint8{0x3f, 0x06, 0x5b, 0x4f, 0x66, 0x6d, 0x7d, 0x07, 0x7f, 0
 // tints tell the cameras apart.
 var tints = []color.RGBA{{18, 28, 44, 255}, {36, 26, 20, 255}, {20, 40, 26, 255}, {40, 22, 36, 255}, {34, 36, 18, 255}, {18, 38, 40, 255}}
 
-// clockJPEG draws the wall clock time as HH:MM:SS in seven-segment digits,
+// clockJPEG draws a time as HH:MM:SS in seven-segment digits,
 // with a different tint for each camera.
-func clockJPEG(id string) []byte {
+func clockJPEG(id string, now time.Time) []byte {
 	const w, h = 640, 360
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
 	tint := color.RGBA{R: 18, G: 28, B: 44, A: 255}
@@ -193,7 +204,6 @@ func clockJPEG(id string) []byte {
 			bar(x, y+dh/2-t/2, dw, t)
 		}
 	}
-	now := time.Now()
 	parts := []int{now.Hour(), now.Minute(), now.Second()}
 	x, y := 60, (h-dh)/2
 	for i, v := range parts {

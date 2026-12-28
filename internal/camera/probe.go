@@ -53,6 +53,9 @@ type probe struct {
 	cams  []probeCamera
 	began time.Time
 	last  time.Time
+	// The first export that came, and what it is of.
+	first   []byte
+	firstAt moment
 }
 
 type probeCamera struct {
@@ -148,7 +151,102 @@ func (p *probe) run(ctx context.Context) error {
 	if err := p.stills(ctx, spread(moments, probeStills)); err != nil {
 		return err
 	}
-	return p.clips(ctx, spread(moments, probeClips))
+	if err := p.clips(ctx, spread(moments, probeClips)); err != nil {
+		return err
+	}
+	return p.more(ctx, events)
+}
+
+// more tries what playback and scrubbing could gain from: how the next export
+// joins the first one, a smaller size, a time-lapse and the console's own
+// picture of an event.
+func (p *probe) more(ctx context.Context, events []probeEvent) error {
+	p.line("")
+	p.line("For playback:")
+	if p.first != nil {
+		at := p.firstAt.at
+		cam := url.Values{"camera": {p.cams[p.firstAt.cam].ID}, "channel": {"0"}}
+		with := func(channel string, from, to time.Time) url.Values {
+			return url.Values{"camera": cam["camera"], "channel": {channel}, "start": {queryTime(from)}, "end": {queryTime(to)}}
+		}
+		a, text, err := p.get(ctx, "video/export", with("0", at.Add(probeClip), at.Add(2*probeClip)), clipLimit)
+		if err != nil {
+			return err
+		}
+		if a.Status == http.StatusOK {
+			text += ", " + joinOf(p.first, a.Body)
+		}
+		p.line("  the 10 s after the first export: %s", text)
+		a, text, err = p.get(ctx, "video/export", with("1", at, at.Add(probeClip)), clipLimit)
+		if err != nil {
+			return err
+		}
+		p.line("  the first export in a smaller size: %s%s", text, p.film(a, "small.mp4"))
+		lapse := with("0", at, at.Add(10*time.Minute))
+		lapse.Set("fps", "4")
+		lapse.Set("type", "timelapse")
+		a, text, err = p.get(ctx, "video/export", lapse, clipLimit)
+		if err != nil {
+			return err
+		}
+		p.line("  10 minutes as a time-lapse: %s%s", text, p.film(a, "timelapse.mp4"))
+	}
+	for _, e := range events {
+		if e.End == nil || !ValidID(e.ID) || strings.EqualFold(e.Type, "motion") {
+			continue
+		}
+		a, text, err := p.get(ctx, "events/"+url.PathEscape(e.ID)+"/thumbnail", nil, pictureLimit)
+		if err != nil {
+			return err
+		}
+		if cfg, kind, err := image.DecodeConfig(bytes.NewReader(a.Body)); err == nil && a.Status == http.StatusOK {
+			text += fmt.Sprintf(", %s %dx%d", strings.ToUpper(kind), cfg.Width, cfg.Height) + p.save("thumbnail.jpg", a.Body)
+		}
+		p.line("  the picture of a detection: %s", text)
+		break
+	}
+	return nil
+}
+
+func (p *probe) film(a answer, name string) string {
+	if a.Status != http.StatusOK {
+		return ""
+	}
+	clip, err := readClip(a.Body)
+	if err != nil {
+		return ", " + err.Error()
+	}
+	return describe(clip) + p.save(name, a.Body)
+}
+
+// joinOf says how two exports in a row fit, which is what playback goes by
+// (join.go).
+func joinOf(one, two []byte) string {
+	a, err1 := readMovie(bytes.NewReader(one), int64(len(one)))
+	b, err2 := readMovie(bytes.NewReader(two), int64(len(two)))
+	if err1 != nil || err2 != nil {
+		return "not readable for playback"
+	}
+	if !sameParams(a.video, b.video) {
+		return "of another format than the first"
+	}
+	sa, err1 := sumsOf(a)
+	sb, err2 := sumsOf(b)
+	if err1 != nil || err2 != nil {
+		return "not readable for playback"
+	}
+	last := a.video.samples[len(a.video.samples)-1]
+	t := &track{have: true, file: a.video, sums: sa, end: last.at + last.last}
+	n, _, found := t.overlap(b.video, sb)
+	extra := func(m *movie) string { return seconds(m.video.length() - probeClip) }
+	if !found {
+		return fmt.Sprintf("repeats none of the first's pictures (they are %s and %s longer than asked)", extra(a), extra(b))
+	}
+	repeated := b.video.length()
+	if n < len(b.video.samples) {
+		repeated = b.video.dur(b.video.samples[n].at - b.video.samples[0].at)
+	}
+	return fmt.Sprintf("repeats the first's last %s (they are %s and %s longer than asked)", seconds(repeated), extra(a), extra(b))
 }
 
 // get waits its turn, then asks. Only a failure that makes going on useless
@@ -360,6 +458,9 @@ func (p *probe) clips(ctx context.Context, moments []moment) error {
 			return err
 		}
 		if a.Status == http.StatusOK {
+			if p.first == nil {
+				p.first, p.firstAt = a.Body, m
+			}
 			clip, err := readClip(a.Body)
 			switch {
 			case err != nil:

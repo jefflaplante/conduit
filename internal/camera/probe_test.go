@@ -64,8 +64,8 @@ func TestProbeMeasures(t *testing.T) {
 			t.Errorf("no %q in the report", want)
 		}
 	}
-	if n := strings.Count(out, ", JPEG "); n != 5 {
-		t.Errorf("%d stills measured, want 5", n)
+	if n := strings.Count(out, ", JPEG "); n != 6 {
+		t.Errorf("%d pictures measured, want 5 stills and a thumbnail", n)
 	}
 	if n := len(regexp.MustCompile(`avc1\.[0-9a-f]{6} \d+x\d+, 10\.00 s long, index first, starts about \+(1|2) s`).FindAllString(out, -1)); n != 3 {
 		t.Errorf("%d clips measured, want 3", n)
@@ -76,10 +76,10 @@ func TestProbeMeasures(t *testing.T) {
 			t.Errorf("the report holds %q", secret)
 		}
 	}
-	// It only reads, and little: one sign-in, cameras, 2 pages, 5 and 3.
+	// It only reads, and little: one sign-in, cameras, 2 pages, 5, 3 and 4.
 	asked := nvr.Asked()
-	if len(asked) != 12 {
-		t.Errorf("%d requests, want 12: %v", len(asked), asked)
+	if len(asked) != 16 {
+		t.Errorf("%d requests, want 16: %v", len(asked), asked)
 	}
 	for i, a := range asked {
 		if (i == 0) != strings.HasPrefix(a, "POST /api/auth/login") || i > 0 && !strings.HasPrefix(a, "GET ") {
@@ -105,8 +105,23 @@ func TestProbeWithoutEventsOrClock(t *testing.T) {
 		t.Errorf("report:\n%s", out)
 	}
 	files, _ := filepath.Glob(filepath.Join(dir, "*"))
-	if mine, _ := os.ReadFile(filepath.Join(dir, "still-1.jpg")); len(files) != 8 || string(mine) != "mine" || !strings.Contains(out, "not saved") {
+	if mine, _ := os.ReadFile(filepath.Join(dir, "still-1.jpg")); len(files) != 10 || string(mine) != "mine" || !strings.Contains(out, "not saved") {
 		t.Errorf("files %v, the one that was there now %q", files, mine)
+	}
+}
+
+// With exports as a console makes them the report says how they join.
+func TestProbeSaysHowExportsJoin(t *testing.T) {
+	nvr, cams := probeNVR(t, cameratest.Footage{})
+	nvr.SetFootage(cameratest.Footage{Username: "viewer", Password: "synthetic-word", Recording: &cameratest.Recording{OneSize: true},
+		Events: cameratest.PastEvents(cams, 20, 5*time.Minute)})
+	out, err := runProbe(t, nvr, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`repeats the first's last ([\d.]+) s \(they are [\d.]+ s and ([\d.]+) s longer`).FindStringSubmatch(out)
+	if m == nil || m[1] != m[2] || !strings.Contains(out, "in a smaller size: 400") || !strings.Contains(out, "as a time-lapse: 200") || !strings.Contains(out, "of a detection: 200") {
+		t.Errorf("%q in\n%s", m, out)
 	}
 }
 

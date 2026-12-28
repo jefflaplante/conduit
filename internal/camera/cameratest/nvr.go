@@ -61,6 +61,8 @@ type Options struct {
 	FPS int
 	// Snapshot returns the JPEG for a camera. Default: one gray frame.
 	Snapshot func(id string) []byte
+	// SnapshotAt returns the still of a recording. Default: Snapshot.
+	SnapshotAt func(id string, at time.Time) []byte
 	// APIKey the fake accepts. Default "test-key".
 	APIKey string
 	// HTTPAddr and RTSPAddr are listen addresses. Default: loopback, any port.
@@ -107,6 +109,8 @@ type NVR struct {
 
 	footage Footage  // the unofficial API (footage.go)
 	asked   []string // requests to it
+	signIns int      // sessions that have expired
+	paged   bool     // events were asked for
 
 	Snapshots atomic.Int64 // snapshot requests answered
 	Creates   atomic.Int64 // stream creations (POST rtsps-stream)

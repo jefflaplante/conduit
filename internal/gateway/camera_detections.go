@@ -45,6 +45,7 @@ func (g *Gateway) initDetections(cfg *config.Config) {
 	}
 	opt := detections.Options{
 		DB: db, Days: c.DetectionDays, StillBytes: int64(c.StillsMB) << 20, Take: g.cameras.Still, Logger: g.logger,
+		Fetch:     fetchThumbnail(g.footage()),
 		Changed:   func(d detections.Detection) { g.sendCameraEvent(&protocol.CameraEvent{Detection: &d}) },
 		Listening: func(on bool) { g.sendCameraEvent(&protocol.CameraEvent{Listening: &on}) },
 	}
@@ -104,6 +105,9 @@ func (g *Gateway) handleDetections(w http.ResponseWriter, r *http.Request, rest 
 		switch {
 		case errors.Is(err, detections.ErrNotFound):
 			writeJSONError(w, http.StatusNotFound, "there is no picture of this detection")
+			return
+		case errors.Is(err, camera.ErrFootageRefused), errors.Is(err, camera.ErrUpstream):
+			g.footageError(w, r, err)
 			return
 		case err != nil:
 			g.detectionsError(w, r, err)

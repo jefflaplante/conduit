@@ -33,8 +33,10 @@ func camerasProbeCmd(agentShell func() string) *cobra.Command {
 Recorded video is not in the console's official API. This signs in to the
 unofficial one as a local, view-only user (cameras.username and
 cameras.password in the config, the password as a ${VAR} reference) and
-asks for the events of the last 24 hours, 5 stills from the past and 3
-exports of 10 seconds, one request at a time. For each it prints the
+asks for the events of the last 24 hours, 5 stills from the past, 3
+exports of 10 seconds, and for playback one more export that follows the
+first, one in a smaller size, a time-lapse and the picture of a detection:
+at most 18 requests, one at a time. For each it prints the
 status, the time to the first byte and in all, the size, and what the file
 says about its codec, resolution, length and start.
 

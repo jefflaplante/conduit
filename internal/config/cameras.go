@@ -17,10 +17,10 @@ type CamerasConfig struct {
 	// APIKey is a Protect integration API key, e.g. "${UNVR_API_KEY}".
 	APIKey string `json:"api_key,omitempty" cfg:"env"`
 	// Username and Password are a local, view-only user of the console,
-	// e.g. "${UNVR_USERNAME}" and "${UNVR_PASSWORD}". Only `conduit cameras
-	// probe` uses them, to try the console's own unofficial API for recorded
-	// video, which the integration API does not offer. The password must be
-	// a ${VAR} reference.
+	// e.g. "${UNVR_USERNAME}" and "${UNVR_PASSWORD}". With them the gateway
+	// also offers recorded video, from the console's own unofficial API,
+	// which the integration API does not have. The password must be a ${VAR}
+	// reference.
 	Username string `json:"username,omitempty" cfg:"env"`
 	Password string `json:"password,omitempty" cfg:"env"`
 	// InsecureTLS skips certificate verification for the console and its
