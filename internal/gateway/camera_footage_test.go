@@ -18,6 +18,7 @@ import (
 	"conduit/internal/auth"
 	"conduit/internal/camera"
 	"conduit/internal/camera/cameratest"
+	"conduit/internal/hoststat"
 	"conduit/internal/protocol"
 )
 
@@ -156,4 +157,29 @@ func TestFootageIsOffered(t *testing.T) {
 		t.Error("offered without cameras.v1")
 	}
 	_ = protocol.CapabilityCamerasFootageV1
+}
+
+func TestFootageInTheStatusCheck(t *testing.T) {
+	gw := footageGateway(t)
+	if _, err := gw.cameras.Cameras(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if c, _ := gw.camerasCheck(); !strings.Contains(c.Detail, "recorded video on, 0 playing") {
+		t.Errorf("check says %q", c.Detail)
+	}
+	old := gw.cameras
+	defer func() { gw.cameras = old }()
+	_, nvr := cameraGateway(t)
+	nvr.SetFootage(cameratest.Footage{Username: "viewer", Password: "another", Recording: &cameratest.Recording{}})
+	svc, err := camera.New(camera.Options{URL: nvr.URL, APIKey: nvr.APIKey, InsecureTLS: true, Username: "viewer", Password: "synthetic-word"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(svc.Close)
+	gw.cameras = svc
+	_, _ = svc.Cameras(t.Context())
+	_, _ = svc.Footage().Cameras(t.Context())
+	if c, _ := gw.camerasCheck(); c.State != hoststat.Warn || !strings.Contains(c.Detail, "refuses the user") {
+		t.Errorf("check says %v %q", c.State, c.Detail)
+	}
 }

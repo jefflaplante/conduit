@@ -366,6 +366,36 @@ func TestFootageRefusedIsLeftAlone(t *testing.T) {
 	}
 }
 
+// A refusal for recorded video slows every request to the console down, and
+// nothing is asked during the pause.
+func TestFootageOverTheLimit(t *testing.T) {
+	nvr, f := footageNVR(t, cameratest.Recording{}, func(f *cameratest.Footage) { f.Status = map[string]int{"recording-snapshot": 429} })
+	f.keep.mu.Lock()
+	before := f.keep.pace.rate
+	f.keep.mu.Unlock()
+	if _, _, err := f.Still(t.Context(), recCam, time.Now().Add(-time.Hour), 640, ""); causeOf(err) != CauseRateLimited {
+		t.Fatalf("got %v", err)
+	}
+	f.keep.mu.Lock()
+	rate, pause := f.keep.pace.rate, time.Until(f.keep.pace.gate())
+	f.keep.mu.Unlock()
+	if rate >= before || pause <= 0 {
+		t.Errorf("rate %v after %v, pause %v", rate, before, pause)
+	}
+	asked := len(nvr.Asked())
+	ctx, cancel := context.WithTimeout(t.Context(), pause/2)
+	defer cancel()
+	if _, _, err := f.Still(ctx, recCam, time.Now().Add(-2*time.Hour), 640, ""); err == nil {
+		t.Error("a still during the pause")
+	}
+	if n := len(nvr.Asked()); n != asked {
+		t.Errorf("%d requests during the pause", n-asked)
+	}
+	if f.State() != "ok" {
+		t.Errorf("state %s: the sign-in is good", f.State())
+	}
+}
+
 func TestFootageInANewShape(t *testing.T) {
 	nvr, f := footageNVR(t, cameratest.Recording{}, func(f *cameratest.Footage) { f.Status = map[string]int{"cameras": 500} })
 	if _, err := f.Cameras(t.Context()); err == nil {
