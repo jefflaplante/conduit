@@ -31,6 +31,7 @@ func main() {
 	httpAddr := flag.String("http", "127.0.0.1:19443", "address of the integration API")
 	rtspAddr := flag.String("rtsp", "127.0.0.1:19441", "address of the RTSPS server")
 	clip := flag.String("clip", "", "Annex B H.264 file to loop instead of the built-in clip")
+	clipHigh := flag.String("clip-high", "", "the same for the high quality streams (default: -clip)")
 	fps := flag.Int("fps", 0, "frames per second of -clip (default: the built-in clip's)")
 	audio := flag.String("audio", "aac", "audio track of every camera: aac, opus, g711 or none")
 	count := flag.Int("cameras", 2, "number of cameras")
@@ -68,6 +69,14 @@ func main() {
 			os.Exit(1)
 		}
 		opt.H264 = data
+	}
+	if *clipHigh != "" {
+		data, err := os.ReadFile(*clipHigh)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "fakenvr:", err)
+			os.Exit(1)
+		}
+		opt.H264High = data
 	}
 	for i := 1; i <= *count; i++ {
 		name := fmt.Sprintf("Camera %d", i)

@@ -390,6 +390,9 @@ func TestMembersLeaveTheOwnerAStream(t *testing.T) {
 	if status, _, body := cameraGet(t, srv.URL, "/api/cameras/"+cam2+"/live/index.m3u8", owner.Token); status != http.StatusOK {
 		t.Fatalf("owner's stream = %d %s", status, body)
 	}
+	if status, _, _ := cameraGet(t, srv.URL, "/api/cameras/"+testCam+"/live/high/index.m3u8", kid); status != http.StatusServiceUnavailable {
+		t.Fatalf("member's better quality at the cap = %d, want 503", status)
+	}
 	// Both run now: the member may join the one the owner started.
 	if status, _, _ := cameraGet(t, srv.URL, "/api/cameras/"+cam2+"/live/index.m3u8", kid); status != http.StatusOK {
 		t.Fatalf("member joining a running stream = %d", status)

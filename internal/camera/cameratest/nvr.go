@@ -55,6 +55,8 @@ type Options struct {
 	// H264 is an Annex-B H.264 stream with access unit delimiters, played
 	// in a loop. Default: a 3 s synthetic test pattern.
 	H264 []byte
+	// H264High is what the "high" streams play. Default: H264.
+	H264High []byte
 	// FPS is the frame rate H264 is played at. Default 10.
 	FPS int
 	// Snapshot returns the JPEG for a camera. Default: one gray frame.
@@ -90,7 +92,10 @@ type NVR struct {
 	rtsp    *gortsplib.Server
 	stream  *gortsplib.ServerStream
 	media   *description.Media
-	audio   *description.Media // nil without an audio track
+	audio   *description.Media      // nil without an audio track
+	high    *gortsplib.ServerStream // Options.H264High; nil: stream
+	highVid *description.Media
+	highAud *description.Media
 	stop    chan struct{}
 	wg      sync.WaitGroup
 	mu      sync.Mutex
@@ -183,8 +188,16 @@ func Start(opt Options) (*NVR, error) {
 		n.http.Close()
 		return nil, err
 	}
+	if opt.H264High != nil {
+		if err := n.startHigh(); err != nil {
+			n.stream.Close()
+			n.rtsp.Close()
+			n.http.Close()
+			return nil, err
+		}
+	}
 	n.wg.Add(1)
-	go n.play(aus)
+	go n.play(aus, n.stream, n.media)
 	if audioPlay != nil {
 		n.wg.Add(1)
 		go audioPlay()
@@ -201,8 +214,35 @@ func (n *NVR) Close() {
 	n.DropFeeds()
 	n.wg.Wait()
 	n.stream.Close()
+	if n.high != nil {
+		n.high.Close()
+	}
 	n.rtsp.Close()
 	n.http.Close()
+}
+
+// startHigh plays Options.H264High in a stream of its own, with the same
+// audio.
+func (n *NVR) startHigh() error {
+	aus, err := accessUnits(n.opt.H264High)
+	if err != nil {
+		return err
+	}
+	n.highVid = &description.Media{Type: description.MediaTypeVideo,
+		Formats: []format.Format{&format.H264{PayloadTyp: 96, PacketizationMode: 1}}}
+	medias := []*description.Media{n.highVid}
+	if n.audio != nil {
+		n.highAud = &description.Media{Type: description.MediaTypeAudio, Formats: n.audio.Formats}
+		medias = append(medias, n.highAud)
+	}
+	s := &gortsplib.ServerStream{Server: n.rtsp, Desc: &description.Session{Medias: medias}}
+	if err := s.Initialize(); err != nil {
+		return err
+	}
+	n.high = s
+	n.wg.Add(1)
+	go n.play(aus, n.high, n.highVid)
+	return nil
 }
 
 // SetOnline changes a camera's connection state.
@@ -338,25 +378,32 @@ func writeJSON(w http.ResponseWriter, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
-// known reports whether an RTSP path names a stream the API handed out
-// for a camera that is online.
-func (n *NVR) known(path string) bool {
+// known returns the stream an RTSP path the API handed out names, or nil
+// when there is none or its camera is offline.
+func (n *NVR) known(path string) *gortsplib.ServerStream {
 	alias := strings.Trim(path, "/")
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	for id, m := range n.streams {
-		for _, a := range m {
+		for q, a := range m {
 			if a != alias {
 				continue
 			}
 			for _, c := range n.cams {
-				if c.ID == id {
-					return c.Online
+				if c.ID != id {
+					continue
 				}
+				switch {
+				case !c.Online:
+					return nil
+				case q == "high" && n.high != nil:
+					return n.high
+				}
+				return n.stream
 			}
 		}
 	}
-	return false
+	return nil
 }
 
 // OnSessionOpen and the handlers below implement gortsplib's server
@@ -376,18 +423,20 @@ func (n *NVR) OnSessionClose(ctx *gortsplib.ServerHandlerOnSessionCloseCtx) {
 
 // OnDescribe answers DESCRIBE for a known stream path.
 func (n *NVR) OnDescribe(ctx *gortsplib.ServerHandlerOnDescribeCtx) (*base.Response, *gortsplib.ServerStream, error) {
-	if !n.known(ctx.Path) {
+	stream := n.known(ctx.Path)
+	if stream == nil {
 		return &base.Response{StatusCode: base.StatusNotFound}, nil, nil
 	}
-	return &base.Response{StatusCode: base.StatusOK}, n.stream, nil
+	return &base.Response{StatusCode: base.StatusOK}, stream, nil
 }
 
 // OnSetup answers SETUP for a known stream path.
 func (n *NVR) OnSetup(ctx *gortsplib.ServerHandlerOnSetupCtx) (*base.Response, *gortsplib.ServerStream, error) {
-	if !n.known(ctx.Path) {
+	stream := n.known(ctx.Path)
+	if stream == nil {
 		return &base.Response{StatusCode: base.StatusNotFound}, nil, nil
 	}
-	return &base.Response{StatusCode: base.StatusOK}, n.stream, nil
+	return &base.Response{StatusCode: base.StatusOK}, stream, nil
 }
 
 // OnPlay answers PLAY.
@@ -398,9 +447,9 @@ func (n *NVR) OnPlay(*gortsplib.ServerHandlerOnPlayCtx) (*base.Response, error) 
 
 // play sends the clip's access units in a loop at the configured rate,
 // with timestamps that keep rising across loops.
-func (n *NVR) play(aus [][][]byte) {
+func (n *NVR) play(aus [][][]byte, stream *gortsplib.ServerStream, media *description.Media) {
 	defer n.wg.Done()
-	enc, err := n.media.Formats[0].(*format.H264).CreateEncoder()
+	enc, err := media.Formats[0].(*format.H264).CreateEncoder()
 	if err != nil {
 		return
 	}
@@ -420,7 +469,7 @@ func (n *NVR) play(aus [][][]byte) {
 		}
 		for _, p := range pkts {
 			p.Timestamp = ts
-			_ = n.stream.WritePacketRTP(n.media, p)
+			_ = stream.WritePacketRTP(media, p)
 		}
 		ts += step
 	}
@@ -517,6 +566,10 @@ func (n *NVR) playAudio(interval time.Duration, step uint32, frame func(i int) [
 		}
 		for _, p := range frame(i) {
 			p.Timestamp = ts
+			if n.high != nil {
+				same := *p
+				_ = n.high.WritePacketRTP(n.highAud, &same)
+			}
 			_ = n.stream.WritePacketRTP(n.audio, p)
 		}
 		ts += step

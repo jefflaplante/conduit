@@ -57,7 +57,7 @@ var fieldDocs = map[string]string{
 	"config.CamerasConfig.NoAudio":                         "NoAudio relays the picture without the camera's sound. Sound is relayed by default when the camera sends AAC or Opus.",
 	"config.CamerasConfig.NoDetections":                    "NoDetections stores no detections.",
 	"config.CamerasConfig.NoStills":                        "NoStills keeps detections without a picture of each.",
-	"config.CamerasConfig.Quality":                         "Quality of the relayed stream: high, medium (default) or low.",
+	"config.CamerasConfig.Quality":                         "Quality of a live view that names none: high, medium (default) or low. A client may ask for another one.",
 	"config.CamerasConfig.SnapshotCacheSeconds":            "SnapshotCacheSeconds is how long one snapshot is reused (default 2).",
 	"config.CamerasConfig.StillsMB":                        "StillsMB is how much room the detections' stills may take, in megabytes (default 1024). The oldest go first.",
 	"config.CamerasConfig.URL":                             "URL is the console's address, e.g. \"${UNVR_URL}\".",

@@ -119,7 +119,7 @@ func (g *Gateway) gatewayInfo(client *Client) *protocol.GatewayInfo {
 	}
 	// Cameras (cameras.go): owner connections, when the relay is on.
 	if g.camerasOffered(client) {
-		info.Supports = append(info.Supports, protocol.CapabilityCamerasV1, protocol.CapabilityCamerasWallV1)
+		info.Supports = append(info.Supports, protocol.CapabilityCamerasV1, protocol.CapabilityCamerasWallV1, protocol.CapabilityCamerasQualityV1)
 	}
 	// What the cameras detected (camera_detections.go): the owner's, and a
 	// member's with the recordings switch.

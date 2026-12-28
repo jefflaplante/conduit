@@ -21,7 +21,8 @@ type CamerasConfig struct {
 	InsecureTLS bool `json:"insecure_tls,omitempty"`
 	// CAFile is a PEM bundle that signs the console's certificate.
 	CAFile string `json:"ca_file,omitempty" cfg:"env,path"`
-	// Quality of the relayed stream: high, medium (default) or low.
+	// Quality of a live view that names none: high, medium (default) or
+	// low. A client may ask for another one.
 	Quality string `json:"quality,omitempty" validate:"enum=high|medium|low"`
 	// MaxStreams caps concurrent live relays (default 3, at most 8).
 	MaxStreams int `json:"max_streams,omitempty"`

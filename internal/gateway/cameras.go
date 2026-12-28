@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -168,15 +169,28 @@ func cameraIDOf(path string) string {
 // isLivePlaylist reports whether path opens a live view: the player asks
 // for index.m3u8 once, then for the media playlist and its segments.
 func isLivePlaylist(path string) bool {
-	parts := cameraParts(path)
-	return len(parts) == 3 && parts[1] == "live" && parts[2] == "index.m3u8"
+	_, file, ok := liveParts(cameraParts(path))
+	return ok && file == "index.m3u8"
+}
+
+// liveParts splits <id>/live/<file> and <id>/live/<quality>/<file>.
+// quality is "" in the first form: the configured one.
+func liveParts(parts []string) (quality, file string, ok bool) {
+	switch {
+	case len(parts) == 3 && parts[1] == "live":
+		file = parts[2]
+	case len(parts) == 4 && parts[1] == "live" && slices.Contains(camera.Qualities, parts[2]):
+		quality, file = parts[2], parts[3]
+	}
+	return quality, file, file != ""
 }
 
 func cameraAction(path string) string {
 	parts := cameraParts(path)
-	switch {
-	case len(parts) == 3 && parts[1] == "live":
+	if _, _, ok := liveParts(parts); ok {
 		return "live"
+	}
+	switch {
 	case len(parts) == 2 && parts[1] == "snapshot":
 		return "snapshot"
 	}
@@ -195,6 +209,7 @@ func (g *Gateway) handleCameras(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	parts := cameraParts(r.URL.Path)
+	quality, _, live := liveParts(parts)
 	switch {
 	case isDetections(r.URL.Path):
 		g.handleDetections(w, r, parts[1:])
@@ -234,10 +249,10 @@ func (g *Gateway) handleCameras(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {
 			_, _ = w.Write(data)
 		}
-	case len(parts) == 3 && parts[1] == "live" && parts[2] != "":
+	case live:
 		// A playlist request may wait for the stream's first segment: that
 		// stays well inside the server's write timeout.
-		svc.ServeLive(w, r, parts[0])
+		svc.ServeLive(w, r, parts[0], quality)
 	default:
 		writeJSONError(w, http.StatusNotFound, "not found")
 	}

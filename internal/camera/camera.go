@@ -195,7 +195,8 @@ func newService(opt Options, start relayStarter) (*Service, error) {
 	}
 	s.keep.fetch, s.keep.offline, s.keep.ended = s.nvr.snapshot, s.listedOffline, s.noteSnapshot
 	s.keep.refused = s.noteRefused
-	s.streams = newStreams(ctx, maxStreams, idle, logger, func(ctx context.Context, id string) (relay, error) {
+	s.streams = newStreams(ctx, maxStreams, idle, logger, func(ctx context.Context, key streamKey) (relay, error) {
+		id, quality := key.camera, key.quality
 		// Somebody waits for the video: before every picture in the queue.
 		url, created, err := s.nvr.streamURL(ctx, id, quality, func(ctx context.Context) error { return s.keep.turn(ctx, true) })
 		s.keep.answered(err)
@@ -252,16 +253,24 @@ func (s *Service) Picture(ctx context.Context, id string, opt PictureOptions) (P
 }
 
 // ServeLive answers one HLS request (playlist, init segment or media
-// segment) of the camera's live stream, starting the relay when this is
-// its first viewer. The relay stops by itself once no request has arrived
-// for the idle timeout.
-func (s *Service) ServeLive(w http.ResponseWriter, r *http.Request, id string) {
+// segment) of the camera's live stream in quality (one of Qualities, or ""
+// for the configured one), starting the relay when this is its first
+// viewer. Each quality is a relay of its own and counts for the cap. It
+// stops by itself once no request has arrived for the idle timeout.
+func (s *Service) ServeLive(w http.ResponseWriter, r *http.Request, id, quality string) {
 	if !ValidID(id) {
 		http.Error(w, "camera not found", http.StatusNotFound)
 		return
 	}
+	if quality == "" {
+		quality = s.quality
+	}
+	if !validQuality(quality) {
+		http.Error(w, "no such quality", http.StatusNotFound)
+		return
+	}
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	err := s.streams.serve(w, r, id)
+	err := s.streams.serve(w, r, streamKey{id, quality})
 	if err == nil {
 		return
 	}
@@ -310,7 +319,7 @@ func PublicError(err error) string { return publicError(err) }
 // MaxStreams is the cap on concurrent live relays in effect.
 func (s *Service) MaxStreams() int { return s.streams.max }
 
-// Quality is the stream quality relayed.
+// Quality is the stream quality relayed when a viewer names none.
 func (s *Service) Quality() string { return s.quality }
 
 // ActiveStreams is the number of running live relays.

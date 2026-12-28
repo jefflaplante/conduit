@@ -2227,6 +2227,7 @@ member the owner gave the cameras switch (below).
 | `GET /api/cameras` | `{"cameras": [{"id", "name", "state", "online", "model", "offline_since", "last_detection"}], "console": {"ok", "cause", "since"}}`, by name. `state` is the NVR's word in lower case (`connected`, `connecting`, `disconnected`) |
 | `GET /api/cameras/<id>/snapshot` | A JPEG of the current picture, `Cache-Control: no-store`. The gateway reuses one for `snapshot_cache_seconds`. `width=320`, `640` or `1280` asks for a smaller one, never enlarged |
 | `GET /api/cameras/<id>/live/index.m3u8` | The live stream as HLS (fMP4). The playlist names the other files under the same path |
+| `GET /api/cameras/<id>/live/<quality>/index.m3u8` | The same in `high`, `medium` or `low`, whatever `cameras.quality` says. Offered as `cameras.quality.v1` in `gateway_info.supports` |
 
 `offline_since` (Unix milliseconds) is when the gateway first saw the camera
 disconnected, left out when it does not know. `last_detection` is
@@ -2269,6 +2270,13 @@ as HLS with segments of about a second, so a player is two to five seconds
 behind the camera. The relay stops once nothing has asked for it for
 `idle_timeout_seconds`, and all relays stop with the gateway. The video is
 H.264 or H.265 as the camera sends it.
+
+Each quality of a camera is a relay of its own and counts for `max_streams`.
+A client that goes from one to the other without a gap has both for a
+moment, and should stop asking for the one it left. At the cap, a relay that
+nobody has asked for in eight seconds makes room for a new one; when every
+relay is being watched the answer is 503, and a client that wanted a better
+quality keeps the one it has.
 
 The camera's sound is relayed with it when the camera sends AAC or Opus
 (AAC is preferred when it sends both). Other audio codecs (G.711, for one)

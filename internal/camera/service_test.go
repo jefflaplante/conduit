@@ -46,12 +46,16 @@ func newService(t *testing.T, nvr *cameratest.NVR, mod func(*camera.Options)) *c
 }
 
 // liveServer serves the service's live route the way the gateway does:
-// /<camera id>/<file>.
+// /<camera id>/<file> or /<camera id>/<quality>/<file>.
 func liveServer(t *testing.T, svc *camera.Service) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		id := strings.Split(strings.Trim(r.URL.Path, "/"), "/")[0]
-		svc.ServeLive(w, r, id)
+		parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+		quality := ""
+		if len(parts) == 3 {
+			quality = parts[1]
+		}
+		svc.ServeLive(w, r, parts[0], quality)
 	}))
 	t.Cleanup(srv.Close)
 	return srv
@@ -276,6 +280,28 @@ func TestLiveStreamCapAndUnknownCamera(t *testing.T) {
 	}
 	if status, _ = get(t, srv2.URL+"/bad%20id/index.m3u8"); status != http.StatusNotFound {
 		t.Fatalf("invalid id = %d, want 404", status)
+	}
+}
+
+func TestLiveQualities(t *testing.T) {
+	nvr := startNVR(t)
+	svc := newService(t, nvr, func(o *camera.Options) { o.MaxStreams = 2 })
+	srv := liveServer(t, svc)
+
+	mediaPlaylist(t, srv.URL+"/"+cam1)
+	mediaPlaylist(t, srv.URL+"/"+cam1+"/medium") // the configured one: the same relay
+	if n := svc.ActiveStreams(); n != 1 {
+		t.Fatalf("streams = %d, want 1 for the default quality named and unnamed", n)
+	}
+	mediaPlaylist(t, srv.URL+"/"+cam1+"/high")
+	if n := svc.ActiveStreams(); n != 2 {
+		t.Fatalf("streams = %d, want one per quality", n)
+	}
+	if status, _ := get(t, srv.URL+"/"+cam1+"/low/index.m3u8"); status != http.StatusServiceUnavailable {
+		t.Fatalf("a third quality over the cap = %d, want 503", status)
+	}
+	if status, _ := get(t, srv.URL+"/"+cam1+"/best/index.m3u8"); status != http.StatusNotFound {
+		t.Fatalf("unknown quality = %d, want 404", status)
 	}
 }
 
