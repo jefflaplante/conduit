@@ -112,7 +112,7 @@ var FrameTypes = []string{
 	"agent_request", "agent_response", "approval_resolved",
 	"channel_command", "channel_status", "chat_message", "client_call",
 	"client_hello", "client_result", "command_message", "command_response",
-	"entity_command", "entity_result", "entity_state", "error_response",
+	"camera_event", "entity_command", "entity_result", "entity_state", "error_response",
 	"gateway_info", "health_check", "incoming_message", "outgoing_message",
 	"focus_activity_token", "focus_get", "focus_result", "focus_state", "focus_update",
 	"push_presence", "push_register", "push_resolve", "push_resolved",
