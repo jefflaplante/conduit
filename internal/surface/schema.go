@@ -442,6 +442,8 @@ var specs = map[string]nodeSpec{
 	"entity": entityNodeSpec,
 	// One of the owner's cameras: snapshot and live view (camera_node.go).
 	"camera": cameraNodeSpec,
+	// Several of them, one large (camera_wall_node.go).
+	"camera_wall": cameraWallNodeSpec,
 	// A split-flap message board, flap by flap (flapboard_node.go).
 	"flapboard": flapboardNodeSpec,
 	// Rows the user reads and opens, with named actions (list_node.go).
@@ -703,6 +705,10 @@ func (v *validator) node(n Node, path string, depth int) error {
 			return err
 		}
 		if err := validateRichChart(n, path); err != nil {
+			return err
+		}
+	case "camera_wall":
+		if err := validateCameraWall(n, path); err != nil {
 			return err
 		}
 	case "rings":

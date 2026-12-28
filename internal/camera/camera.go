@@ -34,8 +34,6 @@ const (
 	DefaultIdleTimeout   = 30 * time.Second
 	DefaultSnapshotCache = 2 * time.Second
 
-	// listCache is how long a camera list from the NVR is reused.
-	listCache = 10 * time.Second
 	// nvrTimeout bounds one request to the NVR.
 	nvrTimeout = 10 * time.Second
 	// startTimeout bounds the start of one live relay: the stream address
@@ -80,6 +78,12 @@ type Camera struct {
 	State  string `json:"state"`
 	Online bool   `json:"online"`
 	Model  string `json:"model,omitempty"`
+	// OfflineSince is when the camera was first seen disconnected, in Unix
+	// milliseconds; 0 when it is online or the gateway does not know.
+	OfflineSince int64 `json:"offline_since,omitempty"`
+	// LastDetection is the last thing it recognized since the gateway
+	// follows the console's events.
+	LastDetection *Detection `json:"last_detection,omitempty"`
 }
 
 // Options configures a Service.
@@ -103,19 +107,15 @@ type Service struct {
 	quality string
 	snapTTL time.Duration
 	streams *streams
+	tls     *tls.Config
 	ctx     context.Context
 	cancel  context.CancelFunc
+	wg      sync.WaitGroup // the list request and the event feed
+	keep    *keeper
+	events  *events
+	scaleMu sync.Mutex
 	listMu  sync.Mutex
-	list    []Camera
-	listAt  time.Time
-	snapMu  sync.Mutex
-	snaps   map[string]*snapEntry
-}
-
-type snapEntry struct {
-	mu   sync.Mutex
-	data []byte
-	at   time.Time
+	list    listing
 }
 
 // New builds a Service. Nothing is contacted until the first call.
@@ -187,10 +187,13 @@ func newService(opt Options, start relayStarter) (*Service, error) {
 		log:     logger,
 		quality: quality,
 		snapTTL: snapTTL,
+		tls:     tlsCfg,
 		ctx:     ctx,
 		cancel:  cancel,
-		snaps:   map[string]*snapEntry{},
+		keep:    newKeeper(ctx),
+		events:  newEvents(),
 	}
+	s.keep.fetch, s.keep.offline, s.keep.ended = s.nvr.snapshot, s.listedOffline, s.noteSnapshot
 	s.streams = newStreams(ctx, maxStreams, idle, logger, func(ctx context.Context, id string) (relay, error) {
 		url, created, err := s.nvr.streamURL(ctx, id, quality)
 		if err != nil {
@@ -213,73 +216,36 @@ func validQuality(q string) bool {
 	return false
 }
 
-// Cameras lists the NVR's cameras, by name. A list younger than ten
-// seconds is reused.
-func (s *Service) Cameras(ctx context.Context) ([]Camera, error) {
-	s.listMu.Lock()
-	defer s.listMu.Unlock()
-	if s.list != nil && time.Since(s.listAt) < listCache {
-		return append([]Camera(nil), s.list...), nil
-	}
-	list, err := s.nvr.cameras(ctx)
-	if err != nil {
-		return nil, err
-	}
-	s.list, s.listAt = list, time.Now()
-	return append([]Camera(nil), list...), nil
-}
-
-// Find resolves a camera by id or, ignoring case, by name.
-func (s *Service) Find(ctx context.Context, ref string) (Camera, error) {
-	ref = strings.TrimSpace(ref)
-	list, err := s.Cameras(ctx)
-	if err != nil {
-		return Camera{}, err
-	}
-	for _, c := range list {
-		if c.ID == ref {
-			return c, nil
-		}
-	}
-	for _, c := range list {
-		if strings.EqualFold(c.Name, ref) {
-			return c, nil
-		}
-	}
-	return Camera{}, ErrNotFound
-}
-
 // Snapshot returns a JPEG of the camera's current picture. One fetched
-// less than the snapshot cache time ago is reused, and concurrent callers
-// for one camera share a single request to the NVR.
+// less than the snapshot cache time ago is reused; otherwise a newer one is
+// asked for, and when none comes in time the last one is returned while it
+// is less than a minute old.
 func (s *Service) Snapshot(ctx context.Context, id string) ([]byte, error) {
-	if !ValidID(id) {
-		return nil, ErrNotFound
-	}
-	s.snapMu.Lock()
-	e := s.snaps[id]
-	if e == nil {
-		if len(s.snaps) >= 256 {
-			// Ids come from authenticated owners only; this is a backstop.
-			s.snaps = map[string]*snapEntry{}
-		}
-		e = &snapEntry{}
-		s.snaps[id] = e
-	}
-	s.snapMu.Unlock()
+	p, err := s.Picture(ctx, id, PictureOptions{})
+	return p.Data, err
+}
 
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if e.data != nil && time.Since(e.at) < s.snapTTL {
-		return e.data, nil
+// PictureOptions shapes a Picture request.
+type PictureOptions struct {
+	// AnyAge: the caller shows a picture's age and state, so it wants the
+	// last good one however old it is.
+	AnyAge bool
+	// Width asks for the picture scaled down to one of Widths. Anything
+	// else is the picture as the camera took it.
+	Width int
+}
+
+// Picture is Snapshot with the picture's age and the camera's state.
+func (s *Service) Picture(ctx context.Context, id string, opt PictureOptions) (Picture, error) {
+	if !ValidID(id) {
+		return Picture{}, ErrNotFound
 	}
-	data, err := s.nvr.snapshot(ctx, id)
-	s.noteSnapshot(id, err)
+	p, err := s.keep.get(ctx, id, s.snapTTL, opt.AnyAge)
 	if err != nil {
-		return nil, err
+		return Picture{}, err
 	}
-	e.data, e.at = data, time.Now()
-	return data, nil
+	p.Data = s.scaled(id, p, opt.Width)
+	return p, nil
 }
 
 // ServeLive answers one HLS request (playlist, init segment or media
@@ -319,7 +285,20 @@ func publicError(err error) string {
 			return known.Error()
 		}
 	}
+	var f *fault
+	if errors.As(err, &f) && publicCauses[f.cause] != "" {
+		return publicCauses[f.cause]
+	}
 	return ErrUpstream.Error()
+}
+
+// publicCauses are the sentences for the causes a person can tell apart.
+var publicCauses = map[Cause]string{
+	CauseRateLimited: "the camera system is limiting requests",
+	CauseTimeout:     "the camera system did not answer in time",
+	CauseAuth:        "the camera system refused the gateway's API key",
+	CauseServerError: "the camera system answered with an error",
+	CauseBadPicture:  "the camera system sent no usable picture",
 }
 
 // PublicError is publicError for the HTTP layer.
@@ -334,9 +313,14 @@ func (s *Service) Quality() string { return s.quality }
 // ActiveStreams is the number of running live relays.
 func (s *Service) ActiveStreams() int { return s.streams.count() }
 
-// Close stops every relay and refuses further work.
+// Close stops every relay, picture request and the event feed, and refuses
+// further work.
 func (s *Service) Close() {
 	s.cancel()
+	s.listMu.Lock() // a list request that starts now sees the service closed
+	s.listMu.Unlock()
+	s.keep.close()
+	s.wg.Wait()
 	s.streams.closeAll()
 	s.nvr.http.CloseIdleConnections()
 }

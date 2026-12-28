@@ -198,6 +198,7 @@ func (n *NVR) RTSPAddr() string { return n.rtsp.NetListener().Addr().String() }
 // Close stops the fake.
 func (n *NVR) Close() {
 	close(n.stop)
+	n.DropFeeds()
 	n.wg.Wait()
 	n.stream.Close()
 	n.rtsp.Close()
@@ -251,6 +252,10 @@ func (n *NVR) serveAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	parts := strings.Split(strings.Trim(path, "/"), "/")
+	if path == "/subscribe/events" {
+		n.serveEvents(w, r)
+		return
+	}
 	if parts[0] != "cameras" {
 		http.NotFound(w, r)
 		return

@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"sync"
 	"time"
+
+	"github.com/gorilla/websocket"
 )
 
 // Fault is how the fake misbehaves on snapshot requests. The zero value
@@ -32,6 +34,8 @@ type faults struct {
 	perSecond int
 	limited   int64
 	recent    []time.Time
+	feeds     map[*websocket.Conn]struct{}
+	event     int
 }
 
 // SetFault makes every snapshot of a camera fail this way until it is
@@ -122,4 +126,68 @@ func (n *NVR) misbehave(w http.ResponseWriter, r *http.Request, id string) bool 
 		return true
 	}
 	return false
+}
+
+// Detect sends one smart detection event of a camera to every client of
+// the event feed: its start, or with ended its end too.
+func (n *NVR) Detect(id, kind string, start time.Time, ended bool) {
+	n.faults.mu.Lock()
+	n.faults.event++
+	name := fmt.Sprintf("event%04d", n.faults.event)
+	n.faults.mu.Unlock()
+	item := map[string]any{"id": name, "modelKey": "event", "type": "smartDetectZone",
+		"start": start.UnixMilli(), "device": id, "smartDetectTypes": []string{kind}}
+	n.send(map[string]any{"type": "add", "item": item})
+	if ended {
+		n.send(map[string]any{"type": "update", "item": map[string]any{"id": name, "end": time.Now().UnixMilli()}})
+	}
+}
+
+func (n *NVR) send(v any) {
+	n.faults.mu.Lock()
+	defer n.faults.mu.Unlock()
+	for c := range n.faults.feeds {
+		_ = c.SetWriteDeadline(time.Now().Add(2 * time.Second))
+		_ = c.WriteJSON(v)
+	}
+}
+
+// Feeds is the number of clients of the event feed.
+func (n *NVR) Feeds() int {
+	n.faults.mu.Lock()
+	defer n.faults.mu.Unlock()
+	return len(n.faults.feeds)
+}
+
+// DropFeeds closes every event feed, as a console restart would.
+func (n *NVR) DropFeeds() {
+	n.faults.mu.Lock()
+	defer n.faults.mu.Unlock()
+	for c := range n.faults.feeds {
+		_ = c.Close()
+	}
+}
+
+// serveEvents is the event feed: GET /v1/subscribe/events.
+func (n *NVR) serveEvents(w http.ResponseWriter, r *http.Request) {
+	up := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
+	c, err := up.Upgrade(w, r, nil)
+	if err != nil {
+		return
+	}
+	n.faults.mu.Lock()
+	if n.faults.feeds == nil {
+		n.faults.feeds = map[*websocket.Conn]struct{}{}
+	}
+	n.faults.feeds[c] = struct{}{}
+	n.faults.mu.Unlock()
+	for {
+		if _, _, err := c.ReadMessage(); err != nil {
+			break
+		}
+	}
+	n.faults.mu.Lock()
+	delete(n.faults.feeds, c)
+	n.faults.mu.Unlock()
+	_ = c.Close()
 }

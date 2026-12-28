@@ -66,7 +66,7 @@ func (t *UniFiTool) Parameters() map[string]interface{} {
 			},
 			"camera": map[string]interface{}{
 				"type":        "string",
-				"description": "show: name or id, optional when there is only one camera. snapshot: name; without it, the first camera.",
+				"description": "show: name or id, optional when there is only one camera; all, or several separated by commas, is one tile of them with a large lead picture. snapshot: name; without it, the first camera.",
 			},
 			"target": map[string]interface{}{
 				"type":        "string",
@@ -76,6 +76,10 @@ func (t *UniFiTool) Parameters() map[string]interface{} {
 			"label": map[string]interface{}{
 				"type":        "string",
 				"description": "show: caption instead of the camera's name",
+			},
+			"lead": map[string]interface{}{
+				"type":        "string",
+				"description": "show with several cameras: the one to keep large, instead of the one with the latest detection",
 			},
 			"refresh_seconds": map[string]interface{}{
 				"type":        "number",

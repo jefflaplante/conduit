@@ -164,13 +164,13 @@ func (g *Gateway) deliverSurfaceOp(sessionKey string, op *surface.Op) int {
 	// A few forms: as stored, with flapboards as text, with the health
 	// nodes as nodes every client knows, with the media nodes so, or any
 	// of them together.
-	type form struct{ flap, health, media, rich, layout, compact, bars, forms bool }
+	type form struct{ flap, health, media, rich, layout, compact, bars, forms, wall bool }
 	msgs := map[form]*protocol.SurfaceOp{}
 	for _, c := range targets {
-		f := form{flap: c.FlapCapable(), health: c.HealthCapable(), media: c.MediaNodesCapable(), rich: c.RichCapable(), layout: c.LayoutCapable(), compact: c.CompactCapable(), bars: c.BarsCapable(), forms: c.FormsCapable()}
+		f := form{flap: c.FlapCapable(), health: c.HealthCapable(), media: c.MediaNodesCapable(), rich: c.RichCapable(), layout: c.LayoutCapable(), compact: c.CompactCapable(), bars: c.BarsCapable(), forms: c.FormsCapable(), wall: c.CameraWallCapable()}
 		msg, ok := msgs[f]
 		if !ok {
-			msg = surfaceOpMessage(sessionKey, flapOp(c, healthOp(c, mediaOp(c, richOp(c, layoutOp(c, compactOp(c, barsOp(c, formsOp(c, op)))))))))
+			msg = surfaceOpMessage(sessionKey, flapOp(c, healthOp(c, mediaOp(c, richOp(c, layoutOp(c, compactOp(c, barsOp(c, formsOp(c, g.wallOp(c, op))))))))))
 			msgs[f] = msg
 		}
 		g.sendToClient(c, msg)
@@ -214,7 +214,7 @@ func (g *Gateway) sendSurfaceSnapshot(client *Client, sessionKey string) {
 		g.sendToClient(client, surfaceOpMessage(sessionKey, &surface.Op{Op: surface.OpSnapshot}))
 		return
 	}
-	g.sendToClient(client, surfaceOpMessage(sessionKey, flapOp(client, healthOp(client, mediaOp(client, richOp(client, layoutOp(client, compactOp(client, barsOp(client, formsOp(client, g.surface.Store().Snapshot(sessionKey)))))))))))
+	g.sendToClient(client, surfaceOpMessage(sessionKey, flapOp(client, healthOp(client, mediaOp(client, richOp(client, layoutOp(client, compactOp(client, barsOp(client, formsOp(client, g.wallOp(client, g.surface.Store().Snapshot(sessionKey))))))))))))
 }
 
 // handleClientHello records a rich client's capabilities and, when it
@@ -264,6 +264,8 @@ func (g *Gateway) handleClientHello(client *Client, msg *protocol.ClientHello) {
 	client.setBarsCapable(hasCapability(msg.Capabilities, protocol.CapabilitySurfaceBarsV1))
 	// Long text and mail fields of forms (rich_client_forms.go).
 	client.setFormsCapable(hasCapability(msg.Capabilities, protocol.CapabilitySurfaceFormsV1))
+	// Camera walls (rich_client_camera_wall.go).
+	client.setCameraWallCapable(hasCapability(msg.Capabilities, protocol.CapabilityCamerasWallV1))
 	// Pages only add to the home screen: they mean nothing without it.
 	client.setHomePagesCapable(pages)
 	// Saved views are the owner's, like the home screen.

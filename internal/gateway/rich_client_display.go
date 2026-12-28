@@ -198,9 +198,9 @@ func renderDisplayPrompt(d attachedDisplays) string {
 		b.WriteString(".\n")
 	}
 	if d.cameras && !d.member {
-		b.WriteString("- Cameras: available. A `camera` node shows a camera's current picture and opens its live view on a tap (Canvas/Widget describe, node camera)")
+		b.WriteString("- Cameras: available. A `camera` node shows a camera's current picture and opens its live view on a tap, a `camera_wall` node all or several of them with one large (Canvas/Widget describe, nodes camera, camera_wall)")
 		if d.camerasTool {
-			b.WriteString("; the UniFi tool lists the cameras (action=cameras) and shows one (action=show)")
+			b.WriteString("; the UniFi tool lists the cameras (action=cameras) and shows one or all (action=show)")
 		}
 		b.WriteString(".\n")
 	}

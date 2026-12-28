@@ -2224,9 +2224,40 @@ member the owner gave the cameras switch (below).
 
 | Route | Response |
 |---|---|
-| `GET /api/cameras` | `{"cameras": [{"id", "name", "state", "online", "model"}]}`, by name. `state` is the NVR's word (`CONNECTED`, `CONNECTING`, `DISCONNECTED`) |
-| `GET /api/cameras/<id>/snapshot` | A JPEG of the current picture, `Cache-Control: no-store`. The gateway reuses one for `snapshot_cache_seconds` |
+| `GET /api/cameras` | `{"cameras": [{"id", "name", "state", "online", "model", "offline_since", "last_detection"}], "console": {"ok", "cause", "since"}}`, by name. `state` is the NVR's word in lower case (`connected`, `connecting`, `disconnected`) |
+| `GET /api/cameras/<id>/snapshot` | A JPEG of the current picture, `Cache-Control: no-store`. The gateway reuses one for `snapshot_cache_seconds`. `width=320`, `640` or `1280` asks for a smaller one, never enlarged |
 | `GET /api/cameras/<id>/live/index.m3u8` | The live stream as HLS (fMP4). The playlist names the other files under the same path |
+
+`offline_since` (Unix milliseconds) is when the gateway first saw the camera
+disconnected, left out when it does not know. `last_detection` is
+`{"kind", "at", "active"}`: the last person, vehicle, animal or package the
+camera recognized since the gateway started, when it began, and whether it
+is still under way. The gateway reads it from the console's event feed and
+keeps the last one per camera, in memory only.
+
+#### Late pictures
+
+The gateway asks the NVR for pictures through one queue for all cameras and
+clients: at most five requests a second and three at once, the camera with
+the oldest picture first, four seconds for each, and a quick retry after a
+miss. A 429 answer pauses the queue for as long as it says. A camera is
+refreshed about every ten seconds until 30 seconds after the last request
+for it. A client that leaves does not end the request it waited for.
+
+A client that shows how old a picture is adds `stale=1`. It is then given
+the last good picture however old it is, and these headers say the rest:
+
+| Header | |
+|---|---|
+| `X-Camera-Captured-At` | When the picture was taken, in Unix milliseconds |
+| `X-Camera-Age` | Its age in milliseconds, for a client whose clock differs |
+| `X-Camera-State` | `ok`; `offline` when the NVR's camera list says so; otherwise why there is no newer picture: `rate_limited`, `timeout`, `auth`, `server_error`, `bad_picture` or `other`. An error carries it too |
+
+With `stale=1` it is an error only when there is no picture at all. Without
+it, a picture older than a minute and one of an offline camera are errors,
+as they always were. `GET /api/cameras?stale=1` likewise answers with the
+last list while the NVR is unreachable; `console` then has `ok` false, the
+`cause`, and `since` when. Pictures are kept in memory only, 64 MiB at most.
 
 The live route starts a relay on its first request: the gateway pulls the
 camera's RTSPS stream from the NVR and repackages it, without transcoding,
@@ -2250,6 +2281,10 @@ a live view muted.
 | 502 | The NVR did not answer, or the stream ended |
 | 503 | Cameras are off in this gateway, the gateway is stopping, or `max_streams` relays are already running (`Retry-After`) |
 
+The body names what went wrong in a sentence of the gateway's own: the NVR
+answered too late, refused the key, limits requests, answered with an error
+or sent no usable picture.
+
 A token goes in the `Authorization` header, never in the address. A player
 that cannot set headers on its own requests (AVPlayer among them) has to
 fetch through the client's own HTTP stack.
@@ -2262,7 +2297,29 @@ is attached. A client without the capability shows the node as an unknown
 type. The agent places a camera with the node directly or with the UniFi
 tool: `action=cameras` lists them, `action=show` with `camera` (id or name)
 and `target` `chat` (the default) or `tile` puts one on the canvas or the
-home screen.
+home screen. With `camera` `all`, or several separated by commas, it puts a
+`camera_wall` there.
+
+#### Camera wall
+
+A `camera_wall` node is several cameras in one mosaic, one of them large.
+
+```json
+{"type": "camera_wall", "cameras": [{"camera": "cam0000000000000000000001", "label": "Front door"}, {"camera": "cam0000000000000000000002"}], "lead": "cam0000000000000000000001"}
+```
+
+| Property | | |
+|---|---|---|
+| `cameras` | optional | Up to 32 cameras: `camera` (the id) and `label` (a caption instead of the camera's name). Left out: every camera |
+| `lead` | optional | The camera that stays large. Without it, that is the one with the latest `last_detection`, and the first one while there is none |
+| `refresh_seconds` | optional | As for `camera` |
+
+A client draws it by declaring `cameras.wall.v1`, which the gateway lists in
+`gateway_info.supports` wherever it lists `cameras.v1`. Any other client is
+sent a two-column `grid` of `camera` nodes in its place, the pinned lead
+first. The client should hold a lead for at least 30 seconds before it
+follows a newer detection. Members see it under the same rule as a `camera`
+node.
 
 Cameras are the owner's, and security devices: an automation token is
 always refused, and so is a household member unless the owner turns the

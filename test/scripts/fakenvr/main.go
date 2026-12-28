@@ -18,6 +18,7 @@ import (
 	"image/color"
 	"image/draw"
 	"image/jpeg"
+	"math/rand/v2"
 	"os"
 	"os/signal"
 	"syscall"
@@ -32,6 +33,14 @@ func main() {
 	clip := flag.String("clip", "", "Annex B H.264 file to loop instead of the built-in clip")
 	fps := flag.Int("fps", 0, "frames per second of -clip (default: the built-in clip's)")
 	audio := flag.String("audio", "aac", "audio track of every camera: aac, opus, g711 or none")
+	count := flag.Int("cameras", 2, "number of cameras")
+	limit := flag.Int("limit", 0, "API requests a second before the fake answers 429 (0: no limit)")
+	hang := flag.Float64("hang", 0, "share of snapshot requests that hang, 0 to 1")
+	hangFor := flag.Duration("hang-for", 30*time.Second, "how long a hanging snapshot request is held")
+	fail := flag.Float64("fail", 0, "share of snapshot requests answered 500, 0 to 1")
+	offline := flag.Int("offline", 0, "how many cameras (the last ones) are disconnected")
+	offlineAfter := flag.Duration("offline-after", 0, "disconnect them only after this long")
+	detect := flag.Duration("detect", 0, "send a detection of the next camera this often (0: none)")
 	flag.Parse()
 
 	// Snapshots show the time they were taken, so a client's refresh can
@@ -58,6 +67,13 @@ func main() {
 		}
 		opt.H264 = data
 	}
+	for i := 1; i <= *count; i++ {
+		name := fmt.Sprintf("Camera %d", i)
+		if i <= len(places) {
+			name = places[i-1]
+		}
+		opt.Cameras = append(opt.Cameras, cameratest.Camera{ID: fmt.Sprintf("cam%022d", i), Name: name, Online: i <= *count-*offline || *offlineAfter > 0})
+	}
 	nvr, err := cameratest.Start(opt)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "fakenvr:", err)
@@ -70,13 +86,49 @@ func main() {
 	fmt.Printf("fake NVR: playing since %s\n", time.Now().Format(time.RFC3339Nano))
 	fmt.Printf("fake NVR: url %s  api key %s  rtsps %s\n", nvr.URL, nvr.APIKey, nvr.RTSPAddr())
 
+	nvr.SetRateLimit(*limit)
+	if *hang > 0 || *fail > 0 {
+		nvr.SetFaults(func(string) cameratest.Fault {
+			switch v := rand.Float64(); {
+			case v < *hang:
+				return cameratest.Fault{Hang: *hangFor}
+			case v < *hang+*fail:
+				return cameratest.Fault{Status: 500}
+			}
+			return cameratest.Fault{}
+		})
+	}
+	if *offlineAfter > 0 {
+		time.AfterFunc(*offlineAfter, func() {
+			for i := *count - *offline; i < *count; i++ {
+				nvr.SetOnline(opt.Cameras[i].ID, false)
+			}
+		})
+	}
+	if *detect > 0 {
+		go func() {
+			kinds := []string{"person", "vehicle", "animal", "package"}
+			for i := 0; ; i++ {
+				nvr.Detect(opt.Cameras[i%*count].ID, kinds[i%len(kinds)], time.Now(), false)
+				time.Sleep(*detect)
+			}
+		}()
+	}
+
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
 	<-sig
+	fmt.Printf("fake NVR: %d snapshots, %d requests over the limit\n", nvr.Snapshots.Load(), nvr.RateLimited())
 }
+
+// places name the first cameras.
+var places = []string{"Front Door", "Driveway", "Backyard", "Garage", "Side Gate", "Porch", "Workshop", "Garden"}
 
 // segments maps a digit to its lit seven-segment bars (a, b, c, d, e, f, g).
 var segments = [10]uint8{0x3f, 0x06, 0x5b, 0x4f, 0x66, 0x6d, 0x7d, 0x07, 0x7f, 0x6f}
+
+// tints tell the cameras apart.
+var tints = []color.RGBA{{18, 28, 44, 255}, {36, 26, 20, 255}, {20, 40, 26, 255}, {40, 22, 36, 255}, {34, 36, 18, 255}, {18, 38, 40, 255}}
 
 // clockJPEG draws the wall clock time as HH:MM:SS in seven-segment digits,
 // with a different tint for each camera.
@@ -84,10 +136,16 @@ func clockJPEG(id string) []byte {
 	const w, h = 640, 360
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
 	tint := color.RGBA{R: 18, G: 28, B: 44, A: 255}
-	if len(id) > 0 && id[len(id)-1]%2 == 0 {
-		tint = color.RGBA{R: 36, G: 26, B: 20, A: 255}
+	if len(id) > 0 {
+		tint = tints[int(id[len(id)-1])%len(tints)]
 	}
+	// A sky over a ground, so a tile's gradient and cropping can be judged.
 	draw.Draw(img, img.Bounds(), &image.Uniform{C: tint}, image.Point{}, draw.Src)
+	for y := 0; y < h*2/5; y++ {
+		up := uint8(90 * (h*2/5 - y) / (h * 2 / 5))
+		line := color.RGBA{R: tint.R + up/2, G: tint.G + up/2, B: tint.B + up, A: 255}
+		draw.Draw(img, image.Rect(0, y, w, y+1), &image.Uniform{C: line}, image.Point{}, draw.Src)
+	}
 	lit := &image.Uniform{C: color.RGBA{R: 120, G: 220, B: 255, A: 255}}
 	bar := func(x, y, bw, bh int) {
 		draw.Draw(img, image.Rect(x, y, x+bw, y+bh), lit, image.Point{}, draw.Src)

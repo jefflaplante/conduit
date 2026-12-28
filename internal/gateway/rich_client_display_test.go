@@ -115,12 +115,12 @@ func TestDisplayPromptCameras(t *testing.T) {
 		t.Errorf("no camera client: no cameras line:\n%s", none)
 	}
 	on := renderDisplayPrompt(attachedDisplays{count: 1, home: true, cameras: true})
-	if !strings.Contains(on, "- Cameras: available. A `camera` node shows a camera's current picture and opens its live view on a tap (Canvas/Widget describe, node camera).\n") ||
+	if !strings.Contains(on, "- Cameras: available. A `camera` node shows a camera's current picture and opens its live view on a tap, a `camera_wall` node all or several of them with one large (Canvas/Widget describe, nodes camera, camera_wall).\n") ||
 		strings.Contains(on, "UniFi tool") {
 		t.Errorf("camera client, UniFi tool off: %s", on)
 	}
 	tool := renderDisplayPrompt(attachedDisplays{count: 1, home: true, cameras: true, camerasTool: true})
-	if !strings.Contains(tool, "node camera); the UniFi tool lists the cameras (action=cameras) and shows one (action=show).\n") {
+	if !strings.Contains(tool, "camera_wall); the UniFi tool lists the cameras (action=cameras) and shows one or all (action=show).\n") {
 		t.Errorf("camera client, UniFi tool on: %s", tool)
 	}
 	member := renderDisplayPrompt(memberDisplays(attachedDisplays{count: 1, cameras: true, camerasTool: true}))

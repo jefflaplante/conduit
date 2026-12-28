@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
 	"conduit/internal/camera"
 	"conduit/internal/config"
+	"conduit/internal/hoststat"
 	"conduit/internal/members"
 	"conduit/internal/middleware"
 	"conduit/internal/monitoring"
@@ -22,7 +24,8 @@ import (
 // these routes with their device token and never talk to the NVR.
 //
 //	GET /api/cameras                       the camera list
-//	GET /api/cameras/<id>/snapshot         a fresh JPEG (cached about 2 s)
+//	GET /api/cameras/<id>/snapshot         the current JPEG (stale=1: or the last
+//	                                       good one; width=320|640|1280: smaller)
 //	GET /api/cameras/<id>/live/index.m3u8  live fMP4 HLS, started on demand
 //
 // Owner tokens, and the tokens of household members the owner gave the
@@ -75,6 +78,7 @@ func (g *Gateway) initCameras(cfg *config.Config) {
 		g.logger.Warn("cameras: certificate verification for the NVR is off (cameras.insecure_tls)")
 	}
 	g.cameras = svc
+	svc.WatchDetections()
 	g.logger.Info("cameras: relay ready", "quality", svc.Quality(), "max_streams", svc.MaxStreams())
 }
 
@@ -178,15 +182,24 @@ func (g *Gateway) handleCameras(w http.ResponseWriter, r *http.Request) {
 	parts := cameraParts(r.URL.Path)
 	switch {
 	case len(parts) == 1 && parts[0] == "":
-		list, err := svc.Cameras(r.Context())
+		ask := svc.LastCameras
+		if !staleOK(r) {
+			ask = func(ctx context.Context) ([]camera.Camera, camera.Console, error) {
+				list, err := svc.Cameras(ctx)
+				return list, camera.Console{OK: true}, err
+			}
+		}
+		list, console, err := ask(r.Context())
 		if err != nil {
 			g.cameraError(w, r, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]interface{}{"cameras": list})
+		writeJSON(w, http.StatusOK, map[string]interface{}{"cameras": list, "console": console})
 	case len(parts) == 2 && parts[1] == "snapshot":
 		start := time.Now()
-		data, err := svc.Snapshot(r.Context(), parts[0])
+		width, _ := strconv.Atoi(r.URL.Query().Get("width"))
+		p, err := svc.Picture(r.Context(), parts[0], camera.PictureOptions{AnyAge: staleOK(r), Width: width})
+		data := p.Data
 		monitoring.Perf().CameraSnapshotDuration.At(monitoring.OutcomeOf(err)).ObserveSince(start)
 		if err != nil {
 			g.cameraError(w, r, err)
@@ -197,6 +210,9 @@ func (g *Gateway) handleCameras(w http.ResponseWriter, r *http.Request) {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Cache-Control", "no-store")
 		h.Set("Content-Length", fmt.Sprint(len(data)))
+		h.Set(cameraStateHeader, p.State.String())
+		h.Set(cameraTakenHeader, strconv.FormatInt(p.At.UnixMilli(), 10))
+		h.Set(cameraAgeHeader, strconv.FormatInt(max(0, time.Since(p.At).Milliseconds()), 10))
 		w.WriteHeader(http.StatusOK)
 		if r.Method == http.MethodGet {
 			_, _ = w.Write(data)
@@ -209,6 +225,20 @@ func (g *Gateway) handleCameras(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusNotFound, "not found")
 	}
 }
+
+// The headers of a snapshot. A client that asks with stale=1 is given the
+// last good picture however old it is, and reads here how old that is and
+// why there is no newer one.
+const (
+	cameraStateHeader = "X-Camera-State"       // "ok", "offline" or a cause; also on an error
+	cameraTakenHeader = "X-Camera-Captured-At" // Unix milliseconds
+	cameraAgeHeader   = "X-Camera-Age"         // milliseconds, for a client whose clock differs
+)
+
+// staleOK reports whether the client said that it shows a picture's age
+// (or a console that does not answer), so the last one is better than an
+// error.
+func staleOK(r *http.Request) bool { return r.URL.Query().Get("stale") == "1" }
 
 // cameraError maps a relay error to a status and one of the relay's own
 // sentences: the NVR's address never reaches a client.
@@ -226,6 +256,7 @@ func (g *Gateway) cameraError(w http.ResponseWriter, r *http.Request, err error)
 	default:
 		g.logger.Warn("cameras: request failed", "path", r.URL.Path, "error", err)
 	}
+	w.Header().Set(cameraStateHeader, camera.CauseOf(err).String())
 	writeJSONError(w, status, camera.PublicError(err))
 }
 
@@ -255,6 +286,42 @@ func (g *Gateway) camerasOffered(client *Client) bool {
 		return false
 	}
 	return client.Owner || g.memberCamerasOn(client.TurnPrincipal())
+}
+
+// camerasCheck is the cameras' line in GET /api/status: counts and ages,
+// never a name.
+func (g *Gateway) camerasCheck() (hoststat.Check, bool) {
+	if g.config == nil || (!g.config.Cameras.Enabled && g.cameras == nil) {
+		return hoststat.Check{}, false
+	}
+	c := hoststat.Check{Name: "cameras", State: hoststat.OK}
+	if g.cameras == nil {
+		c.State, c.Detail = hoststat.Warn, g.CameraStatus().Reason
+		return c, true
+	}
+	st := g.cameras.Stats()
+	if !st.Asked {
+		c.Detail = "not asked yet"
+		return c, true
+	}
+	notes := []string{fmt.Sprintf("%d online, %d offline", st.Cameras-st.Offline, st.Offline)}
+	if !st.Console.OK {
+		c.State = hoststat.Warn
+		since := time.Since(time.UnixMilli(st.Console.Since)).Round(time.Second)
+		notes = append(notes, fmt.Sprintf("the camera system does not answer for %s (%s)", since, st.Console.Cause))
+	}
+	if st.Watched > 0 {
+		notes = append(notes, fmt.Sprintf("%d watched, oldest picture %s", st.Watched, st.Oldest.Round(time.Second)))
+	}
+	if st.Late > 0 {
+		c.State = hoststat.Warn
+		notes = append(notes, fmt.Sprintf("%d without a new picture", st.Late))
+	}
+	if !st.Events {
+		notes = append(notes, "detections not connected")
+	}
+	c.Detail = strings.Join(notes, "; ")
+	return c, true
 }
 
 // The gateway is the tools' types.CameraService.

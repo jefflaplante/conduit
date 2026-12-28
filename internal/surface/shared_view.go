@@ -58,7 +58,7 @@ func filterForMember(v interface{}, allowed func(string) bool, depth int) interf
 			if allowed == nil || !allowed(id) {
 				return unavailableNode()
 			}
-		case "camera":
+		case "camera", "camera_wall":
 			// Cameras are security devices: shown only to a member the
 			// owner gave the cameras switch, which allowed answers for
 			// CameraGrant. No entity or area grant covers one.

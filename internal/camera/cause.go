@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"time"
 
 	"conduit/internal/monitoring"
 )
@@ -39,6 +40,8 @@ type fault struct {
 	status int // the HTTP status, 0 without an answer
 	detail string
 	base   error // what errors.Is finds; nil is ErrUpstream
+	// retryAfter is how long a 429 or 503 asked to wait, 0 without word.
+	retryAfter time.Duration
 }
 
 func (f *fault) Unwrap() error {
@@ -54,6 +57,9 @@ func (f *fault) Error() string {
 	}
 	return fmt.Sprintf("%v: %s", f.Unwrap(), f.detail)
 }
+
+// CauseOf is the cause an error of this package stands for.
+func CauseOf(err error) Cause { return causeOf(err) }
 
 // causeOf is the cause an error of this package stands for.
 func causeOf(err error) Cause {
@@ -74,31 +80,4 @@ func isTimeout(err error) bool {
 	return errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &ne) && ne.Timeout())
 }
 
-// noteSnapshot counts one snapshot request by how it ended and logs a
-// failed one with its cause. A failure of a camera the last list called
-// disconnected counts as offline, whatever the NVR answered.
-func (s *Service) noteSnapshot(id string, err error) {
-	cause := causeOf(err)
-	if err != nil && cause != CauseAuth && cause != CauseRateLimited && s.listedOffline(id) {
-		cause = CauseOffline
-	}
-	monitoring.Perf().CameraSnapshots.At(int(cause)).Inc()
-	if err != nil && !errors.Is(err, context.Canceled) {
-		s.log.Warn("camera: no snapshot", "camera", id, "cause", cause.String(), "error", err)
-	}
-}
-
-// listedOffline reports whether the last camera list named the camera and
-// called it disconnected. It never asks the NVR.
-func (s *Service) listedOffline(id string) bool {
-	if !s.listMu.TryLock() {
-		return false // a list request is under way: do not wait for it
-	}
-	defer s.listMu.Unlock()
-	for _, c := range s.list {
-		if c.ID == id {
-			return !c.Online
-		}
-	}
-	return false
-}
+func countSnapshot(c Cause) { monitoring.Perf().CameraSnapshots.At(int(c)).Inc() }

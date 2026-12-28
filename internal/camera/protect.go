@@ -8,7 +8,9 @@ import (
 	"io"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
 
 	"conduit/internal/httpsafe"
 )
@@ -39,9 +41,10 @@ func (p *protect) do(ctx context.Context, method, path string, body []byte, acce
 	}
 	resp, err := p.http.Do(req)
 	if err != nil {
+		ended := ctx.Err() // before cancel, which would make every failure a cancelled one
 		cancel()
-		if ctx.Err() != nil && ctx.Err() != context.DeadlineExceeded {
-			return nil, ctx.Err()
+		if ended != nil && ended != context.DeadlineExceeded {
+			return nil, ended
 		}
 		if isTimeout(err) {
 			return nil, &fault{cause: CauseTimeout, detail: "no answer in time"}
@@ -70,12 +73,24 @@ func statusError(resp *http.Response) error {
 	case code == http.StatusUnauthorized || code == http.StatusForbidden:
 		return &fault{cause: CauseAuth, status: code, detail: "the API key was refused"}
 	case code == http.StatusTooManyRequests:
-		return &fault{cause: CauseRateLimited, status: code, detail: "too many requests"}
+		return &fault{cause: CauseRateLimited, status: code, detail: "too many requests", retryAfter: retryAfter(resp.Header.Get("Retry-After"), time.Now())}
 	case code >= 500:
 		return &fault{cause: CauseServerError, status: code, detail: "server error"}
 	default:
 		return &fault{cause: CauseOther, status: code, detail: "unexpected status"}
 	}
+}
+
+// retryAfter reads a Retry-After header: seconds or a date. 0 is no word.
+func retryAfter(v string, now time.Time) time.Duration {
+	v = strings.TrimSpace(v)
+	if n, err := strconv.Atoi(v); err == nil && n > 0 {
+		return time.Duration(min(n, 3600)) * time.Second
+	}
+	if t, err := http.ParseTime(v); err == nil && t.After(now) {
+		return t.Sub(now)
+	}
+	return 0
 }
 
 func (p *protect) cameras(ctx context.Context) ([]Camera, error) {
@@ -143,10 +158,8 @@ func (p *protect) snapshot(ctx context.Context, id string) ([]byte, error) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		if resp.StatusCode >= 500 || resp.StatusCode == http.StatusBadRequest {
-			// The NVR answers a snapshot of a disconnected camera this way.
-			return nil, &fault{cause: causeOf(statusError(resp)), status: resp.StatusCode, detail: "no picture", base: ErrOffline}
-		}
+		// Whatever the status, it does not say the camera is disconnected:
+		// only the camera list does.
 		return nil, statusError(resp)
 	}
 	data, err := httpsafe.ReadLimited(resp.Body, snapshotLimit)
