@@ -319,8 +319,8 @@ func (s *Service) ActiveStreams() int { return s.streams.count() }
 // Close stops every relay, picture request and the event feed, and refuses
 // further work.
 func (s *Service) Close() {
+	s.listMu.Lock() // a list request that starts after this sees the service closed
 	s.cancel()
-	s.listMu.Lock() // a list request that starts now sees the service closed
 	s.listMu.Unlock()
 	s.keep.close()
 	s.wg.Wait()
