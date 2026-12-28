@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -69,9 +70,12 @@ const readCase = `
 `
 
 func TestRun_ScriptedToolsAndRequest(t *testing.T) {
+	var mu sync.Mutex // the trials run side by side
 	var last *ai.GenerateRequest
 	m := model(func(req *ai.GenerateRequest) (*ai.GenerateResponse, error) {
+		mu.Lock()
 		last = req
+		mu.Unlock()
 		if tail := req.Messages[len(req.Messages)-1]; tail.Content == "blue" {
 			return say("It says blue.")
 		}
