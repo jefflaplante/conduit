@@ -62,7 +62,9 @@ func wsCanAccessSession(client *Client, s *sessions.Session) bool {
 		return false
 	}
 	if cp.IsMember() {
-		return s.UserID == wsIdentity(client) && (!rec || sp == cp)
+		// Their topics are the same in all their chats, so one begun in
+		// Telegram opens here too.
+		return (s.UserID == wsIdentity(client) && (!rec || sp == cp)) || (rec && sp == cp && isTopicSessionKey(s.Key))
 	}
 	return client.Owner || s.UserID == wsIdentity(client)
 }

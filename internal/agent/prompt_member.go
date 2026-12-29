@@ -44,6 +44,7 @@ const memberSoulFile = "SOUL.md"
 // buildSectionListWithParams.
 func (pb *PromptBuilder) buildMemberSectionList(ctx context.Context, session *sessions.Session, isOAuth bool, params *SectionParams, member principal.Principal) []promptSection {
 	wakeSource := types.WakeSource(ctx)
+	topicPrompt := types.TopicPrompt(ctx)
 	displayPrompt := types.DisplayPrompt(ctx)
 	name := principal.DisplayName(ctx)
 	// Phase 2: with a memory tool in the member's catalog the member has
@@ -55,6 +56,7 @@ func (pb *PromptBuilder) buildMemberSectionList(ctx context.Context, session *se
 		{name: "Runtime", priority: 1, build: func() string { return buildRuntimeSection(params, memberRuntimeInfo(ctx, session)) }},
 		{name: "Member Context", priority: 1, build: func() string { return buildMemberContextSection(name, hasMemory) }},
 		{name: "Wake Context", priority: 1, dynamic: true, build: func() string { return buildWakeContextSection(wakeSource) }},
+		{name: "Topic", priority: 1, dynamic: true, build: func() string { return buildTopicSection(topicPrompt) }},
 		{name: "Display", priority: 1, dynamic: true, build: func() string { return buildDisplaySection(displayPrompt) }},
 		{name: "Project Context", priority: 2, build: func() string { return pb.buildMemberSoulSection(ctx) }},
 		{name: "Tooling", priority: 2, build: func() string { return pb.buildMemberToolingSection(ctx, member) }},

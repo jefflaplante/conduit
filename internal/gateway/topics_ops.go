@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"conduit/internal/principal"
 	"conduit/internal/sessions"
 	"conduit/internal/tools/types"
 	"conduit/internal/topics"
@@ -39,9 +40,12 @@ var errNoTopicStore = errors.New("topics are not available")
 // personas (which reach the owner's prompts), read summaries via park/close,
 // or route chats into sessions it can read. The owner (owner-role WS
 // clients, channel ingress, interactive turns) sees every topic; everyone
-// else only topics scoped to its own chat, and creates scoped topics.
+// else only topics scoped to its own chat, and creates scoped topics. A
+// member's own topics are out of everybody else's scope, the owner's
+// included (topics_members.go).
 type topicScope struct {
 	owner     bool
+	member    string // the member's id, when it acts for one
 	channelID string
 	userID    string
 }
@@ -58,6 +62,9 @@ func withTopicOwnerAccess(ctx context.Context) context.Context {
 // commandTopicScope is the scope of a /topic command from the chat
 // channelID/userID: the owner's only when ctx is marked so.
 func commandTopicScope(ctx context.Context, channelID, userID string) topicScope {
+	if p, _ := principal.From(ctx); p.IsMember() {
+		return topicScope{member: p.ID, channelID: channelID, userID: userID}
+	}
 	owner, _ := ctx.Value(topicOwnerAccessKey{}).(bool)
 	return topicScope{owner: owner, channelID: channelID, userID: userID}
 }
@@ -66,18 +73,26 @@ func commandTopicScope(ctx context.Context, channelID, userID string) topicScope
 // the owner only in a live turn of the owner principal (isOwnerTurn; an
 // unknown origin or principal is not one).
 func toolTopicScope(ctx context.Context) topicScope {
+	if p, _ := principal.From(ctx); p.IsMember() {
+		return topicScope{member: p.ID, channelID: types.RequestChannelID(ctx), userID: types.RequestUserID(ctx)}
+	}
 	return topicScope{owner: isOwnerTurn(ctx), channelID: types.RequestChannelID(ctx), userID: types.RequestUserID(ctx)}
 }
 
 func (sc topicScope) chat() string { return topicChatKey(sc.channelID, sc.userID) }
 
-// owns reports whether tp is scoped to sc's chat.
+// owns reports whether tp is scoped to sc's chat, or is sc's member's.
 func (sc topicScope) owns(tp *topics.Topic) bool {
+	if sc.member != "" || topicMember(tp) != "" {
+		return topicMember(tp) == sc.member
+	}
 	return tp.Scoped() && sc.chat() != "" && tp.OwnerChannel == sc.channelID && tp.OwnerUser == sc.userID
 }
 
 // canSee reports whether sc may list, read or change tp.
-func (sc topicScope) canSee(tp *topics.Topic) bool { return sc.owner || sc.owns(tp) }
+func (sc topicScope) canSee(tp *topics.Topic) bool {
+	return sc.owns(tp) || (sc.owner && topicMember(tp) == "")
+}
 
 // canEnter reports whether sc's chat may be pointed at tp. A scoped topic
 // takes only its own chat's messages, even the owner's: otherwise a bot
@@ -108,7 +123,7 @@ func (g *Gateway) lookupTopic(sc topicScope, slug string) (*topics.Topic, error)
 	if err != nil {
 		return nil, errNoTopic(slug)
 	}
-	tp, err := store.Get(norm)
+	tp, err := store.Get(sc.stored(norm))
 	if errors.Is(err, topics.ErrNotFound) || (err == nil && !sc.canSee(tp)) {
 		return nil, errNoTopic(norm)
 	}
@@ -119,6 +134,9 @@ func (g *Gateway) lookupTopic(sc topicScope, slug string) (*topics.Topic, error)
 // topic always under its owning chat, otherwise for the caller's chat
 // (only the owner reaches unscoped topics).
 func (g *Gateway) topicSession(tp *topics.Topic, channelID, userID string) (*sessions.Session, error) {
+	if topicMember(tp) != "" {
+		return g.memberTopicSession(tp, channelID, userID)
+	}
 	if s, err := g.sessions.GetSession(tp.SessionKey); err == nil {
 		return s, nil
 	}
@@ -132,10 +150,10 @@ func (g *Gateway) topicSession(tp *topics.Topic, channelID, userID string) (*ses
 }
 
 // topicStateLine echoes where the chat is now.
-func (g *Gateway) topicStateLine(channelID, userID string) string {
+func (g *Gateway) topicStateLine(sc topicScope) string {
 	cur := "home"
 	if store := g.topicStore(); store != nil {
-		if tp, err := store.Active(topicChatKey(channelID, userID)); err == nil && tp != nil && tp.Status == topics.StatusActive {
+		if tp, err := store.Active(sc.chat()); err == nil && tp != nil && tp.Status == topics.StatusActive && sc.canSee(tp) {
 			cur = tp.Slug
 		}
 	}
@@ -160,17 +178,23 @@ func (g *Gateway) topicCreate(sc topicScope, slugIn, name, persona string) (*top
 			return nil, errors.New("no chat in context to own the topic")
 		}
 		ownerChannel, ownerUser = sc.channelID, sc.userID
+		if sc.member != "" {
+			ownerChannel, ownerUser = memberTopicChannel, sc.member
+		}
+	}
+	if err := g.roomForTopic(sc); err != nil {
+		return nil, err
 	}
 	if strings.TrimSpace(name) == "" {
 		name = slug
 	}
 	key := sessions.TopicSessionKeyPrefix + strings.ReplaceAll(uuid.New().String(), "-", "")[:12]
-	tp, err := store.CreateOwned(slug, strings.TrimSpace(name), key, ownerChannel, ownerUser)
+	tp, err := store.CreateOwned(sc.stored(slug), strings.TrimSpace(name), key, ownerChannel, ownerUser)
 	if err != nil {
-		return nil, err
+		return nil, sc.slugTaken(slug, err)
 	}
 	if persona = strings.TrimSpace(persona); persona != "" {
-		if err := store.SetPersona(slug, persona); err != nil {
+		if err := store.SetPersona(tp.Slug, persona); err != nil {
 			return nil, err
 		}
 		tp.Persona = persona
@@ -199,7 +223,7 @@ func (g *Gateway) topicSwitch(ctx context.Context, sc topicScope, slugIn string)
 		return "", err
 	}
 
-	tp, err := store.Get(slug)
+	tp, err := store.Get(sc.stored(slug))
 	created := false
 	if errors.Is(err, topics.ErrNotFound) {
 		if tp, err = g.topicCreate(sc, slug, "", ""); err != nil {
@@ -216,7 +240,7 @@ func (g *Gateway) topicSwitch(ctx context.Context, sc topicScope, slugIn string)
 		return "", fmt.Errorf("topic %s belongs to another chat; this chat cannot switch into it", topicSlugRef(tp.Slug))
 	}
 
-	if prev, _ := store.Active(chat); prev != nil && prev.Slug != tp.Slug && prev.Status == topics.StatusActive {
+	if prev, _ := store.Active(chat); prev != nil && prev.Slug != tp.Slug && prev.Status == topics.StatusActive && sc.canSee(prev) {
 		g.summarizeTopic(ctx, prev)
 	}
 
@@ -261,7 +285,7 @@ func (g *Gateway) topicGoHome(ctx context.Context, sc topicScope) (string, error
 	if chat == "" {
 		return "", errors.New("no chat in context to switch")
 	}
-	if prev, _ := store.Active(chat); prev != nil && prev.Status == topics.StatusActive {
+	if prev, _ := store.Active(chat); prev != nil && prev.Status == topics.StatusActive && sc.canSee(prev) {
 		g.summarizeTopic(ctx, prev)
 	}
 	if err := store.SetPointer(chat, ""); err != nil {
@@ -335,14 +359,14 @@ func (g *Gateway) topicRename(sc topicScope, slug, newName, newSlugIn string) (s
 	}
 	if newName == "" {
 		newName = tp.Name
-		if tp.Name == tp.Slug {
+		if tp.Name == shownSlug(tp.Slug) {
 			newName = newSlug
 		}
 	}
-	if err := g.topicStore().Rename(tp.Slug, newSlug, newName); err != nil {
-		return "", err
+	if err := g.topicStore().Rename(tp.Slug, sc.stored(newSlug), newName); err != nil {
+		return "", sc.slugTaken(newSlug, err)
 	}
-	if newSlug == tp.Slug {
+	if sc.stored(newSlug) == tp.Slug {
 		return fmt.Sprintf("✏️ Renamed %s: name is now %q.", topicSlugRef(tp.Slug), newName), nil
 	}
 	return fmt.Sprintf("✏️ Renamed %s → %s (%s). The old slug no longer resolves.", topicSlugRef(tp.Slug), topicSlugRef(newSlug), newName), nil

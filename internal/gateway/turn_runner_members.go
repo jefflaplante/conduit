@@ -111,6 +111,7 @@ func (r *TurnRunner) admitPrincipal(ctx context.Context, session *sessions.Sessi
 		return adm, errors.New(memberRefusalText(members.ErrUnreadable))
 	}
 	route := func(m members.Member) (members.Route, error) {
+		m = withModelChoice(r.ai, m, session)
 		adm.session = withMemberModel(r.ai, session, m)
 		return checkMemberRoute(r.ai, m, adm.session)
 	}
@@ -146,6 +147,7 @@ func (r *TurnRunner) admitPrincipal(ctx context.Context, session *sessions.Sessi
 		}
 		return adm, errors.New(memberRefusalText(err))
 	}
+	mem = withModelChoice(r.ai, mem, session) // the choice has no fallback either
 	ctx = ai.WithFallbackGate(ctx, memberFallbackGate(r.ai, mem.Limits, func() bool {
 		return !rt.Free || !r.members.MemberOverBudget(mem, mem.Limits.Effective().TurnReserveUSD)
 	}))

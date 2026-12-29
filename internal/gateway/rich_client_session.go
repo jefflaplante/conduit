@@ -140,22 +140,25 @@ func (g *Gateway) notifySessionWatchers(sessionKey string, except *Client, turnE
 }
 
 // sessionInfoFor is buildSessionInfo for principal p: a member sees the
-// model their turns run on, as the default they cannot switch, and the
-// commands they may use.
+// model their turns run on, the ones they may choose, and the commands
+// they may use.
 func (g *Gateway) sessionInfoFor(p principal.Principal, session *sessions.Session) *protocol.SessionState {
 	if !p.IsMember() {
 		return g.buildSessionInfo(session)
 	}
 	as := session
-	if m, err := g.members.Lookup(p.ID); err == nil && m.Limits.Model != "" {
+	m, err := g.members.Lookup(p.ID)
+	used := withModelChoice(g.ai, m, session)
+	if err == nil && used.Limits.Model != "" {
 		if as == nil {
 			as = &sessions.Session{}
 		}
-		as = withMemberModel(g.ai, as, m)
+		as = withMemberModel(g.ai, as, used)
 	}
 	info := g.buildSessionInfo(as)
-	info.ModelIsDefault = info.ModelIsDefault || as != session
-	info.Commands = memberSessionCommands() // multi-user phase 1
+	info.Models = g.memberSessionModels(m, session)
+	info.ModelIsDefault = len(info.Models) == 0 || info.Models[0].Current
+	info.Commands = memberSessionCommands(err != nil || isGuest(m), len(info.Models) > 0) // multi-user phase 1
 	return info
 }
 

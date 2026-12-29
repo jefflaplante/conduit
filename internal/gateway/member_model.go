@@ -12,7 +12,8 @@ import (
 
 // The model a member's turns run on: the member's own (members.Limits.Model,
 // `conduit member set <name> --model provider/model`) when set, else the
-// gateway's default. Members have no /model.
+// gateway's default. A member may choose another one the owner allows them
+// for one conversation (member_model_choice.go).
 //
 // The member's model rides a per-turn copy of the session, in the keys an
 // owner's /model writes, so everything that asks the session which model it
@@ -114,5 +115,5 @@ func (g *Gateway) sessionAsRun(session *sessions.Session) *sessions.Session {
 	if err != nil {
 		return session
 	}
-	return withMemberModel(g.ai, session, m)
+	return withMemberModel(g.ai, session, withModelChoice(g.ai, m, session))
 }

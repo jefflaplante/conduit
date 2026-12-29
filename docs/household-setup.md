@@ -10,8 +10,8 @@ plugins) and [../reference/tui-ssh.md](../reference/tui-ssh.md) (SSH).
 
 ## What installing changes for you
 
-Nothing, while there is no member. The new version adds no database
-migration and creates no file; the assistant gets the same system prompt
+Nothing, while there is no member. The new version adds two empty tables
+to the database, which an older version ignores, and creates no file; the assistant gets the same system prompt
 and the same tools as before. Members begin with
 `conduit member add` and with the config keys below, never by themselves.
 
@@ -107,7 +107,11 @@ conduit member grant alice --area "Living room"   # lights and such in one area
 conduit member grants alice                       # what that covers, device by device
 conduit member set alice --cameras on
 conduit member set alice --turns-per-hour 30
+conduit member set alice --models "house-model,small-model"   # lets them choose with /model
 ```
+
+`--models` is also the limit: their conversations run on nothing else, so
+your default model, or the one you give them with `--model`, must be in it.
 
 Locks, alarms, scenes and scripts can never be granted.
 

@@ -828,9 +828,9 @@ member's home screen too, drawn from their instance, when their home is on
   yours do. Each runs on their instance as their tap (`origin: "tap"`,
   `principal: "m_<name>"`), under the tool policy: `ask` and `deny` both
   refuse, as for your taps. Nobody else's tap, undo or sheet reaches it.
-- They stand on the member's one page after the tiles the assistant wrote,
+- They stand on the member's main page, until the member moves them, after the tiles the assistant wrote,
   in the order of the entries and of `tiles`. `page` and `home_tiles` place
-  yours only: members have no pages.
+  yours only.
 - They are drawn while one of the member's devices shows the home screen:
   when it connects, after a call that names the view in `changed`, on
   request (Redraw) and every 5 minutes. Nothing of them is saved in the

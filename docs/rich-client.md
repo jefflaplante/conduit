@@ -4887,8 +4887,12 @@ ssh-keys add --principal m_<name>` (reference/tui-ssh.md). Such a connection:
   count. A turn already over a limit is refused at once, without waiting;
 - answers on the model the owner chose for the member (`conduit member set
   <name> --model provider/model`), else on the gateway's default model;
-  members have no `/model`. `session_info` names that model with
-  `model_is_default` true. It must belong to a configured, routable
+  `session_info` names that model with `model_is_default` true. With a
+  `--models` list a member (never a guest) may choose another allowed one
+  for one conversation with `/model`: `session_info` then lists `/model`
+  and `models`, `default` first, and a chosen model has `model_is_default`
+  false. A choice the owner no longer allows counts for nothing from the
+  next turn on. The model must belong to a configured, routable
   provider, have a price and be in the member's `--models` list if there is
   one. A provider marked `"free": true` in `ai.providers` (a model server of
   your own) prices all its models at 0, unless `ai.pricing_overrides` names

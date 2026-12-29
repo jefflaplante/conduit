@@ -24,12 +24,12 @@ func (g *Gateway) handleCommand(ctx context.Context, msg *protocol.IncomingMessa
 	// and no command acts on a session of another principal when either
 	// side is a member (/reset, /goodbye, /context ...).
 	if p, _ := principal.From(ctx); strings.HasPrefix(text, "/") {
-		if p.IsMember() && !memberCommandAllowed(text) {
+		if p.IsMember() && !g.memberMayRun(p, text) {
 			g.sendCommandResponse(msg, memberCommandRefusal)
 			return true
 		}
 		if p.IsMember() && memberHelp(text) {
-			g.sendCommandResponse(msg, memberHelpText)
+			g.sendCommandResponse(msg, g.memberHelpText(p))
 			return true
 		}
 		if p.IsMember() && isMemberPluginsCommand(text) {
@@ -46,6 +46,11 @@ func (g *Gateway) handleCommand(ctx context.Context, msg *protocol.IncomingMessa
 		}
 		if sp, rec := sessionPrincipal(session); rec && sp != p && (sp.IsMember() || p.IsMember()) {
 			g.sendCommandResponse(msg, errForeignSession.Error())
+			return true
+		}
+		if p.IsMember() && isModelCommand(text) {
+			answer, _ := g.memberModelCommand(p, session, text)
+			g.sendPlainCommandResponse(msg, answer)
 			return true
 		}
 	}
@@ -227,7 +232,7 @@ func (g *Gateway) handleStatusCommand(msg *protocol.IncomingMessage, session *se
 	)
 	// conduit-43vk: which topic this chat is in (home output is unchanged).
 	if isTopicSessionKey(session.Key) {
-		status += "\n" + g.topicStateLine(msg.ChannelID, msg.UserID)
+		status += "\n" + g.topicStateLine(topicScope{owner: true, channelID: msg.ChannelID, userID: msg.UserID})
 	}
 	// no-anthropic-routing: providers kept in config but never routed to.
 	if names := nonRoutableProviders(g.ai); len(names) > 0 {

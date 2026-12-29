@@ -194,11 +194,11 @@ func memberRefusalText(err error) string {
 var errUnpricedModel = errors.New("that model has no price configured, so it is not available to members")
 
 // memberCommands are the slash commands a member may use (phase 1): ones
-// that act only on the member's own session. /topic and /home (topics are
-// not member-scoped yet), /model and /provider (cost; members use the
-// model the owner chose for them, else the default), /status and /cost (gateway-wide figures) and anything
-// added later are refused.
+// that act only on the member's own sessions, topics (topics_members.go)
+// and choice of model (member_model_choice.go). /provider, /status and
+// /cost (gateway-wide figures) and anything added later are refused.
 var memberCommands = map[string]bool{
+	"/topic": true, "/home": true, "/model": true,
 	"/reset": true, "/new": true, "/stop": true, "/help": true, "/commands": true,
 	"/context": true, "/goodbye": true, "/end": true, "/plugins": true, "/reflection": true, "/reminders": true,
 }
@@ -216,6 +216,17 @@ func memberCommandAllowed(text string) bool {
 	return memberCommands[fields[0]]
 }
 
+// notForGuests are the member commands a guest does not have.
+var notForGuests = map[string]bool{"/topic": true, "/home": true, "/model": true}
+
+// isGuest reports whether m is a guest.
+func isGuest(m members.Member) bool { return m.Kind == members.KindGuest }
+
+// memberMayRun reports whether member p may run the slash command text.
+func (g *Gateway) memberMayRun(p principal.Principal, text string) bool {
+	return memberCommandAllowed(text) && !(notForGuests[strings.Fields(text)[0]] && g.memberIsGuest(p))
+}
+
 // memberCommandRefusal is the reply to a refused member command.
 const memberCommandRefusal = "That command is not available in this conversation."
 
@@ -228,14 +239,18 @@ func memberTurn(ctx context.Context) bool {
 // resolveChatSessionFor picks the session for a channel message acting for
 // p. An install without members, and the owner's chat whose session is the
 // owner's, resolve exactly as before (resolveSessionForChat, topics
-// included). A member's chat never follows a topic pointer (members have
-// no topics) and always gets a session recorded for that member; a chat
+// included). A member's chat follows only the member's own topics
+// (memberTopicFor) and always gets a session recorded for that member; a chat
 // moved between principals (a pairing converted) starts a fresh session
 // and the old one, which keeps its stamped principal, is not reused.
 func (g *Gateway) resolveChatSessionFor(p principal.Principal, channelID, userID string) (*sessions.Session, string, error) {
 	if p.IsMember() {
-		s, err := g.sessions.GetOrCreatePrincipalSession(userID, channelID, p.ID, false)
-		return s, "", err
+		s, notice, err := g.memberTopicFor(p, channelID, userID)
+		if err != nil || s != nil {
+			return s, notice, err
+		}
+		s, err = g.sessions.GetOrCreatePrincipalSession(userID, channelID, p.ID, false)
+		return s, notice, err
 	}
 	s, notice, err := g.resolveSessionForChat(channelID, userID)
 	if err != nil || !sessionIsMembers(s) {
@@ -249,11 +264,12 @@ func (g *Gateway) resolveChatSessionFor(p principal.Principal, channelID, userID
 
 // memberSessionCommands is the session_info command list for a member:
 // sessionInfoCommands narrowed to memberCommands, and the two only members
-// have (member_plugins_commands.go, member_reflection.go).
-func memberSessionCommands() []protocol.SessionCommand {
+// have (member_plugins_commands.go, member_reflection.go). /model is there
+// for a member who has models to choose from.
+func memberSessionCommands(guest, choice bool) []protocol.SessionCommand {
 	var out []protocol.SessionCommand
 	for _, c := range sessionInfoCommands {
-		if memberCommands[strings.Fields(c.Name)[0]] {
+		if name := strings.Fields(c.Name)[0]; memberCommands[name] && !(guest && notForGuests[name]) && (choice || name != "/model") {
 			out = append(out, c)
 		}
 	}
@@ -262,8 +278,20 @@ func memberSessionCommands() []protocol.SessionCommand {
 		protocol.SessionCommand{Name: "/reminders", Args: "[delete <number>]", Description: "Your reminders and scheduled tasks"})
 }
 
-// memberHelpText answers /help and /commands for a member.
-const memberHelpText = `Commands:
+// memberHelpText answers /help and /commands for member p.
+func (g *Gateway) memberHelpText(p principal.Principal) string {
+	if g.memberIsGuest(p) {
+		return memberHelpBase
+	}
+	return memberHelpBase + memberHelpMore
+}
+
+const memberHelpMore = `
+/topic - your topics; /topic <name> starts or opens one, each a conversation of its own
+/home - back from a topic to the main conversation
+/model - which model answers you here, and choosing another where you may`
+
+const memberHelpBase = `Commands:
 /new or /reset - start a fresh conversation (also when this one gets long)
 /stop - stop the reply in progress
 /context - how full this conversation is

@@ -117,7 +117,7 @@ func (g *Gateway) topicTagPrefix(sessionKey, channelID, userID string) string {
 	if s, err := g.sessions.GetSession(sessionKey); err != nil || s.ChannelID != channelID || s.UserID != userID {
 		return ""
 	}
-	return "[" + tp.Slug + "] "
+	return topicSlugRef(tp.Slug) + " "
 }
 
 // topicTag prefixes text with the topic tag (see topicTagPrefix), never
@@ -135,7 +135,7 @@ func applyTopicTag(tag, text string) string {
 
 // topicSlugRef renders a slug for user-facing text: bracketed so it stands
 // apart from body text, like the [slug] prefix on outbound topic messages.
-func topicSlugRef(slug string) string { return "[" + slug + "]" }
+func topicSlugRef(slug string) string { return "[" + shownSlug(slug) + "]" }
 
 // topicPromptFor renders the prefix injected into a topic session's prompt:
 // stitched context (prepended), then "Topic: <name> — <summary>. Last
@@ -264,7 +264,8 @@ func (g *Gateway) generateTopicSummary(ctx context.Context, sess *sessions.Sessi
 		return fallback
 	}
 
-	if g.cognition.ReflectionEnabled() && sess.MessageCount > 2 {
+	owner, _ := sessionPrincipal(sess)
+	if !owner.IsMember() && g.cognition.ReflectionEnabled() && sess.MessageCount > 2 {
 		reflCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		g.reflectHighConfidencePost(reflCtx, sess)
 		cancel()
@@ -282,6 +283,13 @@ func (g *Gateway) generateTopicSummary(ctx context.Context, sess *sessions.Sessi
 			break
 		}
 		b.WriteString(line)
+	}
+
+	if owner.IsMember() {
+		if s := g.memberTopicSummary(ctx, owner, b.String()); s != "" {
+			return s
+		}
+		return fallback
 	}
 
 	sumCtx, cancel := ai.WithQueueTimeout(ctx, topicSummaryTimeout, topicSummaryTimeout)

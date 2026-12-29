@@ -114,7 +114,7 @@ func (g *Gateway) handleWebSocketChat(ctx context.Context, client *Client, msg *
 		session, err = g.sessions.GetSession(sessionKey)
 	}
 	if g.wsFollowsTopicPointer(session, explicit, channelID, userID) {
-		session, notice, err = g.resolveSessionForChat(channelID, userID)
+		session, notice, err = g.resolveWSChatSession(client, channelID, userID)
 	}
 	if err != nil {
 		log.Printf("Error getting session for WS client %s: %v", client.ID, err)

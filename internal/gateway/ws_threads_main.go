@@ -42,7 +42,12 @@ func (g *Gateway) resolveMainSessions(p principal.Principal, channelID, userID s
 	if !isTopicSessionKey(s.Key) {
 		return s.Key, s.Key, nil
 	}
-	h, err := g.sessions.GetOrCreateSession(userID, channelID)
+	var h *sessions.Session
+	if p.IsMember() {
+		h, err = g.sessions.GetOrCreatePrincipalSession(userID, channelID, p.ID, false)
+	} else {
+		h, err = g.sessions.GetOrCreateSession(userID, channelID)
+	}
 	if err != nil {
 		return "", "", err
 	}

@@ -284,7 +284,7 @@ func TestOwnerSearch_ExcludesMemberMessages(t *testing.T) {
 func TestMemberCommandsAreLimited(t *testing.T) {
 	for text, want := range map[string]bool{
 		"/reset": true, "/new": true, "/stop": true, "/help": true, "/context": true, "/goodbye": true,
-		"/model opus": false, "/provider x": false, "/topic work": false, "/home": false,
+		"/model opus": true, "/provider x": false, "/topic work": true, "/home": true,
 		"/status": false, "/cost": false, "/stop child": false, "/anything": false, "": false,
 	} {
 		if got := memberCommandAllowed(text); got != want {

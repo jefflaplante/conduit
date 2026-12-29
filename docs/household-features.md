@@ -5,7 +5,6 @@ Every feature you have as the owner, and where a household member stands.
 
 - **Yes**: a member has it, on their own data. A switch is named where you
   have to turn one on.
-- **To build**: planned; until then a member does not have it.
 - **Not yet**: not planned now; the row says what to do instead.
 - **Yours**: stays with you, for the reason given.
 
@@ -25,9 +24,9 @@ plugins, cameras or reminders.
 | Making a picture look closer (`Image`) | Yes | Their own pictures only, never a file path |
 | Voice: speaking and listening in Aegis | Yes | On the phone, or with your speech models. Not your models for guests |
 | `/new`, `/stop`, `/context`, `/goodbye` | Yes | |
-| `/model` | To build | Among the models you allow them |
+| `/model` | Yes | For one conversation, among the models you list with `--models`; without a list they have your choice. Not for guests |
 | `/provider`, `/cost`, `/status` | Yours | They show or change the whole gateway |
-| Topics (`/topic`, `/home`) | To build | In Telegram and the terminal; in Aegis threads do this |
+| Topics (`/topic`, `/home`) | Yes | Their own, the same in all their chats; nobody else sees even the names. By command only: the assistant cannot switch topics for them. Not for guests |
 | Approving what the assistant asks | Yes | Their own prompts only |
 | Personality (`SOUL.md`) | Yours | Members get the same personality; they cannot change it |
 

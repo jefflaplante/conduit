@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"conduit/internal/tools/core"
-	"conduit/internal/tools/types"
 )
 
 const topicUsage = `*Usage — topic commands*
@@ -29,14 +28,14 @@ func (g *Gateway) topicCommand(ctx context.Context, channelID, userID, text stri
 		return "", false
 	}
 
+	sc := commandTopicScope(ctx, channelID, userID)
 	reply := func(body string, err error) (string, bool) {
 		if err != nil {
 			body = "❌ " + err.Error()
 		}
-		return body + "\n\n" + g.topicStateLine(channelID, userID), true
+		return body + "\n\n" + g.topicStateLine(sc), true
 	}
 	usage := func() (string, bool) { return reply(topicUsage, nil) }
-	sc := commandTopicScope(ctx, channelID, userID)
 
 	if fields[0] == "/home" {
 		return reply(g.topicGoHome(ctx, sc))
@@ -109,7 +108,7 @@ func (g *Gateway) withTopicState(ctx context.Context, body string, err error) (s
 	if err != nil {
 		return "", err
 	}
-	return body + "\n\n" + g.topicStateLine(types.RequestChannelID(ctx), types.RequestUserID(ctx)), nil
+	return body + "\n\n" + g.topicStateLine(toolTopicScope(ctx)), nil
 }
 
 // TopicList implements core.TopicManager.

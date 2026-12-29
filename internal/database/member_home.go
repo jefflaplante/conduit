@@ -168,6 +168,14 @@ func PurgePrincipalHome(ctx context.Context, db *sql.DB, principal string) (tile
 			return 0, 0, err
 		}
 	}
+	// Their topics: the sessions go with the member's others.
+	if _, err := tx.ExecContext(ctx, `DELETE FROM topic_pointers WHERE topic_slug IN
+		(SELECT slug FROM topics WHERE owner_channel = 'member' AND owner_user = ?)`, principal); err != nil {
+		return 0, 0, err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM topics WHERE owner_channel = 'member' AND owner_user = ?`, principal); err != nil {
+		return 0, 0, err
+	}
 	// Their pages and saved views, their phones and their focus timer.
 	if err := deletePrincipalRows(ctx, tx, principal, "surface_member_home", "surface_member_views",
 		"push_devices", "push_activity_tokens", "focus_timers"); err != nil {

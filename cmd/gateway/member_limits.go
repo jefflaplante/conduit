@@ -33,7 +33,7 @@ const memberLimitFlagNames = "--model, --models, --daily-usd, --monthly-usd, --t
 func (l *memberLimitFlags) register(cmd *cobra.Command) {
 	f := cmd.Flags()
 	f.StringVar(&l.model, "model", "", "the model their turns run on, as provider/model, or default (the gateway's default model)")
-	f.StringVar(&l.models, "models", "", "models they may use, comma separated (part of a name is enough), or default (any priced model)")
+	f.StringVar(&l.models, "models", "", "models they may use, and choose from with /model, comma separated (part of a name is enough), or default (any priced model, no choice)")
 	f.StringVar(&l.dailyUSD, "daily-usd", "", fmt.Sprintf("spending cap per day (UTC) in US dollars, or default (%.2f)", members.DefaultDailyUSD))
 	f.StringVar(&l.monthlyUSD, "monthly-usd", "", fmt.Sprintf("spending cap per month (UTC) in US dollars, or default (%.2f)", members.DefaultMonthlyUSD))
 	f.StringVar(&l.turnsPerHour, "turns-per-hour", "", fmt.Sprintf("messages per hour, or default (%d)", members.DefaultMaxTurnsPerHour))

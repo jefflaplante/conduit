@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"conduit/internal/principal"
 	"conduit/internal/protocol"
 	"conduit/internal/sessions"
 )
@@ -38,7 +39,7 @@ func (g *Gateway) handleWebSocketCommand(ctx context.Context, client *Client, ms
 	// explicit other key wins (conduit-tui-topics-c90u). Commands never
 	// create a session, so no key and unknown keys are left as they are.
 	if existing != nil && g.wsFollowsTopicPointer(existing, msg.SessionKey != "", channelID, userID) {
-		if session, notice, err := g.resolveSessionForChat(channelID, userID); err == nil {
+		if session, notice, err := g.resolveWSChatSession(client, channelID, userID); err == nil {
 			sessionKey = session.Key
 			if notice != "" {
 				g.sendWSNotice(client, sessionKey, notice)
@@ -86,12 +87,12 @@ func (g *Gateway) handleWebSocketCommandFromChat(ctx context.Context, client *Cl
 	}
 
 	if client.TurnPrincipal().IsMember() {
-		if !memberCommandAllowed(text) {
+		if !g.memberMayRun(client.TurnPrincipal(), text) {
 			sendResponse(memberCommandRefusal)
 			return
 		}
 		if memberHelp(text) {
-			sendResponse(memberHelpText)
+			sendResponse(g.memberHelpText(client.TurnPrincipal()))
 			return
 		}
 		if isMemberPluginsCommand(text) {
@@ -202,6 +203,7 @@ func (g *Gateway) handleWebSocketCommandFromChat(ctx context.Context, client *Cl
 		// Only owner-role tokens reach other chats' topics (H1).
 		// A Main move this causes names this connection (thread_op by).
 		topicCtx := withThreadCause(ctx, client.ClientName())
+		topicCtx = principal.With(topicCtx, client.TurnPrincipal())
 		if client.Owner {
 			topicCtx = withTopicOwnerAccess(topicCtx)
 		}
@@ -282,6 +284,19 @@ func (g *Gateway) handleWebSocketCommandFromChat(ctx context.Context, client *Cl
 			return
 		}
 		sendResponse(fmt.Sprintf("Switched to provider %s (%s, model: %s)", meta.Name, meta.Type, meta.DefaultModel))
+
+	case client.TurnPrincipal().IsMember() && isModelCommand(text):
+		session, err := g.sessions.GetSession(sessionKey)
+		if err != nil {
+			session = nil
+		}
+		answer, model := g.memberModelCommand(client.TurnPrincipal(), session, text)
+		g.sendToClient(client, &protocol.CommandResponse{
+			BaseMessage: protocol.BaseMessage{
+				Type: protocol.TypeCommandResponse, ID: fmt.Sprintf("cr_%d", time.Now().UnixNano()), Timestamp: time.Now(),
+			},
+			SessionKey: sessionKey, Command: command, Response: answer, Model: model,
+		})
 
 	case text == "/model" || strings.HasPrefix(text, "/model "):
 		parts := strings.Fields(text)
