@@ -41,7 +41,7 @@ const (
 // CallClassOf returns the call class of a domain.
 func CallClassOf(domain string) CallClass {
 	switch domain {
-	case entities.DomainLock, entities.DomainCover, entities.DomainAlarm, entities.DomainClimate:
+	case entities.DomainLock, entities.DomainCover, entities.DomainAlarm, entities.DomainClimate, entities.DomainButton:
 		return CallSlow
 	case entities.DomainScene:
 		return CallScene

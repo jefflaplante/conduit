@@ -102,7 +102,7 @@ func validateCommand(e Entity, c Command) error {
 		}
 		return noValue(c)
 	case ActionLock, ActionUnlock:
-		if !hasCap(e, CapLock) {
+		if !hasCap(e, CapLock) && !(c.Action == ActionUnlock && hasCap(e, CapUnlock)) {
 			return unsupported(e, c)
 		}
 		return noValue(c)

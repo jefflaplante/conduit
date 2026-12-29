@@ -142,6 +142,11 @@ func parse(domain, s string, a map[string]any) (string, map[string]any, bool) {
 	if domain == entities.DomainScene {
 		return parseScene(s)
 	}
+	if domain == entities.DomainButton {
+		// The time of the last press, unknown before the first: nothing
+		// about the door, whose state is its sensor's (doors.go).
+		return entities.StateUnknown, map[string]any{}, s != "" && s != "unavailable"
+	}
 	if s == "" || s == "unavailable" || s == entities.StateUnknown {
 		return "", nil, false
 	}
@@ -362,6 +367,9 @@ func specOf(domain string, a map[string]any) (spec, []string) {
 	case entities.DomainLock:
 		sp.settable = true
 		caps = append(caps, entities.CapLock)
+	case entities.DomainButton:
+		sp.settable = true
+		caps = append(caps, entities.CapUnlock)
 	case entities.DomainClimate:
 		for _, m := range strList(a, "hvac_modes") {
 			if slices.Contains(contractModes, m) && !slices.Contains(sp.modes, m) {

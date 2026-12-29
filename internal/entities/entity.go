@@ -32,17 +32,24 @@ const (
 	// DomainAutomation is a Home Assistant automation (home contract
 	// v1.9): on or off (enabled), and run now.
 	DomainAutomation = "automation"
+	// DomainButton is the unlock button of an access-controlled door (home
+	// contract v1.10): one action, unlock, and the door's own state (open,
+	// closed or unknown; never locked). A source may use it for nothing
+	// else, since the policy treats every one as a lock.
+	DomainButton = "button"
 )
 
 // Capabilities, as listed in the wire contract.
 const (
-	CapOnOff             = "on_off"
-	CapBrightness        = "brightness"
-	CapColorTemp         = "color_temp"
-	CapPercentage        = "percentage"
-	CapPosition          = "position"
-	CapStop              = "stop"
-	CapLock              = "lock"
+	CapOnOff      = "on_off"
+	CapBrightness = "brightness"
+	CapColorTemp  = "color_temp"
+	CapPercentage = "percentage"
+	CapPosition   = "position"
+	CapStop       = "stop"
+	CapLock       = "lock"
+	// CapUnlock is unlock alone: a door that locks itself again.
+	CapUnlock            = "unlock"
 	CapTargetTemperature = "target_temperature"
 	CapHVACMode          = "hvac_mode"
 	CapArm               = "arm"
@@ -99,7 +106,11 @@ type Entity struct {
 	// reads it.
 	OnSecurityDevice bool
 	Device           string
-	State            string
+	// PartOf is the entity this one's state already belongs to (a door's
+	// position sensor: the door), "" for most. Never sent; a picker leaves
+	// such an entity out.
+	PartOf string
+	State  string
 	// Attributes hold strings, bools, float64 numbers and short string
 	// lists ([]string, e.g. hvac_modes) only (see sanitize).
 	Attributes   map[string]any
@@ -497,7 +508,7 @@ func toFloat(v any) (float64, bool) {
 var knownCapabilities = map[string]bool{
 	CapOnOff: true, CapBrightness: true, CapColorTemp: true, CapPercentage: true,
 	CapPosition: true, CapStop: true, CapLock: true, CapTargetTemperature: true,
-	CapHVACMode: true, CapArm: true, CapRun: true,
+	CapHVACMode: true, CapArm: true, CapRun: true, CapUnlock: true,
 }
 
 func cleanCapabilities(in []string) []string {

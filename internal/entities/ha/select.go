@@ -18,11 +18,13 @@ const (
 	reasonUnresolved
 	reasonZigbee
 	reasonNoState
+	reasonKind
 )
 
 // classify decides, in this order: invalid id, disabled_by, hidden_by,
 // entity_category config (or diagnostic unless include_diagnostic), an
-// exclude pattern, unresolved (fail closed: no registry entry while the
+// exclude pattern, a button that is no door or a switch of the access
+// system (doors.go), unresolved (fail closed: no registry entry while the
 // entity registry is incomplete, or while a registry change is pending
 // for an id not already taken; or a device missing from an incomplete
 // device registry), a zigbee2mqtt device while zigbee2mqtt is the Zigbee
@@ -41,6 +43,8 @@ func (s *Source) classify(id string) int {
 		return reasonCategory
 	case excluded(s.cfg.Exclude, id):
 		return reasonExcluded
+	case refusedKind(id, e, hasE):
+		return reasonKind
 	}
 	if !hasE {
 		_, wasTaken := s.taken[id]
@@ -94,6 +98,8 @@ func (s *Source) classifyAll() ([]string, Stats) {
 			st.Zigbee++
 		case reasonNoState:
 			st.NoState++
+		case reasonKind:
+			st.OtherKind++
 		}
 	}
 	sort.Slice(elig, func(i, j int) bool { return s.less(elig[i], elig[j]) })
@@ -217,8 +223,12 @@ func (s *Source) entity(id, ident string) entities.Entity {
 	if entities.DomainOf(id) == entities.DomainClimate && s.unit != "" {
 		attrs["unit"] = s.unit
 	}
+	name, state := displayName(id, v.friendly, e, dev.name), v.state
+	if entities.DomainOf(id) == entities.DomainButton {
+		name, state = doorName(id, v.friendly, e, dev.name), s.doorState(id)
+	}
 	return entities.Entity{
-		ID: id, Name: displayName(id, v.friendly, e, dev.name), Area: area, AreaID: areaID, Device: dev.name, State: v.state,
+		ID: id, Name: name, Area: area, AreaID: areaID, Device: dev.name, State: state, PartOf: s.sensorDoor[id],
 		DeviceClass: v.class, OnSecurityDevice: hasE && e.DeviceID != "" && s.securityDevices[e.DeviceID],
 		Attributes: attrs, Capabilities: append([]string(nil), v.caps...), Available: s.live && v.ok,
 		Controllable: s.caller != nil && v.spec.settable && s.wsUp && !s.pendingLocked(id), Identity: ident,

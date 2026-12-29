@@ -100,7 +100,7 @@ func (t *Tool) act(ctx context.Context, args map[string]interface{}) *types.Tool
 		if !caller.Interactive {
 			t.svc.HomeAudit(entity, p.Command.Action, p.Tier, "refused_noninteractive", "locked tier from "+caller.Source, caller)
 			return failure("refused_noninteractive", fmt.Sprintf(
-				"NOT SENT: %s is a locked device (locks, alarms). You may operate it only in a live conversation with the owner, who approves it; this turn is not one (origin: %s). Do not retry from here.",
+				"NOT SENT: %s is a locked device (locks, doors, alarms). You may operate it only in a live conversation with the owner, who approves it; this turn is not one (origin: %s). Do not retry from here.",
 				p.Text, caller.Source))
 		}
 	case entities.TierConfirm:

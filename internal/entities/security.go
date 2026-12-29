@@ -18,7 +18,7 @@ import "strings"
 
 // securityDomains are security devices whatever their class.
 var securityDomains = map[string]bool{
-	DomainLock: true, DomainAlarm: true,
+	DomainLock: true, DomainAlarm: true, DomainButton: true,
 	"camera": true, "siren": true, "device_tracker": true, "person": true,
 }
 
@@ -48,7 +48,7 @@ var (
 // deviceRoleDomains are the domains whose entities are parts of a device
 // rather than devices of their own: one that belongs to a lock or alarm
 // device (OnSecurityDevice) is a security device.
-var deviceRoleDomains = map[string]bool{DomainSensor: true, "event": true, "button": true}
+var deviceRoleDomains = map[string]bool{DomainSensor: true, "event": true}
 
 // IsSecurity reports whether e is a security device (see above).
 func IsSecurity(e Entity) bool {

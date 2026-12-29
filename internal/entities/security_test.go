@@ -55,7 +55,7 @@ func TestIsSecurity(t *testing.T) {
 		{"event.keypad", "", true, true},
 		{"button.alarm_test", "", true, true},
 		{"sensor.temperature", "temperature", false, false},
-		{"button.restart", "", false, false},
+		{"button.front_gate", "", false, true}, // only ever a door's unlock button
 		// Everything else is not security.
 		{"switch.relay", "", false, false},
 		{"light.lamp", "", false, false},
