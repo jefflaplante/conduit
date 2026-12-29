@@ -85,6 +85,7 @@ func (pb *PromptBuilder) buildMemberSectionList(ctx context.Context, session *se
 		raw = append(raw,
 			promptSection{name: "Member Memory", priority: 2, build: func() string { return pb.buildMemberMemorySection(ctx, member) }},
 			promptSection{name: "Member Profile", priority: 2, dynamic: true, build: func() string { return pb.buildMemberProfileSection(ctx, member) }},
+			promptSection{name: "Member Notes", priority: 3, dynamic: true, build: func() string { return pb.buildMemberReflectionSection(ctx, member, params) }},
 			promptSection{name: "Member Recall", priority: 3, dynamic: true, build: func() string { return pb.buildMemberRecallSection(ctx, member) }},
 		)
 	}

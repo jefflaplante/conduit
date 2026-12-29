@@ -38,6 +38,10 @@ type CognitionService struct {
 	// SPAR reflection: session-end detection and metrics.
 	FarewellDetector *reflection.FarewellDetector
 	SessionReflector *reflection.SessionReflector
+
+	// memberReflect runs fn on the reflection store of the member ctx acts
+	// for, when notes may be kept for them (Gateway.memberReflect).
+	memberReflect func(ctx context.Context, fn func(*reflection.ReflectionStore))
 }
 
 // BrainEnabled reports whether the Brain service is available.
@@ -115,12 +119,14 @@ func (c *CognitionService) initReflection(cfg *config.Config, executionEngine *t
 	// AfterExecutionFunc to the reflection middleware's hook.
 	reflMW := reflection.NewReflectionMiddleware(c.ReflectionStore, reflCfg)
 	hook := reflMW.Hook()
-	// Multi-user phase 1: reflections live in the owner's Brain, so a
-	// member's tool calls are never captured (memberTurn below).
-	executionEngine.SetAfterExecutionHook(func(ctx context.Context, toolName string, result *tools.ExecutionResult) {
-		if memberTurn(ctx) {
-			return
+	// These reflections live in the owner's Brain. A member's tool calls go
+	// to the member's own store, or nowhere (member_reflection.go).
+	forMember := func(ctx context.Context, fn func(*reflection.ReflectionMiddleware)) {
+		if c.memberReflect != nil {
+			c.memberReflect(ctx, func(store *reflection.ReflectionStore) { fn(reflection.NewReflectionMiddleware(store, reflCfg)) })
 		}
+	}
+	executionEngine.SetAfterExecutionHook(func(ctx context.Context, toolName string, result *tools.ExecutionResult) {
 		info := reflection.ToolOutcomeInfo{
 			ToolName:   toolName,
 			SessionKey: types.RequestSessionKey(ctx),
@@ -134,6 +140,10 @@ func (c *CognitionService) initReflection(cfg *config.Config, executionEngine *t
 			info.Success = result.Result.Success && result.Error == nil
 			info.RetryCount = result.Result.Retries
 		}
+		if memberTurn(ctx) {
+			forMember(ctx, func(mw *reflection.ReflectionMiddleware) { mw.Hook()(ctx, info) })
+			return
+		}
 		hook(ctx, info)
 	})
 
@@ -143,12 +153,18 @@ func (c *CognitionService) initReflection(cfg *config.Config, executionEngine *t
 	// than through prompt injection into other sessions.
 	executionEngine.SetPivotHook(func(ctx context.Context, toolName string, failCount int, lastError string) {
 		if memberTurn(ctx) {
+			forMember(ctx, func(mw *reflection.ReflectionMiddleware) {
+				mw.RecordConsecutiveFailure(types.RequestSessionKey(ctx), toolName, failCount, lastError)
+			})
 			return
 		}
 		reflMW.RecordConsecutiveFailure(types.RequestSessionKey(ctx), toolName, failCount, lastError)
 	})
 	executionEngine.SetCircularHook(func(ctx context.Context, pattern, signatureHash string) {
 		if memberTurn(ctx) {
+			forMember(ctx, func(mw *reflection.ReflectionMiddleware) {
+				mw.RecordCircularPattern(types.RequestSessionKey(ctx), pattern, signatureHash)
+			})
 			return
 		}
 		reflMW.RecordCircularPattern(types.RequestSessionKey(ctx), pattern, signatureHash)

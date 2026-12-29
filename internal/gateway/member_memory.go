@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"sort"
+	"strings"
 
 	"conduit/internal/agent"
 	"conduit/internal/brain"
@@ -17,6 +18,7 @@ var (
 	_ types.MemberMessageSearcher = (*memberMessages)(nil)
 	_ types.MemberStores          = (*memberStores)(nil)
 	_ agent.MemberMemory          = (*memberStores)(nil)
+	_ agent.MemberReflection      = (*memberStores)(nil)
 )
 
 // memberNotes is types.NotesService over one member's notes and profile.
@@ -193,8 +195,9 @@ func (s *memberStores) MemberHighlights(ctx context.Context, p principal.Princip
 	}
 	var ltm []*types.BrainEntry
 	for _, e := range entries {
-		// Memo copies are untrusted memory: never in a prompt section.
-		if e != nil && e.Tier == types.BrainTierLongTerm && !brain.IsMemoKey(e.Key) && e.Source != MemoBrainSource {
+		// Memo copies are untrusted memory: never in a prompt section. What
+		// the assistant noted by itself has sections of its own.
+		if e != nil && e.Tier == types.BrainTierLongTerm && !brain.IsMemoKey(e.Key) && !strings.HasPrefix(e.Source, "system:") {
 			ltm = append(ltm, e)
 		}
 	}

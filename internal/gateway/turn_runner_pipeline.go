@@ -112,8 +112,10 @@ func (r *TurnRunner) runLocked(ctx, parentCtx context.Context, req TurnRequest, 
 	// 5a. SPAR reflection injection (interactive turns only).
 	messageForAI := req.Text
 	isFarewell, isBudgetReflect := false, false
-	// Members: no SPAR reflection and no state distillation, which write
-	// into the owner's Brain and state file (design 5.2, phase 1).
+	// Members: nothing is added to their message. After a goodbye their
+	// conversation is noted by a job of its own (member_reflection.go).
+	memberFarewell := isMember && req.Origin != nil && r.hooks != nil && !req.SkipReflection &&
+		principal.MemoryEnabled(ctx, turnP) && r.hooks.IsFarewell(req.Text)
 	if req.Origin != nil && r.hooks != nil && !req.SkipReflection && !isMember {
 		if r.hooks.IsFarewell(req.Text) {
 			isFarewell = true
@@ -345,6 +347,13 @@ func (r *TurnRunner) runLocked(ctx, parentCtx context.Context, req TurnRequest, 
 	// 6. Deliver while still holding the lock.
 	sink.Finish(parentCtx, res)
 
+	if memberFarewell && res.Delivered() {
+		return func() {
+			if updated, sErr := r.sessions.GetSession(key); sErr == nil {
+				r.hooks.AfterReflection(parentCtx, updated)
+			}
+		}
+	}
 	if (isFarewell || isBudgetReflect) && res.Delivered() && r.hooks != nil {
 		rawCopy := raw
 		modelUsed := modelOverride

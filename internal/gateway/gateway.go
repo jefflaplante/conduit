@@ -226,6 +226,9 @@ type Gateway struct {
 	// memberSummaries keeps a member's session from being summarised twice
 	// at once, or again right after a failure (member_summary.go).
 	memberSummaries memberSummaryState
+	// memberReflections keeps the jobs that note the end of members'
+	// conversations (member_reflection.go).
+	memberReflections memberReflectionState
 
 	// memberREMMu lets one night of member REM run; memberREMLast is when
 	// each member last had one (since start).
@@ -548,6 +551,7 @@ func New(cfg *config.Config) (*Gateway, error) {
 	// reads nor creates anything until a member acts.
 	gw.members, gw.memberAudit = initMembers(cfg, logger)
 	gw.memberStores = newMemberStores(cfg, gw.members, sessionStore, gw.auditMember, logger)
+	gw.cognition.memberReflect = gw.memberReflect
 	gw.household = gw.initHousehold(logger)
 	toolsRegistry.SetServices(gw.buildToolServices(cfg, sessionStore, aiRouter, debugBuffer, skillsManager))
 	// conduit-25lt.2: shadow mode for tools. Taps on surface actions with

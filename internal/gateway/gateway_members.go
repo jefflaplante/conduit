@@ -200,7 +200,7 @@ var errUnpricedModel = errors.New("that model has no price configured, so it is 
 // added later are refused.
 var memberCommands = map[string]bool{
 	"/reset": true, "/new": true, "/stop": true, "/help": true, "/commands": true,
-	"/context": true, "/goodbye": true, "/end": true, "/plugins": true,
+	"/context": true, "/goodbye": true, "/end": true, "/plugins": true, "/reflection": true,
 }
 
 // memberCommandAllowed reports whether a member may run the slash command
@@ -248,8 +248,8 @@ func (g *Gateway) resolveChatSessionFor(p principal.Principal, channelID, userID
 }
 
 // memberSessionCommands is the session_info command list for a member:
-// sessionInfoCommands narrowed to memberCommands, and /plugins, which only
-// members have (member_plugins_commands.go).
+// sessionInfoCommands narrowed to memberCommands, and the two only members
+// have (member_plugins_commands.go, member_reflection.go).
 func memberSessionCommands() []protocol.SessionCommand {
 	var out []protocol.SessionCommand
 	for _, c := range sessionInfoCommands {
@@ -257,7 +257,8 @@ func memberSessionCommands() []protocol.SessionCommand {
 			out = append(out, c)
 		}
 	}
-	return append(out, protocol.SessionCommand{Name: "/plugins", Args: "[accept|withdraw|delete <name>]", Description: "Your plugins: list, start or stop one"})
+	return append(out, protocol.SessionCommand{Name: "/plugins", Args: "[accept|withdraw|delete <name>]", Description: "Your plugins: list, start or stop one"},
+		protocol.SessionCommand{Name: "/reflection", Args: "[on|off|delete]", Description: "The notes I keep by myself after a conversation"})
 }
 
 // memberHelpText answers /help and /commands for a member.
@@ -266,6 +267,7 @@ const memberHelpText = `Commands:
 /stop - stop the reply in progress
 /context - how full this conversation is
 /plugins - the plugins you have, and starting or stopping them
+/reflection - the notes I keep by myself after a conversation, and stopping them
 /goodbye or /end - end this conversation`
 
 // memberHelp reports whether text asks for help.

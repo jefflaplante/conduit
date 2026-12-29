@@ -52,6 +52,7 @@ func (g *Gateway) reflectOnIdleSessions(ctx context.Context, idleTimeout time.Du
 				cancel()
 				reflected[key] = struct{}{}
 			}
+			g.reflectOnIdleMembers(keys)
 			// bd-8sib Path B: the state-hook net for sessions that ended
 			// without a farewell (async inside; never blocks this loop).
 			if err := g.distillIdleSessionStates(ctx, 5, idleTimeout); err != nil {
@@ -82,11 +83,23 @@ func (g *Gateway) reflectOnSessionEnd(ctx context.Context, sessionKey string) {
 		return
 	}
 
-	// Reflections go to the owner's Brain: never from a member's session
-	// (multi-user phase 1).
+	// These reflections go to the owner's Brain. A member's conversation is
+	// noted in the member's own store, or nowhere (member_reflection.go).
 	if sessionIsMembers(session) {
+		if p, ok := sessionMember(session); ok {
+			g.memberStores.withReflections(ctx, p, func(store *reflection.ReflectionStore) {
+				g.writeSessionSummary(ctx, store, reflection.NewSessionReflector(store), session)
+			})
+		}
 		return
 	}
+	g.writeSessionSummary(ctx, g.cognition.ReflectionStore, g.cognition.SessionReflector, session)
+}
+
+// writeSessionSummary writes the unscored summary of a substantive session
+// to store unless one covers its current message count.
+func (g *Gateway) writeSessionSummary(ctx context.Context, store *reflection.ReflectionStore, reflector *reflection.SessionReflector, session *sessions.Session) {
+	sessionKey := session.Key
 
 	// Substantive check: >5 messages (spec threshold)
 	if session.MessageCount <= 5 {
@@ -98,7 +111,7 @@ func (g *Gateway) reflectOnSessionEnd(ctx context.Context, sessionKey string) {
 	// Nothing new since the last summary: writing another would only add a
 	// duplicate row for REM to score. On an error the write is skipped
 	// too, since a later tick or session end asks again.
-	done, err := g.cognition.ReflectionStore.HasSessionSummary(ctx, sessionKey, session.MessageCount)
+	done, err := store.HasSessionSummary(ctx, sessionKey, session.MessageCount)
 	if err != nil {
 		g.logger.Warn("reflection: could not check for an existing session summary",
 			"session_key", sessionKey, "error", err)
@@ -118,7 +131,7 @@ func (g *Gateway) reflectOnSessionEnd(ctx context.Context, sessionKey string) {
 		MessageCount: session.MessageCount,
 	}
 
-	metrics, err := g.cognition.SessionReflector.ComputeMetrics(ctx, sessionKey, info)
+	metrics, err := reflector.ComputeMetrics(ctx, sessionKey, info)
 	if err != nil {
 		g.logger.Warn("reflection: failed to compute session metrics",
 			"session_key", sessionKey, "error", err)
@@ -126,7 +139,7 @@ func (g *Gateway) reflectOnSessionEnd(ctx context.Context, sessionKey string) {
 	}
 
 	// Write session summary with score=0 (Go-computed, unscored)
-	if err := g.cognition.SessionReflector.WriteSessionSummary(ctx, metrics, 0); err != nil {
+	if err := reflector.WriteSessionSummary(ctx, metrics, 0); err != nil {
 		g.logger.Warn("reflection: failed to write session summary",
 			"session_key", sessionKey, "error", err)
 		return
@@ -154,7 +167,11 @@ func (g *Gateway) reflectHighConfidencePre() string {
 // reflectHighConfidencePost computes metrics and writes the session summary
 // after the model has responded to the reflection prompt.
 func (g *Gateway) reflectHighConfidencePost(ctx context.Context, session *sessions.Session) {
-	if !g.cognition.ReflectionEnabled() || sessionIsMembers(session) {
+	if !g.cognition.ReflectionEnabled() {
+		return
+	}
+	if sessionIsMembers(session) {
+		g.memberConversationEnded(ctx, session)
 		return
 	}
 

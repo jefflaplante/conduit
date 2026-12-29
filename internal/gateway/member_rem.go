@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"time"
 
@@ -175,6 +176,11 @@ func (s *memberStores) runREM(ctx context.Context, p principal.Principal, pruneA
 	room := mem.Limits.Effective().MaxBrainEntries * memberREMRoomPercent / 100
 	mem.Limits.MaxBrainEntries = max(room, 1)
 	m := &memberBrain{s: s, p: p}
+	phases := memberREMPhases
+	if !s.reflectionOn(p) {
+		// They turned the assistant's own notes off (/reflection).
+		phases = slices.DeleteFunc(slices.Clone(phases), func(ph string) bool { return ph == "reflect" })
+	}
 	return rem.NewREMCycle(b, b.DB(), rem.REMConfig{
 		PruneAgeDays:      pruneAgeDays,
 		SalienceDecayRate: decay,
@@ -183,5 +189,5 @@ func (s *memberStores) runREM(ctx context.Context, p principal.Principal, pruneA
 		Admit: func(ctx context.Context, key, value string) error {
 			return m.checkLTM(ctx, b, mem, []string{key}, []string{value})
 		},
-	}).Run(ctx, memberREMPhases, dryRun)
+	}).Run(ctx, phases, dryRun)
 }

@@ -27,7 +27,11 @@ func (g *Gateway) handleReflectiveSessionEnd(ctx context.Context, client *Client
 
 	// If reflection is available and the session has enough history, let
 	// the model reflect before we tear down the context.
-	if g.cognition.ReflectionEnabled() && session.MessageCount > 2 {
+	if p, ok := sessionMember(session); ok && g.memberHasMemory(p) {
+		// A member with memory: noted by a job of its own, with no turn
+		// about it in their chat (member_reflection.go).
+		g.reflectHighConfidencePost(ctx, session)
+	} else if g.cognition.ReflectionEnabled() && session.MessageCount > 2 {
 		if reflPrompt := g.reflectHighConfidencePre(); reflPrompt != "" {
 			// Short timeout to avoid blocking the client if the model is slow.
 			reflCtx, reflCancel := context.WithTimeout(ctx, 30*time.Second)
