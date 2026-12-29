@@ -131,6 +131,13 @@ func TileEntityRefs(root Node) []string {
 	return sortedIDs(ids)
 }
 
+// TileHouses returns the houses a scene's house nodes show, sorted.
+func TileHouses(root Node) []string {
+	ids := map[string]struct{}{}
+	collectHouses(root, ids)
+	return sortedIDs(ids)
+}
+
 // sharedTilesLocked returns copies of the owner's shared tiles that a
 // member may be shown: neither hidden nor dismissed, sorted by home order.
 // Plugin tiles are among them only when allowed(PluginTileGrant). Caller

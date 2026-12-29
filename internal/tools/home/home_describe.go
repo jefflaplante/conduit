@@ -19,6 +19,7 @@ COMMANDS AND VALUES (by domain)
 - lock: lock, unlock.
 - alarm_control_panel: arm {"mode": "home"|"away"|"night"}. disarm is never available to you: ask the user to disarm in the app, with their code.
 - scene, script (Home Assistant): run, with no value. A scene is activated, a script started; you cannot pass it variables and cannot stop a running script. A scene's state is always idle and a script's idle or running; last_run is when it last ran, when known. What it does is up to its author and may include locks or doors.
+- automation (Home Assistant): turn_on and turn_off enable and disable it, run triggers it now without checking its conditions; no value. State on is enabled; last_triggered is when it last ran, current how many runs are under way.
 - sensor, binary_sensor: read only.
 A device only takes what its capabilities list (get shows them). toggle is turned into turn_on or turn_off from the state the gateway knows, and that is what is approved and sent.
 
@@ -26,7 +27,7 @@ TIERS AND APPROVAL
 - direct (lights, switches, fans by default): needs the owner's approval, unless this is a live conversation with the owner (not one resumed after a restart) and the owner exempted the device's MQTT topic from approval (mqtt.approval), as for the MQTT tool; then it is sent at once. From a scheduled job, heartbeat, sub-agent or automation every command needs approval, which cannot be given there, so nothing is sent.
 - confirm (covers, thermostats, valves by default): always needs the owner's approval.
 - locked (locks, alarms): controllable only if the owner put it on home.control.allow; always needs approval, and only from a live conversation with the owner: never from a scheduled job, heartbeat, sub-agent or automation.
-- scenes and scripts (confirm by default): run always needs the owner's approval, whatever the tier, and only from a live conversation with the owner: never from a scheduled job, heartbeat, sub-agent or automation.
+- scenes, scripts and automations (confirm by default): every command always needs the owner's approval, whatever the tier, and only from a live conversation with the owner: never from a scheduled job, heartbeat, sub-agent or automation.
 Approval works like the MQTT tool's: the owner gets a prompt in this chat written by the gateway from the device's own name and id, and replies YES <code>. Until then nothing is sent; do not re-issue the command. The command that runs is the one approved, for the device it was checked against: if the device went offline or the id now names another device, it is refused.
 The owner's tier settings, rate limits (a few commands per device per second) and allow list apply to you as to the owner's own taps.
 

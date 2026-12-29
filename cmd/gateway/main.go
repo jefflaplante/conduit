@@ -137,6 +137,7 @@ func init() {
 	rootCmd.AddCommand(MemberRootCmd()) // multi-user phase 1
 	rootCmd.AddCommand(ThreadRootCmd()) // thread sync (docs/rich-client.md, "Threads")
 	rootCmd.AddCommand(PushRootCmd())   // Apple push notifications (docs/push.md)
+	rootCmd.AddCommand(HouseRootCmd())  // the owner's house plans
 	rootCmd.AddCommand(HomeRootCmd())   // home rules (docs/rich-client.md, "Tile sizes, page layouts and rules")
 	rootCmd.AddCommand(CamerasRootCmd())
 

@@ -80,7 +80,7 @@ func TestActRunNeverFromNonInteractive(t *testing.T) {
 				setDirect(t, h)
 			}
 			res := h.run(t, h.nonInteractive(src), act("scene.movie_night", "run", nil))
-			if res.Success || errType(res) != "refused_noninteractive" || !strings.Contains(res.Error, "scene or script") ||
+			if res.Success || errType(res) != "refused_noninteractive" || !strings.Contains(res.Error, "scene, script or automation") ||
 				len(h.home.src.sent()) != 0 || len(h.noticeTexts()) != 0 {
 				t.Errorf("%s direct=%v: %+v", src, direct, res)
 			}
@@ -131,12 +131,12 @@ func TestRunClassifyListDescribe(t *testing.T) {
 		t.Errorf("get %s", res.Content)
 	}
 	res = h.run(t, h.interactive(), map[string]interface{}{"action": "describe"})
-	for _, want := range []string{"scene, script", "run, with no value", "scenes and scripts (confirm by default)"} {
+	for _, want := range []string{"scene, script", "run, with no value", "scenes, scripts and automations (confirm by default)"} {
 		if !strings.Contains(res.Content, want) {
 			t.Errorf("describe lacks %q", want)
 		}
 	}
-	if !strings.Contains(h.tool.Description(), "scenes and scripts") {
+	if !strings.Contains(h.tool.Description(), "scenes, scripts and automations") {
 		t.Error("description does not mention scenes and scripts")
 	}
 }

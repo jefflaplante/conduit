@@ -529,6 +529,14 @@ func GetMigrations() []Migration {
 			Name:    "create_member_pages",
 			Func:    addMemberPages,
 		},
+		{
+			// Where the home devices are in the owner's house plans
+			// (internal/house). Additive and replay-safe;
+			// applied by its own schema_migrations row.
+			Version: 37,
+			Name:    "create_house_placements",
+			Func:    addHousePlacements,
+		},
 	}
 }
 

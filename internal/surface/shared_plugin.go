@@ -151,9 +151,11 @@ var memberProps = map[string]drawnProps{
 }
 
 // memberLeftOut are the node types a member's copy never holds: controls
-// of the plugin (not of home devices: an entity node stays), and a page whose markup may hide anything. A link is kept as its words
+// of the plugin (not of home devices: an entity node stays), a page whose
+// markup may hide anything, and the owner's house, which only the owner's
+// own shared house tile opens (SharedHouses). A link is kept as its words
 // (memberNode).
-var memberLeftOut = map[string]bool{"action": true, "slider": true, "html": true, "link": true}
+var memberLeftOut = map[string]bool{"action": true, "slider": true, "html": true, "link": true, "house": true}
 
 // PluginViewForMember builds the household's copy of a scene a plugin drew
 // for the owner: what is drawn and nothing behind it, then the same entity

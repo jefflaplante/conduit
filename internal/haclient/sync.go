@@ -119,6 +119,7 @@ func (s *session) run(ctx context.Context, sink Sink) error {
 	c.deliverMu.Unlock()
 	c.setUp()
 	c.log.Info("home assistant connected", "path", "/api/websocket", "entities", len(regs.Entries), "states", len(states))
+	s.wantRelations()
 	return s.deliver(ctx, sink, time.Now())
 }
 
@@ -161,6 +162,7 @@ func (s *session) deliver(ctx context.Context, sink Sink, lastRefresh time.Time)
 			c.deliverMu.Lock()
 			c.deliverErr("registries", sink.SetRegistries(regs))
 			c.deliverMu.Unlock()
+			s.wantRelations()
 			continue
 		}
 		events, resync, registry := s.q.take()

@@ -123,6 +123,7 @@ var FrameTypes = []string{
 	"client_hello", "client_result", "command_message", "command_response",
 	"camera_event", "entity_command", "entity_result", "entity_state", "error_response",
 	"gateway_info", "health_check", "incoming_message", "outgoing_message",
+	"house_changed", "house_entities", "house_entities_list", "house_get", "house_place", "house_result", "house_state", "house_unplace",
 	"focus_activity_token", "focus_get", "focus_result", "focus_state", "focus_update",
 	"push_presence", "push_register", "push_resolve", "push_resolved",
 	"push_result", "push_test", "push_unregister",

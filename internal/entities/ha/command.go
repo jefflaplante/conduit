@@ -240,6 +240,19 @@ func compile(id string, t target, c entities.Command) ([]serviceCall, error) {
 		if c.Action == entities.ActionRun && noValue {
 			return one("turn_on")
 		}
+	case entities.DomainAutomation:
+		// turn_off keeps HA's stop_actions default (a run under way is
+		// stopped). trigger is sent with entity_id alone, so HA's default
+		// skip_condition applies: the conditions are not checked.
+		switch {
+		case !noValue:
+		case c.Action == entities.ActionTurnOn:
+			return one("turn_on")
+		case c.Action == entities.ActionTurnOff:
+			return one("turn_off")
+		case c.Action == entities.ActionRun:
+			return one("trigger")
+		}
 	}
 	return bad()
 }

@@ -18,8 +18,17 @@ var verbs = map[string]string{
 }
 
 // verbFor is the verb of a prompt or description: verbs, except that a
-// scene is activated (home contract v1.5).
+// scene is activated (home contract v1.5) and an automation is enabled or
+// disabled (v1.9).
 func verbFor(e Entity, action string) string {
+	if DomainOf(e.ID) == DomainAutomation {
+		switch action {
+		case ActionTurnOn:
+			return "Enable"
+		case ActionTurnOff:
+			return "Disable"
+		}
+	}
 	if action == ActionRun && DomainOf(e.ID) == DomainScene {
 		return "Activate"
 	}

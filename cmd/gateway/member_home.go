@@ -19,7 +19,7 @@ import (
 // Member home (multi-user phase 4): `conduit member grant`, `ungrant` and
 // `grants`. Grants are default deny: a member sees and controls nothing
 // until the owner grants entities or areas here, and locks, alarm panels,
-// scenes and scripts are refused (members.ErrNotGrantable).
+// scenes, scripts and automations are refused (members.ErrNotGrantable).
 
 func memberGrantCmd() *cobra.Command {
 	var ents, areas, deny []string
@@ -36,8 +36,8 @@ gates or doors (or of unknown kind), door, window, opening, lock, motion,
 occupancy, presence, tamper, safety and vibration sensors (or binary
 sensors of unknown kind), and the parts of a lock or alarm device. A
 security device can only be granted by its own id (--entity), with
---max-tier confirm where its tier is confirm. Locks, alarm panels, scenes
-and scripts can never be granted.
+--max-tier confirm where its tier is confirm. Locks, alarm panels, scenes,
+scripts and automations can never be granted.
 
 A switch or light relay wired to a door opener or a gate cannot be
 recognised as a security device: grant such an area with care, or keep the

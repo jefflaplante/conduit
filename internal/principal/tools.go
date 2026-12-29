@@ -48,7 +48,7 @@ import (
 //   - Home (phase 4): the home devices the owner granted the member, and
 //     nothing else: list, get and act see only granted entities (an
 //     ungranted one is answered exactly like an unknown one), locks,
-//     alarms, scenes and scripts are never grantable, and every command
+//     alarms, scenes, scripts and automations are never grantable, every command
 //     needs the member's own approval in their chat. Only with the
 //     member's home switch on (WithHome).
 //   - Reminders (daily use): the member's own reminders and scheduled

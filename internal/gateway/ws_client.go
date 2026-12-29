@@ -81,6 +81,8 @@ type Client struct {
 	pushDeclared      bool                    // declared "push.v1" and may use it (push.go)
 	pushActive        bool                    // push.v1: the app said it is in front (push_presence)
 	focus             bool                    // owner client that declared "focus.v1" (focus.go)
+	house             bool                    // declared "house.v1" (house.go)
+	houses            map[string]struct{}     // the houses it asked for: it is sent their changes
 	focusDevice       string                  // the install behind it, as focus_get or focus_update named it
 	entities          bool                    // owner surface client that declared "entities" (rich_client_entities.go)
 	memberHome        bool                    // member surface client with home on that declared surface.home.v1 (rich_client_member_home.go)
@@ -638,6 +640,15 @@ func (g *Gateway) handleClientRead(ctx context.Context, client *Client) {
 			g.runControl("push_test", client, func() { g.handlePushTest(ctx, client, msg) })
 		case *protocol.PushResolve:
 			g.runControl("push_resolve", client, func() { g.handlePushResolve(client, msg) })
+		case *protocol.HouseGet:
+			g.runSafe("house_get", client, func() { g.handleHouseGet(client, msg) })
+		case *protocol.HousePlace:
+			// On the read loop, so one device's changes apply in order.
+			g.runSafe("house_place", client, func() { g.handleHousePlace(ctx, client, msg) })
+		case *protocol.HouseUnplace:
+			g.runSafe("house_unplace", client, func() { g.handleHouseUnplace(ctx, client, msg) })
+		case *protocol.HouseEntities:
+			g.runSafe("house_entities", client, func() { g.handleHouseEntities(client, msg) })
 		case *protocol.FocusGet:
 			g.runSafe("focus_get", client, func() { g.handleFocusGet(ctx, client, msg) })
 		case *protocol.FocusUpdate:
