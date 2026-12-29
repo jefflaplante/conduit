@@ -81,6 +81,10 @@ const (
 	// number, Action "set", "delete", "sent" or "failed", Tier "task" for
 	// one the assistant works on. Never its text.
 	EventReminder = "reminder"
+
+	// EventInvite is a device that exchanged an invite for the member's
+	// token (Action "used").
+	EventInvite = "invite"
 )
 
 // isRefusal reports whether e is a line a member can produce at will: a

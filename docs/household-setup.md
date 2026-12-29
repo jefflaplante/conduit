@@ -119,10 +119,31 @@ Locks, alarms, scenes and scripts can never be granted.
 
 Any one of these is enough. Each is only for that person.
 
-**Aegis.** `conduit member invite alice` prints a token once. In Aegis on
-their device, enter the server's address and the token. The app says
-"Signed in as Alice". Give it to them in person or in a password manager;
-whoever holds it is Alice.
+**Aegis.** Install the app on their device first. Then, on the server:
+
+```sh
+conduit member invite alice
+```
+
+It prints a QR code and the same as a link. They point the phone's camera at
+the code, or open the link on the device, and Aegis asks whether to connect
+to that address. After a yes it says "Signed in as Alice". The
+link can also be pasted in Config > Gateway > Invite.
+
+- It works once, for 30 minutes (`--valid 2h`, at most 24 hours). Make one
+  for each device. `conduit member invite alice --cancel` takes back those
+  not used yet; so does disabling or removing the member.
+- It holds a one-use code, not the token, so an old link or a photo of the
+  code is worthless. Until it is used, whoever opens it first is Alice: show
+  it to them, or send it to them alone.
+- The address is the first of `tls.hosts`. If their device reaches the server
+  by another name or port, say so: `--url https://conduit.example.com`. The
+  server's own certificate is named in the link, so there is no fingerprint
+  to compare; with `--url` and another port add `--pin` if that port still
+  shows the server's own certificate. If the app is to join your tailnet
+  itself, `--tailnet`; not needed when Tailscale runs on the device.
+- `--token` prints an app token instead, for a program that opens no links
+  (`conduit tui`).
 
 **Telegram.** They write to your bot and get a pairing code. Approve it
 **with `--principal`**. Without it the chat is yours, with full access:
@@ -221,6 +242,59 @@ Each person, in their own chat:
 
 Copies hold the title, time and place, never notes, guests or call links,
 and private events go only as busy. Stopping takes the copies away again.
+
+## Their own mail
+
+`ownermail`, from the same repository as agenda, reads a person's Gmail. A
+member gets a copy with their own sign-in: they never see your mail, and you
+and your assistant never see theirs. Like agenda it needs a Google Workspace
+app whose audience is Internal.
+
+```json
+{ "name": "ownermail", "path": "~/.local/bin/mailbox", "private_data": true,
+  "tiles": ["mail"],
+  "members": "own", "member_consent": true, "member_tiles": ["mail"],
+  "member_args": ["--role", "owner", "conduit"],
+  "member_env": { "MAILBOX_GOOGLE_CLIENT": "/home/me/.config/agenda/client.json" } }
+```
+
+Keep `args` and `env` of your own entry as they are. Then
+`conduit member set alice --plugins fuel,agenda,ownermail`, and in their chat
+`/plugins accept ownermail` and `/plugins signin ownermail
+alice@example.com`, the same steps as for the calendar. Sending or deleting
+always asks them first. What the assistant reads goes to the model they use
+and stays in their chat, like anything else they talk about.
+
+## Their own music
+
+With [spot](https://github.com/jefflaplante/spot) each person signs in to
+their own Spotify account; the Sonos speakers are everybody's. The entry and
+the sign-in are in spot's README under "For the rest of the household".
+
+- Somebody else's room is not taken over by surprise: whoever wants to play
+  there, you too, is asked first.
+- The Sonos app itself has no notion of people. It shows everybody
+  everything that plays.
+- A Spotify app in development mode takes five people. Each must be added to
+  it on Spotify's site first.
+
+## The message board
+
+A Vestaboard is one board for the whole house, so members use **your** copy
+of vesta:
+
+```json
+{ "name": "vesta", "path": "~/.local/bin/vesta", "private_data": true,
+  "tiles": ["board"], "household_views": ["board"],
+  "members": "shared", "member_tools": ["show", "preview"],
+  "env": { "VESTA_OWNER_NAME": "Jo" } }
+```
+
+Keep what your entry has in `env`. That lets them read it. Add `send` to
+`member_tools` and they can post, in their own name, three times an hour
+(vesta's setting `members.per_hour`), never in quiet hours and never over a
+message you hold. List nothing else: `history` and `schedule_list` would show
+them all of yours.
 
 ## Reminders and scheduled tasks
 

@@ -157,7 +157,7 @@ SSH, tie their key to them:
 - Only the gateway's own SSH server (`ssh.enabled`) serves members. The
   standalone `conduit ssh-server` has your token and refuses their keys.
 
-`conduit tui` works with a member token too (`conduit member invite`). There
+`conduit tui` works with a member token too (`conduit member invite NAME --token`). There
 the `!` shell runs on the computer they started it on, as themselves.
 
 ### Managing SSH Keys

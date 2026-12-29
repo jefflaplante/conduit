@@ -60,7 +60,7 @@ conduit token prune
 conduit token prune --yes
 ```
 
-Member tokens (role `member`) are minted only by `conduit member invite`; `set-role` never makes or unmakes one.
+Member tokens (role `member`) come only from `conduit member invite`; `set-role` never makes or unmakes one.
 
 ### tui
 
@@ -409,7 +409,10 @@ Household members (multi-user; see [docs/rich-client.md](../docs/rich-client.md#
 
 ```bash
 conduit member add alice [--name "Alice"] [--kind member|guest] [--expires-in 72h] [--no-memory] [--no-sharing]
-conduit member invite alice [--expires-in 30d]   # member token, shown once
+conduit member invite alice [--valid 30m] [--expires-in 30d] [--url https://conduit.example.com] [--pin] [--tailnet] [--no-qr]
+                                                 # one-use link and QR code for Aegis; --expires-in is the sign-in's
+conduit member invite alice --cancel             # withdraw the links not used yet
+conduit member invite alice --token              # an app token instead, shown once
 conduit member list
 conduit member show alice                        # switches, model, limits, and what they have spent and used so far
 conduit member disable alice                     # refuse their turns, revoke their tokens, unpair their chats, remove their SSH keys

@@ -74,6 +74,9 @@ plugins, cameras or reminders.
 | Phone data for it: training, food, health | Yes | |
 | Photos into a plugin | Yes | The assistant reads the picture and passes on what it says, as for you; Aegis reads a food label on the phone. No plugin takes a picture file |
 | Signing in to an outside service | Yes | `/plugins signin` |
+| Mail (`ownermail`) and calendars (`agenda`) | Yes | Their own Google account; you and they never see each other's |
+| Music (`spot`) | Yes | Their own Spotify account on the shared speakers; asked before taking over somebody's room |
+| The message board (`vesta`) | Yes | They read yours; they post in their own name only if you list `send` |
 | One plugin reading another | Yes | Among their own |
 | Adding, changing or reloading plugins | Yours | A plugin is a program on your server |
 

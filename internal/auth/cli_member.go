@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -26,16 +27,12 @@ type MemberToken struct {
 // the principal ID, so its WebSocket identity cannot be another token's
 // free-form name. The caller checks the members registry first.
 func CreateMemberToken(c *CLIConfig, memberID, expiresIn string) (*MemberToken, error) {
-	md, err := MemberTokenMetadata(memberID)
+	d, err := ParseTokenLifetime(expiresIn)
 	if err != nil {
 		return nil, err
 	}
 	var expiresAt *time.Time
-	if expiresIn != "" {
-		d, err := parseDuration(expiresIn)
-		if err != nil {
-			return nil, fmt.Errorf("invalid expires-in format: %w", err)
-		}
+	if d > 0 {
 		t := time.Now().Add(d)
 		expiresAt = &t
 	}
@@ -44,6 +41,32 @@ func CreateMemberToken(c *CLIConfig, memberID, expiresIn string) (*MemberToken, 
 		return nil, err
 	}
 	defer db.Close()
+	return MintMemberToken(storage, memberID, expiresAt)
+}
+
+// ParseTokenLifetime reads an --expires-in value (30d, 1y, 12h); "" is 0,
+// a token that does not expire.
+func ParseTokenLifetime(s string) (time.Duration, error) {
+	if s == "" {
+		return 0, nil
+	}
+	d, err := parseDuration(s)
+	if err == nil && d <= 0 {
+		err = errors.New("it must be longer than nothing")
+	}
+	if err != nil {
+		return 0, fmt.Errorf("invalid expires-in format: %w", err)
+	}
+	return d, nil
+}
+
+// MintMemberToken is CreateMemberToken on an open store: the gateway's, for
+// an invite.
+func MintMemberToken(storage *TokenStorage, memberID string, expiresAt *time.Time) (*MemberToken, error) {
+	md, err := MemberTokenMetadata(memberID)
+	if err != nil {
+		return nil, err
+	}
 	resp, err := storage.CreateToken(CreateTokenRequest{ClientName: memberID, ExpiresAt: expiresAt, Metadata: md})
 	if err != nil {
 		return nil, fmt.Errorf("failed to create token: %w", err)

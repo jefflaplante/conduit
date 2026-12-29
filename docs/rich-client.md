@@ -4833,10 +4833,42 @@ second per connection), `not_allowed`, `unavailable`, and for tokens
    first connection it shows the certificate's fingerprint; compare it with
    step 3 and trust it.
 
+### Invites
+
+`conduit member invite <name>` prints a link, and draws it as a QR code:
+
+`aegis://invite?u=<address>&c=<code>[&p=<fingerprint>][&t=1]`
+
+| Parameter | Meaning |
+|---|---|
+| `u` | the gateway's address, `https` (or `http` with `t=1`), no trailing slash |
+| `c` | the code: 128 random bits, base64url |
+| `p` | SHA-256 of the one certificate to accept, bare hex. Without it the system decides |
+| `t` | `1`: reach the address through the app's own tailnet node |
+
+The client shows the address and waits for a yes, since anybody can write
+such a link. Then it exchanges the code:
+
+`POST /api/invite` with `{"code": "…"}` and no token →
+`{"token", "principal", "name", "expires_at"?}`
+
+- 401 `invalid_invite`: unknown, used, expired or withdrawn, or the member is
+  disabled. The answer does not say which.
+- 400: not such a body. 429: too many tries from this address (a refused code
+  counts like a wrong token). 503: this server takes no invites.
+
+A code works once: it is used up by the first exchange, also one that fails
+after that. It is good for 30 minutes, at most 24 hours (`--valid`). The
+gateway keeps a hash of it in `<data_dir>/members/invites/`, never the code,
+and no backup has it. The token is made at the exchange and is in no link,
+file or log. A client must check `p` before it sends the code, follow no
+redirect, and send the code over plain `http` only inside a tailnet or to
+this machine.
+
 ### Household members
 
 A household member (multi-user design, phase 1) connects with a member
-token from `conduit member invite <name>` (`role: member`, client name and
+token, from an invite or `conduit member invite <name> --token` (`role: member`, client name and
 `principal` `m_<name>`). A member's SSH session is the same kind of
 connection, opened by the gateway itself for a key added with `conduit
 ssh-keys add --principal m_<name>` (reference/tui-ssh.md). Such a connection:

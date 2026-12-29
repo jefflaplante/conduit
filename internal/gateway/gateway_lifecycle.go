@@ -84,6 +84,11 @@ func (g *Gateway) buildHTTPServer() *http.Server {
 	// clients get the authenticated tier; handleWebSocket reuses its result.
 	mux.Handle("/ws", g.rateLimitMiddleware.WrapWebSocket(g.auth.WSAuthenticator, http.HandlerFunc(g.handleWebSocket)))
 
+	// A household member's invite, exchanged for their token: no token yet,
+	// so the per-address limits are all that stands before the handler.
+	mux.Handle("/api/invite", g.rateLimitMiddleware.WrapPreAuth(
+		limitRequestBody(http.HandlerFunc(g.handleInvite), inviteBodyMax)))
+
 	// Protected API endpoints - wrapped with auth middleware and rate limiting.
 	// ownerOnly endpoints expose the owner's data and refuse automation-role
 	// tokens; /api/test/message stays open to automation (scripts use it; its

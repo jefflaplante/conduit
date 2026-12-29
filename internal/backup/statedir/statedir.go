@@ -38,6 +38,7 @@ const (
 	ReasonPluginData = "plugins' private data (use --include-plugin-data, or `backup` in the plugin's config entry, to keep)"
 	ReasonSidecar    = "SQLite sidecar: the database is snapshotted consistently instead"
 	ReasonLock       = "transient: a plugin's lock file"
+	ReasonInvite     = "transient: a member's invite, good for hours"
 	ReasonElsewhere  = "archived in its own section of the backup"
 	ReasonStills     = "camera stills: large, private and kept for weeks only"
 	ReasonDerived    = "derived: index rebuilt by the gateway"
@@ -58,6 +59,7 @@ var Rules = []string{
 	"camera-stills/: " + ReasonStills,
 	"*-wal, *-shm, *-journal beside a database: " + ReasonSidecar,
 	"plugin-data/<name>/**/*.lock, for members too: " + ReasonLock,
+	"members/invites/: " + ReasonInvite,
 	"gateway.db, brain.db, config file, workspace, skills: " + ReasonElsewhere,
 	"search.db, vector index and members/<id>/search-index.db: " + ReasonDerived,
 	"*.tar.gz, *.tgz, their .tar.gz.sha256 verification files, .conduit-backup-*.partial and the archive being written: " + ReasonArchive,
@@ -329,6 +331,9 @@ func Scan(opts Options) (*Plan, error) {
 			reason = ReasonElsewhere
 		case derived[path], isMemberIndex(rel):
 			reason = ReasonDerived
+		case strings.HasPrefix(rel, "members/invites/"):
+			// Good for hours at most: one restored could be used again.
+			reason = ReasonInvite
 		case pluginDataLeft(rel, false):
 			// A loose file beside the plugins' directories is nobody's.
 			reason = ReasonPluginData

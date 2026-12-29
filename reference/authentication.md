@@ -79,7 +79,7 @@ Token ID: 3f2a9c1e-... (use 3f2a9c1e with revoke/export/set-role)
 | `automation` | only sessions whose user is the token's client name; cannot name another user ID | never | non-interactive: owner-account actions fail closed instead of prompting |
 | `member` | only the member's own sessions (user `principal:m_<name>`) | only the member's own prompts | interactive, with the member's tool set and limits |
 
-Member tokens are minted only by `conduit member invite <name>` (they carry the member's principal); `token create` and `set-role` never make or unmake one. See [docs/rich-client.md](../docs/rich-client.md#household-members).
+Member tokens come only from `conduit member invite <name>`: an [invite](../docs/rich-client.md#invites) that the member's app exchanges once at `POST /api/invite` (the one API endpoint that takes no token), or `--token` to print one (they carry the member's principal); `token create` and `set-role` never make or unmake one. See [docs/rich-client.md](../docs/rich-client.md#household-members).
 
 HTTP endpoints that expose the owner's data or spend the owner's money (`/debug/prompt`, `/api/brain/graph`, `/api/vector/*`, `/diagnostics`, `/api/status`, `/api/housekeeping`, `/api/voice/speak`, `/api/voice/transcribe`, image uploads to `/api/media`) also require an owner-role token; `/health`, `/metrics`, `/prometheus`, `/api/channels/status` and `/api/test/message` accept owner and automation tokens but refuse member tokens.
 

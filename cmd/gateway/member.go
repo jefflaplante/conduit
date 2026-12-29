@@ -142,7 +142,7 @@ func memberAddCmd() *cobra.Command {
 			}
 			out := cmd.OutOrStdout()
 			fmt.Fprintf(out, "Added member %s (%s), memory %s, sharing %s, home off.\n", m.ID, m.DisplayName, onOff(memory), onOff(!noSharing))
-			fmt.Fprintf(out, "Next: `conduit member invite %s` for an app token, or\n", strings.TrimPrefix(m.ID, "m_"))
+			fmt.Fprintf(out, "Next: `conduit member invite %s` to let their Aegis in, or\n", strings.TrimPrefix(m.ID, "m_"))
 			fmt.Fprintf(out, "      `conduit pairing telegram approve <code> --principal %s` for Telegram.\n", m.ID)
 			return nil
 		},
@@ -394,7 +394,7 @@ func memberSetDisabledCmd(disabled bool) *cobra.Command {
 }
 
 // revokeMemberAccess revokes a member's tokens (live connections close at
-// the gateway's next token re-check) and supersedes their pairings.
+// the gateway's next token re-check), withdraws their unused invites and supersedes their pairings.
 func revokeMemberAccess(out io.Writer, id string) error {
 	var errs []error
 	if n, err := auth.RevokePrincipalTokens(tokenCLIConfig, id); err != nil {
@@ -406,6 +406,13 @@ func revokeMemberAccess(out io.Writer, id string) error {
 		errs = append(errs, fmt.Errorf("unpair telegram chats: %w", err))
 	} else {
 		fmt.Fprintf(out, "Unpaired %d Telegram chat(s).\n", n)
+	}
+	if root, err := memberDataRoot(); err != nil {
+		errs = append(errs, fmt.Errorf("withdraw invites: %w", err))
+	} else if n, err := members.DropInvites(root, id); err != nil {
+		errs = append(errs, fmt.Errorf("withdraw invites: %w", err))
+	} else if n > 0 {
+		fmt.Fprintf(out, "Withdrew %d unused invite(s).\n", n)
 	}
 	if path, err := memberKeysPath(); err != nil {
 		errs = append(errs, fmt.Errorf("remove SSH keys: %w", err))
@@ -508,38 +515,6 @@ tool policy log, which hold no message content.`,
 	}
 	cmd.Flags().BoolVar(&purge, "purge", false, "Also delete the member's conversations, notes, profile, memory and plugin records")
 	cmd.Flags().BoolVar(&yes, "yes", false, "Do not ask for confirmation")
-	return cmd
-}
-
-func memberInviteCmd() *cobra.Command {
-	var expiresIn string
-	cmd := &cobra.Command{
-		Use:   "invite <name>",
-		Short: "Create an app token for a member (shown once)",
-		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			id, err := members.IDFromSlug(args[0])
-			if err != nil {
-				return err
-			}
-			if err := checkActiveMember(id); err != nil {
-				return err
-			}
-			tok, err := auth.CreateMemberToken(tokenCLIConfig, id, expiresIn)
-			if err != nil {
-				return err
-			}
-			out := cmd.OutOrStdout()
-			fmt.Fprintf(out, "Member token for %s (shown once; it cannot be retrieved again):\n\n%s\n\n", id, tok.Token)
-			fmt.Fprintf(out, "Token ID: %s\n", tok.TokenID)
-			if tok.ExpiresAt != nil {
-				fmt.Fprintf(out, "Expires: %s\n", tok.ExpiresAt.Format(time.RFC3339))
-			}
-			fmt.Fprintf(out, "Give the member the gateway URL, this token and, with TLS on, the certificate pin from `conduit tls show`.\n")
-			return nil
-		},
-	}
-	cmd.Flags().StringVar(&expiresIn, "expires-in", "", "Token lifetime (e.g. 30d, 1y); default never")
 	return cmd
 }
 
