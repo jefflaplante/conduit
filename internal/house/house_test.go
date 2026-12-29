@@ -191,7 +191,7 @@ func testDB(t *testing.T) *sql.DB {
 	}
 	t.Cleanup(func() { db.Close() })
 	if _, err := db.Exec(`CREATE TABLE house_placements (house TEXT, entity TEXT, floor TEXT, x REAL, y REAL, z REAL,
-		room TEXT, dx REAL, dy REAL, label TEXT, updated_at INTEGER, PRIMARY KEY (house, entity));
+		room TEXT DEFAULT '', dx REAL, dy REAL, label TEXT DEFAULT '', shows TEXT NOT NULL DEFAULT '', updated_at INTEGER, PRIMARY KEY (house, entity));
 		CREATE TABLE house_revs (house TEXT PRIMARY KEY, rev INTEGER NOT NULL)`); err != nil {
 		t.Fatal(err)
 	}
@@ -221,7 +221,15 @@ func TestStore(t *testing.T) {
 	if a := all["cabin"]["light.a"]; a.DX != nil {
 		t.Errorf("without a room %+v", a)
 	}
-	if rev, err := s.Delete(ctx, "home", "light.a"); err != nil || rev != 4 {
+	as := all["home"]["light.b"]
+	as.Shows = ShowsSwitch
+	if _, err := s.Put(ctx, "home", as); err != nil {
+		t.Fatal(err)
+	}
+	if all, _, err = s.All(ctx); err != nil || all["home"]["light.b"].Shows != ShowsSwitch {
+		t.Errorf("shows %+v %v", all["home"]["light.b"], err)
+	}
+	if rev, err := s.Delete(ctx, "home", "light.a"); err != nil || rev != 5 {
 		t.Errorf("delete: %d %v", rev, err)
 	}
 	if _, err := s.Delete(ctx, "home", "light.a"); !errors.Is(err, ErrNotPlaced) {
@@ -230,7 +238,7 @@ func TestStore(t *testing.T) {
 	// Full: nothing new, but what is there still moves.
 	tx, _ := s.db.Begin()
 	for i := range MaxPlacements - 1 {
-		_, _ = tx.Exec(`INSERT INTO house_placements VALUES ('home', ?, 'ground', 0, 0, 0, '', NULL, NULL, '', 0)`, i)
+		_, _ = tx.Exec(`INSERT INTO house_placements (house, entity, floor, x, y, z, updated_at) VALUES ('home', ?, 'ground', 0, 0, 0, 0)`, i)
 	}
 	_ = tx.Commit()
 	if _, err := s.Put(ctx, "home", Placement{Entity: "light.new", Floor: "ground"}); !errors.Is(err, ErrFull) {

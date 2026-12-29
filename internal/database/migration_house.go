@@ -35,3 +35,18 @@ func addHousePlacements(tx *sql.Tx) error {
 	}
 	return nil
 }
+
+// addHousePlacementShows is migration 38: what a placed device is drawn as
+// ("light", "switch", or "" for not said). Replay-safe; an older binary
+// never reads the column.
+func addHousePlacementShows(tx *sql.Tx) error {
+	var n int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('house_placements') WHERE name = 'shows'`).Scan(&n); err != nil {
+		return err
+	}
+	if n > 0 {
+		return nil
+	}
+	_, err := tx.Exec(`ALTER TABLE house_placements ADD COLUMN shows TEXT NOT NULL DEFAULT ''`)
+	return err
+}

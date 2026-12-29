@@ -537,6 +537,13 @@ func GetMigrations() []Migration {
 			Name:    "create_house_placements",
 			Func:    addHousePlacements,
 		},
+		{
+			// What a placed device is drawn as. Additive and replay-safe;
+			// applied by its own schema_migrations row.
+			Version: 38,
+			Name:    "add_house_placement_shows",
+			Func:    addHousePlacementShows,
+		},
 	}
 }
 
