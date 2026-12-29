@@ -31,6 +31,7 @@ type ChatViewModel struct {
 	UserName      string
 	Location      *time.Location
 	ThinkingFrame int
+	waiting       string // why the turn waits, in place of "is thinking"
 }
 
 // NewChatViewModel creates a new chat view
@@ -86,6 +87,7 @@ func (c *ChatViewModel) StartStreaming() {
 	c.Streaming = true
 	c.StreamBuf.Reset()
 	c.ThinkingFrame = 0
+	c.waiting = ""
 	c.refreshContent()
 	c.Viewport.GotoBottom()
 }
@@ -120,6 +122,13 @@ func (c *ChatViewModel) EndStreaming(finalContent string) {
 	c.Viewport.GotoBottom()
 }
 
+// SetWaiting shows text in place of "is thinking" ("" = thinking again).
+func (c *ChatViewModel) SetWaiting(text string) {
+	c.waiting = text
+	c.refreshContent()
+	c.Viewport.GotoBottom()
+}
+
 // ThinkingTick advances the KITT scanner animation by one frame and refreshes.
 func (c *ChatViewModel) ThinkingTick() {
 	c.ThinkingFrame++
@@ -141,6 +150,9 @@ func (c *ChatViewModel) renderKITTBar() string {
 	}
 
 	label := fmt.Sprintf("  %s is thinking  ", c.AssistantName)
+	if c.waiting != "" {
+		label = "  " + c.waiting + "  "
+	}
 	styledLabel := c.Styles.Muted.Render(label)
 
 	// Build styled track with bright scanner segment

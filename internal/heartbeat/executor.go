@@ -7,6 +7,7 @@ import (
 	"log"
 	"time"
 
+	"conduit/internal/ai"
 	"conduit/internal/sessions"
 )
 
@@ -158,7 +159,7 @@ func (e *JobExecutor) ExecuteHeartbeatJob(ctx context.Context, aiExecutor AIExec
 func (e *JobExecutor) executeAttempt(ctx context.Context, aiExecutor AIExecutor, session *sessions.Session, prompt string) (AIResponse, error) {
 	if e.config.TimeoutSeconds > 0 {
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, time.Duration(e.config.TimeoutSeconds)*time.Second)
+		ctx, cancel = ai.WithQueueTimeout(ctx, time.Duration(e.config.TimeoutSeconds)*time.Second, ai.BackgroundQueueAllowance)
 		defer cancel()
 	}
 	return aiExecutor.ExecutePrompt(ctx, session, prompt, e.config.DefaultModel)

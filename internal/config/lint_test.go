@@ -186,3 +186,20 @@ func TestFormatDocument(t *testing.T) {
 		t.Fatalf("syntax error = %#v", err)
 	}
 }
+
+func TestLocalWithoutLimit(t *testing.T) {
+	for url, want := range map[string]bool{
+		"http://127.0.0.1:8000/v1": true, "http://192.168.1.20:8000/v1": true, "http://[::1]:1/v1": true,
+		"http://100.100.1.2:8000": true, "http://studio.local:8000/v1": true, "http://ollama:11434": true,
+		"https://api.example.com/v1": false, "https://203.0.113.9/v1": false, "": false,
+	} {
+		p := ProviderConfig{BaseURL: url}
+		if p.localWithoutLimit() != want {
+			t.Errorf("%q: %v, want %v", url, !want, want)
+		}
+		p.MaxConcurrent = 4
+		if p.localWithoutLimit() {
+			t.Errorf("%q with a limit is reported", url)
+		}
+	}
+}

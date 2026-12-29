@@ -229,6 +229,10 @@ func (t *CronTool) listJobs(ctx context.Context, args map[string]interface{}) (*
 		if job.OneShot {
 			builder.WriteString("   (runs once)\n")
 		}
+		if job.LastQueuedMs > 0 {
+			wait := (time.Duration(job.LastQueuedMs) * time.Millisecond).Round(time.Second)
+			builder.WriteString(fmt.Sprintf("   last run waited %s for the model (people go first)\n", wait))
+		}
 		// conduit-2six: surface failing jobs.
 		if job.ConsecutiveFailures > 0 {
 			builder.WriteString(fmt.Sprintf("   FAILING: %d consecutive failed run(s)", job.ConsecutiveFailures))

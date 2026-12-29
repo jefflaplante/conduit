@@ -82,6 +82,17 @@ func (p retryPolicy) sleep(ctx context.Context, d time.Duration) error {
 	}
 }
 
+// serverLoading reports whether a model server's error says that it is
+// still loading the model (llama.cpp: 503 "Loading model").
+func serverLoading(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "loading model") || strings.Contains(msg, "model is loading") ||
+		strings.Contains(msg, "model is still loading")
+}
+
 // parseRetryAfter reads retry-after-ms, then retry-after (delta-seconds or
 // HTTP-date).
 func parseRetryAfter(h http.Header, now time.Time) (time.Duration, bool) {
@@ -211,7 +222,16 @@ func (p retryPolicy) backoff(ctx context.Context, tag string, n int, lastErr err
 		return false
 	}
 	log.Printf("%s %s: retry %d/%d in %s (retry-after=%v) (conduit-31jg.46)", tag, what, n, p.maxRetries, d.Round(time.Millisecond), hasRA)
-	if err := p.sleep(ctx, d); err != nil {
+	reason := WaitProvider
+	if serverLoading(lastErr) {
+		reason = WaitLoading
+	}
+	resume := pauseQueueClock(ctx) // the server is only busy: not the turn's time
+	over := waitTellerFrom(ctx).Waiting(reason, nil)
+	err := p.sleep(ctx, d)
+	over()
+	resume()
+	if err != nil {
 		log.Printf("%s %s: retry %d skipped: %v (conduit-31jg.46)", tag, what, n, err)
 		return false
 	}

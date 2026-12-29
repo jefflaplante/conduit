@@ -100,6 +100,9 @@ func validateProviderConcurrency(me *multiError, ai AIConfig) {
 		if p.MaxConcurrent < 0 {
 			me.add("AI provider %q: max_concurrent must be >= 0 (0 = unlimited), got %d", p.Name, p.MaxConcurrent)
 		}
+		if p.MaxPerPerson < 0 {
+			me.add("AI provider %q: max_per_person must be >= 0 (0 = no cap), got %d", p.Name, p.MaxPerPerson)
+		}
 		for model, n := range p.ModelMaxConcurrent {
 			if n < 0 {
 				me.add("AI provider %q: model_max_concurrent[%q] must be >= 0 (0 = unlimited), got %d", p.Name, model, n)

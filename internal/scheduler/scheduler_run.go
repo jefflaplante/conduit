@@ -156,6 +156,7 @@ func (s *Scheduler) beginRun(jobID string) (*Job, error) {
 	s.running[jobID] = true
 	now := time.Now()
 	job.LastRun = &now
+	job.LastQueuedMs = 0
 	job.RunCount++
 	return snapshotJob(job), nil
 }
@@ -233,6 +234,7 @@ func (s *Scheduler) finishRun(snap *Job, err error, started time.Time) (*JobHeal
 	if !exists {
 		return nil, rec // removed while running
 	}
+	job.LastQueuedMs = snap.LastQueuedMs
 	switch {
 	case interrupted:
 		job.LastError = fmt.Sprintf(interruptedErrorFmt, elapsed, err)

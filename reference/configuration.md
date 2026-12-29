@@ -338,13 +338,18 @@ a backend past its concurrency limit and into a 429 cascade (conduit-38cz).
   `glm-5.3` = 5 and `glm-5.3-flash` = 50 unless configured otherwise.
   Precedence: `model_max_concurrent` entry, then built-in model default, then
   `max_concurrent`, then unlimited.
+- `max_per_person` — optional: at most this many calls of one person at
+  once in a limited pool, even when slots are free.
 - Negative values are rejected at config load.
 
 A call over the cap waits for a slot. It holds the slot only while the
 provider call runs: tool execution in between doesn't hold it, and a streaming
 call releases it at stream end. The wait uses the call's own context, so
-`/stop` and the turn deadline (e.g. a sub-agent's `timeoutSeconds`) end it.
-The wait counts toward the turn's deadline. A same-model timeout retry that
+`/stop` ends it. Waiting stops the clock of the turn's time limit for up to
+10 minutes (30 for a job), so a busy server does not make a turn fail.
+Calls somebody waits for go before jobs, and people take turns; see
+[Sharing one model server](../docs/household-setup.md#sharing-one-model-server).
+A same-model timeout retry that
 is still queued gives up in time to leave the fallback handoff its reserved
 slice, because the handoff goes to a different pool. A wait that is given up
 makes no provider call, so it isn't metered (no usage or cost). It still gets one line in the [LLM call log](#llm-call-log), with `error_class` `queue_timeout` (the deadline ran out) or `queue_cancel` (`/stop`, a sub-agent cancel or shutdown), the wait in `queue_wait_ms` and `latency_ms` 0. A call that did wait records the wait as `queue_wait_ms` in the call log, separate from its `latency_ms`.
@@ -353,7 +358,8 @@ The fuel gauge (`Gateway` tool status, `SessionStatus` → `fuel_gauge`) lists
 every pool under `provider_slots`: `limit`, `source`
 (`model_config`/`builtin`/`provider_config`/`unlimited`), `in_flight`,
 `waiting`, and totals `acquired_total`, `queued_total`, `abandoned_total`,
-`max_wait_ms`.
+`max_wait_ms`, plus `waiting_background` (jobs giving way),
+`longest_wait_ms` (the longest wait now) and `long_wait_ago_s`.
 
 ### Pricing Overrides
 

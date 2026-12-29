@@ -106,7 +106,13 @@ func (e *ExecutionEngine) executeSingle(ctx context.Context, call ai.ToolCall) (
 	// Execute tool under its own deadline (conduit-31jg.39), capped to the
 	// remaining shutdown drain budget once draining (conduit-31jg.88).
 	timeout, draining := drainCappedTimeout(ctx, e.callTimeout(call))
-	callCtx, cancelCall := context.WithTimeout(ctx, timeout)
+	// A model call inside the tool (picture analysis) may wait for a busy
+	// model without using that up.
+	allowance := ai.LiveQueueAllowance
+	if draining {
+		allowance = 0
+	}
+	callCtx, cancelCall := ai.WithQueueTimeout(ctx, timeout, allowance)
 	callCtx = withCodeEngine(callCtx, e) // the Code tool runs its inner calls through this engine
 	result, err := e.registry.ExecuteTool(callCtx, call.Name, call.Args)
 	cancelCall()

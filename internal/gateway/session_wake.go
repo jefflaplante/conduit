@@ -22,7 +22,7 @@ const wakeTurnTimeout = 30 * time.Minute
 // wakeTurnBudget derives the wake turn's context from parent with the wake
 // chain deadline. Split out for testability.
 func wakeTurnBudget(parent context.Context) (context.Context, context.CancelFunc) {
-	return context.WithTimeout(parent, wakeTurnTimeout)
+	return ai.WithQueueTimeout(parent, wakeTurnTimeout, ai.BackgroundQueueAllowance)
 }
 
 // wakeSession re-activates a session to process its most recent inter-session message.
@@ -111,6 +111,7 @@ func (g *Gateway) wakeSession(sessionKey string) {
 		// conduit-31jg.43: a wake is model/inter-session driven, not a live
 		// human message — approval-gated actions fail closed.
 		NonInteractiveSource: "wake:" + wakeSource,
+		Background:           true,
 		Decorate: func(ctx context.Context) context.Context {
 			return withWakeDepth(types.WithWakeSource(ctx, wakeSource), depth) // H4
 		},
@@ -119,6 +120,7 @@ func (g *Gateway) wakeSession(sessionKey string) {
 		// conduit-31jg.88: the owner started the interrupted turn; its
 		// resumption may prompt them on the same channel.
 		req.NonInteractiveSource = ""
+		req.Background = false
 		req.Origin = &approval.Origin{
 			Source: types.WakeSourceRestartResume, ChannelID: session.ChannelID, UserID: session.UserID,
 			SessionKey: sessionKey, Notify: g.channelApprovalNotifier(session.ChannelID, session.UserID, sessionKey),

@@ -27,9 +27,10 @@ func (g *Gateway) SpawnSubAgentWithSkills(ctx context.Context, task, agentId, mo
 }
 
 // deriveSubAgentContext creates a sub-agent context from the gateway lifecycle context
-// with the specified timeout. Sub-agents outlive parent requests but respect gateway shutdown.
+// with the specified timeout, which time spent waiting for a busy model does
+// not use up. Sub-agents outlive parent requests but respect gateway shutdown.
 func deriveSubAgentContext(gatewayCtx context.Context, timeoutSeconds int) (context.Context, context.CancelFunc) {
-	return context.WithTimeout(gatewayCtx, time.Duration(timeoutSeconds)*time.Second)
+	return ai.WithQueueTimeout(gatewayCtx, time.Duration(timeoutSeconds)*time.Second, ai.LiveQueueAllowance)
 }
 
 // SpawnSubAgentWithCallback spawns a sub-agent with optional result announcement and skill filtering
@@ -57,6 +58,8 @@ func (g *Gateway) spawnSubAgent(ctx context.Context, task, agentId, model, label
 	// The sub-agent acts for its parent turn's principal (system when the
 	// spawner's context has none, e.g. an MQTT event rule).
 	parentPrincipal, _ := principal.From(ctx)
+	// Part of a person's turn, or of a job nobody waits for.
+	background := ai.IsBackground(ctx)
 
 	// Resolve model (explicit model wins; empty uses configured sub-agent
 	// default, falling back to the gateway default). no-anthropic-routing:
@@ -153,6 +156,7 @@ func (g *Gateway) spawnSubAgent(ctx context.Context, task, agentId, model, label
 			Text:                 task,
 			NonInteractiveSource: "subagent",
 			ParentSessionKey:     parentSessionKey,
+			Background:           background,
 			Principal:            parentPrincipal,
 		}, sink)
 		g.finishSubAgent(session.Key, spawn, sink.outcome)

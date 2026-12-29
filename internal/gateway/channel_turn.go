@@ -39,6 +39,8 @@ type channelTurnSink struct {
 	textBuilder   strings.Builder
 	lastEditTime  time.Time
 	lastEditLen   int
+
+	wait chatWait
 }
 
 func newChannelTurnSink(g *Gateway, msg *protocol.IncomingMessage, session *sessions.Session) *channelTurnSink {
@@ -131,6 +133,79 @@ func (s *channelTurnSink) startTyping() {
 }
 
 func (s *channelTurnSink) stopTyping() { s.typingOnce.Do(func() { close(s.typingDone) }) }
+
+// chatWaitDelay is how much longer than for a live client a wait must last
+// before a chat hears of it: a message that comes and goes is noise.
+var chatWaitDelay = 3 * time.Second
+
+// chatWait is the notice of the wait a chat turn is in.
+type chatWait struct {
+	mu    sync.Mutex
+	timer *time.Timer
+	text  string // the wait now, "" = none
+	shown bool   // the placeholder says it
+	sent  bool   // told in a message of its own (no message editing), once a turn
+}
+
+// Waiting shows a longer wait in the reply's placeholder, below any text
+// already there, and takes it away when the wait is over. A wait for the
+// person's other conversation was answered by Queued.
+func (s *channelTurnSink) Waiting(ctx context.Context, st ai.WaitStatus) {
+	if st.Reason == ai.WaitOwnChat {
+		return
+	}
+	w := &s.wait
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.text = waitNotice(st)
+	switch {
+	case w.text == "":
+		if w.timer != nil {
+			w.timer.Stop()
+			w.timer = nil
+		}
+		if w.shown {
+			w.shown = false
+			s.showWait(ctx, "")
+		}
+	case w.shown:
+		s.showWait(ctx, w.text)
+	case w.timer == nil:
+		w.timer = time.AfterFunc(chatWaitDelay, func() {
+			w.mu.Lock()
+			defer w.mu.Unlock()
+			if w.text != "" {
+				w.shown = true
+				s.showWait(ctx, w.text)
+			}
+		})
+	}
+}
+
+// showWait puts text into the placeholder, or sends it once where messages
+// cannot be edited. Callers hold s.wait.mu; no reply text comes in while a
+// turn waits.
+func (s *channelTurnSink) showWait(ctx context.Context, text string) {
+	if s.streamer == nil {
+		if text != "" && !s.wait.sent {
+			s.wait.sent = true
+			s.g.channelManager.SendMessage(s.outgoing("wait", text))
+		}
+		return
+	}
+	reply := channels.StripTrailingSilentTokens(s.textBuilder.String())
+	switch {
+	case reply != "" && text != "":
+		text = reply + "\n\n(" + text + ")"
+	case reply != "":
+		text = reply
+	case text == "":
+		text = "..."
+	}
+	if err := s.streamer.EditMessageText(s.chatID, s.placeholderID, applyTopicTag(s.tag, text)); err != nil {
+		logging.Warn(ctx, "streaming: wait notice failed", "error", err)
+	}
+}
 
 func (s *channelTurnSink) Begin(ctx context.Context) ai.StreamCallback {
 	s.startTyping()

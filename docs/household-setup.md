@@ -49,7 +49,7 @@ breaks between the steps.
 
   `free` prices every model of that provider at 0, for you as well, unless
   `ai.pricing_overrides` names it. `max_concurrent` is how many calls run at
-  once; the others wait. Start low and raise it while answers stay quick.
+  once; the others wait their turn (see "Sharing one model server").
 
 ## 3. Say which plugins members may have
 
@@ -144,6 +144,51 @@ their home screen, and Food, Training or Health in Aegis.
 
 Check with `conduit member show alice` and `conduit member audit alice`
 (who did what, never what was said).
+
+## Sharing one model server
+
+With `max_concurrent` set, Conduit decides who goes next. It is off for a
+provider without a limit, and `conduit config lint` points out a model
+server on your own network that has none.
+
+- **People before jobs.** Chat, voice and taps go first. Scheduled jobs,
+  the heartbeat, wakes and summaries run only when nobody waits, and never
+  take the last free slot. A job that has waited ten minutes gets one turn,
+  so none waits forever.
+- **People take turns.** Whoever has the fewest calls running goes next, you
+  included. Ten sub-agents of one person do not keep the others out.
+- **Waiting is not failing.** Time in the queue does not count against a
+  reply's time limit, up to ten minutes. `/stop` gives the place up.
+
+Everybody, you included, is told when they wait: "Waiting for the model: 2
+ahead of you". Never who is ahead or what they do. Aegis shows it above the
+message box and under the avatar, the watch in its status line, the
+terminal in its activity line, and Telegram in the "..." message once a
+wait has taken a few seconds. After half a minute it also offers to stop.
+Older versions of Aegis keep showing "Thinking".
+
+| Setting (per provider) | What it does |
+|---|---|
+| `max_concurrent` | Calls at once. Changes apply without a restart. |
+| `max_per_person` | Optional. At most this many calls of one person at once, even when slots are free. |
+
+### How many at once
+
+Measure it on your own server, at a time when nobody uses it. The script
+keeps the server fully busy for some minutes:
+
+```sh
+go run -tags manual ./test/scripts/modelbench -url http://127.0.0.1:8000/v1 -model house-model
+```
+
+It prints how fast answers come with 1 to 8 chats at once and suggests a
+`max_concurrent`. A key goes in `MODELBENCH_KEY`. Without measuring, start
+with 2 and raise it while answers stay quick.
+
+`GET /api/status` has a line `model_queue`: how many calls run and wait,
+and a warning when somebody waited half a minute or more in the last hour.
+Then raise the limit, use a smaller model or move jobs to the night. How
+long a job itself waited is in the Cron tool's job list.
 
 ## Undo
 

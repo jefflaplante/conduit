@@ -98,7 +98,9 @@ type Client struct {
 	// threads; threads: it has also been sent its first snapshot, so thread
 	// ops reach it (ws_threads.go). Guarded by mu.
 	threadsAllowed bool
-	threads        bool
+	// turnWait: declared turn.wait.v1 (turn_wait.go).
+	turnWait bool
+	threads  bool
 	// live: it also negotiated threads.live.v1 (ws_threads_live.go).
 	live        bool
 	sharedSpace bool     // declared shared.v1 and its principal may share (ws_shared.go)

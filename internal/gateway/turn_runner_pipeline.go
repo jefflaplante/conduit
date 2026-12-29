@@ -371,7 +371,7 @@ func (r *TurnRunner) maybeCompact(session *sessions.Session, promptTokens int, m
 		return
 	}
 	go func() {
-		compactCtx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		compactCtx, cancel := ai.WithQueueTimeout(ai.WithBackground(context.Background()), 60*time.Second, ai.BackgroundQueueAllowance)
 		defer cancel()
 		if _, err := r.compactor.Compact(compactCtx, session); errors.Is(err, ai.ErrCompactionInProgress) {
 			r.logger.Info("auto-compact skipped: already in progress", "session_key", session.Key)

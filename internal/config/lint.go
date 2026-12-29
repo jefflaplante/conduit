@@ -173,6 +173,14 @@ func Lint(raw []byte) *LintReport {
 		add(LintFinding{Severity: LintWarning, Code: LintDeprecated, Path: path, Line: w.lines[path], Message: d.msg})
 	}
 	if cfg != nil {
+		for i, p := range cfg.AI.Providers {
+			if p.localWithoutLimit() {
+				path := fmt.Sprintf("ai.providers[%d]", i)
+				add(LintFinding{Severity: LintWarning, Code: LintRouting, Path: path, Line: w.lines[path],
+					Message: fmt.Sprintf("provider %q is a server on your own network with no max_concurrent: every chat, sub-agent and job calls it at once", p.Name),
+					Fix:     "set max_concurrent to what it serves well at the same time (docs/household-setup.md); people then take turns and jobs give way"})
+			}
+		}
 		for _, msg := range cfg.AI.RoutingWarnings() {
 			add(LintFinding{Severity: LintWarning, Code: LintRouting, Path: "ai", Line: w.lines["ai"], Message: msg})
 		}

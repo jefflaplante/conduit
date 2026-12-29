@@ -88,6 +88,16 @@ func TestMemberSSHClient(t *testing.T) {
 	if got := p.last(t); got.p.ID != "m_alice" || got.ownerTurn {
 		t.Fatalf("the turn ran as %+v", got)
 	}
+	// It asked to be told why a turn waits.
+	asked := false
+	gw.ws.ClientMu.RLock()
+	for _, wc := range gw.ws.Clients {
+		asked = asked || wc.ssh && wc.TurnWaitCapable()
+	}
+	gw.ws.ClientMu.RUnlock()
+	if !asked {
+		t.Error("the terminal client did not ask for turn_wait")
+	}
 	if got := recordedPrincipal(t, store, mine.Key); got != "m_alice" {
 		t.Errorf("session belongs to %q", got)
 	}

@@ -504,6 +504,13 @@ func ParseMessage(data []byte) (interface{}, error) {
 		}
 		return &msg, nil
 
+	case TypeTurnWait:
+		var msg TurnWait
+		if err := json.Unmarshal(data, &msg); err != nil {
+			return nil, err
+		}
+		return &msg, nil
+
 	case TypeToolEvent:
 		var msg ToolEvent
 		if err := json.Unmarshal(data, &msg); err != nil {

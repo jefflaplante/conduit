@@ -78,7 +78,8 @@ func retryBudget(ctx context.Context, reserve time.Duration) (context.Context, c
 	if left-reserve < recoveryMinRetry {
 		return ctx, noop, false
 	}
-	deadline, _ := ctx.Deadline()
-	rctx, cancel := context.WithDeadline(ctx, deadline.Add(-reserve))
+	// Time the retry spends in a provider's queue does not count here
+	// either, as far as ctx still allows it.
+	rctx, cancel := WithQueueTimeout(ctx, left-reserve, queueAllowance(ctx))
 	return rctx, cancel, true
 }

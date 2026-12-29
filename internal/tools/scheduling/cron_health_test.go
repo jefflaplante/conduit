@@ -17,7 +17,7 @@ func TestCronToolList_ShowsFailureStreak(t *testing.T) {
 	mockGw := &fullMockGatewayService{mockGatewayService: mockGatewayService{jobs: []types.SchedulerJob{
 		{ID: "ok", Name: "Healthy", Schedule: "0 8 * * *", Type: "go", Enabled: true},
 		{ID: "wildlife", Name: "Wildlife", Schedule: "0 9 * * *", Type: "go", Enabled: true,
-			ConsecutiveFailures: 3, LastError: "AI execution failed: " + strings.Repeat("x", 300)},
+			LastQueuedMs: 95_400, ConsecutiveFailures: 3, LastError: "AI execution failed: " + strings.Repeat("x", 300)},
 	}}}
 	tool := NewCronTool(&types.ToolServices{Gateway: mockGw})
 
@@ -26,6 +26,7 @@ func TestCronToolList_ShowsFailureStreak(t *testing.T) {
 	require.True(t, result.Success)
 	assert.Contains(t, result.Content, "FAILING: 3 consecutive failed run(s) - last error: AI execution failed: ")
 	assert.Equal(t, 1, strings.Count(result.Content, "FAILING"))
+	assert.Equal(t, 1, strings.Count(result.Content, "last run waited 1m35s for the model"))
 	assert.NotContains(t, result.Content, strings.Repeat("x", 200), "last error should be truncated")
 }
 

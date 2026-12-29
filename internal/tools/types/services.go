@@ -77,6 +77,8 @@ type SchedulerJob struct {
 	// Read-only run health (conduit-2six); ignored by ScheduleJob.
 	LastError           string `json:"last_error,omitempty"`
 	ConsecutiveFailures int    `json:"consecutive_failures,omitempty"`
+	// How long the last run waited for a slot of a model server.
+	LastQueuedMs int64 `json:"last_queued_ms,omitempty"`
 }
 
 // SearchService provides FTS5-backed full-text search over documents, messages, and beads.

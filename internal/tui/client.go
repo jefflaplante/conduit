@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
@@ -22,7 +23,8 @@ type WSClient struct {
 	conn      *websocket.Conn
 	inbox     chan tea.Msg
 	connected bool
-	member    bool // the connection is a household member's
+	member    bool            // the connection is a household member's
+	helloTo   *websocket.Conn // the connection client_hello was sent on
 	mu        sync.RWMutex
 	done      chan struct{}
 	dial      func() (*websocket.Conn, error) // nil dials url with token
@@ -346,6 +348,26 @@ func (c *WSClient) readPump() {
 	}
 }
 
+// sayHello tells a gateway that says why a turn waits that this client
+// shows it. Once per connection; gateway_info may come again.
+func (c *WSClient) sayHello() {
+	c.mu.Lock()
+	conn, said := c.conn, c.helloTo
+	c.helloTo = conn
+	c.mu.Unlock()
+	if conn == nil || conn == said {
+		return
+	}
+	now := time.Now()
+	if err := c.writeJSON(&protocol.ClientHello{
+		BaseMessage:  protocol.BaseMessage{Type: protocol.TypeClientHello, ID: fmt.Sprintf("ch_%d", now.UnixNano()), Timestamp: now},
+		Client:       "conduit-tui",
+		Capabilities: []string{protocol.CapabilityTurnWaitV1},
+	}); err != nil {
+		log.Printf("client hello not sent: %v", err)
+	}
+}
+
 // handleFrame enqueues one gateway frame as a tea.Msg.
 func (c *WSClient) handleFrame(message []byte) {
 	parsed, err := protocol.ParseMessage(message)
@@ -386,6 +408,13 @@ func (c *WSClient) handleFrame(message []byte) {
 	case *protocol.ToolEvent:
 		c.send(ToolEventMsg{ToolEvent: *msg})
 
+	case *protocol.TurnWait:
+		text := msg.Text
+		if text != "" && msg.Long {
+			text += ". This is taking a while; /stop cancels it"
+		}
+		c.send(TurnWaitMsg{SessionKey: msg.SessionKey, RequestID: msg.RequestID, Text: text})
+
 	case *protocol.CommandResponse:
 		c.send(CommandResponseMsg{
 			SessionKey: msg.SessionKey,
@@ -422,6 +451,9 @@ func (c *WSClient) handleFrame(message []byte) {
 		})
 
 	case *protocol.GatewayInfo:
+		if slices.Contains(msg.Supports, protocol.CapabilityTurnWaitV1) {
+			c.sayHello()
+		}
 		member := msg.Principal != nil && msg.Principal.Kind == "member"
 		c.mu.Lock()
 		c.member = member

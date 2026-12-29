@@ -1,9 +1,12 @@
 package ai
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 )
@@ -235,5 +238,19 @@ func TestGetUserMessage(t *testing.T) {
 			result := GetUserMessage(tt.err)
 			assert.Contains(t, result, tt.expectedContain, "GetUserMessage(%v) should contain %q", tt.err, tt.expectedContain)
 		})
+	}
+}
+
+// A call that never got a slot is a refusal that says so, not a timeout.
+func TestQueueRefusal(t *testing.T) {
+	we := &ThrottleWaitError{Provider: "p", Model: "m", Limit: 4, Waited: 90 * time.Second, Err: context.DeadlineExceeded}
+	for _, got := range []string{UserFriendlyError(we), GetUserMessage(fmt.Errorf("call: %w", we))} {
+		if !strings.Contains(got, "busy with other requests for 1m30s") || !strings.Contains(got, "4 at a time") {
+			t.Errorf("text = %q", got)
+		}
+	}
+	we.Err = context.Canceled
+	if got := queueRefusal(we); got != "" {
+		t.Errorf("a stopped wait says %q", got)
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"conduit/internal/agent"
+	"conduit/internal/ai"
 	"conduit/internal/approval"
 	"conduit/internal/channels"
 	"conduit/internal/config"
@@ -37,6 +38,15 @@ func (g *Gateway) executeScheduledJob(ctx context.Context, job *scheduler.Job) e
 	// Multi-user phase 0: jobs record no principal yet; every job is the
 	// owner's (only the owner's turns can create one).
 	ctx = principal.With(ctx, principal.Owner)
+	// A job gives way to people when the model is busy; its run record says
+	// for how long.
+	ctx, queued := ai.WithQueueMeter(ctx)
+	defer func() {
+		if d := queued.Total(); d >= time.Second {
+			job.LastQueuedMs = d.Milliseconds()
+			g.logger.Info("scheduled job waited for the model", "job_id", job.ID, "waited", d.Round(time.Second).String())
+		}
+	}()
 
 	// Check if this is a heartbeat job.
 	if heartbeat.IsHeartbeatJob(job) {
@@ -96,6 +106,7 @@ func (g *Gateway) executeScheduledJob(ctx context.Context, job *scheduler.Job) e
 		Session:              session,
 		Text:                 job.Command,
 		NonInteractiveSource: "cron",
+		Background:           true,
 		ScheduledJob:         job.ID,
 		Principal:            principal.Owner, // jobs are the owner's (see above)
 	}, discardTurnSink{})
@@ -168,6 +179,7 @@ func (e *turnAIExecutor) ExecutePrompt(ctx context.Context, session *sessions.Se
 		Session:              session,
 		Text:                 prompt,
 		NonInteractiveSource: "heartbeat",
+		Background:           true,
 		ScheduledJob:         scheduledJobID(ctx),
 		Principal:            principal.Owner, // HEARTBEAT.md is the owner's
 	}
@@ -261,6 +273,7 @@ func (g *Gateway) ListJobs() []*types.SchedulerJob {
 			Skills:              job.Skills,
 			LastError:           h.LastError,
 			ConsecutiveFailures: h.ConsecutiveFailures,
+			LastQueuedMs:        job.LastQueuedMs,
 		}
 	}
 	return result

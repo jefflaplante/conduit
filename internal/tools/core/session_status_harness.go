@@ -24,7 +24,11 @@ func formatProviderSlots(gauge map[string]interface{}) string {
 		if limit == "0" {
 			limit = "unlimited"
 		}
-		fmt.Fprintf(&b, "    %s: %v in flight, %v waiting (limit %s)\n", name, s["in_flight"], s["waiting"], limit)
+		jobs := ""
+		if n := fmt.Sprint(s["waiting_background"]); s["waiting_background"] != nil && n != "0" {
+			jobs = fmt.Sprintf(", %s jobs giving way", n)
+		}
+		fmt.Fprintf(&b, "    %s: %v in flight, %v waiting%s (limit %s)\n", name, s["in_flight"], s["waiting"], jobs, limit)
 	}
 	return b.String()
 }

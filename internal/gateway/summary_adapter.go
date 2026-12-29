@@ -30,7 +30,7 @@ func (a *summaryAIRouterAdapter) GenerateSimpleResponse(ctx context.Context, pro
 		Context: map[string]string{"model": model},
 	}
 
-	response, err := a.router.GenerateResponse(ctx, tempSession, prompt, "")
+	response, err := a.router.GenerateResponse(ai.WithBackground(ctx), tempSession, prompt, "")
 	if err != nil {
 		return nil, err
 	}

@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"conduit/internal/ai"
 	"context"
 	"errors"
 	"fmt"
@@ -283,7 +284,7 @@ func (g *Gateway) generateTopicSummary(ctx context.Context, sess *sessions.Sessi
 		b.WriteString(line)
 	}
 
-	sumCtx, cancel := context.WithTimeout(ctx, topicSummaryTimeout)
+	sumCtx, cancel := ai.WithQueueTimeout(ctx, topicSummaryTimeout, topicSummaryTimeout)
 	defer cancel()
 	temp := &sessions.Session{Key: "summary_temp", Context: map[string]string{"model": sess.Context["model"]}}
 	resp, err := g.ai.GenerateResponse(sumCtx, temp, b.String(), "")

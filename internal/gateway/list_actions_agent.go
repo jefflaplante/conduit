@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"conduit/internal/agent"
+	"conduit/internal/ai"
 	"conduit/internal/approval"
 	"conduit/internal/config"
 	"conduit/internal/principal"
@@ -37,6 +38,9 @@ const (
 	// itemAgentTurnTimeout bounds one turn; below itemLease, so a batch is
 	// never claimed twice while its turn runs.
 	itemAgentTurnTimeout = 8 * time.Minute
+	// itemAgentQueueAllowance is what waiting for a busy model may add;
+	// both together stay below itemLease.
+	itemAgentQueueAllowance = 90 * time.Second
 	// itemAgentRetry is how long after a turn its leftovers are due again.
 	itemAgentRetry = time.Minute
 	// itemAgentOverdue is how far past its deadline a waiting action puts
@@ -170,7 +174,7 @@ func (g *Gateway) handItemsToAgent(ctx context.Context, widgetID string) {
 	if turn == nil {
 		turn = g.runItemAgentTurn
 	}
-	tctx, cancel := context.WithTimeout(ctx, itemAgentTurnTimeout)
+	tctx, cancel := ai.WithQueueTimeout(ctx, itemAgentTurnTimeout, itemAgentQueueAllowance)
 	turnErr := turn(tctx, widgetID, g.itemAgentPrompt(widgetID, batch))
 	cancel()
 	if turnErr != nil {
@@ -297,6 +301,7 @@ func (g *Gateway) runItemAgentTurn(ctx context.Context, widgetID, prompt string)
 		Session:              session,
 		Text:                 prompt,
 		NonInteractiveSource: "cron",
+		Background:           true,
 		Principal:            principal.Owner,
 	}, discardTurnSink{})
 	return res.Err

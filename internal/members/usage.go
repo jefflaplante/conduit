@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"time"
@@ -291,22 +292,29 @@ func (s *Store) checkTurn(m Member, rt Route, count bool) error {
 		return fmt.Errorf("%w ($%.2f of $%.2f)", ErrMonthlyBudget, l.MonthUSD, lim.MonthlyUSD)
 	}
 	if !count {
-		return turnRate(l, lim)
+		return turnRate(l, lim, now)
 	}
 	return s.countTurnLocked(m.ID, l, lim, now)
 }
 
 // turnRate refuses a turn over the hourly limit.
-func turnRate(l *Ledger, lim Limits) error {
-	if len(l.Turns) >= lim.MaxTurnsPerHour {
-		return fmt.Errorf("%w (%d)", ErrTurnRate, lim.MaxTurnsPerHour)
+func turnRate(l *Ledger, lim Limits, now time.Time) error {
+	if len(l.Turns) < lim.MaxTurnsPerHour {
+		return nil
 	}
-	return nil
+	// The window slides: there is room again when enough turns are an hour old.
+	free := time.Unix(l.Turns[len(l.Turns)-lim.MaxTurnsPerHour], 0).Add(time.Hour).Sub(now)
+	minutes := max(int(math.Ceil(free.Minutes())), 1)
+	unit := "minutes"
+	if minutes == 1 {
+		unit = "minute"
+	}
+	return fmt.Errorf("%w (%d); try again in %d %s", ErrTurnRate, lim.MaxTurnsPerHour, minutes, unit)
 }
 
 // countTurnLocked adds one turn to the hourly window and persists it.
 func (s *Store) countTurnLocked(id string, l *Ledger, lim Limits, now time.Time) error {
-	if err := turnRate(l, lim); err != nil {
+	if err := turnRate(l, lim, now); err != nil {
 		return err
 	}
 	l.Turns = append(l.Turns, now.Unix())

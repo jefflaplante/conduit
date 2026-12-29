@@ -80,3 +80,23 @@ func TestModel_SteeredNotice_WhileStreaming(t *testing.T) {
 	assert.Equal(t, "processing", m.sessions[0].State)
 	assert.True(t, m.sessions[0].Chat.Streaming)
 }
+
+// The gateway says why a turn waits: the tab, the status bar and the chat's
+// activity line show it until it is over.
+func TestModel_TurnWait(t *testing.T) {
+	model := NewModel(ModelConfig{Client: &mockGatewayClient{connected: true}, UserID: "testuser"})
+	model.sessions[0].Key = "session-1"
+	model.sessions[0].Chat.Streaming = true
+	text := "Waiting for the model: 2 ahead of you"
+
+	next, _ := model.Update(TurnWaitMsg{SessionKey: "session-1", RequestID: "r1", Text: text})
+	m := next.(Model)
+	assert.Equal(t, text, m.sessions[0].State)
+	assert.Equal(t, text, m.statusBar.SessionState)
+	assert.Contains(t, m.sessions[0].Chat.renderKITTBar(), "2 ahead of you")
+
+	next, _ = m.Update(TurnWaitMsg{SessionKey: "session-1", RequestID: "r1"})
+	m = next.(Model)
+	assert.Equal(t, "processing", m.sessions[0].State)
+	assert.Contains(t, m.sessions[0].Chat.renderKITTBar(), "is thinking")
+}

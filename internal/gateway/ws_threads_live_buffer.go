@@ -78,6 +78,9 @@ func (lt *wsLiveTurn) catchUpLocked(c *Client) {
 	for _, f := range lt.resolving {
 		lt.enqueueLocked(c, f)
 	}
+	if lt.wait != nil && c.TurnWaitCapable() {
+		lt.enqueueLocked(c, lt.wait)
+	}
 }
 
 // bufferLocked keeps a frame for catch-up within the budget, merging

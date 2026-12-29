@@ -71,6 +71,13 @@ const QueuedNoticeCommand = "queued"
 // it, and the request gets no StreamStart/StreamEnd of its own.
 const SteeredNoticeCommand = "steered"
 
+// TurnWaitMsg says what a turn is waiting for ("" = the wait is over).
+type TurnWaitMsg struct {
+	SessionKey string
+	RequestID  string
+	Text       string
+}
+
 // CommandResponseMsg delivers the result of a slash command
 type CommandResponseMsg struct {
 	SessionKey string

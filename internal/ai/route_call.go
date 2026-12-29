@@ -111,6 +111,7 @@ func (r *Router) callWithRecovery(ctx context.Context, primary providerRoute, re
 		areq := *req
 		obs := &callObs{}
 		areq.Model = rt.model
+		areq.MaxTokens = r.boundBackground(ctx, rt.name, areq.Model, areq.MaxTokens)
 		trimRequestToFitContext(&areq, r.contextWindowForRoute(rt))
 		// conduit-38cz: take the slot before the latency clock starts; an
 		// abandoned wait makes no call and is not metered, only written to
@@ -397,6 +398,11 @@ func (g *contextGuardProvider) call(ctx context.Context, name string, p Provider
 		return nil, werr
 	}
 	defer release()
+	if n := g.router.boundBackground(ctx, name, reqModel(req), req.MaxTokens); n != req.MaxTokens {
+		capped := *req
+		capped.MaxTokens = n
+		req = &capped
+	}
 	start := time.Now()
 	var resp *GenerateResponse
 	var err error

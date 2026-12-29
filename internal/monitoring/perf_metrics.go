@@ -83,6 +83,15 @@ const (
 var PeerOutcomeLabel = LabelSet{Key: "peer_result", Values: []string{
 	"ok", "cached", "not_allowed", "not_found", "timeout", "too_large", "failed"}}
 
+// Who waited for a provider slot, as indexes into QueueClassLabel.
+const (
+	QueueLive = iota
+	QueueBackground
+)
+
+// QueueClassLabel is whether a person waited for the call or nobody did.
+var QueueClassLabel = LabelSet{Key: "class", Values: []string{"live", "background"}}
+
 // Causes of a camera snapshot request's end, as indexes into
 // CameraSnapshotCauseLabel.
 const (
@@ -129,7 +138,7 @@ var FrameTypes = []string{
 	"thread_archived", "thread_history", "thread_memo_delete",
 	"thread_memo_get", "thread_memos", "thread_message",
 	"thread_message_get", "thread_op", "thread_settings", "thread_sync",
-	"thread_update", "tool_event", "tool_policy", "tool_policy_set",
+	"thread_update", "tool_event", "tool_policy", "tool_policy_set", "turn_wait",
 	FrameTypeOther,
 }
 
@@ -179,6 +188,8 @@ type PerfMetrics struct {
 	// Provider calls (ai.Router.meterCall) and tools (tools.ExecutionEngine).
 	ProviderCallDuration *HistogramVec
 	ProviderTTFT         *HistogramVec
+	QueueWait            *HistogramVec // calls on a provider with a limit, by class
+	QueueAbandoned       *CounterVec   // by class
 	ToolRoundDuration    *HistogramVec
 	ToolCallDuration     *HistogramVec
 
@@ -283,6 +294,8 @@ func NewPerfMetrics() *PerfMetrics {
 
 		ProviderCallDuration: r.NewHistogramVec("conduit_provider_call_duration_seconds", "One model provider call, by outcome", turnBuckets, OutcomeLabel),
 		ProviderTTFT:         r.NewHistogramVec("conduit_provider_ttft_seconds", "Time to the first text of a streaming provider call, by outcome", latencyBuckets, OutcomeLabel),
+		QueueWait:            r.NewHistogramVec("conduit_provider_queue_wait_seconds", "Waiting for a slot of a provider with a concurrency limit (0 when one was free), by class", latencyBuckets, QueueClassLabel),
+		QueueAbandoned:       r.NewCounterVec("conduit_provider_queue_abandoned_total", "Waits for a provider slot that ended without one (stopped or out of time), by class", QueueClassLabel),
 		ToolRoundDuration:    r.NewHistogramVec("conduit_tool_round_duration_seconds", "Running the tool calls of one round of the tool loop, by outcome", latencyBuckets, OutcomeLabel),
 		ToolCallDuration:     r.NewHistogramVec("conduit_tool_call_duration_seconds", "One tool call, by outcome", latencyBuckets, OutcomeLabel),
 

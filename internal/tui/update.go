@@ -214,6 +214,25 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 
+	// Why the turn waits
+	case TurnWaitMsg:
+		s, tabIdx := m.resolveTab(msg.RequestID, msg.SessionKey)
+		if s != nil {
+			s.Chat.SetWaiting(msg.Text)
+			switch {
+			case msg.Text != "":
+				s.State = msg.Text
+			case s.Chat.Streaming:
+				s.State = "processing"
+			default:
+				s.State = "queued" // its stream is about to start
+			}
+			if tabIdx == m.tabBar.ActiveIdx {
+				m.sidebar.SessionState = s.State
+				m.statusBar.SessionState = s.State
+			}
+		}
+
 	// Command response
 	case CommandResponseMsg:
 		s, tabIdx := m.resolveTab(msg.RequestID, msg.SessionKey)

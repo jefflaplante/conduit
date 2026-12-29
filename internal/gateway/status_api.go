@@ -114,6 +114,10 @@ func (g *Gateway) handleStatus(w http.ResponseWriter, r *http.Request) {
 		checks = append(checks, cc)
 	}
 
+	if mq, ok := g.modelQueueCheck(); ok {
+		checks = append(checks, mq)
+	}
+
 	resp := StatusResponse{
 		Status: "healthy",
 		Time:   time.Now(),

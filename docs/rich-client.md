@@ -3188,6 +3188,7 @@ All frames share the existing envelope (`type`, `id`, `timestamp`).
 | `shared_items`, `shared_item`, `shared_result`, `shared_changed`, `relay_notice`, `relay_mutes`, `shared_list`, `shared_get`, `shared_delete`, `relay_mute` | both | The household space and Relay, for clients that declare `shared.v1`. See Frames (`shared.v1`). |
 | `client_call`, `client_result` | gateway → client, client → gateway | The agent's `Device` tool calling a tool the client declared. See Tools a client adds. |
 | `thread_op`, `thread_ack`, `thread_sync`, `thread_update`, `thread_history`, `thread_message_get`, `thread_archived`, `thread_settings`, `thread_memos`, `thread_memo_get`, `thread_memo_delete` | both | The synced thread list, paged history, archived threads (recall), retention settings and memos of deleted threads, for connections that declare `threads.v1` (owner and enabled members). See Threads. |
+| `turn_wait` | gateway → client | What a turn is waiting for, for clients that declare `turn.wait.v1`: see Waiting turns. |
 | `session_info` | gateway → client | For clients declaring `session.info.v1`: `{session_key?, model, model_is_default, provider, context_window, context_tokens, message_count, session_cost, busy, models:[{alias, model, provider, current, unavailable}], commands:[{name, args, description, confirm}]}`. Sent after `client_hello` and after every slash command. |
 
 An op with `scope: "home"` belongs to the home screen: it has no session
@@ -3313,6 +3314,40 @@ While a turn runs:
   `queued` and the request id; then either `steered` (folded into the
   running turn, whose reply answers it) or an ordinary `stream_start` once
   the running turn has finished.
+
+#### Waiting turns
+
+A model server takes only so many calls at once (a provider's
+`max_concurrent`). A client that declares `turn.wait.v1` in `client_hello`
+is told when a turn has to wait and why; `gateway_info.supports` lists the
+capability. Without it nothing new is sent.
+
+```json
+{"type":"turn_wait","session_key":"tui_x","request_id":"req_1",
+ "reason":"model","ahead":2,"text":"Waiting for the model: 2 ahead of you"}
+```
+
+| `reason` | Meaning |
+|---|---|
+| `model` | Every slot is taken. `ahead` calls go first; 0 or absent means next. Whose they are is never said. |
+| `own_chat` | Another conversation of the same person runs first (a member's turns run one at a time). Can come before `stream_start`. |
+| `provider_busy` | The model server refused for now (rate limit, overload); the gateway tries again by itself. |
+| `model_loading` | The server says that it is still loading the model. |
+| `""` | The wait is over. |
+
+- The first frame comes after about 1.5 s of waiting, then one when the
+  reason, `ahead` or `long` changes, at most every 2 s. A later round of
+  the same turn can wait again.
+- `long` is true after 30 s: a good time to offer Stop. There is no
+  estimate of how long it will take.
+- The latest frame of a session counts. The turn's next `stream_delta`,
+  its `stream_end` or an `error_response` for it ends the wait too.
+- Connections with `threads.live.v1` that have the session open get it as
+  well, also when they join while the turn waits. It carries no `seq`.
+- `text` is for a reason the client does not know.
+- A refusal is not a wait. The hourly limit, too many messages waiting and
+  a model that stayed busy are an `error_response` that names the limit
+  and, where it is known, when to try again.
 
 ### Threads
 

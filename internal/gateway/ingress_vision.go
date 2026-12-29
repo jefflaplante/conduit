@@ -7,6 +7,7 @@ import (
 
 	"conduit/internal/ai"
 	"conduit/internal/config"
+	"conduit/internal/principal"
 	"conduit/internal/sessions"
 )
 
@@ -75,6 +76,10 @@ func (g *Gateway) preparePhotoAttachments(ctx context.Context, session *sessions
 		return text, attachments, ai.Usage{} // native vision turn: bytes pass through
 	}
 
+	// Before the turn: the call is still the chat's person's.
+	if p, ok := sessionPrincipal(session); ok {
+		ctx = principal.With(ctx, p)
+	}
 	adapter := newVisionAdapter(g.ai, g.visionConfig())
 	var parts []string
 	var usage ai.Usage
@@ -113,7 +118,7 @@ func (g *Gateway) describeImageForModel(ctx context.Context, adapter *visionAdap
 	if !adapter.hasDedicatedRoute() {
 		return "", ai.Usage{}
 	}
-	cctx, cancel := context.WithTimeout(ctx, photoTranscriptionTimeout)
+	cctx, cancel := ai.WithQueueTimeout(ctx, photoTranscriptionTimeout, ai.LiveQueueAllowance)
 	defer cancel()
 	resp, err := adapter.analyzeImageMetered(cctx, att.Data, att.MediaType, visionTranscriptionPrompt)
 	if err != nil {

@@ -84,7 +84,8 @@ func (g *Gateway) gatewayInfo(client *Client) *protocol.GatewayInfo {
 	// knows whether to wait for the snapshot.
 	// Memo frames are served under the same gate (threadGate).
 	if g.threadsOffered(client) {
-		info.Supports = []string{protocol.CapabilityThreadsV1, protocol.CapabilityThreadMemosV1, protocol.CapabilityThreadsLiveV1}
+		info.Supports = []string{protocol.CapabilityThreadsV1, protocol.CapabilityThreadMemosV1, protocol.CapabilityThreadsLiveV1,
+			protocol.CapabilityTurnWaitV1} // turn_wait.go: whoever chats may wait
 	}
 	// Row actions on home tile lists (list_actions.go): the owner's
 	// connections, when the queue is there to take them.

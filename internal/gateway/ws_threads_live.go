@@ -132,7 +132,8 @@ type wsLiveTurn struct {
 	truncated bool
 	seen      map[*Client]bool // mirrors sent the turn so far
 	resolving map[string]*protocol.ApprovalResolved
-	ended     bool // stream_end delivered (or the sink finished)
+	wait      *protocol.TurnWait // what the turn waits for now (turn_wait.go)
+	ended     bool               // stream_end delivered (or the sink finished)
 
 	// A member's turn: the registry's answer for the member (preCheck),
 	// and the mirror connections to close once it refused them.
@@ -448,7 +449,7 @@ func (lt *wsLiveTurn) endLocked() {
 	}
 	lt.ended = true
 	lt.frames, lt.thinking, lt.start, lt.bytes = nil, nil, nil, 0
-	lt.seen, lt.resolving = nil, nil
+	lt.seen, lt.resolving, lt.wait = nil, nil, nil
 }
 
 // st stamps a frame for one recipient; a mirror's stream_start also

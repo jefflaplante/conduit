@@ -212,7 +212,7 @@ func (s *memoSession) Call(ctx context.Context, prompt string) (threads.Answer, 
 		return threads.Answer{}, err
 	}
 	// One user message: no system prompt, no tools, no history.
-	resp, err := g.ai.GenerateSideCall(principal.With(ctx, s.p), s.provider, &ai.GenerateRequest{
+	resp, err := g.ai.GenerateSideCall(ai.WithBackground(principal.With(ctx, s.p)), s.provider, &ai.GenerateRequest{
 		Messages:  []ai.ChatMessage{{Role: "user", Content: prompt}},
 		Model:     s.model,
 		MaxTokens: memoMaxTokens,

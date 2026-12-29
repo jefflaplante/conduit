@@ -215,7 +215,7 @@ func (g *Gateway) distillSessionState(ctx context.Context, sessionKey string) {
 		lines = append(lines, m.Role+": "+m.Content)
 	}
 
-	callCtx, cancel := context.WithTimeout(ctx, stateHookDistillTimeout)
+	callCtx, cancel := ai.WithQueueTimeout(ai.WithBackground(ctx), stateHookDistillTimeout, ai.BackgroundQueueAllowance)
 	defer cancel()
 	provider := g.ai.DefaultProviderName()
 	model := g.ai.DefaultModel()

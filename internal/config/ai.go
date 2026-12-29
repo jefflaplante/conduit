@@ -1,5 +1,11 @@
 package config
 
+import (
+	"net/netip"
+	"net/url"
+	"strings"
+)
+
 // STTConfig holds configuration for speech-to-text transcription.
 type STTConfig struct {
 	Enabled  bool   `json:"enabled"`
@@ -148,6 +154,11 @@ type ProviderConfig struct {
 	// this provider's models (conduit-38cz). 0/omitted = unlimited. A call
 	// over the cap waits for a slot (bounded by its turn deadline).
 	MaxConcurrent int `json:"max_concurrent,omitempty"`
+	// MaxPerPerson caps how many of those calls one person may have
+	// running at once. 0/omitted = no cap of its own: a person may use
+	// every slot nobody else is waiting for. Needs a limit
+	// (max_concurrent or model_max_concurrent).
+	MaxPerPerson int `json:"max_per_person,omitempty"`
 	// ModelMaxConcurrent caps calls per model, keyed by model name (matched
 	// case-insensitively, with or without a "provider/" prefix). A model
 	// listed here gets its own pool INSTEAD of the provider-wide
@@ -243,4 +254,29 @@ type AuthConfig struct {
 	ExpiresAt    int64  `json:"expires_at,omitempty"`
 	ClientID     string `json:"client_id,omitempty" cfg:"env"`
 	ClientSecret string `json:"client_secret,omitempty" cfg:"env"`
+}
+
+// localWithoutLimit reports whether p is a model server on this machine or
+// the local network that no limit protects.
+func (p ProviderConfig) localWithoutLimit() bool {
+	if p.MaxConcurrent > 0 || p.BaseURL == "" {
+		return false
+	}
+	for _, n := range p.ModelMaxConcurrent {
+		if n > 0 {
+			return false
+		}
+	}
+	u, err := url.Parse(p.BaseURL)
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	if ip, err := netip.ParseAddr(host); err == nil {
+		// 100.64.0.0/10: a tailnet.
+		return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || netip.MustParsePrefix("100.64.0.0/10").Contains(ip.Unmap())
+	}
+	return host == "localhost" || strings.HasSuffix(host, ".localhost") || strings.HasSuffix(host, ".local") ||
+		strings.HasSuffix(host, ".lan") || strings.HasSuffix(host, ".internal") || strings.HasSuffix(host, ".ts.net") ||
+		(host != "" && !strings.Contains(host, "."))
 }

@@ -3,7 +3,6 @@ package ai
 import (
 	"context"
 	"fmt"
-	"log"
 	"net/url"
 	"reflect"
 	"sort"
@@ -33,14 +32,16 @@ import (
 //  3. the provider-wide max_concurrent, one pool shared by all models;
 //  4. otherwise unlimited — still counted, so the fuel gauge shows in-flight.
 //
-// Deadlines. The wait runs on the attempt's own ctx, so it counts toward the
-// turn deadline exactly like a slow response would. The recovery reserves in
-// deadline_budget.go are NOT shortened by it: a same-route retry already
-// runs on a child ctx that ends recoveryFailoverReserve early, so a retry
-// stuck in the queue gives up in time for the handoff, which targets a
-// different route (a different pool) and keeps its full reserve. Time spent
-// queueing on the first attempt shrinks the remaining budget that
-// retryBudget/hasAttemptBudget read, so later stages see it automatically.
+// Who gets a free slot is decided in provider_schedule.go; who is told that
+// they wait, and which calls are background work, in call_lane.go.
+//
+// Deadlines. The wait runs on the attempt's own ctx. Under WithQueueTimeout
+// (turns, jobs and tool calls use it) a wait stops the clock, up to an
+// allowance, so a turn does not fail its time limit only because the model
+// was busy; under a plain deadline a wait counts like a slow response.
+// The recovery reserves in deadline_budget.go are not shortened by it: a
+// same-route retry runs on a child ctx that ends recoveryFailoverReserve
+// early, so a retry stuck in the queue gives up in time for the handoff.
 // A wait that ends on ctx returns a *ThrottleWaitError wrapping ctx.Err():
 // DeadlineExceeded stays a transient timeout for the recovery ladder,
 // Canceled stays a cancel. Such an attempt made no provider call, so it is
@@ -91,24 +92,37 @@ const (
 // providerLimits is one provider's configured limits.
 type providerLimits struct {
 	max    int            // provider-wide; 0 = unlimited
+	person int            // live calls of one person at once; 0 = no cap of its own
 	models map[string]int // normalized model → limit (config)
 	family string         // knownModelConcurrency key, or ""
 }
 
-// throttlePool is one semaphore plus its counters.
+// throttlePool is one set of slots, its queue and its counters. Who gets a
+// free slot is decided in provider_schedule.go.
 type throttlePool struct {
 	provider string
 	model    string // "" = provider-wide pool
-	limit    int    // 0 = unlimited (sem nil)
+	limit    int    // 0 = unlimited: calls are counted, never queued
 	source   string
-	sem      chan struct{}
+	// perPerson caps one person's live calls in flight; 0 = the limit.
+	perPerson int
 
-	inFlight  atomic.Int64
-	waiting   atomic.Int64
-	acquired  atomic.Uint64
-	queued    atomic.Uint64 // acquisitions that had to wait
-	abandoned atomic.Uint64 // waits ended by ctx
-	maxWaitNs atomic.Int64
+	inFlight          atomic.Int64
+	waiting           atomic.Int64 // live calls
+	waitingBackground atomic.Int64
+	acquired          atomic.Uint64
+	queued            atomic.Uint64 // acquisitions that had to wait
+	abandoned         atomic.Uint64 // waits ended by ctx
+
+	mu          sync.Mutex
+	queue       []*slotWaiter     // in order of arrival
+	running     map[string]int    // person → live calls in flight
+	served      map[string]uint64 // person → turn when last served
+	turn        uint64
+	agedRunning int       // background calls in flight that started by age
+	lastLive    time.Time // when a live call last ended
+	maxWait     time.Duration
+	lastLong    time.Time // when a live wait of waitLongAfter or more last ended
 }
 
 type poolKey struct{ provider, model string }
@@ -130,7 +144,7 @@ func NewProviderThrottle(providers []config.ProviderConfig) *ProviderThrottle {
 func limitsFromConfig(providers []config.ProviderConfig) map[string]providerLimits {
 	limits := make(map[string]providerLimits, len(providers))
 	for _, p := range providers {
-		pl := providerLimits{max: p.MaxConcurrent, family: knownLimitsFamily(p)}
+		pl := providerLimits{max: p.MaxConcurrent, person: p.MaxPerPerson, family: knownLimitsFamily(p)}
 		if len(p.ModelMaxConcurrent) > 0 {
 			pl.models = make(map[string]int, len(p.ModelMaxConcurrent))
 			for m, n := range p.ModelMaxConcurrent {
@@ -208,10 +222,8 @@ func (t *ProviderThrottle) pool(provider, model string) *throttlePool {
 	}
 	p := t.pools[key]
 	if p == nil {
-		p = &throttlePool{provider: provider, model: key.model, limit: limit, source: source}
-		if limit > 0 {
-			p.sem = make(chan struct{}, limit)
-		}
+		p = &throttlePool{provider: provider, model: key.model, limit: limit, source: source, perPerson: pl.person,
+			running: map[string]int{}, served: map[string]uint64{}}
 		t.pools[key] = p
 	}
 	return p
@@ -247,54 +259,32 @@ func (t *ProviderThrottle) Acquire(ctx context.Context, provider, model string) 
 		return func() {}, nil
 	}
 	p := t.pool(provider, model)
-	if p.sem != nil {
-		select {
-		case p.sem <- struct{}{}:
-		default:
-			if err := p.wait(ctx); err != nil {
-				return nil, err
-			}
-		}
-	}
-	p.inFlight.Add(1)
-	p.acquired.Add(1)
 	var once sync.Once
-	return func() {
-		once.Do(func() {
-			p.inFlight.Add(-1)
-			if p.sem != nil {
-				<-p.sem
-			}
-		})
-	}, nil
+	if p.limit == 0 {
+		p.inFlight.Add(1)
+		p.acquired.Add(1)
+		return func() { once.Do(func() { p.inFlight.Add(-1) }) }, nil
+	}
+	w, err := p.waitSlot(ctx) // counts the call in flight
+	if err != nil {
+		return nil, err
+	}
+	p.acquired.Add(1)
+	return func() { once.Do(func() { p.freeSlot(w) }) }, nil
 }
 
-// wait blocks for a slot of a full pool.
-func (p *throttlePool) wait(ctx context.Context) error {
-	start := time.Now()
-	n := p.waiting.Add(1)
-	p.queued.Add(1)
-	log.Printf("[Throttle] provider %q model %q at limit %d (%d in flight) — queued (%d waiting) (conduit-38cz)",
-		p.provider, p.model, p.limit, p.inFlight.Load(), n)
-	defer p.waiting.Add(-1)
-	select {
-	case p.sem <- struct{}{}:
-		w := time.Since(start)
-		for {
-			cur := p.maxWaitNs.Load()
-			if int64(w) <= cur || p.maxWaitNs.CompareAndSwap(cur, int64(w)) {
-				break
-			}
+// waitStats adds the live waits to a snapshot.
+func (p *throttlePool) waitStats(st *ProviderSlotStats) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	st.MaxWaitMs = p.maxWait.Milliseconds()
+	for _, w := range p.queue {
+		if !w.background {
+			st.LongestWaitMs = max(st.LongestWaitMs, time.Since(w.since).Milliseconds())
 		}
-		if w >= time.Second {
-			log.Printf("[Throttle] provider %q model %q slot acquired after %s (conduit-38cz)", p.provider, p.model, w.Round(time.Millisecond))
-		}
-		return nil
-	case <-ctx.Done():
-		p.abandoned.Add(1)
-		err := &ThrottleWaitError{Provider: p.provider, Model: p.model, Limit: p.limit, Waited: time.Since(start), Err: ctx.Err()}
-		log.Printf("[Throttle] %v (conduit-38cz)", err)
-		return err
+	}
+	if !p.lastLong.IsZero() {
+		st.LongWaitAgoS = int64(time.Since(p.lastLong).Seconds()) + 1
 	}
 }
 
@@ -307,7 +297,14 @@ type ProviderSlotStats struct {
 	Limit    int    `json:"limit"`
 	Source   string `json:"source"`
 	InFlight int64  `json:"in_flight"`
-	Waiting  int64  `json:"waiting"`
+	// Waiting is people's calls; WaitingBackground the jobs giving way.
+	Waiting           int64 `json:"waiting"`
+	WaitingBackground int64 `json:"waiting_background,omitempty"`
+	// LongestWaitMs is how long the longest-waiting live call has waited
+	// so far; LongWaitAgoS how many seconds ago one last had to wait 30 s
+	// or more (0 = never).
+	LongestWaitMs int64 `json:"longest_wait_ms,omitempty"`
+	LongWaitAgoS  int64 `json:"long_wait_ago_s,omitempty"`
 	// Acquired counts calls that got a slot; Queued those that had to
 	// wait first; Abandoned the waits ended by ctx (cancel/deadline).
 	Acquired  uint64 `json:"acquired_total"`
@@ -329,12 +326,14 @@ func (t *ProviderThrottle) Snapshot() []ProviderSlotStats {
 	t.mu.Unlock()
 	out := make([]ProviderSlotStats, 0, len(pools))
 	for _, p := range pools {
-		out = append(out, ProviderSlotStats{
+		st := ProviderSlotStats{
 			Provider: p.provider, Model: p.model, Limit: p.limit, Source: p.source,
 			InFlight: p.inFlight.Load(), Waiting: p.waiting.Load(),
 			Acquired: p.acquired.Load(), Queued: p.queued.Load(), Abandoned: p.abandoned.Load(),
-			MaxWaitMs: time.Duration(p.maxWaitNs.Load()).Milliseconds(),
-		})
+			WaitingBackground: p.waitingBackground.Load(),
+		}
+		p.waitStats(&st)
+		out = append(out, st)
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Provider != out[j].Provider {
@@ -352,12 +351,17 @@ func (r *Router) acquireProviderSlot(ctx context.Context, providerName, model st
 	if r == nil || r.throttle == nil {
 		return func() {}, nil
 	}
-	if model == "" {
-		r.mu.RLock()
-		model = r.providerMeta[providerName].DefaultModel
-		r.mu.RUnlock()
+	return r.throttle.Acquire(ctx, providerName, r.modelOr(providerName, model))
+}
+
+// modelOr is model, or the provider's configured default for "".
+func (r *Router) modelOr(providerName, model string) string {
+	if model != "" {
+		return model
 	}
-	return r.throttle.Acquire(ctx, providerName, model)
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.providerMeta[providerName].DefaultModel
 }
 
 // acquireProviderSlotObserved is acquireProviderSlot for the call choke

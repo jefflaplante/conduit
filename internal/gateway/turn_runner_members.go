@@ -114,6 +114,7 @@ func (r *TurnRunner) admitPrincipal(ctx context.Context, session *sessions.Sessi
 		adm.session = withMemberModel(r.ai, session, m)
 		return checkMemberRoute(r.ai, m, adm.session)
 	}
+	waitOver := func() {}
 	mem, rt, release, err := r.members.AdmitMemberTurn(ctx, p, route, members.TurnWait{
 		Max: memberTurnWait,
 		Stop: func() error {
@@ -127,8 +128,10 @@ func (r *TurnRunner) admitPrincipal(ctx context.Context, session *sessions.Sessi
 			if !noticed {
 				sink.Queued(ctx)
 			}
+			waitOver = ai.Waiting(ctx, ai.WaitOwnChat)
 		},
 	})
+	waitOver()
 	if err != nil {
 		if turnNeverRan(err) {
 			return adm, err

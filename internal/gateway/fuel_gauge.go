@@ -61,6 +61,10 @@ func (f FuelGauge) ToMap() map[string]interface{} {
 			"queued_total":    s.Queued,
 			"abandoned_total": s.Abandoned,
 			"max_wait_ms":     s.MaxWaitMs,
+			// People's calls are "waiting"; these are jobs giving way.
+			"waiting_background": s.WaitingBackground,
+			"longest_wait_ms":    s.LongestWaitMs,
+			"long_wait_ago_s":    s.LongWaitAgoS,
 		})
 	}
 	return map[string]interface{}{

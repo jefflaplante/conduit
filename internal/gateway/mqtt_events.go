@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"conduit/internal/ai"
 	"conduit/internal/config"
 	"conduit/internal/heartbeat"
 	"conduit/internal/mqttevents"
@@ -68,7 +69,7 @@ type mqttEventSpawner struct {
 
 func (s *mqttEventSpawner) Spawn(ctx context.Context, req mqttevents.SpawnRequest, onDone func()) (string, error) {
 	ch, user, announce := mqttEventSpawnRouting(req.Priority, s.ownerTarget)
-	return s.g.spawnSubAgent(ctx, req.Task, "", req.Model, req.Label, req.TimeoutS, ch, user, announce, req.Skills, onDone)
+	return s.g.spawnSubAgent(ai.WithBackground(ctx), req.Task, "", req.Model, req.Label, req.TimeoutS, ch, user, announce, req.Skills, onDone)
 }
 
 // mqttEventSeverity maps rule priority to alert severity (design §5):

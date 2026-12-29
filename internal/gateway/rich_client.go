@@ -292,6 +292,8 @@ func (g *Gateway) handleClientHello(client *Client, msg *protocol.ClientHello) {
 		}
 	}
 	g.declareClientTools(client, msg.Tools)
+	// Why a turn is waiting (turn_wait.go): any connection.
+	client.setTurnWaitCapable(hasCapability(msg.Capabilities, protocol.CapabilityTurnWaitV1))
 	// The household space and relay notices (multi-user phase 3).
 	g.helloShared(client, hasCapability(msg.Capabilities, protocol.CapabilitySharedV1))
 	// Push notifications (push.go): the owner's connections, while the

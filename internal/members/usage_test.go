@@ -99,7 +99,7 @@ func TestCountersSurviveRestart(t *testing.T) {
 	}
 	s2 := NewStore(root)
 	s2.SetClock(func() time.Time { return now })
-	if _, err := tryAdmit(s2, m, "x"); !errors.Is(err, ErrTurnRate) {
+	if _, err := tryAdmit(s2, m, "x"); !errors.Is(err, ErrTurnRate) || !strings.Contains(err.Error(), "try again in 60 minutes") {
 		t.Fatalf("turn rate after restart = %v", err)
 	}
 	if err := s2.AdmitTool(m, "WebSearch"); !errors.Is(err, ErrToolQuota) {

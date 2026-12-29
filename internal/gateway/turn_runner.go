@@ -210,6 +210,11 @@ type TurnRequest struct {
 	// only for interactive turns.
 	Origin               *approval.Origin
 	NonInteractiveSource string
+	// Background marks a turn nobody is waiting for (a scheduled job, a
+	// heartbeat, a wake, a background job's sub-agent): its model calls
+	// give way to people's on a provider with a limit. The entry point says
+	// so; the context the turn was started under does not count.
+	Background bool
 
 	// SanitizeStored stores the reply after channels.SanitizeOutgoingText
 	// (WS/TUI); channel adapters store the raw reply (reply tags intact).
@@ -452,6 +457,8 @@ func (r *TurnRunner) Run(ctx context.Context, req TurnRequest, sink TurnSink) *T
 	}
 	turnLog := logging.With(ctx, r.logger)
 	accepted := time.Now()
+
+	ctx = turnLane(ctx, req.Background, sink)
 
 	reqCtx, cancel := context.WithCancel(ctx)
 	defer cancel()

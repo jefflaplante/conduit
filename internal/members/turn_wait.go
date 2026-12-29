@@ -2,6 +2,7 @@ package members
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"time"
 )
@@ -56,8 +57,11 @@ func (s *Store) takeSlot(ctx context.Context, id string, mayRun func() error, w 
 		s.mu.Unlock()
 		return release, false, nil
 	}
-	if w.Max <= 0 || len(slot.waiters) >= MaxTurnWaiters {
+	if n := len(slot.waiters); w.Max <= 0 || n >= MaxTurnWaiters {
 		s.mu.Unlock()
+		if w.Max > 0 {
+			return nil, false, fmt.Errorf("%w (%d messages are waiting already)", ErrBusy, n)
+		}
 		return nil, false, ErrBusy
 	}
 	mine := make(chan struct{})

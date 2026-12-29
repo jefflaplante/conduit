@@ -272,6 +272,11 @@ func (s *directTurnSink) Queued(ctx context.Context) {
 	})
 }
 
+// Waiting shows why the turn waits in the tab's state.
+func (s *directTurnSink) Waiting(_ context.Context, st ai.WaitStatus) {
+	s.c.send(tui.TurnWaitMsg{SessionKey: s.session.Key, RequestID: s.requestID, Text: waitNotice(st)})
+}
+
 func (s *directTurnSink) Begin(context.Context) ai.StreamCallback {
 	s.c.send(tui.StreamStartMsg{SessionKey: s.session.Key, RequestID: s.requestID})
 	return func(delta string, done bool) {

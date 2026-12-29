@@ -34,6 +34,7 @@ Durations are in seconds. `outcome` is `ok`, `error` or `cancelled`.
 | How long does a streamed reply take? | `conduit_ws_turn_duration_seconds` (from `stream_start` to the end of the turn) | `outcome` |
 | How many deltas does a reply send? | `conduit_ws_turn_deltas` | `outcome` |
 | Is the time in the model? | `conduit_provider_call_duration_seconds`, `conduit_provider_ttft_seconds` (streaming calls) | `outcome` |
+| Do calls wait for the model server? | `conduit_provider_queue_wait_seconds` (calls on a provider with a limit; 0 when a slot was free), `conduit_provider_queue_abandoned_total` (waits that ended without a slot) | `class` (`live`: a person waits, `background`: a job) |
 | Is the time in tools? | `conduit_tool_round_duration_seconds` (all calls of one round), `conduit_tool_call_duration_seconds` (one call) | `outcome` |
 | What does the gateway send and receive? | `conduit_ws_frames_sent_total`, `conduit_ws_frame_sent_bytes_total`, `conduit_ws_frames_received_total`, `conduit_ws_frame_received_bytes_total` | `type` |
 | Are clients keeping up? | `conduit_ws_send_buffer_depth` (frames waiting, sampled at each enqueue; a full buffer is above the last bucket), `conduit_ws_dropped_deltas_total`, `conduit_ws_slow_client_closes_total` | none |
@@ -93,7 +94,7 @@ The buckets (upper bounds; durations in seconds):
 | Metrics | Buckets |
 |---|---|
 | `ws_handshake_duration_seconds`, `thread_snapshot_build_seconds`, `thread_history_query_seconds`, `media_get_duration_seconds`, `camera_snapshot_duration_seconds` | 0.0001, 0.00025, 0.0005, 0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10 |
-| `ws_turn_first_delta_seconds`, `provider_ttft_seconds`, `tool_call_duration_seconds`, `tool_round_duration_seconds` | 0.0001, 0.00025, 0.0005, 0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 20, 30, 60, 120, 300 |
+| `ws_turn_first_delta_seconds`, `provider_ttft_seconds`, `provider_queue_wait_seconds`, `tool_call_duration_seconds`, `tool_round_duration_seconds` | 0.0001, 0.00025, 0.0005, 0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 20, 30, 60, 120, 300 |
 | `ws_turn_duration_seconds`, `provider_call_duration_seconds` | 0.25, 0.5, 1, 2, 3, 5, 7.5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 300, 600 |
 | `entity_push_tick_seconds` | 0.00005, 0.0001, 0.00025, 0.0005, 0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5 |
 | `ws_send_buffer_depth` | 0, 1, 2, 3, 4, 8, 16, 32, 64, 128, 192, 255 |
@@ -106,8 +107,8 @@ The buckets (upper bounds; durations in seconds):
 
 A label is one key with a fixed set of values, declared in
 `internal/monitoring/perf_metrics.go`; a family is an array indexed by the
-value, so a value outside the set cannot be recorded. There are three:
-`outcome`, `kind`, and `type` (the protocol's frame types, plus `system`
+value, so a value outside the set cannot be recorded. Among them are
+`outcome`, `kind`, `class`, and `type` (the protocol's frame types, plus `system`
 and `other` for anything else, a client's made-up type included). Session
 keys, principals, user and device names, client names, thread ids, topics,
 entity ids, tool names, providers and models are never labels: providers

@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
+	"time"
 )
 
 // AIErrorCategory represents the classification of an AI provider error.
@@ -121,10 +123,24 @@ func IsTransientTimeoutError(err error) bool {
 // GetUserMessage returns a user-friendly message for an error.
 func GetUserMessage(err error) string {
 	category := ClassifyError(err)
+	if text := queueRefusal(err); text != "" {
+		return text
+	}
 	if msg, ok := userFriendlyMessages[category]; ok {
 		return msg
 	}
 	return userFriendlyMessages[CategoryUnknown]
+}
+
+// queueRefusal says that a call never got a slot of the model, "" for any
+// other error.
+func queueRefusal(err error) string {
+	var we *ThrottleWaitError
+	if !errors.As(err, &we) || !errors.Is(err, context.DeadlineExceeded) {
+		return ""
+	}
+	return fmt.Sprintf("The model was busy with other requests for %s (it takes %d at a time), so I stopped waiting. Please try again in a few minutes.",
+		we.Waited.Round(time.Second), we.Limit)
 }
 
 // UserFriendlyError extracts a human-readable message from an AI provider error.
@@ -134,6 +150,9 @@ func GetUserMessage(err error) string {
 func UserFriendlyError(err error) string {
 	if err == nil {
 		return ""
+	}
+	if text := queueRefusal(err); text != "" {
+		return text
 	}
 
 	errStr := err.Error()
