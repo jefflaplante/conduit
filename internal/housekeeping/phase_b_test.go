@@ -18,7 +18,10 @@ func TestValidate_InheritedDestructive(t *testing.T) {
 	if got := strings.Join(InheritedDestructive, ","); got != "media_sweep,surface_sessions_prune,rem_cycle" {
 		t.Fatalf("InheritedDestructive = %s: changing it changes what an untouched install deletes", got)
 	}
-	for _, name := range InheritedDestructive {
+	if got := strings.Join(OwnRetention, ","); got != "camera_detections_retention" {
+		t.Fatalf("OwnRetention = %s: a task belongs there only when the limit it keeps came with its store", got)
+	}
+	for _, name := range append(OwnRetention, InheritedDestructive...) {
 		if err := Validate(Spec{Name: name, Description: "d", Destructive: true, DryRun: true, Policy: PolicyOn}); err != nil {
 			t.Errorf("%s: %v", name, err)
 		}

@@ -34,8 +34,6 @@ const (
 	DefaultIdleTimeout   = 30 * time.Second
 	DefaultSnapshotCache = 2 * time.Second
 
-	// listCache is how long a camera list from the NVR is reused.
-	listCache = 10 * time.Second
 	// nvrTimeout bounds one request to the NVR.
 	nvrTimeout = 10 * time.Second
 	// startTimeout bounds the start of one live relay: the stream address
@@ -80,20 +78,29 @@ type Camera struct {
 	State  string `json:"state"`
 	Online bool   `json:"online"`
 	Model  string `json:"model,omitempty"`
+	// OfflineSince is when the camera was first seen disconnected, in Unix
+	// milliseconds; 0 when it is online or the gateway does not know.
+	OfflineSince int64 `json:"offline_since,omitempty"`
+	// LastDetection is the last thing it recognized since the gateway
+	// follows the console's events.
+	LastDetection *Detection `json:"last_detection,omitempty"`
 }
 
 // Options configures a Service.
 type Options struct {
-	URL           string // console address, e.g. https://nvr.example.com
-	APIKey        string
-	InsecureTLS   bool   // skip certificate verification (self-signed console)
-	CAFile        string // PEM bundle that signs the console's certificate
-	Quality       string
-	MaxStreams    int
-	IdleTimeout   time.Duration
-	SnapshotCache time.Duration
-	NoAudio       bool // relay the picture only
-	Logger        *slog.Logger
+	URL    string // console address, e.g. https://nvr.example.com
+	APIKey string
+	// Username and Password are a local user of the console for its recorded
+	// video (footage.go); without them there is none.
+	Username, Password string
+	InsecureTLS        bool   // skip certificate verification (self-signed console)
+	CAFile             string // PEM bundle that signs the console's certificate
+	Quality            string
+	MaxStreams         int
+	IdleTimeout        time.Duration
+	SnapshotCache      time.Duration
+	NoAudio            bool // relay the picture only
+	Logger             *slog.Logger
 }
 
 // Service is the camera relay. Safe for concurrent use.
@@ -103,19 +110,18 @@ type Service struct {
 	quality string
 	snapTTL time.Duration
 	streams *streams
+	tls     *tls.Config
 	ctx     context.Context
 	cancel  context.CancelFunc
+	wg      sync.WaitGroup // the list request and the event feed
+	keep    *keeper
+	events  *events
+	scaleMu sync.Mutex
+	addrs   *addresses
+	sharp   *sharpStills
 	listMu  sync.Mutex
-	list    []Camera
-	listAt  time.Time
-	snapMu  sync.Mutex
-	snaps   map[string]*snapEntry
-}
-
-type snapEntry struct {
-	mu   sync.Mutex
-	data []byte
-	at   time.Time
+	list    listing
+	footage *Footage
 }
 
 // New builds a Service. Nothing is contacted until the first call.
@@ -134,19 +140,9 @@ func newService(opt Options, start relayStarter) (*Service, error) {
 	if strings.TrimSpace(opt.APIKey) == "" {
 		return nil, fmt.Errorf("cameras: api_key is empty")
 	}
-	tlsCfg := &tls.Config{MinVersion: tls.VersionTLS12}
-	if opt.InsecureTLS {
-		tlsCfg.InsecureSkipVerify = true //nolint:gosec // the owner's choice for a self-signed console
-	} else if opt.CAFile != "" {
-		pem, err := os.ReadFile(opt.CAFile)
-		if err != nil {
-			return nil, fmt.Errorf("cameras: ca_file: %w", err)
-		}
-		pool := x509.NewCertPool()
-		if !pool.AppendCertsFromPEM(pem) {
-			return nil, fmt.Errorf("cameras: ca_file holds no certificate")
-		}
-		tlsCfg.RootCAs = pool
+	tlsCfg, err := consoleTLS(opt.InsecureTLS, opt.CAFile)
+	if err != nil {
+		return nil, err
 	}
 	quality := opt.Quality
 	if quality == "" {
@@ -187,21 +183,69 @@ func newService(opt Options, start relayStarter) (*Service, error) {
 		log:     logger,
 		quality: quality,
 		snapTTL: snapTTL,
+		tls:     tlsCfg,
 		ctx:     ctx,
 		cancel:  cancel,
-		snaps:   map[string]*snapEntry{},
+		keep:    newKeeper(ctx),
+		events:  newEvents(),
 	}
-	s.streams = newStreams(ctx, maxStreams, idle, logger, func(ctx context.Context, id string) (relay, error) {
-		url, created, err := s.nvr.streamURL(ctx, id, quality)
+	s.addrs = newAddresses(s)
+	s.sharp = newSharpStills(s)
+	s.keep.fetch, s.keep.offline, s.keep.ended = s.nvr.snapshot, s.listedOffline, s.noteSnapshot
+	s.keep.refused = s.noteRefused
+	if opt.Username != "" && opt.Password != "" && Available {
+		f, err := newFootage(ctx, opt, s.keep, logger)
 		if err != nil {
-			return nil, err
+			logger.Warn("cameras: no recorded video", "error", err)
+		} else {
+			f.scale = func(data []byte, width int) ([]byte, bool) {
+				s.scaleMu.Lock()
+				defer s.scaleMu.Unlock()
+				return scaleJPEG(data, width)
+			}
+			s.footage = f
 		}
-		if created {
-			logger.Info("camera: created an RTSPS stream on the NVR", "camera", id, "quality", quality)
+	}
+	s.streams = newStreams(ctx, maxStreams, idle, logger, func(ctx context.Context, key streamKey) (relay, error) {
+		id, quality := key.camera, key.quality
+		began := time.Now()
+		for {
+			url, known, err := s.addrs.get(ctx, id, quality)
+			if err != nil {
+				return nil, err
+			}
+			rl, err := start(ctx, url, relayOptions{TLS: tlsCfg.Clone(), Logger: logger, Camera: id, Quality: quality, NoAudio: opt.NoAudio, Began: began, Addressed: time.Now()})
+			if err == nil {
+				return rl, nil
+			}
+			// The address may be an old one.
+			s.addrs.forget(id)
+			if !known || ctx.Err() != nil {
+				return nil, err
+			}
 		}
-		return start(ctx, url, relayOptions{TLS: tlsCfg.Clone(), Logger: logger, Camera: id, NoAudio: opt.NoAudio})
 	})
 	return s, nil
+}
+
+// consoleTLS is how the console's certificate is checked.
+func consoleTLS(insecure bool, caFile string) (*tls.Config, error) {
+	cfg := &tls.Config{MinVersion: tls.VersionTLS12}
+	switch {
+	case insecure:
+		cfg.InsecureSkipVerify = true //nolint:gosec // the owner's choice for a self-signed console
+	case caFile != "":
+		pem, err := os.ReadFile(caFile)
+		if err != nil {
+			return nil, fmt.Errorf("cameras: ca_file: %w", err)
+		}
+		pool := x509.NewCertPool()
+		if !pool.AppendCertsFromPEM(pem) {
+			return nil, fmt.Errorf("cameras: ca_file holds no certificate")
+		}
+		cfg.RootCAs = pool
+	}
+	return cfg, nil
 }
 
 func validQuality(q string) bool {
@@ -213,85 +257,69 @@ func validQuality(q string) bool {
 	return false
 }
 
-// Cameras lists the NVR's cameras, by name. A list younger than ten
-// seconds is reused.
-func (s *Service) Cameras(ctx context.Context) ([]Camera, error) {
-	s.listMu.Lock()
-	defer s.listMu.Unlock()
-	if s.list != nil && time.Since(s.listAt) < listCache {
-		return append([]Camera(nil), s.list...), nil
-	}
-	list, err := s.nvr.cameras(ctx)
-	if err != nil {
-		return nil, err
-	}
-	s.list, s.listAt = list, time.Now()
-	return append([]Camera(nil), list...), nil
-}
-
-// Find resolves a camera by id or, ignoring case, by name.
-func (s *Service) Find(ctx context.Context, ref string) (Camera, error) {
-	ref = strings.TrimSpace(ref)
-	list, err := s.Cameras(ctx)
-	if err != nil {
-		return Camera{}, err
-	}
-	for _, c := range list {
-		if c.ID == ref {
-			return c, nil
-		}
-	}
-	for _, c := range list {
-		if strings.EqualFold(c.Name, ref) {
-			return c, nil
-		}
-	}
-	return Camera{}, ErrNotFound
-}
-
 // Snapshot returns a JPEG of the camera's current picture. One fetched
-// less than the snapshot cache time ago is reused, and concurrent callers
-// for one camera share a single request to the NVR.
+// less than the snapshot cache time ago is reused; otherwise a newer one is
+// asked for, and when none comes in time the last one is returned while it
+// is less than a minute old.
 func (s *Service) Snapshot(ctx context.Context, id string) ([]byte, error) {
-	if !ValidID(id) {
-		return nil, ErrNotFound
-	}
-	s.snapMu.Lock()
-	e := s.snaps[id]
-	if e == nil {
-		if len(s.snaps) >= 256 {
-			// Ids come from authenticated owners only; this is a backstop.
-			s.snaps = map[string]*snapEntry{}
-		}
-		e = &snapEntry{}
-		s.snaps[id] = e
-	}
-	s.snapMu.Unlock()
+	p, err := s.Picture(ctx, id, PictureOptions{})
+	return p.Data, err
+}
 
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if e.data != nil && time.Since(e.at) < s.snapTTL {
-		return e.data, nil
+// PictureOptions shapes a Picture request.
+type PictureOptions struct {
+	// AnyAge: the caller shows a picture's age and state, so it wants the
+	// last good one however old it is.
+	AnyAge bool
+	// Width asks for the picture scaled down to one of Widths, or of
+	// SharpWidths for a sharp one. Anything else is the picture as the
+	// camera took it.
+	Width int
+	// Sharp asks for a new picture in the best quality the camera gives,
+	// before every other one: somebody opened the camera and waits. It is
+	// the ordinary picture when there is no sharp one.
+	Sharp bool
+}
+
+// Picture is Snapshot with the picture's age and the camera's state.
+func (s *Service) Picture(ctx context.Context, id string, opt PictureOptions) (Picture, error) {
+	if !ValidID(id) {
+		return Picture{}, ErrNotFound
 	}
-	data, err := s.nvr.snapshot(ctx, id)
+	if opt.Sharp {
+		if p, ok := s.sharp.get(ctx, id, opt.Width); ok {
+			return p, nil
+		}
+	}
+	p, err := s.keep.get(ctx, id, s.snapTTL, opt.AnyAge)
 	if err != nil {
-		return nil, err
+		return Picture{}, err
 	}
-	e.data, e.at = data, time.Now()
-	return data, nil
+	// Somebody looks at this camera and may open it.
+	s.addrs.ahead(id)
+	p.Data = s.scaled(id, p, opt.Width)
+	return p, nil
 }
 
 // ServeLive answers one HLS request (playlist, init segment or media
-// segment) of the camera's live stream, starting the relay when this is
-// its first viewer. The relay stops by itself once no request has arrived
-// for the idle timeout.
-func (s *Service) ServeLive(w http.ResponseWriter, r *http.Request, id string) {
+// segment) of the camera's live stream in quality (one of Qualities, or ""
+// for the configured one), starting the relay when this is its first
+// viewer. Each quality is a relay of its own and counts for the cap. It
+// stops by itself once no request has arrived for the idle timeout.
+func (s *Service) ServeLive(w http.ResponseWriter, r *http.Request, id, quality string) {
 	if !ValidID(id) {
 		http.Error(w, "camera not found", http.StatusNotFound)
 		return
 	}
+	if quality == "" {
+		quality = s.quality
+	}
+	if !validQuality(quality) {
+		http.Error(w, "no such quality", http.StatusNotFound)
+		return
+	}
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	err := s.streams.serve(w, r, id)
+	err := s.streams.serve(w, r, streamKey{id, quality})
 	if err == nil {
 		return
 	}
@@ -318,7 +346,20 @@ func publicError(err error) string {
 			return known.Error()
 		}
 	}
+	var f *fault
+	if errors.As(err, &f) && publicCauses[f.cause] != "" {
+		return publicCauses[f.cause]
+	}
 	return ErrUpstream.Error()
+}
+
+// publicCauses are the sentences for the causes a person can tell apart.
+var publicCauses = map[Cause]string{
+	CauseRateLimited: "the camera system is limiting requests",
+	CauseTimeout:     "the camera system did not answer in time",
+	CauseAuth:        "the camera system refused the gateway's API key",
+	CauseServerError: "the camera system answered with an error",
+	CauseBadPicture:  "the camera system sent no usable picture",
 }
 
 // PublicError is publicError for the HTTP layer.
@@ -327,15 +368,23 @@ func PublicError(err error) string { return publicError(err) }
 // MaxStreams is the cap on concurrent live relays in effect.
 func (s *Service) MaxStreams() int { return s.streams.max }
 
-// Quality is the stream quality relayed.
+// Quality is the stream quality relayed when a viewer names none.
 func (s *Service) Quality() string { return s.quality }
 
 // ActiveStreams is the number of running live relays.
 func (s *Service) ActiveStreams() int { return s.streams.count() }
 
-// Close stops every relay and refuses further work.
+// Close stops every relay, picture request and the event feed, and refuses
+// further work.
 func (s *Service) Close() {
+	s.listMu.Lock() // a list request that starts after this sees the service closed
 	s.cancel()
+	s.listMu.Unlock()
+	s.keep.close()
+	s.wg.Wait()
+	if s.footage != nil {
+		s.footage.close()
+	}
 	s.streams.closeAll()
 	s.nvr.http.CloseIdleConnections()
 }

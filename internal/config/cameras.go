@@ -16,12 +16,20 @@ type CamerasConfig struct {
 	URL string `json:"url,omitempty" cfg:"env"`
 	// APIKey is a Protect integration API key, e.g. "${UNVR_API_KEY}".
 	APIKey string `json:"api_key,omitempty" cfg:"env"`
+	// Username and Password are a local, view-only user of the console,
+	// e.g. "${UNVR_USERNAME}" and "${UNVR_PASSWORD}". With them the gateway
+	// also offers recorded video, from the console's own unofficial API,
+	// which the integration API does not have. The password must be a ${VAR}
+	// reference.
+	Username string `json:"username,omitempty" cfg:"env"`
+	Password string `json:"password,omitempty" cfg:"env"`
 	// InsecureTLS skips certificate verification for the console and its
 	// RTSPS streams (a console with its factory self-signed certificate).
 	InsecureTLS bool `json:"insecure_tls,omitempty"`
 	// CAFile is a PEM bundle that signs the console's certificate.
 	CAFile string `json:"ca_file,omitempty" cfg:"env,path"`
-	// Quality of the relayed stream: high, medium (default) or low.
+	// Quality of a live view that names none: high, medium (default) or
+	// low. A client may ask for another one.
 	Quality string `json:"quality,omitempty" validate:"enum=high|medium|low"`
 	// MaxStreams caps concurrent live relays (default 3, at most 8).
 	MaxStreams int `json:"max_streams,omitempty"`
@@ -33,6 +41,25 @@ type CamerasConfig struct {
 	// NoAudio relays the picture without the camera's sound. Sound is
 	// relayed by default when the camera sends AAC or Opus.
 	NoAudio bool `json:"no_audio,omitempty"`
+	// DetectionDays is how long detections (what the cameras recognized,
+	// and when) and their stills are kept (default 30, at most 365).
+	DetectionDays int `json:"detection_days,omitempty"`
+	// StillsMB is how much room the detections' stills may take, in
+	// megabytes (default 1024). The oldest go first.
+	StillsMB int `json:"stills_mb,omitempty"`
+	// NoStills keeps detections without a picture of each.
+	NoStills bool `json:"no_stills,omitempty"`
+	// NoDetections stores no detections.
+	NoDetections bool `json:"no_detections,omitempty"`
+}
+
+// checkPassword refuses a password written out in the config file. Called
+// before ${VAR} references are replaced by their values.
+func (c *CamerasConfig) checkPassword() error {
+	if c.Password != "" && !IsEnvPlaceholder(c.Password) {
+		return fmt.Errorf("cameras: password must be an environment reference like \"${UNVR_PASSWORD}\"; put the value in the environment or secrets_file")
+	}
+	return nil
 }
 
 // Validate checks the section. An enabled section without its address or
@@ -51,6 +78,12 @@ func (c *CamerasConfig) Validate() error {
 	}
 	if c.SnapshotCacheSeconds < 0 || c.SnapshotCacheSeconds > 60 {
 		return fmt.Errorf("cameras: snapshot_cache_seconds must be between 1 and 60")
+	}
+	if c.DetectionDays < 0 || c.DetectionDays > 365 {
+		return fmt.Errorf("cameras: detection_days must be between 1 and 365")
+	}
+	if c.StillsMB < 0 || c.StillsMB > 1<<20 {
+		return fmt.Errorf("cameras: stills_mb must be between 1 and %d", 1<<20)
 	}
 	if !c.Enabled {
 		return nil

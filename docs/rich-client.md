@@ -2219,21 +2219,73 @@ in a chat canvas, a home tile and a saved view.
 
 The gateway is the only party that talks to the NVR. A client talks to
 these routes with its token, on whichever listener it already uses (plain,
-TLS or tailnet). All three need an owner token, or the token of a household
+TLS or tailnet). All of them need an owner token, or the token of a household
 member the owner gave the cameras switch (below).
 
 | Route | Response |
 |---|---|
-| `GET /api/cameras` | `{"cameras": [{"id", "name", "state", "online", "model"}]}`, by name. `state` is the NVR's word (`CONNECTED`, `CONNECTING`, `DISCONNECTED`) |
-| `GET /api/cameras/<id>/snapshot` | A JPEG of the current picture, `Cache-Control: no-store`. The gateway reuses one for `snapshot_cache_seconds` |
+| `GET /api/cameras` | `{"cameras": [{"id", "name", "state", "online", "model", "offline_since", "last_detection"}], "console": {"ok", "cause", "since"}}`, by name. `state` is the NVR's word in lower case (`connected`, `connecting`, `disconnected`) |
+| `GET /api/cameras/<id>/snapshot` | A JPEG of the current picture, `Cache-Control: no-store`. The gateway reuses one for `snapshot_cache_seconds`. `width=320`, `640` or `1280` asks for a smaller one, never enlarged. `quality=high` asks for a new one in the best quality the camera gives, before every other request, with `width` also `1920`, `2560` or `3840`: the picture to show while a live view starts. A camera without one gives the ordinary picture, and so does an older gateway |
 | `GET /api/cameras/<id>/live/index.m3u8` | The live stream as HLS (fMP4). The playlist names the other files under the same path |
+| `GET /api/cameras/<id>/live/<quality>/index.m3u8` | The same in `high`, `medium` or `low`, whatever `cameras.quality` says. Offered as `cameras.quality.v1` in `gateway_info.supports` |
+
+`offline_since` (Unix milliseconds) is when the gateway first saw the camera
+disconnected, left out when it does not know. `last_detection` is
+`{"kind", "at", "active"}`: the last person, vehicle, animal or package the
+camera recognized, when it began, and whether it is still under way. The
+gateway reads it from the console's event feed. What it stores of that feed
+is under "Detections" below; with `cameras.no_detections` it knows only what
+came since it started.
+
+#### Late pictures
+
+The gateway asks the NVR for pictures through one queue for all cameras and
+clients: evenly spaced, three at once at most, the camera with the oldest
+picture first, four seconds for each, and a quick retry after a miss. It
+starts at four requests a second; a 429 answer pauses it for as long as the
+answer says and halves the rate, which then grows back slowly to at most
+five. The camera list, the event feed and the start of a live view (which
+goes first) use the same budget. A camera is
+refreshed about every ten seconds until 30 seconds after the last request
+for it. A client that leaves does not end the request it waited for.
+
+A client that shows how old a picture is adds `stale=1`. It is then given
+the last good picture however old it is, and these headers say the rest:
+
+| Header | |
+|---|---|
+| `X-Camera-Captured-At` | When the picture was taken, in Unix milliseconds |
+| `X-Camera-Age` | Its age in milliseconds, for a client whose clock differs |
+| `X-Camera-State` | `ok`; `offline` when the NVR's camera list says so; otherwise why there is no newer picture: `rate_limited`, `timeout`, `auth`, `server_error`, `bad_picture` or `other`. An error carries it too |
+
+With `stale=1` it is an error only when there is no picture at all. Without
+it, a picture older than a minute and one of an offline camera are errors,
+as they always were. `GET /api/cameras?stale=1` likewise answers with the
+last list while the NVR is unreachable; `console` then has `ok` false, the
+`cause`, and `since` when. Pictures are kept in memory only, 64 MiB at most.
 
 The live route starts a relay on its first request: the gateway pulls the
 camera's RTSPS stream from the NVR and repackages it, without transcoding,
-as HLS with segments of about a second, so a player is two to five seconds
-behind the camera. The relay stops once nothing has asked for it for
+as HLS. Its segments are half a second long, a quarter in the first second,
+and most do not begin with a keyframe. A player therefore has something to
+play a second after the first keyframe and is about two seconds behind the
+camera, not several keyframe intervals. How long a new stream takes is mostly
+the wait for that keyframe: up to five seconds with many cameras. One that is
+already running is there at once, up to six seconds behind. Each
+`index.m3u8` names a list of its own that begins at a keyframe. A segment that
+is no longer kept answers 410: the player fell behind and should open the
+stream again. Every start is logged with what it waited for (`address_ms`,
+`handshake_ms`, `keyframe_ms`). The addresses of cameras whose pictures are
+asked for are fetched ahead, after the pictures, and kept for an hour. The relay stops once nothing has asked for it for
 `idle_timeout_seconds`, and all relays stop with the gateway. The video is
 H.264 or H.265 as the camera sends it.
+
+Each quality of a camera is a relay of its own and counts for `max_streams`.
+A client that goes from one to the other without a gap has both for a
+moment, and should stop asking for the one it left. At the cap, a relay that
+nobody has asked for in eight seconds makes room for a new one; when every
+relay is being watched the answer is 503, and a client that wanted a better
+quality keeps the one it has.
 
 The camera's sound is relayed with it when the camera sends AAC or Opus
 (AAC is preferred when it sends both). Other audio codecs (G.711, for one)
@@ -2250,6 +2302,10 @@ a live view muted.
 | 502 | The NVR did not answer, or the stream ended |
 | 503 | Cameras are off in this gateway, the gateway is stopping, or `max_streams` relays are already running (`Retry-After`) |
 
+The body names what went wrong in a sentence of the gateway's own: the NVR
+answered too late, refused the key, limits requests, answered with an error
+or sent no usable picture.
+
 A token goes in the `Authorization` header, never in the address. A player
 that cannot set headers on its own requests (AVPlayer among them) has to
 fetch through the client's own HTTP stack.
@@ -2262,7 +2318,106 @@ is attached. A client without the capability shows the node as an unknown
 type. The agent places a camera with the node directly or with the UniFi
 tool: `action=cameras` lists them, `action=show` with `camera` (id or name)
 and `target` `chat` (the default) or `tile` puts one on the canvas or the
-home screen.
+home screen. With `camera` `all`, or several separated by commas, it puts a
+`camera_wall` there.
+
+#### Camera wall
+
+A `camera_wall` node is several cameras in one mosaic, one of them large.
+
+```json
+{"type": "camera_wall", "cameras": [{"camera": "cam0000000000000000000001", "label": "Front door"}, {"camera": "cam0000000000000000000002"}], "lead": "cam0000000000000000000001"}
+```
+
+| Property | | |
+|---|---|---|
+| `cameras` | optional | Up to 32 cameras: `camera` (the id) and `label` (a caption instead of the camera's name). Left out: every camera |
+| `lead` | optional | The camera that stays large. Without it, that is the one with the latest `last_detection`, and the first one while there is none |
+| `refresh_seconds` | optional | As for `camera` |
+
+A client draws it by declaring `cameras.wall.v1`, which the gateway lists in
+`gateway_info.supports` wherever it lists `cameras.v1`. Any other client is
+sent a two-column `grid` of `camera` nodes in its place, the pinned lead
+first. The client should hold a lead for at least 30 seconds before it
+follows a newer detection. Members see it under the same rule as a `camera`
+node.
+
+#### Detections
+
+The gateway stores what the console's event feed says the cameras
+recognized, in `gateway.db`: camera, kind, start and end. The kinds are
+`person` (faces too), `vehicle` (licence plates too), `animal` and
+`package`. For each it takes one still a moment after it began, through the
+same queue as every other picture; while the console limits requests the
+still is skipped and the detection kept. Stills are JPEGs, 1280 pixels wide at
+most, under `<data_dir>/camera-stills` (directory 0700, files 0600), a
+directory the agent's file tools refuse.
+
+| Config (`cameras`) | |
+|---|---|
+| `detection_days` | How long both are kept, 1 to 365 days (default 30) |
+| `stills_mb` | Room for the stills (default 1024). The oldest go first, their detections stay |
+| `no_stills` | Detections without stills |
+| `no_detections` | Store nothing |
+
+The housekeeping task `camera_detections_retention` deletes what is over
+those limits once a day (docs/housekeeping.md). Backups hold the
+detections, as part of `gateway.db`, and leave the stills out: they are
+large, private and short-lived.
+
+| Route | Response |
+|---|---|
+| `GET /api/cameras/detections` | `{"detections": [...], "next", "watched": [{"from", "to"}], "listening", "from", "to", "now", "days"}`, newest first |
+| `GET /api/cameras/detections/<id>/still` | The JPEG, `width` as for a snapshot. 404 when there is none |
+
+Query of the list: `from` and `to` (Unix milliseconds; without them the last
+24 hours) find every detection that overlaps the period; `camera` and `kind`
+take several, separated by commas; `limit` is 200 unless given, 1000 at
+most; `before` takes the `next` of the page before. `next` is left out on
+the last page. Times in the answer are Unix milliseconds.
+
+```json
+{"id": 41, "camera": "cam0000000000000000000001", "kind": "person", "kinds": ["person", "vehicle"], "start": 1767000000000, "end": 1767000012000, "still": true}
+```
+
+One console event is one detection, whatever kinds it names: `kinds` has all
+of them, `kind` the first in the order above. `end` is left out while it is
+under way. `end_unknown` says that the gateway lost the feed, or stopped,
+before it heard the end: `end` is then when it last listened.
+
+`watched` are the periods within `from` and `to` in which the gateway was
+listening, or whose events it read from the console later (Recorded video,
+below). It cannot know what happened outside them, so a client shows
+those as not recorded, never as quiet.
+
+A client declares `cameras.events.v1`. The gateway lists it in
+`gateway_info.supports` while it stores detections, for the owner and for a
+member with the recordings switch, and sends each of those connections a
+frame when a detection is new or changed, or when it began or stopped
+listening:
+
+```json
+{"type": "camera_event", "detection": {"id": 41, "camera": "...", "kind": "person", "kinds": ["person"], "start": 1767000000000, "still": false}}
+{"type": "camera_event", "listening": false}
+```
+
+Frames are not repeated: after a reconnect the client asks for the list
+again.
+
+A `camera_timeline` node is a day of detections, a lane per camera:
+
+```json
+{"type": "camera_timeline", "cameras": [{"camera": "cam0000000000000000000001", "label": "Front door"}], "kinds": ["person", "vehicle"]}
+```
+
+| Property | | |
+|---|---|---|
+| `cameras` | optional | As for `camera_wall`. Left out: every camera |
+| `kinds` | optional | The kinds to show at first. Left out: all four |
+
+A client that did not declare `cameras.events.v1` is sent a line of text in
+its place. The UniFi tool puts one there with `action=show`,
+`view=timeline`.
 
 Cameras are the owner's, and security devices: an automation token is
 always refused, and so is a household member unless the owner turns the
@@ -2274,8 +2429,8 @@ conduit member set <name> --cameras on|off
 
 It is off for every member until then, `conduit member list` shows it, and
 a guest can never have it. No home entity or area grant covers a camera;
-this switch is the only way. With it on, the member's token is served all
-three routes (every camera the gateway relays, with sound), the member's
+this switch is the only way. With it on, the member's token is served the
+list, the snapshots and the live views (every camera the gateway relays, with sound), the member's
 `gateway_info.supports` lists `cameras.v1`, and a `camera` node is drawn on
 the owner's shared tiles and on the member's own home screen. Without it
 the routes answer 403 and the node is shown as "Unavailable".
@@ -2285,6 +2440,18 @@ disabling the member, refuses their next still and the next file of a live
 view they have open, within a second or two; `gateway_info` and their home
 screen are sent again without cameras. The relay itself runs on until it is
 idle.
+
+Looking back is a second switch, off until the owner turns it on, and only
+of use with the first:
+
+```
+conduit member set <name> --recordings on|off
+```
+
+Without it the detections routes answer 403, `cameras.events.v1` is not
+offered and a `camera_timeline` node is shown as "Unavailable", while live
+views and current pictures work as before. The first page of each look back
+is logged like a live view, with `action` `detections`.
 
 Members share `max_streams` with the owner but leave one stream free: a
 member cannot start the last one (with `max_streams` 1 there is nothing to
@@ -2305,6 +2472,88 @@ Configuration is the [`cameras`](../CONFIG.md#cameras) section. The first
 live view of a camera may create an RTSPS stream for it on the NVR (the
 integration API has no stream until one is asked for); the gateway logs
 when it does.
+
+#### Recorded video
+
+The gateway plays what the console recorded. The integration API has no
+recorded video, so this uses the console's own, undocumented API with a
+local user of its own. Without that user everything else works and nothing
+here is offered; when a console update changes that API, only this stops,
+and the `cameras` line of `GET /api/status` says so.
+
+1. On the console, add a local user that may only view, without a second
+   factor.
+2. Put its password in the gateway's `secrets_file`, such as
+   `UNVR_PASSWORD='...'`, and set `cameras.username` and `cameras.password`
+   (`"${UNVR_PASSWORD}"`). Keep the single quotes: without them systemd, a
+   shell and the gateway read a backslash, `$` or `#` differently, and
+   `conduit cameras probe` may sign in where the service is refused. Write no
+   `export` in front: the gateway and systemd skip such a line.
+3. Restart the gateway. `gateway_info.supports` then lists
+   `cameras.footage.v1` wherever it lists `cameras.events.v1`: for the
+   owner, and for a member with the recordings switch.
+
+The gateway keeps one session. A sign-in the console refuses is tried
+again only after 15 minutes, then ever more rarely; requests share the pace
+of the other camera requests, those of a person waiting first.
+
+| Route | |
+|---|---|
+| `GET /api/cameras/footage` | `{"state": "ok", "cameras": [{"id": "...", "from": 1767000000000, "always": true, "gaps": [{"from": ..., "to": ...}]}], "now": ..., "max_clip_ms": 300000}`. `from` is the oldest recording (0: none), `always` whether the camera records all the time, `gaps` what playback found missing. `state` is `ok`, `refused` (the console does not take the sign-in), `no_right` (it takes it, but the user may not see the cameras), `no_answer` or `unreadable`. A client takes a value it does not know for `no_answer`. One recording, size or picture the user may not see changes none of this: that request alone answers 403 |
+| `POST /api/cameras/<id>/footage/play` | Starts a stream at a moment: `{"at": 1767000000000, "quality": "medium", "client": "a1b2"}`. `quality` is `high` (full size), `medium` or `low`; a console without smaller sizes gives the full one. `client` names the viewer: its new stream replaces its last one |
+| `GET /api/cameras/<id>/footage/play/<session>/index.m3u8` | The stream, HLS with fMP4 segments, and the files it names |
+| `DELETE /api/cameras/<id>/footage/play/<session>` | Ends it. It also ends 45 seconds after its last request (then 410) |
+| `GET /api/cameras/<id>/footage/still?at=<ms>&width=640&client=a1b2` | A JPEG of that second, 320, 640 or 1280 wide. A newer request of the same `client` ends one that still waits with 409, so a client may ask while somebody scrubs |
+| `GET /api/cameras/<id>/footage/still?at=<ms>&strip=1` | A small JPEG (320 wide) of the quarter of an hour that `at` is in, for something to show at once while somebody scrubs; `X-Camera-Captured-At` is its moment. Offered where the list has `strip_ms`, their distance. It gives way to every other camera request and may take many seconds the first time, so ask for one after the other. The gateway keeps them under `camera-stills/strip`, which backups leave out, for as long as the detections and no longer than the recording |
+| `GET /api/cameras/<id>/footage/clip?from=<ms>&to=<ms>&quality=high` | The recording of up to 5 minutes as one MP4, its index first. It begins at the keyframe before `from`; `X-Camera-Captured-At` is when |
+
+`play` answers once the first pictures are there:
+
+```json
+{"session": "...", "asked": 1767000000000, "start": 1767000000000, "skip": 1.4,
+ "accuracy_ms": 250, "width": 3840, "height": 2160, "codec": "h264", "audio": true}
+```
+
+`start` is later than `asked` when nothing was recorded then: the stream
+goes on at the next recording. `skip` is where `start` lies in the stream,
+in seconds: it begins at the keyframe before. The client seeks there before
+it shows anything (AVPlayer does not start a list that goes on and has
+`EXT-X-START`), and only then plays faster than 1x. Each segment carries `EXT-X-PROGRAM-DATE-TIME`, the clock
+time of its first picture; a period without a recording is an
+`EXT-X-DISCONTINUITY` after which that time has moved on. The playlist is a
+window of about 45 seconds that moves with the viewer: a step beyond it is a
+new `play`. 404 means nothing was recorded there or later, 425 that the
+moment is less than about 12 seconds ago.
+
+The stream is made of short exports, remuxed without transcoding. An export
+starts at the keyframe before the time asked for and its file does not say
+when that was. The pictures it repeats from the one before are found by
+comparing them, so joins lose and repeat nothing. The clock time is an
+estimate: a file that is longer than asked is taken to have begun that much
+early, which each join then confirms or corrects. `accuracy_ms` is how far it
+may be off until then. At most four streams run at once, and nothing is kept
+on disk; a clip waits in a temporary file while it is sent.
+
+With the user set, the gateway also reads the console's past events, back to
+the oldest recording or `detection_days`, slowly and once: the periods it
+was not listening in then count as `watched`. The picture of such a
+detection is the console's own, fetched when somebody first looks at it.
+
+A member's stream and saved clip are logged like a live view, with `action`
+`play` and `clip`.
+
+`conduit cameras probe` measures what a console gives. The owner runs it on
+the server; it is refused from the agent's shell. It signs in once and asks,
+one request every two seconds and at most 18, for the cameras, the events of
+the last 24 hours, 5 stills from the past, 3 exports of 10 seconds, and then
+the export after the first one, one in a smaller size, a time-lapse and the
+picture of a detection. For each it prints the status, the time to the first
+byte and in all, the size, and the codec, resolution, length and start the
+file states, and how the two exports join. Cameras are numbered in the
+order of `GET /api/cameras`; the report holds no name, address or token.
+Nothing is written to disk, unless `--save DIR` is given: then the stills
+and clips can be opened and the clock in the picture compared with the time
+asked for.
 
 ### Split-flap boards
 

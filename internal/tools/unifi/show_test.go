@@ -113,6 +113,46 @@ func TestShowAsAHomeTile(t *testing.T) {
 	}
 }
 
+func TestShowSeveralCamerasAsOneTile(t *testing.T) {
+	tool, _, hub := showTool(t)
+	res := run(t, tool, ownerTurn(), map[string]interface{}{"action": "show", "camera": "all", "target": "tile"})
+	if !res.Success || res.Data["widget_id"] != "cameras" {
+		t.Fatalf("all: %v %s", res.Data, res.Content)
+	}
+	op, err := hub.HomeSnapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if home, _ := json.Marshal(op); !strings.Contains(string(home), `"type":"camera_wall"`) || strings.Contains(string(home), `"cameras":[`) {
+		t.Fatalf("home = %s", home)
+	}
+	res = run(t, tool, ownerTurn(), map[string]interface{}{"action": "show", "camera": "Driveway, front door", "lead": "Front Door"})
+	snap, _ := json.Marshal(hub.Store().Snapshot("ws_test_session"))
+	if !res.Success || !strings.Contains(string(snap), `"lead":"cam0000000000000000000001"`) || !strings.Contains(string(snap), `{"camera":"cam0000000000000000000002"}`) {
+		t.Fatalf("list: %s\n%s", res.Content, snap)
+	}
+	if res = run(t, tool, ownerTurn(), map[string]interface{}{"action": "show", "camera": "Driveway, Garage"}); res.Success || !strings.Contains(res.Content+res.Error, "Garage") {
+		t.Fatalf("an unknown camera in the list: %s", res.Content)
+	}
+}
+
+func TestShowTheTimeline(t *testing.T) {
+	tool, _, hub := showTool(t)
+	res := run(t, tool, ownerTurn(), map[string]interface{}{"action": "show", "view": "timeline"})
+	snap, _ := json.Marshal(hub.Store().Snapshot("ws_test_session"))
+	if !res.Success || !strings.Contains(string(snap), `"type":"camera_timeline"`) || strings.Contains(string(snap), `"cameras"`) {
+		t.Fatalf("every camera: %s %s", res.Content, snap)
+	}
+	res = run(t, tool, ownerTurn(), map[string]interface{}{"action": "show", "view": "timeline", "camera": "driveway"})
+	snap, _ = json.Marshal(hub.Store().Snapshot("ws_test_session"))
+	if !res.Success || !strings.Contains(string(snap), `"camera":"cam0000000000000000000002"`) {
+		t.Fatalf("one camera: %s %s", res.Content, snap)
+	}
+	if res = run(t, tool, ownerTurn(), map[string]interface{}{"action": "show", "view": "film"}); res.Success {
+		t.Fatal("an unknown view was shown")
+	}
+}
+
 func TestShowRefusals(t *testing.T) {
 	tool, cams, _ := showTool(t)
 	member, err := principal.Member("m_kid")

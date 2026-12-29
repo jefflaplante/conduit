@@ -8,7 +8,9 @@ import (
 	"io"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
 
 	"conduit/internal/httpsafe"
 )
@@ -39,11 +41,15 @@ func (p *protect) do(ctx context.Context, method, path string, body []byte, acce
 	}
 	resp, err := p.http.Do(req)
 	if err != nil {
+		ended := ctx.Err() // before cancel, which would make every failure a cancelled one
 		cancel()
-		if ctx.Err() != nil && ctx.Err() != context.DeadlineExceeded {
-			return nil, ctx.Err()
+		if ended != nil && ended != context.DeadlineExceeded {
+			return nil, ended
 		}
-		return nil, fmt.Errorf("%w: request failed", ErrUpstream)
+		if isTimeout(err) {
+			return nil, &fault{cause: CauseTimeout, detail: "no answer in time"}
+		}
+		return nil, &fault{cause: CauseOther, detail: "request failed"}
 	}
 	resp.Body = &cancelBody{ReadCloser: resp.Body, cancel: cancel}
 	return resp, nil
@@ -61,14 +67,30 @@ func (b *cancelBody) Close() error {
 }
 
 func statusError(resp *http.Response) error {
-	switch resp.StatusCode {
-	case http.StatusNotFound:
+	switch code := resp.StatusCode; {
+	case code == http.StatusNotFound:
 		return ErrNotFound
-	case http.StatusUnauthorized, http.StatusForbidden:
-		return fmt.Errorf("%w: the API key was refused (status %d)", ErrUpstream, resp.StatusCode)
+	case code == http.StatusUnauthorized || code == http.StatusForbidden:
+		return &fault{cause: CauseAuth, status: code, detail: "the API key was refused"}
+	case code == http.StatusTooManyRequests:
+		return &fault{cause: CauseRateLimited, status: code, detail: "too many requests", retryAfter: retryAfter(resp.Header.Get("Retry-After"), time.Now()), limits: limitHeaders(resp.Header)}
+	case code >= 500:
+		return &fault{cause: CauseServerError, status: code, detail: "server error"}
 	default:
-		return fmt.Errorf("%w: status %d", ErrUpstream, resp.StatusCode)
+		return &fault{cause: CauseOther, status: code, detail: "unexpected status"}
 	}
+}
+
+// retryAfter reads a Retry-After header: seconds or a date. 0 is no word.
+func retryAfter(v string, now time.Time) time.Duration {
+	v = strings.TrimSpace(v)
+	if n, err := strconv.Atoi(v); err == nil && n > 0 {
+		return time.Duration(min(n, 3600)) * time.Second
+	}
+	if t, err := http.ParseTime(v); err == nil && t.After(now) {
+		return t.Sub(now)
+	}
+	return 0
 }
 
 func (p *protect) cameras(ctx context.Context) ([]Camera, error) {
@@ -130,67 +152,73 @@ func cleanName(raw json.RawMessage) string {
 }
 
 func (p *protect) snapshot(ctx context.Context, id string) ([]byte, error) {
-	resp, err := p.do(ctx, http.MethodGet, "/cameras/"+id+"/snapshot", nil, "image/jpeg")
+	return p.picture(ctx, "/cameras/"+id+"/snapshot")
+}
+
+// sharpSnapshot is a snapshot in 1080p or more. Not every camera has one.
+func (p *protect) sharpSnapshot(ctx context.Context, id string) ([]byte, error) {
+	return p.picture(ctx, "/cameras/"+id+"/snapshot?highQuality=true")
+}
+
+func (p *protect) picture(ctx context.Context, path string) ([]byte, error) {
+	resp, err := p.do(ctx, http.MethodGet, path, nil, "image/jpeg")
 	if err != nil {
 		return nil, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		if resp.StatusCode >= 500 || resp.StatusCode == http.StatusBadRequest {
-			// The NVR answers a snapshot of a disconnected camera this way.
-			return nil, fmt.Errorf("%w (status %d)", ErrOffline, resp.StatusCode)
-		}
+		// Whatever the status, it does not say the camera is disconnected:
+		// only the camera list does.
 		return nil, statusError(resp)
 	}
 	data, err := httpsafe.ReadLimited(resp.Body, snapshotLimit)
 	if err != nil {
-		return nil, fmt.Errorf("%w: unreadable snapshot", ErrUpstream)
+		if ctx.Err() == context.Canceled {
+			return nil, ctx.Err()
+		}
+		if isTimeout(err) {
+			return nil, &fault{cause: CauseTimeout, detail: "the picture did not arrive in time"}
+		}
+		return nil, &fault{cause: CauseBadPicture, detail: "unreadable snapshot"}
 	}
 	// JPEG magic: nothing else is ever passed on as a picture.
 	if len(data) < 3 || data[0] != 0xFF || data[1] != 0xD8 || data[2] != 0xFF {
-		return nil, fmt.Errorf("%w: the snapshot is not a JPEG", ErrUpstream)
+		return nil, &fault{cause: CauseBadPicture, detail: "the snapshot is not a JPEG"}
 	}
 	return data, nil
 }
 
-// streamURL returns the camera's RTSPS address for quality. The NVR keeps
-// such streams once made, so one is created only when none exists yet;
-// created says so.
-func (p *protect) streamURL(ctx context.Context, id, quality string) (url string, created bool, err error) {
-	read := func(resp *http.Response) (string, error) {
-		defer resp.Body.Close()
-		if resp.StatusCode != http.StatusOK {
-			return "", statusError(resp)
-		}
-		var m map[string]*string
-		if err := json.NewDecoder(httpsafe.LimitReader(resp.Body, httpsafe.APIBodyLimit)).Decode(&m); err != nil {
-			return "", fmt.Errorf("%w: unreadable stream list", ErrUpstream)
-		}
-		if v := m[quality]; v != nil {
-			return *v, nil
-		}
-		return "", nil
-	}
-	resp, err := p.do(ctx, http.MethodGet, "/cameras/"+id+"/rtsps-stream", nil, "application/json")
+// streamURLs returns the camera's RTSPS addresses by quality, as far as the
+// NVR has made any.
+func (p *protect) streamURLs(ctx context.Context, id string) (map[string]string, error) {
+	return p.streams(ctx, http.MethodGet, id, nil)
+}
+
+// createStream has the NVR make the camera's stream in quality. It keeps
+// such streams once made.
+func (p *protect) createStream(ctx context.Context, id, quality string) (map[string]string, error) {
+	body, _ := json.Marshal(map[string][]string{"qualities": {quality}})
+	return p.streams(ctx, http.MethodPost, id, body)
+}
+
+func (p *protect) streams(ctx context.Context, method, id string, body []byte) (map[string]string, error) {
+	resp, err := p.do(ctx, method, "/cameras/"+id+"/rtsps-stream", body, "application/json")
 	if err != nil {
-		return "", false, err
+		return nil, err
 	}
-	if url, err = read(resp); err != nil {
-		return "", false, err
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, statusError(resp)
 	}
-	if url == "" {
-		body, _ := json.Marshal(map[string][]string{"qualities": {quality}})
-		resp, err = p.do(ctx, http.MethodPost, "/cameras/"+id+"/rtsps-stream", body, "application/json")
-		if err != nil {
-			return "", false, err
+	var m map[string]*string
+	if err := json.NewDecoder(httpsafe.LimitReader(resp.Body, httpsafe.APIBodyLimit)).Decode(&m); err != nil {
+		return nil, fmt.Errorf("%w: unreadable stream list", ErrUpstream)
+	}
+	out := map[string]string{}
+	for q, v := range m {
+		if v != nil && (strings.HasPrefix(*v, "rtsps://") || strings.HasPrefix(*v, "rtsp://")) {
+			out[q] = *v
 		}
-		if url, err = read(resp); err != nil {
-			return "", false, err
-		}
-		created = true
 	}
-	if !strings.HasPrefix(url, "rtsps://") && !strings.HasPrefix(url, "rtsp://") {
-		return "", false, fmt.Errorf("%w: no stream address for quality %s", ErrUpstream, quality)
-	}
-	return url, created, nil
+	return out, nil
 }

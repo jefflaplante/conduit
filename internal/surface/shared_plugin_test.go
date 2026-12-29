@@ -98,6 +98,8 @@ const busyScene = `{"type":"stack","id":"HIDDEN-root","href":"https://example.co
  {"type":"text","value":"DRAWN-text","style":{"x":"HIDDEN"},"added_later":{"x":"HIDDEN"}},
  {"type":"entity","entity":"light.hidden_lamp","label":"HIDDEN"},
  {"type":"camera","camera":"HIDDENcam","label":"HIDDEN"},
+ {"type":"camera_wall","cameras":[{"camera":"HIDDENcam","label":"HIDDEN"}],"lead":"HIDDENcam"},
+ {"type":"camera_timeline","cameras":[{"camera":"HIDDENcam","label":"HIDDEN"}]},
  {"type":"acme_card","value":"HIDDEN"}
 ]}`
 
@@ -137,8 +139,13 @@ func TestPluginViewForMemberKeepsOnlyWhatIsDrawn(t *testing.T) {
 	if edges := asObjects(findType(out, "graph")["edges"]); len(edges) != 1 || edges[0]["from"] != "r1" || edges[0]["to"] != "r2" {
 		t.Errorf("edges = %v", edges)
 	}
-	if n := strings.Count(got, UnavailableText); n != 3 { // the device, the camera, the unknown node
-		t.Errorf("%d nodes are unavailable, want 3", n)
+	if n := strings.Count(got, UnavailableText); n != 5 { // the device, the three camera nodes, the unknown node
+		t.Errorf("%d nodes are unavailable, want 5", n)
+	}
+	// The cameras switch alone shows no recordings.
+	cams, _ := json.Marshal(PluginViewForMember(root, func(id string) bool { return id == PluginTileGrant || id == CameraGrant }))
+	if !strings.Contains(string(cams), "camera_wall") || strings.Contains(string(cams), "camera_timeline") {
+		t.Errorf("cameras without recordings: %s", cams)
 	}
 	// Granted devices and cameras show, by the same rules as elsewhere.
 	all, _ := json.Marshal(PluginViewForMember(root, func(string) bool { return true }))

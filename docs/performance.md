@@ -46,6 +46,7 @@ Durations are in seconds. `outcome` is `ok`, `error` or `cancelled`.
 | What do devices ask plugins? | `conduit_plugin_query_total` (a query the device abandoned is not counted) | `result` (the same values as `conduit_plugin_ingest_total`) |
 | What do plugins read of each other? | `conduit_plugin_peer_total` | `peer_result`: ok, cached, not_allowed, not_found, timeout, too_large, failed |
 | How long do pictures take? | `conduit_media_get_duration_seconds`, `conduit_media_get_bytes_total`, `conduit_camera_snapshot_duration_seconds` | `outcome` on the durations |
+| Why does a camera show no picture? | `conduit_camera_snapshots_total` | `cause`: `ok`, `rate_limited`, `timeout`, `auth`, `offline`, `server_error`, `bad_picture`, `other`. One count per request to the camera system |
 
 Is a slow history page the gateway or the path to the client? Compare the
 client's own time for the page (request sent to page shown) with

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"conduit/internal/camera/detections"
 	"conduit/internal/config"
 	"conduit/internal/datadir"
 	"conduit/internal/housekeeping"
@@ -210,6 +211,7 @@ func (e HousekeepingEnv) Families() []housekeeping.FamilySpec {
 		out = append(out,
 			housekeeping.FamilySpec{Name: "logs", Path: filepath.Join(root, "logs")},
 			housekeeping.FamilySpec{Name: "media", Path: filepath.Join(root, "media")},
+			housekeeping.FamilySpec{Name: "camera_stills", Path: filepath.Join(root, detections.DirName)},
 			housekeeping.FamilySpec{Name: "surface", Path: filepath.Join(root, "surface")},
 			housekeeping.FamilySpec{Name: "members_files", Path: filepath.Join(root, "members"), Match: notDatabaseFile},
 		)

@@ -165,14 +165,13 @@ func onOff(b bool) string {
 // memberSetCmd is `conduit member set <name>`: the on/off switches here and
 // the limits (member_limits.go).
 func memberSetCmd() *cobra.Command {
-	var memory, sharing, home, cameras, plugins string
+	var memory, sharing, home, cameras, recordings, plugins string
 	var limits memberLimitFlags
 	cmd := &cobra.Command{
 		Use:   "set <name>",
 		Short: "Change a member's settings and limits",
 		Long: `Change a member's settings (--memory, --sharing, --home, --cameras,
---plugins) and
-limits (--model, --models, --daily-usd, --monthly-usd, --turns-per-hour,
+--recordings, --plugins) and limits (--model, --models, --daily-usd, --monthly-usd, --turns-per-hour,
 --web-searches). A limit set to "default" follows Conduit's default again.
 Everything given is checked before anything is saved, and the running
 gateway uses it from the member's next turn. "conduit member show <name>"
@@ -182,22 +181,29 @@ prints the limits and what the member has used.
 provider and a price. When it cannot be used, their turns are refused; the
 gateway never answers them on another model instead.
 
+--recordings lets a member who has the cameras also look back at what they
+detected; without --cameras it does nothing.
+
 --plugins replaces the list of plugins they may use, from those whose
 config entry lets members in ("members": "shared" or "own"; docs/plugins.md,
 "Household members"). A plugin with "member_consent" starts for them only
 after they have accepted its notice themselves, by sending /plugins in
 their own chat. Taking a plugin off stops it and deletes nothing.`,
-		Example: "  conduit member set ana --memory off\n  conduit member set ana --sharing on\n  conduit member set ana --home on\n  conduit member set ana --cameras on\n  conduit member set ana --plugins fuel,weather\n  conduit member set ana --model anthropic/claude-haiku-4-5 --daily-usd 1\n  conduit member set ana --model default --daily-usd default",
+		Example: "  conduit member set ana --memory off\n  conduit member set ana --sharing on\n  conduit member set ana --home on\n  conduit member set ana --cameras on --recordings on\n  conduit member set ana --plugins fuel,weather\n  conduit member set ana --model anthropic/claude-haiku-4-5 --daily-usd 1\n  conduit member set ana --model default --daily-usd default",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id, err := members.IDFromSlug(args[0])
 			if err != nil {
 				return err
 			}
-			if memory == "" && sharing == "" && home == "" && cameras == "" && !cmd.Flags().Changed("plugins") && !limits.given() {
+			if memory == "" && sharing == "" && home == "" && cameras == "" && recordings == "" && !cmd.Flags().Changed("plugins") && !limits.given() {
 				return errNoMemberSetting
 			}
 			camOn, err := parseOnOff("--cameras", cameras)
+			if err != nil {
+				return err
+			}
+			recOn, err := parseOnOff("--recordings", recordings)
 			if err != nil {
 				return err
 			}
@@ -249,6 +255,11 @@ their own chat. Taking a plugin off stops it and deletes nothing.`,
 					return err
 				}
 			}
+			if recordings != "" {
+				if err := f.SetRecordings(id, recOn); err != nil {
+					return err
+				}
+			}
 			if err := members.Save(path, f); err != nil {
 				return err
 			}
@@ -257,6 +268,17 @@ their own chat. Taking a plugin off stops it and deletes nothing.`,
 			}
 			for _, n := range pluginNotes {
 				fmt.Fprintln(out, n)
+			}
+			if recordings != "" {
+				m, _ := f.Get(id)
+				switch {
+				case m.RecordingsOn():
+					fmt.Fprintf(out, "Recordings on for %s: they can look back at what the cameras detected, with a still of each.\n", id)
+				case recOn:
+					fmt.Fprintf(out, "Recordings on for %s, but their cameras are off, so they see neither: `conduit member set %s --cameras on`.\n", id, strings.TrimPrefix(id, "m_"))
+				default:
+					fmt.Fprintf(out, "Recordings off for %s: their next look back is refused. What the cameras switch allows is unchanged.\n", id)
+				}
 			}
 			if cameras != "" {
 				if camOn {
@@ -293,6 +315,7 @@ their own chat. Taking a plugin off stops it and deletes nothing.`,
 	cmd.Flags().StringVar(&sharing, "sharing", "", "on or off")
 	cmd.Flags().StringVar(&cameras, "cameras", "", "on or off: the owner's cameras (stills and live view) in their app; never for a guest")
 	cmd.Flags().StringVar(&plugins, "plugins", "", "the plugins they may use, comma separated, or none; never for a guest")
+	cmd.Flags().StringVar(&recordings, "recordings", "", "on or off: looking back at what the cameras detected, on top of --cameras; never for a guest")
 	cmd.Flags().StringVar(&home, "home", "", "on or off: their own home screen, the owner's shared tiles and the devices granted to them")
 	return cmd
 }
@@ -323,11 +346,11 @@ func memberListCmd() *cobra.Command {
 				return nil
 			}
 			w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-			fmt.Fprintln(w, "ID\tNAME\tKIND\tSTATUS\tMEMORY\tSHARING\tHOME\tCAMERAS\tPLUGINS\tCREATED")
+			fmt.Fprintln(w, "ID\tNAME\tKIND\tSTATUS\tMEMORY\tSHARING\tHOME\tCAMERAS\tRECORDINGS\tPLUGINS\tCREATED")
 			now := time.Now()
 			for _, m := range f.Members {
-				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", m.ID, m.DisplayName, m.Kind, memberStatus(m, now), onOff(m.MemoryOn()),
-					onOff(m.Limits.Sharing), homeSummary(m), onOff(m.CamerasOn()), pluginSummary(m), m.CreatedAt.Format("2006-01-02"))
+				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", m.ID, m.DisplayName, m.Kind, memberStatus(m, now), onOff(m.MemoryOn()),
+					onOff(m.Limits.Sharing), homeSummary(m), onOff(m.CamerasOn()), onOff(m.RecordingsOn()), pluginSummary(m), m.CreatedAt.Format("2006-01-02"))
 			}
 			return w.Flush()
 		},

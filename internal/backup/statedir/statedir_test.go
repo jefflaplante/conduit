@@ -475,3 +475,22 @@ func TestIsSQLite(t *testing.T) {
 		t.Errorf("missing: %v %v", ok, err)
 	}
 }
+
+// Camera stills stay out, whichever switches are set; a directory of the
+// same name further down is ordinary data.
+func TestScan_CameraStills(t *testing.T) {
+	root := t.TempDir()
+	write(t, filepath.Join(root, "camera-stills", "1.jpg"), "x", 0o600)
+	write(t, filepath.Join(root, "media", "camera-stills", "a.png"), "x", 0o600)
+	plan, err := Scan(Options{Root: root, IncludeLogs: true, IncludePluginData: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := rels(plan)
+	if _, ok := got["camera-stills/1.jpg"]; ok || excluded(plan)["camera-stills/"] != ReasonStills {
+		t.Errorf("stills planned, or no reason given: %v", excluded(plan))
+	}
+	if _, ok := got["media/camera-stills/a.png"]; !ok {
+		t.Error("a deeper directory of the same name was left out")
+	}
+}

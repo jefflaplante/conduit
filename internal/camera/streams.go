@@ -27,6 +27,9 @@ type relayOptions struct {
 	Camera string
 	// NoAudio relays the picture only (config cameras.no_audio).
 	NoAudio bool
+	// For the log line that says what a start waited for.
+	Quality          string
+	Began, Addressed time.Time
 }
 
 type reserveKey struct{}
@@ -51,23 +54,34 @@ func reserveOf(ctx context.Context) int {
 // answer playlist requests.
 type relayStarter func(ctx context.Context, url string, opt relayOptions) (relay, error)
 
-// streams owns the live relays: one per camera, started by its first
-// viewer, stopped when idle, capped in number.
+// streamKey is what a relay carries: one camera in one quality.
+type streamKey struct{ camera, quality string }
+
+// leftAfter is how long a relay goes without a request before it counts as
+// left: a player asks for the playlist again every segment, and a segment is
+// as long as the camera's keyframe interval (five seconds at most). At the
+// cap such a relay makes room for a new viewer; otherwise it runs on for the
+// idle timeout.
+const leftAfter = 8 * time.Second
+
+// streams owns the live relays: one per camera and quality, started by its
+// first viewer, stopped when idle, capped in number.
 type streams struct {
 	ctx   context.Context
 	max   int
 	idle  time.Duration
 	log   *slog.Logger
-	start func(ctx context.Context, id string) (relay, error)
+	start func(ctx context.Context, key streamKey) (relay, error)
+	left  time.Duration // leftAfter
 
 	mu     sync.Mutex
-	m      map[string]*stream
+	m      map[streamKey]*stream
 	closed bool
 	wg     sync.WaitGroup
 }
 
 type stream struct {
-	id    string
+	key   streamKey
 	ready chan struct{} // closed once rl or err is set
 	rl    relay
 	err   error
@@ -81,17 +95,17 @@ type stream struct {
 }
 
 func newStreams(ctx context.Context, max int, idle time.Duration, log *slog.Logger,
-	start func(ctx context.Context, id string) (relay, error)) *streams {
-	s := &streams{ctx: ctx, max: max, idle: idle, log: log, start: start, m: map[string]*stream{}}
+	start func(ctx context.Context, key streamKey) (relay, error)) *streams {
+	s := &streams{ctx: ctx, max: max, idle: idle, left: leftAfter, log: log, start: start, m: map[streamKey]*stream{}}
 	s.wg.Add(1)
 	go s.janitor()
 	return s
 }
 
-// serve answers one request from the camera's relay, starting it when
+// serve answers one request from the key's relay, starting it when
 // there is none. The request counts as activity until it is answered.
-func (s *streams) serve(w http.ResponseWriter, r *http.Request, id string) error {
-	st, err := s.acquire(r.Context(), id)
+func (s *streams) serve(w http.ResponseWriter, r *http.Request, key streamKey) error {
+	st, err := s.acquire(r.Context(), key)
 	if err != nil {
 		return err
 	}
@@ -103,17 +117,17 @@ func (s *streams) serve(w http.ResponseWriter, r *http.Request, id string) error
 	return nil
 }
 
-// acquire returns the camera's stream with its relay running and one
+// acquire returns the key's stream with its relay running and one
 // request counted as active on it; the caller ends that request.
-func (s *streams) acquire(ctx context.Context, id string) (*stream, error) {
+func (s *streams) acquire(ctx context.Context, key streamKey) (*stream, error) {
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
 		return nil, ErrClosed
 	}
-	st := s.m[id]
+	st := s.m[key]
 	if st != nil && st.err != nil && time.Since(st.failedAt) >= failureHold {
-		delete(s.m, id)
+		delete(s.m, key)
 		st = nil
 	}
 	if st == nil {
@@ -123,13 +137,29 @@ func (s *streams) acquire(ctx context.Context, id string) (*stream, error) {
 		if limit < 1 {
 			limit = 1
 		}
-		if s.running() >= limit {
+		var left []relay
+		busy := false
+		for s.running() >= limit && !busy {
+			if rl := s.evict(); rl != nil {
+				left = append(left, rl)
+			} else {
+				busy = true
+			}
+		}
+		if len(left) > 0 {
+			go func() {
+				for _, rl := range left {
+					rl.Close() // its run goroutine logs the end
+				}
+			}()
+		}
+		if busy {
 			s.mu.Unlock()
 			return nil, ErrBusy
 		}
-		st = &stream{id: id, ready: make(chan struct{})}
+		st = &stream{key: key, ready: make(chan struct{})}
 		st.last.Store(time.Now().UnixNano())
-		s.m[id] = st
+		s.m[key] = st
 		s.wg.Add(1)
 		go s.run(st)
 	}
@@ -148,6 +178,31 @@ func (s *streams) acquire(ctx context.Context, id string) (*stream, error) {
 		return nil, st.err
 	}
 	return st, nil
+}
+
+// evict takes out the relay that was left longest ago and returns it for
+// the caller to close, or nil when somebody watches every one of them.
+// Caller holds mu.
+func (s *streams) evict() relay {
+	var oldest *stream
+	for _, st := range s.m {
+		select {
+		case <-st.ready:
+		default:
+			continue
+		}
+		if st.err != nil || st.active.Load() > 0 || time.Since(time.Unix(0, st.last.Load())) < s.left {
+			continue
+		}
+		if oldest == nil || st.last.Load() < oldest.last.Load() {
+			oldest = st
+		}
+	}
+	if oldest == nil {
+		return nil
+	}
+	delete(s.m, oldest.key)
+	return oldest.rl
 }
 
 // running counts entries that are starting or live. Caller holds mu.
@@ -176,7 +231,7 @@ func (s *streams) count() int {
 func (s *streams) run(st *stream) {
 	defer s.wg.Done()
 	ctx, cancel := context.WithTimeout(s.ctx, startTimeout)
-	rl, err := s.start(ctx, st.id)
+	rl, err := s.start(ctx, st.key)
 	cancel()
 
 	s.mu.Lock()
@@ -188,26 +243,26 @@ func (s *streams) run(st *stream) {
 		st.err, st.failedAt = err, time.Now()
 		close(st.ready)
 		s.mu.Unlock()
-		s.log.Warn("camera: live stream did not start", "camera", st.id, "error", publicError(err))
+		s.log.Warn("camera: live stream did not start", "camera", st.key.camera, "quality", st.key.quality, "error", publicError(err))
 		return
 	}
 	st.rl = rl
 	st.last.Store(time.Now().UnixNano())
 	close(st.ready)
 	s.mu.Unlock()
-	s.log.Info("camera: live stream started", "camera", st.id)
+	s.log.Info("camera: live stream started", "camera", st.key.camera, "quality", st.key.quality)
 
 	werr := rl.Wait()
 	rl.Close()
 	s.mu.Lock()
-	if s.m[st.id] == st {
-		delete(s.m, st.id)
+	if s.m[st.key] == st {
+		delete(s.m, st.key)
 	}
 	s.mu.Unlock()
 	if werr != nil {
-		s.log.Info("camera: live stream ended", "camera", st.id, "reason", "source closed")
+		s.log.Info("camera: live stream ended", "camera", st.key.camera, "quality", st.key.quality, "reason", "source closed")
 	} else {
-		s.log.Info("camera: live stream ended", "camera", st.id)
+		s.log.Info("camera: live stream ended", "camera", st.key.camera, "quality", st.key.quality)
 	}
 }
 
@@ -231,7 +286,7 @@ func (s *streams) janitor() {
 		case now := <-t.C:
 			var stop []relay
 			s.mu.Lock()
-			for id, st := range s.m {
+			for key, st := range s.m {
 				select {
 				case <-st.ready:
 				default:
@@ -239,12 +294,12 @@ func (s *streams) janitor() {
 				}
 				if st.err != nil {
 					if now.Sub(st.failedAt) >= failureHold {
-						delete(s.m, id)
+						delete(s.m, key)
 					}
 					continue
 				}
 				if st.active.Load() == 0 && now.Sub(time.Unix(0, st.last.Load())) >= s.idle {
-					delete(s.m, id)
+					delete(s.m, key)
 					stop = append(stop, st.rl)
 				}
 			}
@@ -262,13 +317,13 @@ func (s *streams) closeAll() {
 	s.mu.Lock()
 	s.closed = true
 	var stop []relay
-	for id, st := range s.m {
+	for key, st := range s.m {
 		select {
 		case <-st.ready:
 			if st.rl != nil {
 				stop = append(stop, st.rl)
 			}
-			delete(s.m, id)
+			delete(s.m, key)
 		default: // still starting: run sees closed and stops it
 		}
 	}

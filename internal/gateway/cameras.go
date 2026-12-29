@@ -5,11 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"conduit/internal/camera"
 	"conduit/internal/config"
+	"conduit/internal/hoststat"
 	"conduit/internal/members"
 	"conduit/internal/middleware"
 	"conduit/internal/monitoring"
@@ -22,8 +25,11 @@ import (
 // these routes with their device token and never talk to the NVR.
 //
 //	GET /api/cameras                       the camera list
-//	GET /api/cameras/<id>/snapshot         a fresh JPEG (cached about 2 s)
+//	GET /api/cameras/<id>/snapshot         the current JPEG (stale=1: or the last
+//	                                       good one; width=320|640|1280: smaller)
 //	GET /api/cameras/<id>/live/index.m3u8  live fMP4 HLS, started on demand
+//	GET /api/cameras/detections            what they recognized (camera_detections.go)
+//	GET /api/cameras/detections/<n>/still  a picture of one
 //
 // Owner tokens, and the tokens of household members the owner gave the
 // cameras switch (`conduit member set <name> --cameras on`; never a
@@ -58,6 +64,8 @@ func (g *Gateway) initCameras(cfg *config.Config) {
 	svc, err := camera.New(camera.Options{
 		URL:           c.URL,
 		APIKey:        c.APIKey,
+		Username:      c.Username,
+		Password:      c.Password,
 		InsecureTLS:   c.InsecureTLS,
 		CAFile:        c.CAFile,
 		Quality:       c.Quality,
@@ -75,6 +83,9 @@ func (g *Gateway) initCameras(cfg *config.Config) {
 		g.logger.Warn("cameras: certificate verification for the NVR is off (cameras.insecure_tls)")
 	}
 	g.cameras = svc
+	g.initDetections(cfg)
+	svc.WatchDetections()
+	g.initFootage()
 	g.logger.Info("cameras: relay ready", "quality", svc.Quality(), "max_streams", svc.MaxStreams())
 }
 
@@ -83,6 +94,9 @@ func (g *Gateway) initCameras(cfg *config.Config) {
 func (g *Gateway) stopCameras() {
 	if g.cameras != nil {
 		g.cameras.Close()
+		if g.detections != nil {
+			g.detections.Close() // after the feed: its last words are written
+		}
 	}
 }
 
@@ -101,7 +115,23 @@ func (g *Gateway) camerasGate(next http.Handler) http.Handler {
 		p := httpPrincipal(info)
 		switch {
 		case p.IsOwner():
+		case p.IsMember() && isDetections(r.URL.Path) && !g.memberRecordingsOn(p):
+			g.auditMember(members.Event{Event: members.EventCamera, Principal: p.ID, Channel: "http",
+				Action: "detections", Reason: "off"})
+			writeJSONError(w, http.StatusForbidden, "recordings are not available to this token")
+			return
+		case p.IsMember() && isFootage(r.URL.Path) && !g.memberRecordingsOn(p):
+			g.auditFootage(r, p, "off")
+			writeJSONError(w, http.StatusForbidden, "recordings are not available to this token")
+			return
 		case p.IsMember() && g.memberCamerasOn(p):
+			if isFootage(r.URL.Path) {
+				g.auditFootage(r, p, "ok")
+			}
+			if isDetections(r.URL.Path) && r.URL.Path == detectionsPath && r.URL.Query().Get("before") == "" {
+				g.auditMember(members.Event{Event: members.EventCamera, Principal: p.ID, Channel: "http",
+					Action: "detections", Reason: "ok"})
+			}
 			if isLivePlaylist(r.URL.Path) {
 				g.auditMember(members.Event{Event: members.EventCamera, Principal: p.ID, Channel: "http",
 					Action: "live", Item: cameraIDOf(r.URL.Path), Reason: "ok"})
@@ -140,7 +170,7 @@ func cameraParts(path string) []string {
 // cameraIDOf is the camera a route names ("" for the list, or for an id
 // that is not one: the audit log holds no text a member chose).
 func cameraIDOf(path string) string {
-	if parts := cameraParts(path); camera.ValidID(parts[0]) {
+	if parts := cameraParts(path); camera.ValidID(parts[0]) && !isDetections(path) && path != footagePath {
 		return parts[0]
 	}
 	return ""
@@ -149,15 +179,28 @@ func cameraIDOf(path string) string {
 // isLivePlaylist reports whether path opens a live view: the player asks
 // for index.m3u8 once, then for the media playlist and its segments.
 func isLivePlaylist(path string) bool {
-	parts := cameraParts(path)
-	return len(parts) == 3 && parts[1] == "live" && parts[2] == "index.m3u8"
+	_, file, ok := liveParts(cameraParts(path))
+	return ok && file == "index.m3u8"
+}
+
+// liveParts splits <id>/live/<file> and <id>/live/<quality>/<file>.
+// quality is "" in the first form: the configured one.
+func liveParts(parts []string) (quality, file string, ok bool) {
+	switch {
+	case len(parts) == 3 && parts[1] == "live":
+		file = parts[2]
+	case len(parts) == 4 && parts[1] == "live" && slices.Contains(camera.Qualities, parts[2]):
+		quality, file = parts[2], parts[3]
+	}
+	return quality, file, file != ""
 }
 
 func cameraAction(path string) string {
 	parts := cameraParts(path)
-	switch {
-	case len(parts) == 3 && parts[1] == "live":
+	if _, _, ok := liveParts(parts); ok {
 		return "live"
+	}
+	switch {
 	case len(parts) == 2 && parts[1] == "snapshot":
 		return "snapshot"
 	}
@@ -166,6 +209,10 @@ func cameraAction(path string) string {
 
 // handleCameras serves the three camera routes. It sits behind camerasGate.
 func (g *Gateway) handleCameras(w http.ResponseWriter, r *http.Request) {
+	if isFootage(r.URL.Path) {
+		g.handleFootage(w, r)
+		return
+	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
@@ -176,17 +223,29 @@ func (g *Gateway) handleCameras(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	parts := cameraParts(r.URL.Path)
+	quality, _, live := liveParts(parts)
 	switch {
+	case isDetections(r.URL.Path):
+		g.handleDetections(w, r, parts[1:])
 	case len(parts) == 1 && parts[0] == "":
-		list, err := svc.Cameras(r.Context())
+		ask := svc.LastCameras
+		if !staleOK(r) {
+			ask = func(ctx context.Context) ([]camera.Camera, camera.Console, error) {
+				list, err := svc.Cameras(ctx)
+				return list, camera.Console{OK: true}, err
+			}
+		}
+		list, console, err := ask(r.Context())
 		if err != nil {
 			g.cameraError(w, r, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]interface{}{"cameras": list})
+		writeJSON(w, http.StatusOK, map[string]interface{}{"cameras": list, "console": console})
 	case len(parts) == 2 && parts[1] == "snapshot":
 		start := time.Now()
-		data, err := svc.Snapshot(r.Context(), parts[0])
+		width, _ := strconv.Atoi(r.URL.Query().Get("width"))
+		p, err := svc.Picture(r.Context(), parts[0], camera.PictureOptions{AnyAge: staleOK(r), Width: width, Sharp: r.URL.Query().Get("quality") == "high"})
+		data := p.Data
 		monitoring.Perf().CameraSnapshotDuration.At(monitoring.OutcomeOf(err)).ObserveSince(start)
 		if err != nil {
 			g.cameraError(w, r, err)
@@ -197,18 +256,35 @@ func (g *Gateway) handleCameras(w http.ResponseWriter, r *http.Request) {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Cache-Control", "no-store")
 		h.Set("Content-Length", fmt.Sprint(len(data)))
+		h.Set(cameraStateHeader, p.State.String())
+		h.Set(cameraTakenHeader, strconv.FormatInt(p.At.UnixMilli(), 10))
+		h.Set(cameraAgeHeader, strconv.FormatInt(max(0, time.Since(p.At).Milliseconds()), 10))
 		w.WriteHeader(http.StatusOK)
 		if r.Method == http.MethodGet {
 			_, _ = w.Write(data)
 		}
-	case len(parts) == 3 && parts[1] == "live" && parts[2] != "":
+	case live:
 		// A playlist request may wait for the stream's first segment: that
 		// stays well inside the server's write timeout.
-		svc.ServeLive(w, r, parts[0])
+		svc.ServeLive(w, r, parts[0], quality)
 	default:
 		writeJSONError(w, http.StatusNotFound, "not found")
 	}
 }
+
+// The headers of a snapshot. A client that asks with stale=1 is given the
+// last good picture however old it is, and reads here how old that is and
+// why there is no newer one.
+const (
+	cameraStateHeader = "X-Camera-State"       // "ok", "offline" or a cause; also on an error
+	cameraTakenHeader = "X-Camera-Captured-At" // Unix milliseconds
+	cameraAgeHeader   = "X-Camera-Age"         // milliseconds, for a client whose clock differs
+)
+
+// staleOK reports whether the client said that it shows a picture's age
+// (or a console that does not answer), so the last one is better than an
+// error.
+func staleOK(r *http.Request) bool { return r.URL.Query().Get("stale") == "1" }
 
 // cameraError maps a relay error to a status and one of the relay's own
 // sentences: the NVR's address never reaches a client.
@@ -226,6 +302,7 @@ func (g *Gateway) cameraError(w http.ResponseWriter, r *http.Request, err error)
 	default:
 		g.logger.Warn("cameras: request failed", "path", r.URL.Path, "error", err)
 	}
+	w.Header().Set(cameraStateHeader, camera.CauseOf(err).String())
 	writeJSONError(w, status, camera.PublicError(err))
 }
 
@@ -255,6 +332,70 @@ func (g *Gateway) camerasOffered(client *Client) bool {
 		return false
 	}
 	return client.Owner || g.memberCamerasOn(client.TurnPrincipal())
+}
+
+// camerasCheck is the cameras' line in GET /api/status: counts and ages,
+// never a name.
+func (g *Gateway) camerasCheck() (hoststat.Check, bool) {
+	if g.config == nil || (!g.config.Cameras.Enabled && g.cameras == nil) {
+		return hoststat.Check{}, false
+	}
+	c := hoststat.Check{Name: "cameras", State: hoststat.OK}
+	if g.cameras == nil {
+		c.State, c.Detail = hoststat.Warn, g.CameraStatus().Reason
+		return c, true
+	}
+	st := g.cameras.Stats()
+	if !st.Asked {
+		c.Detail = "not asked yet"
+		return c, true
+	}
+	notes := []string{fmt.Sprintf("%d online, %d offline", st.Cameras-st.Offline, st.Offline)}
+	if !st.Console.OK {
+		c.State = hoststat.Warn
+		since := time.Since(time.UnixMilli(st.Console.Since)).Round(time.Second)
+		notes = append(notes, fmt.Sprintf("the camera system does not answer for %s (%s)", since, st.Console.Cause))
+	}
+	if st.Watched > 0 {
+		notes = append(notes, fmt.Sprintf("%d watched, oldest picture %s", st.Watched, st.Oldest.Round(time.Second)))
+	}
+	if st.Late > 0 {
+		c.State = hoststat.Warn
+		notes = append(notes, fmt.Sprintf("%d without a new picture", st.Late))
+	}
+	if st.Rate > 0 {
+		notes = append(notes, fmt.Sprintf("at most %.1f requests/s", st.Rate))
+	}
+	if !st.Events {
+		notes = append(notes, "detections not connected")
+	}
+	if g.detections != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		if t, err := g.detections.Totals(ctx); err == nil {
+			notes = append(notes, fmt.Sprintf("%d detections kept, %d stills (%d MB)", t.Detections, t.Stills, t.Bytes>>20))
+		}
+	}
+	if f := g.footage(); f != nil {
+		switch state := f.State(); state {
+		case "ok":
+			notes = append(notes, fmt.Sprintf("recorded video on, %d playing", f.Playing()))
+		case "refused":
+			c.State = hoststat.Warn
+			notes = append(notes, "recorded video: the camera system refuses the sign-in of the user (cameras.username, cameras.password)")
+		case "no_right":
+			c.State = hoststat.Warn
+			notes = append(notes, "recorded video: the user is let in, but has no right to see the cameras (its role in the camera system)")
+		case "unreadable":
+			c.State = hoststat.Warn
+			notes = append(notes, "recorded video: the camera system answers in a new way (conduit cameras probe shows which part)")
+		default:
+			c.State = hoststat.Warn
+			notes = append(notes, "recorded video: no answer")
+		}
+	}
+	c.Detail = strings.Join(notes, "; ")
+	return c, true
 }
 
 // The gateway is the tools' types.CameraService.

@@ -22,6 +22,7 @@ const (
 	TaskUploadsSweep         = "uploads_sweep"
 	TaskREMCycle             = "rem_cycle"
 	TaskListActionsRetention = "list_actions_retention"
+	TaskCameraDetections     = "camera_detections_retention"
 )
 
 // REMTimeout bounds one REM cycle (longer than the 10-minute default task
@@ -30,7 +31,7 @@ const REMTimeout = 30 * time.Minute
 
 // GatewaySweepTasks are the daily sweeps the gateway runs whether or not
 // the scheduler is on (in this order).
-var GatewaySweepTasks = []string{TaskSurfaceSessionsPrune, TaskMediaSweep, TaskUploadsSweep, TaskListActionsRetention}
+var GatewaySweepTasks = []string{TaskSurfaceSessionsPrune, TaskMediaSweep, TaskUploadsSweep, TaskListActionsRetention, TaskCameraDetections}
 
 // GatewayTaskSpecs returns the specs, in run order.
 func GatewayTaskSpecs() []housekeeping.Spec {
@@ -48,6 +49,9 @@ func GatewayTaskSpecs() []housekeeping.Spec {
 		{Name: TaskListActionsRetention, Description: "Delete finished list row actions (surface_item_actions: done, failed or cancelled; ids only) older than 7 days",
 			Touches: []string{"gateway.db surface_item_actions"}, Destructive: true, DryRun: true, Every: day,
 			Policy: housekeeping.PolicyReport, Host: housekeeping.HostGateway},
+		{Name: TaskCameraDetections, Description: "Delete camera detections and their stills older than cameras.detection_days (30), and the oldest stills over cameras.stills_mb (1024)",
+			Touches: []string{"gateway.db camera_detections", "gateway.db camera_watch", "<data_dir>/camera-stills"}, Destructive: true, DryRun: true, Every: day,
+			Policy: housekeeping.PolicyOn, Host: housekeeping.HostGateway},
 		{Name: TaskREMCycle, Description: "The owner's brain REM cycle (triage, reflect, consolidate, prune, integrate, groom), run when the REM cron job fires; deterministic, no model call",
 			Touches: []string{"brain.db (archive, consolidate, expired entries)", "workspace REM log"}, Destructive: true, DryRun: true, Every: day,
 			Policy: housekeeping.PolicyOn, Host: housekeeping.HostGateway, Manual: true, Timeout: REMTimeout},

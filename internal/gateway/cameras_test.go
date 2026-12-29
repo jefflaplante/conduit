@@ -108,7 +108,11 @@ func TestCameraRoutesServeOwnerTokens(t *testing.T) {
 		}
 	}
 	nvr.SetOnline("cam0000000000000000000002", false)
-	if status, _, body = cameraGet(t, srv.URL, "/api/cameras/cam0000000000000000000002/snapshot", owner.Token); status != http.StatusConflict {
+	// The camera list says so, and is not asked for again within seconds.
+	for end := time.Now().Add(8 * time.Second); status != http.StatusConflict && time.Now().Before(end); {
+		status, _, body = cameraGet(t, srv.URL, "/api/cameras/cam0000000000000000000002/snapshot", owner.Token)
+	}
+	if status != http.StatusConflict {
 		t.Errorf("offline snapshot = %d %s, want 409", status, body)
 	}
 
@@ -389,6 +393,9 @@ func TestMembersLeaveTheOwnerAStream(t *testing.T) {
 	}
 	if status, _, body := cameraGet(t, srv.URL, "/api/cameras/"+cam2+"/live/index.m3u8", owner.Token); status != http.StatusOK {
 		t.Fatalf("owner's stream = %d %s", status, body)
+	}
+	if status, _, _ := cameraGet(t, srv.URL, "/api/cameras/"+testCam+"/live/high/index.m3u8", kid); status != http.StatusServiceUnavailable {
+		t.Fatalf("member's better quality at the cap = %d, want 503", status)
 	}
 	// Both run now: the member may join the one the owner started.
 	if status, _, _ := cameraGet(t, srv.URL, "/api/cameras/"+cam2+"/live/index.m3u8", kid); status != http.StatusOK {

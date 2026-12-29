@@ -133,9 +133,11 @@ var memberProps = map[string]drawnProps{
 	},
 	"path": drawn("width height", drawnProps{"shapes": drawn("d stroke fill line_width opacity")}),
 	// A device or camera follows the member's own grants (ViewForMember).
-	"entity":    drawn("entity label show icon style control sig_digits"),
-	"camera":    drawn("camera label refresh_seconds"),
-	"flapboard": drawn("rows cols cells device caption"),
+	"entity":          drawn("entity label show icon style control sig_digits"),
+	"camera":          drawn("camera label refresh_seconds"),
+	"camera_wall":     drawn("lead refresh_seconds", drawnProps{"cameras": drawn("camera label")}),
+	"camera_timeline": drawn("kinds", drawnProps{"cameras": drawn("camera label")}),
+	"flapboard":       drawn("rows cols cells device caption"),
 	"list": drawn("empty max_rows image_size", drawnProps{
 		"items": drawn("id title title_style subtitle preview meta unread flagged badge icon tone "+
 			"signifiers struck indent lead value value_detail", drawnProps{

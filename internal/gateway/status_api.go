@@ -110,6 +110,9 @@ func (g *Gateway) handleStatus(w http.ResponseWriter, r *http.Request) {
 	if pc, ok := g.pushCheck(); ok {
 		checks = append(checks, pc)
 	}
+	if cc, ok := g.camerasCheck(); ok {
+		checks = append(checks, cc)
+	}
 
 	resp := StatusResponse{
 		Status: "healthy",
