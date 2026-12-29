@@ -370,6 +370,12 @@ type GatewayInfo struct {
 	// Features lists what a member's connection may use; sent to members
 	// only. A false or missing feature is not available.
 	Features *GatewayFeatures `json:"features,omitempty"`
+	// Plugins names the plugins whose data endpoints a member's connection
+	// may use (POST /api/plugins/<name>/ingest, query and call), so a
+	// client offers only those. Sent to members only, empty for one who
+	// has none; the owner's connection may use them all and is sent no
+	// list.
+	Plugins []string `json:"plugins,omitzero"`
 	// Supports names the optional protocols the gateway honours for this
 	// connection's principal ("threads.v1" and "threads.memos.v1"), so a client knows
 	// before its hello whether to wait for them. Omitted when empty.

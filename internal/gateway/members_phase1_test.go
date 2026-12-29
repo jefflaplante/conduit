@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -342,6 +343,16 @@ func TestGatewayInfoPrincipal(t *testing.T) {
 	if info.Principal == nil || info.Principal.ID != "m_ana" || info.Principal.Kind != "member" ||
 		info.Principal.DisplayName != "Test m_ana" || info.Features == nil || info.Features.HomeScreen {
 		t.Fatalf("member gateway_info = %+v", info)
+	}
+	// The plugins list is there and empty for a member, and absent for the
+	// owner.
+	if raw, _ := json.Marshal(info); !strings.Contains(string(raw), `"plugins":[]`) {
+		t.Fatalf("member gateway_info has no empty plugins list: %s", raw)
+	}
+	own := &protocol.GatewayInfo{}
+	gw.describePrincipal(newTestWSClient("o2"), own)
+	if raw, _ := json.Marshal(own); strings.Contains(string(raw), `"plugins"`) {
+		t.Fatalf("owner gateway_info lists plugins: %s", raw)
 	}
 	// Phase 2/3/4: memory, sharing and home are off for this member
 	// (enableTestMembers), so the three memory tools, the two household

@@ -4610,8 +4610,17 @@ members (absent otherwise, which means the owner):
 ```json
 "principal": { "id": "m_ana", "kind": "member", "display_name": "Ana" },
 "features":  { "home_screen": false, "entities": false, "voice": false,
-               "media_upload": false, "shared_space": false, "relay": false }
+               "media_upload": false, "shared_space": false, "relay": false },
+"plugins":   []
 ```
+
+`plugins` names the plugins whose data endpoints
+(`POST /api/plugins/<name>/ingest`, `query` and `call`) this member may
+use, for a client that keeps records for one (training for `reps`, a food
+log for `fuel`, health readings for `vitals`): it offers only what is
+named and uploads nothing else. Missing or empty means none, which is what
+every member gets today: those endpoints take owner tokens only. The
+owner's `gateway_info` has no `plugins`; the owner may use them all.
 
 `shared_space` and `relay` are true for a member with sharing on (phase 3,
 "Household space and Relay" below); `home_screen` with home on, and
@@ -4623,7 +4632,7 @@ from the `shared_items` frame that answers a `shared.v1` hello.
 `gateway_info` is sent again, in the same shape, to a member's live
 connections when what it says they may use changes: memory, sharing, the
 home switch, grants going from none to some or back to none, or anything
-else that changes `features` or `tool_count`. A rename or a guest's expiry
+else that changes `features`, `plugins` or `tool_count`. A rename or a guest's expiry
 coming closer does not re-send it. The owner's connections that declared
 `shared.v1` get it again when the household appears (first member added)
 or goes (last member removed); other owner connections never do. The

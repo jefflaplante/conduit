@@ -132,8 +132,8 @@ func (g *Gateway) gatewayInfo(client *Client) *protocol.GatewayInfo {
 	return info
 }
 
-// infoKey is what info tells client it may use: a member's features and
-// tool count; for anyone else whether there is a household; for both the
+// infoKey is what info tells client it may use: a member's features,
+// plugins and tool count; for anyone else whether there is a household; for both the
 // protocols it supports.
 func (g *Gateway) infoKey(client *Client, info *protocol.GatewayInfo) string {
 	supports := strings.Join(info.Supports, ",")
@@ -141,7 +141,8 @@ func (g *Gateway) infoKey(client *Client, info *protocol.GatewayInfo) string {
 		raw, _ := json.Marshal(struct {
 			F *protocol.GatewayFeatures
 			T int
-		}{info.Features, info.ToolCount})
+			P []string
+		}{info.Features, info.ToolCount, info.Plugins})
 		return "member:" + string(raw) + ";supports:" + supports
 	}
 	return fmt.Sprintf("household:%t;supports:%s", g.members.HasHousehold(), supports)
