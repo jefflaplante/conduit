@@ -30,6 +30,17 @@ type SSHConfig struct {
 	// ClientFactory, if set, creates an in-process GatewayClient for the given
 	// SSH user instead of connecting back via WebSocket.
 	ClientFactory func(sshUser string) tui.GatewayClient
+	// MemberKeysPath is the file of household members' keys
+	// (member_keys.go). Empty: members have no SSH.
+	MemberKeysPath string
+	// MemberClient makes the client of a member's session, which reaches
+	// the gateway as that member and never as the owner. nil (the
+	// standalone server, which has only the owner's token): a key listed
+	// in MemberKeysPath is refused.
+	MemberClient func(memberID string) (tui.GatewayClient, error)
+	// MemberAllowed is asked at sign-in, when a session opens and every
+	// second while it lasts; an error refuses or ends it.
+	MemberAllowed func(memberID string) error
 	// ShellSecurity configures the shell escape (! prefix) feature for SSH sessions
 	ShellSecurity tui.ShellSecurityConfig
 }
@@ -55,16 +66,25 @@ func NewServer(config SSHConfig) (*charmssh.Server, error) {
 		config.AuthorizedKeysPath = defaultAuthorizedKeysPath()
 	}
 	keyStore := newAuthorizedKeyStore(config.AuthorizedKeysPath)
+	memberKeys := &memberKeyStore{path: config.MemberKeysPath}
+	membersServed := config.MemberClient != nil && config.MemberAllowed != nil
 	authorizedKeys, err := keyStore.load()
-	if err != nil {
+	if n := len(memberKeys.keys()); membersServed && n > 0 && len(authorizedKeys) == 0 {
+		log.Printf("[SSH] No owner keys in %s (%v); only %d household member keys may sign in", config.AuthorizedKeysPath, err, n)
+	} else if err != nil {
 		return nil, fmt.Errorf("no authorized SSH keys loaded from %s (%v); refusing to start SSH server without authentication; add keys with `conduit ssh-keys add`", config.AuthorizedKeysPath, err)
 	}
-	if len(authorizedKeys) == 0 {
+	if len(authorizedKeys) == 0 && (!membersServed || len(memberKeys.keys()) == 0) {
 		return nil, fmt.Errorf("no authorized SSH keys loaded from %s; refusing to start SSH server without authentication; add keys with `conduit ssh-keys add`", config.AuthorizedKeysPath)
 	}
 	log.Printf("[SSH] Loaded %d authorized keys from %s", len(authorizedKeys), config.AuthorizedKeysPath)
 
 	handler := func(sess charmssh.Session) (tea.Model, []tea.ProgramOption) {
+		// Whose session it is comes from the key the connection was signed
+		// with, looked up now, not from anything kept while keys were tried.
+		if id, listed := memberKeys.member(sess.PublicKey()); listed {
+			return memberBubbleTeaHandler(sess, config, id)
+		}
 		return sshBubbleTeaHandler(sess, config)
 	}
 
@@ -76,11 +96,15 @@ func NewServer(config SSHConfig) (*charmssh.Server, error) {
 		wish.WithAddress(config.ListenAddr),
 		wish.WithHostKeyPath(config.HostKeyPath),
 		wish.WithPublicKeyAuth(func(ctx charmssh.Context, key charmssh.PublicKey) bool {
+			if id, listed := memberKeys.member(key); listed {
+				return memberKeyHandler(ctx, config, id)
+			}
 			return publicKeyHandler(ctx, key, keyStore.keys())
 		}),
 		wish.WithMiddleware(
 			wishbubbletea.Middleware(handler),
 			activeterm.Middleware(),
+			memberGate(config, memberKeys),
 			logging.Middleware(),
 		),
 	}

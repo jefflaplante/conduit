@@ -192,6 +192,9 @@ func (g *Gateway) startSSHServer(ctx context.Context) {
 		AssistantName:      g.config.Agent.Name,
 		Location:           g.config.GetLocation(),
 		ShellSecurity:      shellSecurity,
+		MemberKeysPath:     g.memberSSHKeysPath(),
+		MemberClient:       g.memberSSHClient,
+		MemberAllowed:      g.memberSSHAllowed,
 		ClientFactory: func(sshUser string) tui.GatewayClient {
 			toolCount := len(g.tools.GetAvailableTools())
 			var skillCount int

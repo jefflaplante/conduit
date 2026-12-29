@@ -109,6 +109,8 @@ type GatewayInfoMsg struct {
 	ModelAliases  map[string]string
 	ToolCount     int
 	SkillCount    int
+	// Member is true when the connection is a household member's.
+	Member bool
 }
 
 // ThinkingTickMsg drives the KITT scanner animation in the chat view.

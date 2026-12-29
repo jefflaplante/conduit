@@ -346,6 +346,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	// Gateway info
 	case GatewayInfoMsg:
+		m.member = msg.Member
 		if msg.AssistantName != "" {
 			m.assistantName = msg.AssistantName
 			for i := range m.sessions {

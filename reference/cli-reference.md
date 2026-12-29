@@ -114,7 +114,10 @@ conduit ssh-keys add ~/.ssh/id_ed25519.pub
 # Add a key inline
 conduit ssh-keys add "ssh-ed25519 AAAA... user@host"
 
-# Remove a key by fingerprint
+# Add a household member's key: it signs in as that member, not as you
+conduit ssh-keys add --principal m_alice "ssh-ed25519 AAAA... alice@laptop"
+
+# Remove a key by fingerprint (yours or a member's)
 conduit ssh-keys remove "SHA256:abc123..."
 ```
 
@@ -409,8 +412,8 @@ conduit member add alice [--name "Alice"] [--kind member|guest] [--expires-in 72
 conduit member invite alice [--expires-in 30d]   # member token, shown once
 conduit member list
 conduit member show alice                        # switches, model, limits, and what they have spent and used so far
-conduit member disable alice                     # refuse their turns, revoke their tokens, unpair their chats
-conduit member enable alice                      # tokens and pairings must be issued again
+conduit member disable alice                     # refuse their turns, revoke their tokens, unpair their chats, remove their SSH keys
+conduit member enable alice                      # tokens, pairings and SSH keys must be issued again
 conduit member set alice --memory on|off --sharing on|off --home on|off --cameras on|off
 conduit member set alice --plugins journal,weather               # plugins whose entry lets members in; none = no plugins (docs/plugins.md, "Household members")
 conduit member set alice --model anthropic/claude-haiku-4-5      # their model; default = the gateway's default model

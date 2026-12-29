@@ -62,9 +62,14 @@ func LoadAuthorizedKeys(path string) ([]charmssh.PublicKey, error) {
 			continue
 		}
 
-		pubKey, _, _, _, err := gossh.ParseAuthorizedKey([]byte(line))
+		pubKey, _, options, _, err := gossh.ParseAuthorizedKey([]byte(line))
 		if err != nil {
 			continue // skip invalid lines
+		}
+		if id, ok := optionPrincipal(options); !ok || id != "" {
+			// A line that says it is a member's belongs in the members'
+			// file (member_keys.go); it is not the owner's here.
+			continue
 		}
 		keys = append(keys, pubKey)
 	}

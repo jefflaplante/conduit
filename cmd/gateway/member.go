@@ -16,6 +16,7 @@ import (
 	"conduit/internal/config"
 	"conduit/internal/datadir"
 	"conduit/internal/members"
+	internalssh "conduit/internal/ssh"
 
 	"github.com/spf13/cobra"
 )
@@ -383,6 +384,13 @@ func revokeMemberAccess(out io.Writer, id string) error {
 	} else {
 		fmt.Fprintf(out, "Unpaired %d Telegram chat(s).\n", n)
 	}
+	if path, err := memberKeysPath(); err != nil {
+		errs = append(errs, fmt.Errorf("remove SSH keys: %w", err))
+	} else if n, err := internalssh.RemoveMemberKeys(path, func(k internalssh.MemberKey) bool { return k.Principal == id }); err != nil {
+		errs = append(errs, fmt.Errorf("remove SSH keys: %w", err))
+	} else if n > 0 {
+		fmt.Fprintf(out, "Removed %d SSH key(s).\n", n)
+	}
 	return errors.Join(errs...)
 }
 
@@ -391,8 +399,8 @@ func memberRemoveCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "remove <name>",
 		Short: "Remove a member: revoke their access and delete their registry entry",
-		Long: `Remove a member: revoke their tokens, unpair their chats and delete the
-registry entry. The registry keeps a tombstone: the id is never given to
+		Long: `Remove a member: revoke their tokens, unpair their chats, remove their SSH
+keys and delete the registry entry. The registry keeps a tombstone: the id is never given to
 another member.
 
 Without --purge their conversations stay in the gateway database, still

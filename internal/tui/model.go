@@ -64,6 +64,7 @@ type SessionState struct {
 
 // Model is the root BubbleTea model
 type Model struct {
+	member bool // the connection is a household member's
 	config ModelConfig
 	client GatewayClient
 	styles Styles

@@ -4545,7 +4545,9 @@ second per connection), `not_allowed`, `unavailable`, and for tokens
 
 A household member (multi-user design, phase 1) connects with a member
 token from `conduit member invite <name>` (`role: member`, client name and
-`principal` `m_<name>`). Such a connection:
+`principal` `m_<name>`). A member's SSH session is the same kind of
+connection, opened by the gateway itself for a key added with `conduit
+ssh-keys add --principal m_<name>` (reference/tui-ssh.md). Such a connection:
 
 - acts for the member: its session user is `principal:m_<name>`, so every
   device of one member shares its sessions; it opens only its own sessions,

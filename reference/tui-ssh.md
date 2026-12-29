@@ -132,6 +132,34 @@ ssh -p 2222 yourname@localhost
 
 The SSH username becomes your user identity for session scoping. You get the same TUI with all the same key bindings and slash commands.
 
+### Household members
+
+A key signs in as you unless you say whose it is. To let a household member
+(see [docs/rich-client.md](../docs/rich-client.md#household-members)) use
+SSH, tie their key to them:
+
+```bash
+./bin/conduit ssh-keys add --principal m_alice "ssh-ed25519 AAAA... alice@laptop"
+```
+
+- The key decides who they are; the SSH user name counts for nothing.
+- They get their own conversations, commands and tools, as with a member
+  token. They never get your sessions, the config editor or the `!` shell,
+  whatever `tui.shell_escape.allow_ssh` says.
+- `conduit member disable`, `conduit member remove`, an expiry or
+  `conduit ssh-keys remove` refuses the key and ends a session that is open
+  with it within a second or two. Disabling and removing also delete their
+  keys, so a member who is enabled again needs their key added again.
+- One key is one person: a key that is yours or another member's is refused.
+- Members' keys are kept in `<data_dir>/members/authorized_keys`, apart from
+  yours. An older gateway does not read that file, so going back a version
+  locks members out and never makes them you.
+- Only the gateway's own SSH server (`ssh.enabled`) serves members. The
+  standalone `conduit ssh-server` has your token and refuses their keys.
+
+`conduit tui` works with a member token too (`conduit member invite`). There
+the `!` shell runs on the computer they started it on, as themselves.
+
 ### Managing SSH Keys
 
 ```bash
@@ -144,11 +172,11 @@ The SSH username becomes your user identity for session scoping. You get the sam
 # Add a key inline
 ./bin/conduit ssh-keys add "ssh-ed25519 AAAA... user@host"
 
-# Remove a key by fingerprint
+# Remove a key by fingerprint (yours or a member's)
 ./bin/conduit ssh-keys remove "SHA256:abc123..."
 ```
 
-The SSH server fails closed: if the authorized_keys file is missing, unreadable, or contains no valid keys, it refuses to start (the `ssh` command exits with an error; the gateway logs an error and continues without SSH) rather than accepting unauthenticated connections. Changes to authorized_keys are picked up on the next login attempt, so adding or removing keys does not require a restart.
+The SSH server fails closed: if the authorized_keys file is missing, unreadable, or contains no valid keys (and no household member has one), it refuses to start (the `ssh` command exits with an error; the gateway logs an error and continues without SSH) rather than accepting unauthenticated connections. Changes to authorized_keys are picked up on the next login attempt, so adding or removing keys does not require a restart.
 
 ### SSH Server Flags
 

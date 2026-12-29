@@ -25,6 +25,7 @@ type Client struct {
 	Role    string // "client" or "node"
 	UserID  string // user identity for session scoping
 	TokenID string // auth token ID used for this connection (for revocation)
+	ssh     bool   // a household member's SSH session: no token, checked by its member alone
 	// Owner is true when the token's role makes the connection the owner
 	// principal (auth.RolePrincipal; conduit-31jg.67/.55). Non-owner clients
 	// are confined to their own sessions and cannot approve. TurnPrincipal
@@ -357,6 +358,28 @@ func (g *Gateway) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	role, explicitRole := auth.TokenRole(authResult.AuthInfo.Metadata)
+	if g.openWebSocket(w, r, responseHeader, wsSignIn{
+		principal: connPrincipal, name: authResult.AuthInfo.ClientName, tokenID: authResult.AuthInfo.TokenID,
+		role: role, explicitRole: explicitRole,
+	}) {
+		handshake = monitoring.OutcomeOK
+	}
+}
+
+// wsSignIn is who a WebSocket connection was opened for.
+type wsSignIn struct {
+	principal    principal.Principal
+	name         string // the client's name
+	tokenID      string // "" for a member's SSH session, which has no token
+	ssh          bool   // a member's SSH session (ssh_member.go)
+	role         string
+	explicitRole bool
+}
+
+// openWebSocket upgrades a request that was let in and serves the
+// connection for in. It reports whether it did.
+func (g *Gateway) openWebSocket(w http.ResponseWriter, r *http.Request, responseHeader http.Header, in wsSignIn) bool {
 	// Atomically increment and check the connection count.
 	// Re-check after increment to handle races between the Load() above and now.
 	if count := g.ws.WSConnCount.Add(1); count > MaxWebSocketConnections {
@@ -365,30 +388,30 @@ func (g *Gateway) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 		g.logger.Warn("WebSocket connection rejected (race): limit reached",
 			"current", count-1,
 			"max", MaxWebSocketConnections)
-		return
+		return false
 	}
 
 	conn, err := g.ws.Upgrader.Upgrade(w, r, responseHeader)
 	if err != nil {
 		g.ws.WSConnCount.Add(-1) // Decrement on upgrade failure
 		g.logger.Error("WebSocket upgrade error", "error", err)
-		return
+		return false
 	}
 
-	role, explicitRole := auth.TokenRole(authResult.AuthInfo.Metadata)
-	if !explicitRole {
+	if !in.explicitRole {
 		g.logger.Warn("token has no role; treating it as owner — tag it with `conduit token set-role`",
-			"client", authResult.AuthInfo.ClientName, "token_id", authResult.AuthInfo.TokenID, "default_role", role)
+			"client", in.name, "token_id", in.tokenID, "default_role", in.role)
 	}
 
 	client := &Client{
 		ID:           fmt.Sprintf("client_%d", time.Now().UnixNano()),
-		Role:         authResult.AuthInfo.ClientName,                                 // Store authenticated client name
-		UserID:       wsConnectUserID(connPrincipal, authResult.AuthInfo.ClientName), // Default user identity from auth
-		TokenID:      authResult.AuthInfo.TokenID,                                    // Track token for revocation
-		Owner:        connPrincipal.IsOwner(),
-		principal:    connPrincipal,
-		roleUntagged: !explicitRole,
+		Role:         in.name,                                // Store authenticated client name
+		UserID:       wsConnectUserID(in.principal, in.name), // Default user identity from auth
+		TokenID:      in.tokenID,                             // Track token for revocation
+		Owner:        in.principal.IsOwner(),
+		principal:    in.principal,
+		ssh:          in.ssh,
+		roleUntagged: !in.explicitRole,
 		Conn:         conn,
 		Send:         make(chan []byte, 256),
 		CloseFrame:   make(chan []byte, 1),
@@ -405,12 +428,11 @@ func (g *Gateway) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 		g.monitoring.MetricsCollector.UpdateWebSocketConnections(clientCount)
 	}
 
-	g.logger.Info("client connected", "client_id", client.ID, "auth", authResult.AuthInfo.ClientName, "role", role)
+	g.logger.Info("client connected", "client_id", client.ID, "auth", in.name, "role", in.role)
 
 	// Send enriched gateway info to client (ws_members_watch.go sends it
 	// again when what a member may use changes).
 	g.sendGatewayInfo(client)
-	handshake = monitoring.OutcomeOK
 
 	// Handle client in separate goroutines.
 	// Use g.lifecycleCtx() (gateway lifecycle) instead of r.Context() because the HTTP request
@@ -425,7 +447,7 @@ func (g *Gateway) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 		g.ws.ClientMu.Unlock()
 		g.ws.WSConnCount.Add(-1)
 		_ = conn.Close()
-		return
+		return true
 	}
 	go func() {
 		defer g.ws.Untrack()
@@ -435,6 +457,7 @@ func (g *Gateway) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 		defer g.ws.Untrack()
 		g.handleClientRead(g.lifecycleCtx(), client)
 	}()
+	return true
 }
 
 // handleTokenRevocation closes all WebSocket connections authenticated with the

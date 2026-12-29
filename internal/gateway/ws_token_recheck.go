@@ -27,6 +27,17 @@ var (
 // token, a lookup error or no token storage all disconnect (the client can
 // reconnect, which re-authenticates).
 func (g *Gateway) wsTokenCheck(client *Client) error {
+	if client.ssh {
+		// No token to check: the SSH server watches the key
+		// (internal/ssh), here only the member is.
+		if !client.TurnPrincipal().IsMember() {
+			return errWSTokenRoleChanged
+		}
+		if err := g.memberRefusal(client.TurnPrincipal()); err != nil {
+			return errWSMemberDisabled
+		}
+		return nil
+	}
 	if g.auth == nil || g.auth.AuthStorage == nil || client.TokenID == "" {
 		return errWSTokenUnchecked
 	}

@@ -380,6 +380,9 @@ func (s *WebSocketService) HandleClientWrite(client *Client) {
 // (a prior revoke already queued a close), we fall back to Conn.Close(),
 // which gorilla documents as safe to call concurrently with writers.
 func (s *WebSocketService) RevokeClientByToken(tokenID string) int {
+	if tokenID == "" {
+		return 0 // connections without a token (a member's SSH session) share no token
+	}
 	s.ClientMu.RLock()
 	var targets []*Client
 	for _, c := range s.Clients {

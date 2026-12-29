@@ -28,6 +28,10 @@ var sshCmd = &cobra.Command{
 	Use:   "ssh-server",
 	Short: "Start standalone SSH server for TUI access",
 	Long: `Start a standalone SSH server that serves the Conduit TUI over SSH.
+
+It signs in to the gateway with the owner's token, so it is for the owner
+only: household members' keys are refused here. They use the gateway's own
+SSH server (ssh.enabled in the config).
 Users connect with their SSH client and get a full terminal chat interface.
 
   ssh -p 2222 user@localhost
@@ -93,6 +97,10 @@ must be running separately. The gateway port is read from --config automatically
 			AssistantName:      assistantName,
 			Location:           location,
 			ShellSecurity:      shellSecurity,
+		}
+
+		if path, err := memberKeysPath(); err == nil {
+			sshConfig.MemberKeysPath = path // refused here: this server is the owner's
 		}
 
 		server, err := internalssh.NewServer(sshConfig)

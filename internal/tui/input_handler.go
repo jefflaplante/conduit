@@ -263,7 +263,8 @@ func (m *Model) handleKeyMsg(msg tea.KeyMsg) (tea.Cmd, bool) {
 		// Check if it's a slash command
 		if strings.HasPrefix(text, "/") {
 			// /help and /commands are handled locally
-			if text == "/help" || text == "/commands" {
+			// (a household member's list is the gateway's: theirs is shorter)
+			if (text == "/help" || text == "/commands") && !m.member {
 				s.Chat.AddMessage("system",
 					"Available Commands:\n\n"+
 						"/reset - Clear conversation history\n"+
