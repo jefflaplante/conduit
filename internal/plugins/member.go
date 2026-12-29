@@ -193,6 +193,8 @@ func (p *Plugin) MemberTools() []Tool {
 		switch {
 		case t.Name == config.PluginPathsTool:
 			continue // where files are on the server
+		case p.isSignIn(t.Name):
+			continue // theirs to send, not the agent's (signin.go)
 		case len(p.Entry.MemberTools) > 0 && !contains(p.Entry.MemberTools, t.Name):
 			continue
 		case originAllowed(t.Origins, OriginAgent):

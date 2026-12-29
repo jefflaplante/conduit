@@ -64,6 +64,10 @@ type Manifest struct {
 	Guide       string `json:"guide,omitempty"`
 	Tools       []Tool `json:"tools"`
 	Views       []View `json:"views,omitempty"`
+	// SignIn names the tool that signs a person in to an outside service
+	// from their own chat (signin.go). It must be a write tool whose only
+	// origin is cli.
+	SignIn string `json:"sign_in,omitempty"`
 }
 
 // Tool is one operation a plugin offers.
@@ -132,6 +136,9 @@ type View struct {
 	// Sheet marks a view drawn with arguments when a row of one of the
 	// plugin's tiles opens it (surface/list_sheet.go). It is never a tile.
 	Sheet bool `json:"sheet,omitempty"`
+	// Personal marks a view of one person's own records: household_views
+	// never shares it.
+	Personal bool `json:"personal,omitempty"`
 	// Needs is what the gateway reads from other plugins before it draws
 	// the view.
 	Needs []Need `json:"needs,omitempty"`
@@ -426,7 +433,7 @@ func (m *Manifest) Validate(name string) error {
 			return fmt.Errorf("tool %s: %w", t.Name, err)
 		}
 	}
-	return nil
+	return m.checkSignIn()
 }
 
 func checkSchema(s map[string]any) error {

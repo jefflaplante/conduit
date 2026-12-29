@@ -38,6 +38,9 @@ type PluginTool struct {
 func (p *Plugin) Tools() []types.Tool {
 	var out []types.Tool
 	for _, t := range p.EnabledTools() {
+		if p.isSignIn(t.Name) {
+			continue
+		}
 		out = append(out, &PluginTool{plugin: p, tool: t})
 	}
 	return out

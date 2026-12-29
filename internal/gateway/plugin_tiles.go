@@ -117,6 +117,11 @@ func (g *Gateway) ownerHouseholdTiles() []string {
 			continue
 		}
 		for _, v := range p.Entry.HouseholdViews {
+			if !p.Shareable(v) {
+				g.logger.Warn("household_views: this view is not shared with the household: its plugin calls it personal, or did not load",
+					"component", "plugins", "plugin", p.Name(), "view", v)
+				continue
+			}
 			ids = append(ids, surface.PluginTileID(p.Name(), v))
 		}
 	}

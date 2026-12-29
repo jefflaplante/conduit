@@ -111,11 +111,14 @@ func (g *Gateway) memberPluginsCommand(ctx context.Context, p principal.Principa
 	if mp == nil || !p.IsMember() || g.memberRefusal(p) != nil {
 		return memberCommandRefusal
 	}
+	if answer, ok := g.memberSignIn(ctx, p, text, client); ok {
+		return answer
+	}
 	f := strings.Fields(text)[1:]
 	if len(f) == 0 {
 		return mp.describe(p.ID)
 	}
-	const usage = "Use /plugins, /plugins accept <name>, /plugins withdraw <name> or /plugins delete <name>."
+	const usage = "Use /plugins, /plugins accept <name>, /plugins withdraw <name>, /plugins delete <name> or /plugins signin <name>."
 	if len(f) < 2 || len(f) > 3 {
 		return usage
 	}
@@ -224,6 +227,9 @@ func (mp *memberPlugins) describe(id string) string {
 		fmt.Fprintf(&b, "\n%s: on, with a copy of your own", p.Name())
 		if p.Entry.MemberConsent {
 			fmt.Fprintf(&b, " (/plugins withdraw %s stops it)", p.Name())
+		}
+		if p.SignInTool() != "" {
+			fmt.Fprintf(&b, "\n  sign in with /plugins signin %s", p.Name())
 		}
 	}
 	for _, p := range a.shared {

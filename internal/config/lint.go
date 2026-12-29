@@ -36,6 +36,7 @@ const (
 	LintEnvUnset     = "env_unset"     // ${VAR} expands to nothing here
 	LintEnvLiteral   = "env_literal"   // ${VAR} in a key that is not expanded
 	LintInactive     = "inactive"      // settings under enabled:false
+	LintPrivacy      = "privacy"       // shows a person's records to others
 	LintFormat       = "format"        // not in `config fmt` layout
 )
 
@@ -179,6 +180,19 @@ func Lint(raw []byte) *LintReport {
 				add(LintFinding{Severity: LintWarning, Code: LintRouting, Path: path, Line: w.lines[path],
 					Message: fmt.Sprintf("provider %q is a server on your own network with no max_concurrent: every chat, sub-agent and job calls it at once", p.Name),
 					Fix:     "set max_concurrent to what it serves well at the same time (docs/household-setup.md); people then take turns and jobs give way"})
+			}
+		}
+		for i, e := range cfg.Plugins.Entries {
+			if e.Name != "agenda" {
+				continue
+			}
+			for _, v := range e.HouseholdViews {
+				if v != "family" {
+					path := fmt.Sprintf("plugins.entries[%d].household_views", i)
+					add(LintFinding{Severity: LintWarning, Code: LintPrivacy, Path: path, Line: w.lines[path],
+						Message: fmt.Sprintf("agenda's view %q shows your own calendars: the gateway does not share it", v),
+						Fix:     `list only "family", which shows the shared family calendar and nothing else`})
+				}
 			}
 		}
 		for _, msg := range cfg.AI.RoutingWarnings() {

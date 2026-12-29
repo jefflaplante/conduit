@@ -1,9 +1,11 @@
 package tui
 
 import (
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -477,4 +479,20 @@ func TestChatViewModel_RefreshContent_StreamingEmpty(t *testing.T) {
 
 	view := chat.Viewport.View()
 	assert.Contains(t, view, "thinking")
+}
+
+// A system message keeps its line breaks and loses nothing to the pane's
+// edge; a long web address stays one link.
+func TestWrapSystem(t *testing.T) {
+	link := "https://accounts.example.com/auth?" + strings.Repeat("code_challenge=abc&", 12)
+	got := wrapSystem("Open this:\n\n"+link+"\n  indented\n"+strings.Repeat("word ", 20), 40)
+	for _, l := range strings.Split(got, "\n") {
+		assert.LessOrEqual(t, ansi.StringWidth(l), 40)
+	}
+	plain := ansi.Strip(got)
+	assert.Contains(t, strings.ReplaceAll(plain, "\n", ""), link)
+	assert.Contains(t, plain, "Open this:\n\nhttps://")
+	assert.Contains(t, plain, "\n  indented\n")
+	assert.Equal(t, strings.Count(got, ansi.SetHyperlink(link)), strings.Count(got, ansi.ResetHyperlink()))
+	assert.Greater(t, strings.Count(got, ansi.SetHyperlink(link)), 1)
 }

@@ -228,7 +228,8 @@ argument fields so that model typos are reported rather than dropped.
 | `description` | required, ≤ 1024 characters |
 | `guide` | optional, ≤ 4000 characters; added to the owner's system prompt under "Plugins" |
 | `tools` | 1-64; `name` matches `^[a-z][a-z0-9_]{0,31}$` and is unique; `description` required; `input_schema` a JSON Schema with `"type": "object"`, ≤ 16 KiB; `effect` `read` or `write`; `changes` names declared views; `origins` optional, the origins that may call the tool (`agent`, `tap`, `cli`, `device`, `timer`, `plugin`; empty is anyone; an unknown name fails the load); `data_in_message` optional, shows the call's `data` to the model beside `content`; `share` optional, offers a read tool to other plugins; `needs` optional, what the tool reads of other plugins (both: Reading another plugin) |
-| `views` | 0-24; `name` like a tool name, `description` required, `title` optional; `sheet: true` marks a view a row opens with arguments (Sheets, below), which is never listed in `tiles`; `needs` as for a tool |
+| `views` | 0-24; `name` like a tool name, `description` required, `title` optional; `sheet: true` marks a view a row opens with arguments (Sheets, below), which is never listed in `tiles`; `personal: true` marks one person's own records, which `household_views` never shares; `needs` as for a tool |
+| `sign_in` | optional; names the tool that signs a member in to an outside service from their chat ("Signing in from a chat"). A write tool whose only origin is `cli`, not shared |
 
 Text fields may not contain control characters other than newline and tab.
 The registered tool is `<plugin>_<tool>` with the description suffixed
@@ -776,6 +777,31 @@ offered. The tool policy is enforced for members' writes: `deny` refuses and
 the plugin wrote. The `paths` tool is never offered. The plugins' guides are
 in the member's prompt for the plugins they have.
 
+**Signing in from a chat.** A plugin that works with a person's account
+somewhere else (Google, say) names a `sign_in` tool in its manifest. A
+member then sends, in their own chat in Aegis, Telegram or the TUI:
+
+```
+/plugins signin agenda alice@example.com
+```
+
+- The gateway runs that tool on the member's own instance with
+  `{"text": "<what they typed after the name>"}` and origin `cli`, and shows
+  them the answer (usually a link, and what to send next) itself.
+- The text and the answer are not stored in the conversation, not logged
+  and not given to the model. The tool is never registered: no assistant,
+  yours included, is offered it or can call it. The audit log says that a
+  sign-in ran, not what was sent.
+- It needs the switch and, with `member_consent`, their yes, like any call.
+  What the plugin keeps of the sign-in lies in that member's private
+  directory.
+- The plugin has to tie an answer to the sign-in the same instance began
+  (OAuth `state` and PKCE), so that nobody can finish another person's.
+- In Telegram the message passes through Telegram like any other. With PKCE
+  the code in it is of no use without what the plugin kept, and it works
+  once.
+- `tools`, when set, has to list the tool; `member_tools` need not.
+
 **Members' devices.** A member's token may use the `ingest`, `query` and
 `call` endpoints of the plugins that are their own; `gateway_info` lists
 those as `plugins`, and again within a second or two when a switch or
@@ -887,11 +913,16 @@ owner shares, with the id `shared.plugin.<plugin>.<view>`. Guests are not.
 that holds the owner's records, and members see what it says. That suits
 the weather, the bins or what is playing in the kitchen. It does not suit a
 plugin that keeps something personal: a journal (`bujo`), food (`fuel`),
-training (`reps`), health (`vitals`), a calendar or mail (`agenda`,
-`agentmail`, `ownermail`). Their tiles show the owner's private entries to
+training (`reps`), health (`vitals`), your calendars (`agenda`, except its
+`family` view) or mail (`agentmail`, `ownermail`). Their tiles show the owner's private entries to
 everyone in the household, and nothing in the gateway can tell a harmless
 line from a private one.
 
+- **A view the plugin calls `personal` is never shared**, listed or not;
+  the log says so. Neither is any view of a plugin that did not load.
+  `agenda` marks every view but `family`, which draws the shared family
+  calendar and nothing else, and `conduit config lint` warns about the
+  others.
 - **Only the config shares one.** The agent cannot (`Widget share` refuses
   a plugin's tile, `update_config` refuses the `plugins` section). Edit the
   file, `conduit config accept`, and the gateway reloads its plugins

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/charmbracelet/bubbles/viewport"
+	"github.com/charmbracelet/x/ansi"
 
 	"conduit/internal/channels"
 )
@@ -262,7 +263,7 @@ func (c *ChatViewModel) renderMessage(msg ChatBubble, maxWidth int) string {
 		sb.WriteString(c.Styles.AssistantBubble.Render(wrapped))
 
 	case "system":
-		sb.WriteString(c.Styles.SystemBubble.Render(msg.Content))
+		sb.WriteString(c.Styles.SystemBubble.Render(wrapSystem(msg.Content, maxWidth)))
 	}
 
 	return sb.String()
@@ -311,6 +312,46 @@ func wrapText(text string, maxWidth int) string {
 	}
 
 	return result.String()
+}
+
+// wrapSystem wraps a system message, which carries the gateway's own
+// answers: line breaks and indents stay, and a line longer than the pane is
+// folded, since the pane cuts what does not fit. A web address that has to
+// be folded (a sign-in link) is one hyperlink over all its lines, so a
+// terminal that knows links opens the whole of it.
+func wrapSystem(text string, maxWidth int) string {
+	if maxWidth <= 0 {
+		return text
+	}
+	lines := strings.Split(text, "\n")
+	for i, line := range lines {
+		if ansi.StringWidth(line) <= maxWidth {
+			continue
+		}
+		if !webAddress(line) {
+			lines[i] = ansi.Wrap(line, maxWidth, "")
+			continue
+		}
+		parts := strings.Split(ansi.Hardwrap(line, maxWidth, false), "\n")
+		for j, p := range parts {
+			parts[j] = ansi.SetHyperlink(line) + p + ansi.ResetHyperlink()
+		}
+		lines[i] = strings.Join(parts, "\n")
+	}
+	return strings.Join(lines, "\n")
+}
+
+// webAddress reports whether line is one web address and nothing else.
+func webAddress(line string) bool {
+	if !strings.HasPrefix(line, "https://") {
+		return false
+	}
+	for _, r := range line {
+		if r <= ' ' || r > '~' {
+			return false
+		}
+	}
+	return true
 }
 
 // renderToolActivity renders a tool activity indicator

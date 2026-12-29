@@ -266,7 +266,7 @@ const memberHelpText = `Commands:
 /new or /reset - start a fresh conversation (also when this one gets long)
 /stop - stop the reply in progress
 /context - how full this conversation is
-/plugins - the plugins you have, and starting or stopping them
+/plugins - the plugins you have, and starting or stopping them, and signing in
 /reflection - the notes I keep by myself after a conversation, and stopping them
 /goodbye or /end - end this conversation`
 

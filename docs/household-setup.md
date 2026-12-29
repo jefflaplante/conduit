@@ -145,6 +145,63 @@ their home screen, and Food, Training or Health in Aegis.
 Check with `conduit member show alice` and `conduit member audit alice`
 (who did what, never what was said).
 
+## A shared family calendar
+
+With the [agenda](https://github.com/jefflaplante/agenda) plugin, one Google
+calendar is the family's. Each person who wants to connects their own Google
+account and decides what of theirs is copied there; until they say so,
+nothing is.
+
+You, once:
+
+1. Set up agenda for yourself as its README says, with a Google Workspace
+   app whose audience is Internal. Everyone with an account in that
+   Workspace can sign in with the same app.
+2. In Google Calendar, make a calendar called Family. Share it with each
+   person's account, with the right to make changes to events. Its id is
+   under "Integrate calendar" in its settings.
+3. Put the app's client file where the gateway's user can read it, and tell
+   your own copy which calendar it is:
+
+```sh
+agenda --dir DIR family set FAMILY_CALENDAR_ID --me Jo
+```
+
+4. Add to agenda's entry, then `conduit config lint` and
+   `conduit config accept`:
+
+```json
+{ "name": "agenda", "path": "~/.local/bin/agenda", "private_data": true,
+  "tiles": ["today", "next_days", "family"],
+  "household_views": ["family"],
+  "tick": { "tool": "tick", "every_seconds": 300 },
+  "members": "own", "member_consent": true,
+  "member_env": {
+    "AGENDA_FAMILY": "family123@group.calendar.example.com",
+    "AGENDA_GOOGLE_CLIENT": "/home/me/.config/agenda/client.json" } }
+```
+
+5. `conduit member set alice --plugins fuel,agenda` (the list replaces the
+   one before).
+
+`household_views: ["family"]` puts the family calendar on every member's
+home screen, drawn with **your** sign-in, also for someone with no Google
+account. List no other view of agenda there.
+
+Each person, in their own chat:
+
+1. `/plugins accept agenda`, as above.
+2. `/plugins signin agenda alice@example.com`. They open the link, sign in,
+   and at the end the browser shows a page that does not load. They copy
+   that page's whole address and send `/plugins signin agenda <address>`.
+   The link works for ten minutes, once, and only for them.
+3. To share: "Share with family" on an event, or ask the assistant, which
+   asks them to approve. A whole calendar can be shared too, with details or
+   only as "Alice is busy"; they see what would be copied first.
+
+Copies hold the title, time and place, never notes, guests or call links,
+and private events go only as busy. Stopping takes the copies away again.
+
 ## What the assistant remembers for them
 
 With memory on (`conduit member show alice`), a member has what you have,

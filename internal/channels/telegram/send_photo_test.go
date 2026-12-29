@@ -387,3 +387,18 @@ func TestSendMessage_TTSToolOutput(t *testing.T) {
 	assert.Contains(t, mb.sendMessageCalls[0].Text, "Here's the audio:")
 	assert.Contains(t, mb.sendMessageCalls[0].Text, "Done!")
 }
+
+// Metadata parse_mode "" sends the text as it is: a link keeps its
+// underscores.
+func TestSendMessage_PlainText(t *testing.T) {
+	mb := &mockBot{}
+	adapter := newTestAdapter(mb)
+	defer adapter.cancel()
+	text := "Open:\n\nhttps://accounts.example.com/auth?redirect_uri=x&code_challenge=y_z"
+	require.NoError(t, adapter.SendMessage(&protocol.OutgoingMessage{
+		UserID: "12345", Text: text, Metadata: map[string]string{"parse_mode": ""},
+	}))
+	require.Len(t, mb.sendMessageCalls, 1)
+	assert.Equal(t, text, mb.sendMessageCalls[0].Text)
+	assert.Empty(t, mb.sendMessageCalls[0].ParseMode)
+}

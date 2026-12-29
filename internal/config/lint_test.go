@@ -117,6 +117,21 @@ func TestLintPluginBackupNeedsPrivateData(t *testing.T) {
 	}
 }
 
+// agenda's own views show one person's calendars; only "family" is for all.
+func TestLintAgendaHouseholdViews(t *testing.T) {
+	doc := func(views string) []byte {
+		return lintDoc(`,
+  "plugins": {"entries": [{"name": "agenda", "path": "/opt/agenda", "tiles": ["today", "family"], "household_views": [` + views + `]}]}`)
+	}
+	if fs := findingsOf(Lint(doc(`"family"`)), LintPrivacy); len(fs) != 0 {
+		t.Fatalf("family: %+v", fs)
+	}
+	fs := findingsOf(Lint(doc(`"family", "today"`)), LintPrivacy)
+	if len(fs) != 1 || fs[0].Line == 0 || !strings.Contains(fs[0].Message, `"today"`) {
+		t.Fatalf("today: %+v", fs)
+	}
+}
+
 func TestLintDeprecatedKeys(t *testing.T) {
 	rep := Lint(lintDoc(`,
   "ai": {"smart_routing": {"enabled": true}},

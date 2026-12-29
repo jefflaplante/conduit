@@ -33,7 +33,7 @@ func (g *Gateway) handleCommand(ctx context.Context, msg *protocol.IncomingMessa
 			return true
 		}
 		if p.IsMember() && isMemberPluginsCommand(text) {
-			g.sendCommandResponse(msg, g.memberPluginsCommand(ctx, p, text, msg.ChannelID))
+			g.sendPlainCommandResponse(msg, g.memberPluginsCommand(ctx, p, text, msg.ChannelID))
 			return true
 		}
 		if p.IsMember() && isMemberReflectionCommand(text) {
@@ -570,6 +570,10 @@ func (g *Gateway) handleModelCommand(msg *protocol.IncomingMessage, text string,
 
 // sendCommandResponse sends a simple response for command handling
 func (g *Gateway) sendCommandResponse(msg *protocol.IncomingMessage, text string) {
+	g.sendCommandResponseWith(msg, text, nil)
+}
+
+func (g *Gateway) sendCommandResponseWith(msg *protocol.IncomingMessage, text string, meta map[string]string) {
 	outgoingMsg := &protocol.OutgoingMessage{
 		BaseMessage: protocol.BaseMessage{
 			Type:      protocol.TypeOutgoingMessage,
@@ -580,6 +584,7 @@ func (g *Gateway) sendCommandResponse(msg *protocol.IncomingMessage, text string
 		SessionKey: msg.SessionKey,
 		UserID:     msg.UserID,
 		Text:       text,
+		Metadata:   meta,
 	}
 
 	if err := g.channelManager.SendMessage(outgoingMsg); err != nil {

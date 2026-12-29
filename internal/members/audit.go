@@ -74,6 +74,8 @@ const (
 	// EventPluginConsent is a member's own answer about a plugin that
 	// keeps records for them: Item the plugin, Action "accept",
 	// "withdraw" or "delete" (their copy's files), Channel the client.
+	// Action "sign_in" is a run of the plugin's sign-in tool for them;
+	// neither what they sent nor the answer is recorded.
 	EventPluginConsent = "plugin_consent"
 )
 

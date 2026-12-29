@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -162,6 +163,23 @@ func TestPluginHouseholdViews(t *testing.T) {
 	off := on
 	off.Disabled = true
 	reload(off)
+	waitTiles(t, alice, "")
+
+	// A view its plugin calls personal is not shared, whatever is listed.
+	reload(on)
+	waitTiles(t, alice, "shared."+acmeToday)
+	script, err := os.ReadFile(h.acme.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mine := strings.Replace(string(script), `"name":"today","title"`, `"name":"today","personal":true,"title"`, 1)
+	if mine == string(script) {
+		t.Fatal("the view was not found in the manifest")
+	}
+	if err := os.WriteFile(h.acme.Path, []byte(mine), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	reload(on)
 	waitTiles(t, alice, "")
 }
 
