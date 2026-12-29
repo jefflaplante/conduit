@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -48,10 +49,13 @@ func runMemberTurn(gw *Gateway, id, text string, s *sessions.Session) memberTurn
 
 // memberTurnQueue is a gateway with one turn of m_ana running (provider
 // call 1, held) and a second one, in another session, waiting for it.
-func memberTurnQueue(t *testing.T) (gw *Gateway, root string, store *sessions.Store, p *turnProvider, first, second memberTurnRun) {
+func memberTurnQueue(t *testing.T, setup ...func(*Gateway)) (gw *Gateway, root string, store *sessions.Store, p *turnProvider, first, second memberTurnRun) {
 	t.Helper()
 	gw, store, p = newTurnTestGateway(t)
 	root = enableTestMembers(t, gw, "m_ana", "m_bo")
+	for _, f := range setup {
+		f(gw)
+	}
 	p.hold(1)
 	first = runMemberTurn(gw, "m_ana", "one", mustSession(t, store, "ws_ana_1", "principal:m_ana", "websocket"))
 	waitEntered(t, p, 1)
@@ -121,8 +125,9 @@ func TestMemberQueue_StopWhileWaiting(t *testing.T) {
 }
 
 func TestMemberQueue_DrainWhileWaiting(t *testing.T) {
-	gw, _, _, p, first, second := memberTurnQueue(t)
-	gw.turns().draining = func() bool { return true }
+	var draining atomic.Bool
+	_, _, _, p, first, second := memberTurnQueue(t, func(gw *Gateway) { gw.turns().draining = draining.Load })
+	draining.Store(true)
 	if res := second.wait(t); !res.Dropped {
 		t.Fatalf("drained while waiting = %+v", res)
 	}
