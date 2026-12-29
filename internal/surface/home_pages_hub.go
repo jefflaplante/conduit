@@ -216,21 +216,34 @@ func (h *Hub) SetHomePage(ref, name string, number int) (Page, *Result, error) {
 // screen loaded.
 func (h *Hub) setHomePageLocked(ref, name string, number int) (Page, *Result, error) {
 	old := h.pagesLocked()
+	next, page, err := changedPages(old, ref, name, number)
+	if err != nil {
+		return Page{}, nil, err
+	}
+	if samePages(old, next) {
+		return page, &Result{Rev: h.home.store.Snapshot(homeKey).Rev}, nil
+	}
+	return page, h.commitPagesLocked(old, next, ""), nil
+}
+
+// changedPages is the page list old with a page added (ref "") or the page
+// ref names renamed or moved, and that page as it then is.
+func changedPages(old []Page, ref, name string, number int) ([]Page, Page, error) {
 	next := append([]Page(nil), old...)
 
 	if ref == "" {
 		if len(old) >= MaxHomePages {
-			return Page{}, nil, fmt.Errorf("surface: the home screen already has %d pages (the limit); remove one first", MaxHomePages)
+			return nil, Page{}, fmt.Errorf("surface: the home screen already has %d pages (the limit); remove one first", MaxHomePages)
 		}
 		clean, err := checkPageName(name)
 		if err != nil {
-			return Page{}, nil, err
+			return nil, Page{}, err
 		}
 		if err := nameConflict(old, clean, ""); err != nil {
-			return Page{}, nil, err
+			return nil, Page{}, err
 		}
 		if number < 0 || number > len(old)+1 {
-			return Page{}, nil, verr("number", "must be 1 to %d", len(old)+1)
+			return nil, Page{}, verr("number", "must be 1 to %d", len(old)+1)
 		}
 		page := Page{ID: pageIDFromName(clean, func(id string) bool { return pageIndex(old, id) >= 0 }), Name: clean}
 		at := len(next)
@@ -238,38 +251,33 @@ func (h *Hub) setHomePageLocked(ref, name string, number int) (Page, *Result, er
 			at = number - 1
 		}
 		next = append(next[:at], append([]Page{page}, next[at:]...)...)
-		res := h.commitPagesLocked(old, next, "")
-		return page, res, nil
+		return next, page, nil
 	}
 
 	i, err := resolvePage(old, ref)
 	if err != nil {
-		return Page{}, nil, err
+		return nil, Page{}, err
 	}
 	if name == "" && number == 0 {
-		return Page{}, nil, verr("name", "or number is required to change page %q", old[i].Name)
+		return nil, Page{}, verr("name", "or number is required to change page %q", old[i].Name)
 	}
 	if name != "" {
 		clean, err := checkPageName(name)
 		if err != nil {
-			return Page{}, nil, err
+			return nil, Page{}, err
 		}
 		if err := nameConflict(old, clean, old[i].ID); err != nil {
-			return Page{}, nil, err
+			return nil, Page{}, err
 		}
 		next[i].Name = clean
 	}
 	if number != 0 {
 		if number < 1 || number > len(old) {
-			return Page{}, nil, verr("number", "must be 1 to %d", len(old))
+			return nil, Page{}, verr("number", "must be 1 to %d", len(old))
 		}
 		next = movePage(next, i, number-1)
 	}
-	page := next[pageIndex(next, old[i].ID)]
-	if samePages(old, next) {
-		return page, &Result{Rev: h.home.store.Snapshot(homeKey).Rev}, nil
-	}
-	return page, h.commitPagesLocked(old, next, ""), nil
+	return next, next[pageIndex(next, old[i].ID)], nil
 }
 
 // RemoveHomePage removes a page. Its tiles move to the end of the first

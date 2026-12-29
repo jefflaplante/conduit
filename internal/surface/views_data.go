@@ -155,8 +155,10 @@ func sameFields(a, b []Field) bool {
 // `images` the data replaced, and any picture under a changed node that
 // has no media yet. A picture that already carries media is left as it
 // is, so a data update never fetches the view's other pictures again and
-// a picture elsewhere that can no longer be fetched cannot fail it.
-func (h *Hub) resolveTouched(ctx context.Context, scenes map[string]Node, data map[string]interface{}, paged bool) error {
+// a picture elsewhere that can no longer be fetched cannot fail it. With
+// own (a member's scene) a stored picture under a changed node is looked up
+// as the caller's own, so data cannot name one somebody else stored.
+func (h *Hub) resolveTouched(ctx context.Context, scenes map[string]Node, data map[string]interface{}, paged, own bool) error {
 	if len(data) == 0 {
 		return nil
 	}
@@ -193,6 +195,10 @@ func (h *Hub) resolveTouched(ctx context.Context, scenes map[string]Node, data m
 		err = walkImages(node, 0, func(img Node) error {
 			force := (typ == "html" && newImages) || (typ == "image" && (newPath || newURL) && sameNode(img, node))
 			if media, _ := img["media"].(string); media != "" && !force {
+				if own && importer != nil {
+					only := Node{"type": "image", "media": media}
+					return resolveImage(ctx, importer, only)
+				}
 				return nil
 			}
 			count++

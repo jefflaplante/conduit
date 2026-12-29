@@ -56,8 +56,10 @@ func (t *WidgetTool) MemberHomeDescription() string {
 		"Widget scenes use the same node types as the Canvas tool; keep them compact. " +
 		"`describe` returns the properties of the node types in `nodes` and the guide in `guide` (" + strings.Join(surface.GuideNames(), ", ") + "). " +
 		"A widget with slot `home` is a tile on the user's own home screen, saved and shown on all of their devices; set `order` to arrange tiles and `span` (1 to 4) for wide content. " +
-		"Tiles whose id starts with `" + surface.SharedTilePrefix + "` are shared by the owner and read-only. " +
-		"Pages, saved views and refresh schedules are not available."
+		"Tiles whose id starts with `" + surface.SharedTilePrefix + "` are shared by the owner: `place` moves them, nothing else changes them. " +
+		"Their home screen has 1 to 16 pages, named by id, number or name (`pages`, `page_set`, `page_remove`; `place` moves a tile; `reset` undoes moves). " +
+		"Saved views (guide views) are this user's own. " +
+		"Refresh schedules, page layouts, rules and tile sizes are not available: to keep a tile current, make a recurring reminder task that updates it."
 }
 
 // MemberDescription implements types.MemberToolDefinition: the Widget
@@ -314,12 +316,15 @@ func (t *WidgetTool) Execute(ctx context.Context, args map[string]interface{}) (
 		// screen (phase 4), never the owner's.
 		p, _ := principal.From(ctx)
 		if p.IsMember() && principal.HomeEnabled(ctx, p) {
-			if home, err := t.hub.MemberHomeView(p.ID, nil); err == nil || home != nil {
-				listing["home"] = home.Widgets
+			home, pages, err := (personHome{hub: t.hub, member: p.ID}).homeList()
+			if err != nil {
+				return failure("internal", err.Error()), nil
 			}
+			listing["home"] = home
+			listing["home_pages"] = pages
 		}
 		if !p.IsMember() {
-			home, pages, err := t.homeList()
+			home, pages, err := (personHome{hub: t.hub}).homeList()
 			if err != nil {
 				return failure("internal", err.Error()), nil
 			}

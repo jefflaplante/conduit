@@ -3019,9 +3019,11 @@ costs far fewer tokens than a new `set` or `put`. There are three kinds:
 A view has a `name` (lowercase letters, digits, `_`, `-`, starting with a
 letter or digit, up to 40; unique across kinds), a `description` (up to 200
 characters, cleaned like a page name), its scene(s) and its **fields**.
-Views are gateway-wide and the owner's, like the home screen: at most 64,
-each at most 1 MiB as stored (its JSON, scenes included), kept in
-`surface_views` (gateway DB, migration 20).
+Views belong to one person, like the home screen: the owner's in
+`surface_views` (gateway DB, migration 20), each member's own in
+`surface_member_views` (migration 36; "Member home screen and devices"). At
+most 64 per person, each at most 1 MiB as stored (its JSON, scenes
+included).
 
 **Opening a view costs no tokens.** Neither the agent nor a client opening a
 view runs a model turn by itself: a view is shown with its latest saved
@@ -3186,8 +3188,8 @@ All frames share the existing envelope (`type`, `id`, `timestamp`).
 | `surface_sheet_open`, `surface_sheet`, `surface_sheet_close` | both | A row of a plugin's tile opens another view of the plugin, for clients with `surface.sheet.v1`: see Sheets under Lists. |
 | `surface_slider` | client → gateway | `{scope: "home", widget_id, node_id, value, request_id?}`: the user let go of a `slider` in a plugin's tile or sheet, for clients with `surface.media.v1`. Answered with a `surface_ack` whose `action_id` is the node id, or an `error_response`. See Media controls. |
 | `surface_board_action` | client → gateway | A button under a board's compose field in a plugin's tile, for clients with `surface.flap.v1`: see Compose under Split-flap boards. Answered with a `surface_item_result`. |
-| `surface_views` | gateway → client | `{views: [{name, kind, description}]}`: the saved views, to owner clients that declare `surface.views.v1`, after `client_hello` and when the list changes. See Saved views. |
-| `surface_view_show` | client → gateway | `{request_id?, name, session_key}`: open a canvas view on a session's canvas with its latest saved data; never starts a turn. `session_key` required. Owner clients with `surface.views.v1` only. Answered by `surface_view_shown` or an `error_response` with `request_id` echoed. See Saved views. |
+| `surface_views` | gateway → client | `{views: [{name, kind, description}]}`: the person's own saved views, to clients of the owner, and of a member with home on, that declare `surface.views.v1`, after `client_hello` and when the list changes. See Saved views. |
+| `surface_view_show` | client → gateway | `{request_id?, name, session_key}`: open a canvas view on a session's canvas with its latest saved data; never starts a turn. `session_key` required. Clients told the views (`surface_views`) only. Answered by `surface_view_shown` or an `error_response` with `request_id` echoed. See Saved views. |
 | `surface_view_shown` | gateway → client | `{request_id?, name, session_key}`: the view was set on that session's canvas; sent after the `canvas.set` for it. See Saved views. |
 | `entity_state`, `entity_command`, `entity_result` | both | Home device state and commands, for clients that declare `entities` and may use it (owner connections; members as above). See Home devices. |
 | `shared_items`, `shared_item`, `shared_result`, `shared_changed`, `relay_notice`, `relay_mutes`, `shared_list`, `shared_get`, `shared_delete`, `relay_mute` | both | The household space and Relay, for clients that declare `shared.v1`. See Frames (`shared.v1`). |
@@ -5037,8 +5039,8 @@ every case.
 |---|---|
 | `surface.v1` | as for the owner (own sessions only) |
 | `surface.home.v1` | the member's own home screen, only with home on |
-| `surface.home.pages.v1` | ignored: a member's home has one page |
-| `surface.views.v1` | ignored: saved views are the owner's |
+| `surface.home.pages.v1` | pages of the member's own, only with home on (`gateway_info.features.home_pages`) |
+| `surface.views.v1` | the member's own saved views, only with home on (`features.saved_views`) |
 | `surface.list.v1`, `surface.list.v2`, `surface.sheet.v1` | only with home on and when `gateway_info.supports` lists them: the member has a plugin of their own with tiles |
 | `entities` | only with home on, home devices running and at least one grant |
 | `session.info.v1`, `shared.v1` | as before |
@@ -5069,8 +5071,21 @@ while connected, the client gets one empty snapshot and nothing after.
 ```
 
 - The member's own tiles are written by the agent in the member's turn
-  (`Widget` with slot `home`: put, patch, remove, clear; no pages, saved
-  views, fields or `refresh_every`). Their ids never start with `shared.`.
+  (`Widget` with slot `home`: put, patch, remove, clear, and the page and
+  view actions; no `refresh_every`, page layouts, rules or tile sizes).
+  Their ids never start with `shared.`.
+- **Pages.** To a client that declared `surface.home.pages.v1` the snapshot
+  carries `pages` and each tile its `page`, as in "Pages"; other clients get
+  neither. The pages and the place of every tile, shared and plugin tiles
+  included, are the member's own: moving a shared tile changes nothing for
+  the owner or anyone else. A tile nobody placed is on the main page. A tile
+  the member moved carries `overridden` (`page`, `order`) and later puts
+  leave it there; the agent's `place` or a reset does not.
+- **Saved views** work as in "Saved views", from a list of the member's own
+  (`surface_views`, `surface_view_show`, `surface_view_shown`). Nobody else
+  sees them, and the same name in two people's lists is two views. A tile or
+  page view holds the member's own tiles only, never a plugin's or a shared
+  one, and only the built-in node types.
 - `plugin.<plugin>.<view>` is a tile of a plugin the member has as their
   own (docs/plugins.md "Members' tiles"), drawn from their records, and
   `plugin.<plugin>.<view>.<12 hex>` a sheet this connection has open. The
@@ -5086,7 +5101,7 @@ while connected, the client gets one empty snapshot and nothing after.
   that did not declare them reconnects to do so.
 - A tile whose id starts with `shared.` and that carries `"shared": true`
   is one the owner shares: its buttons do nothing for the member, the
-  devices on it that they are granted still work. It has no page, no
+  devices on it that they are granted still work. It has no
   refresh and no fields. Its entity nodes stay controls (`entity_command`,
   "Devices" below). They, and metrics, gauges or sparks bound by
   `source`, show only devices granted to this member; any other becomes a
@@ -5108,8 +5123,11 @@ while connected, the client gets one empty snapshot and nothing after.
   `error_response` `read_only` with `widget_id` naming the tile: hide it on
   the device instead.
 - `surface_check` ticks a checklist item on the member's own tiles; on a
-  shared tile it is answered `read_only` (with `widget_id`). `surface_place` is refused
-  (`forbidden`): no pages.
+  shared tile it is answered `read_only` (with `widget_id`).
+- `surface_place` moves any tile the member is shown to one of their pages,
+  with `order_ids` to where it was dropped (`column` is ignored);
+  `surface_reset` forgets the move of a tile, or of a page's tiles. Both are
+  answered by a home snapshot, also when nothing changed.
 - Images on shared tiles may be fetched with the member's token while
   their home is on.
 

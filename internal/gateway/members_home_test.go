@@ -103,6 +103,7 @@ func wireMemberHome(ph *pagesHarness) {
 	ph.hub.SetMemberHomeDeliverer(ph.gw.deliverMemberHome)
 	ph.hub.SetSharedNotifier(ph.gw.noteSharedHomeChanged)
 	ph.hub.SetMemberHomeGate(ph.gw.memberHomeGate)
+	ph.gw.initMemberPages(ph.hub)
 }
 
 // The owner's home rows and members' rows share surface_home_widgets: the
@@ -396,11 +397,11 @@ func TestMemberHome_GatewayInfoFeatures(t *testing.T) {
 		gw.describePrincipal(m, &gi)
 		return gi.Features
 	}
-	if f := info(); f.HomeScreen || f.Entities {
+	if f := info(); f.HomeScreen || f.Entities || f.HomePages || f.SavedViews {
 		t.Fatalf("home off: %+v", f)
 	}
 	setMemberHome(t, root, "m_ana", true, nil)
-	if f := info(); !f.HomeScreen || f.Entities {
+	if f := info(); !f.HomeScreen || f.Entities || !f.HomePages || !f.SavedViews {
 		t.Fatalf("home on, no grants: %+v", f)
 	}
 	setMemberHome(t, root, "m_ana", true, &members.HomeGrants{Entities: []string{"light.kitchen_ceiling"}})
@@ -422,13 +423,14 @@ func TestMemberDisplayNote(t *testing.T) {
 	}
 	withHome := owner
 	withHome.memberHome = true
+	withHome.memberPages = []surface.Page{{ID: "main", Name: "Home"}, {ID: "garden", Name: "Garden"}}
 	note := renderDisplayPrompt(memberDisplays(withHome))
-	for _, want := range []string{"this user's own tiles", surface.SharedTilePrefix, "only those the owner shared with this user", "this user's approval"} {
+	for _, want := range []string{"this user's own tiles", surface.SharedTilePrefix, "only those the owner shared with this user", "this user's approval", "Home pages: 1 Home, 2 Garden"} {
 		if !strings.Contains(note, want) {
 			t.Errorf("member note lacks %q:\n%s", want, note)
 		}
 	}
-	if strings.Contains(note, "CANARY") || strings.Contains(note, "Home pages") || strings.Contains(note, "owner's approval") {
+	if strings.Contains(note, "CANARY") || strings.Contains(note, "owner's approval") {
 		t.Fatalf("member note leaks the owner's setup:\n%s", note)
 	}
 	noGrants := withHome

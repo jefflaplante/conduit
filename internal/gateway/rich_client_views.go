@@ -33,8 +33,9 @@ func (g *Gateway) initSurfaceViews(hub *surface.Hub) {
 	})
 }
 
-// ViewsCapable reports whether the client is told the saved views. Only
-// owner surface connections are (handleClientHello).
+// ViewsCapable reports whether the client is told saved views: the owner's
+// surface connections, and a member's, of their own, while their home is on
+// (handleClientHello).
 func (c *Client) ViewsCapable() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -71,7 +72,9 @@ func (g *Gateway) deliverViews(list []surface.ViewSummary) {
 	g.ws.ClientMu.RLock()
 	targets := make([]*Client, 0, 2)
 	for _, c := range g.ws.Clients {
-		if c.ViewsCapable() {
+		// The owner's list: a member's client is told its own person's
+		// (deliverMemberViews).
+		if c.Owner && c.ViewsCapable() {
 			targets = append(targets, c)
 		}
 	}
@@ -88,6 +91,10 @@ func (g *Gateway) deliverViews(list []surface.ViewSummary) {
 // sendViews sends the current list to one client that is told the views.
 func (g *Gateway) sendViews(client *Client) {
 	if g.surface == nil || !client.ViewsCapable() {
+		return
+	}
+	if p := client.TurnPrincipal(); p.IsMember() {
+		g.sendToClient(client, viewsMessage(g.memberViewList(p)))
 		return
 	}
 	list, err := g.surface.ViewSummaries()
@@ -116,7 +123,7 @@ func (g *Gateway) handleSurfaceViewShow(client *Client, msg *protocol.SurfaceVie
 	fail := func(code, text string) {
 		g.sendViewShowError(client, reqID, msg.SessionKey, code, text)
 	}
-	if g.surface == nil || !client.ViewsCapable() {
+	if p := client.TurnPrincipal(); g.surface == nil || !client.ViewsCapable() || (p.IsMember() && !g.memberHomeOn(p)) {
 		fail("views_not_allowed", "This connection cannot open saved views")
 		return
 	}
@@ -144,7 +151,7 @@ func (g *Gateway) handleSurfaceViewShow(client *Client, msg *protocol.SurfaceVie
 		g.sendViews(client)
 		return
 	}
-	_, view, err := g.surface.ShowCanvasView(g.lifecycleCtx(), key, msg.Name, nil)
+	view, err := g.showCanvasView(client, key, msg.Name)
 	if err != nil {
 		// The session stays open on the connection: the client asked to
 		// show something there, and closing it again could close it under
@@ -214,6 +221,11 @@ func (s viewStore) LoadViews() ([]*surface.View, error) {
 	if err != nil {
 		return nil, err
 	}
+	return scanViews(rows)
+}
+
+// scanViews reads (name, body) rows into views and closes them.
+func scanViews(rows *sql.Rows) ([]*surface.View, error) {
 	defer rows.Close()
 	var out []*surface.View
 	for rows.Next() {

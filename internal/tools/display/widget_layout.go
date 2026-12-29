@@ -71,6 +71,9 @@ func layoutArg(args map[string]interface{}) (*surface.PageLayout, error) {
 }
 
 func (t *WidgetTool) layoutAction(ctx context.Context, action string, args map[string]interface{}) *types.ToolResult {
+	if p, _ := principal.From(ctx); p.IsMember() && action == "reset" {
+		return t.resetMember(ctx, args) // where the member moved their own tiles
+	}
 	if p, _ := principal.From(ctx); p.IsMember() || !principal.IsOwner(ctx) {
 		return homeForbidden()
 	}
@@ -105,7 +108,7 @@ func (t *WidgetTool) layoutAction(ctx context.Context, action string, args map[s
 		}
 		res, err := t.hub.ResetHome(id, page)
 		if err != nil {
-			return t.pageFailure("invalid_parameter", err.Error())
+			return (personHome{hub: t.hub}).pageFailure("invalid_parameter", err.Error())
 		}
 		what := "Home tile " + id
 		if page != "" {
@@ -129,7 +132,7 @@ func (t *WidgetTool) setPageLayout(args map[string]interface{}) *types.ToolResul
 	}
 	page, res, err := t.hub.SetHomePageLayout(ref, layout)
 	if err != nil {
-		return t.pageFailure("invalid_parameter", err.Error())
+		return (personHome{hub: t.hub}).pageFailure("invalid_parameter", err.Error())
 	}
 	what := "Page " + page.Name + " is now laid out as " + surface.DescribePageLayout(page.Base)
 	if res.Unchanged {

@@ -16,9 +16,10 @@ import (
 // writes them after every op, so an evicted member's home is read again,
 // never lost).
 //
-// A member's home is deliberately simpler than the owner's: tiles only,
-// with no pages, saved views, fields or refresh schedules (a schedule
-// would start turns nobody watches, charged to someone). Scenes are
+// A member's home is simpler than the owner's: pages
+// (home_member_pages.go) and saved views (views_member.go) of their own,
+// but no rules, page layouts, tile sizes or refresh schedules (their
+// recurring reminders can bring a tile up to date). Scenes are
 // validated against the built-in node types only. The owner's shared
 // tiles are added to what a member is shown (MemberHomeView), read-only;
 // a member's own tile ids may not start with SharedTilePrefix.
@@ -45,6 +46,11 @@ type memberHomes struct {
 	// gate, when set, is asked before every write: the member may still
 	// have a home (the gateway checks its registry).
 	gate func(pid string) error
+	// layouts are the pages and places (home_member_pages.go).
+	layouts    map[string]*MemberLayout
+	layoutDisk MemberLayoutPersister
+	sees       func(pid string) func(string) bool
+	views      memberViews // views_member.go
 }
 
 // SetMemberHomeGate installs the check every write to a member's home
@@ -92,22 +98,8 @@ func (h *Hub) ApplyMemberHome(pid string, op *Op) (*Result, error) {
 	if op.Op != OpWidgetPut && strings.HasPrefix(op.WidgetID, SharedTilePrefix) {
 		return nil, verr("widget_id", "%q is a tile the owner shares with you: it is read-only", op.WidgetID)
 	}
-	op.BuiltinOnly = true
-
 	h.members.mu.Lock()
-	if h.members.gate != nil {
-		if err := h.members.gate(key); err != nil {
-			h.members.mu.Unlock()
-			return nil, err
-		}
-	}
-	if op.Op == OpWidgetPut {
-		if err := h.memberPutLocked(key, op); err != nil {
-			h.members.mu.Unlock()
-			return nil, err
-		}
-	}
-	stats, err := h.members.store.Apply(key, op)
+	res, err := h.applyMemberLocked(key, op)
 	deliver, noted := h.members.deliver, h.members.noted
 	h.members.mu.Unlock()
 	if err != nil {
@@ -116,12 +108,64 @@ func (h *Hub) ApplyMemberHome(pid string, op *Op) (*Result, error) {
 	if noted != nil {
 		noted(key, op)
 	}
-	res := &Result{Rev: op.Rev}
-	if stats != nil {
-		res.Nodes, res.Actions = stats.Nodes, stats.Actions
-	}
 	if deliver != nil {
 		res.Delivered = deliver(key)
+	}
+	return res, nil
+}
+
+// applyMemberLocked is ApplyMemberHome with members.mu held; nobody is told.
+func (h *Hub) applyMemberLocked(key string, op *Op) (*Result, error) {
+	op.BuiltinOnly = true
+	if h.members.gate != nil {
+		if err := h.members.gate(key); err != nil {
+			return nil, err
+		}
+	}
+	res := &Result{}
+	var gone []string
+	switch op.Op {
+	case OpWidgetPut:
+		if op.Widget == nil {
+			return nil, verr("widget", "is required")
+		}
+		given := *op.Widget
+		if err := h.memberPutLocked(key, op, &given); err != nil {
+			return nil, err
+		}
+		stats, err := h.members.store.Apply(key, op)
+		if err != nil {
+			return nil, err
+		}
+		if stats != nil {
+			res.Nodes, res.Actions = stats.Nodes, stats.Actions
+		}
+		res.Rev = op.Rev
+		w, err := h.notePutLocked(key, &given)
+		if err != nil {
+			w = err.Error()
+		}
+		if w != "" {
+			res.Warnings = append(res.Warnings, w)
+		}
+		return res, nil
+	case OpWidgetRemove:
+		gone = []string{op.WidgetID}
+	case OpWidgetClear:
+		for _, w := range h.members.store.Snapshot(key).Widgets {
+			gone = append(gone, w.ID)
+		}
+	}
+	stats, err := h.members.store.Apply(key, op)
+	if err != nil {
+		return nil, err
+	}
+	if len(gone) > 0 {
+		h.forgetPlacesLocked(key, gone)
+	}
+	res.Rev = op.Rev
+	if stats != nil {
+		res.Nodes, res.Actions = stats.Nodes, stats.Actions
 	}
 	return res, nil
 }
@@ -134,11 +178,9 @@ func (h *Hub) SetMemberHomeOpNotifier(f func(pid string, op *Op)) {
 	h.members.mu.Unlock()
 }
 
-// memberPutLocked checks and completes a put on a member's home.
-func (h *Hub) memberPutLocked(key string, op *Op) error {
-	if op.Widget == nil {
-		return verr("widget", "is required")
-	}
+// memberPutLocked checks and completes a put on a member's home. given is
+// the put as asked for, with its page reference made a page id.
+func (h *Hub) memberPutLocked(key string, op *Op, given *Widget) error {
 	w := *op.Widget
 	switch {
 	case strings.HasPrefix(w.ID, SharedTilePrefix):
@@ -147,10 +189,6 @@ func (h *Hub) memberPutLocked(key string, op *Op) error {
 		return verr("widget.id", "must not start with %q (the gateway draws those from your plugins)", PluginTilePrefix)
 	case w.Refresh != nil:
 		return verr("widget.refresh", "refresh schedules are not available on your home screen")
-	case w.Page != "":
-		return verr("widget.page", "your home screen has one page")
-	case len(w.Fields) > 0:
-		return verr("widget.fields", "fields are not available on your home screen")
 	case w.Span < 0 || w.Span > MaxHomeSpan:
 		return verr("widget.span", "is %d: a home tile is 1 to %d columns wide", w.Span, MaxHomeSpan)
 	}
@@ -163,8 +201,28 @@ func (h *Hub) memberPutLocked(key string, op *Op) error {
 			w.Span = prev.Span
 		}
 	}
+	if w.Page != "" {
+		l, err := h.memberLayoutLocked(key)
+		if err != nil {
+			return err
+		}
+		i, err := resolvePage(l.Pages, w.Page)
+		if err != nil {
+			return err
+		}
+		w.Page = l.Pages[i].ID
+		given.Page = w.Page
+	} else if prev != nil {
+		w.Page = prev.Page
+	}
+	fields, err := tileFieldsFor(w.Fields, prev, w.Root)
+	if err != nil {
+		return err
+	}
+	w.Fields = fields
 	w.Slot, w.UpdatedAt = HomeScope, ""
 	w.Dismissed, w.Shared, w.SharedCopy = false, false, false
+	w.Overridden = nil
 	op.Widget = &w
 	return nil
 }
@@ -221,8 +279,7 @@ func (h *Hub) CheckMemberHome(pid, widgetID, itemID string, done bool) (*Result,
 	if !changed {
 		return &Result{}, false, nil
 	}
-	next := *w
-	next.Root = root
+	next := Widget{ID: w.ID, Title: w.Title, Hidden: w.Hidden, Root: root} // its place is kept
 	res, err := h.ApplyMemberHome(pid, &Op{Op: OpWidgetPut, Widget: &next})
 	return res, err == nil, err
 }
@@ -230,13 +287,20 @@ func (h *Hub) CheckMemberHome(pid, widgetID, itemID string, done bool) (*Result,
 // MemberHomeView is member pid's home screen as one snapshot op: their own
 // tiles, their plugin tiles, then the owner's shared tiles as the member may see them
 // (memberCopy: entity nodes filtered by allowed, which may be nil to
-// refuse every entity; it is also asked CameraGrant and PluginTileGrant). Rev is left 0 for the caller to set. A member home
-// is never paged.
+// refuse every entity; it is also asked CameraGrant and PluginTileGrant), with the member's pages and each
+// tile's page. Rev is left 0 for the caller to set.
 func (h *Hub) MemberHomeView(pid string, allowed func(entity string) bool) (*Op, error) {
 	key, err := memberKey(pid)
 	if err != nil {
 		return nil, err
 	}
+	op, err := h.memberHomeRaw(key, allowed)
+	h.layMemberHome(key, op)
+	return op, err
+}
+
+// memberHomeRaw is MemberHomeView before the member's layout.
+func (h *Hub) memberHomeRaw(key string, allowed func(entity string) bool) (*Op, error) {
 	own := h.members.store.Snapshot(key).Widgets
 	h.home.mu.Lock()
 	loadErr := h.loadLocked()
@@ -260,7 +324,7 @@ func (h *Hub) MemberHomeView(pid string, allowed func(entity string) bool) (*Op,
 			continue // written before plugin.* was the gateway's
 		}
 		c := *w
-		c.Page, c.Refresh, c.Fields = "", nil, nil
+		c.Refresh, c.Fields = nil, nil
 		op.Widgets = append(op.Widgets, &c)
 	}
 	op.Widgets = append(op.Widgets, shared...)

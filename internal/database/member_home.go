@@ -105,7 +105,7 @@ func DeleteMediaOwnerRows(ctx context.Context, db *sql.DB, ids []string) error {
 }
 
 // MediaOnlyOwnedBy lists the media ids whose only owner row is
-// principal's and that no saved home tile of another principal, no saved
+// principal's and that no saved home tile or view of another principal, no saved
 // session surface and no message still shows. Call it after the principal's sessions
 // (and so their surfaces) are deleted: what is left is safe to delete.
 func MediaOnlyOwnedBy(ctx context.Context, db *sql.DB, principal string) ([]string, error) {
@@ -120,8 +120,10 @@ func MediaOnlyOwnedBy(ctx context.Context, db *sql.DB, principal string) ([]stri
 		var n int
 		if err := db.QueryRowContext(ctx, `SELECT
 			(SELECT COUNT(*) FROM surface_home_widgets WHERE principal != ? AND root LIKE ?) +
+			(SELECT COUNT(*) FROM surface_views WHERE body LIKE ?) +
+			(SELECT COUNT(*) FROM surface_member_views WHERE principal != ? AND body LIKE ?) +
 			(SELECT COUNT(*) FROM surface_sessions WHERE snapshot LIKE ?) +
-			(SELECT COUNT(*) FROM messages WHERE metadata LIKE ?)`, principal, needle, needle, `%"media_ids":%`+id+`%`).Scan(&n); err != nil {
+			(SELECT COUNT(*) FROM messages WHERE metadata LIKE ?)`, principal, needle, needle, principal, needle, needle, `%"media_ids":%`+id+`%`).Scan(&n); err != nil {
 			return nil, err
 		}
 		if n == 0 {
@@ -166,8 +168,9 @@ func PurgePrincipalHome(ctx context.Context, db *sql.DB, principal string) (tile
 			return 0, 0, err
 		}
 	}
-	// Their phones and their focus timer.
-	if err := deletePrincipalRows(ctx, tx, principal, "push_devices", "push_activity_tokens", "focus_timers"); err != nil {
+	// Their pages and saved views, their phones and their focus timer.
+	if err := deletePrincipalRows(ctx, tx, principal, "surface_member_home", "surface_member_views",
+		"push_devices", "push_activity_tokens", "focus_timers"); err != nil {
 		return 0, 0, err
 	}
 	return tiles, media, tx.Commit()

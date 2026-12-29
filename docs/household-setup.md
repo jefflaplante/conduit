@@ -151,6 +151,11 @@ The second line shows a notice and a code that works for ten minutes; the
 third is the yes. You cannot do it for them. The plugin's tiles appear on
 their home screen, and Food, Training or Health in Aegis.
 
+A home screen has pages, up to 16: the assistant adds and names them, and
+in Aegis a tile is dragged, or moved with its menu. They can move the tiles
+you share too, on their own screen only. A layout worth keeping ("save this
+as my week") becomes a saved view, theirs alone.
+
 Check with `conduit member show alice` and `conduit member audit alice`
 (who did what, never what was said).
 

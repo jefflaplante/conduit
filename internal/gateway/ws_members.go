@@ -92,6 +92,7 @@ func (g *Gateway) describePrincipal(client *Client, info *protocol.GatewayInfo) 
 	info.Features = &protocol.GatewayFeatures{SharedSpace: sharing, Relay: sharing,
 		HomeScreen: home && g.surface != nil, Entities: home && g.memberEntitiesOn(p), MediaUpload: photos,
 		Voice: g.voiceFor(p)}
+	info.Features.HomePages, info.Features.SavedViews = info.Features.HomeScreen, info.Features.HomeScreen
 	// Which plugins keep records for this member and take them from their
 	// devices (member_plugins_device.go).
 	info.Plugins = g.memberPlugins.devicePlugins(p.ID)

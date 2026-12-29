@@ -24,9 +24,9 @@ import (
 // (members.Limits.Home) and whose client declares surface.home.v1 gets a
 // home screen of their own: their tiles (written by their Widget tool
 // with slot "home") plus the owner's shared tiles, read-only, with every
-// device filtered to the member's grants. The owner's home screen, pages,
-// saved views and tile refresh jobs are never sent to, listed for or
-// changed by a member: they stay on the owner's paths, which check
+// device filtered to the member's grants, on pages of the member's own
+// (member_pages.go). The owner's home screen, pages, saved views and tile
+// refresh jobs are never sent to, listed for or changed by a member: they stay on the owner's paths, which check
 // Client.HomeCapable (owner connections only).
 //
 // A member home is always sent whole, as a home-scope snapshot with a
@@ -79,6 +79,7 @@ func (g *Gateway) initMemberHome(hub *surface.Hub) {
 		return g.sessions.DB()
 	}})
 	hub.SetMemberHomeDeliverer(g.deliverMemberHome)
+	g.initMemberPages(hub)
 	// The row action queue follows the member's own tiles, like the owner's.
 	hub.SetMemberHomeOpNotifier(g.noteTileOpForItems)
 	// Every write to a member's home checks the registry first (the
@@ -260,7 +261,7 @@ func (g *Gateway) sendMemberHome(client *Client) {
 	}
 	g.memberHome.mu.Lock()
 	defer g.memberHome.mu.Unlock()
-	g.sendToClient(client, homeOpMessage(flapOp(client, healthOp(client, mediaOp(client, richOp(client, layoutOp(client, compactOp(client, barsOp(client, formsOp(client, g.wallOp(client, g.memberListForm(client, g.memberHomeOp(client.TurnPrincipal())))))))))))))
+	g.sendToClient(client, homeOpMessage(flapOp(client, healthOp(client, mediaOp(client, richOp(client, layoutOp(client, compactOp(client, barsOp(client, formsOp(client, g.wallOp(client, g.memberListForm(client, memberPagesOp(client, g.memberHomeOp(client.TurnPrincipal()))))))))))))))
 }
 
 // deliverMemberHome sends member pid's home screen to every one of their
@@ -306,6 +307,7 @@ func (g *Gateway) sendMemberHomes(match func(principal.Principal) bool) int {
 		journal  bool
 		sheets   string // the sheets it holds open
 		wall     bool
+		pages    bool
 		timeline bool
 	}
 	ops := map[string]*surface.Op{}
@@ -314,7 +316,7 @@ func (g *Gateway) sendMemberHomes(match func(principal.Principal) bool) int {
 		p := c.TurnPrincipal()
 		held := g.heldSheets(c)
 		sort.Strings(held)
-		f := form{id: p.ID, list: c.ListCapable(), journal: c.JournalCapable(), sheets: strings.Join(held, " "), flap: c.FlapCapable(), health: c.HealthCapable(), media: c.MediaNodesCapable(), rich: c.RichCapable(), layout: c.LayoutCapable(), compact: c.CompactCapable(), bars: c.BarsCapable(), forms: c.FormsCapable(), wall: c.CameraWallCapable(), timeline: c.CameraEventsDeclared()}
+		f := form{id: p.ID, list: c.ListCapable(), journal: c.JournalCapable(), sheets: strings.Join(held, " "), flap: c.FlapCapable(), health: c.HealthCapable(), media: c.MediaNodesCapable(), rich: c.RichCapable(), layout: c.LayoutCapable(), compact: c.CompactCapable(), bars: c.BarsCapable(), forms: c.FormsCapable(), wall: c.CameraWallCapable(), pages: c.HomePagesCapable(), timeline: c.CameraEventsDeclared()}
 		msg, ok := msgs[f]
 		if !ok {
 			op, built := ops[p.ID]
@@ -322,7 +324,7 @@ func (g *Gateway) sendMemberHomes(match func(principal.Principal) bool) int {
 				op = g.memberHomeOp(p)
 				ops[p.ID] = op
 			}
-			msg = homeOpMessage(flapOp(c, healthOp(c, mediaOp(c, richOp(c, layoutOp(c, compactOp(c, barsOp(c, formsOp(c, g.wallOp(c, g.memberListForm(c, op)))))))))))
+			msg = homeOpMessage(flapOp(c, healthOp(c, mediaOp(c, richOp(c, layoutOp(c, compactOp(c, barsOp(c, formsOp(c, g.wallOp(c, g.memberListForm(c, memberPagesOp(c, op))))))))))))
 			msgs[f] = msg
 		}
 		g.sendToClient(c, msg)
@@ -431,14 +433,18 @@ func (s memberHomeStore) SaveSurface(pid string, snap *surface.Op) error {
 		if err != nil {
 			return fmt.Errorf("tile %s: %w", w.ID, err)
 		}
+		fields, err := encodeFields(w.Fields)
+		if err != nil {
+			return fmt.Errorf("tile %s: %w", w.ID, err)
+		}
 		hidden := 0
 		if w.Hidden {
 			hidden = 1
 		}
 		if _, err := tx.Exec(`INSERT INTO surface_home_widgets
-			(id, title, ord, hidden, updated_at, root, span, principal)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-			prefix+w.ID, w.Title, w.Order, hidden, w.UpdatedAt, string(root), w.Span, pid); err != nil {
+			(id, title, ord, hidden, updated_at, root, span, page, fields, principal)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			prefix+w.ID, w.Title, w.Order, hidden, w.UpdatedAt, string(root), w.Span, w.Page, fields, pid); err != nil {
 			return fmt.Errorf("tile %s: %w", w.ID, err)
 		}
 	}
@@ -455,7 +461,7 @@ func (s memberHomeStore) LoadSurface(pid string) (*surface.Op, error) {
 	if db == nil {
 		return nil, errors.New("the gateway database is not open")
 	}
-	rows, err := db.Query(`SELECT id, title, ord, hidden, updated_at, root, span
+	rows, err := db.Query(`SELECT id, title, ord, hidden, updated_at, root, span, page, fields
 		FROM surface_home_widgets WHERE principal = ? ORDER BY id`, pid)
 	if err != nil {
 		return nil, err
@@ -467,8 +473,10 @@ func (s memberHomeStore) LoadSurface(pid string) (*surface.Op, error) {
 			w      surface.Widget
 			hidden int
 			root   string
+			page   sql.NullString
+			fields sql.NullString
 		)
-		if err := rows.Scan(&w.ID, &w.Title, &w.Order, &hidden, &w.UpdatedAt, &root, &w.Span); err != nil {
+		if err := rows.Scan(&w.ID, &w.Title, &w.Order, &hidden, &w.UpdatedAt, &root, &w.Span, &page, &fields); err != nil {
 			return nil, err
 		}
 		id, ok := strings.CutPrefix(w.ID, prefix)
@@ -476,6 +484,7 @@ func (s memberHomeStore) LoadSurface(pid string) (*surface.Op, error) {
 			continue // one unreadable tile must not take the home down
 		}
 		w.ID, w.Slot, w.Hidden = id, surface.HomeScope, hidden != 0
+		w.Page, w.Fields = page.String, decodeFields(fields)
 		op.Widgets = append(op.Widgets, &w)
 	}
 	if err := rows.Err(); err != nil {
@@ -555,6 +564,7 @@ func (g *Gateway) checkMemberConnections() {
 		c.mu.Unlock()
 		if send {
 			g.sendMemberHome(c)
+			g.sendViews(c)
 		}
 	}
 	// Members' plugin tiles follow what each has now.

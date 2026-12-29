@@ -514,9 +514,9 @@ func (g *Gateway) chatAttachments(p principal.Principal, ids []string, text stri
 }
 
 // savedViewMediaIDs returns the images the saved views' scenes show
-// (surface_views bodies: canvas, tile and page views).
+// (the owner's surface_views and every member's surface_member_views).
 func savedViewMediaIDs(ctx context.Context, db *sql.DB) ([]string, error) {
-	rows, err := db.QueryContext(ctx, `SELECT body FROM surface_views`)
+	rows, err := db.QueryContext(ctx, `SELECT body FROM surface_views UNION ALL SELECT body FROM surface_member_views`)
 	if err != nil {
 		if strings.Contains(err.Error(), "no such table") {
 			return nil, nil // a database from before migration 20

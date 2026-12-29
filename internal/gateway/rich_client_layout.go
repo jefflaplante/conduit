@@ -44,6 +44,10 @@ func (g *Gateway) handleSurfaceReset(client *Client, msg *protocol.SurfaceReset)
 	if g.surface == nil {
 		return
 	}
+	if client.MemberHomeCapable() {
+		g.handleMemberReset(client, msg)
+		return
+	}
 	if !client.HomeCapable() || !client.LayoutCapable() {
 		g.sendErrorToClient(client, "", "forbidden", "This connection cannot reset the home screen's layout")
 		return

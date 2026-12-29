@@ -403,6 +403,11 @@ type GatewayFeatures struct {
 	MediaUpload bool `json:"media_upload"`
 	SharedSpace bool `json:"shared_space"`
 	Relay       bool `json:"relay"`
+	// HomePages and SavedViews: the member may declare
+	// surface.home.pages.v1 and surface.views.v1, for pages and views of
+	// their own.
+	HomePages  bool `json:"home_pages"`
+	SavedViews bool `json:"saved_views"`
 }
 
 // ParseMessage parses a JSON message into the appropriate struct

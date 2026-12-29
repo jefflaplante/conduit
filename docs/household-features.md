@@ -6,6 +6,7 @@ Every feature you have as the owner, and where a household member stands.
 - **Yes**: a member has it, on their own data. A switch is named where you
   have to turn one on.
 - **To build**: planned; until then a member does not have it.
+- **Not yet**: not planned now; the row says what to do instead.
 - **Yours**: stays with you, for the reason given.
 
 Guests have less: chat, the web and what you share with them, never memory,
@@ -21,7 +22,7 @@ plugins, cameras or reminders.
 | Waiting notice when the model server is busy | Yes | One queue for everyone, fair by person |
 | Photos in Telegram | Yes | Described by the vision model if theirs cannot see pictures |
 | Photos in Aegis | Yes | Seen only by them and the model; not copied to your workspace. Not for guests |
-| Making a picture look closer (`Image`) | To build | Their own pictures only, never a file path |
+| Making a picture look closer (`Image`) | Yes | Their own pictures only, never a file path |
 | Voice: speaking and listening in Aegis | Yes | On the phone, or with your speech models. Not your models for guests |
 | `/new`, `/stop`, `/context`, `/goodbye` | Yes | |
 | `/model` | To build | Among the models you allow them |
@@ -58,7 +59,8 @@ plugins, cameras or reminders.
 |---|---|---|
 | A home screen with their own tiles | Yes | `--home on` |
 | Tiles you share | Yes | Read-only copies |
-| Pages, tile layout and saved views | To build | A member's home has one page |
+| Home pages, moving tiles, saved views | Yes | Each person's own; with `--home on`. They can move a tile you share, for themselves only |
+| Home rules, page layouts (columns, one large tile), tile sizes, timed tile refreshes | Not yet | A member asks for a recurring reminder task that updates the tile instead of a refresh |
 | Devices | Yes | The ones you grant, with `conduit member grant` |
 | Locks, alarms, scenes, scripts | Yours | Never granted, on purpose |
 | Cameras, and looking back | Yes | `--cameras on`, `--recordings on` |

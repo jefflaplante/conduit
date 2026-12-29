@@ -66,7 +66,7 @@ func (c *Client) setHomeCapable(v bool) {
 func (c *Client) HomePagesCapable() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.home && c.homePages
+	return (c.home || c.memberHome) && c.homePages
 }
 
 func (c *Client) setHomePagesCapable(v bool) {
@@ -268,6 +268,10 @@ func (g *Gateway) handleSurfaceCheck(client *Client, msg *protocol.SurfaceCheck)
 // gateway has the tile.
 func (g *Gateway) handleSurfacePlace(client *Client, msg *protocol.SurfacePlace) {
 	if g.surface == nil {
+		return
+	}
+	if client.MemberHomeCapable() {
+		g.handleMemberPlace(client, msg)
 		return
 	}
 	if !client.HomeCapable() {

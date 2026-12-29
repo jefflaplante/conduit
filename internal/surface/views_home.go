@@ -87,11 +87,16 @@ func FieldsFromSpecs(specs []FieldSpec) []Field {
 // SaveTileView saves home tile tileID as a tile view. Without named fields
 // a tile that has fields keeps them; otherwise they are derived.
 func (h *Hub) SaveTileView(tileID string, in ViewInput) (*View, string, error) {
+	w, ok := h.HomeWidget(tileID)
+	return h.views.saveTile(tileID, w, ok, in)
+}
+
+// saveTile saves tile w, looked up as tileID (ok: there is one).
+func (b *viewBook) saveTile(tileID string, w *Widget, ok bool, in ViewInput) (*View, string, error) {
 	desc, err := checkViewInput(in)
 	if err != nil {
 		return nil, "", err
 	}
-	w, ok := h.HomeWidget(tileID)
 	switch {
 	case !ok:
 		return nil, "", fmt.Errorf("surface: no home tile %q", tileID)
@@ -117,7 +122,7 @@ func (h *Hub) SaveTileView(tileID string, in ViewInput) (*View, string, error) {
 		Name: in.Name, Kind: ViewKindTile, Description: desc, Fields: fields,
 		Tiles: []*ViewTile{{ID: w.ID, Title: w.Title, Span: w.Span, Refresh: copyRefresh(w.Refresh), Root: root}},
 	}
-	warning, err := h.storeView(v)
+	warning, err := b.storeView(v)
 	return v, warning, err
 }
 
@@ -134,13 +139,6 @@ func copyRefresh(r *Refresh) *Refresh {
 // tile's fields are its own when it has them, else derived; their ids are
 // "<tile id>/<node id>".
 func (h *Hub) SavePageView(pageRef string, in ViewInput) (*View, string, error) {
-	desc, err := checkViewInput(in)
-	if err != nil {
-		return nil, "", err
-	}
-	if in.Fields != nil {
-		return nil, "", verr("fields", "a page view takes each tile's own fields; set them on the tiles with Widget put fields")
-	}
 	snap, err := h.HomeSnapshotFor(true)
 	if err != nil {
 		return nil, "", err
@@ -158,10 +156,22 @@ func (h *Hub) SavePageView(pageRef string, in ViewInput) (*View, string, error) 
 			tiles = append(tiles, w)
 		}
 	}
+	sortByHomeOrder(tiles)
+	return h.views.savePage(page, tiles, in)
+}
+
+// savePage saves tiles, in their order, as the view of page.
+func (b *viewBook) savePage(page Page, tiles []*Widget, in ViewInput) (*View, string, error) {
+	desc, err := checkViewInput(in)
+	if err != nil {
+		return nil, "", err
+	}
+	if in.Fields != nil {
+		return nil, "", verr("fields", "a page view takes each tile's own fields; set them on the tiles with Widget put fields")
+	}
 	if len(tiles) == 0 {
 		return nil, "", fmt.Errorf("surface: page %q has no tiles of its own to save (built-in tiles the client draws are not saved)", page.Name)
 	}
-	sortByHomeOrder(tiles)
 	v := &View{Name: in.Name, Kind: ViewKindPage, Description: desc, PageName: page.Name}
 	for _, w := range tiles {
 		root, err := deepCloneNode(w.Root)
@@ -181,7 +191,7 @@ func (h *Hub) SavePageView(pageRef string, in ViewInput) (*View, string, error) 
 	if len(v.Fields) > MaxViewFields {
 		return nil, "", verr("fields", "the page's tiles have %d fields, limit is %d; name fewer fields on the tiles with Widget put fields", len(v.Fields), MaxViewFields)
 	}
-	warning, err := h.storeView(v)
+	warning, err := b.storeView(v)
 	return v, warning, err
 }
 
@@ -198,11 +208,16 @@ func fieldsOrEmpty(f []Field) []Field {
 // into its fields. With data, the merged scene becomes the view's latest.
 // It returns the id the tile was put under.
 func (h *Hub) ShowTileView(ctx context.Context, name string, at TileTarget, data map[string]interface{}) (*Result, *View, string, error) {
-	v, rev, err := h.viewForShow(name, ViewKindTile)
+	return h.views.showTile(ctx, name, at, data, h.ApplyHome)
+}
+
+// showTile is ShowTileView with the home the tile is put on.
+func (b *viewBook) showTile(ctx context.Context, name string, at TileTarget, data map[string]interface{}, put func(*Op) (*Result, error)) (*Result, *View, string, error) {
+	v, rev, err := b.viewForShow(name, ViewKindTile)
 	if err != nil {
 		return nil, nil, "", err
 	}
-	if err := h.prepareScenes(ctx, v, data); err != nil {
+	if err := b.prepareScenes(ctx, v, data); err != nil {
 		return nil, nil, "", err
 	}
 	t := v.Tiles[0]
@@ -234,13 +249,13 @@ func (h *Hub) ShowTileView(ctx context.Context, name string, at TileTarget, data
 		}
 		w.Order = *at.Order
 	}
-	res, err := h.ApplyHome(&Op{Op: OpWidgetPut, Widget: w})
+	res, err := put(&Op{Op: OpWidgetPut, Widget: w})
 	if err != nil {
 		return nil, nil, "", err
 	}
 	if len(data) > 0 {
 		if root, err := deepCloneNode(t.Root); err == nil {
-			if warn := h.keepViewData(name, rev, func(saved *View) { saved.Tiles[0].Root = root }); warn != "" {
+			if warn := b.keepViewData(name, rev, func(saved *View) { saved.Tiles[0].Root = root }); warn != "" {
 				res.Warnings = append(res.Warnings, warn)
 			}
 		}
@@ -265,15 +280,20 @@ func (e *PartialShowError) Error() string { return e.Msg }
 // removed (a built-in tile's placement stays). A failure after the first
 // change is a *PartialShowError naming what was done.
 func (h *Hub) ShowPageView(ctx context.Context, name, pageRef string, data map[string]interface{}) (*Result, Page, *View, error) {
-	v, rev, err := h.viewForShow(name, ViewKindPage)
+	return h.views.showPage(ctx, name, pageRef, data, h.putPageView)
+}
+
+// showPage is ShowPageView with the home the page is put on.
+func (b *viewBook) showPage(ctx context.Context, name, pageRef string, data map[string]interface{}, put func(*View, string) (*Result, Page, error)) (*Result, Page, *View, error) {
+	v, rev, err := b.viewForShow(name, ViewKindPage)
 	if err != nil {
 		return nil, Page{}, nil, err
 	}
 	// Pictures are imported before the home lock is taken.
-	if err := h.prepareScenes(ctx, v, data); err != nil {
+	if err := b.prepareScenes(ctx, v, data); err != nil {
 		return nil, Page{}, nil, err
 	}
-	res, page, err := h.putPageView(v, pageRef)
+	res, page, err := put(v, pageRef)
 	if err != nil {
 		return res, page, v, err
 	}
@@ -284,7 +304,7 @@ func (h *Hub) ShowPageView(ctx context.Context, name, pageRef string, data map[s
 				roots[t.ID] = c
 			}
 		}
-		warn := h.keepViewData(name, rev, func(saved *View) {
+		warn := b.keepViewData(name, rev, func(saved *View) {
 			for _, t := range saved.Tiles {
 				if r, ok := roots[t.ID]; ok {
 					t.Root = r
@@ -298,6 +318,34 @@ func (h *Hub) ShowPageView(ctx context.Context, name, pageRef string, data map[s
 	return res, page, v, nil
 }
 
+// viewPage is the page page view v is shown on: the one pageRef names, else
+// the one with the view's name. create: there is none and one can be made.
+func viewPage(pages []Page, v *View, pageRef string) (target Page, create bool, err error) {
+	if pageRef != "" {
+		i, err := resolvePage(pages, pageRef)
+		if err != nil {
+			return Page{}, false, err
+		}
+		return pages[i], false, nil
+	}
+	for _, p := range pages {
+		if strings.EqualFold(p.Name, v.PageName) {
+			target = p
+		}
+	}
+	if target.ID != "" {
+		return target, false, nil
+	}
+	if len(pages) >= MaxHomePages {
+		return Page{}, false, fmt.Errorf("surface: page %q is missing and the home screen already has %d pages; name a page with `page`", v.PageName, MaxHomePages)
+	}
+	clean, err := checkPageName(v.PageName)
+	if err == nil {
+		err = nameConflict(pages, clean, "")
+	}
+	return Page{}, err == nil, err
+}
+
 // putPageView is the home part of ShowPageView, under the home lock.
 func (h *Hub) putPageView(v *View, pageRef string) (*Result, Page, error) {
 	h.home.mu.Lock()
@@ -306,33 +354,9 @@ func (h *Hub) putPageView(v *View, pageRef string) (*Result, Page, error) {
 		return nil, Page{}, err
 	}
 	pages := h.pagesLocked()
-	var target Page
-	create := false
-	if pageRef != "" {
-		i, err := resolvePage(pages, pageRef)
-		if err != nil {
-			return nil, Page{}, err
-		}
-		target = pages[i]
-	} else {
-		for _, p := range pages {
-			if strings.EqualFold(p.Name, v.PageName) {
-				target = p
-			}
-		}
-		if target.ID == "" {
-			create = true
-			if len(pages) >= MaxHomePages {
-				return nil, Page{}, fmt.Errorf("surface: page %q is missing and the home screen already has %d pages; name a page with `page`", v.PageName, MaxHomePages)
-			}
-			clean, err := checkPageName(v.PageName)
-			if err == nil {
-				err = nameConflict(pages, clean, "")
-			}
-			if err != nil {
-				return nil, Page{}, err
-			}
-		}
+	target, create, err := viewPage(pages, v, pageRef)
+	if err != nil {
+		return nil, Page{}, err
 	}
 
 	widgets := make([]*Widget, 0, len(v.Tiles))
@@ -456,24 +480,8 @@ func (h *Hub) PatchHomeData(ctx context.Context, id string, data map[string]inte
 	if !ok {
 		return nil, nil, fmt.Errorf("surface: no home tile %q", id)
 	}
-	if w.PlacementOnly() || len(w.Fields) == 0 {
-		return nil, nil, fmt.Errorf("surface: home tile %q has no fields; patch a node with node_id and node, or give the tile fields with put", id)
-	}
-	if len(data) == 0 {
-		return nil, nil, verr("data", "is required: {\"<field id>\": {<props to change>}}; fields are: %s", fieldIDs(w.Fields))
-	}
-	draft, err := deepCloneNode(w.Root)
+	draft, err := h.draftData(ctx, w, data, h.store.lim, false)
 	if err != nil {
-		return nil, nil, err
-	}
-	scenes := map[string]Node{"": draft}
-	if err := mergeData(scenes, w.Fields, data, false); err != nil {
-		return nil, nil, err
-	}
-	if err := checkMerged(scenes, data, false, h.store.lim); err != nil {
-		return nil, nil, err
-	}
-	if err := h.resolveTouched(ctx, scenes, data, false); err != nil {
 		return nil, nil, err
 	}
 
@@ -486,9 +494,51 @@ func (h *Hub) PatchHomeData(ctx context.Context, id string, data map[string]inte
 	if !ok {
 		return nil, nil, fmt.Errorf("surface: home tile %q was removed meanwhile", id)
 	}
-	root, err := deepCloneNode(cur.Root)
+	root, err := graftData(cur, draft, data)
 	if err != nil {
 		return nil, nil, err
+	}
+	next := *cur
+	next.Root = root
+	res, err := h.applyHomeLocked(&Op{Op: OpWidgetPut, Widget: &next}, false)
+	if err != nil {
+		return nil, nil, err
+	}
+	return res, cur.Fields, nil
+}
+
+// draftData is home tile w's scene with data merged into its fields, checked
+// and with its pictures imported. own is resolveTouched's.
+func (h *Hub) draftData(ctx context.Context, w *Widget, data map[string]interface{}, lim Limits, own bool) (Node, error) {
+	if w.PlacementOnly() || len(w.Fields) == 0 {
+		return nil, fmt.Errorf("surface: home tile %q has no fields; patch a node with node_id and node, or give the tile fields with put", w.ID)
+	}
+	if len(data) == 0 {
+		return nil, verr("data", "is required: {\"<field id>\": {<props to change>}}; fields are: %s", fieldIDs(w.Fields))
+	}
+	draft, err := deepCloneNode(w.Root)
+	if err != nil {
+		return nil, err
+	}
+	scenes := map[string]Node{"": draft}
+	if err := mergeData(scenes, w.Fields, data, false); err != nil {
+		return nil, err
+	}
+	if err := checkMerged(scenes, data, false, lim); err != nil {
+		return nil, err
+	}
+	if err := h.resolveTouched(ctx, scenes, data, false, own); err != nil {
+		return nil, err
+	}
+	return draft, nil
+}
+
+// graftData puts the fields data names from draft into a copy of the tile
+// as it is now, so a change made meanwhile elsewhere in it is kept.
+func graftData(cur *Widget, draft Node, data map[string]interface{}) (Node, error) {
+	root, err := deepCloneNode(cur.Root)
+	if err != nil {
+		return nil, err
 	}
 	known := map[string]bool{}
 	for _, f := range cur.Fields {
@@ -497,7 +547,7 @@ func (h *Hub) PatchHomeData(ctx context.Context, id string, data map[string]inte
 	for key := range data {
 		target := findNode(root, key)
 		if !known[key] || target == nil {
-			return nil, nil, fmt.Errorf("surface: field %q of tile %q changed meanwhile; fields are: %s", key, id, fieldIDs(cur.Fields))
+			return nil, fmt.Errorf("surface: field %q of tile %q changed meanwhile; fields are: %s", key, cur.ID, fieldIDs(cur.Fields))
 		}
 		merged := findNode(draft, key)
 		for k := range target {
@@ -507,11 +557,5 @@ func (h *Hub) PatchHomeData(ctx context.Context, id string, data map[string]inte
 			target[k] = val
 		}
 	}
-	next := *cur
-	next.Root = root
-	res, err := h.applyHomeLocked(&Op{Op: OpWidgetPut, Widget: &next}, false)
-	if err != nil {
-		return nil, nil, err
-	}
-	return res, cur.Fields, nil
+	return root, nil
 }

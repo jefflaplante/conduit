@@ -241,8 +241,7 @@ func (g *Gateway) handleClientHello(client *Client, msg *protocol.ClientHello) {
 	client.setClientName(msg.Client)
 	// The owner's home screen: other tokens never receive it.
 	client.setHomeCapable(home && client.Owner && client.SurfaceCapable())
-	// A member's own home screen (phase 4), only while their home is on;
-	// pages and saved views stay the owner's.
+	// A member's own home screen (phase 4), only while their home is on.
 	client.setMemberHomeCapable(home && client.SurfaceCapable() && g.memberHomeOn(client.TurnPrincipal()))
 	// Row actions on lists are the owner's home screen's (list_actions.go).
 	client.setListCapable(list)
@@ -268,8 +267,8 @@ func (g *Gateway) handleClientHello(client *Client, msg *protocol.ClientHello) {
 	client.setCameraWallCapable(hasCapability(msg.Capabilities, protocol.CapabilityCamerasWallV1))
 	// Pages only add to the home screen: they mean nothing without it.
 	client.setHomePagesCapable(pages)
-	// Saved views are the owner's, like the home screen.
-	client.setViewsCapable(views && client.Owner && client.SurfaceCapable())
+	// Saved views go with the home screen: the owner's, or the member's own.
+	client.setViewsCapable(views && client.SurfaceCapable() && (client.Owner || client.MemberHomeCapable()))
 	// Home device state (rich_client_entities.go): owner surface clients
 	// that declared it, when home devices are on.
 	g.helloEntities(client, hasCapability(msg.Capabilities, protocol.CapabilityEntities))

@@ -521,6 +521,14 @@ func GetMigrations() []Migration {
 			Name:    "create_camera_detections",
 			Func:    addCameraDetections,
 		},
+		{
+			// Members' home pages and saved views
+			// (surface/home_member_pages.go, views_member.go). Additive and
+			// replay-safe; applied by its own schema_migrations row.
+			Version: 36,
+			Name:    "create_member_pages",
+			Func:    addMemberPages,
+		},
 	}
 }
 

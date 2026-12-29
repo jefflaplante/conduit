@@ -75,6 +75,9 @@ type attachedDisplays struct {
 	// memberHome: a member's client with home on is attached
 	// (MemberHomeCapable).
 	memberHome bool
+	// memberPages: that member's own pages. Beside homePages, so the note
+	// of a member's turn has no way to show the owner's.
+	memberPages []surface.Page
 }
 
 func (g *Gateway) displaysFor(sessionKey string) attachedDisplays {
@@ -82,6 +85,7 @@ func (g *Gateway) displaysFor(sessionKey string) attachedDisplays {
 	if g.surface == nil || g.ws == nil || sessionKey == "" {
 		return out
 	}
+	member := ""
 	seen := map[string]struct{}{}
 	g.ws.ClientMu.RLock()
 	for _, c := range g.ws.Clients {
@@ -94,6 +98,7 @@ func (g *Gateway) displaysFor(sessionKey string) attachedDisplays {
 		}
 		if c.MemberHomeCapable() {
 			out.memberHome = true
+			member = c.TurnPrincipal().ID
 		}
 		if c.EntitiesCapable() && g.homeEntities != nil {
 			out.entities = true
@@ -114,6 +119,9 @@ func (g *Gateway) displaysFor(sessionKey string) attachedDisplays {
 	if out.home {
 		// A load error leaves the default single page: no line.
 		out.homePages, _ = g.surface.HomePages()
+	}
+	if out.memberHome {
+		out.memberPages, _ = g.surface.MemberHomePages(member)
 	}
 	sort.Strings(out.names)
 	if len(out.names) > 0 {
@@ -152,7 +160,7 @@ func (g *Gateway) memberDisplayPromptFor(session *sessions.Session) string {
 // note.
 func memberDisplays(d attachedDisplays) attachedDisplays {
 	return attachedDisplays{names: d.names, count: d.count, member: true,
-		home: d.memberHome, entities: d.memberHome && d.entities, homeTool: d.memberHome && d.entities && d.homeTool}
+		home: d.memberHome, homePages: d.memberPages, entities: d.memberHome && d.entities, homeTool: d.memberHome && d.entities && d.homeTool}
 }
 
 func renderDisplayPrompt(d attachedDisplays) string {
@@ -170,6 +178,9 @@ func renderDisplayPrompt(d attachedDisplays) string {
 	if d.home && d.member {
 		b.WriteString("- Home screen: available. The Widget tool with slot \"home\" arranges this user's own tiles; tiles whose id starts with \"" +
 			surface.SharedTilePrefix + "\" are shared by the owner and read-only.\n")
+		if line := surface.HomePagesLine(d.homePages); line != "" {
+			b.WriteString("- Home pages: " + line + ".\n")
+		}
 	} else if d.home {
 		b.WriteString("- Home screen: available. The Widget tool with slot \"home\" arranges its tiles.\n")
 		// Only with more than one page, so an unpaged home changes nothing.

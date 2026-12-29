@@ -34,7 +34,7 @@ type Hub struct {
 
 	members memberHomes // household members' own home screens (home_members.go)
 
-	views viewsState // saved views (views_hub.go)
+	views viewBook // the owner's saved views (views_hub.go)
 
 	calls clientCalls // calls to client-declared tools (client_call.go)
 
@@ -62,6 +62,7 @@ func (h *Hub) noteQueued(client, tool string) {
 // NewHub creates a hub over store.
 func NewHub(store *Store) *Hub {
 	h := &Hub{store: store}
+	h.views.hub, h.views.lim = h, store.lim
 	h.home.store = NewStore(store.lim, 1)
 	h.members.store = NewStore(store.lim, maxMemberHomesCached)
 	h.members.plugins = newMemberPluginStore(store.lim)
