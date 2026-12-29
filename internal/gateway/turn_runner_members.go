@@ -163,6 +163,7 @@ func (r *TurnRunner) admitPrincipal(ctx context.Context, session *sessions.Sessi
 	// exist only when the member's home switch is on.
 	ctx = principal.WithHome(ctx, mem.HomeOn())
 	ctx = principal.WithReminders(ctx, mem.RemindersOn())
+	ctx = principal.WithPhotos(ctx, photosOn(mem))
 	// The plugins the owner switched on for them, and that they accepted
 	// where that is needed (member_plugins.go).
 	if mp, ok := r.members.(memberPluginSource); ok {

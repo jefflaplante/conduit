@@ -17,6 +17,7 @@ import (
 
 	"conduit/internal/config"
 	"conduit/internal/media"
+	"conduit/internal/principal"
 )
 
 func mediaTestPNG(t *testing.T, w, h int) []byte {
@@ -147,7 +148,7 @@ func TestChatAttachments(t *testing.T) {
 	_, svg := upload(t, srv, []byte(testSVG), "diagram.svg")
 	picID, svgID := pic["id"].(string), svg["id"].(string)
 
-	atts, forAI, stored, err := g.chatAttachments([]string{picID, svgID}, "what is this?")
+	atts, forAI, stored, err := g.chatAttachments(principal.Owner, []string{picID, svgID}, "what is this?")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,7 +164,7 @@ func TestChatAttachments(t *testing.T) {
 		t.Fatalf("stored text = %q", stored)
 	}
 	// No words, only a picture.
-	_, forAI, stored, err = g.chatAttachments([]string{picID}, "")
+	_, forAI, stored, err = g.chatAttachments(principal.Owner, []string{picID}, "")
 	if err != nil || !strings.HasPrefix(forAI, "[Attached image: photo.png") || !strings.HasPrefix(stored, "[Sent a photo]") {
 		t.Fatalf("picture only: %q / %q / %v", forAI, stored, err)
 	}
@@ -173,17 +174,17 @@ func TestChatAttachments(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, _, err := g.chatAttachments([]string{shown.ID}, "x"); err == nil {
+	if _, _, _, err := g.chatAttachments(principal.Owner, []string{shown.ID}, "x"); err == nil {
 		t.Error("an image that was not uploaded was accepted as an attachment")
 	}
-	if _, _, _, err := g.chatAttachments([]string{"0123456789abcdef0123456789abcdef"}, "x"); err == nil {
+	if _, _, _, err := g.chatAttachments(principal.Owner, []string{"0123456789abcdef0123456789abcdef"}, "x"); err == nil {
 		t.Error("an unknown id was accepted")
 	}
 	many := make([]string, maxChatAttachments+1)
 	for i := range many {
 		many[i] = picID
 	}
-	if _, _, _, err := g.chatAttachments(many, "x"); err == nil {
+	if _, _, _, err := g.chatAttachments(principal.Owner, many, "x"); err == nil {
 		t.Error("too many attachments were accepted")
 	}
 }

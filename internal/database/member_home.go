@@ -64,6 +64,22 @@ func MediaOwnedBy(ctx context.Context, db *sql.DB, id, principal string) (bool, 
 	return n > 0, err
 }
 
+// MediaOwnedWithPrefix lists principal's media ids that start with prefix,
+// at most two (one is an answer, two are ambiguous).
+func MediaOwnedWithPrefix(ctx context.Context, db *sql.DB, principal, prefix string) ([]string, error) {
+	return queryStrings(ctx, db, `SELECT id FROM media_owner WHERE principal = ? AND substr(id, 1, length(?)) = ? LIMIT 2`, principal, prefix, prefix)
+}
+
+// MediaStoredSince counts the images recorded for principal since then.
+func MediaStoredSince(ctx context.Context, db *sql.DB, principal string, since time.Time) (int, error) {
+	if db == nil {
+		return 0, errors.New("the gateway database is not open")
+	}
+	var n int
+	err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM media_owner WHERE principal = ? AND created_at >= ?`, principal, FormatStoredTime(since)).Scan(&n)
+	return n, err
+}
+
 // MediaOwnerIDs lists every media id with an owner row.
 func MediaOwnerIDs(ctx context.Context, db *sql.DB) ([]string, error) {
 	return queryStrings(ctx, db, `SELECT DISTINCT id FROM media_owner ORDER BY id`)
@@ -89,8 +105,8 @@ func DeleteMediaOwnerRows(ctx context.Context, db *sql.DB, ids []string) error {
 }
 
 // MediaOnlyOwnedBy lists the media ids whose only owner row is
-// principal's and that no saved home tile of another principal and no
-// saved session surface shows. Call it after the principal's sessions
+// principal's and that no saved home tile of another principal, no saved
+// session surface and no message still shows. Call it after the principal's sessions
 // (and so their surfaces) are deleted: what is left is safe to delete.
 func MediaOnlyOwnedBy(ctx context.Context, db *sql.DB, principal string) ([]string, error) {
 	ids, err := queryStrings(ctx, db, `SELECT id FROM media_owner WHERE principal = ?
@@ -104,7 +120,8 @@ func MediaOnlyOwnedBy(ctx context.Context, db *sql.DB, principal string) ([]stri
 		var n int
 		if err := db.QueryRowContext(ctx, `SELECT
 			(SELECT COUNT(*) FROM surface_home_widgets WHERE principal != ? AND root LIKE ?) +
-			(SELECT COUNT(*) FROM surface_sessions WHERE snapshot LIKE ?)`, principal, needle, needle).Scan(&n); err != nil {
+			(SELECT COUNT(*) FROM surface_sessions WHERE snapshot LIKE ?) +
+			(SELECT COUNT(*) FROM messages WHERE metadata LIKE ?)`, principal, needle, needle, `%"media_ids":%`+id+`%`).Scan(&n); err != nil {
 			return nil, err
 		}
 		if n == 0 {

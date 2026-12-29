@@ -42,8 +42,10 @@ func mediaOwnerID(p principal.Principal) string {
 // recordMediaOwner records who stored media id (existed: the bytes were
 // stored before this import). A member's image that cannot be recorded
 // is refused (the member could not fetch it); an owner's record failing
-// is only logged, since the owner reads every image anyway.
-func (g *Gateway) recordMediaOwner(ctx context.Context, id string, existed bool) error {
+// is only logged, since the owner reads every image anyway, except for one
+// they sent: a member who sent the same picture may be removed, and only
+// the record keeps the owner's.
+func (g *Gateway) recordMediaOwner(ctx context.Context, id string, existed, upload bool) error {
 	if !g.hasMembers() {
 		return nil
 	}
@@ -57,7 +59,16 @@ func (g *Gateway) recordMediaOwner(ctx context.Context, id string, existed bool)
 		return errors.New("could not store the image")
 	}
 	g.logger.Warn("media owner not recorded", "error", err)
+	if upload {
+		return errors.New("could not store the image")
+	}
 	return nil
+}
+
+// memberOwnsMedia reports whether image id is recorded for member p.
+func (g *Gateway) memberOwnsMedia(p principal.Principal, id string) bool {
+	owned, err := database.MediaOwnedBy(context.Background(), g.gatewayDB(), id, p.ID)
+	return err == nil && owned
 }
 
 // putMedia stores data for the principal on ctx and records it.
@@ -67,7 +78,7 @@ func (g *Gateway) putMedia(ctx context.Context, data []byte, name string, upload
 	if err != nil {
 		return nil, err
 	}
-	if err := g.recordMediaOwner(ctx, item.ID, statErr == nil); err != nil {
+	if err := g.recordMediaOwner(ctx, item.ID, statErr == nil, upload); err != nil {
 		return nil, err
 	}
 	return item, nil

@@ -205,12 +205,12 @@ func (g *Gateway) handleWebSocketChat(ctx context.Context, client *Client, msg *
 	var ingestUsage ai.Usage
 	var storeMetadata map[string]string
 	if len(msg.Attachments) > 0 {
-		if !client.Owner {
-			g.sendErrorToClient(client, session.Key, "forbidden", "Image attachments need an owner token")
+		if !client.Owner && !g.photosFor(client.TurnPrincipal()) {
+			g.sendErrorToClient(client, session.Key, "forbidden", "This account cannot send pictures")
 			return
 		}
 		var attErr error
-		attachments, turnText, storeText, attErr = g.chatAttachments(msg.Attachments, msg.Text)
+		attachments, turnText, storeText, attErr = g.chatAttachments(client.TurnPrincipal(), msg.Attachments, msg.Text)
 		if attErr != nil {
 			g.sendErrorToClient(client, session.Key, "invalid_request", attErr.Error())
 			return

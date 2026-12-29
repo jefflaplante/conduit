@@ -101,6 +101,8 @@ type memberStores struct {
 
 	// reminders gives a member's reminders (member_reminders.go).
 	reminders func(principal.Principal) types.ReminderService
+	// photos gives the pictures a member sent (member_photos.go).
+	photos func(principal.Principal) types.PhotoService
 
 	mu     sync.Mutex // guards states and closed; never held while opening
 	states map[string]*memberState
@@ -496,6 +498,9 @@ func (s *memberStores) For(p principal.Principal) types.MemberView {
 	}
 	if s.reminders != nil {
 		v.Reminders = s.reminders(p)
+	}
+	if s.photos != nil {
+		v.Photos = s.photos(p)
 	}
 	if s.brainCfg != nil {
 		v.Brain = &memberBrain{s: s, p: p}

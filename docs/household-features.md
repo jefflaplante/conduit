@@ -20,7 +20,7 @@ plugins, cameras or reminders.
 | Writing while a reply runs, stopping it, following it on another device | Yes | |
 | Waiting notice when the model server is busy | Yes | One queue for everyone, fair by person |
 | Photos in Telegram | Yes | Described by the vision model if theirs cannot see pictures |
-| Photos in Aegis | To build | `POST /api/media` takes your token only |
+| Photos in Aegis | Yes | Seen only by them and the model; not copied to your workspace. Not for guests |
 | Making a picture look closer (`Image`) | To build | Their own pictures only, never a file path |
 | Voice: speaking and listening in Aegis | To build | The voice endpoints take your token only |
 | `/new`, `/stop`, `/context`, `/goodbye` | Yes | |
@@ -71,7 +71,7 @@ plugins, cameras or reminders.
 |---|---|---|
 | Their own copy of a plugin: tools, tiles, sheets, timers | Yes | `"members": "own"` and `--plugins` |
 | Phone data for it: training, food, health | Yes | |
-| Photos into a plugin | To build | With photos in Aegis |
+| Photos into a plugin | Yes | The assistant reads the picture and passes on what it says, as for you; Aegis reads a food label on the phone. No plugin takes a picture file |
 | Signing in to an outside service | Yes | `/plugins signin` |
 | One plugin reading another | Yes | Among their own |
 | Adding, changing or reloading plugins | Yours | A plugin is a program on your server |

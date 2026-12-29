@@ -332,7 +332,7 @@ func (g *Gateway) handleMedia(w http.ResponseWriter, r *http.Request) {
 		perf.MediaGetDuration.At(monitoring.OutcomeOf(err)).ObserveSince(start)
 		perf.MediaGetBytes.Add(int64(n))
 	case r.Method == http.MethodPost && id == "":
-		g.requireOwnerRole(http.HandlerFunc(g.acceptUpload)).ServeHTTP(w, r)
+		g.acceptMemberUpload(w, r)
 	default:
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 	}
@@ -396,7 +396,11 @@ func (g *Gateway) acceptUpload(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusInternalServerError, "could not store the image")
 		return
 	}
-	rel, err := g.saveUploadToWorkspace(item, data)
+	// The workspace is the owner's: a member's picture is not copied there.
+	rel := ""
+	if p, _ := principal.From(r.Context()); !p.IsMember() {
+		rel, err = g.saveUploadToWorkspace(item, data)
+	}
 	if err != nil {
 		// The model can still see the picture; only file tools cannot.
 		g.logger.Warn("upload not copied to the workspace", "error", err)
@@ -449,8 +453,10 @@ func (g *Gateway) saveUploadToWorkspace(item *media.Item, data []byte) (string, 
 // the agent's tools, and the transcript form of the message.
 //
 // Only ids that were uploaded are accepted: an id of a picture the agent
-// showed cannot be replayed as if the user had sent it.
-func (g *Gateway) chatAttachments(ids []string, text string) (attachments []ai.Attachment, textForAI, storeText string, err error) {
+// showed cannot be replayed as if the user had sent it. A member may name
+// only their own, and is told neither a file nor the name it is stored
+// under (the same picture may have been sent by someone else first).
+func (g *Gateway) chatAttachments(p principal.Principal, ids []string, text string) (attachments []ai.Attachment, textForAI, storeText string, err error) {
 	if len(ids) > maxChatAttachments {
 		return nil, "", "", fmt.Errorf("at most %d images can be attached to one message", maxChatAttachments)
 	}
@@ -459,24 +465,33 @@ func (g *Gateway) chatAttachments(ids []string, text string) (attachments []ai.A
 	}
 	var notes []string
 	for _, id := range ids {
+		if p.IsMember() && !g.memberOwnsMedia(p, id) {
+			return nil, "", "", errors.New("an attached image is not on the gateway; upload it again")
+		}
 		item, data, readErr := g.media.Read(id)
 		if readErr != nil || !item.Upload {
 			return nil, "", "", errors.New("an attached image is not on the gateway; upload it again")
 		}
 		rel := uploadRelPath(item)
-		if _, statErr := os.Stat(filepath.Join(g.workspaceDir(), filepath.FromSlash(rel))); statErr != nil {
+		if p.IsMember() {
+			rel = ""
+		} else if _, statErr := os.Stat(filepath.Join(g.workspaceDir(), filepath.FromSlash(rel))); statErr != nil {
 			rel = ""
 		}
 		name := item.Name
-		if name == "" {
+		if name == "" || p.IsMember() {
 			name = "image" + media.Extension(item.MediaType)
 		}
 		note := fmt.Sprintf("[Attached image: %s, %s", name, item.MediaType)
 		if rel != "" {
 			note += ", saved at " + rel
+		} else if p.IsMember() {
+			note += ", id " + item.ID[:12]
 		}
 		if media.ModelReadable(item.MediaType) {
 			attachments = append(attachments, ai.Attachment{Type: "image", MediaType: item.MediaType, Data: data})
+		} else if p.IsMember() {
+			note += "; this kind of picture cannot be looked at"
 		} else {
 			// TIFF and SVG are not vision input: the file is what the
 			// agent has.

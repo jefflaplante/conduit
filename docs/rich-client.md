@@ -2703,8 +2703,8 @@ of every side, menu, slider and tap.
 
 A rich client sends a picture in two steps:
 
-1. `POST /api/media` with the image as the raw body (owner tokens only;
-   optional `X-Filename`). The answer is
+1. `POST /api/media` with the image as the raw body (the owner, and members who are not
+   guests: `gateway_info.features.media_upload`; optional `X-Filename`). The answer is
    `{id, media_type, bytes, width, height, path}`.
 2. A `chat_message` frame with `attachments: ["<id>", ...]` (up to 6) next to its
    `text`, which may be empty.
@@ -2716,6 +2716,11 @@ the bytes. Each upload is also copied to `uploads/<day>/<id>.<ext>` in the
 workspace and named in the message, so the agent can open, convert or show
 it with its tools. TIFF and SVG are not vision input: the agent gets the
 file path only. Uploads are not cleaned out of the workspace.
+
+A member's picture is recorded as theirs and is not copied to the
+workspace: `path` is empty, and the message names it by the first 12 digits
+of its id, which their `Image` tool takes. Attaching an id that is not
+recorded for them is refused as unknown. At most 200 in 24 hours (429).
 
 Both need `surface.enabled`; `GET /api/voice/capabilities` reports
 `media: true` and `max_image_bytes` when the store is up.
@@ -4858,8 +4863,7 @@ ssh-keys add --principal m_<name>` (reference/tui-ssh.md). Such a connection:
   the member's Brain is closed (idle, disabled, shutdown); long-term facts,
   notes and the profile are files;
 - never receives the owner's home screen, home pages, saved views, client
-  node or tool declarations or MQTT action bindings, and cannot upload
-  media or use voice; with home on (phase 4, "Member home screen and
+  node or tool declarations or MQTT action bindings; with home on (phase 4, "Member home screen and
   devices" below) it gets a home screen of its own, the tiles the owner
   shares and the devices granted to it, and nothing else;
 - `GET /api/media/<id>` answers it only for images recorded for the member

@@ -54,7 +54,7 @@ breaks between the steps.
 - **`tools.enabled_tools`** decides for members too. Of the tools they can
   have, a member gets those in this list: `WebSearch`, `WebFetch`, `Canvas`,
   `Widget`, `StatusUpdate`, `Notes`, `Brain`, `MemorySearch`, `Shared`,
-  `Relay`, `Home`, `Reminders`. `Notes` and `Reminders` exist for members
+  `Relay`, `Home`, `Reminders`, `Image`. `Notes` and `Reminders` exist for members
   only, so adding them changes nothing for you.
 
 [household-features.md](household-features.md) lists everything you have and
@@ -235,6 +235,20 @@ assistant does then, on their model and behind everybody's chats.
   fails is tried three times, and then they are told.
 - After the server was off, what was missed comes late and says so. A
   repeating one missed by more than a day waits for its next time.
+
+## Pictures
+
+A member sends photos in Aegis or Telegram as you do. If their model cannot
+see, the vision model (`ai.vision`) describes the picture to it; that model
+sees their pictures, so choose one you would all trust with them.
+
+- A picture sent from Aegis belongs to its sender: nobody else's app or
+  assistant can open it, and it is not copied to your workspace. The files
+  are in `<data_dir>/media` on your server, where you could look.
+- With `Image` in `tools.enabled_tools` their assistant can look again at a
+  picture they sent earlier from Aegis. It opens those and nothing else.
+- At most 200 pictures a day. Guests cannot send any from Aegis.
+- `conduit member remove NAME --purge` deletes the ones only they sent.
 
 ## What the assistant remembers for them
 

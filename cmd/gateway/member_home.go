@@ -336,11 +336,6 @@ func purgeMemberHome(ctx context.Context, out io.Writer, id string) error {
 			return err
 		}
 		for _, mid := range ids {
-			// Uploads are the owner's (members cannot upload): never
-			// deleted by a member purge, whatever the records say.
-			if item, err := store.Stat(mid); err == nil && item.Upload {
-				continue
-			}
 			if err := store.Delete(mid); err != nil {
 				return fmt.Errorf("delete image %s: %w", mid, err)
 			}

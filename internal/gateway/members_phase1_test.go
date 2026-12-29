@@ -356,8 +356,9 @@ func TestGatewayInfoPrincipal(t *testing.T) {
 	}
 	// Phase 2/3/4: memory, sharing and home are off for this member
 	// (enableTestMembers), so the three memory tools, the two household
-	// tools and Home are not counted, and the household features are off.
-	if info.SkillCount != 0 || info.ToolCount != len(principal.MemberTools())-6 || info.Features.SharedSpace || info.Features.Relay {
+	// tools and Home are not counted, nor Image without a media store, and
+	// the household features are off.
+	if info.SkillCount != 0 || info.ToolCount != len(principal.MemberTools())-7 || info.Features.SharedSpace || info.Features.Relay {
 		t.Fatalf("member counts = %d tools, %d skills", info.ToolCount, info.SkillCount)
 	}
 	info = &protocol.GatewayInfo{}

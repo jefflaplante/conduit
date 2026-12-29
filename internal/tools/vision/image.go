@@ -14,6 +14,7 @@ import (
 
 	"conduit/internal/config"
 	"conduit/internal/httpsafe"
+	"conduit/internal/principal"
 	"conduit/internal/sandbox"
 	toolargs "conduit/internal/tools/args"
 	"conduit/internal/tools/types"
@@ -102,6 +103,9 @@ func (t *ImageTool) Parameters() map[string]interface{} {
 }
 
 func (t *ImageTool) Execute(ctx context.Context, args map[string]interface{}) (*types.ToolResult, error) {
+	if p, _ := principal.From(ctx); p.IsMember() {
+		return t.executeMember(ctx, args), nil
+	}
 	image, ok := args["image"].(string)
 	if !ok {
 		return &types.ToolResult{

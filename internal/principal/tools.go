@@ -54,9 +54,13 @@ import (
 //   - Reminders (daily use): the member's own reminders and scheduled
 //     tasks, members/<id>/reminders.json. Never the owner's scheduler or
 //     cron_jobs.json, and no shell job. Only while WithReminders says so.
+//   - Image (daily use): a separate member implementation that looks at
+//     pictures the member sent, by id; no file path, address or data. Only
+//     while WithPhotos says so.
 var memberTools = map[string]bool{
 	"Home":         true,
 	"Reminders":    true,
+	"Image":        true,
 	"WebSearch":    true,
 	"WebFetch":     true,
 	"StatusUpdate": true,
@@ -202,6 +206,9 @@ func ToolAllowedIn(ctx context.Context, p Principal, name string) bool {
 		return false
 	}
 	if normalizeTool(name) == "reminders" && !RemindersEnabled(ctx, p) {
+		return false
+	}
+	if normalizeTool(name) == "image" && !PhotosEnabled(ctx, p) {
 		return false
 	}
 	return !IsMemoryTool(name) || MemoryEnabled(ctx, p)

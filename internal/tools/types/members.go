@@ -53,6 +53,14 @@ type MemberView struct {
 	Meaning  MemberMeaningSearcher
 	// Reminders are the member's own (nil: none for this account).
 	Reminders ReminderService
+	// Photos are the pictures the member sent (nil: none for this account).
+	Photos PhotoService
+}
+
+// PhotoService reads the pictures one member sent.
+type PhotoService interface {
+	// Photo takes the id, or its first 12 digits.
+	Photo(ctx context.Context, id string) (data []byte, mediaType string, err error)
 }
 
 // ReminderService is one member's reminders and scheduled tasks.
@@ -135,6 +143,7 @@ func (s *ToolServices) For(p principal.Principal) *ToolServices {
 	out.Brain, out.Notes, out.MemberMessages = v.Brain, v.Notes, v.Messages
 	out.MemberMeaning = v.Meaning
 	out.Reminders = v.Reminders
+	out.Photos = v.Photos
 	return out
 }
 
