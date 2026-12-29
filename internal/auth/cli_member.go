@@ -1,8 +1,11 @@
 package auth
 
 import (
+	"context"
 	"fmt"
 	"time"
+
+	"conduit/internal/database"
 )
 
 // Member token operations for `conduit member` (multi-user design, phase
@@ -69,6 +72,10 @@ func RevokePrincipalTokens(c *CLIConfig, memberID string) (int, error) {
 			return n, fmt.Errorf("failed to revoke token %s: %w", displayID(t.TokenID), err)
 		}
 		n++
+	}
+	// The phones that were notified through them.
+	if err := database.ForgetPrincipalDevices(context.Background(), db, memberID); err != nil {
+		return n, fmt.Errorf("failed to forget the member's phones: %w", err)
 	}
 	return n, nil
 }

@@ -59,6 +59,9 @@ type Options struct {
 	Presence Presence
 	// Kinds turns kinds off gateway-wide (missing = on).
 	Kinds map[Kind]bool
+	// Allowed reports whether a principal may be sent anything now (nil =
+	// always): a disabled member's phone stays quiet.
+	Allowed func(principal string) bool
 	// Escalate is how long an approval waits while the person is attentive
 	// before devices that are not in front are pushed anyway.
 	Escalate time.Duration
@@ -87,7 +90,7 @@ type Dispatcher struct {
 	targets   map[string]resolveEntry // nid -> target
 	sentFor   map[string]bool         // principal|ref of approvals pushed
 	buckets   map[string]*bucket      // device row id
-	global    *bucket
+	global    map[string]*bucket      // principal; one person cannot use up another's
 	breakers  map[apns.Environment]*breaker
 	lastReply map[string]time.Time // collapse id -> last reply push
 	busyUntil map[string]time.Time // device row id -> 429 backoff
@@ -128,7 +131,7 @@ func New(o Options) *Dispatcher {
 		targets:   map[string]resolveEntry{},
 		sentFor:   map[string]bool{},
 		buckets:   map[string]*bucket{},
-		global:    newBucket(60, time.Hour/60, o.Now()),
+		global:    map[string]*bucket{},
 		breakers:  map[apns.Environment]*breaker{},
 		lastReply: map[string]time.Time{},
 		busyUntil: map[string]time.Time{},
@@ -232,7 +235,7 @@ func (d *Dispatcher) handle(n Notification) {
 		d.sendAll(n)
 		return
 	}
-	if n.Kind != KindApproval && n.Kind != KindApprovalDone && n.Kind != KindTest && d.attentive(n.Principal) {
+	if n.Kind != KindApproval && n.Kind != KindApprovalDone && n.Kind != KindTest && n.Kind != KindReminder && d.attentive(n.Principal) {
 		d.audit(n, "", "", "suppressed", "attentive")
 		return
 	}
@@ -243,7 +246,15 @@ func (d *Dispatcher) attentive(principal string) bool {
 	return d.o.Presence != nil && d.o.Presence.Attentive(principal)
 }
 
+func (d *Dispatcher) allowed(principal string) bool {
+	return d.o.Allowed == nil || d.o.Allowed(principal)
+}
+
 func (d *Dispatcher) sendAll(n Notification) {
+	if !d.allowed(n.Principal) {
+		d.audit(n, "", "", "suppressed", "not_allowed")
+		return
+	}
 	devs, err := d.o.Store.ForPrincipal(d.ctx, n.Principal)
 	if err != nil {
 		d.logger.Warn("push: device lookup failed", "error", err)
@@ -267,7 +278,6 @@ func (d *Dispatcher) sendAll(n Notification) {
 		d.remember(nid, n)
 	}
 	level, prio, exp, expireNow := d.shape(n)
-	body := BuildPayload(n.Kind, level, cid, nid)
 	any := false
 	for _, dev := range devs {
 		if !dev.Wants(n.Kind) {
@@ -278,7 +288,7 @@ func (d *Dispatcher) sendAll(n Notification) {
 		}
 		req := apns.Request{
 			Token: dev.Token, Topic: dev.Topic, PushType: "alert", Priority: prio,
-			Expiration: exp, ExpireNow: expireNow, CollapseID: cid, Payload: body,
+			Expiration: exp, ExpireNow: expireNow, CollapseID: cid, Payload: BuildPayload(dev.wording(n.Kind), level, cid, nid),
 		}
 		if d.send(n, dev, req, cid) {
 			any = true
@@ -306,10 +316,14 @@ func (d *Dispatcher) shape(n Notification) (level string, prio int, exp time.Tim
 		level, prio, expireNow = LevelPassive, 5, true
 	case KindReply:
 		exp = now.Add(15 * time.Minute)
-	case KindQuestion, KindNotify, KindRelay:
+	case KindQuestion, KindNotify, KindRelay, KindReminder:
 		exp = now.Add(time.Hour)
 	case KindTest:
 		exp = now.Add(5 * time.Minute)
+	}
+	if n.Kind == KindReminder {
+		// The person chose the time.
+		level = LevelTimeSensitive
 	}
 	if n.Level != "" {
 		level = n.Level
@@ -345,9 +359,9 @@ func (d *Dispatcher) remember(nid string, n Notification) {
 	d.targets[nid] = resolveEntry{principal: n.Principal, target: t, at: now}
 }
 
-// allow applies the per-device and global rate limits. Approvals, their
+// allow applies the per-device and per-person rate limits. Approvals, their
 // replacement and tests skip the per-device bucket; everything shares the
-// global one (a runaway loop).
+// person's (a runaway loop).
 func (d *Dispatcher) allow(n Notification, dev Device) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -356,7 +370,7 @@ func (d *Dispatcher) allow(n Notification, dev Device) bool {
 		d.auditLocked(n, dev.ID, "", "suppressed", "device_busy")
 		return false
 	}
-	urgent := n.Kind == KindApproval || n.Kind == KindApprovalDone || n.Kind == KindTest || n.Level == LevelTimeSensitive
+	urgent := n.Kind == KindApproval || n.Kind == KindApprovalDone || n.Kind == KindTest || n.Kind == KindReminder || n.Level == LevelTimeSensitive
 	if !urgent {
 		b := d.buckets[dev.ID]
 		if b == nil {
@@ -368,7 +382,12 @@ func (d *Dispatcher) allow(n Notification, dev Device) bool {
 			return false
 		}
 	}
-	if !d.global.take(now) {
+	all := d.global[n.Principal]
+	if all == nil {
+		all = newBucket(60, time.Hour/60, now)
+		d.global[n.Principal] = all
+	}
+	if !all.take(now) {
 		d.auditLocked(n, dev.ID, "", "suppressed", "rate_global")
 		return false
 	}

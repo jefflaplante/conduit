@@ -221,8 +221,9 @@ weather". The first is just a message at that time; the second is work the
 assistant does then, on their model and behind everybody's chats.
 
 - It comes in the conversation where they asked, in Aegis, the terminal or
-  Telegram. If that is not on Telegram and none of their apps is connected,
-  it goes to their Telegram chat as well, if they have one.
+  Telegram. If that reaches no app or phone of theirs, it goes to their Telegram chat as well, if they have one.
+- Their iPhone is notified, if push is set up ([push.md](push.md)). The
+  notification says that a reminder is due, not what it says.
 - `/reminders` lists theirs, `/reminders delete 3` removes one. Nobody else
   sees them; `conduit member audit alice` shows that one was set or sent,
   not what it says.

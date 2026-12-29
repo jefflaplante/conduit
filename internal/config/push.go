@@ -20,7 +20,7 @@ type PushConfig struct {
 	// pushed anyway (default 20, 5-300).
 	EscalateAfterSeconds int `json:"escalate_after_seconds,omitempty"`
 	// Kinds turns notification kinds off for everyone: approval,
-	// question, reply, notify, relay (missing = on).
+	// question, reply, notify, relay, reminder (missing = on).
 	Kinds map[string]bool `json:"kinds,omitempty"`
 	// MaxDevicesPerPrincipal caps registrations (default 8, 1-32).
 	MaxDevicesPerPrincipal int `json:"max_devices_per_principal,omitempty"`
@@ -52,7 +52,7 @@ type PushAPNsKey struct {
 var (
 	pushIDPattern     = regexp.MustCompile(`^[A-Z0-9]{10}$`)
 	pushBundlePattern = regexp.MustCompile(`^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$`)
-	pushKinds         = []string{"approval", "question", "reply", "notify", "relay"}
+	pushKinds         = []string{"approval", "question", "reply", "notify", "relay", "reminder"}
 )
 
 // Defaults.

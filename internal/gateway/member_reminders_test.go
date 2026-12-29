@@ -217,7 +217,7 @@ func TestMemberReminder_OwnConversationOnly(t *testing.T) {
 			t.Fatalf("%q went to %s of %v", key, s.Key, owner)
 		}
 	}
-	if err := h.deliverToMember(context.Background(), h.ana, "ws_owner", "secret", nil); err != nil {
+	if err := h.deliverToMember(context.Background(), h.ana, members.Reminder{SessionKey: "ws_owner"}, "secret", nil); err != nil {
 		t.Fatal(err)
 	}
 	if msgs, _ := h.sessions.GetMessages("ws_owner", 10); len(msgs) != 0 {

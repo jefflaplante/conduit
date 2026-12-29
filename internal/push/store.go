@@ -42,8 +42,17 @@ func (d Device) Wants(k Kind) bool {
 	if k == KindTest {
 		return true
 	}
-	on, set := d.Kinds[string(switchOf(k))]
+	on, set := d.Kinds[string(switchOf(d.wording(k)))]
 	return !set || on
+}
+
+// wording is the kind d is told k as: an app from before reminders has no
+// words for one, and is told of a note from the assistant.
+func (d Device) wording(k Kind) Kind {
+	if _, knows := d.Kinds[string(KindReminder)]; k == KindReminder && !knows {
+		return KindNotify
+	}
+	return k
 }
 
 // ErrTooManyDevices refuses a registration past the per-principal cap.

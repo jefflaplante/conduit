@@ -5,7 +5,8 @@ package gateway
 // app of theirs. A change goes to the other connections at once, and to an
 // iPhone that is asleep through its Live Activity (internal/push/focus.go).
 //
-// The owner only for now, never an automation token.
+// The owner and household members, each their own; never an automation
+// token or a guest.
 
 import (
 	"context"
@@ -94,7 +95,7 @@ func (g *Gateway) stopFocus() {
 
 // focusOffered: gateway_info.supports lists focus.v1 for this client.
 func (g *Gateway) focusOffered(client *Client) bool {
-	return g.focus != nil && client.Owner && client.TurnPrincipal().IsOwner()
+	return g.focus != nil && (client.Owner || client.TurnPrincipal().IsMember()) && g.ownDevices(client.TurnPrincipal())
 }
 
 // FocusCapable reports whether the client declared focus.v1 and may use it.

@@ -214,6 +214,9 @@ type focusDevice struct {
 }
 
 func (d *Dispatcher) focusDevices(principal string) []focusDevice {
+	if !d.allowed(principal) {
+		return nil
+	}
 	tokens, err := d.o.Store.ActivityTokens(d.ctx, principal)
 	if err != nil {
 		d.logger.Warn("push: activity token lookup failed", "error", err)

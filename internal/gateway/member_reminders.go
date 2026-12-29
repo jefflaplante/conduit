@@ -190,7 +190,7 @@ func (g *Gateway) runReminder(ctx context.Context, p principal.Principal, r memb
 		if late > reminderLate {
 			text += "\n(This was due " + r.At.In(time.Local).Format("Monday 15:04") + ".)"
 		}
-		if err := g.deliverToMember(ctx, p, r.SessionKey, text, meta); err != nil {
+		if err := g.deliverToMember(ctx, p, r, text, meta); err != nil {
 			if r.Tries < reminderTries {
 				g.retryReminder(p, r, now, err)
 				return
@@ -312,12 +312,13 @@ func (g *Gateway) runReminderTask(ctx context.Context, p principal.Principal, r 
 }
 
 // deliverToMember writes text as the assistant's message into p's
-// conversation sessionKey (their main chat when it is gone) and shows it
+// conversation r was made in (their main chat when it is gone) and shows it
 // where that conversation is: on their connected apps, in their Telegram
-// chat. When nobody would see it now, it also goes to every chat paired to
-// p. Only an error means that nothing was delivered.
-func (g *Gateway) deliverToMember(ctx context.Context, p principal.Principal, sessionKey, text string, meta map[string]string) error {
-	s, err := g.memberConversation(ctx, p, sessionKey)
+// chat, and their phone is notified. When none of that reaches them now, it
+// also goes to every chat paired to p. Only an error means that nothing was
+// delivered.
+func (g *Gateway) deliverToMember(ctx context.Context, p principal.Principal, r members.Reminder, text string, meta map[string]string) error {
+	s, err := g.memberConversation(ctx, p, r.SessionKey)
 	if err != nil {
 		return err
 	}
@@ -330,7 +331,10 @@ func (g *Gateway) deliverToMember(ctx context.Context, p principal.Principal, se
 	if _, err := g.addOutOfTurnMessage(s.Key, "assistant", text, md); err != nil {
 		return err
 	}
-	seen := len(g.threadClients(p.ID)) > 0
+	seen := g.pushReminder(p, s.Key, r.ID, r.Task)
+	for _, c := range g.threadClients(p.ID) {
+		seen = seen || c.pushLooking() // not a Mac app nobody has in front
+	}
 	for _, c := range g.memberClients(p) {
 		if !c.ThreadsCapable() && (c.SessionKey() == s.Key || c.Watches(s.Key)) {
 			g.sendToClient(c, &protocol.CommandResponse{

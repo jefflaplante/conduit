@@ -136,11 +136,11 @@ func (g *Gateway) gatewayInfo(client *Client) *protocol.GatewayInfo {
 	if g.footageOffered(client) {
 		info.Supports = append(info.Supports, protocol.CapabilityCamerasFootageV1)
 	}
-	// Push notifications (push.go): owner connections, when APNs is on.
+	// Push notifications (push.go), when APNs is on.
 	if g.pushOffered(client) {
 		info.Supports = append(info.Supports, protocol.CapabilityPushV1)
 	}
-	// The shared focus timer (focus.go): owner connections.
+	// The shared focus timer (focus.go).
 	if g.focusOffered(client) {
 		info.Supports = append(info.Supports, protocol.CapabilityFocusV1)
 	}

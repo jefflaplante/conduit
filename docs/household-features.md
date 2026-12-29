@@ -46,8 +46,8 @@ plugins, cameras or reminders.
 | Reminders and recurring tasks | Yes | The `Reminders` tool and `/reminders`: their own list, 20 at once (`--reminders`); what comes out goes to their own chats |
 | Shell jobs in the system crontab | Yours | They run as the server's user |
 | Heartbeat (`HEARTBEAT.md`), MQTT event rules | Yours | They watch the house and the server for you |
-| Push notifications | To build | To their own devices |
-| Focus timer | To build | With push: its Live Activity uses the same keys |
+| Push notifications | Yes | To their own iPhones, about their own chats. No setup beyond [push.md](push.md) |
+| Focus timer | Yes | Their own, on their own devices |
 | Messages to the household (`Relay`), shared notes and lists | Yes | `--sharing on` |
 | Sending as the assistant to any chat (`Message`) | Yours | It writes to other people in your assistant's name |
 | The assistant's own mailbox and Google account | Yours | One mailbox, and it is yours |

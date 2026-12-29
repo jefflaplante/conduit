@@ -114,8 +114,8 @@ func MediaOnlyOwnedBy(ctx context.Context, db *sql.DB, principal string) ([]stri
 	return out, nil
 }
 
-// PurgePrincipalHome deletes member principal's home tiles, taps and media owner
-// rows in one transaction and reports how many of each. The owner's rows
+// PurgePrincipalHome deletes member principal's home tiles, taps, media owner,
+// notified phone and focus timer rows in one transaction and reports how many of each. The owner's rows
 // are never purged this way.
 func PurgePrincipalHome(ctx context.Context, db *sql.DB, principal string) (tiles, media int64, err error) {
 	if principal == "" || principal == MediaOwnerOwner || principal == "system" {
@@ -149,7 +149,38 @@ func PurgePrincipalHome(ctx context.Context, db *sql.DB, principal string) (tile
 			return 0, 0, err
 		}
 	}
+	// Their phones and their focus timer.
+	if err := deletePrincipalRows(ctx, tx, principal, "push_devices", "push_activity_tokens", "focus_timers"); err != nil {
+		return 0, 0, err
+	}
 	return tiles, media, tx.Commit()
+}
+
+// ForgetPrincipalDevices removes the phones that are notified for a member
+// who may not sign in any more.
+func ForgetPrincipalDevices(ctx context.Context, db *sql.DB, principal string) error {
+	return deletePrincipalRows(ctx, db, principal, "push_devices", "push_activity_tokens")
+}
+
+// deletePrincipalRows deletes principal's rows of the named tables; one a
+// database from before its migration lacks has none.
+func deletePrincipalRows(ctx context.Context, db interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}, principal string, tables ...string) error {
+	for _, table := range tables {
+		var n int
+		if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?`, table).Scan(&n); err != nil {
+			return err
+		}
+		if n == 0 {
+			continue
+		}
+		if _, err := db.ExecContext(ctx, `DELETE FROM `+table+` WHERE principal = ?`, principal); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func queryStrings(ctx context.Context, db *sql.DB, q string, args ...interface{}) ([]string, error) {

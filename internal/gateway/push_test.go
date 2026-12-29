@@ -102,7 +102,7 @@ func TestPushHelloAndSupports(t *testing.T) {
 	addClient(gw, member)
 	gw.handleClientHello(member, &protocol.ClientHello{Client: "aegis", Capabilities: []string{protocol.CapabilityPushV1}})
 	if member.PushCapable() || gw.pushOffered(member) {
-		t.Fatal("push offered to a member in v1")
+		t.Fatal("push offered to someone who is not a registered member")
 	}
 	gw.handlePushRegister(context.Background(), member, registerFrame(testPushToken))
 	if f := nextOfType(t, member, "push_result"); f["code"] != "not_allowed" {

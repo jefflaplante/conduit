@@ -93,8 +93,20 @@ func TestMigration21_MemberHomeAndMediaOwner(t *testing.T) {
 		t.Fatalf("referenced media listed for deletion: %v", only)
 	}
 	must2(`INSERT INTO surface_home_widgets (id, principal, root) VALUES ('m_ana:todo', 'm_ana', '{}')`)
+	for _, who := range []string{"m_ana", "m_bob"} {
+		must2(`INSERT INTO push_devices (id, principal, auth_token_id, device_id, platform, topic, environment, token, client, device_name, app_version, created_at, updated_at)
+			VALUES (?1, ?1, '', 'install-1', 'ios', 't', 'sandbox', ?1, '', '', '', '', '')`, who)
+	}
 	tiles, media, err := PurgePrincipalHome(ctx, db, "m_ana")
 	must(err)
+	var phones string
+	if err := db.QueryRow(`SELECT group_concat(principal) FROM push_devices`).Scan(&phones); err != nil || phones != "m_bob" {
+		t.Fatalf("phones after purge: %q %v", phones, err)
+	}
+	must(ForgetPrincipalDevices(ctx, db, "m_bob"))
+	if err := db.QueryRow(`SELECT COUNT(*) FROM push_devices`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("%d phones left, %v", n, err)
+	}
 	if tiles != 1 || media != 3 {
 		t.Fatalf("purged %d tiles, %d media rows", tiles, media)
 	}

@@ -1,7 +1,7 @@
 # Push notifications
 
-Conduit can wake the owner's phone through Apple Push Notification service
-(APNs) when something needs them and no app of theirs is in front: an
+Conduit can wake your phone, and each household member's own, through Apple
+Push Notification service (APNs) when something needs them and no app of theirs is in front: an
 approval waiting for a yes, a question at the end of a reply, a long reply,
 a notify call queued for an app that is away, or a household relay. It also
 keeps the focus timer on a sleeping iPhone's lock screen right.
@@ -43,7 +43,8 @@ ended (docs/rich-client.md, approvals across devices).
 | `question` | A reply ends waiting on the user | Yes |
 | `reply` | A reply arrives after `reply_after_seconds` (30 s), or after the app that asked went away | Yes |
 | `notify` | A `queue` device call is kept for an app that is away | Yes |
-| `relay` | A household member relays a message to the owner | Yes |
+| `relay` | A household member relays a message to you | Yes |
+| `reminder` | A member's reminder is due. A finished scheduled task counts as a `reply` | No: they chose the time |
 
 "In front" comes from the apps: a `push.v1` connection says
 `push_presence` `active` or `inactive`, and counts as looking only while
@@ -52,11 +53,17 @@ counts as looking while it is connected.
 
 Replies to one conversation are coalesced (one per 10 s). Each device may
 receive a burst of 5 non-urgent notifications, then one every 2 minutes;
-the gateway sends at most 60 an hour. After three refusals of the
+each person gets at most 60 an hour. After three refusals of the
 provider (bad key, wrong team, too many token updates) an environment
 pauses for 5 minutes and the `push` status check warns.
 
-v1 scope: the owner only, iPhone first (a watch shows the phone's
+Household members have all of this for themselves: a member's phone hears of
+their own approvals, questions, replies, reminders and relayed messages, and
+of nobody else's. Guests have none. `conduit member disable` forgets the
+member's phones; `conduit push devices --principal m_alice` lists them. A
+phone belongs to whoever signed in on it last.
+
+Scope: iPhone first (a watch shows the phone's
 notifications), generic text, no action buttons on the notification.
 
 ## The focus timer
@@ -124,12 +131,12 @@ user has force-quit: an alarm set on the phone can then still ring.
 
 ## The protocol (`push.v1`)
 
-Offered in `gateway_info.supports` to owner connections while a key is
+Offered in `gateway_info.supports` to the owner and to members while a key is
 loaded. The app declares it in `client_hello`.
 
 | Frame | Direction | Fields |
 |-------|-----------|--------|
-| `push_register` | app → gateway | `request_id`, `device_id` (the app's install id, 8-64 of `[A-Za-z0-9_-]`), `platform` ios\|macos, `topic`, `environment` sandbox\|production, `token` (hex), `device_name`, `app_version`, `os_version`, `kinds` {approval, question, reply, notify, relay: bool}, `authorized` (false = notifications off on the device: the registration is removed) |
+| `push_register` | app → gateway | `request_id`, `device_id` (the app's install id, 8-64 of `[A-Za-z0-9_-]`), `platform` ios\|macos, `topic`, `environment` sandbox\|production, `token` (hex), `device_name`, `app_version`, `os_version`, `kinds` {approval, question, reply, notify, relay, reminder: bool} (an app that does not name `reminder` is sent reminders as `notify`), `authorized` (false = notifications off on the device: the registration is removed) |
 | `push_unregister` | app → gateway | `request_id`, `device_id` |
 | `push_presence` | app → gateway | `state` active\|inactive |
 | `push_test` | app → gateway | `request_id`, `device_id` |

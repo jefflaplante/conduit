@@ -8,13 +8,15 @@ package gateway
 // carry no conversation text (internal/push); a tap is resolved by the app
 // with push_resolve over its own connection.
 //
-// v1 scope: the owner only, iPhone first, generic text.
+// The owner and household members, each on their own devices only; iPhone
+// first, generic text.
 
 import (
 	"context"
 	"encoding/hex"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -24,6 +26,7 @@ import (
 	"conduit/internal/datadir"
 	"conduit/internal/hoststat"
 	"conduit/internal/logrotate"
+	"conduit/internal/members"
 	"conduit/internal/principal"
 	"conduit/internal/protocol"
 	"conduit/internal/push"
@@ -106,6 +109,10 @@ func (g *Gateway) initPush(cfg *config.Config) {
 		Audit:       audit,
 		Logger:      g.logger,
 		Draining:    g.draining,
+		Allowed: func(id string) bool {
+			p, err := principal.Parse(id)
+			return err == nil && g.ownDevices(p)
+		},
 	})
 	g.pushRegRate = ratelimit.NewTokenBuckets(6, 6.0/3600, 1024)
 	g.logger.Info("push: APNs provider ready", "environments", g.push.Environments())
@@ -121,10 +128,20 @@ func (g *Gateway) stopPush() {
 // pushOn reports whether the provider is running.
 func (g *Gateway) pushOn() bool { return g.push != nil }
 
-// pushOffered: gateway_info.supports lists push.v1 for this client (the
-// owner's connections while the provider runs).
+// ownDevices reports whether p's own phone may be notified and share the
+// focus timer: the owner, and an active member who is not a guest.
+func (g *Gateway) ownDevices(p principal.Principal) bool {
+	if p.IsOwner() {
+		return true
+	}
+	m, err := g.memberFor(p)
+	return err == nil && m.Kind != members.KindGuest
+}
+
+// pushOffered: gateway_info.supports lists push.v1 for this client while
+// the provider runs.
 func (g *Gateway) pushOffered(client *Client) bool {
-	return g.pushOn() && client.TurnPrincipal().IsOwner()
+	return g.pushOn() && g.ownDevices(client.TurnPrincipal())
 }
 
 // PushCapable reports whether the client declared push.v1 and may use it.
@@ -186,7 +203,7 @@ func (g *Gateway) sendPushResult(client *Client, requestID, code, message string
 }
 
 // pushGate answers a push frame from a connection that may not use push:
-// not_allowed for one that declared push.v1 (or is the owner's while push
+// not_allowed for one that declared push.v1 (or may, while push
 // is off), nothing for one that never did.
 func (g *Gateway) pushGate(client *Client, requestID string) bool {
 	if client.PushCapable() {
@@ -384,7 +401,7 @@ func (g *Gateway) pushThreadTarget(kind push.Kind, sessionKey string) push.Targe
 // pushApprovalPrompt is called when an approval prompt is raised for a
 // WebSocket turn.
 func (g *Gateway) pushApprovalPrompt(p principal.Principal, sessionKey string, n approval.Notice) {
-	if g.push == nil || !p.IsOwner() || n.Code == "" {
+	if g.push == nil || !g.ownDevices(p) || n.Code == "" {
 		return
 	}
 	code := n.Code
@@ -422,7 +439,7 @@ func (g *Gateway) pushApprovalDone(t approval.Ticket) {
 // reply: a question always; a reply when the turn ran long or its starter
 // has gone. The dispatcher still holds both back while the person looks.
 func (g *Gateway) pushTurnFinished(p principal.Principal, sessionKey string, awaiting bool, began time.Time, starterGone bool) {
-	if g.push == nil || !p.IsOwner() {
+	if g.push == nil || !g.ownDevices(p) {
 		return
 	}
 	kind := push.KindReply
@@ -447,11 +464,31 @@ func (g *Gateway) pushNotify(clientName string) {
 
 // pushRelay is called when a relay message is delivered to p.
 func (g *Gateway) pushRelay(p principal.Principal) {
-	if g.push == nil || !p.IsOwner() {
+	if g.push == nil || !g.ownDevices(p) {
 		return
 	}
 	g.push.Notify(push.Notification{Kind: push.KindRelay, Principal: p.ID, Group: "relay", Ref: p.ID,
 		Target: push.Target{Kind: push.KindRelay}})
+}
+
+// pushReminder tells p's devices of a reminder (always, whoever looks: they
+// chose the time) or of a finished scheduled task (as of a reply), and
+// reports whether p has a device to tell.
+func (g *Gateway) pushReminder(p principal.Principal, sessionKey, id string, task bool) bool {
+	if g.push == nil || !g.ownDevices(p) {
+		return false
+	}
+	n := push.Notification{Kind: push.KindReminder, Principal: p.ID, Group: "reminder", Ref: id,
+		Target: g.pushThreadTarget(push.KindReminder, sessionKey)}
+	if task {
+		n.Kind, n.Group, n.Ref, n.Target.Kind = push.KindReply, "thread", sessionKey, push.KindReply
+	}
+	devs, err := g.push.Store().ForPrincipal(context.Background(), p.ID)
+	if err != nil || !slices.ContainsFunc(devs, func(d push.Device) bool { return d.Wants(n.Kind) }) {
+		return false
+	}
+	g.push.Notify(n)
+	return true
 }
 
 // pushForgetToken drops the devices registered through a revoked token.

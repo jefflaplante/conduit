@@ -30,6 +30,7 @@ const (
 	KindReply        Kind = "reply"         // a reply finished
 	KindNotify       Kind = "notify"        // the agent called the notify device tool
 	KindRelay        Kind = "relay"         // a household member relayed a message
+	KindReminder     Kind = "reminder"      // a reminder the person set is due
 	KindTest         Kind = "test"          // conduit push test, the app's test button
 
 	// The focus timer (focus.go), in the audit only: these are Live
@@ -43,7 +44,7 @@ const (
 
 // SwitchKinds are the kinds the config and a device's switches turn on
 // and off (approval_done follows approval; test is always sent).
-var SwitchKinds = []Kind{KindApproval, KindQuestion, KindReply, KindNotify, KindRelay}
+var SwitchKinds = []Kind{KindApproval, KindQuestion, KindReply, KindNotify, KindRelay, KindReminder}
 
 // ValidSwitchKind reports whether s names a switchable kind.
 func ValidSwitchKind(s string) bool {
@@ -81,6 +82,8 @@ func category(k Kind) string {
 		return "NOTIFY"
 	case KindRelay:
 		return "RELAY"
+	case KindReminder:
+		return "REMINDER"
 	}
 	return "INFO"
 }

@@ -290,7 +290,7 @@ var fieldDocs = map[string]string{
 	"config.PushAPNsConfig.TeamID":                         "TeamID is the Apple Developer Team ID, e.g. \"${APNS_TEAM_ID}\".",
 	"config.PushAPNsConfig.Topics":                         "Topics are the bundle ids a device may register, e.g. [\"${AEGIS_IOS_BUNDLE_ID}\"].",
 	"config.PushConfig.EscalateAfterSeconds":               "EscalateAfterSeconds is how long an approval prompt waits while the person has an app in front before their other devices are pushed anyway (default 20, 5-300).",
-	"config.PushConfig.Kinds":                              "Kinds turns notification kinds off for everyone: approval, question, reply, notify, relay (missing = on).",
+	"config.PushConfig.Kinds":                              "Kinds turns notification kinds off for everyone: approval, question, reply, notify, relay, reminder (missing = on).",
 	"config.PushConfig.MaxDevicesPerPrincipal":             "MaxDevicesPerPrincipal caps registrations (default 8, 1-32).",
 	"config.PushConfig.ReplyAfterSeconds":                  "ReplyAfterSeconds: a finished reply that is not a question is pushed only when the turn ran at least this long or the connection that started it has gone (default 30, 0 = always).",
 	"config.QuietHoursConfig.EndTime":                      "Format: \"08:00\"",

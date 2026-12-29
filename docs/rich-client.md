@@ -4752,8 +4752,9 @@ alone; the gateway keeps the state they agreed on last. It never starts the
 next phase or ends one: a run past `ends_at` is done, and each app works
 that out itself.
 
-The gateway lists `focus.v1` in `gateway_info.supports` for owner
-connections (not for members yet, and never for an automation token). A
+The gateway lists `focus.v1` in `gateway_info.supports` for the
+owner's connections and a member's, each with their own timer (not for a
+guest, and never for an automation token). A
 client declares it in `client_hello` and is sent `focus_state` at once.
 
 | Frame | Direction | Fields |
