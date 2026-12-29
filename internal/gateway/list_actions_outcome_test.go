@@ -42,7 +42,7 @@ func TestListAgentDoneLeavesOutcomeOnRow(t *testing.T) {
 	}
 	// And with every later copy of the tile.
 	found := false
-	for _, s := range h.gw.itemActions.q.states("inbox") {
+	for _, s := range h.gw.itemActions.q.statesOf("", "inbox") {
 		if s.ItemID == "m2" && s.Done == "later" {
 			found = true
 		}

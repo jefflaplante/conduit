@@ -64,6 +64,7 @@ func NewHub(store *Store) *Hub {
 	h := &Hub{store: store}
 	h.home.store = NewStore(store.lim, 1)
 	h.members.store = NewStore(store.lim, maxMemberHomesCached)
+	h.members.plugins = newMemberPluginStore(store.lim)
 	return h
 }
 

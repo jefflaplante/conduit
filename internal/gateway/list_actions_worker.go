@@ -59,7 +59,7 @@ func (g *Gateway) stopItemActions(ctx context.Context) {
 	// The agent's turns were cancelled with the worker; wait for them to
 	// put their batches down.
 	turns := make(chan struct{})
-	go func() { ia.agent.wg.Wait(); close(turns) }()
+	go func() { ia.agent.wg.Wait(); ia.members.Wait(); close(turns) }()
 	select {
 	case <-turns:
 	case <-ctx.Done():
@@ -126,6 +126,17 @@ func (g *Gateway) runItemActionsOnce(ctx context.Context) int {
 		if ctx.Err() != nil {
 			break // still claimed: queued again at the next start
 		}
+		if who, _ := surface.SplitTileKey(e.WidgetID); who != "" {
+			// A member's call waits for a process slot of theirs: nobody
+			// else's row waits with it. One per tile, as everywhere.
+			ia.members.Add(1)
+			g.goSafe("list_actions_member", nil, func() {
+				defer ia.members.Done()
+				g.runItemEntry(ctx, e)
+				ia.nudge()
+			})
+			continue
+		}
 		g.runItemEntry(ctx, e)
 		ran++
 	}
@@ -147,7 +158,7 @@ func (g *Gateway) runItemEntry(ctx context.Context, e itemEntry) {
 		err = g.runItemMQTT(hctx, e)
 	case itemTierChain:
 		err = g.runItemChain(hctx, e)
-	case itemTierPlugin:
+	case itemTierPlugin, itemTierMemberPlugin:
 		err = g.runItemPlugin(hctx, e)
 	default:
 		err = finalf("no handler for tier %s", e.Tier)
@@ -157,7 +168,11 @@ func (g *Gateway) runItemEntry(ctx context.Context, e itemEntry) {
 		// agent's next read. For local this is all the handler does. Done
 		// before the entry is marked: a crash in between runs a local
 		// entry again, which changes nothing the second time.
-		err = g.surface.CommitHomeListItem(e.WidgetID, e.NodeID, e.ItemID, e.Effect, e.Flags)
+		if who, id := surface.SplitTileKey(e.WidgetID); who != "" {
+			err = g.surface.CommitMemberListItem(who, id, e.NodeID, e.ItemID, e.Effect, e.Flags)
+		} else {
+			err = g.surface.CommitHomeListItem(e.WidgetID, e.NodeID, e.ItemID, e.Effect, e.Flags)
+		}
 	}
 	if err != nil {
 		var final errItemFinal
@@ -170,7 +185,7 @@ func (g *Gateway) runItemEntry(ctx context.Context, e itemEntry) {
 			return // the row keeps its waiting look
 		}
 		g.logger.Error("list row action failed", "component", "surface",
-			"op_id", e.OpID, "widget_id", e.WidgetID, "item_id", e.ItemID, "action", e.Action, "attempts", e.Attempts, "error", err)
+			"op_id", e.OpID, "widget_id", e.WidgetID, "item_id", e.ItemID, "action", e.Action, "attempts", e.Attempts, "error", itemLogError(e, err))
 		if ferr := ia.q.finish(e, surface.ItemFailed, err.Error()); ferr != nil {
 			g.logger.Error("list row action could not be marked failed", "component", "surface", "op_id", e.OpID, "error", ferr)
 		}
@@ -224,21 +239,25 @@ func (g *Gateway) expireItemTombstones() {
 // What is still waiting stays, and so does a finished remove whose row the
 // put still has: that row stays hidden until the entry's time is up.
 // Called under the hub's home lock.
-func (g *Gateway) noteHomeOpForItems(op *surface.Op) {
+func (g *Gateway) noteHomeOpForItems(op *surface.Op) { g.noteTileOpForItems("", op) }
+
+// noteTileOpForItems is noteHomeOpForItems for a tile of person who ("" for
+// the owner).
+func (g *Gateway) noteTileOpForItems(who string, op *surface.Op) {
 	q := g.itemActions.q
 	if q == nil || op == nil {
 		return
 	}
 	switch op.Op {
 	case surface.OpWidgetRemove:
-		_ = q.dropWidget(op.WidgetID)
+		_ = q.dropWidget(tileKey(who, op.WidgetID))
 	case surface.OpWidgetClear:
-		_ = q.dropWidget("")
+		_ = q.dropWidget("") // the owner's
 	case surface.OpWidgetPut:
 		if op.Widget == nil || op.Restated {
 			return
 		}
-		entries, err := q.unsettled(op.Widget.ID)
+		entries, err := q.unsettled(tileKey(who, op.Widget.ID))
 		if err != nil || len(entries) == 0 {
 			return
 		}
@@ -289,7 +308,11 @@ func (g *Gateway) noteHomeOpForItems(op *surface.Op) {
 // withItemStates is op as a list client takes it: a snapshot carries the
 // overlay of every row that has one, a widget.put that tile's. Other ops
 // are returned as they are.
-func (g *Gateway) withItemStates(op *surface.Op) *surface.Op {
+func (g *Gateway) withItemStates(op *surface.Op) *surface.Op { return g.withItemStatesOf("", op) }
+
+// withItemStatesOf is withItemStates for person who's home ("" for the
+// owner's): nobody is sent the state of another's rows.
+func (g *Gateway) withItemStatesOf(who string, op *surface.Op) *surface.Op {
 	q := g.itemActions.q
 	if q == nil || op == nil {
 		return op
@@ -297,14 +320,14 @@ func (g *Gateway) withItemStates(op *surface.Op) *surface.Op {
 	switch op.Op {
 	case surface.OpSnapshot:
 		out := *op
-		out.ItemStates = q.states("")
+		out.ItemStates = q.statesOf(who, "")
 		return &out
 	case surface.OpWidgetPut:
 		if op.Widget == nil {
 			return op
 		}
 		out := *op
-		out.ItemStates = q.states(op.Widget.ID)
+		out.ItemStates = q.statesOf(who, op.Widget.ID)
 		return &out
 	}
 	return op

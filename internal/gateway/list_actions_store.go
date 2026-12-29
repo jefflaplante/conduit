@@ -25,6 +25,11 @@ const (
 	// itemTierPlugin calls a tool of the plugin whose tile it is
 	// (list_actions_plugin.go).
 	itemTierPlugin = "plugin"
+	// itemTierMemberPlugin is the same on a member's tile. It has a name
+	// of its own so that a gateway from before members had tiles, started
+	// on this database again, refuses the entry: it would make the call on
+	// the owner's plugin.
+	itemTierMemberPlugin = "member_plugin"
 )
 
 // itemEntry is one row of surface_item_actions.
@@ -103,7 +108,7 @@ func (e itemEntry) overlay() surface.ItemEntry {
 			out.Reason = e.Error
 		case strings.Contains(e.Error, itemChainGateMark):
 			out.Reason = itemChainGateReason
-		case e.Tier == itemTierPlugin && strings.HasPrefix(e.Error, itemPluginReasonMark):
+		case (e.Tier == itemTierPlugin || e.Tier == itemTierMemberPlugin) && strings.HasPrefix(e.Error, itemPluginReasonMark):
 			// The plugin's own reason for a tool failure (ok false), such
 			// as "no entry found": one line, bounded.
 			out.Reason = cleanAgentReason(strings.TrimPrefix(e.Error, itemPluginReasonMark))
@@ -220,8 +225,8 @@ func (q *itemQueue) enqueue(e itemEntry) (existing *itemEntry, code string, err 
 	rows, err := tx.Query(`SELECT state FROM surface_item_actions
 		WHERE widget_id = ? AND node_id = ? AND item_id = ? AND settled = 0
 		AND ((effect = 'remove' AND state IN ('queued', 'claimed', 'done'))
-		  OR (tier = ? AND effect = 'keep' AND action != ? AND state IN ('queued', 'claimed')))`,
-		e.WidgetID, e.NodeID, e.ItemID, itemTierPlugin, surface.ComposeAction)
+		  OR (tier IN (?, ?) AND effect = 'keep' AND action != ? AND state IN ('queued', 'claimed')))`,
+		e.WidgetID, e.NodeID, e.ItemID, itemTierPlugin, itemTierMemberPlugin, surface.ComposeAction)
 	if err != nil {
 		return nil, "", err
 	}
@@ -403,8 +408,13 @@ func (q *itemQueue) unsettled(widgetID string) ([]itemEntry, error) {
 	return q.query(`WHERE settled = 0 AND state != 'cancelled' AND widget_id = ?`, widgetID)
 }
 
-// states is the overlay of every row that has one, for one tile or all.
-func (q *itemQueue) states(widgetID string) []surface.ItemState {
+// statesOf is the overlay of every row that has one on person who's home
+// ("" for the owner's), for one tile or all of theirs, named by the tiles'
+// own ids.
+func (q *itemQueue) statesOf(who, widgetID string) []surface.ItemState {
+	if widgetID != "" {
+		widgetID = tileKey(who, widgetID)
+	}
 	entries, err := q.unsettled(widgetID)
 	if err != nil || len(entries) == 0 {
 		return nil
@@ -413,6 +423,11 @@ func (q *itemQueue) states(widgetID string) []surface.ItemState {
 	byRow := map[itemKey][]surface.ItemEntry{}
 	for _, e := range entries {
 		k := e.key()
+		of, id := surface.SplitTileKey(k.widget)
+		if of != who {
+			continue
+		}
+		k.widget = id
 		if _, ok := byRow[k]; !ok {
 			order = append(order, k)
 		}
@@ -464,7 +479,7 @@ func (q *itemQueue) settle(opIDs []string) error {
 }
 
 // dropWidget ends everything about a tile that is gone (widgetID "": every
-// tile): waiting entries are cancelled and nothing of it is shown.
+// one of the owner's tiles; a member's go by their keys): waiting entries are cancelled and nothing of it is shown.
 func (q *itemQueue) dropWidget(widgetID string) error {
 	db, err := q.handle()
 	if err != nil {
@@ -472,7 +487,7 @@ func (q *itemQueue) dropWidget(widgetID string) error {
 	}
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	where, args := `1 = 1`, []any{}
+	where, args := `instr(widget_id, ':') = 0`, []any{}
 	if widgetID != "" {
 		where, args = `widget_id = ?`, []any{widgetID}
 	}
@@ -481,6 +496,20 @@ func (q *itemQueue) dropWidget(widgetID string) error {
 		return err
 	}
 	_, err = db.Exec(`UPDATE surface_item_actions SET settled = 1 WHERE settled = 0 AND `+where, args...)
+	return err
+}
+
+// forgetPlugin deletes every entry on member who's tiles of plugin, with
+// the arguments kept in it.
+func (q *itemQueue) forgetPlugin(who, plugin string) error {
+	db, err := q.handle()
+	if err != nil {
+		return err
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	prefix := surface.MemberTileKey(who, surface.PluginTileID(plugin, ""))
+	_, err = db.Exec(`DELETE FROM surface_item_actions WHERE substr(widget_id, 1, ?) = ?`, len(prefix), prefix)
 	return err
 }
 

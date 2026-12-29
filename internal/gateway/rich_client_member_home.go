@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -78,6 +79,8 @@ func (g *Gateway) initMemberHome(hub *surface.Hub) {
 		return g.sessions.DB()
 	}})
 	hub.SetMemberHomeDeliverer(g.deliverMemberHome)
+	// The row action queue follows the member's own tiles, like the owner's.
+	hub.SetMemberHomeOpNotifier(g.noteTileOpForItems)
 	// Every write to a member's home checks the registry first (the
 	// member may act, home on), whoever asks: the Widget tool or a frame.
 	hub.SetMemberHomeGate(g.memberHomeGate)
@@ -255,7 +258,7 @@ func (g *Gateway) sendMemberHome(client *Client) {
 	}
 	g.memberHome.mu.Lock()
 	defer g.memberHome.mu.Unlock()
-	g.sendToClient(client, homeOpMessage(flapOp(client, healthOp(client, mediaOp(client, richOp(client, layoutOp(client, compactOp(client, barsOp(client, formsOp(client, g.memberHomeOp(client.TurnPrincipal())))))))))))
+	g.sendToClient(client, homeOpMessage(flapOp(client, healthOp(client, mediaOp(client, richOp(client, layoutOp(client, compactOp(client, barsOp(client, formsOp(client, g.memberListForm(client, g.memberHomeOp(client.TurnPrincipal()))))))))))))
 }
 
 // deliverMemberHome sends member pid's home screen to every one of their
@@ -297,12 +300,17 @@ func (g *Gateway) sendMemberHomes(match func(principal.Principal) bool) int {
 		compact bool
 		bars    bool
 		forms   bool
+		list    bool
+		journal bool
+		sheets  string // the sheets it holds open
 	}
 	ops := map[string]*surface.Op{}
 	msgs := map[form]interface{}{}
 	for _, c := range targets {
 		p := c.TurnPrincipal()
-		f := form{id: p.ID, flap: c.FlapCapable(), health: c.HealthCapable(), media: c.MediaNodesCapable(), rich: c.RichCapable(), layout: c.LayoutCapable(), compact: c.CompactCapable(), bars: c.BarsCapable(), forms: c.FormsCapable()}
+		held := g.heldSheets(c)
+		sort.Strings(held)
+		f := form{id: p.ID, list: c.ListCapable(), journal: c.JournalCapable(), sheets: strings.Join(held, " "), flap: c.FlapCapable(), health: c.HealthCapable(), media: c.MediaNodesCapable(), rich: c.RichCapable(), layout: c.LayoutCapable(), compact: c.CompactCapable(), bars: c.BarsCapable(), forms: c.FormsCapable()}
 		msg, ok := msgs[f]
 		if !ok {
 			op, built := ops[p.ID]
@@ -310,7 +318,7 @@ func (g *Gateway) sendMemberHomes(match func(principal.Principal) bool) int {
 				op = g.memberHomeOp(p)
 				ops[p.ID] = op
 			}
-			msg = homeOpMessage(flapOp(c, healthOp(c, mediaOp(c, richOp(c, layoutOp(c, compactOp(c, barsOp(c, formsOp(c, op)))))))))
+			msg = homeOpMessage(flapOp(c, healthOp(c, mediaOp(c, richOp(c, layoutOp(c, compactOp(c, barsOp(c, formsOp(c, g.memberListForm(c, op))))))))))
 			msgs[f] = msg
 		}
 		g.sendToClient(c, msg)
@@ -545,6 +553,8 @@ func (g *Gateway) checkMemberConnections() {
 			g.sendMemberHome(c)
 		}
 	}
+	// Members' plugin tiles follow what each has now.
+	g.syncMemberTiles()
 	// gateway_info, shared frames and mutes after household changes.
 	g.checkClientWire()
 }

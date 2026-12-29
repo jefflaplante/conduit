@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"time"
 
-	"conduit/internal/plugins"
 	"conduit/internal/protocol"
 	"conduit/internal/surface"
 )
@@ -39,7 +38,8 @@ func (g *Gateway) handleSurfaceCompose(client *Client, msg *protocol.SurfaceComp
 		g.recordItem(client, audit, "refused_"+code)
 		g.sendItemResult(client, protocol.SurfaceItemResult{OpID: opID, Code: code})
 	}
-	if !client.ListCapable() {
+	ts := g.tilesOf(client)
+	if ts == nil || !client.ListCapable() {
 		refuse(protocol.ItemCodeForbidden)
 		return
 	}
@@ -58,7 +58,7 @@ func (g *Gateway) handleSurfaceCompose(client *Client, msg *protocol.SurfaceComp
 		refuse(protocol.ItemCodeUnavailable)
 		return
 	} else if known != nil {
-		g.answerDuplicate(client, audit, known)
+		g.answerDuplicate(client, ts, audit, known)
 		return
 	}
 	if g.draining() {
@@ -70,8 +70,8 @@ func (g *Gateway) handleSurfaceCompose(client *Client, msg *protocol.SurfaceComp
 		return
 	}
 	plugin, _, isTile := surface.ParsePluginTileID(msg.WidgetID)
-	w, ok := g.surface.HomeWidget(msg.WidgetID)
-	if !isTile || !ok || w.PlacementOnly() || w.Hidden {
+	w, ok := g.tileWidget(ts, msg.WidgetID)
+	if !isTile || !ok || !ts.holds(client, msg.WidgetID) || w.PlacementOnly() || w.Hidden {
 		refuse(surface.ItemCodeUnknownItem)
 		return
 	}
@@ -85,9 +85,9 @@ func (g *Gateway) handleSurfaceCompose(client *Client, msg *protocol.SurfaceComp
 		refuse(surface.ItemCodeBadInput)
 		return
 	}
-	p, t, code, why := g.itemPluginTool(plugin, compose.Plugin.Tool)
+	p, t, code, why := g.itemPluginTool(ts.who, plugin, compose.Plugin.Tool)
 	if code == "" {
-		code, why = g.itemPluginPolicy(p, t, opID, false)
+		code, why = g.itemPluginPolicy(ts.who, p, t, opID, false)
 	}
 	if code != "" {
 		g.recordItem(client, audit, "refused_"+why)
@@ -101,8 +101,8 @@ func (g *Gateway) handleSurfaceCompose(client *Client, msg *protocol.SurfaceComp
 	}
 	now := ia.q.now()
 	known, code, err := ia.q.enqueue(itemEntry{
-		OpID: opID, WidgetID: msg.WidgetID, NodeID: msg.NodeID, ItemID: surface.ComposeItemID,
-		Action: surface.ComposeAction, Tier: itemTierPlugin, Binding: string(raw), Effect: "keep",
+		OpID: opID, WidgetID: ts.key(msg.WidgetID), NodeID: msg.NodeID, ItemID: surface.ComposeItemID,
+		Action: surface.ComposeAction, Tier: ts.pluginTier(), Binding: string(raw), Effect: "keep",
 		EnqueuedAt: now, NotBefore: now, Client: client.ClientName(),
 	})
 	switch {
@@ -111,7 +111,7 @@ func (g *Gateway) handleSurfaceCompose(client *Client, msg *protocol.SurfaceComp
 		refuse(protocol.ItemCodeUnavailable)
 		return
 	case known != nil:
-		g.answerDuplicate(client, audit, known)
+		g.answerDuplicate(client, ts, audit, known)
 		return
 	case code != "":
 		refuse(code)
@@ -119,7 +119,7 @@ func (g *Gateway) handleSurfaceCompose(client *Client, msg *protocol.SurfaceComp
 	}
 	g.recordItem(client, audit, "queued")
 	g.sendItemResult(client, protocol.SurfaceItemResult{OpID: opID, OK: true, State: protocol.ItemResultQueued})
-	g.emitItemState(itemKey{msg.WidgetID, msg.NodeID, surface.ComposeItemID}, false)
+	g.emitItemState(itemKey{ts.key(msg.WidgetID), msg.NodeID, surface.ComposeItemID}, false)
 	ia.nudge()
 }
 
@@ -128,10 +128,11 @@ func (g *Gateway) handleSurfaceCompose(client *Client, msg *protocol.SurfaceComp
 // is then handled as any other action).
 func (g *Gateway) runPluginButton(ctx context.Context, client *Client, sessionKey string, msg *protocol.SurfaceEvent) bool {
 	plugin, _, isTile := surface.ParsePluginTileID(msg.WidgetID)
-	if !isTile || !client.Owner || !client.HomeCapable() {
+	ts := g.tilesOf(client)
+	if !isTile || ts == nil || !ts.holds(client, msg.WidgetID) {
 		return false
 	}
-	w, ok := g.surface.HomeWidget(msg.WidgetID)
+	w, ok := g.tileWidget(ts, msg.WidgetID)
 	if !ok || w.PlacementOnly() || w.Hidden {
 		return false
 	}
@@ -163,9 +164,9 @@ func (g *Gateway) runPluginButton(ctx context.Context, client *Client, sessionKe
 		refuse("rate_limited", "Too many taps; nothing was done", "rate_limited")
 		return true
 	}
-	p, t, code, why := g.itemPluginTool(plugin, call.Tool)
+	p, t, code, why := g.itemPluginTool(ts.who, plugin, call.Tool)
 	if code == "" {
-		code, why = g.itemPluginPolicy(p, t, msg.ID, false)
+		code, why = g.itemPluginPolicy(ts.who, p, t, msg.ID, false)
 	}
 	if code != "" {
 		text := "That button cannot run right now; nothing was done"
@@ -186,16 +187,14 @@ func (g *Gateway) runPluginButton(ctx context.Context, client *Client, sessionKe
 	// if the connection goes away, since the tap was already made.
 	runCtx := context.WithoutCancel(ctx)
 	g.runControl("surface_plugin_button", client, func() {
-		if _, why := g.itemPluginPolicy(p, t, msg.ID, true); why != "" {
+		if _, why := g.itemPluginPolicy(ts.who, p, t, msg.ID, true); why != "" {
 			refuse("plugin_refused", "The tool policy does not allow this button to run from a tap; nothing was done", why)
 			return
 		}
-		cctx, cancel := context.WithTimeout(itemRunContext(runCtx), time.Duration(p.Entry.Timeout())*time.Second+5*time.Second)
-		defer cancel()
-		res, err := p.Call(cctx, t.Name, args, plugins.CallContext{Origin: plugins.OriginTap, RootOrigin: plugins.OriginTap, Principal: "owner"})
+		res, err := g.callFromTap(runCtx, ts.who, p, t.Name, args)
 		switch {
 		case err != nil:
-			g.logger.Warn("plugin button failed", "component", "plugins", "plugin", plugin, "tool", t.Name, "error", err)
+			g.logger.Warn("plugin button failed", "component", "plugins", "plugin", plugin, "tool", t.Name, "error", ts.logReason(err))
 			refuse("plugin_failed", "That did not work. It may still have been done; look before trying again", "failed")
 			return
 		case !res.OK:
@@ -204,8 +203,8 @@ func (g *Gateway) runPluginButton(ctx context.Context, client *Client, sessionKe
 		}
 		g.logger.Info("plugin tool run from a button", "component", "plugins", "plugin", plugin, "tool", t.Name,
 			"action_id", msg.ActionID, "changed", fmt.Sprint(res.Changed))
-		if g.pluginTiles.wake != nil {
-			g.drawChangedPluginTiles(runCtx, plugin)
+		if ts.wake != nil {
+			g.drawChangedPluginTiles(runCtx, ts, plugin)
 		}
 		g.recordItem(client, audit, "done")
 		g.sendToClient(client, &protocol.SurfaceAck{

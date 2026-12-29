@@ -115,7 +115,7 @@ func newBujoHarness(t *testing.T, bin string, classes map[string]string, seed ..
 	require.True(t, h.gw.plugins[0].Loaded(), "bujo did not load: %v", h.gw.plugins[0].Err)
 	h.gw.initPluginTiles()
 	h.gw.placePluginTiles()
-	h.gw.markAllPluginTiles()
+	h.gw.pluginTiles.markAll()
 	h.gw.drawDirtyPluginTiles(context.Background())
 
 	h.owner = h.listClient("owner")
@@ -446,7 +446,7 @@ func TestBujoJournalTiles(t *testing.T) {
 		// a later day or month is left off it until then).
 		h.cli("config", "set", "--nag-migrations", "1")
 		h.cli("schedule", h.entry(renew, "list").ID)
-		h.gw.markAllPluginTiles()
+		h.gw.pluginTiles.markAll()
 		h.gw.drawDirtyPluginTiles(context.Background())
 		item, _ := h.wantRow("stale", "bujo-stale", renew)["id"].(string)
 		require.NotEmpty(t, item)
@@ -673,7 +673,7 @@ func TestBujoJournalTiles(t *testing.T) {
 		h.owner.setSheetCapable(true)
 		h.cli("collection", "create", "Gifts", "--kind", "records")
 		h.cli("collection", "add", "Gifts", "--line", "who: Rex; what: A ball")
-		h.gw.markAllPluginTiles()
+		h.gw.pluginTiles.markAll()
 		h.gw.drawDirtyPluginTiles(context.Background())
 		res := h.open(h.owner, bujoTile("collections"), "bujo-collections", "gifts")
 		require.Equal(t, true, res["ok"], "open: %v", res)
@@ -698,7 +698,7 @@ func TestBujoJournalTiles(t *testing.T) {
 		h := newBujoHarness(t, bin, map[string]string{"plugin.bujo": "allow"})
 		h.cli("collection", "create", "Gifts", "--kind", "records")
 		h.cli("collection", "add", "Gifts", "--line", "who: Rex; what: A ball")
-		h.gw.markAllPluginTiles()
+		h.gw.pluginTiles.markAll()
 		h.gw.drawDirtyPluginTiles(context.Background())
 		// It is sent the index like any tile, and a row's detail tells
 		// it where the collection can be read, never what it holds.
@@ -712,7 +712,7 @@ func TestBujoJournalTiles(t *testing.T) {
 		// It cannot open one, and nothing is drawn for it.
 		res := h.open(h.owner, bujoTile("collections"), "bujo-collections", "gifts")
 		assert.Equal(t, protocol.ItemCodeForbidden, res["code"])
-		assert.Empty(t, h.gw.heldSheets(h.owner.ID))
+		assert.Empty(t, h.gw.heldSheets(h.owner))
 		assert.Zero(t, h.provider.GetCallCount(), "the AI provider was called")
 	})
 

@@ -78,7 +78,7 @@ func TestPluginTileDetailAndRichForms(t *testing.T) {
 	if !ok || w.Detail != "2 rooms" || w.Column != 2 || w.Title != "Rooms" {
 		t.Fatalf("stored tile = %+v", w)
 	}
-	if err := h.gw.putPluginTile(h.gw.pluginTiles.tiles[0], w.Title, pluginHead{detail: "3 rooms", column: 2}, w.Root, 0); err != nil {
+	if err := h.gw.putPluginTile(&h.gw.pluginTiles, h.gw.pluginTiles.tiles[0], w.Title, pluginHead{detail: "3 rooms", column: 2}, w.Root, 0); err != nil {
 		t.Fatal(err)
 	}
 	if w, _ = h.hub.HomeWidget(acmeToday); w.Detail != "3 rooms" {

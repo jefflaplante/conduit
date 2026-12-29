@@ -114,7 +114,7 @@ func MediaOnlyOwnedBy(ctx context.Context, db *sql.DB, principal string) ([]stri
 	return out, nil
 }
 
-// PurgePrincipalHome deletes member principal's home tiles and media owner
+// PurgePrincipalHome deletes member principal's home tiles, taps and media owner
 // rows in one transaction and reports how many of each. The owner's rows
 // are never purged this way.
 func PurgePrincipalHome(ctx context.Context, db *sql.DB, principal string) (tiles, media int64, err error) {
@@ -136,6 +136,19 @@ func PurgePrincipalHome(ctx context.Context, db *sql.DB, principal string) (tile
 		return 0, 0, err
 	}
 	media, _ = r.RowsAffected()
+	// What they tapped on their plugin tiles, with what they typed: queue
+	// rows under "<principal>:<tile id>". A database from before the queue
+	// has no table.
+	var n int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'surface_item_actions'`).Scan(&n); err != nil {
+		return 0, 0, err
+	}
+	if n > 0 {
+		prefix := principal + ":"
+		if _, err := tx.ExecContext(ctx, `DELETE FROM surface_item_actions WHERE substr(widget_id, 1, ?) = ?`, len(prefix), prefix); err != nil {
+			return 0, 0, err
+		}
+	}
 	return tiles, media, tx.Commit()
 }
 

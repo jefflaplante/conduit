@@ -316,6 +316,10 @@ func (g *Gateway) handleClientHello(client *Client, msg *protocol.ClientHello) {
 	// when the session below is refused.
 	g.sendHomeSnapshot(client)
 	g.sendMemberHome(client)
+	if client.MemberHomeCapable() {
+		// Their plugin tiles are drawn while somebody looks.
+		g.syncMemberTilesOf(client.TurnPrincipal().ID, true)
+	}
 	g.sendViews(client)
 	key, ok := g.surfaceSessionFor(client, msg.SessionKey)
 	if !ok {

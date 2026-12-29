@@ -298,6 +298,7 @@ func (g *Gateway) stopAll(shutdownCtx context.Context, server *http.Server) {
 	// Stop the row action worker: what is still queued stays in gateway.db.
 	g.stopItemActions(shutdownCtx)
 	g.stopPluginTimers(shutdownCtx)
+	g.stopMemberTiles(shutdownCtx)
 	g.memberPlugins.close(shutdownCtx)
 	g.stopPluginTiles(shutdownCtx)
 

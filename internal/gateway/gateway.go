@@ -108,6 +108,7 @@ type Gateway struct {
 	controlPath      string            // control socket path, "" = none (control_socket.go)
 	control          *controlSocket
 	pluginTiles      pluginTileSet     // home tiles drawn from plugin views (plugin_tiles.go)
+	memberTiles      memberTileSets    // the same on members' homes (plugin_tiles_members.go)
 	pluginIngest     pluginIngestState // POST /api/plugins/<name>/ingest (plugin_ingest.go)
 	pluginCall       pluginCallState   // POST /api/plugins/<name>/call/<tool> (plugin_ingest.go)
 	pluginQuery      pluginQueryState  // POST /api/plugins/<name>/query (plugin_query.go)

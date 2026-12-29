@@ -70,6 +70,14 @@ func itemRunContext(ctx context.Context) context.Context {
 	return principal.With(approval.WithNonInteractive(ctx, itemOrigin), principal.Owner)
 }
 
+// itemRunContextFor is itemRunContext for person who ("" for the owner).
+func itemRunContextFor(ctx context.Context, who string) context.Context {
+	if p, err := principal.Member(who); err == nil {
+		return principal.With(approval.WithNonInteractive(ctx, itemOrigin), p)
+	}
+	return itemRunContext(ctx)
+}
+
 func (g *Gateway) itemChainsDir() string {
 	if g.itemActions.chainsDir != nil {
 		return g.itemActions.chainsDir()
@@ -132,10 +140,13 @@ func (g *Gateway) itemMQTTGate(b surface.MQTTBinding, spend bool) (types.MQTTSer
 // planItemHandler decides, when an action arrives, who handles it and
 // with what. code is empty when it may be queued; result is the audit
 // word of a refusal.
-func (g *Gateway) planItemHandler(decl surface.ListActionDecl, widgetID, itemID, opID string) (tier, binding, code, result string) {
+func (g *Gateway) planItemHandler(who string, decl surface.ListActionDecl, widgetID, itemID, opID string) (tier, binding, code, result string) {
 	switch {
 	case decl.Local:
 		return itemTierLocal, "", "", ""
+	case who != "" && decl.Plugin == nil:
+		// The agent's turns, publishes and chains are the owner's.
+		return "", "", protocol.ItemCodeNotAllowed, "not_for_members"
 	case decl.Agent:
 		raw, _ := json.Marshal(itemAgentBinding{Urgency: decl.Urgency})
 		return itemTierAgent, string(raw), "", ""
@@ -164,7 +175,7 @@ func (g *Gateway) planItemHandler(decl surface.ListActionDecl, widgetID, itemID,
 		raw, _ := json.Marshal(map[string]string{"chain": decl.Chain})
 		return itemTierChain, string(raw), "", ""
 	case decl.Plugin != nil:
-		return g.planItemPlugin(decl, widgetID, itemID, opID)
+		return g.planItemPlugin(who, decl, widgetID, itemID, opID)
 	}
 	// A tile saved by a later version may carry a handler this one lacks.
 	return "", "", protocol.ItemCodeUnavailable, "no_handler"

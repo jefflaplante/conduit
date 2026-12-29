@@ -39,7 +39,9 @@ type MemberHomeDeliverer func(principalID string) int
 type memberHomes struct {
 	mu      sync.Mutex // serializes ops, so deliveries follow the store's order
 	store   *Store
+	plugins *Store // plugin tiles (home_member_plugins.go)
 	deliver MemberHomeDeliverer
+	noted   func(pid string, op *Op) // SetMemberHomeOpNotifier
 	// gate, when set, is asked before every write: the member may still
 	// have a home (the gateway checks its registry).
 	gate func(pid string) error
@@ -106,10 +108,13 @@ func (h *Hub) ApplyMemberHome(pid string, op *Op) (*Result, error) {
 		}
 	}
 	stats, err := h.members.store.Apply(key, op)
-	deliver := h.members.deliver
+	deliver, noted := h.members.deliver, h.members.noted
 	h.members.mu.Unlock()
 	if err != nil {
 		return nil, err
+	}
+	if noted != nil {
+		noted(key, op)
 	}
 	res := &Result{Rev: op.Rev}
 	if stats != nil {
@@ -121,6 +126,14 @@ func (h *Hub) ApplyMemberHome(pid string, op *Op) (*Result, error) {
 	return res, nil
 }
 
+// SetMemberHomeOpNotifier installs a callback told each op applied to a
+// member's own tiles, before the home is sent. Called with no lock held.
+func (h *Hub) SetMemberHomeOpNotifier(f func(pid string, op *Op)) {
+	h.members.mu.Lock()
+	h.members.noted = f
+	h.members.mu.Unlock()
+}
+
 // memberPutLocked checks and completes a put on a member's home.
 func (h *Hub) memberPutLocked(key string, op *Op) error {
 	if op.Widget == nil {
@@ -130,6 +143,8 @@ func (h *Hub) memberPutLocked(key string, op *Op) error {
 	switch {
 	case strings.HasPrefix(w.ID, SharedTilePrefix):
 		return verr("widget.id", "must not start with %q (reserved for tiles the owner shares)", SharedTilePrefix)
+	case IsPluginTile(w.ID):
+		return verr("widget.id", "must not start with %q (the gateway draws those from your plugins)", PluginTilePrefix)
 	case w.Refresh != nil:
 		return verr("widget.refresh", "refresh schedules are not available on your home screen")
 	case w.Page != "":
@@ -170,13 +185,18 @@ func (h *Hub) MemberHomeHasAction(pid, actionID string) bool {
 	if err != nil {
 		return false
 	}
-	return h.members.store.HasAction(key, actionID)
+	return h.members.store.HasAction(key, actionID) || h.members.plugins.HasAction(key, actionID)
 }
 
 // DismissMemberHome removes one of member pid's own tiles on their behalf
 // (a member's tiles have no schedule to keep). A shared tile cannot be
 // dismissed at the gateway: the client hides it locally.
 func (h *Hub) DismissMemberHome(pid, id string) (*Result, error) {
+	if key, err := memberKey(pid); err == nil && IsPluginTile(id) {
+		if _, ok := h.members.plugins.widget(key, id); ok {
+			return h.dismissMemberPluginTile(key, id)
+		}
+	}
 	if _, ok := h.MemberHomeWidget(pid, id); !ok {
 		return nil, fmt.Errorf("surface: no home tile %q", id)
 	}
@@ -208,7 +228,7 @@ func (h *Hub) CheckMemberHome(pid, widgetID, itemID string, done bool) (*Result,
 }
 
 // MemberHomeView is member pid's home screen as one snapshot op: their own
-// tiles, then the owner's shared tiles as the member may see them
+// tiles, their plugin tiles, then the owner's shared tiles as the member may see them
 // (memberCopy: entity nodes filtered by allowed, which may be nil to
 // refuse every entity; it is also asked CameraGrant and PluginTileGrant). Rev is left 0 for the caller to set. A member home
 // is never paged.
@@ -228,7 +248,17 @@ func (h *Hub) MemberHomeView(pid string, allowed func(entity string) bool) (*Op,
 	}
 	h.home.mu.Unlock()
 	op := &Op{Op: OpSnapshot}
+	drawn := map[string]bool{}
+	for _, w := range h.memberPluginWidgets(key) {
+		drawn[w.ID] = true
+		if !w.Dismissed {
+			op.Widgets = append(op.Widgets, MemberPluginView(w, allowed))
+		}
+	}
 	for _, w := range own {
+		if drawn[w.ID] {
+			continue // written before plugin.* was the gateway's
+		}
 		c := *w
 		c.Page, c.Refresh, c.Fields = "", nil, nil
 		op.Widgets = append(op.Widgets, &c)

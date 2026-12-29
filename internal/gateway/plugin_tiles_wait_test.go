@@ -108,7 +108,7 @@ func TestPluginTileDrawIsWaitedFor(t *testing.T) {
 	go func() { defer close(round); h.draw() }()
 	h.waitDrawn("slow", 2)
 	waited := make(chan struct{})
-	go func() { defer close(waited); h.gw.drawPluginTileNow(context.Background(), "plugin.acme.slow") }()
+	go func() { defer close(waited); h.gw.drawPluginTileNow(context.Background(), &h.gw.pluginTiles, "plugin.acme.slow") }()
 	select {
 	case <-waited:
 		t.Error("it did not wait for the draw in flight")

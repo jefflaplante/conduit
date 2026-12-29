@@ -793,6 +793,30 @@ their yes changes.
   that does not exist. 429 also means their processes are all in use.
 - A call that is running when they lose the plugin is stopped.
 
+**Members' tiles.** The entry's `tiles` of an `"own"` plugin are on that
+member's home screen too, drawn from their instance, when their home is on
+(`conduit member set <name> --home on`).
+
+- Buttons, row actions, compose lines, forms, sliders and sheets work as
+  yours do. Each runs on their instance as their tap (`origin: "tap"`,
+  `principal: "m_<name>"`), under the tool policy: `ask` and `deny` both
+  refuse, as for your taps. Nobody else's tap, undo or sheet reaches it.
+- They stand on the member's one page after the tiles the assistant wrote,
+  in the order of the entries and of `tiles`. `page` and `home_tiles` place
+  yours only: members have no pages.
+- They are drawn while one of the member's devices shows the home screen:
+  when it connects, after a call that names the view in `changed`, on
+  request (Redraw) and every 5 minutes. Nothing of them is saved in the
+  gateway database. A row action that waits is, with its arguments, until
+  it is done or the member is purged.
+- With `member_tools`, a view whose buttons call a tool left out of the list
+  cannot be shown and says so.
+- A device on such a tile (an `entity` node) works only if the member was
+  granted it. A row handler other than `local` and `plugin` is refused.
+- Losing the plugin, their yes, their home switch or their account takes
+  the tiles off at once, and what they had tapped and was still waiting is
+  not run.
+
 **Reading another plugin.** A member's own instance is given answers (see
 `reads`) from that member's other instances and from shared plugins' tools
 in `member_tools`, never from yours. Its question, with the arguments the

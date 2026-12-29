@@ -101,6 +101,7 @@ func (g *Gateway) mediaKeepSet(ctx context.Context) (map[string]bool, error) {
 		if err := add("member homes", ids, err); err != nil {
 			return nil, err
 		}
+		_ = add("members' plugin tiles", g.surface.MemberPluginMediaIDs(), nil)
 	}
 	if db := g.gatewayDB(); db != nil {
 		ids, err := savedViewMediaIDs(ctx, db)

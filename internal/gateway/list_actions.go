@@ -89,6 +89,9 @@ type itemActions struct {
 	// agent is the hand-over of `agent: true` actions (list_actions_agent.go).
 	agent itemAgent
 
+	// members are the members' entries running beside the worker.
+	members sync.WaitGroup
+
 	mu        sync.Mutex
 	cancel    context.CancelFunc
 	done      chan struct{}
@@ -126,12 +129,13 @@ func (ia *itemActions) nudge() {
 	}
 }
 
-// ListCapable reports whether the client runs row actions: an owner
-// connection that is shown the home screen and declared surface.list.v1.
+// ListCapable reports whether the client runs row actions: a connection
+// that is shown a home screen, the owner's or a member's own, and declared
+// surface.list.v1.
 func (c *Client) ListCapable() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.home && c.list
+	return (c.home || c.memberHome) && c.list
 }
 
 func (c *Client) setListCapable(v bool) {
@@ -146,7 +150,7 @@ func (c *Client) setListCapable(v bool) {
 func (c *Client) JournalCapable() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.home && c.list && c.listV2
+	return (c.home || c.memberHome) && c.list && c.listV2
 }
 
 func (c *Client) setJournalCapable(v bool) {
@@ -239,7 +243,8 @@ func (g *Gateway) handleSurfaceItemAction(client *Client, msg *protocol.SurfaceI
 	}
 	// Only the owner's home screen has rows to act on; nothing else is
 	// told more than that.
-	if !client.ListCapable() {
+	ts := g.tilesOf(client)
+	if ts == nil || !client.ListCapable() {
 		refuse(protocol.ItemCodeForbidden)
 		return
 	}
@@ -261,7 +266,7 @@ func (g *Gateway) handleSurfaceItemAction(client *Client, msg *protocol.SurfaceI
 		refuse(protocol.ItemCodeUnavailable)
 		return
 	} else if known != nil {
-		g.answerDuplicate(client, audit, known)
+		g.answerDuplicate(client, ts, audit, known)
 		return
 	}
 	if g.draining() {
@@ -272,8 +277,12 @@ func (g *Gateway) handleSurfaceItemAction(client *Client, msg *protocol.SurfaceI
 		refuse(protocol.ItemCodeRateLimited)
 		return
 	}
-	key := itemKey{msg.WidgetID, msg.NodeID, msg.ItemID}
-	decl, code := g.surface.HomeListAction(msg.WidgetID, msg.NodeID, msg.ItemID, msg.Action, ia.q.stateOf(key).Flags)
+	if !ts.holds(client, msg.WidgetID) {
+		refuse(surface.ItemCodeUnknownItem)
+		return
+	}
+	key := itemKey{ts.key(msg.WidgetID), msg.NodeID, msg.ItemID}
+	decl, code := g.listAction(ts.who, msg.WidgetID, msg.NodeID, msg.ItemID, msg.Action, ia.q.stateOf(key).Flags)
 	if code != "" {
 		refuse(code)
 		return
@@ -306,7 +315,7 @@ func (g *Gateway) handleSurfaceItemAction(client *Client, msg *protocol.SurfaceI
 		refuse(surface.ItemCodeBadInput)
 		return
 	}
-	tier, binding, code, why := g.planItemHandler(decl, msg.WidgetID, msg.ItemID, opID)
+	tier, binding, code, why := g.planItemHandler(ts.who, decl, msg.WidgetID, msg.ItemID, opID)
 	audit.tier = tier
 	if code != "" {
 		g.recordItem(client, audit, "refused_"+why)
@@ -325,7 +334,7 @@ func (g *Gateway) handleSurfaceItemAction(client *Client, msg *protocol.SurfaceI
 		due = due.Add(g.itemAgentDelay(decl.Urgency))
 	}
 	known, code, err := ia.q.enqueue(itemEntry{
-		OpID: opID, WidgetID: msg.WidgetID, NodeID: msg.NodeID, ItemID: msg.ItemID,
+		OpID: opID, WidgetID: key.widget, NodeID: msg.NodeID, ItemID: msg.ItemID,
 		Action: decl.ID, Ref: decl.Ref, Tier: tier, Binding: binding, Effect: decl.Effect, Flags: decl.Flags,
 		EnqueuedAt: now, NotBefore: due, Client: client.ClientName(),
 	})
@@ -335,7 +344,7 @@ func (g *Gateway) handleSurfaceItemAction(client *Client, msg *protocol.SurfaceI
 		refuse(protocol.ItemCodeUnavailable)
 		return
 	case known != nil:
-		g.answerDuplicate(client, audit, known)
+		g.answerDuplicate(client, ts, audit, known)
 		return
 	case code != "":
 		refuse(code)
@@ -349,7 +358,13 @@ func (g *Gateway) handleSurfaceItemAction(client *Client, msg *protocol.SurfaceI
 	ia.nudge()
 }
 
-func (g *Gateway) answerDuplicate(client *Client, audit itemAudit, known *itemEntry) {
+func (g *Gateway) answerDuplicate(client *Client, ts *pluginTileSet, audit itemAudit, known *itemEntry) {
+	if who, _ := surface.SplitTileKey(known.WidgetID); who != ts.who {
+		// Somebody else's action: nothing is said about it.
+		g.recordItem(client, audit, "refused_foreign_op")
+		g.sendItemResult(client, protocol.SurfaceItemResult{OpID: known.OpID, Code: protocol.ItemCodeInvalid})
+		return
+	}
 	audit.tier = known.Tier
 	g.recordItem(client, audit, "duplicate")
 	g.sendItemResult(client, protocol.SurfaceItemResult{
@@ -369,7 +384,8 @@ func (g *Gateway) handleSurfaceItemUndo(client *Client, msg *protocol.SurfaceIte
 		g.recordItem(client, audit, "refused_"+code)
 		g.sendItemResult(client, protocol.SurfaceItemResult{OpID: opID, Code: code})
 	}
-	if !client.ListCapable() {
+	ts := g.tilesOf(client)
+	if ts == nil || !client.ListCapable() {
 		refuse(protocol.ItemCodeForbidden)
 		return
 	}
@@ -381,6 +397,15 @@ func (g *Gateway) handleSurfaceItemUndo(client *Client, msg *protocol.SurfaceIte
 	if g.surface == nil || ia.q == nil {
 		refuse(protocol.ItemCodeUnavailable)
 		return
+	}
+	if known, err := ia.q.get(opID); err != nil {
+		refuse(protocol.ItemCodeUnavailable)
+		return
+	} else if known != nil {
+		if who, _ := surface.SplitTileKey(known.WidgetID); who != ts.who {
+			refuse(protocol.ItemCodeUnknownOp)
+			return
+		}
 	}
 	e, cancelled, err := ia.q.cancel(opID)
 	switch {
@@ -408,6 +433,11 @@ func (g *Gateway) handleSurfaceItemUndo(client *Client, msg *protocol.SurfaceIte
 // state the gateway also wrote into the stored tile.
 func (g *Gateway) emitItemState(k itemKey, commit bool) {
 	if g.surface == nil || g.itemActions.q == nil {
+		return
+	}
+	if who, _ := surface.SplitTileKey(k.widget); who != "" {
+		// A member's home is always sent whole, its rows' states with it.
+		g.deliverMemberHome(who)
 		return
 	}
 	g.surface.EmitHomeItemState(k.widget, k.node, k.item, func() surface.ItemState {

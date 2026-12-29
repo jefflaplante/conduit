@@ -6,7 +6,6 @@ import (
 	"math"
 	"time"
 
-	"conduit/internal/plugins"
 	"conduit/internal/protocol"
 	"conduit/internal/surface"
 )
@@ -40,7 +39,8 @@ func (g *Gateway) handleSurfaceSlider(ctx context.Context, client *Client, msg *
 			RequestID: reqID, WidgetID: audit.widget,
 		})
 	}
-	if g.surface == nil || !client.Owner || !client.HomeCapable() {
+	ts := g.tilesOf(client)
+	if g.surface == nil || ts == nil {
 		refuse(protocol.ItemCodeForbidden, "This connection cannot use the home screen's controls", "forbidden")
 		return
 	}
@@ -64,12 +64,12 @@ func (g *Gateway) handleSurfaceSlider(ctx context.Context, client *Client, msg *
 	}
 	// Only a plugin's own tile, or a sheet this connection holds.
 	plugin, _, isTile := surface.ParsePluginTileID(msg.WidgetID)
-	w, ok := g.surface.HomeWidget(msg.WidgetID)
+	w, ok := g.tileWidget(ts, msg.WidgetID)
 	if !isTile || !ok || w.PlacementOnly() || w.Hidden {
 		refuse(surface.ItemCodeUnknownItem, "That control is no longer on screen", "unknown_tile")
 		return
 	}
-	if holders, isSheet := g.sheetHolders(msg.WidgetID); isSheet && !holders[client.ID] {
+	if !ts.holds(client, msg.WidgetID) {
 		refuse(surface.ItemCodeUnknownItem, "That sheet is not open here", "unknown_tile")
 		return
 	}
@@ -79,9 +79,9 @@ func (g *Gateway) handleSurfaceSlider(ctx context.Context, client *Client, msg *
 		return
 	}
 	audit.action = "slider:" + slider.Plugin.Tool
-	p, t, code, why := g.itemPluginTool(plugin, slider.Plugin.Tool)
+	p, t, code, why := g.itemPluginTool(ts.who, plugin, slider.Plugin.Tool)
 	if code == "" {
-		code, why = g.itemPluginPolicy(p, t, msg.ID, false)
+		code, why = g.itemPluginPolicy(ts.who, p, t, msg.ID, false)
 	}
 	if code != "" {
 		text := "That control cannot run right now; nothing was done"
@@ -97,16 +97,14 @@ func (g *Gateway) handleSurfaceSlider(ctx context.Context, client *Client, msg *
 	// if the connection goes away, since the user already let go.
 	runCtx := context.WithoutCancel(ctx)
 	g.runControl("surface_slider", client, func() {
-		if _, why := g.itemPluginPolicy(p, t, msg.ID, true); why != "" {
+		if _, why := g.itemPluginPolicy(ts.who, p, t, msg.ID, true); why != "" {
 			refuse("plugin_refused", "The tool policy does not allow this control to run from a tap; nothing was done", why)
 			return
 		}
-		cctx, cancel := context.WithTimeout(itemRunContext(runCtx), time.Duration(p.Entry.Timeout())*time.Second+5*time.Second)
-		defer cancel()
-		res, err := p.Call(cctx, t.Name, args, plugins.CallContext{Origin: plugins.OriginTap, RootOrigin: plugins.OriginTap, Principal: "owner"})
+		res, err := g.callFromTap(runCtx, ts.who, p, t.Name, args)
 		switch {
 		case err != nil:
-			g.logger.Warn("plugin slider failed", "component", "plugins", "plugin", plugin, "tool", t.Name, "error", err)
+			g.logger.Warn("plugin slider failed", "component", "plugins", "plugin", plugin, "tool", t.Name, "error", ts.logReason(err))
 			refuse("plugin_failed", "That did not work. It may still have been done; look before trying again", "failed")
 			return
 		case !res.OK:
@@ -117,7 +115,7 @@ func (g *Gateway) handleSurfaceSlider(ctx context.Context, client *Client, msg *
 			"node_id", msg.NodeID, "value", value, "changed", fmt.Sprint(res.Changed))
 		// The slider's own tile is drawn again whatever the call reported
 		// changed: the plugin may have set another value than asked.
-		g.redrawPluginTile(runCtx, msg.WidgetID)
+		g.redrawPluginTile(runCtx, ts, msg.WidgetID)
 		g.recordItem(client, audit, "done")
 		now := time.Now()
 		g.sendToClient(client, &protocol.SurfaceAck{
@@ -132,8 +130,7 @@ func (g *Gateway) handleSurfaceSlider(ctx context.Context, client *Client, msg *
 
 // redrawPluginTile marks one plugin tile or open sheet for drawing and
 // draws it now, with whatever else of its plugin waits.
-func (g *Gateway) redrawPluginTile(ctx context.Context, id string) {
-	ts := &g.pluginTiles
+func (g *Gateway) redrawPluginTile(ctx context.Context, ts *pluginTileSet, id string) {
 	ts.mu.Lock()
 	ready := ts.wake != nil
 	if ready {
@@ -141,6 +138,6 @@ func (g *Gateway) redrawPluginTile(ctx context.Context, id string) {
 	}
 	ts.mu.Unlock()
 	if plugin, _, ok := surface.ParsePluginTileID(id); ready && ok {
-		g.drawChangedPluginTiles(ctx, plugin)
+		g.drawChangedPluginTiles(ctx, ts, plugin)
 	}
 }

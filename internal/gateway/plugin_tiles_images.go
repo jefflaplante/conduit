@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"conduit/internal/principal"
 	"conduit/internal/surface"
 )
 
@@ -110,7 +111,8 @@ func (c *pluginImageCache) forget(url string) {
 // pluginImageImporter is the importer a plugin's scene is resolved with:
 // the gateway's own, by url only, behind the cache.
 type pluginImageImporter struct {
-	g *Gateway
+	g  *Gateway
+	ts *pluginTileSet
 	// parent is the draw's context without the image budget: a fetch cut
 	// short because the gateway is stopping is not the address's failure.
 	parent context.Context
@@ -126,7 +128,7 @@ func (m pluginImageImporter) Lookup(id string) (*surface.ImageRef, bool) {
 
 func (m pluginImageImporter) ImportURL(ctx context.Context, rawURL string) (*surface.ImageRef, error) {
 	g := m.g
-	cache := &g.pluginTiles.images
+	cache := &m.ts.images
 	inner := mediaImporter{g: g}
 	if e, ok := cache.get(rawURL); ok {
 		if e.err != "" {
@@ -165,12 +167,17 @@ func urlHost(raw string) string {
 // resolvePluginImages prepares the pictures of a plugin's scene and
 // returns the scene to store. Pictures left out are logged at debug: the
 // tile is still drawn.
-func (g *Gateway) resolvePluginImages(ctx context.Context, t pluginTile, root surface.Node) surface.Node {
+func (g *Gateway) resolvePluginImages(ctx context.Context, ts *pluginTileSet, t pluginTile, root surface.Node) surface.Node {
+	if p, err := principal.Member(ts.who); err == nil {
+		// Fetched under a member's rules and recorded as theirs, so that
+		// they may read it; what the owner's tiles fetched is not known here.
+		ctx = principal.With(ctx, p)
+	}
 	ictx, cancel := context.WithTimeout(ctx, pluginImageBudget)
 	defer cancel()
-	out, errs := surface.ResolvePluginImages(ictx, pluginImageImporter{g: g, parent: ctx}, root)
+	out, errs := surface.ResolvePluginImages(ictx, pluginImageImporter{g: g, ts: ts, parent: ctx}, root)
 	for _, err := range errs {
-		g.logger.Debug("plugin tile: a picture was left out", "component", "plugins", "tile", t.id, "error", err)
+		g.logger.Debug("plugin tile: a picture was left out", "component", "plugins", "tile", ts.key(t.id), "error", err)
 	}
 	return out
 }

@@ -94,7 +94,7 @@ func (h *pluginTileHarness) writeTasks(s string) {
 
 // draw draws every tile now, as the loop does at start and on its tick.
 func (h *pluginTileHarness) draw() {
-	h.gw.markAllPluginTiles()
+	h.gw.pluginTiles.markAll()
 	h.gw.drawDirtyPluginTiles(context.Background())
 }
 

@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"conduit/internal/plugins"
@@ -54,8 +56,13 @@ type pluginTileState struct {
 	at  time.Time
 }
 
-// pluginTileSet keeps the configured tiles and their redraw loop.
+// pluginTileSet keeps one person's tiles and open sheets and their redraw
+// loop: the owner's (Gateway.pluginTiles) or one member's
+// (plugin_tiles_members.go). What it holds is that person's alone.
 type pluginTileSet struct {
+	// who is the member's principal id, "" for the owner. Never changed.
+	who string
+
 	mu sync.Mutex
 	// drawing holds the lock of each tile being drawn or waited for, by
 	// tile id: one draw of a tile at a time, while different tiles never
@@ -75,6 +82,11 @@ type pluginTileSet struct {
 	// images remembers the stored image of each picture address a view
 	// named (plugin_tiles_images.go).
 	images pluginImageCache
+
+	// A member's set only (plugin_tiles_members.go).
+	seen   uint64       // memberPlugins.changeCount the tiles were marked for
+	unsent atomic.Bool  // a draw changed the home since it was sent
+	sentAt atomic.Int64 // when it was sent last, Unix ns
 }
 
 // initPluginTiles reads the configured tiles of the loaded plugins and
@@ -132,7 +144,7 @@ func (g *Gateway) configuredPluginTiles() []pluginTile {
 		for _, v := range p.Entry.Tiles {
 			out = append(out, pluginTile{id: surface.PluginTileID(p.Name(), v), plugin: p.Name(), view: v, p: p})
 		}
-		p.OnChanged(g.pluginViewsChanged)
+		p.OnChanged(g.pluginTiles.viewsChanged)
 	}
 	return out
 }
@@ -176,9 +188,8 @@ func (g *Gateway) rebuildPluginTiles() {
 	}
 }
 
-// pluginViewsChanged marks the tiles of views a call changed for drawing.
-func (g *Gateway) pluginViewsChanged(plugin string, views []string) {
-	ts := &g.pluginTiles
+// viewsChanged marks the tiles of views a call changed for drawing.
+func (ts *pluginTileSet) viewsChanged(plugin string, views []string) {
 	ts.mu.Lock()
 	marked := false
 	for _, t := range ts.tiles {
@@ -244,7 +255,7 @@ func (g *Gateway) pluginTileLoop(ctx context.Context) {
 	ts := &g.pluginTiles
 	g.removeStalePluginTiles()
 	g.placePluginTiles()
-	g.markAllPluginTiles()
+	ts.markAll()
 	tick := time.NewTicker(ts.every)
 	defer tick.Stop()
 	for {
@@ -254,13 +265,12 @@ func (g *Gateway) pluginTileLoop(ctx context.Context) {
 			return
 		case <-ts.wake:
 		case <-tick.C:
-			g.markAllPluginTiles()
+			ts.markAll()
 		}
 	}
 }
 
-func (g *Gateway) markAllPluginTiles() {
-	ts := &g.pluginTiles
+func (ts *pluginTileSet) markAll() {
 	ts.mu.Lock()
 	defer ts.mu.Unlock()
 	for _, t := range ts.tiles {
@@ -303,27 +313,26 @@ func (ts *pluginTileSet) lockDraw(id string) (unlock func()) {
 	}
 }
 
-// drawDirtyPluginTiles draws every tile marked since it was last drawn,
+// drawDirtyPluginTiles draws every one of the owner's tiles marked since it was last drawn,
 // one after another in config order. The redraw loop's: someone who waits
 // for an answer uses the two below, so that a slow tile of another plugin
 // is not theirs to wait for.
 func (g *Gateway) drawDirtyPluginTiles(ctx context.Context) {
-	g.drawDirtyTiles(ctx, func(pluginTile) bool { return true })
+	g.drawDirtyTiles(ctx, &g.pluginTiles, func(pluginTile) bool { return true })
 }
 
-// drawChangedPluginTiles draws the marked tiles and sheets of one plugin,
+// drawChangedPluginTiles draws one person's marked tiles and sheets of one plugin,
 // and returns once those already being drawn are done too.
-func (g *Gateway) drawChangedPluginTiles(ctx context.Context, plugin string) {
-	g.drawDirtyTiles(ctx, func(t pluginTile) bool { return t.plugin == plugin })
+func (g *Gateway) drawChangedPluginTiles(ctx context.Context, ts *pluginTileSet, plugin string) {
+	g.drawDirtyTiles(ctx, ts, func(t pluginTile) bool { return t.plugin == plugin })
 }
 
 // drawPluginTileNow is drawChangedPluginTiles for one tile or sheet.
-func (g *Gateway) drawPluginTileNow(ctx context.Context, id string) {
-	g.drawDirtyTiles(ctx, func(t pluginTile) bool { return t.id == id })
+func (g *Gateway) drawPluginTileNow(ctx context.Context, ts *pluginTileSet, id string) {
+	g.drawDirtyTiles(ctx, ts, func(t pluginTile) bool { return t.id == id })
 }
 
-func (g *Gateway) drawDirtyTiles(ctx context.Context, in func(pluginTile) bool) {
-	ts := &g.pluginTiles
+func (g *Gateway) drawDirtyTiles(ctx context.Context, ts *pluginTileSet, in func(pluginTile) bool) {
 	ts.mu.Lock()
 	var tiles, sheets []pluginTile
 	for _, t := range ts.tiles {
@@ -339,8 +348,10 @@ func (g *Gateway) drawDirtyTiles(ctx context.Context, in func(pluginTile) bool) 
 	ts.mu.Unlock()
 	sort.Slice(sheets, func(i, j int) bool { return sheets[i].id < sheets[j].id })
 	for _, t := range append(tiles, sheets...) {
-		_, _ = g.drawTileIf(ctx, t, func(_ pluginTileState, dirty bool) bool { return dirty })
+		_, _ = g.drawTileIf(ctx, ts, t, func(_ pluginTileState, dirty bool) bool { return dirty })
+		g.sendDrawnTiles(ts, true)
 	}
+	g.sendDrawnTiles(ts, false)
 }
 
 // drawTileIf waits for a draw of t in flight, then draws t when want says
@@ -348,8 +359,7 @@ func (g *Gateway) drawDirtyTiles(ctx context.Context, in func(pluginTile) bool) 
 // marked. The mark is taken off only then, so whoever comes to a marked
 // tile first draws it and the others wait for that draw. It returns
 // whether it drew and why the tile shows an error.
-func (g *Gateway) drawTileIf(ctx context.Context, t pluginTile, want func(last pluginTileState, dirty bool) bool) (drawn bool, why error) {
-	ts := &g.pluginTiles
+func (g *Gateway) drawTileIf(ctx context.Context, ts *pluginTileSet, t pluginTile, want func(last pluginTileState, dirty bool) bool) (drawn bool, why error) {
 	defer ts.lockDraw(t.id)()
 	if ctx.Err() != nil {
 		return false, nil
@@ -368,13 +378,16 @@ func (g *Gateway) drawTileIf(ctx context.Context, t pluginTile, want func(last p
 	ts.mu.Unlock()
 
 	start := time.Now()
-	why = g.drawPluginTile(ctx, t)
+	why = g.drawPluginTile(ctx, ts, t)
+	if errors.Is(why, errMemberPluginGone) {
+		return true, nil // the tile goes with the plugin (refreshMemberTiles)
+	}
 	st := pluginTileState{at: time.Now()}
 	if why != nil {
 		st.err = why.Error()
 	}
 	if took := st.at.Sub(start); took >= pluginTileSlow {
-		g.logger.Warn("plugin tile was slow to draw", "component", "plugins", "tile", t.id, "seconds", int(took.Seconds()))
+		g.logger.Warn("plugin tile was slow to draw", "component", "plugins", "tile", ts.key(t.id), "seconds", int(took.Seconds()))
 	}
 	ts.mu.Lock()
 	if _, open := ts.sheets[t.id]; t.sheet && !open {
@@ -385,25 +398,40 @@ func (g *Gateway) drawTileIf(ctx context.Context, t pluginTile, want func(last p
 	ts.state[t.id] = st
 	ts.mu.Unlock()
 	if why != nil && prev.err != st.err {
-		g.logger.Warn("plugin tile shows an error", "component", "plugins", "tile", t.id, "error", why)
+		g.logger.Warn("plugin tile shows an error", "component", "plugins", "tile", ts.key(t.id), "error", ts.logReason(why))
 	}
 	return true, why
 }
 
 // drawPluginTile draws one tile: the plugin's view, or a short note of
 // why it cannot be shown. It returns that reason.
-func (g *Gateway) drawPluginTile(ctx context.Context, t pluginTile) error {
-	title, head, root, span, why := g.renderPluginView(ctx, t)
+func (g *Gateway) drawPluginTile(ctx context.Context, ts *pluginTileSet, t pluginTile) error {
+	if ts.who != "" {
+		// On the member's own instance, admitted like any call of theirs.
+		own, rctx, release, err := g.memberPlugins.enterOwn(ctx, ts.who, t.plugin)
+		if err != nil {
+			return g.memberTileNotDrawn(ts, t, err)
+		}
+		defer release()
+		t.p, ctx = own, rctx
+	}
+	title, head, root, span, why := g.renderPluginView(ctx, ts, t)
 	if why == nil {
-		why = g.putPluginTile(t, title, head, root, span)
+		why = g.putPluginTile(ts, t, title, head, root, span)
 		if why == nil {
 			return nil
 		}
 		why = fmt.Errorf("the view is not a scene the home screen can show: %w", why)
 	}
+	if ts.who != "" {
+		if ctx.Err() != nil {
+			return g.memberTileNotDrawn(ts, t, errMemberPluginGone)
+		}
+		return g.memberTileNotDrawn(ts, t, why)
+	}
 	note := surface.Node{"type": "text", "id": surface.PluginNoteID, "style": "caption",
 		"value": clipRunes(fmt.Sprintf("%s: %v", t.plugin, why), 1000)}
-	if err := g.putPluginTile(t, title, pluginHead{}, note, span); err != nil {
+	if err := g.putPluginTile(ts, t, title, pluginHead{}, note, span); err != nil {
 		g.logger.Error("plugin tile could not be drawn", "component", "plugins", "tile", t.id, "error", err)
 	}
 	return why
@@ -413,7 +441,7 @@ func (g *Gateway) drawPluginTile(ctx context.Context, t pluginTile) error {
 // the plugin is loaded, declares the view, and every tool the view's rows
 // call is one it registers. The scene comes back with its pictures
 // resolved.
-func (g *Gateway) renderPluginView(ctx context.Context, t pluginTile) (title string, head pluginHead, root surface.Node, span int, err error) {
+func (g *Gateway) renderPluginView(ctx context.Context, ts *pluginTileSet, t pluginTile) (title string, head pluginHead, root surface.Node, span int, err error) {
 	title = t.view
 	if !t.p.Loaded() {
 		return title, pluginHead{}, nil, 0, fmt.Errorf("the plugin is not loaded: %v", t.p.Err)
@@ -439,7 +467,7 @@ func (g *Gateway) renderPluginView(ctx context.Context, t pluginTile) (title str
 		return title, pluginHead{}, nil, 0, err
 	}
 	if !res.OK {
-		return title, pluginHead{}, nil, 0, fmt.Errorf("%s", res.Error)
+		return title, pluginHead{}, nil, 0, pluginSaid(res.Error)
 	}
 	if res.Title != "" {
 		title = clipRunes(res.Title, 120)
@@ -448,7 +476,7 @@ func (g *Gateway) renderPluginView(ctx context.Context, t pluginTile) (title str
 		return title, pluginHead{}, nil, 0, fmt.Errorf("the view's root is not a JSON object")
 	}
 	for _, c := range surface.ListPluginTools(root) {
-		if _, ok := t.p.EnabledTool(c.Tool); !ok {
+		if _, ok := t.p.TapTool(c.Tool); !ok {
 			return title, pluginHead{}, nil, 0, fmt.Errorf("%s calls tool %q, which the plugin does not register", c.Path, c.Tool)
 		}
 	}
@@ -459,7 +487,7 @@ func (g *Gateway) renderPluginView(ctx context.Context, t pluginTile) (title str
 	}
 	// Pictures are fetched into the media store (plugin_tiles_images.go);
 	// one that cannot be shown is left out, the tile is still drawn.
-	root = g.resolvePluginImages(ctx, t, root)
+	root = g.resolvePluginImages(ctx, ts, t, root)
 	// A width the view asks for; anything else leaves the usual one.
 	if res.Span >= 1 && res.Span <= surface.MaxHomeSpan {
 		span = res.Span
@@ -474,7 +502,7 @@ func (g *Gateway) renderPluginView(ctx context.Context, t pluginTile) (title str
 		size, warnings := surface.CleanSize(surface.TileSize{Width: res.Width, MaxWidth: res.MaxWidth, MaxHeight: res.MaxHeight, Compact: res.Compact})
 		head.size = &size
 		for _, w := range warnings {
-			g.logger.Warn("plugin view's tile size was adjusted", "component", "plugins", "tile", t.id, "warning", w)
+			g.logger.Warn("plugin view's tile size was adjusted", "component", "plugins", "tile", ts.key(t.id), "warning", w)
 		}
 	}
 	return title, head, root, span, nil
@@ -490,12 +518,28 @@ type pluginHead struct {
 }
 
 // putPluginTile stores the tile unless it already shows exactly this.
-func (g *Gateway) putPluginTile(t pluginTile, title string, head pluginHead, root surface.Node, span int) error {
-	if w, ok := g.surface.HomeWidget(t.id); ok && w.Title == title && w.Detail == head.detail && w.Column == head.column &&
-		(head.size == nil || sameTileSize(w.Size, *head.size)) && sameNode(w.Root, root) {
-		return nil
+func (g *Gateway) putPluginTile(ts *pluginTileSet, t pluginTile, title string, head pluginHead, root surface.Node, span int) error {
+	stored := head.size
+	if w, ok := g.tileWidget(ts, t.id); ok {
+		if stored == nil {
+			stored = w.Size
+		}
+		if w.Title == title && w.Detail == head.detail && w.Column == head.column &&
+			(head.size == nil || sameTileSize(w.Size, *head.size)) && (ts.who == "" || w.Span == span) && sameNode(w.Root, root) {
+			return nil
+		}
 	}
 	w := &surface.Widget{ID: t.id, Title: title, Detail: head.detail, Column: head.column, Root: root}
+	if ts.who != "" {
+		// A member's tiles are placed by the entry alone: after their
+		// tiles with a place of their own, in the entries' order.
+		w.Order, w.Span, w.Size = t.order, span, stored
+		if err := g.surface.PutMemberPluginTile(ts.who, t.plugin, w); err != nil {
+			return err
+		}
+		g.memberTileChanged(ts, w)
+		return nil
+	}
 	var size *surface.SizeInput
 	if head.size != nil {
 		size = surface.FullSize(*head.size)

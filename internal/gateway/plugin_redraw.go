@@ -67,6 +67,8 @@ func (s *pluginRedrawState) limiter() *ratelimit.TokenBuckets {
 
 // pluginRedrawScope narrows a redraw. The zero value is every tile.
 type pluginRedrawScope struct {
+	// who is the member whose tiles these are, "" for the owner.
+	who    string
 	page   string // a home page id
 	plugin string
 	// holder is the connection whose open sheets are drawn too ("" for
@@ -83,7 +85,13 @@ type pluginRedrawResult struct {
 
 // redrawPluginTiles draws the tiles in scope now and waits for them.
 func (g *Gateway) redrawPluginTiles(ctx context.Context, sc pluginRedrawScope) pluginRedrawResult {
-	ts := &g.pluginTiles
+	ts := g.tileSet(sc.who)
+	if ts == nil {
+		return pluginRedrawResult{}
+	}
+	if sc.who != "" {
+		sc.page = "" // a member's home has one page
+	}
 	var pages []surface.Page
 	if sc.page != "" {
 		pages, _ = g.surface.HomePages()
@@ -140,7 +148,7 @@ func (g *Gateway) redrawPluginTiles(ctx context.Context, sc pluginRedrawScope) p
 	var res pluginRedrawResult
 	for _, t := range inScope {
 		fresh := false
-		drawn, why := g.drawTileIf(ctx, t, func(last pluginTileState, dirty bool) bool {
+		drawn, why := g.drawTileIf(ctx, ts, t, func(last pluginTileState, dirty bool) bool {
 			fresh = !dirty && !last.at.IsZero() && time.Since(last.at) < pluginRedrawFresh
 			return !fresh
 		})
@@ -154,6 +162,7 @@ func (g *Gateway) redrawPluginTiles(ctx context.Context, sc pluginRedrawScope) p
 			res.Failed = append(res.Failed, t.id)
 		}
 	}
+	g.sendDrawnTiles(ts, false)
 	return res
 }
 
@@ -177,7 +186,8 @@ func (g *Gateway) handleSurfaceRefresh(ctx context.Context, client *Client, msg 
 	refuse := func(code, why string) {
 		g.sendRefreshed(client, protocol.SurfaceRefreshed{RequestID: reqID, Code: code, Message: why})
 	}
-	if !client.Owner || !client.HomeCapable() {
+	ts := g.tilesOf(client)
+	if ts == nil {
 		refuse(protocol.ItemCodeForbidden, "This connection cannot refresh the home screen")
 		return
 	}
@@ -199,7 +209,7 @@ func (g *Gateway) handleSurfaceRefresh(ctx context.Context, client *Client, msg 
 		return
 	}
 	start := time.Now()
-	res := g.redrawPluginTiles(ctx, pluginRedrawScope{page: msg.Page, plugin: msg.Plugin, holder: client.ID})
+	res := g.redrawPluginTiles(ctx, pluginRedrawScope{who: ts.who, page: msg.Page, plugin: msg.Plugin, holder: client.ID})
 	// Entities are pushed as they change; a fresh snapshot costs nothing
 	// and mends a client that missed one.
 	g.resendEntitySnapshot(client)

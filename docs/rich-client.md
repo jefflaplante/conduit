@@ -1034,7 +1034,7 @@ A refusal has `ok: false`, a `code` and no other effect:
 
 | Code | Meaning |
 |---|---|
-| `forbidden` | Not an owner home connection that declared `surface.list.v1`. |
+| `forbidden` | Not a home connection that declared `surface.list.v1` (the owner's, or a member's with a plugin of their own). |
 | `invalid_request` | A malformed id, an `op_id` that is not a UUID, or a scope other than `home`. |
 | `unknown_item` | No such tile, list or row, or the row is already removed. |
 | `unknown_action` | The list declares no such action. |
@@ -4738,6 +4738,7 @@ every case.
 | `surface.home.v1` | the member's own home screen, only with home on |
 | `surface.home.pages.v1` | ignored: a member's home has one page |
 | `surface.views.v1` | ignored: saved views are the owner's |
+| `surface.list.v1`, `surface.list.v2`, `surface.sheet.v1` | only with home on and when `gateway_info.supports` lists them: the member has a plugin of their own with tiles |
 | `entities` | only with home on, home devices running and at least one grant |
 | `session.info.v1`, `shared.v1` | as before |
 
@@ -4769,6 +4770,19 @@ while connected, the client gets one empty snapshot and nothing after.
 - The member's own tiles are written by the agent in the member's turn
   (`Widget` with slot `home`: put, patch, remove, clear; no pages, saved
   views, fields or `refresh_every`). Their ids never start with `shared.`.
+- `plugin.<plugin>.<view>` is a tile of a plugin the member has as their
+  own (docs/plugins.md "Members' tiles"), drawn from their records, and
+  `plugin.<plugin>.<view>.<12 hex>` a sheet this connection has open. The
+  ids are the ones the owner's tiles of the same plugin have; they mean the
+  signed-in person's, so forget them when the person changes. Row actions,
+  undo, compose, board actions, buttons, sliders, sheets and
+  `surface_refresh` are sent and answered as on the owner's home screen.
+  Every change arrives as a whole snapshot, `item_states` included: there is
+  no `item.state` op for a member.
+- `surface.list.v1`, `surface.list.v2`, `surface.sheet.v1` and
+  `surface.refresh.v1` are in a member's `gateway_info.supports` while they
+  have such a tile. The frame is sent again when that changes: a client
+  that did not declare them reconnects to do so.
 - A tile whose id starts with `shared.` and that carries `"shared": true`
   is one the owner shares: its buttons do nothing for the member, the
   devices on it that they are granted still work. It has no page, no
@@ -4788,7 +4802,8 @@ while connected, the client gets one empty snapshot and nothing after.
   meaning when the tile does. It may carry `detail`, the tile's header
   line. When the owner stops sharing it the next snapshot is without it.
 - `surface_dismiss` closes one of the member's own tiles (removed: member
-  tiles have no schedule). On a shared tile it is answered
+  tiles have no schedule; a plugin's tile comes back when its content
+  changes). On a shared tile it is answered
   `error_response` `read_only` with `widget_id` naming the tile: hide it on
   the device instead.
 - `surface_check` ticks a checklist item on the member's own tiles; on a

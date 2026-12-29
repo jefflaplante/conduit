@@ -205,6 +205,7 @@ func (mp *memberPlugins) load(ctx context.Context, id string) (*memberPluginSet,
 			run := mp.runLocked(id, p.Name())
 			own[i] = plugins.NewMember(p.Entry, root, id, run.last)
 			run.last = own[i]
+			own[i].OnChanged(func(plugin string, views []string) { mp.g.memberViewsChanged(id, plugin, views) })
 			mp.watchNextTick(own[i])
 		}
 		go mp.fill(cur, id, own, a.shared)
@@ -480,6 +481,12 @@ func (mp *memberPlugins) deleteData(ctx context.Context, member, plugin string) 
 		case <-done:
 		case <-wctx.Done():
 			return false, errors.New("the plugin did not stop in time")
+		}
+	}
+	if q := mp.g.itemActions.q; q != nil {
+		// What they tapped and typed on the plugin's tiles.
+		if err := q.forgetPlugin(member, plugin); err != nil {
+			return false, fmt.Errorf("delete the taps: %w", err)
 		}
 	}
 	had := false

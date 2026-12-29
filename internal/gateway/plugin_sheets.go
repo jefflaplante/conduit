@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"time"
 
-	"conduit/internal/plugins"
 	"conduit/internal/protocol"
 	"conduit/internal/surface"
 )
@@ -36,7 +35,7 @@ type openSheet struct {
 func (c *Client) SheetCapable() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.home && c.list && c.listV2 && c.sheets
+	return (c.home || c.memberHome) && c.list && c.listV2 && c.sheets
 }
 
 func (c *Client) setSheetCapable(v bool) {
@@ -70,8 +69,11 @@ func (g *Gateway) sheetHolders(widgetID string) (map[string]bool, bool) {
 }
 
 // heldSheets returns the ids of the sheets a connection holds open.
-func (g *Gateway) heldSheets(clientID string) []string {
-	ts := &g.pluginTiles
+func (g *Gateway) heldSheets(client *Client) []string {
+	clientID, ts := client.ID, g.clientTileSet(client)
+	if ts == nil {
+		return nil
+	}
 	ts.mu.Lock()
 	defer ts.mu.Unlock()
 	var out []string
@@ -89,14 +91,18 @@ func (g *Gateway) withHeldSheets(client *Client, snap *surface.Op) *surface.Op {
 	if snap == nil || snap.Op != surface.OpSnapshot || g.surface == nil {
 		return snap
 	}
-	ids := g.heldSheets(client.ID)
+	ids := g.heldSheets(client)
 	if len(ids) == 0 {
 		return snap
 	}
 	out := *snap
 	out.Widgets = append([]*surface.Widget(nil), snap.Widgets...)
+	ts := g.clientTileSet(client)
 	for _, id := range ids {
-		if w, ok := g.surface.HomeWidget(id); ok {
+		if w, ok := g.tileWidget(ts, id); ok {
+			if ts.who != "" {
+				w = surface.MemberPluginView(w, g.memberViewAllowed(client.TurnPrincipal()))
+			}
 			out.Widgets = append(out.Widgets, w)
 		}
 	}
@@ -123,7 +129,8 @@ func (g *Gateway) handleSurfaceSheetOpen(ctx context.Context, client *Client, ms
 	refuse := func(code, why string) {
 		g.sendSheetResult(client, protocol.SurfaceSheet{RequestID: reqID, Code: code, Message: why})
 	}
-	if !client.SheetCapable() {
+	ts := g.tilesOf(client)
+	if ts == nil || !client.SheetCapable() {
 		refuse(protocol.ItemCodeForbidden, "This connection cannot open sheets")
 		return
 	}
@@ -138,7 +145,7 @@ func (g *Gateway) handleSurfaceSheetOpen(ctx context.Context, client *Client, ms
 		refuse(protocol.ItemCodeInvalid, "Malformed request")
 		return
 	}
-	if g.surface == nil || g.pluginTiles.wake == nil {
+	if g.surface == nil || ts.wake == nil {
 		refuse(protocol.ItemCodeUnavailable, "Sheets are not available")
 		return
 	}
@@ -153,12 +160,12 @@ func (g *Gateway) handleSurfaceSheetOpen(ctx context.Context, client *Client, ms
 	// Only a plugin's own tile, or a sheet this connection holds, opens
 	// a sheet, and only of that plugin.
 	pluginName, _, isTile := surface.ParsePluginTileID(msg.WidgetID)
-	w, ok := g.surface.HomeWidget(msg.WidgetID)
+	w, ok := g.tileWidget(ts, msg.WidgetID)
 	if !isTile || !ok || w.PlacementOnly() || w.Hidden {
 		refuse(surface.ItemCodeUnknownItem, "That tile is no longer there")
 		return
 	}
-	if holders, isSheet := g.sheetHolders(msg.WidgetID); isSheet && !holders[client.ID] {
+	if !ts.holds(client, msg.WidgetID) {
 		refuse(surface.ItemCodeUnknownItem, "That sheet is not open here")
 		return
 	}
@@ -174,7 +181,7 @@ func (g *Gateway) handleSurfaceSheetOpen(ctx context.Context, client *Client, ms
 		refuse(protocol.ItemCodeNoSheet, "That row opens nothing")
 		return
 	}
-	p := plugins.Find(g.pluginList(), pluginName)
+	p := g.tilePlugin(ts, pluginName)
 	if p == nil || p.Entry.Disabled || !p.Loaded() || !p.SheetView(decl.View) {
 		refuse(protocol.ItemCodeUnavailable, "The plugin cannot draw that now")
 		return
@@ -182,7 +189,6 @@ func (g *Gateway) handleSurfaceSheetOpen(ctx context.Context, client *Client, ms
 	id := surface.PluginSheetID(pluginName, decl.View, decl.Args)
 	tile := pluginTile{id: id, plugin: pluginName, view: decl.View, p: p, args: decl.Args, sheet: true}
 
-	ts := &g.pluginTiles
 	ts.mu.Lock()
 	s := ts.sheets[id]
 	if s == nil {
@@ -201,28 +207,31 @@ func (g *Gateway) handleSurfaceSheetOpen(ctx context.Context, client *Client, ms
 	// Drawn now, whatever else is being drawn, so the answer holds the
 	// sheet as it stands. A view that fails is drawn as a short note.
 	start := time.Now()
-	g.drawPluginTileNow(ctx, id)
-	sw, ok := g.surface.HomeWidget(id)
+	g.drawPluginTileNow(ctx, ts, id)
+	sw, ok := g.tileWidget(ts, id)
 	if !ok {
-		g.releaseSheet(client.ID, id)
+		g.releaseSheet(client, id)
 		refuse(protocol.ItemCodeUnavailable, "The sheet could not be drawn")
 		return
 	}
 	res := protocol.SurfaceSheet{RequestID: reqID, OK: true, SheetID: id}
-	op := g.withItemStates(&surface.Op{Op: surface.OpWidgetPut, Widget: sw})
+	if ts.who != "" {
+		sw = surface.MemberPluginView(sw, g.memberViewAllowed(client.TurnPrincipal()))
+	}
+	op := g.withItemStatesOf(ts.who, &surface.Op{Op: surface.OpWidgetPut, Widget: sw})
 	// As this connection draws it, like every later op on the sheet
 	// (deliverHomeOp).
 	op = flapOp(client, healthOp(client, mediaOp(client, richOp(client, layoutOp(client, compactOp(client, barsOp(client, formsOp(client, op))))))))
 	var err error
 	if res.Widget, err = json.Marshal(op.Widget); err != nil {
-		g.releaseSheet(client.ID, id)
+		g.releaseSheet(client, id)
 		refuse(protocol.ItemCodeUnavailable, "The sheet could not be sent")
 		return
 	}
 	if len(op.ItemStates) > 0 {
 		res.ItemStates, _ = json.Marshal(op.ItemStates)
 	}
-	g.logger.Info("plugin sheet opened", "component", "plugins", "client_id", client.ID, "sheet", id, "from", msg.WidgetID, "ms", time.Since(start).Milliseconds())
+	g.logger.Info("plugin sheet opened", "component", "plugins", "client_id", client.ID, "sheet", ts.key(id), "from", msg.WidgetID, "ms", time.Since(start).Milliseconds())
 	g.sendSheetResult(client, res)
 }
 
@@ -231,13 +240,16 @@ func (g *Gateway) handleSurfaceSheetClose(client *Client, msg *protocol.SurfaceS
 	if !client.SheetCapable() || !surface.IsPluginSheet(msg.SheetID) {
 		return
 	}
-	g.releaseSheet(client.ID, msg.SheetID)
+	g.releaseSheet(client, msg.SheetID)
 }
 
 // releaseSheet takes a connection off a sheet and removes the sheet when
 // nobody holds it any more.
-func (g *Gateway) releaseSheet(clientID, id string) {
-	ts := &g.pluginTiles
+func (g *Gateway) releaseSheet(client *Client, id string) {
+	clientID, ts := client.ID, g.clientTileSet(client)
+	if ts == nil {
+		return
+	}
 	ts.mu.Lock()
 	s := ts.sheets[id]
 	if s == nil || !s.holders[clientID] {
@@ -263,6 +275,10 @@ func (g *Gateway) releaseSheet(clientID, id string) {
 	if reopened {
 		return
 	}
+	if ts.who != "" {
+		g.dropMemberTile(ts, id)
+		return
+	}
 	if _, ok := g.surface.HomeWidget(id); !ok {
 		return
 	}
@@ -281,7 +297,7 @@ func (g *Gateway) releaseSheet(clientID, id string) {
 
 // releaseClientSheets lets go of every sheet a closed connection held.
 func (g *Gateway) releaseClientSheets(client *Client) {
-	for _, id := range g.heldSheets(client.ID) {
-		g.releaseSheet(client.ID, id)
+	for _, id := range g.heldSheets(client) {
+		g.releaseSheet(client, id)
 	}
 }

@@ -530,8 +530,8 @@ func TestListActionSettlesWhenTheSourceDropsTheRow(t *testing.T) {
 	without := strings.Replace(listTile, `{"id":"m1","title":"Acme Billing","preview":"SECRET-PREVIEW","unread":true,"ref":"msg-0001"},`, "", 1)
 	h.putTile(without)
 	h.putTile(listTile)
-	if h.gw.itemActions.q.states("inbox") != nil {
-		t.Fatalf("states = %+v", h.gw.itemActions.q.states("inbox"))
+	if h.gw.itemActions.q.statesOf("", "inbox") != nil {
+		t.Fatalf("states = %+v", h.gw.itemActions.q.statesOf("", "inbox"))
 	}
 	wantResult(t, h.act(owner, "m1", "archive", h.opID()), true, protocol.ItemResultQueued, "")
 
@@ -540,8 +540,8 @@ func TestListActionSettlesWhenTheSourceDropsTheRow(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.now = h.now.Add(time.Minute)
-	if n := h.run(); n != 0 || h.gw.itemActions.q.states("") != nil {
-		t.Fatalf("after the tile was removed: ran %d, states %+v", n, h.gw.itemActions.q.states(""))
+	if n := h.run(); n != 0 || h.gw.itemActions.q.statesOf("", "") != nil {
+		t.Fatalf("after the tile was removed: ran %d, states %+v", n, h.gw.itemActions.q.statesOf("", ""))
 	}
 }
 
@@ -759,7 +759,7 @@ func TestListActionRestatedPutSettlesNothing(t *testing.T) {
 	if _, err := h.hub.ApplyHome(&surface.Op{Op: surface.OpWidgetPut, Widget: scheduled}); err != nil {
 		t.Fatal(err)
 	}
-	st := h.gw.itemActions.q.states("inbox")
+	st := h.gw.itemActions.q.statesOf("", "inbox")
 	if len(st) != 1 || st[0].ItemID != "m1" || !st[0].Hidden {
 		t.Fatalf("states after the agent's put = %+v", st)
 	}

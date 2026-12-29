@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"time"
 
 	"conduit/internal/plugins"
 	"conduit/internal/policy"
@@ -38,13 +37,15 @@ type itemPluginBinding struct {
 }
 
 // itemPluginTool finds the plugin of a tile and one of its registered
-// tools. code and result are a refusal.
-func (g *Gateway) itemPluginTool(plugin, tool string) (*plugins.Plugin, plugins.Tool, string, string) {
-	p := plugins.Find(g.pluginList(), plugin)
+// tools, for the owner (who "") or for a member (their own plugin, as
+// their instance would have it: nothing is started). code and result are a
+// refusal.
+func (g *Gateway) itemPluginTool(who, plugin, tool string) (*plugins.Plugin, plugins.Tool, string, string) {
+	p := g.tilePlugin(g.tileSet(who), plugin)
 	if p == nil || p.Entry.Disabled || !p.Loaded() {
 		return nil, plugins.Tool{}, protocol.ItemCodeUnavailable, "plugin_unavailable"
 	}
-	t, ok := p.EnabledTool(tool)
+	t, ok := p.TapTool(tool)
 	if !ok {
 		return nil, plugins.Tool{}, protocol.ItemCodeNotAllowed, "plugin_tool_unknown"
 	}
@@ -53,12 +54,12 @@ func (g *Gateway) itemPluginTool(plugin, tool string) (*plugins.Plugin, plugins.
 
 // itemPluginPolicy judges a write tool for a tap. record writes the
 // decision to the policy log (when the action runs).
-func (g *Gateway) itemPluginPolicy(p *plugins.Plugin, t plugins.Tool, opID string, record bool) (string, string) {
+func (g *Gateway) itemPluginPolicy(who string, p *plugins.Plugin, t plugins.Tool, opID string, record bool) (string, string) {
 	eng := g.actionMQTT.audit
 	if eng == nil || t.Effect == "read" {
 		return "", ""
 	}
-	ctx := itemRunContext(context.Background())
+	ctx := itemRunContextFor(context.Background(), who)
 	// The same action as the agent's call of the tool (PluginTool.ClassifyActions).
 	actions := []policy.Action{{Class: plugins.ClassPrefix + "." + p.Name() + "." + t.Name, Target: p.Name()}}
 	// Decided by Evaluate whatever the mode, as a direct publish is
@@ -76,13 +77,13 @@ func (g *Gateway) itemPluginPolicy(p *plugins.Plugin, t plugins.Tool, opID strin
 
 // planItemPlugin decides, when a swipe arrives, whether its plugin call
 // may be queued, and with what arguments.
-func (g *Gateway) planItemPlugin(decl surface.ListActionDecl, widgetID, itemID, opID string) (tier, binding, code, result string) {
+func (g *Gateway) planItemPlugin(who string, decl surface.ListActionDecl, widgetID, itemID, opID string) (tier, binding, code, result string) {
 	plugin, _, ok := surface.ParsePluginTileID(widgetID)
 	if !ok {
 		// Only a plugin's own tile may carry the handler (refused at put).
 		return itemTierPlugin, "", protocol.ItemCodeNotAllowed, "plugin_not_tile"
 	}
-	p, t, code, result := g.itemPluginTool(plugin, decl.Plugin.Tool)
+	p, t, code, result := g.itemPluginTool(who, plugin, decl.Plugin.Tool)
 	if code != "" {
 		return itemTierPlugin, "", code, result
 	}
@@ -90,14 +91,14 @@ func (g *Gateway) planItemPlugin(decl surface.ListActionDecl, widgetID, itemID, 
 	if err != nil {
 		return itemTierPlugin, "", protocol.ItemCodeNotAllowed, "plugin_binding"
 	}
-	if code, result := g.itemPluginPolicy(p, t, opID, false); code != "" {
+	if code, result := g.itemPluginPolicy(who, p, t, opID, false); code != "" {
 		return itemTierPlugin, "", code, result
 	}
 	raw, err := json.Marshal(itemPluginBinding{Plugin: plugin, Tool: t.Name, Args: args})
 	if err != nil {
 		return itemTierPlugin, "", protocol.ItemCodeNotAllowed, "plugin_binding"
 	}
-	return itemTierPlugin, string(raw), "", ""
+	return pluginTierFor(who), string(raw), "", ""
 }
 
 // runItemPlugin makes a queued plugin action's call.
@@ -106,21 +107,20 @@ func (g *Gateway) runItemPlugin(ctx context.Context, e itemEntry) error {
 	if err := json.Unmarshal([]byte(e.Binding), &b); err != nil || b.Plugin == "" || b.Tool == "" {
 		return finalf("the stored plugin call cannot be read")
 	}
+	who, tileID := surface.SplitTileKey(e.WidgetID)
 	// Again: the plugin may have been reloaded without the tool, or the
 	// owner may have denied it since the swipe.
-	p, t, _, result := g.itemPluginTool(b.Plugin, b.Tool)
+	p, t, _, result := g.itemPluginTool(who, b.Plugin, b.Tool)
 	if result != "" {
 		return finalf("plugin %s cannot run %s: %s", b.Plugin, b.Tool, result)
 	}
-	if _, result := g.itemPluginPolicy(p, t, e.OpID, true); result != "" {
+	if _, result := g.itemPluginPolicy(who, p, t, e.OpID, true); result != "" {
 		return finalf("the tool policy does not allow %s_%s from a tap", b.Plugin, b.Tool)
 	}
-	cctx, cancel := context.WithTimeout(itemRunContext(ctx), time.Duration(p.Entry.Timeout())*time.Second+5*time.Second)
-	defer cancel()
-	res, err := p.Call(cctx, t.Name, b.Args, plugins.CallContext{Origin: plugins.OriginTap, RootOrigin: plugins.OriginTap, Principal: "owner"})
+	res, err := g.callFromTap(ctx, who, p, t.Name, b.Args)
 	if err != nil {
 		// Not tried again: it may have done its work before failing.
-		return finalf("%s_%s did not answer properly: %v", b.Plugin, b.Tool, err)
+		return finalf("%s_%s did not answer properly: %v", b.Plugin, b.Tool, tileLogReason(who, err))
 	}
 	if !res.OK {
 		return finalf("%s%s", itemPluginReasonMark, res.Error)
@@ -131,14 +131,18 @@ func (g *Gateway) runItemPlugin(ctx context.Context, e itemEntry) error {
 	// names in changed: a plugin that leaves it out would otherwise leave
 	// the row in its old look, offering the action it just ran, until the
 	// next refresh.
-	if _, view, ok := surface.ParsePluginTileID(e.WidgetID); ok {
-		g.pluginViewsChanged(b.Plugin, []string{view})
+	ts := g.tileSet(who)
+	if ts == nil {
+		return nil
+	}
+	if _, view, ok := surface.ParsePluginTileID(tileID); ok {
+		ts.viewsChanged(b.Plugin, []string{view})
 	}
 	// The tiles the call changed are drawn before the row stops waiting,
 	// so a row that stays (effect keep, with its pending_icon) goes from
 	// its waiting look straight to the new one.
-	if g.surface != nil && g.pluginTiles.wake != nil {
-		g.drawChangedPluginTiles(ctx, b.Plugin)
+	if g.surface != nil && ts.wake != nil {
+		g.drawChangedPluginTiles(ctx, ts, b.Plugin)
 	}
 	return nil
 }

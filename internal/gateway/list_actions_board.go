@@ -28,8 +28,9 @@ func (g *Gateway) handleSurfaceBoardAction(client *Client, msg *protocol.Surface
 		g.recordItem(client, audit, "refused_"+code)
 		g.sendItemResult(client, protocol.SurfaceItemResult{OpID: opID, Code: code})
 	}
-	// The owner's home screen, on a client that draws boards.
-	if !client.ListCapable() || !client.FlapCapable() {
+	// A home screen, on a client that draws boards.
+	ts := g.tilesOf(client)
+	if ts == nil || !client.ListCapable() || !client.FlapCapable() {
 		refuse(protocol.ItemCodeForbidden)
 		return
 	}
@@ -49,7 +50,7 @@ func (g *Gateway) handleSurfaceBoardAction(client *Client, msg *protocol.Surface
 		refuse(protocol.ItemCodeUnavailable)
 		return
 	} else if known != nil {
-		g.answerDuplicate(client, audit, known)
+		g.answerDuplicate(client, ts, audit, known)
 		return
 	}
 	if g.draining() {
@@ -61,8 +62,8 @@ func (g *Gateway) handleSurfaceBoardAction(client *Client, msg *protocol.Surface
 		return
 	}
 	plugin, _, isTile := surface.ParsePluginTileID(msg.WidgetID)
-	w, ok := g.surface.HomeWidget(msg.WidgetID)
-	if !isTile || !ok || w.PlacementOnly() || w.Hidden {
+	w, ok := g.tileWidget(ts, msg.WidgetID)
+	if !isTile || !ok || !ts.holds(client, msg.WidgetID) || w.PlacementOnly() || w.Hidden {
 		refuse(surface.ItemCodeUnknownItem)
 		return
 	}
@@ -93,9 +94,9 @@ func (g *Gateway) handleSurfaceBoardAction(client *Client, msg *protocol.Surface
 		refuse(surface.ItemCodeBadInput)
 		return
 	}
-	p, t, code, why := g.itemPluginTool(plugin, action.Plugin.Tool)
+	p, t, code, why := g.itemPluginTool(ts.who, plugin, action.Plugin.Tool)
 	if code == "" {
-		code, why = g.itemPluginPolicy(p, t, opID, false)
+		code, why = g.itemPluginPolicy(ts.who, p, t, opID, false)
 	}
 	if code != "" {
 		g.recordItem(client, audit, "refused_"+why)
@@ -111,8 +112,8 @@ func (g *Gateway) handleSurfaceBoardAction(client *Client, msg *protocol.Surface
 	}
 	now := ia.q.now()
 	known, code, err := ia.q.enqueue(itemEntry{
-		OpID: opID, WidgetID: msg.WidgetID, NodeID: msg.NodeID, ItemID: surface.ComposeItemID,
-		Action: msg.Action, Tier: itemTierPlugin, Binding: string(raw), Effect: "keep",
+		OpID: opID, WidgetID: ts.key(msg.WidgetID), NodeID: msg.NodeID, ItemID: surface.ComposeItemID,
+		Action: msg.Action, Tier: ts.pluginTier(), Binding: string(raw), Effect: "keep",
 		EnqueuedAt: now, NotBefore: now, Client: client.ClientName(),
 	})
 	switch {
@@ -121,7 +122,7 @@ func (g *Gateway) handleSurfaceBoardAction(client *Client, msg *protocol.Surface
 		refuse(protocol.ItemCodeUnavailable)
 		return
 	case known != nil:
-		g.answerDuplicate(client, audit, known)
+		g.answerDuplicate(client, ts, audit, known)
 		return
 	case code != "":
 		refuse(code)
@@ -129,6 +130,6 @@ func (g *Gateway) handleSurfaceBoardAction(client *Client, msg *protocol.Surface
 	}
 	g.recordItem(client, audit, "queued")
 	g.sendItemResult(client, protocol.SurfaceItemResult{OpID: opID, OK: true, State: protocol.ItemResultQueued})
-	g.emitItemState(itemKey{msg.WidgetID, msg.NodeID, surface.ComposeItemID}, false)
+	g.emitItemState(itemKey{ts.key(msg.WidgetID), msg.NodeID, surface.ComposeItemID}, false)
 	ia.nudge()
 }

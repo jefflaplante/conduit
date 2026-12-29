@@ -79,7 +79,16 @@ func memberEntry(e config.PluginEntry) config.PluginEntry {
 // their own instance of it: to tell which tools those may call without
 // starting anything. It is never called itself.
 func MemberDevice(p *Plugin) *Plugin {
-	return &Plugin{Entry: memberEntry(p.Entry), Manifest: p.Manifest}
+	return &Plugin{Entry: memberEntry(p.Entry), Manifest: p.Manifest, member: "m_"}
+}
+
+// TapTool is the tool of that name a tile of p may call: one the entry
+// registers and, on a member's instance, member_tools leaves them.
+func (p *Plugin) TapTool(name string) (Tool, bool) {
+	if p.member != "" && (name == config.PluginPathsTool || len(p.Entry.MemberTools) > 0 && !contains(p.Entry.MemberTools, name)) {
+		return Tool{}, false
+	}
+	return p.EnabledTool(name)
 }
 
 // TakesDevices reports whether p's entry has something for a device to
