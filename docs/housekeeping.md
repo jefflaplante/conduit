@@ -142,7 +142,19 @@ are recorded as counts only (expired, archived, evicted...), never keys,
 by design. Policy `report` makes it a dry run, `off` skips it. Without the
 housekeeping runner the job runs as before.
 
-Members get no REM (owner decision): `brain_expired_purge` deletes only
+After the owner's brain the same task goes on to the brain of every member
+with memory on, one after the other, whoever waited longest first. It
+prunes first and never fills a brain past 90% of the member's fact limit,
+reads no other file, waits while anybody's turn runs, and stops when the
+night window closes; who is left comes first the next night. One brain that
+fails does not stop the others. The run records counts (`member_brains`,
+`member_brains_failed`, `member_brains_left`, ...), never who.
+
+`members_search_index` in the report is the size of the members' search
+indexes (`members/<id>/search-index.db`). They are derived data: not in
+backups, safe to delete, built again within some minutes.
+
+For entries with a TTL, `brain_expired_purge` deletes only
 entries whose TTL passed, from each `members/<id>/brain.db`, in one
 `DELETE ... RETURNING` statement, together with the relationships whose
 endpoint was purged, in one transaction, with raw SQL on a `mode=rw`

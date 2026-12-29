@@ -145,6 +145,29 @@ their home screen, and Food, Training or Health in Aegis.
 Check with `conduit member show alice` and `conduit member audit alice`
 (who did what, never what was said).
 
+## What the assistant remembers for them
+
+With memory on (`conduit member show alice`), a member has what you have,
+kept in their own directory and used for nobody else:
+
+- **Long chats.** Older messages are summarised where your chats would be
+  compacted (`ai.compaction`). Nothing is deleted; they can still search it.
+- **Facts and notes** they ask to keep, tidied at night with your own
+  memory's clean-up (`brain.rem_enabled`).
+- **Notes the assistant makes by itself** after a conversation: where it
+  stopped, what is open, what worked. Only while you have
+  `brain.session_state` or `reflection` on for yourself. They see and
+  change it with `/reflection`, `/reflection off`, `/reflection delete`.
+- **Search by meaning** over their notes, facts and messages, when vector
+  search is on and its embeddings come from Ollama. With OpenAI embeddings
+  they have the word search only: what they write would go to a service
+  billed to you.
+
+The summaries and notes are made by the model the member uses and count
+towards their limits. They are made one at a time, behind everybody's
+chats. A model too small to answer in the asked form changes nothing: the
+log says so and it is tried again later.
+
 ## Sharing one model server
 
 With `max_concurrent` set, Conduit decides who goes next. It is off for a
@@ -195,6 +218,8 @@ long a job itself waited is in the Cron tool's job list.
 | To take back | Do | Their data |
 | --- | --- | --- |
 | a plugin | `conduit member set alice --plugins none`, or they send `/plugins withdraw fuel` | kept; they can send `/plugins delete fuel` |
+| the notes the assistant makes by itself | they send `/reflection off` | kept; `/reflection delete` removes them |
+| their memory | `conduit member set alice --memory off` | kept |
 | the home screen, cameras | `conduit member set alice --home off --cameras off` | kept |
 | devices | `conduit member ungrant alice --all` | |
 | a shared tile | remove it from `household_views`, `conduit config accept` | yours, untouched |
