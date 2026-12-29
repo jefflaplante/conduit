@@ -208,7 +208,7 @@ func (g *Gateway) handleWebSocketCommandFromChat(ctx context.Context, client *Cl
 			topicCtx = withTopicOwnerAccess(topicCtx)
 		}
 		var reply string
-		sessionKey = g.memberTopicTab(client, channelID, userID, sessionKey, text, func() {
+		sessionKey = g.wsTopicTab(client, channelID, userID, sessionKey, text, func() {
 			reply, _ = g.topicCommand(topicCtx, channelID, userID, text)
 		})
 		sendResponse(reply)

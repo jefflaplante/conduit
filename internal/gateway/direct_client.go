@@ -47,6 +47,10 @@ type DirectClientConfig struct {
 	// ConfigEditor backs the TUI's /config screen (internal/configui). nil
 	// = the screen is not offered.
 	ConfigEditor configui.Backend
+	// TopicCommand runs /topic and /home typed in the tab that shows
+	// sessionKey, and names the session the tab is to show now ("" = the
+	// same). nil = no topics here.
+	TopicCommand func(ctx context.Context, userID, sessionKey, text string) (reply, open string)
 }
 
 // ConfigBackend implements tui.ConfigEditing: the in-process TUI is the
@@ -388,6 +392,17 @@ func (c *DirectClient) handleCommand(sessionKey, text string) {
 	}
 
 	switch {
+	case c.config.TopicCommand != nil && (text == "/topic" || text == "/home" || strings.HasPrefix(text, "/topic ") || strings.HasPrefix(text, "/home ")):
+		// Parking or leaving a topic may ask the model for a summary: not
+		// on the terminal's own loop.
+		go func() {
+			reply, open := c.config.TopicCommand(c.ctx, c.userID, sessionKey, text)
+			if open != "" && c.SwitchSession(open) == nil {
+				sessionKey = open
+			}
+			sendResponse(reply)
+		}()
+
 	case text == "/reset" || text == "/new" || strings.HasPrefix(text, "/reset ") || strings.HasPrefix(text, "/new "):
 		if sessionKey == "" {
 			sendResponse("No active session to reset.")
@@ -433,6 +448,8 @@ func (c *DirectClient) handleCommand(sessionKey, text string) {
 			"/cost - Show detailed cost breakdown\n" +
 			"/stop - Stop current operation\n" +
 			"/stop <label> - Stop one sub-agent\n" +
+			"/topic [slug|home|park|close|...] - List, switch or manage topics\n" +
+			"/home - Back to the home conversation\n" +
 			"/config - Edit the gateway configuration\n" +
 			"/quit - Exit TUI\n\n" +
 			"Alt+Enter: Insert new line"
