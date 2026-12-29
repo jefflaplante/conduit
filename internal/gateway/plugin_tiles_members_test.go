@@ -668,3 +668,37 @@ func TestMemberTiles_Offered(t *testing.T) {
 		t.Error("offered without tiles")
 	}
 }
+
+// member_tiles picks which of the tiles a member's own instance shows.
+func TestMemberTiles_Picked(t *testing.T) {
+	h := newMemberTileHarness(t)
+	p := h.gw.pluginList()[0]
+	views := func() string {
+		var out []string
+		tiles, _ := h.gw.memberTilesFor("m_alice")
+		for _, tl := range tiles {
+			out = append(out, tl.view)
+		}
+		return strings.Join(out, ",")
+	}
+	if got := views(); got != "board,note" {
+		t.Fatalf("all: %s", got)
+	}
+	p.Entry.MemberTiles = []string{"note"}
+	if got := views(); got != "note" {
+		t.Errorf("picked: %s", got)
+	}
+	e := p.Entry
+	for want, change := range map[string]func(*config.PluginEntry){
+		"not listed in tiles": func(e *config.PluginEntry) { e.MemberTiles = []string{"other"} },
+		"listed twice":        func(e *config.PluginEntry) { e.MemberTiles = []string{"note", "note"} },
+		`members "own"`:       func(e *config.PluginEntry) { e.Members = "" },
+	} {
+		bad := e
+		change(&bad)
+		cfg := config.PluginsConfig{Entries: []config.PluginEntry{bad}}
+		if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v", want, err)
+		}
+	}
+}

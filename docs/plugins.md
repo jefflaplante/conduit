@@ -119,6 +119,7 @@ prints it and exits non-zero when a plugin did not load.
 | `reads` | none | Other plugins' tools this plugin may be given the answers of, as `"<plugin>.<tool>"`, at most 32 (see Reading another plugin). A need that is not listed is not read. |
 | `members` | `"off"` | What household members get of this plugin: nothing, `"shared"` (the tools in `member_tools`, on your one instance and your data) or `"own"` (an instance per member with data of its own; needs `private_data`). See Household members. |
 | `member_tools` | none | The tools members may call. Required with `"shared"`; with `"own"` it narrows the entry's tools. |
+| `member_tiles` | all `tiles` | With `"own"`: the tiles that go on a member's home screen from their instance. Leave out one that `household_views` shows them already. |
 | `member_env` | none | The environment variables of a member's own instance; values expand `${VAR}`. Your `env` never reaches it. |
 | `member_args` | `["conduit"]` | The arguments of a member's own instance. Required with `"own"` when the entry has `args`. |
 | `member_consent` | false | A member's own instance starts only after that member accepted a notice in their own chat. Set it for food, training and health plugins. |
@@ -819,7 +820,7 @@ their yes changes.
   that does not exist. 429 also means their processes are all in use.
 - A call that is running when they lose the plugin is stopped.
 
-**Members' tiles.** The entry's `tiles` of an `"own"` plugin are on that
+**Members' tiles.** The entry's `member_tiles`, or else all its `tiles`, of an `"own"` plugin are on that
 member's home screen too, drawn from their instance, when their home is on
 (`conduit member set <name> --home on`).
 

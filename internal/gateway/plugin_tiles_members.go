@@ -233,7 +233,11 @@ func (g *Gateway) memberTilesFor(who string) (tiles []pluginTile, have map[strin
 			continue
 		}
 		have[p.Name()] = true
-		for _, v := range p.Entry.Tiles {
+		views := p.Entry.Tiles
+		if len(p.Entry.MemberTiles) > 0 {
+			views = p.Entry.MemberTiles
+		}
+		for _, v := range views {
 			tiles = append(tiles, pluginTile{id: surface.PluginTileID(p.Name(), v), plugin: p.Name(), view: v, p: p,
 				order: memberTileOrder + len(tiles)})
 		}

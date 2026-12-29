@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -128,6 +129,11 @@ type PluginEntry struct {
 	// the owner's data. With "own" it narrows what the member's own
 	// instance offers (empty: every tool the entry registers).
 	MemberTools []string `json:"member_tools,omitempty"`
+	// MemberTiles names the tiles a member's own instance (`members`
+	// "own") puts on their home screen, each listed in `tiles`; empty:
+	// all of them. Leave out one that `household_views` already shows
+	// them.
+	MemberTiles []string `json:"member_tiles,omitempty"`
 	// MemberEnv is added to the environment of a member's own instance
 	// (`members` "own"), which otherwise holds only PATH, LANG, LC_ALL and
 	// TZ, with HOME and TMPDIR inside its private directory. The entry's
@@ -197,6 +203,19 @@ func (e PluginEntry) validateMembers() error {
 			return fmt.Errorf("member_tools: %q is listed twice", t)
 		}
 		seen[t] = true
+	}
+	if len(e.MemberTiles) > 0 && mode != PluginMembersOwn {
+		return fmt.Errorf("member_tiles: is only for an entry with members \"own\"")
+	}
+	seen = map[string]bool{}
+	for _, v := range e.MemberTiles {
+		if !slices.Contains(e.Tiles, v) {
+			return fmt.Errorf("member_tiles: %q is not listed in tiles", v)
+		}
+		if seen[v] {
+			return fmt.Errorf("member_tiles: %q is listed twice", v)
+		}
+		seen[v] = true
 	}
 	switch mode {
 	case PluginMembersOff:

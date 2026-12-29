@@ -173,7 +173,7 @@ agenda --dir DIR family set FAMILY_CALENDAR_ID --me Jo
 ```json
 { "name": "agenda", "path": "~/.local/bin/agenda", "private_data": true,
   "tiles": ["today", "next_days", "family"],
-  "household_views": ["family"],
+  "household_views": ["family"], "member_tiles": ["today", "next_days"],
   "tick": { "tool": "tick", "every_seconds": 300 },
   "members": "own", "member_consent": true,
   "member_env": {
@@ -186,7 +186,9 @@ agenda --dir DIR family set FAMILY_CALENDAR_ID --me Jo
 
 `household_views: ["family"]` puts the family calendar on every member's
 home screen, drawn with **your** sign-in, also for someone with no Google
-account. List no other view of agenda there.
+account. List no other view of agenda there. `member_tiles` are the ones each
+person has of their own; `family` is not among them, or they would see it
+twice.
 
 Each person, in their own chat:
 
