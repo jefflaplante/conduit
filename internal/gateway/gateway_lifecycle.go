@@ -146,6 +146,10 @@ func (g *Gateway) buildHTTPServer() *http.Server {
 	mux.Handle("/api/cameras", camerasHandler)
 	mux.Handle("/api/cameras/", camerasHandler)
 
+	// The house plans (house_http.go): the owner's, and a member's while
+	// the owner shares the house tile.
+	mux.Handle(housePathPrefix, protect(http.HandlerFunc(g.handleHousePlan)))
+
 	// Plugin ingest and query (plugin_ingest.go, plugin_query.go): one of
 	// the owner's devices posts a body to a plugin's ingest tool, or a
 	// question to its query tool, with no agent turn. Owner tokens only,
@@ -338,6 +342,7 @@ func (g *Gateway) stopAll(shutdownCtx context.Context, server *http.Server) {
 	// Camera relays: the HTTP server is down, so nobody is watching.
 	g.stopCameras()
 	g.stopFocus()
+	g.stopHouse()
 	g.stopPush()
 
 	// Stop vector indexer before closing the service it references, then

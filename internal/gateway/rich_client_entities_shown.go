@@ -16,9 +16,11 @@ import (
 // Two questions are asked of those scenes, and they have different
 // answers (home contract v1.3, "source binding"):
 //
-//   - commandableEntities: the entity nodes. Only these may be commanded
+//   - commandableEntities: the entity nodes, and what a house node shows
+//     (houseShown): the devices placed in the house and, for the owner,
+//     the automations of its panel. Only these may be commanded
 //     by a tap (anything else is answered not_shown).
-//   - stateEntities: the entity nodes plus the entities a metric, gauge or
+//   - stateEntities: those plus the entities a metric, gauge or
 //     spark references through `source`. State is pushed for all of them;
 //     a source reference is display only and never makes an entity
 //     commandable.
@@ -62,6 +64,9 @@ func (g *Gateway) commandableEntities(client *Client) commandSet {
 		for _, id := range ids {
 			set.ids[id] = struct{}{}
 		}
+	}
+	for _, id := range g.houseShown(client) {
+		set.ids[id] = struct{}{}
 	}
 	return set
 }
@@ -133,6 +138,7 @@ func (g *Gateway) stateEntities(client *Client) stateShown {
 		refs := g.surface.Store().SourceRefs(key)
 		group(ids, refs.IDs, refs.SparkState)
 	}
+	group(g.houseShown(client), nil, nil)
 	return out
 }
 
@@ -165,6 +171,7 @@ func (g *Gateway) memberShown(client *Client, p principal.Principal) memberEntit
 		add(ents, ids)
 		add(srcs, refs.IDs)
 		add(sparks, refs.SparkState)
+		add(ents, g.houseShown(client))
 	}
 	if key := client.SessionKey(); key != "" {
 		ids, _ := g.surface.Store().ShownEntities(key)

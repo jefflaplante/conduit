@@ -289,12 +289,13 @@ func (g *Gateway) sendMemberHomes(match func(principal.Principal) bool) int {
 		forms    bool
 		wall     bool
 		timeline bool
+		house    bool
 	}
 	ops := map[string]*surface.Op{}
 	msgs := map[form]interface{}{}
 	for _, c := range targets {
 		p := c.TurnPrincipal()
-		f := form{id: p.ID, flap: c.FlapCapable(), health: c.HealthCapable(), media: c.MediaNodesCapable(), rich: c.RichCapable(), layout: c.LayoutCapable(), compact: c.CompactCapable(), bars: c.BarsCapable(), forms: c.FormsCapable(), wall: c.CameraWallCapable(), timeline: c.CameraEventsDeclared()}
+		f := form{id: p.ID, flap: c.FlapCapable(), health: c.HealthCapable(), media: c.MediaNodesCapable(), rich: c.RichCapable(), layout: c.LayoutCapable(), compact: c.CompactCapable(), bars: c.BarsCapable(), forms: c.FormsCapable(), wall: c.CameraWallCapable(), timeline: c.CameraEventsDeclared(), house: c.HouseCapable()}
 		msg, ok := msgs[f]
 		if !ok {
 			op, built := ops[p.ID]

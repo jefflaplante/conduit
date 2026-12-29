@@ -166,6 +166,8 @@ type sessionState struct {
 	// spark is bound to by state (source_binding.go).
 	sources    map[string]struct{}
 	sparkState map[string]struct{}
+	// houses are the houses visible house nodes show (house_node.go).
+	houses map[string]struct{}
 }
 
 // Store keeps the current surface per session so a client that attaches

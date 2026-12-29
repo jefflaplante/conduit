@@ -190,6 +190,9 @@ type Gateway struct {
 	pushRegRate *ratelimit.TokenBuckets
 	// focus is the shared focus timer (focus.go); nil without a database.
 	focus *focusService
+	// house is the house plans and the devices in them (house.go); nil
+	// without a database or a data directory.
+	house *houseService
 
 	// Cognition (optional): Brain cognitive architecture, REM cycle and SPAR
 	// reflection (session-end detection and metrics). Held by value so a
@@ -561,6 +564,8 @@ func New(cfg *config.Config) (*Gateway, error) {
 	gw.initPush(cfg)
 	// The shared focus timer (after push: it tells a sleeping iPhone).
 	gw.initFocus()
+	// The house plans, and the home devices placed in them.
+	gw.initHouse(cfg.DataDir)
 
 	// Register MCP tools now that the registry is fully populated.
 	if mcpServer != nil {

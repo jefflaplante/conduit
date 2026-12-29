@@ -677,6 +677,10 @@ func ParseMessage(data []byte) (interface{}, error) {
 		if msg, ok, err := parseThreadFrame(base.Type, data); ok {
 			return msg, err
 		}
+		// House view frames (messages_house.go).
+		if msg, ok, err := parseHouseFrame(base.Type, data); ok {
+			return msg, err
+		}
 		// Focus timer frames (messages_focus.go).
 		if msg, ok, err := parseFocusFrame(base.Type, data); ok {
 			return msg, err

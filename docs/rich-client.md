@@ -1292,7 +1292,7 @@ nothing is built and the gateway behaves exactly as without the feature.
 | `zigbee2mqtt` | The zigbee2mqtt source. `base_topic` (default `zigbee2mqtt`, no wildcards), `max_devices_bytes` (cap on the retained `bridge/devices` list, 0 = 8 MiB), optional `name` and `priority` (when two sources report one id, the higher priority wins). Absent or `null`: no zigbee2mqtt source, mappings only. |
 | `mappings` | Plain MQTT topics turned into read-only sensors: `id` (`sensor.*` or `binary_sensor.*`), `name`, `topic` (one exact topic), `path` (dot path into a JSON payload; empty = the whole payload), `unit`, `device_class`, `binary` (`on`/`off` values, required for `binary_sensor`), `area` (optional room name sent with the entity, cleaned like a name), `stale_after` (a Go duration; after it without a message the sensor shows unavailable). At most 500. |
 | `home_assistant` | The Home Assistant source: see "Home Assistant" below. |
-| `control.tiers` | Which domains are `direct` (a tap acts at once), `confirm` (every tap asks first) or `locked` (asks first, and only entities on `allow` can be controlled at all). A list given replaces that tier's default (`direct`: light, switch, fan, media_player; `confirm`: cover, climate, valve; `locked`: lock, alarm_control_panel). `scene` and `script` are in no default list and are `confirm` whenever no list names them, so replacing the `confirm` list does not weaken them; name them under `direct` or `locked` to change that (see "Scenes and scripts"). `lock` and `alarm_control_panel` are always locked: listing them anywhere else is a startup error. Sensors take no tier. |
+| `control.tiers` | Which domains are `direct` (a tap acts at once), `confirm` (every tap asks first) or `locked` (asks first, and only entities on `allow` can be controlled at all). A list given replaces that tier's default (`direct`: light, switch, fan, media_player; `confirm`: cover, climate, valve; `locked`: lock, alarm_control_panel). `scene`, `script` and `automation` are in no default list and are `confirm` whenever no list names them, so replacing the `confirm` list does not weaken them; name them under `direct` or `locked` to change that (see "Scenes and scripts"). `lock` and `alarm_control_panel` are always locked: listing them anywhere else is a startup error. Sensors take no tier. |
 | `control.entities` | Per-entity tier overrides, weaker or stricter, except that locks and alarms can only be `locked`. |
 | `control.allow` | Locked-tier entities that may be controlled (still with a confirmation; an alarm's disarm also asks for its code). |
 | `control.rate` | Command limits, per entity and for all entities together (defaults shown). Confirmation requests are limited separately per connection. |
@@ -2072,6 +2072,30 @@ and a client that does not know these domains draws them read-only. Near
 `max_entities` they can displace sensors (not binary sensors). To
 keep them out, list `domains` explicitly or add `scene.*` and `script.*` to
 `exclude`.
+
+##### Automations
+
+Home Assistant automations (`automation.*`) are entities too (home contract
+v1.9), under the same rules as scenes and scripts: in the default
+`domains`, never granted to a member, `confirm` unless the config names the
+domain or the entity otherwise.
+
+| `state` | attributes | capabilities |
+|---|---|---|
+| `on` (enabled) / `off` (disabled) | `last_triggered` (RFC 3339 UTC, when known), `current` (runs under way) | `on_off`, `run` |
+
+`turn_on`, `turn_off` and `toggle` enable and disable it; `run` triggers it
+now (`automation.trigger`), all with `entity_id` alone. The agent's rules
+for `run` apply to all of them: always the owner's approval, and never from
+a non-interactive turn.
+
+The gateway also asks Home Assistant for each automation's configuration
+and keeps two lists of ids from it: what starts the automation and what it
+acts on. Nothing else of the configuration is kept, logged or sent, and
+the lists hold only entities the gateway itself takes. Only clients that
+show the owner's house view are sent them ("House view" below). Home
+Assistant tells configurations to administrators only: with another token
+the gateway logs that once and the automations have no lists.
 
 ### Icons
 
@@ -4707,6 +4731,112 @@ sender included, also gets the new `tool_policy` without a request id.
 
 Only the class table is reachable from a client. The policy mode, the
 owner's targets and the recipient lists are not.
+
+## House view
+
+The owner's house, in 3D or as a blueprint, with the home devices where
+they are: live state, the same controls as an `entity` node, and the Home
+Assistant automations with what starts them and what they act on. The
+drawing is the client's. The gateway keeps the plan and the devices'
+places (`internal/house`, `internal/gateway/house*.go`).
+
+It is off until a plan is imported:
+
+```bash
+conduit house import house.json --id home
+```
+
+`conduit house list` shows what is stored (counts only) and
+`conduit house remove <id>` takes one away; its placements stay for when it
+is imported again. Both changes are refused from the agent's shell, and a
+running gateway notices them within two seconds.
+
+#### The plan
+
+A JSON document, `format` `parametric-floor-plan`, `version` 2, in metres:
+`floors` (`id`, `name`), `parameters` (`id`, `name`, `group`, `default`,
+`min`, `max`) and `entities`, the drawing: each has a `floor`, a `layer`, a
+`kind` (`area`, `hole`, `line`), points `p` (x, y pairs) and heights `z`,
+and `d` and `zd`, how far each point moves per metre of a parameter. The
+areas of the layer `rooms` with a `name` are the rooms.
+`internal/house/testdata/sample.json` is a small invented example. Import
+checks everything (at most 4 MiB, 16 floors, 200 parameters, 20,000
+entities, finite numbers) and stores the file as it is in
+`<data_dir>/houses/<id>.json` (0600).
+
+A plan is private. The directory is outside what the agent's file tools can
+read; the agent is told room names and which device is where, never the
+drawing. A backup holds it.
+
+`GET /api/houses/<id>/plan` answers with the stored file (gzip when
+accepted, an `ETag`, 304 on a match) to owner tokens, and to a member's
+while the owner shares a home tile with the house and the member's home is
+on. 404: no such plan.
+
+#### The node
+
+```json
+{"type": "house", "view": "3d", "floor": "ground"}
+```
+
+`house` (default `home`) is the plan's id, `view` is `3d` (the default) or
+`blueprint`, `floor` the floor it opens on. It is a leaf, usually a home
+tile of its own. A house without a plan is still a valid node. Clients that
+did not declare `house.v1` are sent a line of text instead.
+
+While the node is visible, the devices placed in that house and the
+automations are shown entities, exactly like those on `entity` nodes:
+their state is pushed and `entity_command` takes them. Tiers, prompts,
+codes, the tool policy, rate limits and the audit are unchanged; placing a
+device allows nothing by itself.
+
+#### Frames (`house.v1`)
+
+Listed in `gateway_info.supports` once a plan is stored that the connection
+may see (sent again when that changes). A client declares it in
+`client_hello`. `house` may be left out for `home`.
+
+| Client sends | Answer |
+|---|---|
+| `house_get` {request_id, house} | `house_state`, and from then on every change |
+| `house_place` {request_id, house, entity, floor, x, y, z, room, dx, dy, label} | `house_result`; also moves a device |
+| `house_unplace` {request_id, house, entity} | `house_result` |
+| `house_entities` {request_id, house, query, after, limit} | `house_entities_list`: entities not placed yet (`id`, `name`, `domain`, `area`, `controllable`), by id, at most `limit` (100, up to 200); `more` says to ask again with `after` = the last id |
+
+`house_state` holds `plan` (the plan route's ETag without quotes; absent
+without a plan), `rev`, `placements`, `editable` (this connection may place
+devices), `automations` (`id`, `name`, `triggers`, `targets`: entity ids)
+and `relations` (false: nothing is known of any automation's triggers and
+targets). It is sent again when the plan or the automations change.
+
+`house_changed` {house, rev, placed or removed} tells the owner's other
+connections of one placement. A client whose `rev` is not the one before
+sends `house_get`.
+
+`house_result` {request_id, ok, code, message, house, rev, placed}: `placed`
+is the placement as stored. Codes: `invalid_request`, `no_plan`,
+`unknown_entity` (the gateway does not know it, or it is a scene, script or
+automation, which has no place), `not_placed`, `full` (500 devices a
+house), `rate_limited`, `not_allowed`, `unavailable`.
+
+A placement's `x`, `y` are in the plan's frame at the parameters' default
+values and `z` is the height in the building, a floor's own height
+included. In a room it also has the `room`'s name and `dx`, `dy`, the
+fractions (0 to 1) of the room's bounding box from its low corner; the
+gateway fills them in when the client leaves them out. A client that knows
+the room places the device by the fractions, so it stays in its room when a
+parameter moves the walls or a newer plan is imported, and by `x`, `y`
+otherwise.
+
+#### Members and the agent
+
+A member sees the house on a tile the owner shares (Widget `share`, which
+says so when it asks). They get the whole plan, but only the placed devices
+granted to them, no automations, and cannot place anything.
+
+The `Home` tool's `rooms` lists the rooms with the devices in each, and
+`place` puts a device in the middle of a room once the owner has approved
+it, in a live conversation only. Taking devices out is done in the app.
 
 ## Focus timer
 

@@ -124,10 +124,10 @@ func (g *Gateway) deliverHomeOp(ch surface.HomeChange) int {
 	// journal additions draws it. Each is built once.
 	// The same for the health nodes (surface.LegacyHealthOp) and the media
 	// nodes (surface.LegacyMediaOp).
-	type form struct{ paged, list, journal, flap, health, media, rich, layout, compact, bars, forms, wall, timeline bool }
+	type form struct{ paged, list, journal, flap, health, media, rich, layout, compact, bars, forms, wall, timeline, house bool }
 	built := map[form]interface{}{}
 	for _, c := range targets {
-		f := form{paged: c.HomePagesCapable(), list: c.ListCapable(), journal: c.JournalCapable(), flap: c.FlapCapable(), health: c.HealthCapable(), media: c.MediaNodesCapable(), rich: c.RichCapable(), layout: c.LayoutCapable(), compact: c.CompactCapable(), bars: c.BarsCapable(), forms: c.FormsCapable(), wall: c.CameraWallCapable(), timeline: c.CameraEventsDeclared()}
+		f := form{paged: c.HomePagesCapable(), list: c.ListCapable(), journal: c.JournalCapable(), flap: c.FlapCapable(), health: c.HealthCapable(), media: c.MediaNodesCapable(), rich: c.RichCapable(), layout: c.LayoutCapable(), compact: c.CompactCapable(), bars: c.BarsCapable(), forms: c.FormsCapable(), wall: c.CameraWallCapable(), timeline: c.CameraEventsDeclared(), house: c.HouseCapable()}
 		msg, ok := built[f]
 		if !ok {
 			op := ch.Legacy

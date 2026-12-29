@@ -129,6 +129,14 @@ func (t *WidgetTool) share(ctx context.Context, id string, args map[string]inter
 		shown = strings.Join(devices, ", ")
 		warnings = append(warnings, fmt.Sprintf("the tile shows home devices (%s): each member sees only those granted to them, the others as \"Unavailable\"; text and values elsewhere on the tile are shown as they are", shown))
 	}
+	if houses := surface.TileHouses(w.Root); len(houses) > 0 {
+		if shown == "none" {
+			shown = "those placed in the house view"
+		} else {
+			shown += ", and those placed in the house view"
+		}
+		warnings = append(warnings, "the tile shows the house: members see its whole floor plan with every room's name, and of the devices placed in it only those granted to them")
+	}
 	op := approvalgate.Operation{
 		Kind:  "home.share",
 		Title: "Share home tile with household members: " + title,

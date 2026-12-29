@@ -107,6 +107,7 @@ func (s *Store) reindexEntities(st *sessionState) {
 		}
 	}
 	reindexSources(st)
+	reindexHouses(st)
 	if sameIDSet(st.entities, next) {
 		return
 	}

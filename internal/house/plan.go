@@ -37,7 +37,7 @@ const (
 	maxMoves      = 64   // parameters that move one entity
 	maxText       = 4000
 	maxName       = 80
-	maxCoordinate = 10000 // metres
+	maxCoordinate = 1000 // metres
 )
 
 var (

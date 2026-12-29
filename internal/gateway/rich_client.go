@@ -164,10 +164,10 @@ func (g *Gateway) deliverSurfaceOp(sessionKey string, op *surface.Op) int {
 	// A few forms: as stored, with flapboards as text, with the health
 	// nodes as nodes every client knows, with the media nodes so, or any
 	// of them together.
-	type form struct{ flap, health, media, rich, layout, compact, bars, forms, wall, timeline bool }
+	type form struct{ flap, health, media, rich, layout, compact, bars, forms, wall, timeline, house bool }
 	msgs := map[form]*protocol.SurfaceOp{}
 	for _, c := range targets {
-		f := form{flap: c.FlapCapable(), health: c.HealthCapable(), media: c.MediaNodesCapable(), rich: c.RichCapable(), layout: c.LayoutCapable(), compact: c.CompactCapable(), bars: c.BarsCapable(), forms: c.FormsCapable(), wall: c.CameraWallCapable(), timeline: c.CameraEventsDeclared()}
+		f := form{flap: c.FlapCapable(), health: c.HealthCapable(), media: c.MediaNodesCapable(), rich: c.RichCapable(), layout: c.LayoutCapable(), compact: c.CompactCapable(), bars: c.BarsCapable(), forms: c.FormsCapable(), wall: c.CameraWallCapable(), timeline: c.CameraEventsDeclared(), house: c.HouseCapable()}
 		msg, ok := msgs[f]
 		if !ok {
 			msg = surfaceOpMessage(sessionKey, flapOp(c, healthOp(c, mediaOp(c, richOp(c, layoutOp(c, compactOp(c, barsOp(c, formsOp(c, g.wallOp(c, op))))))))))
@@ -266,6 +266,8 @@ func (g *Gateway) handleClientHello(client *Client, msg *protocol.ClientHello) {
 	client.setFormsCapable(hasCapability(msg.Capabilities, protocol.CapabilitySurfaceFormsV1))
 	// Camera walls (rich_client_camera_wall.go).
 	client.setCameraWallCapable(hasCapability(msg.Capabilities, protocol.CapabilityCamerasWallV1))
+	// The house view (house.go).
+	client.setHouseCapable(hasCapability(msg.Capabilities, protocol.CapabilityHouseV1))
 	// Pages only add to the home screen: they mean nothing without it.
 	client.setHomePagesCapable(pages)
 	// Saved views are the owner's, like the home screen.
