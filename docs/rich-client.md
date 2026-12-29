@@ -4842,7 +4842,7 @@ may see (sent again when that changes). A client declares it in
 | Client sends | Answer |
 |---|---|
 | `house_get` {request_id, house} | `house_state`, and from then on every change |
-| `house_place` {request_id, house, entity, floor, x, y, z, room, dx, dy, label, shows} | `house_result`; also moves a device |
+| `house_place` {request_id, house, entity, floor, x, y, z, room, dx, dy, ox, oy, label, shows} | `house_result`; also moves a device |
 | `house_unplace` {request_id, house, entity} | `house_result` |
 | `house_entities` {request_id, house, query, after, limit} | `house_entities_list`: entities not placed yet (`id`, `name`, `domain`, `area`, `controllable`), by id, at most `limit` (100, up to 200); `more` says to ask again with `after` = the last id |
 
@@ -4877,6 +4877,17 @@ the room places the device by the fractions, so it stays in its room when a
 parameter moves the walls or a newer plan is imported, and by `x`, `y`
 otherwise.
 
+A device outside the walls (a porch lamp) has `ox`, `oy` too: `room` is then
+the nearest room, `dx`, `dy` name the point of it nearest to the device, and
+the device is `ox` metres north and `oy` metres west of that point. So it
+keeps its distance from the wall when the wall moves. Both or neither; at
+most 20 m. `x`, `y` is where it really is. A client that does not know them
+draws the device at the wall. When such a client changes something else
+about the device, or takes back its own change, it stays outside; when it
+moves the device it is in the room it was moved to. A gateway that keeps
+`ox`, `oy` says `outside: true` in `house_state`; an older one would drop
+them, so a client must not place a device outside there.
+
 #### Members and the agent
 
 A member sees the house on a tile the owner shares (Widget `share`, which
@@ -4885,7 +4896,9 @@ granted to them, no automations, and cannot place anything.
 
 The `Home` tool's `rooms` lists the rooms with the devices in each, and
 `place` puts a device in the middle of a room once the owner has approved
-it, in a live conversation only. Taking devices out is done in the app.
+it, in a live conversation only. With `outside` (`north`, `south`, `east` or
+`west`) the device goes outside, 0.6 m before the room's outer wall on that
+side; a side without an outer wall is refused. Taking devices out is done in the app.
 
 ## Focus timer
 

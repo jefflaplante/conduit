@@ -341,6 +341,12 @@ func (r Room) fraction(x, y float64) (dx, dy float64) {
 	return dx, dy
 }
 
+// at is the point of its box these fractions name.
+func (r Room) at(dx, dy float64) (x, y float64) {
+	x0, y0, x1, y1 := r.box()
+	return x0 + dx*(x1-x0), y0 + dy*(y1-y0)
+}
+
 // Middle is a point inside the room: the middle of its box, or, in a room
 // bent around that, the middle of the widest stretch of a line through the room.
 func (r Room) Middle() (x, y float64) {

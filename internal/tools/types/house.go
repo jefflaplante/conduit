@@ -15,14 +15,16 @@ type HouseService interface {
 	Houses() []HouseView
 	// PlaceInRoom puts a device in the middle of a room (the owner moves it
 	// from there in the app), height metres above its floor. An empty floor
-	// is the only one with such a room. dry only checks.
+	// is the only one with such a room. With Outside (one of house.Sides)
+	// it goes outside, before the outer wall on that side of the room. dry
+	// only checks.
 	PlaceInRoom(ctx context.Context, p RoomPlacement, dry bool) (RoomPlacement, error)
 }
 
 // RoomPlacement names a device's place.
 type RoomPlacement struct {
-	House, Entity, Floor, Room string
-	Height                     float64
+	House, Entity, Floor, Room, Outside string
+	Height                              float64
 }
 
 // HouseView is one house.
