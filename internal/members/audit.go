@@ -81,6 +81,9 @@ const (
 	// number, Action "set", "delete", "sent" or "failed", Tier "task" for
 	// one the assistant works on. Never its text.
 	EventReminder = "reminder"
+	// EventTileRefresh is a timed refresh of a tile on a member's home
+	// screen: Item the tile's id, Action sent or failed.
+	EventTileRefresh = "tile_refresh"
 
 	// EventInvite is a device that exchanged an invite for the member's
 	// token (Action "used").

@@ -2,6 +2,7 @@ package display
 
 import (
 	"context"
+	"encoding/json"
 
 	"conduit/internal/principal"
 	"conduit/internal/surface"
@@ -95,6 +96,50 @@ func (h personHome) patchData(ctx context.Context, id string, data map[string]in
 		return h.hub.PatchHomeData(ctx, id, data)
 	}
 	return h.hub.PatchMemberData(ctx, h.member, id, data)
+}
+
+func (h personHome) setPageLayout(ref string, l *surface.PageLayout) (surface.Page, *surface.Result, error) {
+	if h.member == "" {
+		return h.hub.SetHomePageLayout(ref, l)
+	}
+	return h.hub.SetMemberPageLayout(h.member, ref, l)
+}
+
+func (h personHome) rules() ([]surface.HomeRule, error) {
+	if h.member == "" {
+		return h.hub.HomeRules()
+	}
+	return h.hub.MemberHomeRules(h.member)
+}
+
+func (h personHome) setRule(raw json.RawMessage, position int) (surface.HomeRule, int, *surface.Result, error) {
+	if h.member == "" {
+		return h.hub.SetHomeRule(raw, position)
+	}
+	return h.hub.SetMemberHomeRule(h.member, raw, position)
+}
+
+func (h personHome) removeRule(id string) (*surface.Result, error) {
+	if h.member == "" {
+		return h.hub.RemoveHomeRule(id)
+	}
+	return h.hub.RemoveMemberHomeRule(h.member, id)
+}
+
+func (h personHome) explain(id string) (surface.TileExplanation, error) {
+	if h.member == "" {
+		return h.hub.ExplainHomeTile(id)
+	}
+	return h.hub.ExplainMemberTile(h.member, id)
+}
+
+// scheduleRefused refuses a member's refresh schedule in a turn they are
+// not in: what a scheduled turn reads must not be able to set up more work.
+func scheduleRefused(ctx context.Context) *types.ToolResult {
+	if p, _ := principal.From(ctx); p.IsMember() && !types.LiveTurn(ctx) {
+		return failure("forbidden", "a refresh schedule can only be changed while the user is in the conversation; leave out refresh_every, the tile keeps its schedule")
+	}
+	return nil
 }
 
 // resetMember gives a tile or a page of the member's home back its places.

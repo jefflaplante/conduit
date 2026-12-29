@@ -58,6 +58,9 @@ type Placement struct {
 	// page id, Order and Span are not used, and the tile goes to the end of
 	// the target page.
 	ByUser bool
+	// Column is the column of a columns page a member dropped the tile in
+	// (PlaceMemberHome only; the owner's drops go through ReorderHome).
+	Column int
 }
 
 // PlaceHome moves a home tile without changing its content. A built-in

@@ -25,6 +25,10 @@ type MemberPlace struct {
 	// ByUser: the member dragged it there, so a later put that names a
 	// page or an order does not move it. A place or a reset does.
 	ByUser bool `json:"by_user,omitempty"`
+	// OrderByUser: only the order is their choice (they arranged the page
+	// the tile was on). Column is always theirs.
+	OrderByUser bool `json:"order_by_user,omitempty"`
+	Column      int  `json:"column,omitempty"`
 }
 
 // MemberLayout is how one member's home is arranged.
@@ -33,6 +37,9 @@ type MemberLayout struct {
 	// Main is the page of tiles that name none; "" is the first page.
 	Main   string                 `json:"main,omitempty"`
 	Places map[string]MemberPlace `json:"places,omitempty"`
+	// Layouts (by page id) and Rules: home_member_layout.go.
+	Layouts map[string]*PageLayout `json:"layouts,omitempty"`
+	Rules   []HomeRule             `json:"rules,omitempty"`
 }
 
 // MemberLayoutPersister keeps members' layouts. LoadMemberLayout returns
@@ -71,35 +78,21 @@ func (l *MemberLayout) main() string {
 
 // page is the page tile w is on.
 func (l *MemberLayout) page(w *Widget) string {
-	for _, id := range []string{l.Places[w.ID].Page, w.Page} {
-		if id != "" && pageIndex(l.Pages, id) >= 0 {
-			return id
-		}
-	}
-	return l.main()
+	_, page := l.ruled(w, l.Places[w.ID].ByUser)
+	return page
 }
 
-// lay returns w as it is shown under l: its page, order and width.
-func (l *MemberLayout) lay(w *Widget) *Widget {
-	c := *w
-	p := l.Places[w.ID]
-	c.Page = l.page(w)
-	if p.Order != 0 {
-		c.Order = p.Order
-	}
-	if p.Span != 0 {
-		c.Span = p.Span
-	}
-	if p.ByUser {
-		c.Overridden = []string{"page", "order"}
-	}
-	return &c
-}
+// lay returns w as it is shown under l.
+func (l *MemberLayout) lay(w *Widget) *Widget { return l.arrange(w, l.Places[w.ID], nil) }
 
 func (l *MemberLayout) clone() *MemberLayout {
-	c := &MemberLayout{Pages: append([]Page(nil), l.Pages...), Main: l.Main, Places: map[string]MemberPlace{}}
+	c := &MemberLayout{Pages: append([]Page(nil), l.Pages...), Main: l.Main, Places: map[string]MemberPlace{},
+		Layouts: map[string]*PageLayout{}, Rules: append([]HomeRule(nil), l.Rules...)}
 	for id, p := range l.Places {
 		c.Places[id] = p
+	}
+	for id, p := range l.Layouts {
+		c.Layouts[id] = p // never changed in place
 	}
 	return c
 }
@@ -120,7 +113,7 @@ func (h *Hub) memberLayoutLocked(key string) (*MemberLayout, error) {
 	if l, ok := h.members.layouts[key]; ok {
 		return l, nil
 	}
-	l := &MemberLayout{}
+	l := (&MemberLayout{}).clone()
 	if h.members.layoutDisk != nil {
 		saved, err := h.members.layoutDisk.LoadMemberLayout(key)
 		if err != nil {
@@ -132,10 +125,11 @@ func (h *Hub) memberLayoutLocked(key string) (*MemberLayout, error) {
 	}
 	l.Pages = sanitizePages(l.Pages)
 	for id, p := range l.Places {
-		if !ValidID(id) || p.Order < -MaxHomeOrder || p.Order > MaxHomeOrder || p.Span < 0 || p.Span > MaxHomeSpan {
+		if !ValidID(id) || p.Order < -MaxHomeOrder || p.Order > MaxHomeOrder || p.Span < 0 || p.Span > MaxHomeSpan || p.Column < 0 || p.Column > MaxHomeSpan {
 			delete(l.Places, id)
 		}
 	}
+	l.cleanArrangement()
 	if h.members.layouts == nil || len(h.members.layouts) >= maxMemberHomesCached {
 		h.members.layouts = map[string]*MemberLayout{}
 	}
@@ -165,7 +159,7 @@ func (h *Hub) MemberHomePages(pid string) ([]Page, error) {
 	h.members.mu.Lock()
 	defer h.members.mu.Unlock()
 	l, err := h.memberLayoutLocked(key)
-	return append([]Page(nil), l.Pages...), err
+	return l.shownPages(), err
 }
 
 // memberTiles are the tiles member key is shown, as they are stored.
@@ -268,7 +262,7 @@ func (l *MemberLayout) append(tiles []*Widget, id, page string, byUser bool) {
 		last = l.number(ids, len(ids)+1)
 	}
 	p := l.Places[id]
-	p.Page, p.Order, p.ByUser = page, last+1, byUser
+	p.Page, p.Order, p.ByUser, p.OrderByUser, p.Column = page, last+1, byUser, false, 0
 	l.set(id, p)
 }
 
@@ -311,7 +305,11 @@ func (h *Hub) PlaceMemberHome(pid string, p Placement, orderIDs []string) (*Resu
 	if p.Order != nil && (*p.Order < -MaxHomeOrder || *p.Order > MaxHomeOrder) {
 		return nil, verr("order", "must be between -1000 and 1000")
 	}
-	return h.changeMemberLayout(pid, func(_ string, l *MemberLayout, tiles []*Widget) (bool, error) {
+	if p.Column < 0 || p.Column > MaxHomeSpan {
+		return nil, verr("column", "must be 1 to %d", MaxHomeSpan)
+	}
+	held := ""
+	res, err := h.changeMemberLayout(pid, func(_ string, l *MemberLayout, tiles []*Widget) (bool, error) {
 		w := findTile(tiles, p.ID)
 		if w == nil {
 			return false, errNoMemberTile(p.ID)
@@ -345,18 +343,36 @@ func (h *Hub) PlaceMemberHome(pid string, p Placement, orderIDs []string) (*Resu
 			place.Span = p.Span
 		}
 		if !p.ByUser {
-			place.ByUser = false
+			place.ByUser, place.OrderByUser = false, false
+		}
+		if p.Column != 0 {
+			place.Column = p.Column
 		}
 		l.set(p.ID, place)
 		if len(orderIDs) > 0 {
 			l.reorder(tiles, to, orderIDs)
 		}
+		if !p.ByUser {
+			asked := PlaceValues{Order: p.Order}
+			if p.Page != "" {
+				asked.Page = &to
+			}
+			if p.Span != 0 {
+				asked.Span = &p.Span
+			}
+			held = l.ruleHolds(w, asked)
+		}
 		return !sameLayout(before, l), nil
 	})
+	if err == nil && held != "" {
+		res.Warnings = append(res.Warnings, held)
+	}
+	return res, err
 }
 
 // reorder puts the named tiles of page first, in that order, as the
-// member's own choice, and the rest of the page after them.
+// member's own choice, and the rest of the page after them. Which page
+// they are on is not part of that choice.
 func (l *MemberLayout) reorder(tiles []*Widget, page string, orderIDs []string) {
 	rest := map[string]bool{}
 	var ids []string
@@ -379,7 +395,7 @@ func (l *MemberLayout) reorder(tiles []*Widget, page string, orderIDs []string) 
 	l.number(ids, len(ids))
 	for _, id := range ids[:named] {
 		p := l.Places[id]
-		p.Page, p.ByUser = page, true
+		p.OrderByUser = !p.ByUser
 		l.set(id, p)
 	}
 }
@@ -393,7 +409,7 @@ func sameLayout(a, b *MemberLayout) bool {
 			return false
 		}
 	}
-	return true
+	return sameArrangement(a, b)
 }
 
 // ResetMemberHome forgets where a tile, or every tile now on page, was
@@ -462,6 +478,7 @@ func (h *Hub) RemoveMemberHomePage(pid, ref string) (Page, int, *Result, error) 
 			l.Main = l.Pages[0].ID
 		}
 		moved = len(movers)
+		delete(l.Layouts, removed.ID)
 		// The tiles' own page is forgotten too, or a later page with the
 		// same id would take them back.
 		for _, w := range h.members.store.Snapshot(key).Widgets {
@@ -474,7 +491,7 @@ func (h *Hub) RemoveMemberHomePage(pid, ref string) (Page, int, *Result, error) 
 		}
 		for id, p := range l.Places {
 			if p.Page == removed.ID {
-				p.Page, p.ByUser = "", false
+				p.Page, p.ByUser, p.OrderByUser, p.Column = "", false, false, 0
 				l.set(id, p)
 			}
 		}
@@ -501,15 +518,39 @@ func (h *Hub) RemoveMemberHomePage(pid, ref string) (Page, int, *Result, error) 
 
 // notePutLocked lets a put of one of the member's own tiles say where the
 // tile goes, unless the member dragged it somewhere. It returns a warning
-// when they did.
-func (h *Hub) notePutLocked(key string, given *Widget) (string, error) {
+// when they did, or when a home rule outranks the put. was is the tile as
+// it was before the put (nil: a new one).
+func (h *Hub) notePutLocked(key string, given, was *Widget) (string, error) {
 	cur, err := h.memberLayoutLocked(key)
 	if err != nil {
 		return "", err
 	}
-	p, ok := cur.Places[given.ID]
-	if !ok || (given.Page == "" && given.Order == 0 && given.Span == 0) {
+	if given.Page == "" && given.Order == 0 && given.Span == 0 {
 		return "", nil
+	}
+	holds := func(l *MemberLayout) string {
+		w, ok := h.members.store.widget(key, given.ID)
+		if !ok || len(l.Rules) == 0 {
+			return ""
+		}
+		var asked PlaceValues
+		if given.Page != "" {
+			asked.Page = &given.Page
+		}
+		if given.Order != 0 {
+			asked.Order = &given.Order
+		}
+		if given.Span != 0 {
+			asked.Span = &given.Span
+		}
+		return l.ruleHolds(w, asked)
+	}
+	p, ok := cur.Places[given.ID]
+	if !ok {
+		return holds(cur), nil
+	}
+	if was == nil {
+		was = &Widget{ID: given.ID}
 	}
 	next := cur.clone()
 	warning := ""
@@ -518,18 +559,20 @@ func (h *Hub) notePutLocked(key string, given *Widget) (string, error) {
 	}
 	switch {
 	case !p.ByUser:
+		if given.Page != "" && cur.page(was) != given.Page {
+			p.OrderByUser, p.Column = false, 0 // chosen on another page
+		}
 		if given.Page != "" {
 			p.Page = ""
+		}
+		if (given.Page != "" || given.Order != 0) && !p.OrderByUser {
 			p.Order = 0
 		}
-		if given.Order != 0 {
-			p.Order = 0
-		}
-	case given.Page != "" && cur.page(&Widget{ID: given.ID}) != given.Page:
+	case given.Page != "" && cur.page(was) != given.Page:
 		warning = "the user moved this tile by hand, so it stays where they put it; use place to move it"
 	}
 	next.set(given.ID, p)
-	return joinWarnings(warning, h.commitLayoutLocked(key, next)), nil
+	return joinWarnings(warning, holds(next), h.commitLayoutLocked(key, next)), nil
 }
 
 func joinWarnings(w ...string) string {
@@ -566,7 +609,7 @@ func (h *Hub) layMemberHome(key string, op *Op) {
 	for i, w := range op.Widgets {
 		op.Widgets[i] = l.lay(w)
 	}
-	op.Pages = append([]Page(nil), l.Pages...)
+	op.Pages = l.shownPages()
 }
 
 // WithoutPages is a home op as a client that does not know pages is sent

@@ -179,6 +179,12 @@ func (h *Hub) putMemberPageLocked(key string, v *View, pageRef string) (*Result,
 	lim.BuiltinOnly = true
 	var puts []*Op
 	inView := map[string]bool{}
+	refreshing := 0
+	for _, w := range h.members.store.Snapshot(key).Widgets {
+		if scheduled(w) && !viewHas(v, w.ID) {
+			refreshing++
+		}
+	}
 	for _, t := range v.Tiles {
 		if strings.HasPrefix(t.ID, SharedTilePrefix) || IsPluginTile(t.ID) {
 			return nil, Page{}, nil, fmt.Errorf("surface: tile %s is not one of your own; nothing was changed", t.ID)
@@ -186,9 +192,15 @@ func (h *Hub) putMemberPageLocked(key string, v *View, pageRef string) (*Result,
 		if _, err := Validate(t.Root, lim); err != nil {
 			return nil, Page{}, nil, fmt.Errorf("surface: tile %s: %w; nothing was changed", t.ID, err)
 		}
+		if t.Refresh != nil {
+			if err := h.mayRefreshLocked(key, t.ID, t.Refresh, refreshing); err != nil {
+				return nil, Page{}, nil, fmt.Errorf("surface: tile %s: %w; nothing was changed", t.ID, err)
+			}
+			refreshing++
+		}
 		puts = append(puts, &Op{Op: OpWidgetPut, Widget: &Widget{
 			ID: t.ID, Title: t.Title, Slot: HomeScope, Order: t.Order, Span: t.Span, Page: target.ID,
-			Root: t.Root, Fields: fieldsOrEmpty(tileFields(v.Fields, t.ID)),
+			Refresh: copyRefresh(t.Refresh), Root: t.Root, Fields: fieldsOrEmpty(tileFields(v.Fields, t.ID)),
 		}})
 		inView[t.ID] = true
 		// Shown here on purpose, so an earlier drag does not hold it back.
@@ -236,6 +248,15 @@ func (h *Hub) putMemberPageLocked(key string, v *View, pageRef string) (*Result,
 		}
 	}
 	return total, target, done, nil
+}
+
+func viewHas(v *View, id string) bool {
+	for _, t := range v.Tiles {
+		if t.ID == id {
+			return true
+		}
+	}
+	return false
 }
 
 // PatchMemberData is PatchHomeData for one of member pid's own tiles.

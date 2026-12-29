@@ -83,17 +83,28 @@ func (h *Hub) SetHomeRule(raw json.RawMessage, position int) (HomeRule, int, *Re
 	if err != nil {
 		return HomeRule{}, 0, nil, err
 	}
-	rules := append([]HomeRule(nil), h.home.rules...)
+	rules, err := putRule(h.home.rules, r, position)
+	if err != nil {
+		return HomeRule{}, 0, nil, err
+	}
+	res := h.commitRulesLocked(rules)
+	return r, ruleIndex(rules, r.ID) + 1, res, nil
+}
+
+// putRule returns list with r added at position (1-based; 0 is the end, or
+// the place of the rule with its id, which it replaces).
+func putRule(list []HomeRule, r HomeRule, position int) ([]HomeRule, error) {
+	rules := append([]HomeRule(nil), list...)
 	at := ruleIndex(rules, r.ID)
 	if at < 0 && len(rules) >= MaxHomeRules {
-		return HomeRule{}, 0, nil, fmt.Errorf("surface: there are already %d home rules (the limit); remove one first", MaxHomeRules)
+		return nil, fmt.Errorf("surface: there are already %d home rules (the limit); remove one first", MaxHomeRules)
 	}
 	size := len(rules)
 	if at < 0 {
 		size++
 	}
 	if position < 0 || position > size {
-		return HomeRule{}, 0, nil, verr("position", "must be 1 to %d", size)
+		return nil, verr("position", "must be 1 to %d", size)
 	}
 	switch {
 	case at >= 0 && position == 0:
@@ -108,8 +119,7 @@ func (h *Hub) SetHomeRule(raw json.RawMessage, position int) (HomeRule, int, *Re
 		}
 		rules = append(rules[:to], append([]HomeRule{r}, rules[to:]...)...)
 	}
-	res := h.commitRulesLocked(rules)
-	return r, ruleIndex(rules, r.ID) + 1, res, nil
+	return rules, nil
 }
 
 // RemoveHomeRule removes the rule with id. Nothing moves back: each tile

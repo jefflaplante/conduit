@@ -85,6 +85,7 @@ func (g *Gateway) initMemberHome(hub *surface.Hub) {
 	// Every write to a member's home checks the registry first (the
 	// member may act, home on), whoever asks: the Widget tool or a frame.
 	hub.SetMemberHomeGate(g.memberHomeGate)
+	hub.SetMemberHomeExtras(g.memberHomeExtras, g.memberRefreshCheck)
 	hub.SetSharedNotifier(g.noteSharedHomeChanged)
 	hub.SetOwnerHouseholdTiles(g.ownerHouseholdTiles())
 }
@@ -441,10 +442,15 @@ func (s memberHomeStore) SaveSurface(pid string, snap *surface.Op) error {
 		if w.Hidden {
 			hidden = 1
 		}
+		var refresh surface.Refresh
+		if w.Refresh != nil {
+			refresh = *w.Refresh
+		}
 		if _, err := tx.Exec(`INSERT INTO surface_home_widgets
-			(id, title, ord, hidden, updated_at, root, span, page, fields, principal)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			prefix+w.ID, w.Title, w.Order, hidden, w.UpdatedAt, string(root), w.Span, w.Page, fields, pid); err != nil {
+			(id, title, ord, hidden, updated_at, root, span, page, fields, principal, size, dismissed, refresh_every, refresh_instructions)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			prefix+w.ID, w.Title, w.Order, hidden, w.UpdatedAt, string(root), w.Span, w.Page, fields, pid,
+			surface.EncodeTileSize(w.Size), w.Dismissed, refresh.Every, refresh.Instructions); err != nil {
 			return fmt.Errorf("tile %s: %w", w.ID, err)
 		}
 	}
@@ -461,7 +467,7 @@ func (s memberHomeStore) LoadSurface(pid string) (*surface.Op, error) {
 	if db == nil {
 		return nil, errors.New("the gateway database is not open")
 	}
-	rows, err := db.Query(`SELECT id, title, ord, hidden, updated_at, root, span, page, fields
+	rows, err := db.Query(`SELECT id, title, ord, hidden, updated_at, root, span, page, fields, size, dismissed, refresh_every, refresh_instructions
 		FROM surface_home_widgets WHERE principal = ? ORDER BY id`, pid)
 	if err != nil {
 		return nil, err
@@ -475,8 +481,10 @@ func (s memberHomeStore) LoadSurface(pid string) (*surface.Op, error) {
 			root   string
 			page   sql.NullString
 			fields sql.NullString
+			size   string
+			r      surface.Refresh
 		)
-		if err := rows.Scan(&w.ID, &w.Title, &w.Order, &hidden, &w.UpdatedAt, &root, &w.Span, &page, &fields); err != nil {
+		if err := rows.Scan(&w.ID, &w.Title, &w.Order, &hidden, &w.UpdatedAt, &root, &w.Span, &page, &fields, &size, &w.Dismissed, &r.Every, &r.Instructions); err != nil {
 			return nil, err
 		}
 		id, ok := strings.CutPrefix(w.ID, prefix)
@@ -485,6 +493,12 @@ func (s memberHomeStore) LoadSurface(pid string) (*surface.Op, error) {
 		}
 		w.ID, w.Slot, w.Hidden = id, surface.HomeScope, hidden != 0
 		w.Page, w.Fields = page.String, decodeFields(fields)
+		if ts, err := surface.DecodeTileSize(size); err == nil {
+			w.SetBaseSize(ts) // one that cannot be read is no limit
+		}
+		if r.Every != "" {
+			w.Refresh = &r
+		}
 		op.Widgets = append(op.Widgets, &w)
 	}
 	if err := rows.Err(); err != nil {

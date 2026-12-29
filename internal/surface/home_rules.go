@@ -294,9 +294,13 @@ type ruleProps struct {
 // over the earlier ones, in list order. A rule's page that is not in
 // pages (removed since) gives nothing.
 func mergeRules(rules []HomeRule, id, page string, pages []Page) ruleProps {
+	return mergeApplied(rules, pages, func(r HomeRule) bool { return r.Applies(id, page) })
+}
+
+func mergeApplied(rules []HomeRule, pages []Page, applies func(HomeRule) bool) ruleProps {
 	out := ruleProps{source: map[string]string{}}
 	for _, r := range rules {
-		if !r.Applies(id, page) {
+		if !applies(r) {
 			continue
 		}
 		s := r.Set

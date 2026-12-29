@@ -51,6 +51,9 @@ type memberReminderLoop struct {
 	// done holds what was delivered but could not be recorded, so that a
 	// full disk does not repeat it every few seconds.
 	done map[string]time.Time
+	// tiles are the refreshes of members' tiles (member_tile_refresh.go).
+	tiles     map[string]*tileRefresh
+	tilesNext time.Time
 }
 
 func (g *Gateway) startMemberReminders(ctx context.Context) {
@@ -72,6 +75,7 @@ func (g *Gateway) startMemberReminders(ctx context.Context) {
 				return
 			case now := <-t.C:
 				g.runSafe("member_reminders", nil, func() { g.runDueReminders(ctx, now) })
+				g.runSafe("member_tile_refresh", nil, func() { g.runDueTileRefreshes(ctx, now) })
 			}
 		}
 	}()
@@ -268,7 +272,13 @@ const reminderTaskPrompt = "This is a scheduled task the person set up earlier. 
 // runReminderTask works on r in a session of its own and returns the answer
 // with the metadata it was stored with ("" = nothing to say).
 func (g *Gateway) runReminderTask(ctx context.Context, p principal.Principal, r members.Reminder) (string, map[string]string, error) {
-	key := fmt.Sprintf(agent.CronSessionKeyPrefix+"%s-%s_%d", p.ID, r.ID, uniqueNano())
+	return g.runMemberBackground(ctx, p, r.ID, "member-reminder", reminderTaskPrompt+r.Text)
+}
+
+// runMemberBackground runs prompt as a turn of p's that nobody waits for, in
+// a session of its own that is deleted afterwards (name is part of its key).
+func (g *Gateway) runMemberBackground(ctx context.Context, p principal.Principal, name, job, prompt string) (string, map[string]string, error) {
+	key := fmt.Sprintf(agent.CronSessionKeyPrefix+"%s-%s_%d", p.ID, name, uniqueNano())
 	session, err := g.sessions.GetOrCreateSessionByKey(key, memberUserPrefix+p.ID, "cron")
 	if err != nil {
 		return "", nil, err
@@ -287,8 +297,8 @@ func (g *Gateway) runReminderTask(ctx context.Context, p principal.Principal, r 
 		return "", nil, err
 	}
 	res := g.turns().Run(ctx, TurnRequest{
-		Session: session, Text: reminderTaskPrompt + r.Text, NonInteractiveSource: "cron", Background: true,
-		ScheduledJob: "member-reminder", SkipReflection: true, Principal: p,
+		Session: session, Text: prompt, NonInteractiveSource: "cron", Background: true,
+		ScheduledJob: job, SkipReflection: true, Principal: p,
 	}, discardTurnSink{})
 	switch {
 	case res.Err != nil:

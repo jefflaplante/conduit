@@ -243,6 +243,9 @@ func (t *WidgetTool) widgetViewAction(ctx context.Context, action string, args m
 			target.Order = &order
 		}
 		if every := stringArg(args, "refresh_every"); every != "" {
+			if res := scheduleRefused(ctx); res != nil {
+				return res
+			}
 			target.Refresh = &surface.Refresh{Every: every, Instructions: stringArg(args, "refresh_instructions")}
 		}
 		res, v, id, err := views.ShowTileView(ctx, name, target, data)

@@ -113,6 +113,22 @@ func awaitSlot(ctx context.Context, mine <-chan struct{}, mayRun func() error, w
 	}
 }
 
+// TurnWaiting reports whether a turn of member id waits for their running
+// one. A refresh nobody asked for just now gives way to it.
+func (s *Store) TurnWaiting(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	slot := s.usage.slots[id]
+	return slot != nil && len(slot.waiters) > 0
+}
+
+// TurnRunning reports whether a turn of member id runs now.
+func (s *Store) TurnRunning(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.usage.slots[id] != nil
+}
+
 // passSlot frees member id's slot, or hands it to the turn that has waited
 // longest.
 func (s *Store) passSlot(id string) {

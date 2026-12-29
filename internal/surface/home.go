@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 	"sync"
 )
 
@@ -410,31 +409,19 @@ func (h *Hub) applyHomeLocked(op *Op, dismissed bool) (*Result, error) {
 		}
 		op.Placed = true
 		sizeWarnings = ev.warnings
-		switch {
-		case w.Refresh == nil && prev != nil:
+		if w.Refresh == nil && prev != nil {
 			w.Refresh = prev.Refresh // a plain update keeps the schedule
-		case w.Refresh != nil && strings.EqualFold(strings.TrimSpace(w.Refresh.Every), RefreshOff):
-			w.Refresh = nil
 		}
 		if w.Refresh != nil {
-			r := *w.Refresh
-			r.Every = strings.TrimSpace(r.Every)
-			r.Instructions = strings.TrimSpace(r.Instructions)
-			if r.Instructions == "" && prev != nil && prev.Refresh != nil {
-				r.Instructions = prev.Refresh.Instructions
+			var had *Refresh
+			if prev != nil {
+				had = prev.Refresh
 			}
-			if r.Instructions == "" {
-				return nil, verr("widget.refresh.instructions", "is required: say what to fetch and how to show it")
-			}
-			if n := len([]rune(r.Instructions)); n > maxRefreshInstructions {
-				return nil, verr("widget.refresh.instructions", "is %d characters, limit is %d", n, maxRefreshInstructions)
-			}
-			c, err := RefreshSchedule(r.Every, w.ID)
+			r, c, err := checkRefresh(w.Refresh, had, w.ID)
 			if err != nil {
 				return nil, err
 			}
-			cron = c
-			w.Refresh = &r
+			cron, w.Refresh = c, r
 		}
 		fields, err := tileFieldsFor(w.Fields, prev, w.Root)
 		if err != nil {

@@ -66,7 +66,8 @@ func TestMemberHomeIsSeparate(t *testing.T) {
 	}
 	// Refused puts.
 	bad := []*Widget{
-		{ID: "r", Refresh: &Refresh{Every: "1h", Instructions: "x"}, Root: Node{"type": "divider"}},
+		{ID: "r", Refresh: &Refresh{Every: "1m", Instructions: "x"}, Root: Node{"type": "divider"}},
+		{ID: "r", Refresh: &Refresh{Every: "1h"}, Root: Node{"type": "divider"}},
 		{ID: "p", Page: "2", Root: Node{"type": "divider"}},
 		{ID: "f", Fields: []Field{{ID: "a"}}, Root: Node{"type": "divider"}},
 		{ID: SharedTilePrefix + "weather", Root: Node{"type": "divider"}},

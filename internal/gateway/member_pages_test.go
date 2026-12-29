@@ -165,3 +165,48 @@ func TestMemberViewMediaIsKept(t *testing.T) {
 		t.Fatalf("%v %v", ids, err)
 	}
 }
+
+// A member's layout, rules and sizes reach their own layout devices only;
+// a drop into a column is kept, and an app without layouts gets none of it.
+func TestMemberLayoutsOverTheWire(t *testing.T) {
+	ph := newViewsHarness(t)
+	wireMemberHome(ph)
+	sharesSessionDB(ph)
+	root := enableTestMembers(t, ph.gw, "m_alice", "m_bob")
+	for _, id := range []string{"m_alice", "m_bob"} {
+		setMemberHome(t, root, id, true, nil)
+	}
+	both := []string{protocol.CapabilitySurfaceHomePagesV1, protocol.CapabilitySurfaceLayoutV1, protocol.CapabilitySurfaceRichV1}
+	alice := pagesClient(ph, "alice", "m_alice", both...)
+	plain := pagesClient(ph, "alice-old", "m_alice", protocol.CapabilitySurfaceHomePagesV1)
+	bob := pagesClient(ph, "bob", "m_bob", both...)
+	owner := ph.connect("owner", true)
+	for _, id := range []string{"one", "two"} {
+		if _, err := ph.hub.ApplyMemberHome("m_alice", &surface.Op{Op: surface.OpWidgetPut, Widget: &surface.Widget{ID: id, Root: energyCanvas()}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []*Client{alice, plain, bob, owner} {
+		_ = frames(c)
+	}
+	if _, _, err := ph.hub.SetMemberPageLayout("m_alice", "1", &surface.PageLayout{Kind: surface.PageLayoutColumns, Widths: []float64{0.5, 0.5}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := ph.hub.SetMemberHomeRule("m_alice", []byte(`{"id":"canary","match":[{"id":"one"}],"set":{"max_height":123}}`), 0); err != nil {
+		t.Fatal(err)
+	}
+	ph.gw.handleSurfacePlace(alice, &protocol.SurfacePlace{WidgetID: "two", Page: "main", Column: 2, OrderIDs: []string{"two", "one"}})
+	got := strings.Join(frames(alice), "")
+	for _, want := range []string{`"kind":"columns"`, `"max_height":123`, `"column":2`, `"overridden":["order","column"]`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("alice's frames lack %s", want)
+		}
+	}
+	got = strings.Join(frames(plain), "")
+	if !strings.Contains(got, `"id":"one"`) || strings.Contains(got, `"max_height"`) || strings.Contains(got, `"kind":"columns"`) || strings.Contains(got, `"overridden"`) {
+		t.Errorf("an app without layouts: %s", got)
+	}
+	if n := len(frames(bob)) + len(frames(owner)); n != 0 {
+		t.Errorf("%d frames went to other people", n)
+	}
+}

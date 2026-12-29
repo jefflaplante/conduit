@@ -296,6 +296,24 @@ Keep what your entry has in `env`. That lets them read it. Add `send` to
 message you hold. List nothing else: `history` and `schedule_list` would show
 them all of yours.
 
+## Their home screen
+
+With `--home on`, each member arranges their own home screen as you do yours,
+by asking the assistant: pages, a page in columns or with one large tile,
+limits on a tile's size, and standing rules such as "keep the shared tiles on
+the second page". It changes what that person sees and nothing else, also for
+the tiles you share.
+
+They can ask for a tile that keeps itself current ("a tile with the weather,
+every two hours"). Each refresh is a full turn on your model server, so:
+
+- one tile refreshes once an hour at most, and 6 tiles per person at most;
+- refreshes run one at a time for the household, after everyone who is
+  waiting for an answer, and stop when that person writes;
+- they count towards the person's limits, and `--reminders off` ends them.
+
+Guests have tiles and pages, but none of the above.
+
 ## Reminders and scheduled tasks
 
 With `Reminders` in `tools.enabled_tools`, a member can say "remind me at six

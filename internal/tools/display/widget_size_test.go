@@ -35,7 +35,10 @@ func TestWidgetPutSize(t *testing.T) {
 	}
 	member, _ := principal.Member("m_rex")
 	live := principal.WithHome(principal.With(approval.WithInteractiveOrigin(sessionCtx(), approval.Origin{Source: "test"}), member), true)
-	if ok, _ := execTool(t, widget, live, map[string]interface{}{"action": "put", "slot": "home", "id": "mine", "root": root, "max_width": float64(300)}); ok {
-		t.Fatal("size accepted on a member's home tile")
+	if ok, _ := execTool(t, widget, live, map[string]interface{}{"action": "put", "slot": "home", "id": "mine", "root": root, "max_width": float64(300)}); !ok {
+		t.Fatal("size refused on a member's home tile")
+	}
+	if w, _ := hub.MemberHomeWidget("m_rex", "mine"); w == nil || w.MaxWidth != 300 {
+		t.Fatalf("member's tile = %+v", w)
 	}
 }

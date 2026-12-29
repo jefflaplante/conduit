@@ -59,7 +59,8 @@ func (t *WidgetTool) MemberHomeDescription() string {
 		"Tiles whose id starts with `" + surface.SharedTilePrefix + "` are shared by the owner: `place` moves them, nothing else changes them. " +
 		"Their home screen has 1 to 16 pages, named by id, number or name (`pages`, `page_set`, `page_remove`; `place` moves a tile; `reset` undoes moves). " +
 		"Saved views (guide views) are this user's own. " +
-		"Refresh schedules, page layouts, rules and tile sizes are not available: to keep a tile current, make a recurring reminder task that updates it."
+		"To keep a tile of their own current, set `refresh_every` (1h or slower) and `refresh_instructions`: you are run again on that schedule. Each refresh is a full turn and only a few tiles may have one, so choose the slowest interval that keeps the tile useful. " +
+		"Home rules are standing wishes about where any tile on their screen goes and how it is sized; a tile the user placed by hand keeps their choice until `reset`."
 }
 
 // MemberDescription implements types.MemberToolDefinition: the Widget
@@ -214,6 +215,9 @@ func (t *WidgetTool) Execute(ctx context.Context, args map[string]interface{}) (
 			return apply(ctx, t.hub, what, &surface.Op{Op: surface.OpWidgetPut, Widget: widget}), nil
 		}
 		if every != "" {
+			if res := scheduleRefused(ctx); res != nil {
+				return res, nil
+			}
 			widget.Refresh = &surface.Refresh{Every: every, Instructions: stringArg(args, "refresh_instructions")}
 		} else if stringArg(args, "refresh_instructions") != "" {
 			return failure("missing_parameter", "refresh_instructions was given without refresh_every"), nil
@@ -230,9 +234,6 @@ func (t *WidgetTool) Execute(ctx context.Context, args map[string]interface{}) (
 		widget.Fields = surface.FieldsFromSpecs(fields)
 		if !hidden {
 			what = "Home tile " + id + " saved"
-		}
-		if p, _ := principal.From(ctx); p.IsMember() && sizeGiven(args) {
-			return failure("invalid_parameter", "width, max_width, max_height and compact apply only to the owner's home screen"), nil
 		}
 		return applyHomeChains(ctx, t.hub, t.approvals, what, &surface.Op{Op: surface.OpWidgetPut, Widget: widget, Size: sizeArg(args)}), nil
 

@@ -15,16 +15,15 @@ import (
 // surface/home_rules*.go): page_layout sets a home page's layout; rules
 // lists the home rules, rule_set adds or replaces one, rule_remove removes
 // one, rule_explain says where each of a tile's properties comes from, and
-// reset drops the user's own placement of a tile or a page. They are the
-// owner's: a change needs the owner in a live turn, never a scheduled
-// one, since a layout is a choice about how the owner's screens look.
+// reset drops the user's own placement of a tile or a page. They work on
+// the home screen of whoever the turn is for: the owner's, or a member's
+// own (personHome). A change needs that person in a live turn, never a
+// scheduled one, since a layout is a choice about how their screens look.
 
-// layoutWriteAllowed reports whether this turn may change layouts.
-func layoutWriteAllowed(ctx context.Context) bool {
-	return principal.IsOwner(ctx) && types.LiveTurn(ctx)
-}
-
-func layoutForbidden() *types.ToolResult {
+func layoutForbidden(h personHome) *types.ToolResult {
+	if h.member != "" {
+		return failure("forbidden", "page layouts and home rules can only be changed while the user is in the conversation")
+	}
 	return failure("forbidden", "page layouts and home rules can only be changed by the owner in their own live conversation")
 }
 
@@ -74,33 +73,38 @@ func (t *WidgetTool) layoutAction(ctx context.Context, action string, args map[s
 	if p, _ := principal.From(ctx); p.IsMember() && action == "reset" {
 		return t.resetMember(ctx, args) // where the member moved their own tiles
 	}
-	if p, _ := principal.From(ctx); p.IsMember() || !principal.IsOwner(ctx) {
+	h, ok := homeFor(ctx, t.hub, false)
+	if !ok || (h.member == "" && !principal.IsOwner(ctx)) {
 		return homeForbidden()
 	}
 	switch action {
 	case "rules":
-		return t.rulesResult()
+		return h.rulesResult()
 	case "rule_explain":
-		return t.explainResult(stringArg(args, "id"))
+		return h.explainResult(stringArg(args, "id"))
 	}
-	if !layoutWriteAllowed(ctx) {
-		return layoutForbidden()
+	if !types.LiveTurn(ctx) {
+		return layoutForbidden(h)
 	}
 	switch action {
 	case "page_layout":
-		return t.setPageLayout(args)
+		return h.setPageLayoutAction(args)
 	case "rule_set":
-		return t.setRule(args)
+		return h.setRuleAction(args)
 	case "rule_remove":
 		id := stringArg(args, "id")
 		if id == "" {
 			return failure("missing_parameter", "id (the rule's) is required for rule_remove")
 		}
-		res, err := t.hub.RemoveHomeRule(id)
+		res, err := h.removeRule(id)
 		if err != nil {
 			return failure("invalid_parameter", err.Error(), "Nothing was changed.")
 		}
-		return homeOutcome("Home rule "+id+" removed; tiles it placed stay where they are, sizes it gave revert", res, "")
+		what := "Home rule " + id + " removed; tiles it placed stay where they are, sizes it gave revert"
+		if h.member != "" {
+			what = "Home rule " + id + " removed; the tiles it applied to are as they were without it"
+		}
+		return homeOutcome(what, res, "")
 	default: // reset
 		id, page := stringArg(args, "id"), pageArg(args)
 		if (id == "") == (page == "") {
@@ -108,7 +112,7 @@ func (t *WidgetTool) layoutAction(ctx context.Context, action string, args map[s
 		}
 		res, err := t.hub.ResetHome(id, page)
 		if err != nil {
-			return (personHome{hub: t.hub}).pageFailure("invalid_parameter", err.Error())
+			return h.pageFailure("invalid_parameter", err.Error())
 		}
 		what := "Home tile " + id
 		if page != "" {
@@ -121,7 +125,7 @@ func (t *WidgetTool) layoutAction(ctx context.Context, action string, args map[s
 	}
 }
 
-func (t *WidgetTool) setPageLayout(args map[string]interface{}) *types.ToolResult {
+func (h personHome) setPageLayoutAction(args map[string]interface{}) *types.ToolResult {
 	ref := pageArg(args)
 	if ref == "" {
 		return failure("missing_parameter", "page is required for page_layout")
@@ -130,9 +134,9 @@ func (t *WidgetTool) setPageLayout(args map[string]interface{}) *types.ToolResul
 	if err != nil {
 		return failure("invalid_parameter", err.Error(), "Nothing was changed.")
 	}
-	page, res, err := t.hub.SetHomePageLayout(ref, layout)
+	page, res, err := h.setPageLayout(ref, layout)
 	if err != nil {
-		return (personHome{hub: t.hub}).pageFailure("invalid_parameter", err.Error())
+		return h.pageFailure("invalid_parameter", err.Error())
 	}
 	what := "Page " + page.Name + " is now laid out as " + surface.DescribePageLayout(page.Base)
 	if res.Unchanged {
@@ -145,7 +149,7 @@ func (t *WidgetTool) setPageLayout(args map[string]interface{}) *types.ToolResul
 	return homeOutcome(strings.TrimSpace(what), res, extra)
 }
 
-func (t *WidgetTool) setRule(args map[string]interface{}) *types.ToolResult {
+func (h personHome) setRuleAction(args map[string]interface{}) *types.ToolResult {
 	v, given := args["rule"]
 	if !given || v == nil {
 		return failure("missing_parameter", "rule is required for rule_set")
@@ -159,7 +163,7 @@ func (t *WidgetTool) setRule(args map[string]interface{}) *types.ToolResult {
 			return failure("invalid_parameter", err.Error())
 		}
 	}
-	rule, at, res, err := t.hub.SetHomeRule(raw, intArg(args, "position"))
+	rule, at, res, err := h.setRule(raw, intArg(args, "position"))
 	if err != nil {
 		return failure("invalid_parameter", err.Error(), "Nothing was changed. Rules list shows the rules; guide: a tile rule is {id, match:[{id glob, plugin, page}], exclude, set:{page, order, column, span, width, max_width, max_height, compact}}, a page rule {id, page, layout}.")
 	}
@@ -169,8 +173,8 @@ func (t *WidgetTool) setRule(args map[string]interface{}) *types.ToolResult {
 }
 
 // rulesResult lists the rules, numbered, each as stored.
-func (t *WidgetTool) rulesResult() *types.ToolResult {
-	rules, err := t.hub.HomeRules()
+func (h personHome) rulesResult() *types.ToolResult {
+	rules, err := h.rules()
 	if err != nil {
 		return failure("internal", err.Error())
 	}
@@ -193,11 +197,11 @@ func (t *WidgetTool) rulesResult() *types.ToolResult {
 }
 
 // explainResult says where each of a tile's properties comes from.
-func (t *WidgetTool) explainResult(id string) *types.ToolResult {
+func (h personHome) explainResult(id string) *types.ToolResult {
 	if id == "" {
 		return failure("missing_parameter", "id (a home tile's) is required for rule_explain")
 	}
-	ex, err := t.hub.ExplainHomeTile(id)
+	ex, err := h.explain(id)
 	if err != nil {
 		return failure("invalid_parameter", err.Error(), "Widget list shows the home tiles.")
 	}

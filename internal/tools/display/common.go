@@ -230,7 +230,15 @@ func applyMemberHome(ctx context.Context, hub *surface.Hub, p principal.Principa
 	if err != nil {
 		return failure("invalid_scene", err.Error(), "Fix the reported problem and resend; nothing was changed.", describeHint)
 	}
-	return homeOutcome(what, res, "")
+	return homeOutcome(what, res, refreshNote(op))
+}
+
+// refreshNote says what schedule a put set.
+func refreshNote(op *surface.Op) string {
+	if op.Op == surface.OpWidgetPut && op.Widget != nil && op.Widget.Refresh != nil && !op.Widget.Hidden {
+		return "Refresh: " + op.Widget.Refresh.Every + "."
+	}
+	return ""
 }
 
 // applyHome runs one op on the saved, session-independent home screen:
@@ -246,11 +254,7 @@ func applyHome(ctx context.Context, hub *surface.Hub, what string, op *surface.O
 	if err != nil {
 		return failure("invalid_scene", err.Error(), "Fix the reported problem and resend; nothing was changed.", describeHint)
 	}
-	extra := ""
-	if op.Op == surface.OpWidgetPut && op.Widget != nil && op.Widget.Refresh != nil && !op.Widget.Hidden {
-		extra = "Refresh: " + op.Widget.Refresh.Every + "."
-	}
-	return homeOutcome(what, res, extra)
+	return homeOutcome(what, res, refreshNote(op))
 }
 
 // homeOutcome renders a change to the home screen: what was done, where it

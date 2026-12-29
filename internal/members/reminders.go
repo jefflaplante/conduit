@@ -99,6 +99,19 @@ func (b *ReminderBook) Remove(id string) bool {
 // unless the owner set the limit to none.
 func (m Member) RemindersOn() bool { return m.Kind != KindGuest && m.Limits.MaxReminders >= 0 }
 
+// MaxTileRefreshes caps the tiles on m's home screen that refresh on a
+// timer. Each refresh is a turn of the member's, so the least time between
+// two of one tile is MinTaskInterval.
+const MaxTileRefreshes = 6
+
+// HomeExtrasOn reports whether m may set page layouts, rules, tile sizes
+// and refreshes on their home screen: everyone with a home but a guest.
+func (m Member) HomeExtrasOn() bool { return m.HomeOn() && m.Kind != KindGuest }
+
+// RefreshOn reports whether m's tiles refresh on a timer. The owner's
+// switch for scheduled work (reminders off) covers them.
+func (m Member) RefreshOn() bool { return m.HomeExtrasOn() && m.RemindersOn() }
+
 func (s *Store) readReminders(id string) (*ReminderBook, error) {
 	path := filepath.Join(s.MemberDir(id), RemindersFile)
 	st, err := os.Lstat(path)

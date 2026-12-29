@@ -93,6 +93,13 @@ func (w *Widget) setSize(s *TileSize) {
 	}
 }
 
+// SetBaseSize gives a member's tile, loaded from storage, its size limits
+// (nil for none).
+func (w *Widget) SetBaseSize(s *TileSize) {
+	w.Size = s
+	w.setSize(s)
+}
+
 // RemoveMemberPluginTile takes one plugin tile or sheet off member pid's
 // home. Nothing is delivered.
 func (h *Hub) RemoveMemberPluginTile(pid, id string) {

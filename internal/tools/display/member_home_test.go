@@ -210,7 +210,7 @@ func TestMemberWidgetHome(t *testing.T) {
 		t.Fatal("member tile on the owner's home")
 	}
 	for _, bad := range []map[string]interface{}{
-		{"action": "put", "id": "r", "slot": "home", "refresh_every": "5m", "refresh_instructions": "x", "root": map[string]interface{}{"type": "divider"}},
+		{"action": "put", "id": "r", "slot": "home", "refresh_every": "5m", "root": map[string]interface{}{"type": "divider"}},
 		{"action": "put", "id": "p", "slot": "home", "page": "2", "root": map[string]interface{}{"type": "divider"}},
 		{"action": "put", "id": "shared.x", "slot": "home", "root": map[string]interface{}{"type": "divider"}},
 		{"action": "patch", "id": "todo", "slot": "home", "data": map[string]interface{}{"a": 1}},

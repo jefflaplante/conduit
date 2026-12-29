@@ -10,16 +10,22 @@ import "fmt"
 func (h *Hub) evaluatePagesLocked(pages []Page) []Page {
 	out := make([]Page, len(pages))
 	for i, p := range pages {
-		p.Layout = p.Base
-		if l, _ := pageRuleLayout(h.home.rules, p.ID); l != nil {
-			p.Layout = l
-			if l.Kind == PageLayoutGrid {
-				p.Layout = nil
-			}
-		}
-		out[i] = p
+		out[i] = pageLaidOut(p, h.home.rules)
 	}
 	return out
+}
+
+// pageLaidOut is p with its effective layout: the last page rule's for it,
+// else its own.
+func pageLaidOut(p Page, rules []HomeRule) Page {
+	p.Layout = p.Base
+	if l, _ := pageRuleLayout(rules, p.ID); l != nil {
+		p.Layout = l
+		if l.Kind == PageLayoutGrid {
+			p.Layout = nil
+		}
+	}
+	return p
 }
 
 // SetHomePageLayout sets the base layout of the page ref names (id,

@@ -108,7 +108,11 @@ func (g *Gateway) handleMemberPlace(client *Client, msg *protocol.SurfacePlace) 
 		g.sendErrorToClient(client, "", "invalid_request", "Malformed tile or page id")
 		return
 	}
-	res, err := g.surface.PlaceMemberHome(p.ID, surface.Placement{ID: msg.WidgetID, Page: msg.Page, ByUser: true}, msg.OrderIDs)
+	at := surface.Placement{ID: msg.WidgetID, Page: msg.Page, ByUser: true}
+	if client.LayoutCapable() {
+		at.Column = msg.Column
+	}
+	res, err := g.surface.PlaceMemberHome(p.ID, at, msg.OrderIDs)
 	g.answerMemberLayout(client, res, err)
 }
 

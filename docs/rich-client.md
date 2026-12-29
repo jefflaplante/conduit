@@ -5107,9 +5107,8 @@ while connected, the client gets one empty snapshot and nothing after.
 ```
 
 - The member's own tiles are written by the agent in the member's turn
-  (`Widget` with slot `home`: put, patch, remove, clear, and the page and
-  view actions; no `refresh_every`, page layouts, rules or tile sizes).
-  Their ids never start with `shared.`.
+  (`Widget` with slot `home`: put, patch, remove, clear, and the page,
+  view, layout and rule actions). Their ids never start with `shared.`.
 - **Pages.** To a client that declared `surface.home.pages.v1` the snapshot
   carries `pages` and each tile its `page`, as in "Pages"; other clients get
   neither. The pages and the place of every tile, shared and plugin tiles
@@ -5117,6 +5116,25 @@ while connected, the client gets one empty snapshot and nothing after.
   the owner or anyone else. A tile nobody placed is on the main page. A tile
   the member moved carries `overridden` (`page`, `order`) and later puts
   leave it there; the agent's `place` or a reset does not.
+- **Layouts, rules and sizes.** Page layouts, home rules and tile sizes are
+  the member's own and work as on the owner's home, for a client that
+  declared `surface.layout.v1`: `pages` carry `layout`, tiles their size
+  limits, and `surface_place` its `order_ids` and `column`. A rule may match
+  any tile the member is shown, shared and plugin tiles included. It is laid
+  over their view and changes no tile, so removing it puts everything back
+  where it was (on the owner's home the tiles a removed rule placed stay).
+  A drag within a page pins the order (`overridden`: `order`), one to
+  another page the page too. Guests cannot set any of them.
+- **Refresh.** A member's own tiles take `refresh_every` and
+  `refresh_instructions` ("Refresh"). At least an hour lies between two
+  refreshes of a tile, and at most 6 of a member's tiles have a schedule.
+  A refresh is one background turn as the member, counted against their
+  limits; one runs at a time for the whole household, it waits while the
+  member's own turn runs and gives way when they write. The schedule can be
+  set or changed only while the member is in the conversation. A time that
+  passed while the gateway was off is skipped. A tile with a schedule that
+  the member closes returns with its next refresh. Clients are not sent the
+  schedule.
 - **Saved views** work as in "Saved views", from a list of the member's own
   (`surface_views`, `surface_view_show`, `surface_view_shown`). Nobody else
   sees them, and the same name in two people's lists is two views. A tile or

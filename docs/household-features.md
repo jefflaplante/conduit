@@ -5,7 +5,6 @@ Every feature you have as the owner, and where a household member stands.
 
 - **Yes**: a member has it, on their own data. A switch is named where you
   have to turn one on.
-- **Not yet**: not planned now; the row says what to do instead.
 - **Yours**: stays with you, for the reason given.
 
 Guests have less: chat, the web and what you share with them, never memory,
@@ -59,7 +58,8 @@ plugins, cameras or reminders.
 | A home screen with their own tiles | Yes | `--home on` |
 | Tiles you share | Yes | Read-only copies |
 | Home pages, moving tiles, saved views | Yes | Each person's own; with `--home on`. They can move a tile you share, for themselves only |
-| Home rules, page layouts (columns, one large tile), tile sizes, timed tile refreshes | Not yet | A member asks for a recurring reminder task that updates the tile instead of a refresh |
+| Page layouts (columns, one large tile), tile sizes, home rules | Yes | Each person's own, by asking the assistant; with `--home on`. They hold for the tiles you share too, on that person's screen only. Not for guests |
+| Tiles that refresh on a timer | Yes | Up to 6 of their own tiles, each once an hour at most. Runs in the background behind everyone's messages. `--reminders off` ends these too. Not for guests |
 | Devices | Yes | The ones you grant, with `conduit member grant` |
 | Locks, alarms, scenes, scripts | Yours | Never granted, on purpose |
 | Cameras, and looking back | Yes | `--cameras on`, `--recordings on` |

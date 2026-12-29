@@ -209,6 +209,9 @@ func (h personHome) homeList() ([]homeListEntry, []homePageEntry, error) {
 		if h.member != "" {
 			if own, ok := h.widget(w.ID); ok {
 				entry.Fields = own.Fields
+				c := *w
+				c.Refresh = own.Refresh
+				entry.Widget = &c
 			}
 		}
 		// A member may be shown the owner's copy of one (shared.plugin.…).

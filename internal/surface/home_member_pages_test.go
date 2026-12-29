@@ -96,7 +96,10 @@ func TestMemberPagesAndPlaces(t *testing.T) {
 	if got := where(t, hub, "m_ana"); got != "Home:a Garden:shared.trash,b" || sent["m_ana"] != n+1 {
 		t.Fatal(got, sent)
 	}
-	// A dragged tile stays when a later put names another page; place moves it.
+	// A tile dragged to a page stays when a later put names another; place
+	// moves it.
+	ok(hub.PlaceMemberHome("m_ana", Placement{ID: "b", Page: "main", ByUser: true}, nil))
+	ok(hub.PlaceMemberHome("m_ana", Placement{ID: "b", Page: "garden", ByUser: true}, []string{"shared.trash", "b"}))
 	res := ok(hub.ApplyMemberHome("m_ana", memberTile("b", "1", 1)))
 	if got := where(t, hub, "m_ana"); got != "Home:a Garden:shared.trash,b" || len(res.Warnings) != 1 {
 		t.Fatal(got, res.Warnings)
