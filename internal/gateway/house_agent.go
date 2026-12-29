@@ -33,6 +33,7 @@ func (g *Gateway) Houses() []types.HouseView {
 		for entity, at := range h.placed[id] {
 			// Cameras are placed and seen in the apps only.
 			if _, is := house.CameraOf(entity); !is {
+				at.Camera = ""
 				v.Placed = append(v.Placed, at)
 			}
 		}

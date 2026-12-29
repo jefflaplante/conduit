@@ -226,3 +226,122 @@ func TestHouseCamerasForMembers(t *testing.T) {
 		t.Fatalf("with the relay off: %v", ids)
 	}
 }
+
+// The camera chosen for a door: kept through what an older app sends, taken
+// back with auto, and nobody is told of it who is not told of cameras.
+func TestHouseDoorCamera(t *testing.T) {
+	eh := newEntityHarness(t, true)
+	addHouse(t, eh.gw, true)
+	useCameras(t, eh.gw)
+	mac, phone, old := cameraClient(t, eh, "mac"), cameraClient(t, eh, "phone"), houseClient(t, eh, "old")
+	for _, c := range []*Client{mac, phone, old} {
+		eh.gw.handleHouseGet(c, &protocol.HouseGet{RequestID: "g"})
+		if f := nextOfType(t, c, "house_state"); f["door_cameras"] != (c != old) {
+			t.Fatalf("door_cameras = %v", f["door_cameras"])
+		}
+		drainFrames(t, c)
+	}
+	const door = "switch.desk_lamp"
+	entity := house.CameraEntity(testCam)
+	at := sampleRoom(t, eh.gw, "ground", "Den", door)
+	stored := func() string {
+		eh.gw.house.mu.RLock()
+		defer eh.gw.house.mu.RUnlock()
+		return eh.gw.house.placed["home"][door].Camera
+	}
+	place := func(c *Client, camera string) map[string]interface{} {
+		at.Camera = camera
+		return placeIn(t, eh.gw, c, at)
+	}
+	said := func(f map[string]interface{}) interface{} { return f["placed"].(map[string]interface{})["camera"] }
+
+	for camera, code := range map[string]string{
+		"camera:cam9999": "unknown_entity", "camera:": "invalid_request", "porch": "invalid_request", "camera:" + strings.Repeat("a", 200): "invalid_request",
+	} {
+		if f := place(mac, camera); f["code"] != code {
+			t.Fatalf("%q: %v", camera, f)
+		}
+	}
+	if f := place(mac, entity); said(f) != entity {
+		t.Fatalf("chosen: %v", f)
+	}
+	if f := nextOfType(t, phone, "house_changed"); said(f) != entity {
+		t.Fatalf("phone: %v", f)
+	}
+	if f := nextOfType(t, old, "house_changed"); f["placed"].(map[string]interface{})["entity"] != door || said(f) != nil {
+		t.Fatalf("an older app is told: %v", f)
+	}
+	eh.gw.handleHouseGet(old, &protocol.HouseGet{RequestID: "g"})
+	if f := nextOfType(t, old, "house_state"); f["placements"].([]interface{})[0].(map[string]interface{})["camera"] != nil {
+		t.Fatalf("an older app is told: %v", f)
+	}
+	if v := eh.gw.Houses(); v[0].Placed[0].Camera != "" {
+		t.Fatalf("the agent is told: %+v", v[0].Placed)
+	}
+
+	// An app that does not say, one that may not, and the agent.
+	if f := place(old, ""); said(f) != nil || stored() != entity {
+		t.Fatalf("an older app's move: %v, %q", f, stored())
+	}
+	if f := place(old, house.CameraNone); f["ok"] != true || stored() != entity {
+		t.Fatalf("an app without cameras chose: %v, %q", f, stored())
+	}
+	if _, err := eh.gw.PlaceInRoom(context.Background(), types.RoomPlacement{House: "home", Entity: door, Room: "Workshop", Height: 1}, false); err != nil || stored() != entity {
+		t.Fatalf("the agent's move: %v, %q", err, stored())
+	}
+	if f := place(mac, ""); said(f) != entity {
+		t.Fatalf("a move: %v", f)
+	}
+	// Chosen, it stays a choice while the camera system is away.
+	cameras := eh.gw.cameras
+	eh.gw.cameras = nil
+	if f := place(mac, entity); said(f) != entity {
+		t.Fatalf("without a relay: %v", f)
+	}
+	eh.gw.cameras = cameras
+
+	if f := place(mac, house.CameraNone); said(f) != "none" || stored() != "none" {
+		t.Fatalf("none: %v", f)
+	}
+	if f := place(mac, house.CameraAuto); said(f) != nil || stored() != "" {
+		t.Fatalf("auto: %v", f)
+	}
+	// It survives a restart.
+	place(mac, entity)
+	all, _, err := eh.gw.house.store.All(context.Background())
+	if err != nil || all["home"][door].Camera != entity {
+		t.Fatalf("stored = %+v %v", all["home"][door], err)
+	}
+}
+
+// A member learns which camera a door has only while they may see cameras.
+func TestHouseDoorCameraForMembers(t *testing.T) {
+	eh, root := memberEntityHarness(t, &members.HomeGrants{Entities: []string{"light.kitchen_ceiling"}})
+	addHouse(t, eh.gw, true)
+	useCameras(t, eh.gw)
+	owner := cameraClient(t, eh, "mac")
+	houseTile(t, eh.gw)
+	if _, err := eh.gw.surface.ShareHome("house", true); err != nil {
+		t.Fatal(err)
+	}
+	c := memberHomeClient(eh.gw, "ana", "m_ana", true)
+	c.setHouseCapable(true)
+	c.setHouseCameras(true)
+	eh.gw.helloEntities(c, true)
+	eh.gw.sendGatewayInfo(c)
+	houseIDs(t, eh.gw, c)
+	frames(c)
+	at := sampleRoom(t, eh.gw, "ground", "Den", "light.kitchen_ceiling")
+	at.Camera = house.CameraEntity(testCam)
+	placeIn(t, eh.gw, owner, at)
+	if got := strings.Join(frames(c), "\n"); !strings.Contains(got, "light.kitchen_ceiling") || strings.Contains(got, testCam) {
+		t.Fatalf("without the switch: %s", got)
+	}
+	if err := setMemberCameras(t, root, "m_ana", true); err != nil {
+		t.Fatal(err)
+	}
+	eh.gw.resendGatewayInfo(c)
+	if got := strings.Join(frames(c), "\n"); !strings.Contains(got, `"camera":"camera:`+testCam) || !strings.Contains(got, `"door_cameras":true`) {
+		t.Fatalf("with the switch: %s", got)
+	}
+}

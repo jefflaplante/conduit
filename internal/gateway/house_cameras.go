@@ -17,7 +17,8 @@ import (
 //
 // Placements of cameras go only to clients that declared the capability,
 // and to a member only while they may see cameras: without that they learn
-// neither that there is one nor where it is. Nothing here deletes a
+// neither that there is one nor where it is. The camera chosen for a door
+// (Placement.Camera) is left out for them in the same way. Nothing here deletes a
 // placement: a camera that is offline, was taken from the console, or whose
 // relay is off keeps its place until the owner takes it out.
 
@@ -74,6 +75,18 @@ func (g *Gateway) placeableCamera(ctx context.Context, from *Client, houseID, id
 	return placed || slices.ContainsFunc(g.houseCameraList(ctx), func(c camera.Camera) bool { return c.ID == id })
 }
 
+// choosableCamera: a camera that may be chosen for a door: one that can be
+// placed, or the one that is chosen already.
+func (g *Gateway) choosableCamera(ctx context.Context, from *Client, houseID, entity, id string) bool {
+	if from == nil || !g.houseCamerasShown(from) {
+		return false
+	}
+	g.house.mu.RLock()
+	chosen := g.house.placed[houseID][entity].Camera == house.CameraEntity(id)
+	g.house.mu.RUnlock()
+	return chosen || g.placeableCamera(ctx, from, houseID, id)
+}
+
 // houseCameraEntities are the cameras as entries of the picker.
 func (g *Gateway) houseCameraEntities(ctx context.Context, client *Client) []protocol.HouseEntity {
 	if !g.houseCamerasShown(client) {
@@ -95,10 +108,19 @@ func (g *Gateway) houseChangeFor(client *Client, msg *protocol.HouseChanged) *pr
 	if msg.Placed != nil {
 		entity = msg.Placed.Entity
 	}
-	if _, is := house.CameraOf(entity); !is || g.houseCamerasShown(client) {
+	if g.houseCamerasShown(client) {
 		return msg
 	}
 	bare := *msg
+	if _, is := house.CameraOf(entity); !is {
+		if msg.Placed == nil || msg.Placed.Camera == "" {
+			return msg
+		}
+		at := *msg.Placed
+		at.Camera = ""
+		bare.Placed = &at
+		return &bare
+	}
 	bare.Placed, bare.Removed = nil, ""
 	return &bare
 }

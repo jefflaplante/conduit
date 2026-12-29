@@ -93,6 +93,9 @@ type HouseState struct {
 	Shows bool `json:"shows"`
 	// Outside: the gateway keeps devices outside the walls (Placement.OX, OY).
 	Outside bool `json:"outside"`
+	// DoorCameras: this connection is told of cameras, and the gateway keeps
+	// the one chosen for a door (Placement.Camera).
+	DoorCameras bool `json:"door_cameras"`
 	// Automations are the owner's Home Assistant automations. Relations
 	// says whether Home Assistant told what starts them and what they act
 	// on; without it both lists are empty.

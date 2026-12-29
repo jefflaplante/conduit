@@ -278,6 +278,7 @@ func (g *Gateway) houseState(client *Client, id string) *protocol.HouseState {
 		allowed = g.memberEntityAllowed(client.TurnPrincipal())
 	}
 	cameras := g.houseCamerasShown(client)
+	st.DoorCameras = cameras
 	h.mu.RLock()
 	st.Rev = h.revs[id]
 	for entity, at := range h.placed[id] {
@@ -286,6 +287,9 @@ func (g *Gateway) houseState(client *Client, id string) *protocol.HouseState {
 				st.Placements = append(st.Placements, at)
 			}
 		} else if owner || (allowed != nil && allowed(entity)) {
+			if !cameras {
+				at.Camera = ""
+			}
 			st.Placements = append(st.Placements, at)
 		}
 	}
@@ -409,12 +413,18 @@ func (g *Gateway) placeInHouse(ctx context.Context, from *Client, id string, at 
 		if !g.placeableCamera(ctx, from, id, cam) {
 			return at, 0, errUnknownEntity
 		}
-		at.Shows = ""
+		at.Shows, at.Camera = "", ""
 	} else if _, ok := g.placeable(at.Entity); !ok {
 		return at, 0, errUnknownEntity
 	}
 	if at, err = plan.Check(at); err != nil {
 		return at, 0, err
+	}
+	if cam, is := house.CameraOf(at.Camera); is && !g.choosableCamera(ctx, from, id, at.Entity, cam) {
+		return at, 0, errUnknownEntity
+	}
+	if from != nil && !g.houseCamerasShown(from) {
+		at.Camera = "" // it is not told of a choice, so it makes none
 	}
 	h.write.Lock()
 	defer h.write.Unlock()
@@ -424,6 +434,12 @@ func (g *Gateway) placeInHouse(ctx context.Context, from *Client, id string, at 
 	if at.Shows == "" {
 		// Moved by an app or the agent that does not say: as it was.
 		at.Shows = was.Shows
+	}
+	switch at.Camera {
+	case "":
+		at.Camera = was.Camera
+	case house.CameraAuto:
+		at.Camera = ""
 	}
 	if placed {
 		at = plan.Kept(at, &was)
@@ -478,6 +494,9 @@ func (g *Gateway) handleHousePlace(ctx context.Context, client *Client, msg *pro
 		return
 	}
 	at, rev, err := g.placeInHouse(ctx, client, msg.House, msg.Placement)
+	if !g.houseCamerasShown(client) {
+		at.Camera = ""
+	}
 	g.answerHouse(client, msg.RequestID, msg.House, rev, &at, err)
 }
 

@@ -69,3 +69,18 @@ func addHousePlacementOutside(tx *sql.Tx) error {
 	}
 	return nil
 }
+
+// addHousePlacementCamera is migration 40: the camera chosen for a placed
+// door ("camera:<id>", "none", or "" for none chosen). Replay-safe; an older
+// binary never reads or writes the column.
+func addHousePlacementCamera(tx *sql.Tx) error {
+	var n int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('house_placements') WHERE name = 'camera'`).Scan(&n); err != nil {
+		return err
+	}
+	if n > 0 {
+		return nil
+	}
+	_, err := tx.Exec(`ALTER TABLE house_placements ADD COLUMN camera TEXT NOT NULL DEFAULT ''`)
+	return err
+}

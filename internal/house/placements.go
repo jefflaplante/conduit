@@ -24,6 +24,12 @@ const (
 	ShowsSwitch = "switch"
 )
 
+// What a client says of Placement.Camera besides a camera.
+const (
+	CameraAuto = "auto"
+	CameraNone = "none"
+)
+
 // Errors of a placement.
 var (
 	ErrFull      = fmt.Errorf("a house holds at most %d devices", MaxPlacements)
@@ -49,6 +55,12 @@ type Placement struct {
 	// entity.
 	Shows string `json:"shows,omitempty"`
 
+	// Camera is whose picture an app shows while it asks about this device
+	// (a door): CameraEntity of one, CameraNone, or "" for the app's own
+	// choice. A client says CameraAuto for that; "" from one means that it
+	// does not say, and what was chosen before stays.
+	Camera string `json:"camera,omitempty"`
+
 	DX *float64 `json:"dx,omitempty"`
 	DY *float64 `json:"dy,omitempty"`
 
@@ -63,7 +75,7 @@ type Placement struct {
 // Outside says that a device is outside the house's walls.
 func (at Placement) Outside() bool { return at.OX != nil && at.OY != nil }
 
-// Store keeps the placements in gateway.db (migrations 37 to 39).
+// Store keeps the placements in gateway.db (migrations 37 to 40).
 type Store struct {
 	db  *sql.DB
 	now func() time.Time
@@ -76,7 +88,7 @@ func NewStore(db *sql.DB) *Store { return &Store{db: db, now: time.Now} }
 // revision.
 func (s *Store) All(ctx context.Context) (map[string]map[string]Placement, map[string]int64, error) {
 	placed, revs := map[string]map[string]Placement{}, map[string]int64{}
-	rows, err := s.db.QueryContext(ctx, `SELECT house, entity, floor, x, y, z, room, dx, dy, ox, oy, label, shows FROM house_placements`)
+	rows, err := s.db.QueryContext(ctx, `SELECT house, entity, floor, x, y, z, room, dx, dy, ox, oy, label, shows, camera FROM house_placements`)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -84,7 +96,7 @@ func (s *Store) All(ctx context.Context) (map[string]map[string]Placement, map[s
 	for rows.Next() {
 		var id string
 		var p Placement
-		if err := rows.Scan(&id, &p.Entity, &p.Floor, &p.X, &p.Y, &p.Z, &p.Room, &p.DX, &p.DY, &p.OX, &p.OY, &p.Label, &p.Shows); err != nil {
+		if err := rows.Scan(&id, &p.Entity, &p.Floor, &p.X, &p.Y, &p.Z, &p.Room, &p.DX, &p.DY, &p.OX, &p.OY, &p.Label, &p.Shows, &p.Camera); err != nil {
 			return nil, nil, err
 		}
 		if placed[id] == nil {
@@ -122,11 +134,11 @@ func (s *Store) Put(ctx context.Context, house string, p Placement) (int64, erro
 		if others >= MaxPlacements {
 			return ErrFull
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO house_placements (house, entity, floor, x, y, z, room, dx, dy, ox, oy, label, shows, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		_, err := tx.ExecContext(ctx, `INSERT INTO house_placements (house, entity, floor, x, y, z, room, dx, dy, ox, oy, label, shows, camera, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT(house, entity) DO UPDATE SET floor = excluded.floor, x = excluded.x, y = excluded.y, z = excluded.z,
-			room = excluded.room, dx = excluded.dx, dy = excluded.dy, ox = excluded.ox, oy = excluded.oy, label = excluded.label, shows = excluded.shows, updated_at = excluded.updated_at`,
-			house, p.Entity, p.Floor, p.X, p.Y, p.Z, p.Room, p.DX, p.DY, p.OX, p.OY, p.Label, p.Shows, s.now().UnixMilli())
+			room = excluded.room, dx = excluded.dx, dy = excluded.dy, ox = excluded.ox, oy = excluded.oy, label = excluded.label, shows = excluded.shows, camera = excluded.camera, updated_at = excluded.updated_at`,
+			house, p.Entity, p.Floor, p.X, p.Y, p.Z, p.Room, p.DX, p.DY, p.OX, p.OY, p.Label, p.Shows, p.Camera, s.now().UnixMilli())
 		return err
 	})
 }
@@ -176,6 +188,8 @@ func (p *Plan) Check(at Placement) (Placement, error) {
 		return fail("the label is too long or holds control characters")
 	case at.Shows != "" && at.Shows != ShowsLight && at.Shows != ShowsSwitch:
 		return fail("a device shows as light or as switch")
+	case !validCamera(at.Camera):
+		return fail("a device's camera is a camera of the house, auto or none")
 	case (at.OX == nil) != (at.OY == nil):
 		return fail("a device outside has both ox and oy")
 	case at.Outside() && (at.Room == "" || !fractions):
@@ -201,6 +215,17 @@ func (p *Plan) Check(at Placement) (Placement, error) {
 	}
 	return at.in(r), nil
 }
+
+func validCamera(s string) bool {
+	if s == "" || s == CameraAuto || s == CameraNone {
+		return true
+	}
+	id, is := CameraOf(s)
+	return is && id != "" && cleanText(s, maxCamera)
+}
+
+// maxCamera is more than the longest camera id (internal/camera) needs.
+const maxCamera = 160
 
 // Kept completes a placement from a client that may not know of devices
 // outside: it sends no OX, OY. was is what is stored, if anything is.
