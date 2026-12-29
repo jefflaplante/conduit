@@ -107,7 +107,7 @@ func (r *Router) buildChatMessagesWithSystemPrompt(ctx context.Context, session 
 	}
 
 	// Add recent message history with token-aware retrieval
-	recentMessages, err := r.getRecentMessagesTokenAware(session)
+	recentMessages, err := r.getRecentMessagesTokenAware(ctx, session)
 	if err != nil {
 		return nil, err
 	}
@@ -162,7 +162,7 @@ func (r *Router) buildChatMessagesWithSystemPrompt(ctx context.Context, session 
 
 // getRecentMessagesTokenAware retrieves messages using token budget instead of fixed count.
 // This ensures long conversations retain meaningful context rather than arbitrary message counts.
-func (r *Router) getRecentMessagesTokenAware(session *sessions.Session) ([]sessions.Message, error) {
+func (r *Router) getRecentMessagesTokenAware(ctx context.Context, session *sessions.Session) ([]sessions.Message, error) {
 	if r.sessionStore == nil {
 		fmt.Printf("[Router] WARNING: No session store available for history\n")
 		return []sessions.Message{}, nil
@@ -187,16 +187,23 @@ func (r *Router) getRecentMessagesTokenAware(session *sessions.Session) ([]sessi
 	}
 	charBudget := cfg.MaxTokens * charsPerToken
 
-	// conduit-31jg.63: keep the previous cut while it fits; when over budget
-	// re-cut down to the low-water mark (whole user turns) so the history
-	// prefix — and its cache breakpoints — stays stable for many turns.
+	// A member's summary of older messages stands in for them.
 	fetchLimit := cfg.MaxMessages
 	if fetchLimit <= 0 {
 		fetchLimit = sessions.DefaultMessageLimit
 	}
+	complete := len(messages) < fetchLimit
+	summary, messages := r.applyMemberSummary(ctx, session, messages, complete)
+	if summary != nil {
+		charBudget -= historyMsgChars(*summary)
+	}
+
+	// conduit-31jg.63: keep the previous cut while it fits; when over budget
+	// re-cut down to the low-water mark (whole user turns) so the history
+	// prefix — and its cache breakpoints — stays stable for many turns.
 	prevCut, _ := r.historyCuts.get(session.Key)
 	start := selectHistoryWindow(messages, prevCut, charBudget, fetchLimit, cfg.MinMessages,
-		historyLowWater(cfg.LowWaterFraction), len(messages) < fetchLimit)
+		historyLowWater(cfg.LowWaterFraction), complete)
 	selected := messages[start:]
 	if id := selected[0].ID; id != "" {
 		r.historyCuts.set(session.Key, id)
@@ -215,6 +222,9 @@ func (r *Router) getRecentMessagesTokenAware(session *sessions.Session) ([]sessi
 	// writer and its redaction.
 	slog.Debug("token-aware retrieval", "messages", len(selected), "estimated_tokens", estimatedTokens, "session_key", session.Key)
 
+	if summary != nil {
+		selected = append([]sessions.Message{*summary}, selected...)
+	}
 	return selected, nil
 }
 

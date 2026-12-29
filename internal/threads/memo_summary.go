@@ -86,6 +86,9 @@ func renderMessage(label, text string) string {
 	return label + ":\n" + indent(lineBreaks.Replace(text))
 }
 
+// Render renders m as Verbatim and the chunks do.
+func Render(m Message) string { return renderMessage(messageLabel(m), m.Content) }
+
 // Verbatim renders msgs whole when the result fits VerbatimChars.
 func Verbatim(msgs []Message) (string, bool) {
 	var b strings.Builder
@@ -235,6 +238,10 @@ func fenced(material string) string {
 	n := fenceNonce(material)
 	return "<<<DATA-" + n + "\n" + material + "\nDATA-" + n + ">>>"
 }
+
+// Fence puts material between DATA markers it cannot close itself, for a
+// prompt that opens with a rule like MemoSystemPrompt's.
+func Fence(material string) string { return fenced(material) }
 
 // mapPrompt asks for the notes of part i of n of the transcript.
 func mapPrompt(i, n int, chunk string) string {

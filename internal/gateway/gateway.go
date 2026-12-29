@@ -219,7 +219,14 @@ type Gateway struct {
 
 	// Shared turn pipeline (conduit-31jg.35); built lazily by turns().
 	turnRunnerOnce sync.Once
-	turnRunner     *TurnRunner
+
+	// memberJobSlot holds the one member job that may run (member_work.go).
+	memberJobOnce sync.Once
+	memberJobSlot chan struct{}
+	// memberSummaries keeps a member's session from being summarised twice
+	// at once, or again right after a failure (member_summary.go).
+	memberSummaries memberSummaryState
+	turnRunner      *TurnRunner
 
 	// Topic switcher (conduit-43vk); store built lazily by topicStore().
 	// topicSummarize, when set, replaces summary generation (tests).

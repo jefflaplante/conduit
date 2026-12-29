@@ -293,10 +293,13 @@ func (r *TurnRunner) runLocked(ctx, parentCtx context.Context, req TurnRequest, 
 		}
 		pendingCtx = batch
 
-		// Members: no compaction summaries in phase 1 (the summary call
-		// would be built from the owner's prompt).
+		// A member's older messages are summarised beside them, never
+		// deleted (member_summary.go); without memory they are only trimmed.
 		if !isMember {
 			r.maybeCompact(session, u.Context(), modelUsed)
+		} else if r.compactor != nil && r.memberCompact != nil && principal.MemoryEnabled(ctx, turnP) &&
+			r.compactor.ShouldCompact(u.Context(), modelUsed) {
+			go r.memberCompact(turnP, key)
 		}
 	}
 

@@ -203,7 +203,7 @@ func TestHistoryTrim_TrimReachesLowWater(t *testing.T) {
 	trimmed := false
 	for n := 0; n < 80 && !trimmed; n++ {
 		addTurn(t, store, sess.Key, n)
-		got, err := r.getRecentMessagesTokenAware(sess)
+		got, err := r.getRecentMessagesTokenAware(context.Background(), sess)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -239,7 +239,7 @@ func TestHistoryTrim_MessageCapHysteresis(t *testing.T) {
 	firsts := map[string]bool{}
 	for n := 0; n < 60; n++ {
 		addTurn(t, store, sess.Key, n)
-		got, err := r.getRecentMessagesTokenAware(sess)
+		got, err := r.getRecentMessagesTokenAware(context.Background(), sess)
 		if err != nil {
 			t.Fatal(err)
 		}

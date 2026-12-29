@@ -59,10 +59,13 @@ type TurnRunner struct {
 	sessions  *sessions.Store
 	ai        *ai.Router
 	compactor turnCompactor
-	hooks     turnHooks
-	active    activeTurnRegistry
-	metrics   func() monitoring.MetricsCollectorInterface
-	logger    *slog.Logger
+	// memberCompact summarises a member's long session beside its messages
+	// (member_summary.go); nil = never.
+	memberCompact func(p principal.Principal, sessionKey string)
+	hooks         turnHooks
+	active        activeTurnRegistry
+	metrics       func() monitoring.MetricsCollectorInterface
+	logger        *slog.Logger
 	// draining, when set, reports gateway shutdown drain; queued turns are
 	// dropped instead of started once it is true.
 	draining func() bool

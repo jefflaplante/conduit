@@ -230,6 +230,9 @@ func (s *Store) ClearSessionMessages(sessionKey string) error {
 	if err != nil {
 		return fmt.Errorf("failed to delete messages: %w", err)
 	}
+	if err := s.clearMemberSummary(sessionKey); err != nil {
+		return fmt.Errorf("failed to clear the summary: %w", err)
+	}
 
 	// Update the session's message count to 0
 	err = database.RetryOnBusy(5, func() error {

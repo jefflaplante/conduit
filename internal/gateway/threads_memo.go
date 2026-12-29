@@ -150,6 +150,7 @@ type memoSession struct {
 	cap             float64 // owner daily cap (USD)
 	member          members.Member
 	free            bool // the model costs nothing: no budget is asked
+	maxTokens       int  // bound on one answer (0 = memoMaxTokens)
 	cost            float64
 }
 
@@ -215,7 +216,7 @@ func (s *memoSession) Call(ctx context.Context, prompt string) (threads.Answer, 
 	resp, err := g.ai.GenerateSideCall(ai.WithBackground(principal.With(ctx, s.p)), s.provider, &ai.GenerateRequest{
 		Messages:  []ai.ChatMessage{{Role: "user", Content: prompt}},
 		Model:     s.model,
-		MaxTokens: memoMaxTokens,
+		MaxTokens: s.answerTokens(),
 	})
 	switch {
 	case resp != nil && (err == nil || resp.Usage.PromptTokens+resp.Usage.CompletionTokens > 0):
@@ -229,7 +230,7 @@ func (s *memoSession) Call(ctx context.Context, prompt string) (threads.Answer, 
 		// Cancelled with no usage reported: the provider may still have
 		// done the work. Charge an estimate from the request size (about
 		// four characters a token) and a full answer.
-		usd, _ := g.ai.TurnCost(s.provider, s.model, memoEstimate(prompt))
+		usd, _ := g.ai.TurnCost(s.provider, s.model, memoEstimate(prompt, s.answerTokens()))
 		s.charge(ctx, usd)
 	}
 	if err != nil {
@@ -247,9 +248,16 @@ func (s *memoSession) Call(ctx context.Context, prompt string) (threads.Answer, 
 
 // memoEstimate is the usage charged for a cancelled call that reported
 // none: the prompt at about four characters a token and a full answer.
-func memoEstimate(prompt string) ai.Usage {
+func memoEstimate(prompt string, answer int) ai.Usage {
 	in := len(prompt)/4 + 1
-	return ai.Usage{PromptTokens: in, CompletionTokens: memoMaxTokens, TotalTokens: in + memoMaxTokens}
+	return ai.Usage{PromptTokens: in, CompletionTokens: answer, TotalTokens: in + answer}
+}
+
+func (s *memoSession) answerTokens() int {
+	if s.maxTokens > 0 {
+		return s.maxTokens
+	}
+	return memoMaxTokens
 }
 
 func (s *memoSession) Model() string  { return s.model }
