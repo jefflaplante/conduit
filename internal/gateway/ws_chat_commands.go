@@ -207,9 +207,11 @@ func (g *Gateway) handleWebSocketCommandFromChat(ctx context.Context, client *Cl
 		if client.Owner {
 			topicCtx = withTopicOwnerAccess(topicCtx)
 		}
-		if reply, ok := g.topicCommand(topicCtx, channelID, userID, text); ok {
-			sendResponse(reply)
-		}
+		var reply string
+		sessionKey = g.memberTopicTab(client, channelID, userID, sessionKey, text, func() {
+			reply, _ = g.topicCommand(topicCtx, channelID, userID, text)
+		})
+		sendResponse(reply)
 
 	case text == "/context" || strings.HasPrefix(text, "/context "):
 		if sessionKey == "" {

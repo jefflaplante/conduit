@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -9,6 +10,7 @@ import (
 	"conduit/internal/database"
 	"conduit/internal/members"
 	"conduit/internal/principal"
+	"conduit/internal/protocol"
 	"conduit/internal/sessions"
 )
 
@@ -239,5 +241,68 @@ func TestMemberTopicSummaryIsTheirs(t *testing.T) {
 	}
 	if memberDaySpend(t, g.Gateway, "m_ana") == 0 {
 		t.Fatal("not charged to the member")
+	}
+}
+
+// In a terminal tab with its own session, /topic moves that tab, and
+// parking a topic from elsewhere moves nobody.
+func TestMemberTopicMovesTheTab(t *testing.T) {
+	gw, _ := newMemberTopicGateway(t)
+	c := newMemberWSClient("c1", "m_ana")
+	uid := wsIdentity(c)
+	tab, err := gw.sessions.GetOrCreatePrincipalSession(uid, wsChatChannel(uid)+"_1", "m_ana", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := tab.Key
+	// send types text in a tab and returns the session the tab is in after.
+	send := func(text string) string {
+		t.Helper()
+		gw.handleWebSocketCommand(context.Background(), c, &protocol.CommandMessage{SessionKey: key, Command: text})
+		moved := false
+		for _, raw := range frames(c) {
+			var f map[string]any
+			if err := json.Unmarshal([]byte(raw), &f); err != nil {
+				t.Fatal(err)
+			}
+			switch f["type"] {
+			case "session_switch":
+				key, moved = f["session_key"].(string), true
+			case "command_response":
+				if f["session_key"] != key {
+					t.Fatalf("%s answered in %v, the tab is in %s (moved %v)", text, f["session_key"], key, moved)
+				}
+			}
+		}
+		return key
+	}
+	if k := send("/topic"); k != tab.Key {
+		t.Fatal("a list moved the tab")
+	}
+	trip := send("/topic trip")
+	if !isTopicSessionKey(trip) {
+		t.Fatalf("still in %s", trip)
+	}
+	key = tab.Key // another tab
+	if k := send("/topic persona trip Be brief"); k != tab.Key {
+		t.Fatal("persona moved another tab")
+	}
+	if k := send("/topic TRIP"); k != trip {
+		t.Fatal("not moved to the topic the chat was in already")
+	}
+	if k := send("/topic park trip"); isTopicSessionKey(k) || k == tab.Key {
+		t.Fatalf("after parking: %s", k)
+	}
+	send("/topic trip")
+	key = tab.Key
+	if k := send("/topic close trip"); k != tab.Key {
+		t.Fatal("closing it from another tab moved that tab")
+	}
+	send("/topic trip")
+	if k := send("/home"); isTopicSessionKey(k) {
+		t.Fatal("not home")
+	}
+	if k := send("/topic park nothing"); isTopicSessionKey(k) {
+		t.Fatal("moved by a command that failed")
 	}
 }

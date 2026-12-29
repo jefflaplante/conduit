@@ -41,6 +41,7 @@ that topic's transcript only (the chat stays in the topic), `/status`,
 A household member has the same commands on topics of their own, the same
 ones in all their chats, at most 50 open or parked. They are in nobody
 else's list, the owner's included, and two people may use the same slug.
+In the terminal the tab a member types `/topic` in moves to the topic.
 Guests and the `topic_*` tools have no part in it: the owner's assistant
 sees only the owner's topics, and a member's assistant has no such tool.
 
