@@ -182,6 +182,19 @@ func TestMemberSummary_Refused(t *testing.T) {
 	}
 }
 
+// waitForMemberSummary waits until no job summarises key. A job that a turn
+// started goes on after its first saved step; left running, it writes to
+// the member's ledger while the test's directory is being removed.
+func waitForMemberSummary(t *testing.T, g *Gateway, key string) {
+	t.Helper()
+	waitForCond(t, "the summary job to end", func() bool {
+		s := &g.memberSummaries
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return !s.running[key]
+	})
+}
+
 // A member's turn over the threshold starts the summary; the owner's
 // compaction never sees the session.
 func TestMemberSummary_StartsAfterALongTurn(t *testing.T) {
@@ -197,6 +210,7 @@ func TestMemberSummary_StartsAfterALongTurn(t *testing.T) {
 		_, ok := sessions.MemberSummaryOf(s)
 		return ok
 	})
+	waitForMemberSummary(t, g.Gateway, key)
 	select {
 	case <-fc.compacted:
 		t.Fatal("the owner's compaction ran on a member's session")
