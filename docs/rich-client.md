@@ -5430,10 +5430,15 @@ endpoints are the server half of a hybrid setup. All require a token.
 |---|---|---|
 | `GET /api/voice/capabilities` | | `{stt, tts, tts_format, max_audio_bytes, max_text_chars, surface}` |
 | `GET /api/status` | owner | Build, host and activity in one document, with health checks already judged: `{status, time, build, tools, uptime_seconds, host, checks:[{name, state, detail}], process, sessions, requests, tokens}`. See "Gateway status" |
-| `POST /api/voice/transcribe` (owner tokens) | raw audio, `Content-Type: audio/*` | `{"text": "..."}` |
-| `POST /api/voice/speak` (owner tokens) | `{"text", "voice"?, "format"?, "speed"?}` | audio stream |
+| `POST /api/voice/transcribe` | raw audio, `Content-Type: audio/*` | `{"text": "..."}` |
+| `POST /api/voice/speak` | `{"text", "voice"?, "format"?, "speed"?}` | audio stream |
 
 Audio is handled in memory and is not written to disk or the transcript.
+The owner's tokens may use these, and a household member's when
+`gateway_info.features.voice` is true (not a guest's, never an automation
+token). Two requests of one member run at a time; a third waits up to 20
+seconds and is then answered 429.
+
 `voice.tts` speaks to any OpenAI-compatible `/audio/speech` endpoint; point
 `base_url` at a local server to keep synthesis on your own hardware.
 

@@ -250,6 +250,13 @@ sees their pictures, so choose one you would all trust with them.
 - At most 200 pictures a day. Guests cannot send any from Aegis.
 - `conduit member remove NAME --purge` deletes the ones only they sent.
 
+## Voice
+
+Aegis listens and speaks on the phone by itself. If you set up speech models
+on the server (`stt`, `voice.tts`), a member can choose those in Config >
+Voice, like you. What they say goes to those models and is not stored; only
+the text of the chat is. Guests use the phone's own voice.
+
 ## What the assistant remembers for them
 
 With memory on (`conduit member show alice`), a member has what you have,

@@ -90,7 +90,8 @@ func (g *Gateway) describePrincipal(client *Client, info *protocol.GatewayInfo) 
 	// member's own home screen and granted devices (phase 4) the home
 	// switch (and, for devices, home devices running and a grant).
 	info.Features = &protocol.GatewayFeatures{SharedSpace: sharing, Relay: sharing,
-		HomeScreen: home && g.surface != nil, Entities: home && g.memberEntitiesOn(p), MediaUpload: photos}
+		HomeScreen: home && g.surface != nil, Entities: home && g.memberEntitiesOn(p), MediaUpload: photos,
+		Voice: g.voiceFor(p)}
 	// Which plugins keep records for this member and take them from their
 	// devices (member_plugins_device.go).
 	info.Plugins = g.memberPlugins.devicePlugins(p.ID)

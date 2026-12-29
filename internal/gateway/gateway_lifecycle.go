@@ -128,10 +128,10 @@ func (g *Gateway) buildHTTPServer() *http.Server {
 	mux.Handle("/api/voice/capabilities", protect(http.HandlerFunc(g.handleVoiceCapabilities)))
 	// Transcription and speech spend the owner's compute or money, so they
 	// take owner tokens only; capabilities is a description and stays open.
-	mux.Handle("/api/voice/transcribe", ownerOnly(
-		limitRequestBody(http.HandlerFunc(g.handleVoiceTranscribe), g.config.Voice.GetMaxAudioBytes())))
-	mux.Handle("/api/voice/speak", ownerOnly(
-		limitRequestBody(http.HandlerFunc(g.handleVoiceSpeak), MaxRequestBodySize)))
+	mux.Handle("/api/voice/transcribe", protect(g.voiceAccess(
+		limitRequestBody(http.HandlerFunc(g.handleVoiceTranscribe), g.config.Voice.GetMaxAudioBytes()))))
+	mux.Handle("/api/voice/speak", protect(g.voiceAccess(
+		limitRequestBody(http.HandlerFunc(g.handleVoiceSpeak), MaxRequestBodySize))))
 
 	// Images for rich clients (rich_client_media.go): GET /api/media/<id>
 	// serves a stored image, POST /api/media accepts an upload (owner

@@ -152,6 +152,7 @@ type Gateway struct {
 	mediaHTTPClient *http.Client
 	transcriber     stt.Transcriber
 	synthesizer     speech.Synthesizer
+	voiceSlots      voiceSlots
 
 	// ctx is the gateway-lifecycle context, bound by Start. It is shared with
 	// WebSocketService but also used by sibling goroutines (subagents,

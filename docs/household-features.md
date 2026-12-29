@@ -22,7 +22,7 @@ plugins, cameras or reminders.
 | Photos in Telegram | Yes | Described by the vision model if theirs cannot see pictures |
 | Photos in Aegis | Yes | Seen only by them and the model; not copied to your workspace. Not for guests |
 | Making a picture look closer (`Image`) | To build | Their own pictures only, never a file path |
-| Voice: speaking and listening in Aegis | To build | The voice endpoints take your token only |
+| Voice: speaking and listening in Aegis | Yes | On the phone, or with your speech models. Not your models for guests |
 | `/new`, `/stop`, `/context`, `/goodbye` | Yes | |
 | `/model` | To build | Among the models you allow them |
 | `/provider`, `/cost`, `/status` | Yours | They show or change the whole gateway |
