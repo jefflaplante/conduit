@@ -4854,7 +4854,7 @@ may see (sent again when that changes). A client declares it in
 | Client sends | Answer |
 |---|---|
 | `house_get` {request_id, house} | `house_state`, and from then on every change |
-| `house_place` {request_id, house, entity, floor, x, y, z, room, dx, dy, ox, oy, label, shows} | `house_result`; also moves a device |
+| `house_place` {request_id, house, entity, floor, x, y, z, room, dx, dy, ox, oy, label, shows, camera} | `house_result`; also moves a device |
 | `house_unplace` {request_id, house, entity} | `house_result` |
 | `house_entities` {request_id, house, query, after, limit} | `house_entities_list`: entities not placed yet (`id`, `name`, `domain`, `area`, `controllable`), by id, at most `limit` (100, up to 200); `more` says to ask again with `after` = the last id |
 
@@ -4922,6 +4922,19 @@ A client that did not declare it gets no placement of a camera; a
 (`conduit member set <name> --cameras on`): they are not told that there is
 a camera. When the switch changes, `house_state` is sent again. The `Home`
 tool neither lists nor places cameras.
+
+A door may have a `camera`: whose picture an app shows while it asks whether
+to unlock or open it. It is `camera:<id>`, or `none` for no picture. Absent
+from what the gateway sends, nothing was chosen, and the app picks one of the
+cameras placed near the door. In `house_place`, left out means as it was, and
+`auto` takes a choice back. A camera that the camera system does not know is
+refused with `unknown_entity`, unless it is placed or chosen already. A
+gateway that keeps it says `door_cameras: true` in `house_state`. Whoever is
+not told of cameras is not told of the choice, and cannot change it. It
+allows nothing: neither the unlock nor the picture depends on it, and
+`/api/cameras` checks access as ever. The gateway knows of no link between a
+UniFi Access door and a camera in the same reader: Home Assistant names the
+door by its id in Access and the camera by its hardware address.
 
 #### Members and the agent
 

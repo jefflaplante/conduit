@@ -98,3 +98,36 @@ func TestMigration39_HousePlacementOutside(t *testing.T) {
 		t.Fatalf("replay changed it: %v %v %v", ox, oy, err)
 	}
 }
+
+// Migration 40 adds the camera chosen for a door to rows that are there, and
+// replays over it.
+func TestMigration40_HousePlacementCamera(t *testing.T) {
+	db := openDBAtVersion(t, 22)
+	if err := RunMigrations(db); err != nil {
+		t.Fatal(err)
+	}
+	for _, stmt := range []string{
+		`ALTER TABLE house_placements DROP COLUMN camera`,
+		`DELETE FROM schema_migrations WHERE version = 40`,
+		`INSERT INTO house_placements (house, entity, floor, x, y, z, ox, oy, updated_at) VALUES ('home', 'lock.a', 'ground', 1, 2, 3, 0.5, -1, 4)`,
+	} {
+		if _, err := db.Exec(stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := RunMigrations(db); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`UPDATE house_placements SET camera = 'none' WHERE camera = '' AND ox = 0.5`); err != nil {
+		t.Fatal(err)
+	}
+	tx, _ := db.Begin()
+	if err := addHousePlacementCamera(tx); err != nil {
+		t.Fatal(err)
+	}
+	_ = tx.Commit()
+	var camera string
+	if err := db.QueryRow(`SELECT camera FROM house_placements`).Scan(&camera); err != nil || camera != "none" {
+		t.Fatalf("row = %q %v", camera, err)
+	}
+}

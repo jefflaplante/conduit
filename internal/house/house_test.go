@@ -242,7 +242,7 @@ func testDB(t *testing.T) *sql.DB {
 	}
 	t.Cleanup(func() { db.Close() })
 	if _, err := db.Exec(`CREATE TABLE house_placements (house TEXT, entity TEXT, floor TEXT, x REAL, y REAL, z REAL,
-		room TEXT DEFAULT '', dx REAL, dy REAL, ox REAL, oy REAL, label TEXT DEFAULT '', shows TEXT NOT NULL DEFAULT '', updated_at INTEGER, PRIMARY KEY (house, entity));
+		room TEXT DEFAULT '', dx REAL, dy REAL, ox REAL, oy REAL, label TEXT DEFAULT '', shows TEXT NOT NULL DEFAULT '', camera TEXT NOT NULL DEFAULT '', updated_at INTEGER, PRIMARY KEY (house, entity));
 		CREATE TABLE house_revs (house TEXT PRIMARY KEY, rev INTEGER NOT NULL)`); err != nil {
 		t.Fatal(err)
 	}

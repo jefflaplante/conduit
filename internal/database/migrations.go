@@ -543,6 +543,14 @@ func GetMigrations() []Migration {
 			Name:    "add_house_placement_outside",
 			Func:    addHousePlacementOutside,
 		},
+		{
+			// Whose picture is shown while a placed door is asked about.
+			// Additive and replay-safe; applied by its own
+			// schema_migrations row.
+			Version: 40,
+			Name:    "add_house_placement_camera",
+			Func:    addHousePlacementCamera,
+		},
 	}
 }
 
