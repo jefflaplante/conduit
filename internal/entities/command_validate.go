@@ -24,6 +24,21 @@ var armModes = map[string]bool{"home": true, "away": true, "night": true}
 // v1.5).
 var runDomains = map[string]bool{DomainScene: true, DomainScript: true}
 
+// takesAction: a scene or script takes run and nothing else, an
+// automation is also turned on and off (enabled and disabled), and nothing
+// else takes run.
+func takesAction(domain, action string) bool {
+	if domain == DomainAutomation {
+		return action == ActionRun || action == ActionTurnOn || action == ActionTurnOff
+	}
+	return runDomains[domain] == (action == ActionRun)
+}
+
+// Opaque reports whether what a command to domain does is up to its author
+// (a scene, script or automation may move a lock or a door): the agent
+// needs the owner's approval in a live conversation for every one.
+func Opaque(domain string) bool { return confirmByDefault[domain] }
+
 // resolveToggle turns toggle into an explicit turn_on/turn_off from the
 // entity's known state, so nothing ever sends a blind TOGGLE to a device.
 func resolveToggle(e Entity, c Command) (Command, error) {
@@ -52,9 +67,7 @@ func resolveToggle(e Entity, c Command) (Command, error) {
 // CodeInvalid; value contents are named only by key, never echoed for
 // arm/disarm.
 func validateCommand(e Entity, c Command) error {
-	if runDomains[e.Domain] != (c.Action == ActionRun) {
-		// A scene or script takes run and nothing else; nothing else
-		// takes run.
+	if !takesAction(e.Domain, c.Action) {
 		return unsupported(e, c)
 	}
 	switch c.Action {

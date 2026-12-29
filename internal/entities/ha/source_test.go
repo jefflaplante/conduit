@@ -46,7 +46,7 @@ func TestSelection(t *testing.T) {
 	}
 	states[len(states)-1] = st("lock.front_door", "locked", nil)
 	states = append(states,
-		st("sensor.Bad_ID", "1", nil), st("automation.morning", "on", nil), st("media_player.tv", "playing", nil))
+		st("sensor.Bad_ID", "1", nil), st("timer.morning", "idle", nil), st("media_player.tv", "playing", nil))
 	must(t, s.SetStates(states))
 
 	want := []string{"light.kitchen_ceiling", "lock.front_door"}

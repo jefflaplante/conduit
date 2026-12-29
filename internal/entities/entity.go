@@ -29,6 +29,9 @@ const (
 	// predict.
 	DomainScene  = "scene"
 	DomainScript = "script"
+	// DomainAutomation is a Home Assistant automation (home contract
+	// v1.9): on or off (enabled), and run now.
+	DomainAutomation = "automation"
 )
 
 // Capabilities, as listed in the wire contract.
@@ -43,7 +46,8 @@ const (
 	CapTargetTemperature = "target_temperature"
 	CapHVACMode          = "hvac_mode"
 	CapArm               = "arm"
-	// CapRun is a scene's or script's one control: the run action.
+	// CapRun is the run action: a scene's or script's one control, and an
+	// automation's beside CapOnOff.
 	CapRun = "run"
 )
 
@@ -146,7 +150,8 @@ const (
 	ActionUnlock  = "unlock"
 	ActionArm     = "arm"
 	ActionDisarm  = "disarm"
-	// ActionRun activates a scene or starts a script. It takes no value.
+	// ActionRun activates a scene, starts a script or triggers an
+	// automation. It takes no value.
 	ActionRun = "run"
 )
 

@@ -175,7 +175,7 @@ func (g *HomeGrants) validate() error {
 }
 
 // ErrNotGrantable refuses a grant of a lock, alarm panel, scene or script.
-var ErrNotGrantable = errors.New("locks, alarm panels, scenes and scripts can never be granted to a member")
+var ErrNotGrantable = errors.New("locks, alarm panels, scenes, scripts and automations can never be granted to a member")
 
 func grantableEntity(id string) error {
 	if !entities.ValidID(id) {

@@ -29,6 +29,9 @@ type RegistryEntry struct {
 	EntityID, UniqueID, Platform, DeviceID, AreaID, Name, OriginalName string
 	DisabledBy, HiddenBy                                               string
 	EntityCategory                                                     string
+	// RegistryID is HA's own id of the row, which an automation may name
+	// instead of the entity id.
+	RegistryID string
 }
 
 // Device is one row of config/device_registry/list. Identifiers are HA's

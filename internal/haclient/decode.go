@@ -47,6 +47,7 @@ type rawEntry struct {
 	DisabledBy     string `json:"disabled_by"`
 	HiddenBy       string `json:"hidden_by"`
 	EntityCategory string `json:"entity_category"`
+	RegistryID     string `json:"id"`
 }
 
 type rawDevice struct {

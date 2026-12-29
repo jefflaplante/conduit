@@ -57,7 +57,8 @@ var homePolicyProbe = []string{
 
 // homeHAPolicyProbe is added to homePolicyProbe when a Home Assistant
 // source is configured.
-var homeHAPolicyProbe = []string{"home.alarm_control_panel.arm", "home.scene.run", "home.script.run"}
+var homeHAPolicyProbe = []string{"home.alarm_control_panel.arm", "home.scene.run", "home.script.run",
+	"home.automation.turn_on", "home.automation.turn_off", "home.automation.run"}
 
 // homeEntities is the wiring of the home entity registry.
 type homeEntities struct {
@@ -300,7 +301,7 @@ func (g *Gateway) warnHomePolicy() {
 	probe := homePolicyProbe
 	if h := g.homeEntities; h != nil && h.ha != nil {
 		// Home Assistant brings alarm panels that can be armed, and
-		// scenes and scripts that can be run.
+		// scenes, scripts and automations that can be run.
 		probe = append(append([]string(nil), probe...), homeHAPolicyProbe...)
 	}
 	var refused []string

@@ -30,6 +30,8 @@ type session struct {
 	closed  bool
 	err     error         // why the reader stopped
 	done    chan struct{} // closed when the reader stops
+
+	relate chan struct{} // a round of relations is wanted; nil: the sink takes none
 }
 
 type pendingReq struct {
@@ -79,6 +81,14 @@ func (c *Client) session(ctx context.Context, sink Sink) error {
 		defer wg.Done()
 		s.ping(sctx)
 	}()
+	if rs, ok := sink.(RelationSink); ok {
+		s.relate = make(chan struct{}, 1)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			s.relations(sctx, rs)
+		}()
+	}
 	err = s.run(sctx, sink)
 	cancel()
 	stop()
@@ -222,6 +232,8 @@ func (s *session) dispatch(f frame) {
 			// Names and areas only: cannot change which device an entity
 			// id names, so nothing is marked.
 			s.q.registryChanged()
+		case automationReloaded:
+			s.wantRelations()
 		}
 	}
 }

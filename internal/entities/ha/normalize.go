@@ -70,6 +70,7 @@ const (
 	maxClassRunes      = 40
 	maxActionRunes     = 24
 	maxFeatures        = 1 << 30
+	maxRuns            = 1000 // an automation's runs under way
 )
 
 var contractModes = []string{"off", "heat", "cool", "heat_cool", "auto"}
@@ -116,8 +117,9 @@ func normalize(domain string, ev StateEvent, prev *view) view {
 		v.spec, v.caps = specOf(domain, a)
 		return v
 	}
-	// A scene or script keeps last_run only: no generic device attribute.
-	if b, ok := number(a, "battery_level"); ok && b >= 0 && b <= 100 && domain != entities.DomainScene && domain != entities.DomainScript {
+	// A scene, script or automation keeps its own attributes only: no
+	// generic device attribute.
+	if b, ok := number(a, "battery_level"); ok && b >= 0 && b <= 100 && !entities.Opaque(domain) {
 		attrs["battery"] = math.Round(b)
 	}
 	v := view{state: state, ok: true, attrs: attrs, friendly: friendly, class: cleanClip(str(a, "device_class"), maxClassRunes)}
@@ -216,6 +218,17 @@ func parse(domain, s string, a map[string]any) (string, map[string]any, bool) {
 		}
 		if t, ok := lastRun(str(a, "last_triggered")); ok {
 			attrs["last_run"] = t
+		}
+	case entities.DomainAutomation:
+		// on is enabled. It runs while current is above zero.
+		if s != "on" && s != "off" {
+			return "", nil, false
+		}
+		if t, ok := lastRun(str(a, "last_triggered")); ok {
+			attrs["last_triggered"] = t
+		}
+		if n, ok := number(a, "current"); ok && n >= 0 && n <= maxRuns {
+			attrs["current"] = math.Round(n)
 		}
 	case entities.DomainBinarySensor:
 		if s != "on" && s != "off" {
@@ -373,6 +386,9 @@ func specOf(domain string, a map[string]any) (spec, []string) {
 	case entities.DomainScene, entities.DomainScript:
 		sp.settable = true
 		caps = append(caps, entities.CapRun)
+	case entities.DomainAutomation:
+		sp.settable = true
+		caps = append(caps, entities.CapOnOff, entities.CapRun)
 	}
 	return sp, caps
 }

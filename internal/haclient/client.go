@@ -79,6 +79,7 @@ type timing struct {
 	pollInterval     time.Duration // REST fallback while the socket is down
 	registryMinGap   time.Duration // registry refreshes at most this often
 	registryDebounce time.Duration // wait this long after a registry event for more
+	relationsGap     time.Duration // rounds of automations' relations at most this often
 	pendingCheck     time.Duration // how often to look for registry marks no refresh clears
 	pendingStale     time.Duration // marks older than this are stale
 	pendingWarnEvery time.Duration // at most one stale warning per this
@@ -100,6 +101,7 @@ var defaultTiming = timing{
 	pollInterval:     30 * time.Second,
 	registryMinGap:   5 * time.Second,
 	registryDebounce: time.Second,
+	relationsGap:     10 * time.Second,
 	pendingCheck:     10 * time.Second,
 	pendingStale:     ha.StalePending,
 	pendingWarnEvery: 5 * time.Minute,
@@ -136,9 +138,12 @@ type Client struct {
 	dropped     atomic.Pointer[Dropped]
 	stale       atomic.Bool
 	authInvalid atomic.Bool
-	reconnects  atomic.Int64
-	lastMsg     atomic.Int64
-	lastErr     atomic.Value // string
+	// relationsRefused: that HA does not tell automations' relations was
+	// logged (relations.go).
+	relationsRefused atomic.Bool
+	reconnects       atomic.Int64
+	lastMsg          atomic.Int64
+	lastErr          atomic.Value // string
 }
 
 // New validates the URL and CA file and builds the client. It does not

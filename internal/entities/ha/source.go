@@ -102,6 +102,10 @@ type Source struct {
 	pendingAll   uint64          // generation of an all-entities mark; 0 = none
 	pendingAllAt time.Time
 
+	relMu       sync.Mutex
+	relations   map[string]AutomationRefs // by automation entity id (relations.go)
+	onRelations func()
+
 	connected atomic.Bool
 	lastEvent atomic.Int64 // unix nanoseconds of the last state handed in
 	now       func() time.Time

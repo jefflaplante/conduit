@@ -101,6 +101,10 @@
 //     accepted the call: script.turn_on returns once the script has
 //     started, scene.turn_on once the scene's states are applied (hence
 //     the scene's longer budget, timeouts.go).
+//   - Automations (home contract v1.9) are on (enabled) or off, with
+//     last_triggered and current (runs under way). turn_on and turn_off
+//     enable and disable, run is automation.trigger with entity_id alone.
+//     Their configuration is never kept (relations.go keeps ids only).
 //   - Sensor readings that look numeric must be plain finite decimals
 //     (no NaN, Inf, 1e400, hex floats or digit separators) of magnitude at
 //     most 1e12; others keep the last reading.

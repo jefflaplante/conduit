@@ -53,7 +53,7 @@ func (t *Tool) Name() string { return ToolName }
 
 // Description implements types.Tool.
 func (t *Tool) Description() string {
-	return "See and operate the owner's home devices (lights, switches, covers, locks, thermostats, sensors, Home Assistant scenes and scripts). " +
+	return "See and operate the owner's home devices (lights, switches, covers, locks, thermostats, sensors, Home Assistant scenes, scripts and automations). " +
 		"`list` finds devices (filters: domain, area, controllable_only, query), `get` reads up to 20 by id, " +
 		"`act` sends one command (`entity`, `command`, optional `value`), `describe` explains commands, values and approval. " +
 		"Commands need the owner's approval in this chat (some lights and switches the owner exempted run at once, in a live conversation only); nothing runs from scheduled or automated turns, and an alarm can never be disarmed by you. " +
@@ -71,7 +71,7 @@ func (t *Tool) Parameters() map[string]interface{} {
 				"type": "string", "enum": toolActions,
 				"description": "list: find devices. get: read devices by id. act: send one command. describe: commands, values and approval rules.",
 			},
-			"domain":            map[string]interface{}{"type": "string", "description": "list: only this domain, e.g. light, switch, cover, sensor, scene, script."},
+			"domain":            map[string]interface{}{"type": "string", "description": "list: only this domain, e.g. light, switch, cover, sensor, scene, script, automation."},
 			"area":              map[string]interface{}{"type": "string", "description": "list: only this area, when the devices report one."},
 			"controllable_only": map[string]interface{}{"type": "boolean", "description": "list: only devices that accept commands."},
 			"query":             map[string]interface{}{"type": "string", "description": "list: only devices whose name or id contains this text (any case)."},
@@ -87,7 +87,7 @@ func (t *Tool) Parameters() map[string]interface{} {
 			},
 			"value": map[string]interface{}{
 				"type":        "object",
-				"description": "act: the command's value, e.g. {\"brightness\": 40} for turn_on or set, {\"position\": 50} for a cover, {\"mode\": \"away\"} for arm. run (scenes and scripts) takes none.",
+				"description": "act: the command's value, e.g. {\"brightness\": 40} for turn_on or set, {\"position\": 50} for a cover, {\"mode\": \"away\"} for arm. run (scenes, scripts, automations) takes none.",
 			},
 		},
 		"required": []string{"action"},
@@ -153,7 +153,7 @@ func (t *Tool) forTurn(ctx context.Context) *Tool {
 // in a household member's catalog (phase 4), which sees only the devices
 // the owner granted the member.
 func (t *Tool) MemberDescription() string {
-	return "See and operate the home devices the owner shared with you (lights, switches, fans, covers, thermostats, sensors; never locks, alarms, scenes or scripts). " +
+	return "See and operate the home devices the owner shared with you (lights, switches, fans, covers, thermostats, sensors; never locks, alarms, scenes, scripts or automations). " +
 		"`list` finds them (filters: domain, area, controllable_only, query), `get` reads up to 20 by id, " +
 		"`act` sends one command (`entity`, `command`, optional `value`), `describe` explains commands and values. " +
 		"Every command needs the user's own approval in this chat before it is sent. " +

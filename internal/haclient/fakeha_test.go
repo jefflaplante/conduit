@@ -41,6 +41,10 @@ type fakeHA struct {
 	resultLast bool
 	// badEntries: an entity registry element of the wrong shape.
 	badEntries bool
+	// automations: configurations by entity id; automationsRefused: the
+	// error code automation/config answers instead.
+	automations        map[string]string
+	automationsRefused string
 }
 
 type restCall struct {
@@ -182,6 +186,18 @@ func (f *fakeHA) serveWS(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			result(states)
+		case "automation/config":
+			f.mu.Lock()
+			cfg, code := f.automations[m["entity_id"].(string)], f.automationsRefused
+			f.mu.Unlock()
+			switch {
+			case code != "":
+				_ = fc.send(haResult{ID: id, Type: "result", Error: map[string]any{"code": code, "message": "no"}})
+			case cfg == "":
+				_ = fc.send(haResult{ID: id, Type: "result", Error: map[string]any{"code": "not_found", "message": "no"}})
+			default:
+				result(map[string]any{"config": json.RawMessage(cfg)})
+			}
 		case "call_service":
 			f.mu.Lock()
 			on := f.onCall
@@ -400,6 +416,7 @@ var testTiming = timing{
 	stableAfter:      time.Minute,
 	pollInterval:     40 * time.Millisecond,
 	registryMinGap:   200 * time.Millisecond,
+	relationsGap:     20 * time.Millisecond,
 	registryDebounce: 50 * time.Millisecond,
 	pendingCheck:     20 * time.Millisecond,
 	pendingStale:     100 * time.Millisecond,
