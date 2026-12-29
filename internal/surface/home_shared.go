@@ -7,7 +7,8 @@ import (
 
 // Shared home tiles (multi-user design 6.4, phase 4). The owner can share
 // one of their home tiles with the household: every member with a home
-// then sees it, read-only, beside their own tiles. The owner's tile is
+// then sees it (its buttons do nothing for them, devices granted to them
+// work) beside their own tiles. The owner's tile is
 // not copied: a member is sent a view of it (MemberHomeView) in which
 // the tile id carries SharedTilePrefix, the page, refresh schedule and
 // fields are gone, and every entity node or `source` binding is filtered

@@ -108,7 +108,7 @@ prints it and exits non-zero when a plugin did not load.
 | `tiles` | none | Views to show as home tiles, at most 16 (see Home tiles). Each must be a view the manifest declares. |
 | `page` | first page | The name of the home page the tiles are put on, in the order of `tiles`. The page is made when it is missing. |
 | `home_tiles` | none | Tiles (each listed in `tiles`) that stay on the first page although the entry has a `page`. |
-| `household_views` | none | Tiles (each listed in `tiles`) that every household member with a home screen is shown a read-only copy of (see Sharing a tile with the household). They show the owner's data. |
+| `household_views` | none | Tiles (each listed in `tiles`) that every household member with a home screen is shown a copy of: buttons are removed, granted devices still work (see Sharing a tile with the household). They show the owner's data. |
 | `page_layout` | grid | How clients that lay out tiles arrange the entry's page: `{"kind":"master","side":"leading","ratio":0.6,"hero":"plugin.<name>.<view>"}` (one large tile beside the others) or `{"kind":"columns","widths":[0.5,0.25,0.25]}`. Applied when the gateway makes the page, and at start to a page that has no layout; never over one the agent set. Needs `page`. |
 | `ingest` | none | `{"tool": "<tool>", "max_bytes": N}`: lets the owner's devices post data to that tool over HTTP (see Ingest). The tool must be one the entry registers. `max_bytes` bounds one body: 1 MiB when left out, at most 4 MiB. |
 | `query` | none | `{"tool": "<tool>", "max_bytes": N}`: lets the owner's devices ask that tool a question over HTTP and get its `data` back (see Query). The tool must be one the entry registers and the manifest declares `effect: "read"`. `max_bytes` bounds one body: 1 MiB when left out, at most 4 MiB. |
@@ -768,7 +768,7 @@ line from a private one.
   a plugin's tile, `update_config` refuses the `plugins` section). Edit the
   file, `conduit config accept`, and the gateway reloads its plugins
   (or `conduit plugins reload`).
-- **Read-only, and nothing behind it.** The copy is built from a list of
+- **Buttons are removed, and there is nothing behind it.** The copy is built from a list of
   the properties a client draws. Buttons, sliders, row actions, menus,
   compose fields, forms and sheets are left out, and so is everything a row
   carries without showing it: `ref`, arguments, `detail`, `input_text`,
@@ -777,8 +777,13 @@ line from a private one.
   and HTML, an `html` node reads "Unavailable". A property added to the
   scene vocabulary later is dropped until it is added to that list
   (`memberProps`, internal/surface/shared_plugin.go).
-- **Devices and cameras** on the tile follow each member's own grants, as
-  on any shared tile. **Pictures** the copy shows may be fetched with the
+- **Granted devices still work.** An `entity` node on the tile stays a live
+  control with its label, icon, style and controls: a member the owner
+  granted the light (`conduit member grant <name> --entity|--area`)
+  switches and dims it there, under the usual rules (tiers, the hourly
+  limit; never locks, alarms, scenes or scripts). A device they were not
+  granted reads "Unavailable". **Cameras** need the member's cameras
+  switch. **Pictures** the copy shows may be fetched with the
   member's token while the tile is shared.
 - **A view that fails** reads "Unavailable" to members; the reason is on
   the owner's tile.

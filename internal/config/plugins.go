@@ -61,7 +61,8 @@ type PluginEntry struct {
 	// of the plugin's own. Each must be listed in `tiles`.
 	HomeTiles []string `json:"home_tiles,omitempty"`
 	// HouseholdViews names the tiles every household member with a home
-	// screen (guests excepted) is shown a read-only copy of. Each must be
+	// screen (guests excepted) is shown a copy of: buttons are
+	// removed, devices granted to the member still work. Each must be
 	// listed in `tiles`. The copy shows what the owner's tile shows, with
 	// the owner's data: leave out a journal, food, training or health.
 	HouseholdViews []string `json:"household_views,omitempty"`

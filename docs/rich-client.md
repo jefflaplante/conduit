@@ -4762,8 +4762,10 @@ while connected, the client gets one empty snapshot and nothing after.
   (`Widget` with slot `home`: put, patch, remove, clear; no pages, saved
   views, fields or `refresh_every`). Their ids never start with `shared.`.
 - A tile whose id starts with `shared.` and that carries `"shared": true`
-  is one the owner shares: read-only. It has no page, no refresh and no
-  fields. Its entity nodes, and metrics, gauges or sparks bound by
+  is one the owner shares: its buttons do nothing for the member, the
+  devices on it that they are granted still work. It has no page, no
+  refresh and no fields. Its entity nodes stay controls (`entity_command`,
+  "Devices" below). They, and metrics, gauges or sparks bound by
   `source`, show only devices granted to this member; any other becomes a
   `text` node "Unavailable" (no id, label, entity id or value of the
   original), an action loses its `mqtt` binding, and a node type one of
@@ -4772,7 +4774,8 @@ while connected, the client gets one empty snapshot and nothing after.
 - `shared.plugin.<plugin>.<view>` is a tile drawn by one of the owner's
   plugins, which the owner's config shares (`household_views`,
   docs/plugins.md "Sharing a tile with the household"); guests are not
-  sent it. It holds display nodes only: no actions, sliders, `ref`,
+  sent it. It holds display nodes and `entity` nodes, which stay controls
+  for granted devices: no actions, sliders, `ref`,
   `href`, `detail` or tool arguments; row ids are positions, and change
   meaning when the tile does. It may carry `detail`, the tile's header
   line. When the owner stops sharing it the next snapshot is without it.

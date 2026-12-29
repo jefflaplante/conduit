@@ -33,7 +33,7 @@ import (
 // interactive). Unsharing hides the tile and needs a live owner turn but
 // no confirmation.
 
-const shareSentence = "`share` with `id` and `shared` true shows a home tile to the household's members, read-only, after the owner confirms; `shared` false stops it. Only when the user asks, in a live conversation."
+const shareSentence = "`share` with `id` and `shared` true shows a home tile to the household's members (its buttons do nothing for them, devices granted to them work) after the owner confirms; `shared` false stops it. Only when the user asks, in a live conversation."
 
 // HouseholdDescription implements types.HouseholdToolDefinition: the
 // owner's Widget description once the household has members.
@@ -57,7 +57,7 @@ func (t *WidgetTool) HouseholdParameters() map[string]interface{} {
 	}
 	props["shared"] = map[string]interface{}{
 		"type":        "boolean",
-		"description": "share: true shows home tile `id` to the household's members (read-only; home devices only as granted to each), false stops it.",
+		"description": "share: true shows home tile `id` to the household's members (buttons do nothing for them; a home device works for those it is granted to), false stops it.",
 	}
 	return params
 }
@@ -136,7 +136,7 @@ func (t *WidgetTool) share(ctx context.Context, id string, args map[string]inter
 			{Name: "Tile", Value: id + " (" + title + ")"},
 			{Name: "Home devices it names", Value: shown},
 			{Name: "Refresh schedule", Value: refresh},
-			{Name: "Who will see it", Value: "every household member whose home is on, read-only (devices only as granted to each)"},
+			{Name: "Who will see it", Value: "every household member whose home is on, without its buttons; home devices on it work for those they are granted to"},
 		},
 		Params:  map[string]string{"id": id, "fingerprint": fp},
 		Audit:   map[string]string{"id": id},

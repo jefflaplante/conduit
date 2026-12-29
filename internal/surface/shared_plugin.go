@@ -9,7 +9,8 @@ import (
 // household"). The owner names views of a plugin in its config entry
 // (household_views); the gateway hands the ids of those tiles, as they are
 // on the owner's own home screen, to SetOwnerHouseholdTiles, and members
-// with a home are sent a copy beside the owner's other shared tiles. The
+// with a home are sent a copy (buttons are removed, devices granted to the
+// member still work) beside the owner's other shared tiles. The
 // config is the only way: ShareHome refuses a plugin tile, and a Shared
 // flag on one counts for nothing.
 //
@@ -147,8 +148,8 @@ var memberProps = map[string]drawnProps{
 	}),
 }
 
-// memberLeftOut are the node types a member's copy never holds: controls,
-// and a page whose markup may hide anything. A link is kept as its words
+// memberLeftOut are the node types a member's copy never holds: controls
+// of the plugin (not of home devices: an entity node stays), and a page whose markup may hide anything. A link is kept as its words
 // (memberNode).
 var memberLeftOut = map[string]bool{"action": true, "slider": true, "html": true, "link": true}
 
