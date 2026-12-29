@@ -68,10 +68,17 @@ func (g *Gateway) PlaceInRoom(ctx context.Context, p types.RoomPlacement, dry bo
 		return p, fmt.Errorf("%w: several floors have a room of this name; name the floor", house.ErrPlacement)
 	}
 	p.Floor, p.Room = found[0].Floor, found[0].Name
+	at := found[0].PlaceInRoom(p.Entity, p.Height)
+	if p.Outside != "" {
+		var ok bool
+		if at, ok = plan.PlaceOutside(p.Entity, found[0], p.Outside, p.Height); !ok {
+			return p, fmt.Errorf("%w: the room has no outer wall on its %s side", house.ErrPlacement, p.Outside)
+		}
+	}
 	if dry {
 		return p, nil
 	}
-	if _, _, err = g.placeInHouse(ctx, nil, p.House, found[0].PlaceInRoom(p.Entity, p.Height)); err != nil && houseCode(err) == "unavailable" {
+	if _, _, err = g.placeInHouse(ctx, nil, p.House, at); err != nil && houseCode(err) == "unavailable" {
 		g.logger.Warn("house: a placement was not stored", "error", err)
 		return p, errors.New("the placement could not be stored")
 	}

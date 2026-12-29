@@ -184,6 +184,44 @@ func TestHousePlacementsReachTheOtherDevices(t *testing.T) {
 	}
 }
 
+// A porch lamp keeps its place whatever an app that does not know of places
+// outside sends about it.
+func TestHouseDevicesOutside(t *testing.T) {
+	eh := newEntityHarness(t, true)
+	addHouse(t, eh.gw, true)
+	mac, old := houseClient(t, eh, "mac"), houseClient(t, eh, "old")
+	eh.gw.handleHouseGet(mac, &protocol.HouseGet{RequestID: "g"})
+	if f := nextOfType(t, mac, "house_state"); f["outside"] != true {
+		t.Fatalf("state = %v", f)
+	}
+	eh.gw.handleHouseGet(old, &protocol.HouseGet{RequestID: "g"})
+	drainFrames(t, old)
+	if _, err := eh.gw.PlaceInRoom(context.Background(), types.RoomPlacement{House: "home", Entity: "light.kitchen_ceiling", Room: "Den", Outside: "east", Height: 2.4}, true); err == nil {
+		t.Fatal("placed behind an inner wall")
+	}
+	if _, err := eh.gw.PlaceInRoom(context.Background(), types.RoomPlacement{House: "home", Entity: "light.kitchen_ceiling", Room: "Den", Outside: "west", Height: 2.4}, false); err != nil {
+		t.Fatal(err)
+	}
+	f := nextOfType(t, old, "house_changed")
+	placed := f["placed"].(map[string]interface{})
+	if placed["room"] != "Den" || placed["dy"] != float64(1) || placed["oy"] != 0.6 || placed["y"] != 7.6 {
+		t.Fatalf("placed = %v", placed)
+	}
+	drainFrames(t, mac)
+	at := eh.gw.house.placed["home"]["light.kitchen_ceiling"]
+	at.OX, at.OY, at.Label = nil, nil, "Porch"
+	if f := placeIn(t, eh.gw, old, at); f["placed"].(map[string]interface{})["oy"] != 0.6 {
+		t.Fatalf("an older app's name lost it: %v", f)
+	}
+	in := sampleRoom(t, eh.gw, "ground", "Den", "light.kitchen_ceiling")
+	if f := placeIn(t, eh.gw, old, in); f["placed"].(map[string]interface{})["oy"] != nil {
+		t.Fatalf("moved in, and still outside: %v", f)
+	}
+	if f := placeIn(t, eh.gw, old, at); f["placed"].(map[string]interface{})["oy"] == nil {
+		t.Fatalf("an older app's undo lost it: %v", f)
+	}
+}
+
 func TestHousePickerPagesWhatIsNotPlaced(t *testing.T) {
 	eh := newEntityHarness(t, true)
 	addHouse(t, eh.gw, true)

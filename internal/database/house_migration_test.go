@@ -59,3 +59,42 @@ func TestMigration38_HousePlacementShows(t *testing.T) {
 		t.Fatalf("row = %q %q %v", label, shows, err)
 	}
 }
+
+// Migration 39 adds how far outside a device is to rows that are there, and
+// replays over it.
+func TestMigration39_HousePlacementOutside(t *testing.T) {
+	db := openDBAtVersion(t, 22)
+	if err := RunMigrations(db); err != nil {
+		t.Fatal(err)
+	}
+	for _, stmt := range []string{
+		`ALTER TABLE house_placements DROP COLUMN ox`,
+		`ALTER TABLE house_placements DROP COLUMN oy`,
+		`DELETE FROM schema_migrations WHERE version = 39`,
+		`INSERT INTO house_placements (house, entity, floor, x, y, z, shows, updated_at) VALUES ('home', 'light.a', 'ground', 1, 2, 3, 'light', 4)`,
+	} {
+		if _, err := db.Exec(stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := RunMigrations(db); err != nil {
+		t.Fatal(err)
+	}
+	var inside bool
+	var shows string
+	if err := db.QueryRow(`SELECT ox IS NULL AND oy IS NULL, shows FROM house_placements`).Scan(&inside, &shows); err != nil || !inside || shows != "light" {
+		t.Fatalf("row = %v %q %v", inside, shows, err)
+	}
+	if _, err := db.Exec(`UPDATE house_placements SET ox = 0.5, oy = -1`); err != nil {
+		t.Fatal(err)
+	}
+	tx, _ := db.Begin()
+	if err := addHousePlacementOutside(tx); err != nil {
+		t.Fatal(err)
+	}
+	_ = tx.Commit()
+	var ox, oy float64
+	if err := db.QueryRow(`SELECT ox, oy FROM house_placements`).Scan(&ox, &oy); err != nil || ox != 0.5 || oy != -1 {
+		t.Fatalf("replay changed it: %v %v %v", ox, oy, err)
+	}
+}

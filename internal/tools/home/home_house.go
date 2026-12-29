@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 
 	"conduit/internal/approval"
 	"conduit/internal/entities"
+	"conduit/internal/house"
 	"conduit/internal/surface"
 	"conduit/internal/tools/approvalgate"
 	"conduit/internal/tools/types"
@@ -20,8 +22,9 @@ import (
 // always takes their approval, in a live conversation.
 
 const (
-	defaultPlaceHeight = 1.2
-	maxPlaceHeight     = 6
+	defaultPlaceHeight   = 1.2
+	defaultOutsideHeight = 2.4
+	maxPlaceHeight       = 6
 )
 
 func noHouse() *types.ToolResult {
@@ -42,6 +45,8 @@ type roomLine struct {
 	Floor   string   `json:"floor"`
 	Name    string   `json:"room"`
 	Devices []string `json:"devices,omitempty"`
+	// Outside are the devices outside the house, next to this room.
+	Outside []string `json:"outside,omitempty"`
 }
 
 func (t *Tool) rooms() *types.ToolResult {
@@ -58,22 +63,28 @@ func (t *Tool) rooms() *types.ToolResult {
 	}
 	placed := 0
 	for _, h := range houses {
-		in := map[[2]string][]string{}
+		in, out := map[[2]string][]string{}, map[[2]string][]string{}
 		for _, p := range h.Placed {
 			key := [2]string{p.Floor, p.Room}
-			in[key] = append(in[key], p.Entity)
+			if p.Outside() {
+				out[key] = append(out[key], p.Entity)
+			} else {
+				in[key] = append(in[key], p.Entity)
+			}
 			placed++
 		}
 		for _, r := range h.Rooms {
 			key := [2]string{r.Floor, r.Name}
-			line(roomLine{h.ID, r.Floor, r.Name, in[key]})
+			line(roomLine{h.ID, r.Floor, r.Name, in[key], out[key]})
 			delete(in, key)
+			delete(out, key)
 		}
 		for _, p := range h.Placed { // outside every room, in stored order
 			key := [2]string{p.Floor, p.Room}
-			if ids := in[key]; ids != nil {
-				line(roomLine{h.ID, p.Floor, "", ids})
+			if in[key] != nil || out[key] != nil {
+				line(roomLine{h.ID, p.Floor, "", in[key], out[key]})
 				delete(in, key)
+				delete(out, key)
 			}
 		}
 	}
@@ -87,7 +98,14 @@ func (t *Tool) place(ctx context.Context, args map[string]interface{}) *types.To
 		return noHouse()
 	}
 	p := types.RoomPlacement{House: stringArg(args, "house"), Entity: stringArg(args, "entity"),
-		Floor: stringArg(args, "floor"), Room: stringArg(args, "room"), Height: defaultPlaceHeight}
+		Floor: stringArg(args, "floor"), Room: stringArg(args, "room"),
+		Outside: strings.ToLower(stringArg(args, "outside")), Height: defaultPlaceHeight}
+	if p.Outside != "" {
+		if !slices.Contains(house.Sides, p.Outside) {
+			return failure("invalid_parameter", "outside must be one of "+strings.Join(house.Sides, ", "))
+		}
+		p.Height = defaultOutsideHeight
+	}
 	if p.House == "" {
 		p.House = surface.DefaultHouse
 		if len(houses) == 1 {
@@ -115,17 +133,23 @@ func (t *Tool) place(ctx context.Context, args map[string]interface{}) *types.To
 	if e, ok := t.svc.HomeGet(p.Entity); ok && e.Name != "" {
 		name = entities.CleanName(e.Name)
 	}
-	text := fmt.Sprintf("Place “%s” (%s) in “%s” (floor %s)", name, p.Entity, p.Room, p.Floor)
+	where := "in “" + p.Room + "”"
+	field := p.Room
+	if p.Outside != "" {
+		where = "outside, " + p.Outside + " of “" + p.Room + "”"
+		field = "outside, " + p.Outside + " of " + p.Room
+	}
+	text := fmt.Sprintf("Place “%s” (%s) %s (floor %s)", name, p.Entity, where, p.Floor)
 	return approvalgate.Request(ctx, t.approver(), approvalgate.Operation{
 		Kind:  "home.place",
 		Title: text,
 		Fields: []approval.Field{
 			{Name: "Device", Value: name + " (" + p.Entity + ")"},
-			{Name: "Room", Value: p.Room + " (floor " + p.Floor + ")"},
+			{Name: "Room", Value: field + " (floor " + p.Floor + ")"},
 			{Name: "Effect", Value: "it is shown in the house view and can be operated from there by you"},
 		},
 		Params: map[string]string{"house": p.House, "entity": p.Entity, "floor": p.Floor, "room": p.Room,
-			"height": fmt.Sprintf("%g", p.Height)},
+			"outside": p.Outside, "height": fmt.Sprintf("%g", p.Height)},
 		Audit:   map[string]string{"entity": p.Entity},
 		Summary: text,
 	}, func(runCtx context.Context) (*types.ToolResult, error) {

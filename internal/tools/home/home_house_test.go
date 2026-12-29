@@ -56,6 +56,13 @@ func TestRoomsAndPlace(t *testing.T) {
 	if len(texts) != 1 || !strings.Contains(texts[0], "Hall") || !strings.Contains(texts[0], "light.kitchen_ceiling") {
 		t.Fatalf("prompt %v, result %s", texts, r.Content)
 	}
+	if r := h.run(t, h.interactive(), map[string]interface{}{"action": "place", "entity": "light.kitchen_ceiling", "room": "hall", "outside": "up"}); r.Success {
+		t.Fatalf("no such side: %s", r.Content)
+	}
+	h.run(t, h.interactive(), map[string]interface{}{"action": "place", "entity": "light.kitchen_ceiling", "room": "hall", "outside": "North"})
+	if texts = h.noticeTexts(); len(texts) != 2 || !strings.Contains(texts[1], "outside, north of “Hall”") {
+		t.Fatalf("prompts %v", texts)
+	}
 	if len(hh.placed) != 0 {
 		t.Fatal("placed before the owner approved")
 	}
@@ -63,7 +70,7 @@ func TestRoomsAndPlace(t *testing.T) {
 
 func TestMembersHaveNoHouseActions(t *testing.T) {
 	props := newHarness(t).tool.MemberParameters()["properties"].(map[string]interface{})
-	for _, k := range []string{"room", "floor", "height", "house"} {
+	for _, k := range []string{"room", "floor", "height", "outside", "house"} {
 		if _, ok := props[k]; ok {
 			t.Errorf("a member's Home tool has %s", k)
 		}

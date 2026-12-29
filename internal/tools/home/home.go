@@ -14,6 +14,7 @@ import (
 
 	"conduit/internal/approval"
 	"conduit/internal/entities"
+	"conduit/internal/house"
 	"conduit/internal/policy"
 	"conduit/internal/principal"
 	"conduit/internal/protocol"
@@ -70,7 +71,7 @@ func (t *Tool) Parameters() map[string]interface{} {
 		"properties": map[string]interface{}{
 			"action": map[string]interface{}{
 				"type": "string", "enum": toolActions,
-				"description": "list: find devices. get: read devices by id. act: send one command. describe: commands, values and approval rules. rooms: the house plan's rooms. place: put a device in one, after approval.",
+				"description": "list: find devices. get: read devices by id. act: send one command. describe: commands, values and approval rules. rooms: the house plan's rooms. place: put a device in one, or outside next to it, after approval.",
 			},
 			"domain":            map[string]interface{}{"type": "string", "description": "list: only this domain, e.g. light, switch, cover, sensor, scene, script, automation."},
 			"area":              map[string]interface{}{"type": "string", "description": "list: only this area, when the devices report one."},
@@ -84,8 +85,10 @@ func (t *Tool) Parameters() map[string]interface{} {
 			"entity": map[string]interface{}{"type": "string", "description": "act, place: the entity id."},
 			"room":   map[string]interface{}{"type": "string", "description": "place: the room's name."},
 			"floor":  map[string]interface{}{"type": "string", "description": "place: the floor's id, when two floors have such a room."},
-			"height": map[string]interface{}{"type": "number", "description": "place: metres above the floor (default 1.2)."},
-			"house":  map[string]interface{}{"type": "string", "description": "place: only with more than one house."},
+			"height": map[string]interface{}{"type": "number", "description": "place: metres above the floor (default 1.2, outside 2.4)."},
+			"outside": map[string]interface{}{"type": "string", "enum": house.Sides,
+				"description": "place: outside the house, before the room's outer wall on this side (a porch or yard light), not in the room."},
+			"house": map[string]interface{}{"type": "string", "description": "place: only with more than one house."},
 			"command": map[string]interface{}{
 				"type": "string", "enum": agentCommands,
 				"description": "act: what to do. describe lists which command and value each kind of device takes.",
@@ -191,7 +194,7 @@ func (t *Tool) MemberParameters() map[string]interface{} {
 		props["command"] = c
 	}
 	// The house plan is not the member's to read or change.
-	for _, k := range []string{"room", "floor", "height", "house"} {
+	for _, k := range []string{"room", "floor", "height", "outside", "house"} {
 		delete(props, k)
 	}
 	if a, ok := props["action"].(map[string]interface{}); ok {

@@ -5,11 +5,15 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"math"
 	"time"
 )
 
 // MaxPlacements is how many devices one house holds.
 const MaxPlacements = 500
+
+// MaxOutside is how far outside a room's outline a device may be, in metres.
+const MaxOutside = 20
 
 // MaxLabel is the length of a placement's label, in bytes.
 const MaxLabel = 80
@@ -47,9 +51,19 @@ type Placement struct {
 
 	DX *float64 `json:"dx,omitempty"`
 	DY *float64 `json:"dy,omitempty"`
+
+	// OX, OY: the device is outside the house, this far north and west (in
+	// metres) of the point DX, DY names, which is then the nearest point of
+	// Room. So it keeps its distance when a parameter moves the walls. nil
+	// for a device in a room, and from a client that does not know them.
+	OX *float64 `json:"ox,omitempty"`
+	OY *float64 `json:"oy,omitempty"`
 }
 
-// Store keeps the placements in gateway.db (migrations 37 and 38).
+// Outside says that a device is outside the house's walls.
+func (at Placement) Outside() bool { return at.OX != nil && at.OY != nil }
+
+// Store keeps the placements in gateway.db (migrations 37 to 39).
 type Store struct {
 	db  *sql.DB
 	now func() time.Time
@@ -62,7 +76,7 @@ func NewStore(db *sql.DB) *Store { return &Store{db: db, now: time.Now} }
 // revision.
 func (s *Store) All(ctx context.Context) (map[string]map[string]Placement, map[string]int64, error) {
 	placed, revs := map[string]map[string]Placement{}, map[string]int64{}
-	rows, err := s.db.QueryContext(ctx, `SELECT house, entity, floor, x, y, z, room, dx, dy, label, shows FROM house_placements`)
+	rows, err := s.db.QueryContext(ctx, `SELECT house, entity, floor, x, y, z, room, dx, dy, ox, oy, label, shows FROM house_placements`)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -70,7 +84,7 @@ func (s *Store) All(ctx context.Context) (map[string]map[string]Placement, map[s
 	for rows.Next() {
 		var id string
 		var p Placement
-		if err := rows.Scan(&id, &p.Entity, &p.Floor, &p.X, &p.Y, &p.Z, &p.Room, &p.DX, &p.DY, &p.Label, &p.Shows); err != nil {
+		if err := rows.Scan(&id, &p.Entity, &p.Floor, &p.X, &p.Y, &p.Z, &p.Room, &p.DX, &p.DY, &p.OX, &p.OY, &p.Label, &p.Shows); err != nil {
 			return nil, nil, err
 		}
 		if placed[id] == nil {
@@ -108,11 +122,11 @@ func (s *Store) Put(ctx context.Context, house string, p Placement) (int64, erro
 		if others >= MaxPlacements {
 			return ErrFull
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO house_placements (house, entity, floor, x, y, z, room, dx, dy, label, shows, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		_, err := tx.ExecContext(ctx, `INSERT INTO house_placements (house, entity, floor, x, y, z, room, dx, dy, ox, oy, label, shows, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT(house, entity) DO UPDATE SET floor = excluded.floor, x = excluded.x, y = excluded.y, z = excluded.z,
-			room = excluded.room, dx = excluded.dx, dy = excluded.dy, label = excluded.label, shows = excluded.shows, updated_at = excluded.updated_at`,
-			house, p.Entity, p.Floor, p.X, p.Y, p.Z, p.Room, p.DX, p.DY, p.Label, p.Shows, s.now().UnixMilli())
+			room = excluded.room, dx = excluded.dx, dy = excluded.dy, ox = excluded.ox, oy = excluded.oy, label = excluded.label, shows = excluded.shows, updated_at = excluded.updated_at`,
+			house, p.Entity, p.Floor, p.X, p.Y, p.Z, p.Room, p.DX, p.DY, p.OX, p.OY, p.Label, p.Shows, s.now().UnixMilli())
 		return err
 	})
 }
@@ -162,6 +176,12 @@ func (p *Plan) Check(at Placement) (Placement, error) {
 		return fail("the label is too long or holds control characters")
 	case at.Shows != "" && at.Shows != ShowsLight && at.Shows != ShowsSwitch:
 		return fail("a device shows as light or as switch")
+	case (at.OX == nil) != (at.OY == nil):
+		return fail("a device outside has both ox and oy")
+	case at.Outside() && (at.Room == "" || !fractions):
+		return fail("a device outside names the nearest room, dx and dy")
+	case at.Outside() && !(math.Hypot(*at.OX, *at.OY) <= MaxOutside):
+		return fail("the device is too far from the house")
 	}
 	if at.Room == "" {
 		r, ok := p.RoomAt(at.Floor, at.X, at.Y)
@@ -182,6 +202,36 @@ func (p *Plan) Check(at Placement) (Placement, error) {
 	return at.in(r), nil
 }
 
+// Kept completes a placement from a client that may not know of devices
+// outside: it sends no OX, OY. was is what is stored, if anything is.
+// Such a client moves devices only within rooms, so the same point as
+// before, or one in no room, is a device that is still outside.
+func (p *Plan) Kept(at Placement, was *Placement) Placement {
+	if at.Outside() || at.Room == "" || at.DX == nil || at.DY == nil {
+		return at
+	}
+	if was != nil && was.Floor == at.Floor && was.X == at.X && was.Y == at.Y {
+		if was.Outside() {
+			at.Room, at.DX, at.DY, at.OX, at.OY = was.Room, was.DX, was.DY, was.OX, was.OY
+		}
+		return at
+	}
+	r, ok := p.Room(at.Floor, at.Room)
+	if _, in := p.RoomAt(at.Floor, at.X, at.Y); in || !ok {
+		return at
+	}
+	x, y := r.at(*at.DX, *at.DY)
+	ox, oy := at.X-x, at.Y-y
+	if d := math.Hypot(ox, oy); d < minOutside || d > MaxOutside {
+		return at
+	}
+	at.OX, at.OY = &ox, &oy
+	return at
+}
+
+// minOutside is more than a wall is thick.
+const minOutside = 0.3
+
 func (at Placement) in(r Room) Placement {
 	dx, dy := r.fraction(at.X, at.Y)
 	at.Room, at.DX, at.DY = r.Name, &dx, &dy
@@ -194,3 +244,39 @@ func (r Room) PlaceInRoom(entity string, height float64) Placement {
 	x, y := r.Middle()
 	return Placement{Entity: entity, Floor: r.Floor, X: x, Y: y, Z: r.Bottom + height}.in(r)
 }
+
+// Sides are the outer sides of a room a device can be placed at, as the
+// plan's frame has them: x north, y west.
+var Sides = []string{"north", "south", "east", "west"}
+
+// PlaceOutside puts an entity outside, before the middle of a room's side
+// and height metres above its floor. ok is false when no outer wall is
+// there.
+func (p *Plan) PlaceOutside(entity string, r Room, side string, height float64) (Placement, bool) {
+	dx, dy, ox, oy := 0.5, 0.5, 0.0, 0.0
+	switch side {
+	case "north":
+		dx, ox = 1, outsideBy
+	case "south":
+		dx, ox = 0, -outsideBy
+	case "west":
+		dy, oy = 1, outsideBy
+	case "east":
+		dy, oy = 0, -outsideBy
+	default:
+		return Placement{}, false
+	}
+	x, y := r.at(dx, dy)
+	// Another room behind the wall, near or a little further, means that
+	// it is an inner one.
+	for _, k := range []float64{0.5, 1, 2, 3} {
+		if _, in := p.RoomAt(r.Floor, x+ox*k, y+oy*k); in {
+			return Placement{}, false
+		}
+	}
+	return Placement{Entity: entity, Floor: r.Floor, X: x + ox, Y: y + oy, Z: r.Bottom + height,
+		Room: r.Name, DX: &dx, DY: &dy, OX: &ox, OY: &oy}, true
+}
+
+// outsideBy clears the wall.
+const outsideBy = 0.6

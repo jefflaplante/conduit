@@ -267,7 +267,7 @@ func (g *Gateway) houseState(client *Client, id string) *protocol.HouseState {
 	h := g.house
 	owner := client.Owner && client.TurnPrincipal().IsOwner()
 	st := &protocol.HouseState{BaseMessage: pushFrameBase(protocol.TypeHouseState), House: id,
-		Editable: owner, Shows: true, Placements: []house.Placement{}, Automations: []ha.Relation{}}
+		Editable: owner, Shows: true, Outside: true, Placements: []house.Placement{}, Automations: []ha.Relation{}}
 	if p, err := h.files.Plan(id); err == nil {
 		st.Plan = p.Tag
 	}
@@ -405,11 +405,17 @@ func (g *Gateway) placeInHouse(ctx context.Context, from *Client, id string, at 
 	}
 	h.write.Lock()
 	defer h.write.Unlock()
+	h.mu.RLock()
+	was, placed := h.placed[id][at.Entity]
+	h.mu.RUnlock()
 	if at.Shows == "" {
 		// Moved by an app or the agent that does not say: as it was.
-		h.mu.RLock()
-		at.Shows = h.placed[id][at.Entity].Shows
-		h.mu.RUnlock()
+		at.Shows = was.Shows
+	}
+	if placed {
+		at = plan.Kept(at, &was)
+	} else {
+		at = plan.Kept(at, nil)
 	}
 	rev, err := h.store.Put(ctx, id, at)
 	if err != nil {

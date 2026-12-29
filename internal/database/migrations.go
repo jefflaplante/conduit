@@ -536,6 +536,13 @@ func GetMigrations() []Migration {
 			Name:    "add_house_placement_shows",
 			Func:    addHousePlacementShows,
 		},
+		{
+			// How far outside the house a placed device is. Additive and
+			// replay-safe; applied by its own schema_migrations row.
+			Version: 39,
+			Name:    "add_house_placement_outside",
+			Func:    addHousePlacementOutside,
+		},
 	}
 }
 

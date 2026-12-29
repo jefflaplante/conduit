@@ -50,3 +50,22 @@ func addHousePlacementShows(tx *sql.Tx) error {
 	_, err := tx.Exec(`ALTER TABLE house_placements ADD COLUMN shows TEXT NOT NULL DEFAULT ''`)
 	return err
 }
+
+// addHousePlacementOutside is migration 39: how far a device outside the
+// house is from its room, in metres; NULL for one inside. Replay-safe; an
+// older binary never reads or writes the columns.
+func addHousePlacementOutside(tx *sql.Tx) error {
+	for _, column := range []string{"ox", "oy"} {
+		var n int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('house_placements') WHERE name = ?`, column).Scan(&n); err != nil {
+			return err
+		}
+		if n > 0 {
+			continue
+		}
+		if _, err := tx.Exec(`ALTER TABLE house_placements ADD COLUMN ` + column + ` REAL`); err != nil {
+			return err
+		}
+	}
+	return nil
+}

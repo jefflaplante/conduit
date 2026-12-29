@@ -183,6 +183,57 @@ func TestCheck(t *testing.T) {
 	}
 }
 
+func TestOutside(t *testing.T) {
+	p := sample(t)
+	den, _ := p.Room("ground", "Den")
+	at, ok := p.PlaceOutside("light.porch", den, "west", 2.4)
+	if !ok || !at.Outside() || at.Y <= 7 || at.X != 2.25 || at.Z != 2.4 || at.Room != "Den" {
+		t.Fatalf("west of the den: %+v", at)
+	}
+	for _, side := range []string{"north", "east", "up"} {
+		if at, ok := p.PlaceOutside("light.porch", den, side, 2.4); ok {
+			t.Errorf("%s of the den is indoors: %+v", side, at)
+		}
+	}
+	if got, err := p.Check(at); err != nil || !got.Outside() || got != at {
+		t.Fatalf("checked %+v %v", got, err)
+	}
+	far := 21.0
+	for name, change := range map[string]func(*Placement){
+		"half":         func(p *Placement) { p.OY = nil },
+		"no room":      func(p *Placement) { p.Room = "" },
+		"no fractions": func(p *Placement) { p.DX = nil },
+		"far":          func(p *Placement) { p.OX = &far },
+	} {
+		bad := at
+		change(&bad)
+		if _, err := p.Check(bad); !errors.Is(err, ErrPlacement) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+
+	// A client that does not know them leaves ox and oy out.
+	old := at
+	old.OX, old.OY = nil, nil
+	if got := p.Kept(old, &at); got != at {
+		t.Errorf("another label: %+v", got)
+	}
+	if got := p.Kept(old, nil); !got.Outside() || math.Abs(*got.OX-*at.OX) > 1e-9 || math.Abs(*got.OY-*at.OY) > 1e-9 {
+		t.Errorf("taken out and back: %+v", got)
+	}
+	in := den.PlaceInRoom("light.porch", 1)
+	if got := p.Kept(in, &at); got.Outside() {
+		t.Errorf("moved into the den: %+v", got)
+	}
+	if got := p.Kept(old, &in); !got.Outside() {
+		t.Errorf("that move taken back: %+v", got)
+	}
+	// Indoors by an older plan: as it was stored.
+	if got := p.Kept(old, &old); got.Outside() {
+		t.Errorf("was never outside: %+v", got)
+	}
+}
+
 func testDB(t *testing.T) *sql.DB {
 	t.Helper()
 	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "t.db"))
@@ -191,7 +242,7 @@ func testDB(t *testing.T) *sql.DB {
 	}
 	t.Cleanup(func() { db.Close() })
 	if _, err := db.Exec(`CREATE TABLE house_placements (house TEXT, entity TEXT, floor TEXT, x REAL, y REAL, z REAL,
-		room TEXT DEFAULT '', dx REAL, dy REAL, label TEXT DEFAULT '', shows TEXT NOT NULL DEFAULT '', updated_at INTEGER, PRIMARY KEY (house, entity));
+		room TEXT DEFAULT '', dx REAL, dy REAL, ox REAL, oy REAL, label TEXT DEFAULT '', shows TEXT NOT NULL DEFAULT '', updated_at INTEGER, PRIMARY KEY (house, entity));
 		CREATE TABLE house_revs (house TEXT PRIMARY KEY, rev INTEGER NOT NULL)`); err != nil {
 		t.Fatal(err)
 	}
@@ -217,6 +268,14 @@ func TestStore(t *testing.T) {
 	}
 	if a := all["home"]["light.a"]; a.Z != 2 || *a.DX != 0.5 {
 		t.Errorf("moved %+v", a)
+	}
+	porch, _ := sample(t).PlaceOutside("light.porch", den, "west", 2)
+	if _, err := s.Put(ctx, "yard", porch); err != nil {
+		t.Fatal(err)
+	}
+	if yard, _, err := s.All(ctx); err != nil || !yard["yard"]["light.porch"].Outside() || *yard["yard"]["light.porch"].OY != *porch.OY ||
+		yard["home"]["light.a"].Outside() {
+		t.Errorf("outside %+v %v", yard["yard"], err)
 	}
 	if a := all["cabin"]["light.a"]; a.DX != nil {
 		t.Errorf("without a room %+v", a)
