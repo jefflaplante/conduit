@@ -32,6 +32,8 @@ type Store struct {
 	gen uint64
 
 	usage usageState
+
+	remindersMu sync.Mutex // reminders.json files (reminders.go)
 }
 
 type fileStamp struct {

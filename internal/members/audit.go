@@ -77,6 +77,10 @@ const (
 	// Action "sign_in" is a run of the plugin's sign-in tool for them;
 	// neither what they sent nor the answer is recorded.
 	EventPluginConsent = "plugin_consent"
+	// EventReminder is a member's reminder or scheduled task: Item its
+	// number, Action "set", "delete", "sent" or "failed", Tier "task" for
+	// one the assistant works on. Never its text.
+	EventReminder = "reminder"
 )
 
 // isRefusal reports whether e is a line a member can produce at will: a

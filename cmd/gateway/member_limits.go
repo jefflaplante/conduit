@@ -25,10 +25,10 @@ const limitDefault = "default"
 
 // memberLimitFlags holds the raw flag values; "" = not given.
 type memberLimitFlags struct {
-	model, models, dailyUSD, monthlyUSD, turnsPerHour, webSearches string
+	model, models, dailyUSD, monthlyUSD, turnsPerHour, webSearches, reminders string
 }
 
-const memberLimitFlagNames = "--model, --models, --daily-usd, --monthly-usd, --turns-per-hour, --web-searches"
+const memberLimitFlagNames = "--model, --models, --daily-usd, --monthly-usd, --turns-per-hour, --web-searches, --reminders"
 
 func (l *memberLimitFlags) register(cmd *cobra.Command) {
 	f := cmd.Flags()
@@ -38,6 +38,7 @@ func (l *memberLimitFlags) register(cmd *cobra.Command) {
 	f.StringVar(&l.monthlyUSD, "monthly-usd", "", fmt.Sprintf("spending cap per month (UTC) in US dollars, or default (%.2f)", members.DefaultMonthlyUSD))
 	f.StringVar(&l.turnsPerHour, "turns-per-hour", "", fmt.Sprintf("messages per hour, or default (%d)", members.DefaultMaxTurnsPerHour))
 	f.StringVar(&l.webSearches, "web-searches", "", fmt.Sprintf("web searches per day (UTC), or default (%d)", members.DefaultWebSearchPerDay))
+	f.StringVar(&l.reminders, "reminders", "", fmt.Sprintf("how many reminders and scheduled tasks they may have at once, off, or default (%d)", members.DefaultMaxReminders))
 }
 
 func (l *memberLimitFlags) given() bool { return *l != memberLimitFlags{} }
@@ -68,7 +69,11 @@ func (l *memberLimitFlags) apply(lim *members.Limits) error {
 	for _, c := range []struct {
 		flag, raw string
 		to        *int
-	}{{"--turns-per-hour", l.turnsPerHour, &lim.MaxTurnsPerHour}, {"--web-searches", l.webSearches, &lim.WebSearchPerDay}} {
+	}{{"--turns-per-hour", l.turnsPerHour, &lim.MaxTurnsPerHour}, {"--web-searches", l.webSearches, &lim.WebSearchPerDay}, {"--reminders", l.reminders, &lim.MaxReminders}} {
+		if c.flag == "--reminders" && c.raw == "off" {
+			*c.to = -1
+			continue
+		}
 		switch c.raw {
 		case "":
 		case limitDefault:
@@ -273,6 +278,12 @@ func printMember(out io.Writer, m members.Member, defaultModel string, l members
 	row("Spent this month", "%s$%.2f%s", used("$%.2f", l.MonthUSD), lim.MonthlyUSD, mark(set.MonthlyUSD <= 0))
 	row("Turns, last hour", "%s%d%s", used("%d", len(l.Turns)), lim.MaxTurnsPerHour, mark(set.MaxTurnsPerHour <= 0))
 	row("Web searches today", "%s%d%s", used("%d", l.ToolUses["WebSearch"]), lim.WebSearchPerDay, mark(set.WebSearchPerDay <= 0))
+	switch {
+	case !m.RemindersOn():
+		row("Reminders", "off")
+	default:
+		row("Reminders", "at most %d%s", lim.MaxReminders, mark(set.MaxReminders == 0))
+	}
 	if err := w.Flush(); err != nil {
 		return err
 	}

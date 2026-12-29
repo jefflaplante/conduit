@@ -119,6 +119,16 @@ func rowsAffected(res sql.Result) int {
 // error. After commit the deleted messages are dropped from the search.db
 // mirror (MessagesDeletedCallback) and the session from the state tracker.
 func (s *Store) DeleteSessionIfPromptOnly(ctx context.Context, key string) (bool, error) {
+	return s.deleteScheduled(ctx, key, true)
+}
+
+// DeleteScheduledSession deletes a scheduler run's session with all it
+// holds: a member's scheduled task, whose answer went to their own chat.
+func (s *Store) DeleteScheduledSession(ctx context.Context, key string) (bool, error) {
+	return s.deleteScheduled(ctx, key, false)
+}
+
+func (s *Store) deleteScheduled(ctx context.Context, key string, promptOnly bool) (bool, error) {
 	// Defense in depth: only scheduler run sessions are ever eligible, even
 	// if a caller forgets its own check. An interactive session whose
 	// replies all failed must never be deleted by this path.
@@ -152,7 +162,7 @@ func (s *Store) DeleteSessionIfPromptOnly(ctx context.Context, key string) (bool
 			key).Scan(&kept); err != nil {
 			return fmt.Errorf("check messages: %w", err)
 		}
-		if kept > 0 {
+		if promptOnly && kept > 0 {
 			return nil
 		}
 		rows, err := tx.QueryContext(ctx, `SELECT id FROM messages WHERE session_key = ?`, key)

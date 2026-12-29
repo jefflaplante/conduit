@@ -36,6 +36,10 @@ func (g *Gateway) handleCommand(ctx context.Context, msg *protocol.IncomingMessa
 			g.sendPlainCommandResponse(msg, g.memberPluginsCommand(ctx, p, text, msg.ChannelID))
 			return true
 		}
+		if p.IsMember() && isMemberRemindersCommand(text) {
+			g.sendPlainCommandResponse(msg, g.memberRemindersCommand(ctx, p, text))
+			return true
+		}
 		if p.IsMember() && isMemberReflectionCommand(text) {
 			g.sendCommandResponse(msg, g.memberReflectionCommand(ctx, p, text, msg.ChannelID))
 			return true

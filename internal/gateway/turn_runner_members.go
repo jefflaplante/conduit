@@ -162,6 +162,7 @@ func (r *TurnRunner) admitPrincipal(ctx context.Context, session *sessions.Sessi
 	// Phase 4: the member's home screen, granted devices and Home tool
 	// exist only when the member's home switch is on.
 	ctx = principal.WithHome(ctx, mem.HomeOn())
+	ctx = principal.WithReminders(ctx, mem.RemindersOn())
 	// The plugins the owner switched on for them, and that they accepted
 	// where that is needed (member_plugins.go).
 	if mp, ok := r.members.(memberPluginSource); ok {

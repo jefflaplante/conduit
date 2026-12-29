@@ -298,6 +298,7 @@ func (g *Gateway) stopAll(shutdownCtx context.Context, server *http.Server) {
 	// Stop the row action worker: what is still queued stays in gateway.db.
 	g.stopItemActions(shutdownCtx)
 	g.stopPluginTimers(shutdownCtx)
+	g.stopMemberReminders(shutdownCtx)
 	g.stopMemberTiles(shutdownCtx)
 	g.memberPlugins.close(shutdownCtx)
 	g.stopPluginTiles(shutdownCtx)
@@ -492,6 +493,8 @@ func (g *Gateway) Start(ctx context.Context) error {
 	// Members' own instances: their timers, and stopping what a member
 	// has lost (member_plugins.go).
 	g.memberPlugins.startTimers(g.lifecycleCtx())
+	// Members' reminders and scheduled tasks (member_reminders.go).
+	g.startMemberReminders(g.lifecycleCtx())
 	if schedulerReady && g.surface != nil {
 		if err := g.surface.ReconcileRefresh(); err != nil {
 			g.logger.Warn("home tile refresh jobs not fully restored", "error", err)

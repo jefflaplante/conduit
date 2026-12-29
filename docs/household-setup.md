@@ -51,6 +51,15 @@ breaks between the steps.
   `ai.pricing_overrides` names it. `max_concurrent` is how many calls run at
   once; the others wait their turn (see "Sharing one model server").
 
+- **`tools.enabled_tools`** decides for members too. Of the tools they can
+  have, a member gets those in this list: `WebSearch`, `WebFetch`, `Canvas`,
+  `Widget`, `StatusUpdate`, `Notes`, `Brain`, `MemorySearch`, `Shared`,
+  `Relay`, `Home`, `Reminders`. `Notes` and `Reminders` exist for members
+  only, so adding them changes nothing for you.
+
+[household-features.md](household-features.md) lists everything you have and
+whether a member has it.
+
 ## 3. Say which plugins members may have
 
 In `plugins.entries`, add to the entries you have:
@@ -203,6 +212,28 @@ Each person, in their own chat:
 
 Copies hold the title, time and place, never notes, guests or call links,
 and private events go only as busy. Stopping takes the copies away again.
+
+## Reminders and scheduled tasks
+
+With `Reminders` in `tools.enabled_tools`, a member can say "remind me at six
+to take the bread out" or "every Monday at eight, look up the week's
+weather". The first is just a message at that time; the second is work the
+assistant does then, on their model and behind everybody's chats.
+
+- It comes in the conversation where they asked, in Aegis, the terminal or
+  Telegram. If that is not on Telegram and none of their apps is connected,
+  it goes to their Telegram chat as well, if they have one.
+- `/reminders` lists theirs, `/reminders delete 3` removes one. Nobody else
+  sees them; `conduit member audit alice` shows that one was set or sent,
+  not what it says.
+- At most 20 at once: `conduit member set alice --reminders 50`, or `off`.
+  Reminders repeat every 15 minutes at most, tasks every hour. Guests have
+  none.
+- A scheduled task runs with nobody there, so it cannot switch a device, send
+  a message to someone, change shared lists or set more reminders. One that
+  fails is tried three times, and then they are told.
+- After the server was off, what was missed comes late and says so. A
+  repeating one missed by more than a day waits for its next time.
 
 ## What the assistant remembers for them
 

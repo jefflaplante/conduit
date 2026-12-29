@@ -200,6 +200,8 @@ func (r *Registry) registerAllTools() {
 		core.NewMemorySearchTool(r.services, r.sandboxCfg),
 		// A household member's notes and profile (member-only, phase 2).
 		core.NewNotesTool(r.services),
+		// A member's reminders and scheduled tasks (member-only).
+		scheduling.NewRemindersTool(r.services),
 		// The household space and messages between people (phase 3):
 		// the owner's only once the household has members, a member's
 		// with sharing on; never the system's.

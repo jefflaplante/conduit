@@ -23,9 +23,23 @@ func memberCtx(t *testing.T) context.Context {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Memory, sharing and home on: the member's memory, household and
-	// home tools are part of their allowlist.
-	return principal.WithHome(principal.WithSharing(principal.WithMemory(principal.With(types.WithRequestContext(context.Background(), "websocket", "principal:m_ana", "sess-m"), p), true), true), true)
+	// Memory, sharing, home and reminders on: those tools are part of
+	// their allowlist.
+	return principal.WithReminders(principal.WithHome(principal.WithSharing(principal.WithMemory(principal.With(types.WithRequestContext(context.Background(), "websocket", "principal:m_ana", "sess-m"), p), true), true), true), true)
+}
+
+// Without the switch (a guest, or a limit of none) Reminders is refused
+// before it runs, and it never exists for the owner.
+func TestExecuteTool_RemindersSwitch(t *testing.T) {
+	r, counts := allToolsRegistry(t)
+	for _, ctx := range []context.Context{principal.WithReminders(memberCtx(t), false), principal.WithReminders(principal.With(context.Background(), principal.Owner), true), context.Background()} {
+		if res, _ := r.ExecuteTool(ctx, "Reminders", map[string]interface{}{}); res == nil || res.Success {
+			t.Errorf("ran: %+v", res)
+		}
+	}
+	if n := atomic.LoadInt64(counts["Reminders"]); n != 0 {
+		t.Fatalf("ran %d times", n)
+	}
 }
 
 // Review M1: with the member's memory off, Notes, Brain and MemorySearch

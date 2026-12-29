@@ -200,7 +200,7 @@ var errUnpricedModel = errors.New("that model has no price configured, so it is 
 // added later are refused.
 var memberCommands = map[string]bool{
 	"/reset": true, "/new": true, "/stop": true, "/help": true, "/commands": true,
-	"/context": true, "/goodbye": true, "/end": true, "/plugins": true, "/reflection": true,
+	"/context": true, "/goodbye": true, "/end": true, "/plugins": true, "/reflection": true, "/reminders": true,
 }
 
 // memberCommandAllowed reports whether a member may run the slash command
@@ -258,7 +258,8 @@ func memberSessionCommands() []protocol.SessionCommand {
 		}
 	}
 	return append(out, protocol.SessionCommand{Name: "/plugins", Args: "[accept|withdraw|delete <name>]", Description: "Your plugins: list, start or stop one"},
-		protocol.SessionCommand{Name: "/reflection", Args: "[on|off|delete]", Description: "The notes I keep by myself after a conversation"})
+		protocol.SessionCommand{Name: "/reflection", Args: "[on|off|delete]", Description: "The notes I keep by myself after a conversation"},
+		protocol.SessionCommand{Name: "/reminders", Args: "[delete <number>]", Description: "Your reminders and scheduled tasks"})
 }
 
 // memberHelpText answers /help and /commands for a member.
@@ -268,6 +269,7 @@ const memberHelpText = `Commands:
 /context - how full this conversation is
 /plugins - the plugins you have, and starting or stopping them, and signing in
 /reflection - the notes I keep by myself after a conversation, and stopping them
+/reminders - your reminders and scheduled tasks, and deleting them
 /goodbye or /end - end this conversation`
 
 // memberHelp reports whether text asks for help.

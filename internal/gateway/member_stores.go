@@ -99,6 +99,9 @@ type memberStores struct {
 	embed                     embedder.Embedder
 	wordWeight, meaningWeight float64
 
+	// reminders gives a member's reminders (member_reminders.go).
+	reminders func(principal.Principal) types.ReminderService
+
 	mu     sync.Mutex // guards states and closed; never held while opening
 	states map[string]*memberState
 	closed bool
@@ -490,6 +493,9 @@ func (s *memberStores) For(p principal.Principal) types.MemberView {
 	v := types.MemberView{
 		Notes:    &memberNotes{s: s, p: p},
 		Messages: &memberMessages{s: s, p: p},
+	}
+	if s.reminders != nil {
+		v.Reminders = s.reminders(p)
 	}
 	if s.brainCfg != nil {
 		v.Brain = &memberBrain{s: s, p: p}

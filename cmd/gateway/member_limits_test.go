@@ -150,3 +150,27 @@ func TestMemberCLI_LimitsEdges(t *testing.T) {
 		t.Fatalf("damaged ledger: %q %v", out, err)
 	}
 }
+
+func TestMemberSet_Reminders(t *testing.T) {
+	root, run := memberCLI(t, memberLimitsConfig)
+	if _, err := run("add", "ana"); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		value, shown string
+		want         int
+	}{{"5", "at most 5\n", 5}, {"off", "off\n", -1}, {"default", "at most 20 (default)", 0}} {
+		if out, err := run("set", "ana", "--reminders", c.value); err != nil {
+			t.Fatal(out, err)
+		}
+		if got := limitsOf(t, root, "m_ana").MaxReminders; got != c.want {
+			t.Fatalf("%s: %d", c.value, got)
+		}
+		if out, err := run("show", "ana"); err != nil || !strings.Contains(out, c.shown) {
+			t.Fatalf("%s: %v\n%s", c.value, err, out)
+		}
+	}
+	if _, err := run("set", "ana", "--reminders", "0"); err == nil {
+		t.Fatal("0 accepted")
+	}
+}

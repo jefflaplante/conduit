@@ -223,6 +223,9 @@ type Gateway struct {
 	// memberJobSlot holds the one member job that may run (member_work.go).
 	memberJobOnce sync.Once
 	memberJobSlot chan struct{}
+
+	// memberReminderLoop runs members' reminders (member_reminders.go).
+	memberReminderLoop memberReminderLoop
 	// memberSummaries keeps a member's session from being summarised twice
 	// at once, or again right after a failure (member_summary.go).
 	memberSummaries memberSummaryState
@@ -551,6 +554,7 @@ func New(cfg *config.Config) (*Gateway, error) {
 	// reads nor creates anything until a member acts.
 	gw.members, gw.memberAudit = initMembers(cfg, logger)
 	gw.memberStores = newMemberStores(cfg, gw.members, sessionStore, gw.auditMember, logger)
+	gw.memberStores.reminders = gw.remindersFor
 	gw.cognition.memberReflect = gw.memberReflect
 	gw.memberStores.useEmbedder(memberEmbedder(cfg.Vector, searchSvc.EmbedProvider), cfg.Vector)
 	gw.household = gw.initHousehold(logger)

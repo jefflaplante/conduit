@@ -2,6 +2,7 @@ package types
 
 import (
 	"context"
+	"time"
 
 	"conduit/internal/members"
 	"conduit/internal/principal"
@@ -50,6 +51,33 @@ type MemberView struct {
 	Notes    NotesService
 	Messages MemberMessageSearcher
 	Meaning  MemberMeaningSearcher
+	// Reminders are the member's own (nil: none for this account).
+	Reminders ReminderService
+}
+
+// ReminderService is one member's reminders and scheduled tasks.
+type ReminderService interface {
+	List(ctx context.Context) ([]Reminder, error)
+	Set(ctx context.Context, r NewReminder) (Reminder, error)
+	// Delete returns the text of the one it removed.
+	Delete(ctx context.Context, id string) (string, error)
+}
+
+// NewReminder is a reminder to make; the time as the caller wrote it.
+type NewReminder struct {
+	Text       string
+	Task       bool
+	InMinutes  int
+	At, Repeat string
+	Zone       string
+}
+
+// Reminder is one that is set.
+type Reminder struct {
+	ID, Text string
+	Task     bool
+	Schedule string // cron expression; "" = once
+	At       time.Time
 }
 
 // MemberMeaningSearcher searches one member's own notes, facts and messages
@@ -106,6 +134,7 @@ func (s *ToolServices) For(p principal.Principal) *ToolServices {
 	v := s.Members.For(p)
 	out.Brain, out.Notes, out.MemberMessages = v.Brain, v.Notes, v.Messages
 	out.MemberMeaning = v.Meaning
+	out.Reminders = v.Reminders
 	return out
 }
 

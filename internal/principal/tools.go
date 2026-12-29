@@ -51,8 +51,12 @@ import (
 //     alarms, scenes and scripts are never grantable, and every command
 //     needs the member's own approval in their chat. Only with the
 //     member's home switch on (WithHome).
+//   - Reminders (daily use): the member's own reminders and scheduled
+//     tasks, members/<id>/reminders.json. Never the owner's scheduler or
+//     cron_jobs.json, and no shell job. Only while WithReminders says so.
 var memberTools = map[string]bool{
 	"Home":         true,
+	"Reminders":    true,
 	"WebSearch":    true,
 	"WebFetch":     true,
 	"StatusUpdate": true,
@@ -69,6 +73,8 @@ var memberTools = map[string]bool{
 // workspace, so the owner and the system neither see nor run them.
 var memberOnlyTools = map[string]bool{
 	"Notes": true,
+	// The owner has Cron.
+	"Reminders": true,
 }
 
 // MemberOnly reports whether the tool name exists only in members' turns
@@ -193,6 +199,9 @@ func ToolAllowedIn(ctx context.Context, p Principal, name string) bool {
 		return true
 	}
 	if IsHomeTool(name) && !HomeEnabled(ctx, p) {
+		return false
+	}
+	if normalizeTool(name) == "reminders" && !RemindersEnabled(ctx, p) {
 		return false
 	}
 	return !IsMemoryTool(name) || MemoryEnabled(ctx, p)

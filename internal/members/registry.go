@@ -125,6 +125,10 @@ type Limits struct {
 	// <name> --recordings on`; it means nothing without Cameras
 	// (RecordingsOn).
 	Recordings bool `json:"recordings,omitempty"`
+
+	// MaxReminders caps the member's reminders and scheduled tasks
+	// (reminders.go); below 0 they have none. Never for a guest.
+	MaxReminders int `json:"max_reminders,omitempty"`
 }
 
 // Default limits, applied to every zero field (design 5.7 proposal).
@@ -147,6 +151,8 @@ const (
 	DefaultMaxSharedBytes     = 1 << 20
 
 	DefaultEntityCommandsPerHour = 60
+
+	DefaultMaxReminders = 20
 )
 
 // Effective returns l with defaults filled in.
@@ -168,6 +174,9 @@ func (l Limits) Effective() Limits {
 	}
 	if l.TurnReserveUSD <= 0 {
 		l.TurnReserveUSD = DefaultTurnReserveUSD
+	}
+	if l.MaxReminders == 0 {
+		l.MaxReminders = DefaultMaxReminders
 	}
 	if l.MaxNotes <= 0 {
 		l.MaxNotes = DefaultMaxNotes

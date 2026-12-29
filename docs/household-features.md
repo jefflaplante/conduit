@@ -43,7 +43,7 @@ plugins, cameras or reminders.
 
 | Feature | Member | How, or why not |
 |---|---|---|
-| Reminders and recurring tasks (`Cron`) | To build | Their own jobs with a limit; the result goes to their own chats |
+| Reminders and recurring tasks | Yes | The `Reminders` tool and `/reminders`: their own list, 20 at once (`--reminders`); what comes out goes to their own chats |
 | Shell jobs in the system crontab | Yours | They run as the server's user |
 | Heartbeat (`HEARTBEAT.md`), MQTT event rules | Yours | They watch the house and the server for you |
 | Push notifications | To build | To their own devices |

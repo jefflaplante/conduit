@@ -98,6 +98,10 @@ func (g *Gateway) handleWebSocketCommandFromChat(ctx context.Context, client *Cl
 			sendResponse(g.memberPluginsCommand(ctx, client.TurnPrincipal(), text, "websocket"))
 			return
 		}
+		if isMemberRemindersCommand(text) {
+			sendResponse(g.memberRemindersCommand(ctx, client.TurnPrincipal(), text))
+			return
+		}
 		if isMemberReflectionCommand(text) {
 			sendResponse(g.memberReflectionCommand(ctx, client.TurnPrincipal(), text, "websocket"))
 			return

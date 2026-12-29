@@ -4839,7 +4839,8 @@ ssh-keys add --principal m_<name>` (reference/tui-ssh.md). Such a connection:
 - gets the member tool set only (WebSearch, WebFetch with private addresses
   blocked, StatusUpdate, Canvas, Widget for its own conversation, and,
   from phase 2, Notes, Brain and MemorySearch over the member's own notes,
-  profile, memory and conversations in `<data_dir>/members/<id>/`) and a
+  profile, memory and conversations in `<data_dir>/members/<id>/`, and
+  Reminders) and a
   prompt without any of the owner's context (it carries the member's own
   profile and remembered facts);
 - is never described, and cannot draw, node types that the owner's clients
@@ -4893,6 +4894,11 @@ ssh-keys add --principal m_<name>` (reference/tui-ssh.md). Such a connection:
   and the provider's `fallback_model` is not used for a member with a model
   of their own (for other members only when their list allows it);
 - may answer only its own approval prompts;
+- gets a member's reminder or scheduled task as an assistant message in the
+  conversation it was set in: `thread.busy` to `threads.v1` connections,
+  which fetch it like any message written outside a turn, and a
+  `command_response` with `command` `reminder` to other connections that
+  have the session open;
 - is closed (code 4403) as soon as the member is disabled, removed or
   expires, or its token is revoked.
 

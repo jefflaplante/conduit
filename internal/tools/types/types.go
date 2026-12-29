@@ -70,6 +70,8 @@ type ToolServices struct {
 	MemberMessages MemberMessageSearcher
 	// MemberMeaning is set only on a member's view, like Notes.
 	MemberMeaning MemberMeaningSearcher
+	// Reminders is set only on a member's view, like Notes.
+	Reminders ReminderService
 
 	// Household resolves the household space and Relay per principal
 	// (phase 3). Tools call HouseholdFor; nil when the gateway has no

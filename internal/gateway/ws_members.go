@@ -75,12 +75,13 @@ func (g *Gateway) describePrincipal(client *Client, info *protocol.GatewayInfo) 
 		return
 	}
 	pi := &protocol.PrincipalInfo{ID: p.ID, Kind: string(p.Kind)}
-	memory, sharing, home := false, false, false
+	memory, sharing, home, reminders := false, false, false, false
 	if m, err := g.members.Lookup(p.ID); err == nil {
 		pi.DisplayName = m.DisplayName
 		memory = m.MemoryOn()
 		sharing = m.Limits.Sharing
 		home = m.HomeOn()
+		reminders = m.RemindersOn()
 	}
 	info.Principal = pi
 	// Members have no owner features; the household space and relay
@@ -93,15 +94,16 @@ func (g *Gateway) describePrincipal(client *Client, info *protocol.GatewayInfo) 
 	// devices (member_plugins_device.go).
 	info.Plugins = g.memberPlugins.devicePlugins(p.ID)
 	// Counts describe what this connection can use, not the owner's setup.
-	info.ToolCount = g.memberToolCount(p, memory, sharing, home)
+	info.ToolCount = g.memberToolCount(p, memory, sharing, home, reminders)
 	info.SkillCount = 0
 }
 
 // memberToolCount is how many tools member p can use: the member
-// allowlist, narrowed to the enabled tools and to memory, sharing and home
-// on or off.
-func (g *Gateway) memberToolCount(p principal.Principal, memory, sharing, home bool) int {
+// allowlist, narrowed to the enabled tools and to memory, sharing, home and
+// reminders on or off.
+func (g *Gateway) memberToolCount(p principal.Principal, memory, sharing, home, reminders bool) int {
 	ctx := principal.WithHome(principal.WithSharing(principal.WithMemory(principal.With(context.Background(), p), memory), sharing), home)
+	ctx = principal.WithReminders(ctx, reminders)
 	if g.tools == nil {
 		n := 0
 		for _, name := range principal.MemberTools() {
