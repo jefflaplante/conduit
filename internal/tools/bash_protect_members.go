@@ -8,6 +8,7 @@ import (
 
 	"conduit/internal/camera/detections"
 	"conduit/internal/config"
+	"conduit/internal/house"
 	"conduit/internal/sandbox"
 )
 
@@ -44,6 +45,9 @@ func deniedTreeDenial(command, cwd string) string {
 		}
 		if filepath.Base(t) == detections.DirName {
 			why = "the command names the pictures of the cameras' detections, which the agent may not read or change"
+		}
+		if filepath.Base(t) == house.DirName {
+			why = "the command names the owner's house plans, which the agent may not read or change"
 		}
 		spellings := []string{t, filepath.Base(filepath.Dir(t)) + "/" + filepath.Base(t)}
 		if real, err := sandbox.Canonicalize(t); err == nil && real != t {

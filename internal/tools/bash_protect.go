@@ -382,7 +382,7 @@ func configAcceptDenial(command string) string {
 	}
 	// A test notification reaches the owner's phone and removing a
 	// device stops them (docs/push.md): the owner's steps.
-	for _, c := range []string{"push test", "push remove"} {
+	for _, c := range []string{"push test", "push remove", "house import", "house remove"} {
 		if strings.Contains(words, " "+c+" ") {
 			return "`conduit " + c + "` reaches or changes the owner's phones and only the owner may run it"
 		}

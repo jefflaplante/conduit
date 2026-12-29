@@ -209,6 +209,8 @@ func TestProtectedPathDenial_ConfigAccept(t *testing.T) {
 		"conduit chain approve file-mail --yes",
 		"conduit push test pd_0123",
 		`./bin/conduit "push" remove pd_0123`,
+		"conduit house import plan.json",
+		`./bin/conduit "house" remove home`,
 		`./bin/conduit "chain" revoke file-mail`,
 		"conduit install quarantine --apply --yes",
 		"./bin/conduit install restore 20260101T000000Z --apply",

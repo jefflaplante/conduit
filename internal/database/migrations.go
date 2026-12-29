@@ -521,6 +521,14 @@ func GetMigrations() []Migration {
 			Name:    "create_camera_detections",
 			Func:    addCameraDetections,
 		},
+		{
+			// Where the home devices are in the owner's house plans
+			// (internal/house). 36 is reserved. Additive and replay-safe;
+			// applied by its own schema_migrations row.
+			Version: 37,
+			Name:    "create_house_placements",
+			Func:    addHousePlacements,
+		},
 	}
 }
 

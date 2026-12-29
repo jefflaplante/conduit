@@ -15,6 +15,7 @@ import (
 	"conduit/internal/backup"
 	"conduit/internal/backup/statedir"
 	"conduit/internal/config"
+	"conduit/internal/house"
 	"conduit/internal/installinv"
 	"conduit/internal/members"
 	"conduit/internal/workspace"
@@ -224,6 +225,7 @@ func installOptions(env *maintenanceEnv) (installinv.Options, []string, error) {
 		owned("logs and audit files", filepath.Join(dd, "logs"))
 		owned("stored images", filepath.Join(dd, "media"))
 		owned("rich-client surface state", filepath.Join(dd, "surface"))
+		owned("house plans", filepath.Join(dd, house.DirName))
 		owned("household members' data", filepath.Join(dd, "members"))
 		owned("plugins' private data", filepath.Join(dd, config.PluginDataDirName))
 		owned("data directory layout", filepath.Join(dd, "data"), filepath.Join(dd, "workspace"))
