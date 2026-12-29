@@ -1,0 +1,89 @@
+# What members have, and what stays yours
+
+Every feature you have as the owner, and where a household member stands.
+[household-setup.md](household-setup.md) says how to switch things on.
+
+- **Yes**: a member has it, on their own data. A switch is named where you
+  have to turn one on.
+- **To build**: planned; until then a member does not have it.
+- **Yours**: stays with you, for the reason given.
+
+Guests have less: chat, the web and what you share with them, never memory,
+plugins, cameras or reminders.
+
+## In a conversation
+
+| Feature | Member | How, or why not |
+|---|---|---|
+| Chat in Aegis, Telegram and the terminal | Yes | Their own conversations; nobody else opens them, and they open nobody else's |
+| Threads: names, archive, search, summaries of old ones | Yes | Their own list, the same on all their devices |
+| Writing while a reply runs, stopping it, following it on another device | Yes | |
+| Waiting notice when the model server is busy | Yes | One queue for everyone, fair by person |
+| Photos in Telegram | Yes | Described by the vision model if theirs cannot see pictures |
+| Photos in Aegis | To build | `POST /api/media` takes your token only |
+| Making a picture look closer (`Image`) | To build | Their own pictures only, never a file path |
+| Voice: speaking and listening in Aegis | To build | The voice endpoints take your token only |
+| `/new`, `/stop`, `/context`, `/goodbye` | Yes | |
+| `/model` | To build | Among the models you allow them |
+| `/provider`, `/cost`, `/status` | Yours | They show or change the whole gateway |
+| Topics (`/topic`, `/home`) | To build | In Telegram and the terminal; in Aegis threads do this |
+| Approving what the assistant asks | Yes | Their own prompts only |
+| Personality (`SOUL.md`) | Yours | Members get the same personality; they cannot change it |
+
+## Memory
+
+| Feature | Member | How, or why not |
+|---|---|---|
+| Notes, profile, remembered facts | Yes | `--memory on`; files only they reach |
+| Search over their own notes and conversations, by meaning too | Yes | |
+| Long conversations summed up, the nightly tidy-up, notes after a conversation | Yes | `/reflection off` stops the last |
+| Your workspace, your memory, your conversations | Yours | Other people's data |
+
+## Reminders and messages
+
+| Feature | Member | How, or why not |
+|---|---|---|
+| Reminders and recurring tasks (`Cron`) | To build | Their own jobs with a limit; the result goes to their own chats |
+| Shell jobs in the system crontab | Yours | They run as the server's user |
+| Heartbeat (`HEARTBEAT.md`), MQTT event rules | Yours | They watch the house and the server for you |
+| Push notifications | To build | To their own devices |
+| Focus timer | To build | With push: its Live Activity uses the same keys |
+| Messages to the household (`Relay`), shared notes and lists | Yes | `--sharing on` |
+| Sending as the assistant to any chat (`Message`) | Yours | It writes to other people in your assistant's name |
+| The assistant's own mailbox and Google account | Yours | One mailbox, and it is yours |
+
+## Home screen and house
+
+| Feature | Member | How, or why not |
+|---|---|---|
+| A home screen with their own tiles | Yes | `--home on` |
+| Tiles you share | Yes | Read-only copies |
+| Pages, tile layout and saved views | To build | A member's home has one page |
+| Devices | Yes | The ones you grant, with `conduit member grant` |
+| Locks, alarms, scenes, scripts | Yours | Never granted, on purpose |
+| Cameras, and looking back | Yes | `--cameras on`, `--recordings on` |
+| Raw MQTT | Yours | It reaches every device, past the grants |
+| Tools that run on a phone (`Device`) | Yours | The assistant would act on a device through whoever declared it; no use for it yet |
+
+## Plugins
+
+| Feature | Member | How, or why not |
+|---|---|---|
+| Their own copy of a plugin: tools, tiles, sheets, timers | Yes | `"members": "own"` and `--plugins` |
+| Phone data for it: training, food, health | Yes | |
+| Photos into a plugin | To build | With photos in Aegis |
+| Signing in to an outside service | Yes | `/plugins signin` |
+| One plugin reading another | Yes | Among their own |
+| Adding, changing or reloading plugins | Yours | A plugin is a program on your server |
+
+## Tools for running things
+
+| Feature | Member | Why |
+|---|---|---|
+| `Bash`, `Read`, `Write`, `Edit`, `Find`, `Glob`, `Code` | Yours | They reach your files as the server's user |
+| `Ssh`, `Kubernetes`, `Datadog`, `PagerDuty`, `Sre`, `UniFi` | Yours | Your systems and your credentials |
+| Skills, `Chain` | Yours | They run your programs and tools |
+| Sub-agents (`SessionsSpawn` and the like) | Yours | Several turns at once; a member has one at a time so that nobody holds the model server |
+| `Gateway`, `/config`, `conduit` commands, the tool policy | Yours | The gateway's settings |
+| `Context`, `DebugLog`, status and housekeeping pages | Yours | They show the server and everyone's use of it |
+| Adding people, their limits and switches | Yours | |
