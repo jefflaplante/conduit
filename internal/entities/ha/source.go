@@ -78,6 +78,8 @@ type Source struct {
 	// other parts (a battery sensor, a keypad button) count as security
 	// devices (entities.Entity.OnSecurityDevice).
 	securityDevices   map[string]bool
+	doorSensor        map[string]string // door button -> its position sensor (doors.go)
+	sensorDoor        map[string]string // and back
 	entriesIncomplete bool
 	devicesIncomplete bool
 	devices           map[string]deviceInfo
@@ -155,6 +157,9 @@ type Stats struct {
 	Unresolved int `json:"unresolved"`
 	// NoState: in the entity registry, eligible, but HA reported no state.
 	NoState int `json:"no_state"`
+	// OtherKind: buttons that are no UniFi Access door, and that system's
+	// switches for every door at once.
+	OtherKind int `json:"other_kind"`
 	// OtherDomain: states in the last full dump outside the configured
 	// domains.
 	OtherDomain int `json:"other_domain"`
@@ -324,7 +329,7 @@ func (s *Source) SetRegistries(r Registries) error {
 		if i == maxEntries {
 			break
 		}
-		if d := entities.DomainOf(e.EntityID); e.DeviceID != "" && (d == entities.DomainLock || d == entities.DomainAlarm) {
+		if d := entities.DomainOf(e.EntityID); e.DeviceID != "" && (d == entities.DomainLock || d == entities.DomainAlarm || isDoor(e)) {
 			s.securityDevices[e.DeviceID] = true
 		}
 	}
@@ -336,6 +341,7 @@ func (s *Source) SetRegistries(r Registries) error {
 			s.entries[e.EntityID] = e
 		}
 	}
+	s.joinDoors()
 	s.areas = map[string]string{}
 	for _, a := range r.Areas {
 		if len(s.areas) == maxAreas {
@@ -447,6 +453,11 @@ func (s *Source) HandleStates(evs []StateEvent) error {
 		}
 		prev, known := s.views[id]
 		_, isTaken := s.taken[id]
+		if door, ok := s.sensorDoor[id]; ok {
+			if _, shown := s.taken[door]; shown {
+				touched[door] = true // its state is this sensor's
+			}
+		}
 		if ev.Removed {
 			if !known {
 				continue

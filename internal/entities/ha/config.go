@@ -39,12 +39,13 @@ const (
 // sensors, then scenes, scripts and automations (home contract v1.5, v1.9; after the binary
 // sensors, so they never displace a door or motion sensor, and before the
 // sensors, so thousands of readings do not starve them), then sensors.
+// A button is taken only when it is a UniFi Access door (doors.go).
 // Config.Domains can narrow it, never widen it; an empty Config.Domains
 // takes all of them.
 var Domains = []string{
 	entities.DomainLight, entities.DomainSwitch, entities.DomainFan, entities.DomainCover,
 	entities.DomainLock, entities.DomainClimate, entities.DomainAlarm,
-	entities.DomainBinarySensor, entities.DomainScene, entities.DomainScript, entities.DomainAutomation,
+	entities.DomainBinarySensor, entities.DomainButton, entities.DomainScene, entities.DomainScript, entities.DomainAutomation,
 	entities.DomainSensor,
 }
 

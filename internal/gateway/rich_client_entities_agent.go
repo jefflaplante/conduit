@@ -118,6 +118,10 @@ func (g *Gateway) homeExecute(ctx context.Context, p entities.Prepared, caller t
 		g.auditAgentEntity(p.Command.Entity, p.Command.Action, string(p.Tier), "refused_unapproved", p.Command.Action+" without an approval in an interactive turn", caller)
 		return entities.Result{Code: entities.CodeDenied, Error: "a scene, script or automation is operated only after the owner approves it in a live conversation; nothing was sent"}
 	}
+	if entities.AlwaysLocked(entities.DomainOf(p.Command.Entity)) && !(caller.Approved && caller.Interactive) {
+		g.auditAgentEntity(p.Command.Entity, p.Command.Action, string(p.Tier), "refused_unapproved", p.Command.Action+" without an approval in an interactive turn", caller)
+		return entities.Result{Code: entities.CodeDenied, Error: "a lock, a door or an alarm panel is operated only after the owner approves it in a live conversation; nothing was sent"}
+	}
 	if g.draining() {
 		g.auditAgentEntity(p.Command.Entity, p.Command.Action, string(p.Tier), "draining", "", caller)
 		return entities.Result{Code: entities.CodeUnavailable, Error: "the gateway is restarting; nothing was sent"}

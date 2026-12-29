@@ -64,7 +64,7 @@ type RateConfig struct {
 var DefaultTiers = TierLists{
 	Direct:  []string{DomainLight, DomainSwitch, DomainFan, DomainMediaPlayer},
 	Confirm: []string{DomainCover, DomainClimate, DomainValve},
-	Locked:  []string{DomainLock, DomainAlarm},
+	Locked:  []string{DomainLock, DomainAlarm, DomainButton},
 }
 
 // DefaultRate is used for any rate field left at zero.
@@ -72,7 +72,11 @@ var DefaultRate = RateConfig{PerEntityBurst: 5, PerEntityPerMinute: 60, GlobalBu
 
 // alwaysLocked are the domains no configuration can weaken. This is a code
 // rule, not a default.
-var alwaysLocked = map[string]bool{DomainLock: true, DomainAlarm: true}
+var alwaysLocked = map[string]bool{DomainLock: true, DomainAlarm: true, DomainButton: true}
+
+// AlwaysLocked reports whether every command to domain is that of a lock:
+// a lock, an alarm panel, the unlock button of a door.
+func AlwaysLocked(domain string) bool { return alwaysLocked[domain] }
 
 // confirmByDefault are the domains that are confirm when no tier list
 // names them, whether or not their source can command them: what a scene,
@@ -84,7 +88,7 @@ var alwaysLocked = map[string]bool{DomainLock: true, DomainAlarm: true}
 var confirmByDefault = map[string]bool{DomainScene: true, DomainScript: true, DomainAutomation: true}
 
 // NeverGrantable reports whether entities of domain may never be granted
-// to a household member (multi-user design 6.4): locks and alarm panels
+// to a household member (multi-user design 6.4): locks, doors and alarm panels
 // (always locked) and scenes, scripts and automations (what they do is opaque to the
 // gateway). It is a code rule: the members registry refuses such a grant
 // when it is written and when it is loaded, and the gateway checks it
@@ -108,13 +112,13 @@ type Policy struct {
 // NewPolicy validates cfg. The rules it enforces:
 //
 //   - A domain may appear in at most one tier list.
-//   - lock and alarm_control_panel may only be listed as locked; listing
+//   - lock, alarm_control_panel and button (a door) may only be listed as locked; listing
 //     them under direct or confirm is an error. Omitting them changes
 //     nothing: they are locked regardless.
 //   - sensor and binary_sensor may not be listed: they are never
 //     controllable, so a tier would mean nothing.
-//   - A per-entity override needs a valid id and a valid tier. For lock and
-//     alarm_control_panel entities the only allowed override is locked (it
+//   - A per-entity override needs a valid id and a valid tier. For those
+//     entities the only allowed override is locked (it
 //     can never be weakened). For sensor and binary_sensor no override is
 //     allowed. For every other domain any tier is allowed, weaker or
 //     stricter than the domain's.

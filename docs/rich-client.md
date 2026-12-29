@@ -1292,7 +1292,7 @@ nothing is built and the gateway behaves exactly as without the feature.
 | `zigbee2mqtt` | The zigbee2mqtt source. `base_topic` (default `zigbee2mqtt`, no wildcards), `max_devices_bytes` (cap on the retained `bridge/devices` list, 0 = 8 MiB), optional `name` and `priority` (when two sources report one id, the higher priority wins). Absent or `null`: no zigbee2mqtt source, mappings only. |
 | `mappings` | Plain MQTT topics turned into read-only sensors: `id` (`sensor.*` or `binary_sensor.*`), `name`, `topic` (one exact topic), `path` (dot path into a JSON payload; empty = the whole payload), `unit`, `device_class`, `binary` (`on`/`off` values, required for `binary_sensor`), `area` (optional room name sent with the entity, cleaned like a name), `stale_after` (a Go duration; after it without a message the sensor shows unavailable). At most 500. |
 | `home_assistant` | The Home Assistant source: see "Home Assistant" below. |
-| `control.tiers` | Which domains are `direct` (a tap acts at once), `confirm` (every tap asks first) or `locked` (asks first, and only entities on `allow` can be controlled at all). A list given replaces that tier's default (`direct`: light, switch, fan, media_player; `confirm`: cover, climate, valve; `locked`: lock, alarm_control_panel). `scene`, `script` and `automation` are in no default list and are `confirm` whenever no list names them, so replacing the `confirm` list does not weaken them; name them under `direct` or `locked` to change that (see "Scenes and scripts"). `lock` and `alarm_control_panel` are always locked: listing them anywhere else is a startup error. Sensors take no tier. |
+| `control.tiers` | Which domains are `direct` (a tap acts at once), `confirm` (every tap asks first) or `locked` (asks first, and only entities on `allow` can be controlled at all). A list given replaces that tier's default (`direct`: light, switch, fan, media_player; `confirm`: cover, climate, valve; `locked`: lock, alarm_control_panel, button). `scene`, `script` and `automation` are in no default list and are `confirm` whenever no list names them, so replacing the `confirm` list does not weaken them; name them under `direct` or `locked` to change that (see "Scenes and scripts"). `lock`, `alarm_control_panel` and `button` (a UniFi Access door, see "UniFi Access doors") are always locked: listing them anywhere else is a startup error. Sensors take no tier. |
 | `control.entities` | Per-entity tier overrides, weaker or stricter, except that locks and alarms can only be `locked`. |
 | `control.allow` | Locked-tier entities that may be controlled (still with a confirmation; an alarm's disarm also asks for its code). |
 | `control.rate` | Command limits, per entity and for all entities together (defaults shown). Confirmation requests are limited separately per connection. |
@@ -1628,7 +1628,7 @@ otherwise). Checks, in order:
 | Action or value does not suit the device | `invalid` |
 | Confirm needed, rate limits | see below |
 | Publish failed | `failed` |
-| No answer within 3 seconds (Home Assistant: 5, 9 for a scene, 20 for a lock, cover, alarm panel or thermostat, 40 for a thermostat mode and temperature change: see "Home Assistant") | `unavailable`, "No answer in time; it may still have gone through.", with `"no_answer": true` (v1.6), audited `timeout_unknown` |
+| No answer within 3 seconds (Home Assistant: 5, 9 for a scene, 20 for a lock, door, cover, alarm panel or thermostat, 40 for a thermostat mode and temperature change: see "Home Assistant") | `unavailable`, "No answer in time; it may still have gone through.", with `"no_answer": true` (v1.6), audited `timeout_unknown` |
 
 `no_answer` (contract v1.6) is `true` only on that last row: the outcome is
 unknown and the device may still act. It is only ever sent with `ok: false`
@@ -1934,10 +1934,10 @@ and calls its services for commands (`internal/entities/ha` decides,
 | `token` | A Home Assistant long-lived access token. Write `${HA_TOKEN}` and put the value in the environment or `secrets_file`. Required when enabled. The gateway never writes the config file from its parsed copy, so the file keeps exactly what you wrote; a token equal to the redaction marker `[redacted]` is a startup error. |
 | `ca_file` | Extra PEM CA for a Home Assistant with a private CA. Certificates are always verified. |
 | `zigbee` | `zigbee2mqtt` (default): entities of devices Home Assistant discovered from zigbee2mqtt are skipped, so the zigbee2mqtt source stays their command path and no Zigbee device appears twice. `home_assistant`: they are taken; only allowed without `home.zigbee2mqtt` (both would show every Zigbee device twice, under two ids; startup fails naming both keys). |
-| `domains` | Narrows the domains taken (default: all of light, switch, fan, cover, lock, climate, alarm_control_panel, binary_sensor, scene, script, sensor). |
+| `domains` | Narrows the domains taken (default: all of light, switch, fan, cover, lock, climate, alarm_control_panel, binary_sensor, button (UniFi Access doors only), scene, script, automation, sensor). |
 | `exclude` | Entity id globs (`a-z 0-9 _ . *`) never taken. |
 | `include_diagnostic` | Also take `entity_category: diagnostic` entities. |
-| `max_entities` | At most this many entities (default 2000, at most 4000), taken in domain order (light, switch, fan, cover, lock, climate, alarm_control_panel, binary_sensor, scene, script, sensor), then by id. |
+| `max_entities` | At most this many entities (default 2000, at most 4000), taken in domain order (light, switch, fan, cover, lock, climate, alarm_control_panel, binary_sensor, button, scene, script, automation, sensor), then by id. |
 | `read_only` | Show states only: the source is built without a command path, so every Home Assistant entity is `controllable: false`. |
 | `priority`, `name` | Registry priority and source name. With `priority` 0 (the default) the source ranks below the MQTT sources, so an id both report keeps zigbee2mqtt or a mapping as its command path. |
 
@@ -2096,6 +2096,48 @@ the lists hold only entities the gateway itself takes. Only clients that
 show the owner's house view are sent them ("House view" below). Home
 Assistant tells configurations to administrators only: with another token
 the gateway logs that once and the automations have no lists.
+
+##### UniFi Access doors
+
+Home Assistant's `unifi_access` integration has no lock entity. A door is a
+button that lets the door open for the time set in UniFi Access, and a
+binary sensor for its position. The gateway takes that button as the door
+(home contract v1.10):
+
+| | |
+|---|---|
+| `id`, `domain` | the button's (`button.*`), `button` |
+| `name` | the door's, or the owner's own name for the button |
+| `state` | `open`, `closed`, or `unknown` without a sensor that can be read. Never `locked`: Home Assistant does not know |
+| `capabilities` | `unlock` |
+
+`unlock` presses the button once (`button.press`, `entity_id` alone). It is
+the only action, and nothing is predicted: an `ok` says that Home Assistant
+took the press. A client says "Unlock sent" and then shows the state.
+
+A door is treated as a lock, in code: tier `locked` whatever the
+configuration says (naming `button` in a weaker tier is a startup error),
+controllable only when its id is in `control.allow`, a confirmation for
+every tap, never granted to a household member, and for the agent only with
+the owner's approval in a live conversation. The policy class is
+`home.button.unlock`.
+
+No other button is taken: which one is a door goes by the entity registry
+(platform, unique id and device), never by a name, and a button the
+registry does not list is not one. The integration's switches for
+evacuation and lockdown, which open or lock every door at once, are not
+taken either, nor are its lock rules. A door's position sensor stays an
+entity of its own, but the house view's picker offers the door only.
+
+Upgrade note: a `home_assistant.domains` that is set needs `button` for
+doors. The evacuation and lockdown switches were ordinary switches before
+and are gone. A client that does not know the domain draws a door
+read-only.
+
+A `cover` carries its `device_class` as an attribute from v1.10 on
+(`garage`, `gate`, `blind`...), when Home Assistant gives one: a client
+tells a garage door from a blind by it. Before that it had only the id to
+go by.
 
 ### Icons
 
@@ -5201,7 +5243,7 @@ definition):
 
 | Device | Security |
 |---|---|
-| `lock`, `alarm_control_panel` (never grantable at all), `camera`, `siren`, `device_tracker`, `person` | always |
+| `lock`, `alarm_control_panel`, `button` (never grantable at all), `camera`, `siren`, `device_tracker`, `person` | always |
 | `cover` | class `garage`, `gate`, `door`, any other class not listed below (e.g. `damper`), or no class; **not** `awning`, `blind`, `curtain`, `shade`, `shutter`, `window` |
 | `binary_sensor` | class `door`, `window`, `garage_door`, `opening`, `lock`, `motion`, `occupancy`, `presence`, `tamper`, `safety`, `vibration`, a class Home Assistant does not define, or no class; **not** `moisture`, `battery`, `connectivity`, `plug`, `light`, `problem`, `smoke`, `gas` and the other defined classes |
 | `sensor`, `event`, `button` | when it belongs to a device that also has a lock or alarm panel entity in Home Assistant's entity registry (a lock's battery level); otherwise not |

@@ -523,6 +523,11 @@ func (g *Gateway) handleHouseEntities(client *Client, msg *protocol.HouseEntitie
 	query := strings.ToLower(strings.TrimSpace(msg.Query))
 	all := g.houseCameraEntities(context.Background(), client)
 	for _, e := range g.HomeList(entities.Filter{}) {
+		if e.PartOf != "" {
+			if _, whole := g.homeEntities.reg.Get(e.PartOf); whole {
+				continue // a door's sensor: the door shows it
+			}
+		}
 		if !entities.Opaque(e.Domain) {
 			all = append(all, protocol.HouseEntity{ID: e.ID, Name: e.Name, Domain: e.Domain, Area: e.Area, Controllable: e.Controllable})
 		}

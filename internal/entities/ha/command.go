@@ -223,6 +223,10 @@ func compile(id string, t target, c entities.Command) ([]serviceCall, error) {
 		case c.Action == entities.ActionUnlock && noValue:
 			return one("unlock")
 		}
+	case entities.DomainButton:
+		if c.Action == entities.ActionUnlock && noValue {
+			return one("press")
+		}
 	case entities.DomainClimate:
 		return compileClimate(id, t, c)
 	case entities.DomainAlarm:

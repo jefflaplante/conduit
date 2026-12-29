@@ -26,7 +26,7 @@ type view struct {
 	friendly string
 	spec     spec
 	// class is the state's device_class, whatever the domain (covers
-	// included), for entities.Entity.DeviceClass; never an attribute.
+	// included), for entities.Entity.DeviceClass.
 	class string
 }
 
@@ -142,6 +142,11 @@ func parse(domain, s string, a map[string]any) (string, map[string]any, bool) {
 	if domain == entities.DomainScene {
 		return parseScene(s)
 	}
+	if domain == entities.DomainButton {
+		// The time of the last press, unknown before the first: nothing
+		// about the door, whose state is its sensor's (doors.go).
+		return entities.StateUnknown, map[string]any{}, s != "" && s != "unavailable"
+	}
 	if s == "" || s == "unavailable" || s == entities.StateUnknown {
 		return "", nil, false
 	}
@@ -177,6 +182,7 @@ func parse(domain, s string, a map[string]any) (string, map[string]any, bool) {
 		if p, ok := number(a, "current_position"); ok && p >= 0 && p <= 100 {
 			attrs["position"] = math.Round(p)
 		}
+		addClass(attrs, a) // a garage door is not a blind (contract v1.10)
 	case entities.DomainLock:
 		m, ok := lockStates[s]
 		if !ok {
@@ -362,6 +368,9 @@ func specOf(domain string, a map[string]any) (spec, []string) {
 	case entities.DomainLock:
 		sp.settable = true
 		caps = append(caps, entities.CapLock)
+	case entities.DomainButton:
+		sp.settable = true
+		caps = append(caps, entities.CapUnlock)
 	case entities.DomainClimate:
 		for _, m := range strList(a, "hvac_modes") {
 			if slices.Contains(contractModes, m) && !slices.Contains(sp.modes, m) {
