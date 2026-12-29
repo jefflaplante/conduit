@@ -84,6 +84,8 @@ type HouseState struct {
 	Placements []house.Placement `json:"placements"`
 	// Editable: this connection may place devices.
 	Editable bool `json:"editable"`
+	// Shows: the gateway keeps what a device is drawn as (Placement.Shows).
+	Shows bool `json:"shows"`
 	// Automations are the owner's Home Assistant automations. Relations
 	// says whether Home Assistant told what starts them and what they act
 	// on; without it both lists are empty.

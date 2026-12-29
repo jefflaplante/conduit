@@ -135,7 +135,27 @@ func TestHousePlacementsReachTheOtherDevices(t *testing.T) {
 		t.Fatalf("an old client was told: %v", got)
 	}
 
+	// What it is drawn as goes to the others, and stays when an app that
+	// does not know it moves the device.
+	at.Shows = house.ShowsSwitch
+	if f := placeIn(t, eh.gw, mac, at); f["placed"].(map[string]interface{})["shows"] != "switch" {
+		t.Fatalf("shows = %v", f)
+	}
+	if f := nextOfType(t, phone, "house_changed"); f["placed"].(map[string]interface{})["shows"] != "switch" {
+		t.Fatalf("change = %v", f)
+	}
+	at.Shows, at.Label = "", "Lamp"
+	if f := placeIn(t, eh.gw, phone, at); f["placed"].(map[string]interface{})["shows"] != "switch" {
+		t.Fatalf("an older app's move lost it: %v", f)
+	}
+	nextOfType(t, mac, "house_changed")
+
 	// Refusals change nothing.
+	odd := at
+	odd.Shows = "toaster"
+	if f := placeIn(t, eh.gw, mac, odd); f["ok"] != false || f["code"] != "invalid_request" {
+		t.Fatalf("odd: %v", f)
+	}
 	outside := at
 	outside.X = 1e9
 	scene := at
@@ -152,7 +172,7 @@ func TestHousePlacementsReachTheOtherDevices(t *testing.T) {
 	}
 
 	eh.gw.handleHouseUnplace(context.Background(), mac, &protocol.HouseUnplace{RequestID: "u", Entity: "switch.desk_lamp"})
-	if f := nextOfType(t, mac, "house_result"); f["ok"] != true || f["rev"] != float64(2) {
+	if f := nextOfType(t, mac, "house_result"); f["ok"] != true || f["rev"] != float64(4) {
 		t.Fatalf("unplace = %v", f)
 	}
 	if f := nextOfType(t, phone, "house_changed"); f["removed"] != "switch.desk_lamp" {

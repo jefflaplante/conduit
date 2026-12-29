@@ -14,6 +14,12 @@ const MaxPlacements = 500
 // MaxLabel is the length of a placement's label, in bytes.
 const MaxLabel = 80
 
+// What a placed device is drawn as.
+const (
+	ShowsLight  = "light"
+	ShowsSwitch = "switch"
+)
+
 // Errors of a placement.
 var (
 	ErrFull      = fmt.Errorf("a house holds at most %d devices", MaxPlacements)
@@ -33,12 +39,17 @@ type Placement struct {
 	Z      float64 `json:"z"`
 	Room   string  `json:"room,omitempty"`
 	Label  string  `json:"label,omitempty"`
+	// Shows is what the device is drawn as: ShowsLight, ShowsSwitch, or ""
+	// for not said (a client that does not know it, too: what was said
+	// before then stays). It is drawing only; commands and tiers follow the
+	// entity.
+	Shows string `json:"shows,omitempty"`
 
 	DX *float64 `json:"dx,omitempty"`
 	DY *float64 `json:"dy,omitempty"`
 }
 
-// Store keeps the placements in gateway.db (migration 37).
+// Store keeps the placements in gateway.db (migrations 37 and 38).
 type Store struct {
 	db  *sql.DB
 	now func() time.Time
@@ -51,7 +62,7 @@ func NewStore(db *sql.DB) *Store { return &Store{db: db, now: time.Now} }
 // revision.
 func (s *Store) All(ctx context.Context) (map[string]map[string]Placement, map[string]int64, error) {
 	placed, revs := map[string]map[string]Placement{}, map[string]int64{}
-	rows, err := s.db.QueryContext(ctx, `SELECT house, entity, floor, x, y, z, room, dx, dy, label FROM house_placements`)
+	rows, err := s.db.QueryContext(ctx, `SELECT house, entity, floor, x, y, z, room, dx, dy, label, shows FROM house_placements`)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -59,7 +70,7 @@ func (s *Store) All(ctx context.Context) (map[string]map[string]Placement, map[s
 	for rows.Next() {
 		var id string
 		var p Placement
-		if err := rows.Scan(&id, &p.Entity, &p.Floor, &p.X, &p.Y, &p.Z, &p.Room, &p.DX, &p.DY, &p.Label); err != nil {
+		if err := rows.Scan(&id, &p.Entity, &p.Floor, &p.X, &p.Y, &p.Z, &p.Room, &p.DX, &p.DY, &p.Label, &p.Shows); err != nil {
 			return nil, nil, err
 		}
 		if placed[id] == nil {
@@ -97,11 +108,11 @@ func (s *Store) Put(ctx context.Context, house string, p Placement) (int64, erro
 		if others >= MaxPlacements {
 			return ErrFull
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO house_placements (house, entity, floor, x, y, z, room, dx, dy, label, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		_, err := tx.ExecContext(ctx, `INSERT INTO house_placements (house, entity, floor, x, y, z, room, dx, dy, label, shows, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT(house, entity) DO UPDATE SET floor = excluded.floor, x = excluded.x, y = excluded.y, z = excluded.z,
-			room = excluded.room, dx = excluded.dx, dy = excluded.dy, label = excluded.label, updated_at = excluded.updated_at`,
-			house, p.Entity, p.Floor, p.X, p.Y, p.Z, p.Room, p.DX, p.DY, p.Label, s.now().UnixMilli())
+			room = excluded.room, dx = excluded.dx, dy = excluded.dy, label = excluded.label, shows = excluded.shows, updated_at = excluded.updated_at`,
+			house, p.Entity, p.Floor, p.X, p.Y, p.Z, p.Room, p.DX, p.DY, p.Label, p.Shows, s.now().UnixMilli())
 		return err
 	})
 }
@@ -149,6 +160,8 @@ func (p *Plan) Check(at Placement) (Placement, error) {
 		return fail("the plan has no such floor")
 	case !cleanText(at.Label, MaxLabel):
 		return fail("the label is too long or holds control characters")
+	case at.Shows != "" && at.Shows != ShowsLight && at.Shows != ShowsSwitch:
+		return fail("a device shows as light or as switch")
 	}
 	if at.Room == "" {
 		r, ok := p.RoomAt(at.Floor, at.X, at.Y)

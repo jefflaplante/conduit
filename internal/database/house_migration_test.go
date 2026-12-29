@@ -25,3 +25,37 @@ func TestMigration37_HousePlacements(t *testing.T) {
 		t.Fatalf("replay lost rows: %d %v", n, err)
 	}
 }
+
+// Migration 38 adds what a device is drawn as to rows that are there, and
+// replays over it.
+func TestMigration38_HousePlacementShows(t *testing.T) {
+	db := openDBAtVersion(t, 22)
+	if err := RunMigrations(db); err != nil {
+		t.Fatal(err)
+	}
+	// As migration 37 left it, with a device in it.
+	for _, stmt := range []string{
+		`ALTER TABLE house_placements DROP COLUMN shows`,
+		`DELETE FROM schema_migrations WHERE version = 38`,
+		`INSERT INTO house_placements (house, entity, floor, x, y, z, label, updated_at) VALUES ('home', 'switch.a', 'ground', 1, 2, 3, 'Lamp', 4)`,
+	} {
+		if _, err := db.Exec(stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := RunMigrations(db); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`UPDATE house_placements SET shows = 'switch' WHERE shows = ''`); err != nil {
+		t.Fatal(err)
+	}
+	tx, _ := db.Begin()
+	if err := addHousePlacementShows(tx); err != nil {
+		t.Fatal(err)
+	}
+	_ = tx.Commit()
+	var label, shows string
+	if err := db.QueryRow(`SELECT label, shows FROM house_placements`).Scan(&label, &shows); err != nil || label != "Lamp" || shows != "switch" {
+		t.Fatalf("row = %q %q %v", label, shows, err)
+	}
+}

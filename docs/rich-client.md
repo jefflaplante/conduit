@@ -4799,9 +4799,15 @@ may see (sent again when that changes). A client declares it in
 | Client sends | Answer |
 |---|---|
 | `house_get` {request_id, house} | `house_state`, and from then on every change |
-| `house_place` {request_id, house, entity, floor, x, y, z, room, dx, dy, label} | `house_result`; also moves a device |
+| `house_place` {request_id, house, entity, floor, x, y, z, room, dx, dy, label, shows} | `house_result`; also moves a device |
 | `house_unplace` {request_id, house, entity} | `house_result` |
 | `house_entities` {request_id, house, query, after, limit} | `house_entities_list`: entities not placed yet (`id`, `name`, `domain`, `area`, `controllable`), by id, at most `limit` (100, up to 200); `more` says to ask again with `after` = the last id |
+
+`shows` is what a device is drawn as: `light` or `switch`. It is for a
+`switch` that turns a lamp on; without it an app decides by itself. Left out
+of `house_place`, what was stored stays. It changes the drawing only:
+commands, tiers and prompts follow the entity. A gateway that keeps it says
+`shows: true` in `house_state`.
 
 `house_state` holds `plan` (the plan route's ETag without quotes; absent
 without a plan), `rev`, `placements`, `editable` (this connection may place
