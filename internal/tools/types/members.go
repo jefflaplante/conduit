@@ -49,7 +49,27 @@ type MemberView struct {
 	Brain    BrainService
 	Notes    NotesService
 	Messages MemberMessageSearcher
+	Meaning  MemberMeaningSearcher
 }
+
+// MemberMeaningSearcher searches one member's own notes, facts and messages
+// by meaning. Nil when the gateway does not offer it.
+type MemberMeaningSearcher interface {
+	SearchByMeaning(ctx context.Context, query string, limit int) (MemberMeaningHits, error)
+}
+
+// MemberMeaningHits are the nearest things of each kind, best first, and
+// the configured weights for merging them with those of the word search.
+type MemberMeaningHits struct {
+	WordWeight, MeaningWeight float64
+
+	Notes    []MemberMeaningNote
+	Facts    []*BrainEntry
+	Messages []MemberMessage
+}
+
+// MemberMeaningNote is the passage of a note that is near the query.
+type MemberMeaningNote struct{ Name, Text string }
 
 // MemberStores resolves member stores. The gateway implements it; it
 // refuses (nil fields) a member who is not registered and active.
@@ -85,6 +105,7 @@ func (s *ToolServices) For(p principal.Principal) *ToolServices {
 	}
 	v := s.Members.For(p)
 	out.Brain, out.Notes, out.MemberMessages = v.Brain, v.Notes, v.Messages
+	out.MemberMeaning = v.Meaning
 	return out
 }
 

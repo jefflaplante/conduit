@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"sort"
 	"strings"
 
 	"conduit/internal/principal"
@@ -43,6 +44,14 @@ func (t *MemorySearchTool) executeMember(ctx context.Context, p principal.Princi
 		limit = memberSearchMax
 	}
 	svc := t.services.For(p)
+	// Without it, or when it fails, the word search answers alone.
+	var near types.MemberMeaningHits
+	if svc.MemberMeaning != nil {
+		near, _ = svc.MemberMeaning.SearchByMeaning(ctx, query, limit)
+	}
+	merge := func(words, meaning []memberSearchResult) []memberSearchResult {
+		return mergeMemberResults(words, meaning, near.WordWeight, near.MeaningWeight, limit)
+	}
 	var out []memberSearchResult
 	var failed []string
 
@@ -51,31 +60,43 @@ func (t *MemorySearchTool) executeMember(ctx context.Context, p principal.Princi
 		if err != nil {
 			failed = append(failed, "notes")
 		}
+		var words, meaning []memberSearchResult
 		for _, h := range hits {
-			out = append(out, memberSearchResult{Source: "note", Name: h.Name, Content: h.Snippet, Score: float64(h.Matches)})
+			words = append(words, memberSearchResult{Source: "note", Name: h.Name, Content: h.Snippet, Score: float64(h.Matches)})
 		}
+		for _, h := range near.Notes {
+			meaning = append(meaning, memberSearchResult{Source: "note", Name: h.Name, Content: h.Text})
+		}
+		out = append(out, merge(words, meaning)...)
 	}
 	if svc.Brain != nil {
 		entries, err := svc.Brain.Recall(ctx, query, limit)
 		if err != nil {
 			failed = append(failed, "memory")
 		}
-		for _, e := range entries {
-			if e == nil {
-				continue
+		facts := func(entries []*types.BrainEntry) (res []memberSearchResult) {
+			for _, e := range entries {
+				if e != nil {
+					res = append(res, memberSearchResult{Source: "memory", Key: e.Key, Content: e.Value, Score: e.Salience})
+				}
 			}
-			out = append(out, memberSearchResult{Source: "memory", Key: e.Key, Content: e.Value, Score: e.Salience})
+			return res
 		}
+		out = append(out, merge(facts(entries), facts(near.Facts))...)
 	}
 	if svc.MemberMessages != nil && toolargs.GetBool(args, "searchSessions", true) {
 		msgs, err := svc.MemberMessages.SearchOwnMessages(ctx, query, limit)
 		if err != nil {
 			failed = append(failed, "conversations")
 		}
-		for _, m := range msgs {
-			out = append(out, memberSearchResult{Source: "conversation", SessionKey: m.SessionKey, Role: m.Role,
-				Content: m.Content, Timestamp: m.Timestamp, Score: m.Score})
+		messages := func(msgs []types.MemberMessage) (res []memberSearchResult) {
+			for _, m := range msgs {
+				res = append(res, memberSearchResult{Source: "conversation", SessionKey: m.SessionKey, Role: m.Role,
+					Content: m.Content, Timestamp: m.Timestamp, Score: m.Score})
+			}
+			return res
 		}
+		out = append(out, merge(messages(msgs), messages(near.Messages))...)
 	}
 	if svc.Notes == nil && svc.Brain == nil && svc.MemberMessages == nil {
 		return &types.ToolResult{Success: false, Error: "memory search is not available for this account right now"}, nil
@@ -86,6 +107,41 @@ func (t *MemorySearchTool) executeMember(ctx context.Context, p principal.Princi
 	}
 	raw, _ := json.Marshal(resp)
 	return &types.ToolResult{Success: true, Content: string(raw)}, nil
+}
+
+// mergeMemberResults merges the results of the word search and the search
+// by meaning over one source by their ranks (as reciprocalRankFusion does
+// for the owner). With nothing from the second it returns words unchanged.
+func mergeMemberResults(words, meaning []memberSearchResult, wordWeight, meaningWeight float64, limit int) []memberSearchResult {
+	if len(meaning) == 0 {
+		return words
+	}
+	type id struct{ name, key, session, role, at, content string }
+	at := map[id]int{}
+	var out []memberSearchResult
+	for i, list := range [][]memberSearchResult{words, meaning} {
+		weight := []float64{wordWeight, meaningWeight}[i]
+		for rank, r := range list {
+			k := id{name: r.Name, key: r.Key, session: r.SessionKey, role: r.Role, at: r.Timestamp}
+			if r.SessionKey != "" {
+				k.content = r.Content
+			}
+			n, ok := at[k]
+			if !ok {
+				n = len(out)
+				at[k] = n
+				r.Score = 0
+				out = append(out, r)
+			}
+			out[n].Score += weight / float64(rrfK+rank+1)
+		}
+	}
+	best := (wordWeight + meaningWeight) / float64(rrfK+1)
+	for i := range out {
+		out[i].Score /= best
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Score > out[j].Score })
+	return out[:min(len(out), limit)]
 }
 
 // MemberDescription implements types.MemberToolDefinition.

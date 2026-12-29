@@ -23,6 +23,7 @@ func principalSessionCond(col string) string {
 
 // PrincipalMessage is one message found by SearchPrincipalMessages.
 type PrincipalMessage struct {
+	ID         string // set by PrincipalMessagesByID only
 	SessionKey string
 	Role       string
 	Content    string
@@ -106,6 +107,69 @@ func (s *Store) searchPrincipalLIKE(ctx context.Context, principalID, query stri
 		out = append(out, m)
 	}
 	return out, rows.Err()
+}
+
+// PrincipalMessageIDs returns the ids of the newest limit messages, of the
+// person or the assistant, in the sessions recorded for member principalID.
+func (s *Store) PrincipalMessageIDs(ctx context.Context, principalID string, limit int) ([]string, error) {
+	if p, err := principal.Parse(principalID); err != nil || !p.IsMember() {
+		return nil, fmt.Errorf("list messages: %q is not a member principal", principalID)
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT m.id FROM messages m JOIN sessions s ON m.session_key = s.key
+		WHERE m.role IN ('user', 'assistant') AND LENGTH(m.content) >= 20 AND `+principalSessionCond("s.context")+`
+		ORDER BY m.rowid DESC LIMIT ?`, principalID, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list messages: %w", err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("scan message id: %w", err)
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
+// PrincipalMessagesByID returns those of the messages ids that are in a
+// session recorded for member principalID; any other id is left out.
+func (s *Store) PrincipalMessagesByID(ctx context.Context, principalID string, ids []string) ([]PrincipalMessage, error) {
+	if p, err := principal.Parse(principalID); err != nil || !p.IsMember() {
+		return nil, fmt.Errorf("read messages: %q is not a member principal", principalID)
+	}
+	var out []PrincipalMessage
+	for len(ids) > 0 {
+		n := min(len(ids), 200)
+		args := make([]any, 0, n+1)
+		for _, id := range ids[:n] {
+			args = append(args, id)
+		}
+		ids = ids[n:]
+		rows, err := s.db.QueryContext(ctx, `
+			SELECT m.id, m.session_key, m.role, m.content, CAST(m.timestamp AS TEXT)
+			FROM messages m JOIN sessions s ON m.session_key = s.key
+			WHERE m.id IN (?`+strings.Repeat(",?", n-1)+`) AND `+principalSessionCond("s.context"), append(args, principalID)...)
+		if err != nil {
+			return nil, fmt.Errorf("read messages: %w", err)
+		}
+		for rows.Next() {
+			var m PrincipalMessage
+			var ts sql.NullString
+			if err := rows.Scan(&m.ID, &m.SessionKey, &m.Role, &m.Content, &ts); err != nil {
+				rows.Close()
+				return nil, fmt.Errorf("scan message: %w", err)
+			}
+			m.Timestamp = ts.String
+			out = append(out, m)
+		}
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }
 
 // ListPrincipalSessionKeys returns the keys of the sessions recorded for

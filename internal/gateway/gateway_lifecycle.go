@@ -530,6 +530,9 @@ func (g *Gateway) Start(ctx context.Context) error {
 		func(ctx context.Context) { g.reflectOnIdleSessions(ctx, 30*time.Minute, 5*time.Minute) },
 		func(ctx context.Context) { g.refreshBeadsPeriodic(ctx, 5*time.Minute) })
 
+	// Members' search by meaning (member_index.go).
+	go g.indexMembersPeriodic(ctx)
+
 	// Start search subsystem: FTS file watcher and periodic safety-net
 	// re-index loop (fsnotify handles real-time .md changes; the periodic
 	// loop catches anything missed plus beads/brain/message re-indexing).

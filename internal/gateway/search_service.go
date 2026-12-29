@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/jefflaplante/vecgo/embedder"
+
 	"conduit/internal/config"
 	"conduit/internal/fts"
 	"conduit/internal/searchdb"
@@ -79,6 +81,11 @@ type SearchService struct {
 	// embedding provider). Nil when vector search is disabled or no
 	// embedder is available.
 	VectorService *vecgoservice.Service
+
+	// Embedder is VectorService's embedder and EmbedProvider the kind of
+	// server behind it ("ollama", "openai").
+	Embedder      embedder.Embedder
+	EmbedProvider string
 
 	// VectorIndexer walks the workspace and embeds files into VectorService.
 	// Started asynchronously from NewSearchService (after an embedder
@@ -218,6 +225,7 @@ func NewSearchService(cfg *config.Config, logger *slog.Logger, sessionStore *ses
 				logger.Warn("failed to initialize vector search, continuing without", "error", vecErr)
 			} else {
 				svc.VectorService = vectorSvc
+				svc.Embedder, svc.EmbedProvider = emb, providerName
 				embedTimeout := time.Duration(cfg.Vector.EmbedTimeout) * time.Second
 				embedPacing := time.Duration(cfg.Vector.EmbedPacing) * time.Second
 				if cfg.Vector.EmbedPacing <= 0 {

@@ -59,7 +59,7 @@ var Rules = []string{
 	"*-wal, *-shm, *-journal beside a database: " + ReasonSidecar,
 	"plugin-data/<name>/**/*.lock, for members too: " + ReasonLock,
 	"gateway.db, brain.db, config file, workspace, skills: " + ReasonElsewhere,
-	"search.db and vector index: " + ReasonDerived,
+	"search.db, vector index and members/<id>/search-index.db: " + ReasonDerived,
 	"*.tar.gz, *.tgz, their .tar.gz.sha256 verification files, .conduit-backup-*.partial and the archive being written: " + ReasonArchive,
 	"<db>.backup.<timestamp>: " + ReasonDBBackup,
 	"symlinks, sockets, devices: " + ReasonIrregular,
@@ -327,7 +327,7 @@ func Scan(opts Options) (*Plan, error) {
 		switch {
 		case elsewhere[path]:
 			reason = ReasonElsewhere
-		case derived[path]:
+		case derived[path], isMemberIndex(rel):
 			reason = ReasonDerived
 		case pluginDataLeft(rel, false):
 			// A loose file beside the plugins' directories is nobody's.
@@ -493,4 +493,11 @@ func DirMode(secret bool, archived fs.FileMode) fs.FileMode {
 		return 0o700
 	}
 	return (archived.Perm() | 0o700) &^ 0o022
+}
+
+// isMemberIndex: rel is a member's search index (internal/memberindex) or a
+// sidecar of it. The gateway builds it again.
+func isMemberIndex(rel string) bool {
+	parts := strings.Split(rel, "/")
+	return len(parts) == 3 && parts[0] == "members" && strings.HasPrefix(parts[2], "search-index.db")
 }

@@ -30,6 +30,19 @@ const memberJobTime = 10 * time.Minute
 // the job does not run and the reason is returned: a disabled member, a
 // reached budget, a model that cannot be used.
 func (g *Gateway) memberJob(ctx context.Context, p principal.Principal, fn func(context.Context, *memoSession) error) error {
+	return g.memberSlot(ctx, func() error {
+		ctx, cancel := ai.WithQueueTimeout(ai.WithBackground(principal.With(ctx, p)), memberJobTime, ai.BackgroundQueueAllowance)
+		defer cancel()
+		sess, err := g.memberCaller(ctx, p)
+		if err != nil {
+			return err
+		}
+		return fn(ctx, sess)
+	})
+}
+
+// memberSlot runs fn once no other background work for members runs.
+func (g *Gateway) memberSlot(ctx context.Context, fn func() error) error {
 	g.memberJobOnce.Do(func() { g.memberJobSlot = make(chan struct{}, 1) })
 	select {
 	case g.memberJobSlot <- struct{}{}:
@@ -37,13 +50,7 @@ func (g *Gateway) memberJob(ctx context.Context, p principal.Principal, fn func(
 		return ctx.Err()
 	}
 	defer func() { <-g.memberJobSlot }()
-	ctx, cancel := ai.WithQueueTimeout(ai.WithBackground(principal.With(ctx, p)), memberJobTime, ai.BackgroundQueueAllowance)
-	defer cancel()
-	sess, err := g.memberCaller(ctx, p)
-	if err != nil {
-		return err
-	}
-	return fn(ctx, sess)
+	return fn()
 }
 
 // memberCaller makes model calls for member p on the model p's turns use.

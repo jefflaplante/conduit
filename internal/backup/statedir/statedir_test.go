@@ -41,6 +41,7 @@ func syntheticDataDir(t *testing.T) string {
 	write(t, filepath.Join(root, "surface", "client-nodes.json"), "{}", 0o600)
 	write(t, filepath.Join(root, "surface", "client-queue.json"), "{}", 0o600)
 	write(t, filepath.Join(root, "members", "m_rex.json"), "{}", 0o600)
+	write(t, filepath.Join(root, "members", "m_ana", "search-index.db"), "x", 0o600)
 	write(t, filepath.Join(root, "authorized_keys"), "ssh-ed25519 AAAA test", 0o600)
 	write(t, filepath.Join(root, "ssh_host_key"), "HOSTKEY", 0o600)
 	write(t, filepath.Join(root, "logs", "policy-decisions.jsonl"), "{}\n", 0o600)
@@ -117,6 +118,7 @@ func TestScan_IncludesEverythingButTheExclusions(t *testing.T) {
 		"gateway.db-wal":                         ReasonSidecar,
 		"gateway.db-shm":                         ReasonSidecar,
 		"gateway.search.db":                      ReasonDerived,
+		"members/m_ana/search-index.db":          ReasonDerived,
 		"members.db-wal":                         ReasonSidecar,
 		"gateway.db.backup.20260101T000000.000Z": ReasonDBBackup,
 	}

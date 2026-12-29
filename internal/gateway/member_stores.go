@@ -11,6 +11,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jefflaplante/vecgo/embedder"
+
 	"conduit/internal/brain"
 	"conduit/internal/config"
 	"conduit/internal/members"
@@ -92,6 +94,10 @@ type memberStores struct {
 	// brainCfg is the gateway's brain config; nil = Brain off for members.
 	brainCfg *config.BrainConfig
 	maxOpen  int
+	// embed makes the embeddings of members' search by meaning; nil = the
+	// word search alone (member_index.go).
+	embed                     embedder.Embedder
+	wordWeight, meaningWeight float64
 
 	mu     sync.Mutex // guards states and closed; never held while opening
 	states map[string]*memberState
@@ -487,6 +493,9 @@ func (s *memberStores) For(p principal.Principal) types.MemberView {
 	}
 	if s.brainCfg != nil {
 		v.Brain = &memberBrain{s: s, p: p}
+	}
+	if s.embed != nil {
+		v.Meaning = &memberMeaning{s: s, p: p}
 	}
 	return v
 }

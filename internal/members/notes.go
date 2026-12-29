@@ -43,10 +43,13 @@ var (
 )
 
 const (
-	notesDir    = "notes"
-	profileFile = "profile.md"
-	noteExt     = ".md"
-	tempPrefix  = ".tmp-"
+	notesDir = "notes"
+	// searchIndexFile (internal/memberindex) is derived from the rest and
+	// bounded by itself: it does not count against MaxStoreBytes.
+	searchIndexFile = "search-index.db"
+	profileFile     = "profile.md"
+	noteExt         = ".md"
+	tempPrefix      = ".tmp-"
 )
 
 var noteNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
@@ -222,7 +225,7 @@ func DirBytes(dir string) (int64, error) {
 		if d.IsDir() && path == filepath.Join(dir, pluginDataDir) {
 			return filepath.SkipDir
 		}
-		if d.Type().IsRegular() {
+		if d.Type().IsRegular() && !strings.HasPrefix(d.Name(), searchIndexFile) {
 			info, err := d.Info()
 			if err != nil {
 				return nil // removed while walking
