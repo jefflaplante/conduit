@@ -2134,6 +2134,19 @@ doors. The evacuation and lockdown switches were ordinary switches before
 and are gone. A client that does not know the domain draws a door
 read-only.
 
+The custom integration `hass-unifi-access` goes by the same platform name.
+There a door is a lock (`lock.*`), and it is taken as one:
+
+| | |
+|---|---|
+| `state` | `locked` or `unlocked`, as Home Assistant has it |
+| `attributes.door` | `open` or `closed` from the door's position sensor; absent when that is not known |
+| `capabilities` | `unlock`, not `lock`: UniFi Access locks the door again by itself, and the integration ignores `lock` |
+
+A client that sees `unlock` without `lock` offers only to unlock, also
+while the door is unlocked. Everything else is as for any lock, and the
+switches of this integration are not taken either.
+
 A `cover` carries its `device_class` as an attribute from v1.10 on
 (`garage`, `gate`, `blind`...), when Home Assistant gives one: a client
 tells a garage door from a blind by it. Before that it had only the id to
