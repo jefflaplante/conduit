@@ -176,6 +176,7 @@ func (g *Gateway) reloadPluginsWith(ctx context.Context, next *config.Config) *P
 	g.pluginsMu.Lock()
 	g.plugins = ps
 	g.pluginsMu.Unlock()
+	g.memberPlugins.noteChange()
 
 	res := &PluginReloadResult{Loaded: []string{}}
 	if g.tools != nil {

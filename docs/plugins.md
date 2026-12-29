@@ -547,8 +547,8 @@ gateway calls the tool once, with `"context": {"origin": "device",
 |--------|--------|------|
 | 200 | | The call succeeded. The body is the plugin's `data` (`{}` when it gave none). |
 | 400 | `invalid_request` | The body is not a JSON object. |
-| 403 | `not_allowed` | The token is not an owner token (member and automation tokens are refused), or the tool policy does not allow the call. |
-| 404 | `not_found` | No such plugin is loaded, or its entry has no `ingest`. |
+| 403 | `not_allowed` | An automation token, a member's request that does not say it is theirs, or records of someone else (see Members' devices), or the tool policy does not allow the call. |
+| 404 | `not_found` | No such plugin is loaded (for this person), or its entry has no `ingest`. |
 | 413 | `too_large` | The body is over the entry's `max_bytes`. Send smaller batches. |
 | 422 | `plugin_failed` | The plugin refused the body (`ok: false`); `error` is its reason. The same body will be refused again. |
 | 429 | `rate_limited` | More than 30 posts at once, then one a second, per token. `Retry-After` says when. |
@@ -611,7 +611,7 @@ gateway calls the tool once, with the same context as an ingest call
 |--------|--------|------|
 | 200 | | The call succeeded. The body is the plugin's `data` (`{}` when it gave none). |
 | 400 | `invalid_request` | The body is not a JSON object. |
-| 403 | `not_allowed` | The token is not an owner token (member and automation tokens are refused). |
+| 403 | `not_allowed` | An automation token, a member's request that does not say it is theirs, or records of someone else (see Members' devices). |
 | 404 | `not_found` | No such plugin is loaded, or its entry has no `query`. |
 | 413 | `too_large` | The body is over the entry's `max_bytes`. |
 | 422 | `plugin_failed` | The plugin refused the question (`ok: false`); `error` is its reason. |
@@ -758,9 +758,10 @@ second code.
 - **A plugin must keep its files in `CONDUIT_PLUGIN_DATA` when
   `CONDUIT_PLUGIN_MEMBER` is set**, whatever it does for you. The SDK's
   `datadir` does.
-- It has the entry's tools (`tools`, `member_tools`) and `tick`, and none of
-  its tiles, `ingest`, `query` or `device_tools`.
-- It starts at the member's first turn. At most two processes run for one
+- It has the entry's tools (`tools`, `member_tools`), `tick`, `ingest`,
+  `query` and `device_tools`, the last three held to `member_tools` when
+  that is set.
+- It starts at the member's first turn or their device's first request. At most two processes run for one
   member and four for all members at a time; the rest wait.
 
 **What a member's turn has.** Their tools are in their catalog and nobody
@@ -774,6 +775,23 @@ offered. The tool policy is enforced for members' writes: `deny` refuses and
 `ask` asks them. A failure is told in general words and logged without what
 the plugin wrote. The `paths` tool is never offered. The plugins' guides are
 in the member's prompt for the plugins they have.
+
+**Members' devices.** A member's token may use the `ingest`, `query` and
+`call` endpoints of the plugins that are their own; `gateway_info` lists
+those as `plugins`, and again within a second or two when a switch or
+their yes changes.
+
+- The token alone decides whose instance runs. The call names them
+  (`"principal": "m_<name>"`), and nothing in the request can name another.
+  Answers, limits, buckets (per token) and the policy record are as for you.
+- `X-Conduit-Principal: m_<name>` must be sent with a member's token and
+  match it, else 403. A phone keeps each person's records apart, and this
+  stops one person's from landing with another when its token changes. For
+  your own token the header is optional (`owner`), and refused when it names
+  someone else.
+- A plugin they do not have, a `"shared"` one included, is 404 like one
+  that does not exist. 429 also means their processes are all in use.
+- A call that is running when they lose the plugin is stopped.
 
 **Reading another plugin.** A member's own instance is given answers (see
 `reads`) from that member's other instances and from shared plugins' tools

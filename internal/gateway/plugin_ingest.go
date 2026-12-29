@@ -12,8 +12,6 @@ import (
 	"time"
 
 	"conduit/internal/approval"
-	"conduit/internal/auth"
-	"conduit/internal/middleware"
 	"conduit/internal/monitoring"
 	"conduit/internal/plugins"
 	"conduit/internal/policy"
@@ -27,8 +25,9 @@ import (
 // uploads data a plugin keeps (a phone's health figures, say).
 //
 // The body is the tool's arguments, a JSON object. The call is made once,
-// with origin "device", principal owner and the token's client name. Only
-// owner tokens may post: a member or automation token is refused. The tool
+// with origin "device", the token's principal and its client name. The
+// owner's tokens reach the owner's instance, a member's their own one and
+// no other (member_plugins_device.go); an automation token is refused. The tool
 // policy table judges the call as class plugin.<name>.<tool> from a
 // non-interactive origin, so `ask` refuses like `deny`. Each token has its
 // own bucket (30 at once, then one a second).
@@ -36,7 +35,8 @@ import (
 // The answer is the plugin's `data` with 200, or {"error", "code"} with:
 //
 //	400 invalid_request  not a JSON object
-//	403 not_allowed      not an owner token, or the policy refuses
+//	403 not_allowed      a token that may not, a request meant for someone
+//	                     else (X-Conduit-Principal), or the policy refuses
 //	404 not_found        no such plugin, or it has no ingest tool
 //	413 too_large        the body is over the entry's max_bytes
 //	429 rate_limited     the token's bucket is empty (Retry-After)
@@ -200,32 +200,29 @@ func (g *Gateway) servePluginUpload(w http.ResponseWriter, r *http.Request, name
 		return
 	}
 	client, tool, size := "", "", 0
+	var who principal.Principal
 	refuse := func(status, outcome int, code, msg string) {
 		monitoring.Perf().PluginIngest.At(outcome).Inc()
-		g.logger.Warn("plugin ingest refused", "component", "plugins", "plugin", name, "tool", tool,
+		g.logger.Warn("plugin ingest refused", "component", "plugins", "principal", who.String(), "plugin", name, "tool", tool,
 			"client", client, "code", code, "bytes", size, "duration_ms", time.Since(start).Milliseconds())
 		writeJSON(w, status, map[string]string{"error": msg, "code": code})
 	}
 
-	// Owner tokens only. A request with no token at all (a path the auth
-	// middleware was told to skip) is refused too: there is no device to
-	// name and no bucket to charge.
-	info := middleware.GetAuthInfo(r.Context())
-	if info == nil {
-		refuse(http.StatusForbidden, monitoring.IngestNotAllowed, ingestCodeNotAllowed, "this endpoint requires an owner-role token")
-		return
+	info, caller, msg := g.pluginCaller(r)
+	who = caller
+	if info != nil {
+		client = info.ClientName
 	}
-	client = info.ClientName
-	if role, _ := auth.TokenRole(info.Metadata); !auth.RolePrincipal(role).IsOwner() {
-		refuse(http.StatusForbidden, monitoring.IngestNotAllowed, ingestCodeNotAllowed, "this endpoint requires an owner-role token")
+	if msg != "" {
+		refuse(http.StatusForbidden, monitoring.IngestNotAllowed, ingestCodeNotAllowed, msg)
 		return
 	}
 	if g.draining() {
 		refuse(http.StatusServiceUnavailable, monitoring.IngestDraining, ingestCodeDraining, "the gateway is shutting down; send it again later")
 		return
 	}
-	p := plugins.Find(g.pluginList(), name)
-	if p == nil || p.Entry.Disabled || !p.Loaded() {
+	p := g.devicePlugin(who, name)
+	if p == nil {
 		refuse(http.StatusNotFound, monitoring.IngestInvalid, ingestCodeNotFound, "no such plugin is loaded")
 		return
 	}
@@ -255,7 +252,7 @@ func (g *Gateway) servePluginUpload(w http.ResponseWriter, r *http.Request, name
 
 	// The upload outlives the connection that brought it: a phone that
 	// goes to sleep mid-request has still delivered its batch.
-	base := principal.With(approval.WithNonInteractive(context.WithoutCancel(r.Context()), pluginIngestOrigin), principal.Owner)
+	base := principal.With(approval.WithNonInteractive(context.WithoutCancel(r.Context()), pluginIngestOrigin), who)
 	if eng := g.actionMQTT.audit; eng != nil && (judgeReads || t.Effect != "read") {
 		actions := []policy.Action{{Class: plugins.ClassPrefix + "." + p.Name() + "." + t.Name, Target: p.Name()}}
 		res := eng.Evaluate(base, actions)
@@ -271,7 +268,12 @@ func (g *Gateway) servePluginUpload(w http.ResponseWriter, r *http.Request, name
 	defer cancel()
 	// CallIngest: the answer's data may be a whole megabyte
 	// (plugins.MaxIngestDataBytes); a larger one is a protocol failure.
-	res, err := p.CallIngest(ctx, t.Name, args, plugins.CallContext{Origin: plugins.OriginDevice, Principal: principal.Owner.String(), Client: client})
+	res, err := g.callFromDevice(ctx, who, p, t.Name, args, client, (*plugins.Plugin).CallIngest)
+	if status, code, msg := memberDeviceRefusal(err); code != "" {
+		w.Header().Set("Retry-After", "2")
+		refuse(status, monitoring.IngestNotAllowed, code, msg)
+		return
+	}
 	if plugins.TimedOut(err) {
 		refuse(http.StatusGatewayTimeout, monitoring.IngestPluginFailed, ingestCodePluginTimeout,
 			"the plugin was stopped after "+strconv.Itoa(p.Entry.Timeout())+" seconds, the timeout_seconds of its entry")
@@ -291,7 +293,7 @@ func (g *Gateway) servePluginUpload(w http.ResponseWriter, r *http.Request, name
 	}
 	monitoring.Perf().PluginIngest.At(monitoring.IngestOK).Inc()
 	monitoring.Perf().PluginIngestBytes.Add(int64(size))
-	g.logger.Info("plugin ingest", "component", "plugins", "plugin", p.Name(), "tool", t.Name, "client", client,
+	g.logger.Info("plugin ingest", "component", "plugins", "principal", who.String(), "plugin", p.Name(), "tool", t.Name, "client", client,
 		"bytes", size, "changed", len(res.Changed), "duration_ms", time.Since(start).Milliseconds())
 	out := []byte(res.Data)
 	if len(out) == 0 {

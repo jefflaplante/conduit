@@ -89,10 +89,9 @@ func (g *Gateway) describePrincipal(client *Client, info *protocol.GatewayInfo) 
 	// switch (and, for devices, home devices running and a grant).
 	info.Features = &protocol.GatewayFeatures{SharedSpace: sharing, Relay: sharing,
 		HomeScreen: home && g.surface != nil, Entities: home && g.memberEntitiesOn(p)}
-	// Which plugins keep records for this member: none until members can
-	// have plugins of their own. The endpoints refuse a member's token
-	// (plugin_ingest.go), so nothing may be named here before they do not.
-	info.Plugins = []string{}
+	// Which plugins keep records for this member and take them from their
+	// devices (member_plugins_device.go).
+	info.Plugins = g.memberPlugins.devicePlugins(p.ID)
 	// Counts describe what this connection can use, not the owner's setup.
 	info.ToolCount = g.memberToolCount(p, memory, sharing, home)
 	info.SkillCount = 0

@@ -7,11 +7,8 @@ import (
 	"sync"
 	"time"
 
-	"conduit/internal/auth"
-	"conduit/internal/middleware"
 	"conduit/internal/monitoring"
 	"conduit/internal/plugins"
-	"conduit/internal/principal"
 	"conduit/internal/ratelimit"
 )
 
@@ -22,8 +19,8 @@ import (
 // person waits (a search as they type, a lookup by code).
 //
 // It is the ingest endpoint (plugin_ingest.go) for a read: the same gate
-// (owner tokens only), the same body (the tool's arguments, a JSON
-// object), the same call context (origin "device", principal owner, the
+// (the owner's tokens and members', each to their own instance), the same body (the tool's arguments, a JSON
+// object), the same call context (origin "device", the token's principal, the
 // token's client name), the same answers and refusal codes. What differs:
 //
 //   - The tool is a read tool: a plugin whose `query` names anything else
@@ -107,23 +104,20 @@ func (g *Gateway) handlePluginQuery(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, status, map[string]string{"error": msg, "code": code})
 	}
 
-	// Owner tokens only, and never a request with no token: as for ingest.
-	info := middleware.GetAuthInfo(r.Context())
-	if info == nil {
-		refuse(http.StatusForbidden, monitoring.IngestNotAllowed, ingestCodeNotAllowed, "this endpoint requires an owner-role token")
-		return
+	info, who, msg := g.pluginCaller(r)
+	if info != nil {
+		client = info.ClientName
 	}
-	client = info.ClientName
-	if role, _ := auth.TokenRole(info.Metadata); !auth.RolePrincipal(role).IsOwner() {
-		refuse(http.StatusForbidden, monitoring.IngestNotAllowed, ingestCodeNotAllowed, "this endpoint requires an owner-role token")
+	if msg != "" {
+		refuse(http.StatusForbidden, monitoring.IngestNotAllowed, ingestCodeNotAllowed, msg)
 		return
 	}
 	if g.draining() {
 		refuse(http.StatusServiceUnavailable, monitoring.IngestDraining, ingestCodeDraining, "the gateway is shutting down; ask again later")
 		return
 	}
-	p := plugins.Find(g.pluginList(), name)
-	if p == nil || p.Entry.Disabled || !p.Loaded() {
+	p := g.devicePlugin(who, name)
+	if p == nil {
 		refuse(http.StatusNotFound, monitoring.IngestInvalid, ingestCodeNotFound, "no such plugin is loaded")
 		return
 	}
@@ -154,10 +148,15 @@ func (g *Gateway) handlePluginQuery(w http.ResponseWriter, r *http.Request) {
 	// The call follows the request: when the device hangs up, the plugin
 	// is stopped. The plugin's own timeout bounds it otherwise, and a read
 	// waits for no other call.
-	res, err := p.Call(r.Context(), t.Name, args, plugins.CallContext{Origin: plugins.OriginDevice, Principal: principal.Owner.String(), Client: client})
+	res, err := g.callFromDevice(r.Context(), who, p, t.Name, args, client, (*plugins.Plugin).Call)
 	if err != nil && r.Context().Err() != nil {
 		g.logger.Debug("plugin query abandoned", "component", "plugins", "plugin", p.Name(), "tool", t.Name,
 			"client", client, "bytes", size, "duration_ms", time.Since(start).Milliseconds())
+		return
+	}
+	if status, code, msg := memberDeviceRefusal(err); code != "" {
+		w.Header().Set("Retry-After", "2")
+		refuse(status, monitoring.IngestNotAllowed, code, msg)
 		return
 	}
 	if err != nil {

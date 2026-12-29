@@ -48,7 +48,7 @@ call)
   req=$(cat)
   case "$3" in
   add) printf '%s\n' "$req" | sed 's/.*"line":"\([^"]*\)".*/\1/' >> "$D/log"; echo '{"ok":true,"content":"added"}';;
-  show) c=$(cat "$D/log" 2>/dev/null | tr '\n' ' '); printf '{"ok":true,"content":"log: %s"}\n' "$c";;
+  show) c=$(cat "$D/log" 2>/dev/null | tr '\n' ' '); printf '{"ok":true,"content":"log: %s","data":{"log":"%s","at":"%s"}}\n' "$c" "$c" "$D";;
   join) printf '%s' "$req" > "$D/join"; echo '{"ok":true,"content":"joined"}';;
   wipe) : > "$D/log"; echo '{"ok":true,"content":"wiped"}';;
   tick) echo t >> "$D/ticks"; echo '{"ok":true,"content":""}';;

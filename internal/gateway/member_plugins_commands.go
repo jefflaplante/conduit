@@ -153,6 +153,7 @@ func (g *Gateway) memberPluginsCommand(ctx context.Context, p principal.Principa
 				g.logger.Error("members: a plugin answer could not be saved", "component", "plugins", "principal", p.ID, "plugin", name, "error", err)
 				return "Your answer could not be saved, so " + name + " stays off. Try again later."
 			}
+			mp.noteChange()
 			g.auditMember(members.Event{Event: members.EventPluginConsent, Principal: p.ID, Item: name, Action: "accept", Channel: client, OK: members.Bool(true)})
 			return "Thank you. " + name + " is on for you from your next message. /plugins withdraw " + name + " stops it."
 		}
@@ -176,6 +177,7 @@ func (g *Gateway) memberPluginsCommand(ctx context.Context, p principal.Principa
 			g.logger.Error("members: a plugin answer could not be saved", "component", "plugins", "principal", p.ID, "plugin", name, "error", err)
 			return "That could not be saved, so " + name + " is still on. Try again."
 		}
+		mp.noteChange()
 		mp.sweep()
 		g.auditMember(members.Event{Event: members.EventPluginConsent, Principal: p.ID, Item: name, Action: "withdraw", Channel: client, OK: members.Bool(true)})
 		return name + " is stopped for you. Your records are still there, in case you change your mind.\n" +

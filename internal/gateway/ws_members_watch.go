@@ -75,6 +75,9 @@ func (g *Gateway) gatewayInfo(client *Client) *protocol.GatewayInfo {
 		ToolCount:     toolCount,
 		SkillCount:    skillCount,
 	}
+	if key := g.gatewayID(); key != "" {
+		info.GatewayID = key
+	}
 	g.describePrincipal(client, info) // multi-user phase 1
 	// Thread sync: present exactly when a hello declaring threads.v1 from
 	// this connection would be honoured (threadsOffered), so a client
@@ -210,7 +213,9 @@ func (g *Gateway) checkClientWire() {
 	if len(targets) == 0 {
 		return
 	}
-	gen := g.members.Generation()
+	// A member's answer to a plugin's notice and a plugin reload change
+	// what they have, like the registry.
+	gen := g.members.Generation() + g.memberPlugins.changeCount()
 	mark := ""
 	for _, c := range targets {
 		if c.SharedCapable() {

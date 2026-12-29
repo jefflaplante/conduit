@@ -50,12 +50,53 @@ func MemberDirs(dataRoot, member, plugin string) []string {
 // instance. It names every setting it takes: one added to the entry later
 // does not reach members until it is named here.
 func memberEntry(e config.PluginEntry) config.PluginEntry {
-	return config.PluginEntry{
+	m := config.PluginEntry{
 		Name: e.Name, Path: e.Path, Args: e.MemberArgs, Env: e.MemberEnv,
 		TimeoutSeconds: e.TimeoutSeconds, Tools: e.Tools, PrivateData: true,
 		Tick: e.Tick, Reads: e.Reads,
 		Members: e.Members, MemberTools: e.MemberTools, MemberConsent: e.MemberConsent,
 	}
+	// What the member's own devices may send and ask: the entry's, held to
+	// member_tools like everything else of theirs.
+	allows := func(tool string) bool {
+		return tool != config.PluginPathsTool && (len(e.MemberTools) == 0 || contains(e.MemberTools, tool))
+	}
+	if e.Ingest != nil && allows(e.Ingest.Tool) {
+		m.Ingest = e.Ingest
+	}
+	if e.Query != nil && allows(e.Query.Tool) {
+		m.Query = e.Query
+	}
+	for _, t := range e.DeviceTools {
+		if allows(t) {
+			m.DeviceTools = append(m.DeviceTools, t)
+		}
+	}
+	return m
+}
+
+// MemberDevice is the owner's plugin p as a member's devices would find
+// their own instance of it: to tell which tools those may call without
+// starting anything. It is never called itself.
+func MemberDevice(p *Plugin) *Plugin {
+	return &Plugin{Entry: memberEntry(p.Entry), Manifest: p.Manifest}
+}
+
+// TakesDevices reports whether p's entry has something for a device to
+// call: an ingest, a query or a device tool the plugin offers.
+func (p *Plugin) TakesDevices() bool {
+	if _, ok := p.IngestTool(); ok {
+		return true
+	}
+	if _, ok := p.QueryTool(); ok {
+		return true
+	}
+	for _, t := range p.Entry.DeviceTools {
+		if _, ok := p.DeviceTool(t); ok {
+			return true
+		}
+	}
+	return false
 }
 
 // NewMember returns the unloaded instance of entry that is member's own.
@@ -264,6 +305,9 @@ func (t *PluginTool) runForMember(ctx context.Context, args map[string]interface
 	out.Untrusted = true
 	return out
 }
+
+// HidePaths is s without the server's directories.
+func (p *Plugin) HidePaths(s string) string { return p.hidePaths(s) }
 
 // hidePaths takes the server's directories out of a plugin's words.
 func (p *Plugin) hidePaths(s string) string {

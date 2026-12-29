@@ -363,6 +363,11 @@ type GatewayInfo struct {
 	ModelAliases  map[string]string `json:"model_aliases,omitempty"`
 	ToolCount     int               `json:"tool_count,omitempty"`
 	SkillCount    int               `json:"skill_count,omitempty"`
+	// GatewayID names this gateway install: the same at every address and
+	// for every token, and for no other install. A client that keeps
+	// records per person keeps them by it. Absent when the gateway has no
+	// token secret.
+	GatewayID string `json:"gateway_id,omitempty"`
 	// Principal says who this connection acts for (multi-user design 5.9).
 	// Sent to every connection once the install has members, always to a
 	// member's; absent otherwise, which means the owner.

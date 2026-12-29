@@ -4620,9 +4620,15 @@ members (absent otherwise, which means the owner):
 (`POST /api/plugins/<name>/ingest`, `query` and `call`) this member may
 use, for a client that keeps records for one (training for `reps`, a food
 log for `fuel`, health readings for `vitals`): it offers only what is
-named and uploads nothing else. Missing or empty means none, which is what
-every member gets today: those endpoints take owner tokens only. The
+named and uploads nothing else. Missing or empty means none. It lists the
+member's own plugins that take something from a device (docs/plugins.md,
+"Members' devices"), never one shared from the owner's instance. The
 owner's `gateway_info` has no `plugins`; the owner may use them all.
+
+`gateway_id` (32 hex digits, on every connection) names the install: the
+same at each of its addresses and for every token, and another for every
+other install. A client that keeps records per person keeps them by gateway
+and principal. It says nothing else and opens nothing.
 
 `shared_space` and `relay` are true for a member with sharing on (phase 3,
 "Household space and Relay" below); `home_screen` with home on, and

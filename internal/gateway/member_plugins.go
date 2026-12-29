@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"conduit/internal/ai"
@@ -27,7 +28,8 @@ import (
 // turn is admitted, again when a tool is looked up at ExecuteTool, again
 // when its process is about to start (enter, also for a call approved
 // later), and every second for what is running (sweep). Nothing is started
-// before the member's first turn; after that their timer keeps going.
+// before the member's first turn, or the first request of one of their
+// devices (member_plugins_device.go); after that their timer keeps going.
 
 const (
 	// Processes for members at one time, for one member and for all.
@@ -68,6 +70,10 @@ type memberPlugins struct {
 	g *Gateway
 
 	all chan struct{} // slots, all members
+
+	// changes counts what changes members' plugins without the registry:
+	// their own answers and plugin reloads (checkClientWire).
+	changes atomic.Uint64
 
 	mu       sync.Mutex
 	sets     map[string]*memberPluginSet
