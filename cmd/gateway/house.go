@@ -32,6 +32,9 @@ func openHouseFiles() (*house.Files, error) {
 	if err != nil {
 		return nil, err
 	}
+	if env.cfg == nil {
+		return nil, errors.New("house plans live in the gateway's data directory: this needs its config file (use --config)")
+	}
 	dd, err := datadir.New(env.cfg.DataDir)
 	if err != nil {
 		return nil, err

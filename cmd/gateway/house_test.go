@@ -46,3 +46,14 @@ func TestHouseChangesRefusedInTheAgentsShell(t *testing.T) {
 		}
 	}
 }
+
+// --database without a config file names no data directory.
+func TestHouseNeedsTheConfigFile(t *testing.T) {
+	flag := rootCmd.PersistentFlags().Lookup("database")
+	oldCfg, oldDB, oldChanged := cfgFile, dbPath, flag.Changed
+	t.Cleanup(func() { cfgFile, dbPath, flag.Changed = oldCfg, oldDB, oldChanged })
+	cfgFile, dbPath, flag.Changed = filepath.Join(t.TempDir(), "none.json"), filepath.Join(t.TempDir(), "g.db"), true
+	if _, err := openHouseFiles(); err == nil || !strings.Contains(err.Error(), "--config") {
+		t.Fatalf("err = %v", err)
+	}
+}
