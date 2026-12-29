@@ -299,6 +299,11 @@ func (p *Plugin) LoadManifest(ctx context.Context) error {
 }
 
 func (p *Plugin) checkToolFilter(m *Manifest) error {
+	if p.member != "" {
+		// The owner's instance declares them all or did not load. A
+		// member's may leave out one that is not for a member.
+		return nil
+	}
 	for _, want := range p.Entry.Tools {
 		found := false
 		for _, t := range m.Tools {

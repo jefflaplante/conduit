@@ -475,7 +475,7 @@ tool policy log, which hold no message content.`,
 			return nil
 		},
 	}
-	cmd.Flags().BoolVar(&purge, "purge", false, "Also delete the member's conversations, notes, profile and memory")
+	cmd.Flags().BoolVar(&purge, "purge", false, "Also delete the member's conversations, notes, profile, memory and plugin records")
 	cmd.Flags().BoolVar(&yes, "yes", false, "Do not ask for confirmation")
 	return cmd
 }
@@ -549,8 +549,12 @@ func memberAuditCmd() *cobra.Command {
 				if e.CostUSD > 0 {
 					cost = fmt.Sprintf("$%.4f", e.CostUSD)
 				}
+				what := e.Tool
+				if e.Event == members.EventPluginConsent {
+					what = e.Item + " " + e.Action // which plugin they accepted, withdrew or deleted
+				}
 				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", e.Time.Local().Format("2006-01-02 15:04:05"),
-					e.Principal, e.Event, e.Tool, ok, cost, e.Reason)
+					e.Principal, e.Event, what, ok, cost, e.Reason)
 			}
 			return w.Flush()
 		},
