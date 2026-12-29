@@ -118,11 +118,18 @@ func (r *REMCycle) Reflect(ctx context.Context, dryRun bool) (*ReflectResult, er
 	// Step 6: write clusters and promoted patterns to Brain LTM.
 	for _, cl := range clusters {
 		key := fmt.Sprintf("reflect.clusters.%s.%s", cl.Tool, cl.Outcome)
-		if err := r.brain.Store(ctx, key, formatClusterSummary(cl), brain.TierLongTerm, reflectSource); err != nil {
+		value := formatClusterSummary(cl)
+		if !r.admits(ctx, key, value) {
+			continue
+		}
+		if err := r.brain.Store(ctx, key, value, brain.TierLongTerm, reflectSource); err != nil {
 			return result, fmt.Errorf("store cluster %s: %w", key, err)
 		}
 	}
 	for _, p := range promos {
+		if !r.admits(ctx, p.key, p.value) {
+			continue
+		}
 		if err := r.brain.Store(ctx, p.key, p.value, brain.TierLongTerm, reflectSource); err != nil {
 			return result, fmt.Errorf("store pattern %s: %w", p.key, err)
 		}

@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -39,8 +40,9 @@ import (
 // as no call holds it, and a member re-enabled while an old call still
 // holds the Brain waits for it rather than opening a second Brain on the
 // same file. Close waits (bounded) for calls in flight. Working memory and
-// the scratchpad live in the open Brain only: closing it (idle eviction,
-// disable, shutdown) drops them; only long-term facts are kept. A gateway
+// the scratchpad live in memory, as the owner's do: they survive an idle
+// eviction (memberState.kept) and are dropped by a restart, a disable or
+// memory off. A gateway
 // whose registry lists no member never opens, creates or reads anything
 // here (NULL-1).
 
@@ -75,6 +77,9 @@ type memberState struct {
 	refs   int
 	last   time.Time
 	doomed bool // close when the last call releases it
+	// kept is the working memory and scratchpad of a Brain closed only
+	// because it was idle, for the next open.
+	kept *brain.Volatile
 
 	writeMu sync.Mutex // serializes check-then-write of notes and Brain
 }
@@ -195,16 +200,21 @@ func (s *memberStores) brainExists(id string) bool {
 // memberBrainOptions are the options of a member's Brain: the gateway's
 // brain config (so migrations see the configured recency weight), no
 // recall-events log (that log is in the owner's workspace), no keys in log
-// lines, no automatic promotion of working memory, no capacity eviction
+// lines, automatic promotion of hot working memory only through
+// promoteIdle (within the member's limits), no capacity eviction
 // (the member's entry limit is checked before every write, so nothing is
 // archived away silently) and a bounded working memory.
-func memberBrainOptions(bc config.BrainConfig) []brain.Option {
-	return append(brainConfigOptions(bc),
+func memberBrainOptions(bc config.BrainConfig, promote func(*brain.Brain, brain.Entry, func() error) error) []brain.Option {
+	opts := append(brainConfigOptions(bc),
 		brain.WithRecallEventsPath(""),
 		brain.WithRedactedLogs(),
 		brain.WithAutoPromote(false),
 		brain.WithMaxLTMEntries(0),
 		brain.WithMaxWMEntriesPerUser(memberMaxWorking))
+	if bc.AutoPromote && promote != nil {
+		opts = append(opts, brain.WithGatedPromotion(promote))
+	}
+	return opts
 }
 
 // acquireBrain returns member p's open Brain, its state and its release.
@@ -240,7 +250,8 @@ func (s *memberStores) acquireBrain(p principal.Principal) (*brain.Brain, member
 			st.openMu.Unlock()
 			return nil, m, nil, nil, err
 		}
-		st.b = b
+		b.RestoreVolatile(st.kept)
+		st.b, st.kept = b, nil
 	}
 	st.refs++
 	st.last = time.Now()
@@ -277,7 +288,38 @@ func (s *memberStores) openBrain(id string) (*brain.Brain, error) {
 	if dir, err = s.memberDir(id); err != nil {
 		return nil, err
 	}
-	return brain.New(filepath.Join(dir, memberBrainFile), memberBrainOptions(*s.brainCfg)...)
+	return brain.New(filepath.Join(dir, memberBrainFile), memberBrainOptions(*s.brainCfg, s.promoteIdle(id))...)
+}
+
+// promoteIdle is the gate of a member's automatic promotions: a hot fact
+// about to leave working memory is kept for good, as the owner's is, when
+// the member may still use their memory and it fits their limits. Under
+// the member's write lock, like every write.
+func (s *memberStores) promoteIdle(id string) func(*brain.Brain, brain.Entry, func() error) error {
+	return func(b *brain.Brain, e brain.Entry, store func() error) error {
+		p, err := principal.Member(id)
+		if err != nil {
+			return err
+		}
+		st := s.state(id)
+		st.writeMu.Lock()
+		defer st.writeMu.Unlock()
+		mem, err := s.check(p)
+		if err != nil {
+			return err
+		}
+		m := &memberBrain{s: s, p: p}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := m.checkLTM(ctx, b, mem, []string{e.Key}, []string{e.Value}); err != nil {
+			return err
+		}
+		if err := store(); err != nil {
+			return err
+		}
+		m.recordWrite(ctx, "brain.promote", len(e.Key)+len(e.Value))
+		return nil
+	}
 }
 
 // evict closes idle Brains, least recently used first, until at most
@@ -310,8 +352,9 @@ func (s *memberStores) evict() {
 		st := sts[c.id]
 		st.openMu.Lock()
 		if st.b != nil && st.refs == 0 && !st.doomed {
+			kept := st.b.TakeVolatile()
 			s.closeBrain(c.id, st.b)
-			st.b = nil
+			st.b, st.kept = nil, kept
 			open--
 		}
 		st.openMu.Unlock()
@@ -328,6 +371,7 @@ func (s *memberStores) drop(id string) {
 	}
 	st.openMu.Lock()
 	defer st.openMu.Unlock()
+	st.kept = nil
 	if st.b == nil {
 		return
 	}

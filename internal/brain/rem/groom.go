@@ -22,8 +22,10 @@ func (r *REMCycle) Groom(ctx context.Context, dryRun bool) (*GroomResult, error)
 		EntriesMarkedStale: 0,
 	}
 
-	if err := r.groomFileSources(ctx, result, dryRun); err != nil {
-		return result, fmt.Errorf("groom file sources: %w", err)
+	if !r.config.NoFiles {
+		if err := r.groomFileSources(ctx, result, dryRun); err != nil {
+			return result, fmt.Errorf("groom file sources: %w", err)
+		}
 	}
 
 	if err := r.groomAgeSources(ctx, result, dryRun); err != nil {

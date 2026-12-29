@@ -427,6 +427,9 @@ func (r *REMCycle) HubPrune(ctx context.Context, dryRun bool) (hubsPruned, edges
 // Only checks entries with file-path sources (absolute paths or file: prefix).
 // Non-path sources like "tool", "user:manual", "llm:generated" are skipped.
 func (r *REMCycle) pruneOrphansOnly(ctx context.Context, result *PruneResult, dryRun bool) (*PruneResult, error) {
+	if r.config.NoFiles {
+		return result, nil
+	}
 	orphanQuery := `
 		SELECT key, value, source, ` + r.peakSalienceSQL() + `
 		FROM brain_ltm

@@ -271,7 +271,7 @@ func (b *Brain) autoFlush() {
 				continue
 			}
 			if b.wmIsHot(entry) {
-				if b.autoPromote {
+				if b.autoPromote || b.promoteGate != nil {
 					rescue = append(rescue, wmRef{userID: userID, entry: *entry})
 				}
 				continue

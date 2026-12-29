@@ -10,7 +10,8 @@ import (
 
 // BrainExpiredPurgeTask (brain_expired_purge) deletes expired entries
 // (expires_at in the past) from every member's brain.db. Deterministic, no
-// model call: members get no REM (owner decision), only this.
+// model call. The nightly REM cycle does this too, for members with memory
+// on (gateway/member_rem.go); this task also covers the others.
 //
 // It opens each member brain through DBCare's Opener (CareDSN: mode=rw, an
 // existing file only) with raw SQL, NOT through brain.New: brain.New runs

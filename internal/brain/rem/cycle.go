@@ -20,6 +20,19 @@ type REMConfig struct {
 	LogPath              string // Relative to WorkspaceDir if not absolute
 	WorkspaceDir         string // Absolute path to workspace root (e.g. /path/to/workspace)
 	MaxLTMEntries        int    // When LTM count is below this, skip pruning/decay (default 10000)
+
+	// NoFiles is for a brain with no workspace of its own (a household
+	// member's): no daily log is read and no fact's source is looked up on
+	// disk, so nothing outside the database is touched.
+	NoFiles bool
+	// Admit, when set, is asked before the cycle writes a fact the brain
+	// does not hold yet or changes one; an error skips that fact.
+	Admit func(ctx context.Context, key, value string) error
+}
+
+// admits asks Admit.
+func (r *REMCycle) admits(ctx context.Context, key, value string) bool {
+	return r.config.Admit == nil || r.config.Admit(ctx, key, value) == nil
 }
 
 // REMCycle orchestrates offline memory consolidation

@@ -127,9 +127,18 @@ func (g *Gateway) recordREMNotRun(cause error) {
 	svc.invalidate()
 }
 
-// runREMCycle is the rem_cycle task: the owner's brain only (members get
-// brain_expired_purge). The history holds counts, never keys or facts.
+// runREMCycle is the rem_cycle task: the owner's brain, then each member's
+// (member_rem.go), whatever became of the owner's. The history holds
+// counts, never keys, facts or member ids.
 func (g *Gateway) runREMCycle(ctx context.Context, dryRun bool) housekeeping.Result {
+	res := g.runOwnerREM(ctx, dryRun)
+	if remAvailable(g) {
+		g.runMembersREM(ctx, dryRun).addTo(&res)
+	}
+	return res
+}
+
+func (g *Gateway) runOwnerREM(ctx context.Context, dryRun bool) housekeeping.Result {
 	if !remAvailable(g) {
 		return housekeeping.Result{OK: false, Summary: "REM is off (brain.rem_enabled)"}
 	}

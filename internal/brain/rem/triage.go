@@ -22,18 +22,22 @@ func (r *REMCycle) Triage(ctx context.Context, dryRun bool) (*TriageResult, erro
 	}
 
 	// 1. Scan today's daily log file: memory/YYYY-MM-DD.md
-	memoryDir := r.getMemoryDir()
-	today := time.Now().Format("2006-01-02")
-	dailyLogPath := filepath.Join(memoryDir, today+".md")
-	result.DailyLogScanned = dailyLogPath
+	var newFacts, updatedFacts []string
+	if !r.config.NoFiles {
+		memoryDir := r.getMemoryDir()
+		today := time.Now().Format("2006-01-02")
+		dailyLogPath := filepath.Join(memoryDir, today+".md")
+		result.DailyLogScanned = dailyLogPath
 
-	// Parse daily log for facts
-	newFacts, updatedFacts, err := r.scanDailyLog(ctx, dailyLogPath)
-	if err != nil && !os.IsNotExist(err) {
-		return result, fmt.Errorf("scan daily log: %w", err)
+		// Parse daily log for facts
+		var err error
+		newFacts, updatedFacts, err = r.scanDailyLog(ctx, dailyLogPath)
+		if err != nil && !os.IsNotExist(err) {
+			return result, fmt.Errorf("scan daily log: %w", err)
+		}
+		result.NewFacts = newFacts
+		result.UpdatedFacts = updatedFacts
 	}
-	result.NewFacts = newFacts
-	result.UpdatedFacts = updatedFacts
 
 	// 2. Scan working memory for unpromoted keys.
 	//

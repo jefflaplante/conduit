@@ -117,7 +117,18 @@ func (b *Brain) promoteEvicted(entries []Entry) {
 // it in WM). Must be called without b.mu held.
 func (b *Brain) promoteThenDrop(refs []wmRef) {
 	for _, r := range refs {
-		if err := b.storeLTM(r.entry.Key, r.entry.Value, r.entry.Source, time.Now(), r.entry.ExpiresAt, 1.0, false, r.entry.Context); err != nil {
+		store := func() error {
+			return b.storeLTM(r.entry.Key, r.entry.Value, r.entry.Source, time.Now(), r.entry.ExpiresAt, 1.0, false, r.entry.Context)
+		}
+		var err error
+		if b.promoteGate != nil {
+			if err = b.promoteGate(b, r.entry, store); err != nil {
+				continue // the gate's owner decides what is worth a log line
+			}
+		} else {
+			err = store()
+		}
+		if err != nil {
 			log.Printf("Brain: failed to promote idle hot WM key %s (kept in WM): %v", b.logKey(r.entry.Key), err)
 			continue
 		}

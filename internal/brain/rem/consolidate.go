@@ -87,7 +87,7 @@ func (r *REMCycle) promoteHighSalienceEntries(ctx context.Context, result *Conso
 			if !salienceHit && !heatHit {
 				continue
 			}
-			if promoted[entry.Key] {
+			if promoted[entry.Key] || !r.admits(ctx, entry.Key, entry.Value) {
 				continue
 			}
 			if !dryRun {

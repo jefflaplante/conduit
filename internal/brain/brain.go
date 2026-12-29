@@ -197,9 +197,10 @@ type Brain struct {
 	recencyDecayRate       float64
 	accessCountCap         int
 	heatPromotionThreshold int
-	maxWMEntriesPerUser    int           // conduit-31jg.29: per-user WM cap (<=0 = unbounded)
-	ltmEvictionGrace       time.Duration // conduit-31jg.28: capacity-eviction immunity window
-	redactLogs             bool          // WithRedactedLogs: no keys in log lines
+	maxWMEntriesPerUser    int                                               // conduit-31jg.29: per-user WM cap (<=0 = unbounded)
+	ltmEvictionGrace       time.Duration                                     // conduit-31jg.28: capacity-eviction immunity window
+	redactLogs             bool                                              // WithRedactedLogs: no keys in log lines
+	promoteGate            func(b *Brain, e Entry, store func() error) error // WithGatedPromotion
 
 	// Spreading activation
 	spreadingEnabled       bool

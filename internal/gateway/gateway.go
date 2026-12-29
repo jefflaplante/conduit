@@ -226,7 +226,12 @@ type Gateway struct {
 	// memberSummaries keeps a member's session from being summarised twice
 	// at once, or again right after a failure (member_summary.go).
 	memberSummaries memberSummaryState
-	turnRunner      *TurnRunner
+
+	// memberREMMu lets one night of member REM run; memberREMLast is when
+	// each member last had one (since start).
+	memberREMMu   sync.Mutex
+	memberREMLast map[string]time.Time
+	turnRunner    *TurnRunner
 
 	// Topic switcher (conduit-43vk); store built lazily by topicStore().
 	// topicSummarize, when set, replaces summary generation (tests).
