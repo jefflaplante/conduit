@@ -17,10 +17,16 @@ import (
 // An invite is a code that a member's device exchanges once for their
 // token (`conduit member invite`, POST /api/invite). The code is shown to
 // the owner and never kept: <data_dir>/members/invites/<sha256 of it>.json
-// says who it is for and until when. Taking an invite removes its file, so
-// of two devices with the same link one gets in.
+// says who it is for and until when. Taking an invite renames its file, so
+// of two devices with the same link one gets in. (Removing it would not do:
+// on macOS's APFS several removals of one file at once all succeed.)
 
-const invitesDir = "invites"
+const (
+	invitesDir = "invites"
+	// takenSuffix ends the name of an invite being taken. It is no code's
+	// file; one that a crash left goes when it expires.
+	takenSuffix = ".taken"
+)
 
 // MaxInviteValid is the longest an invite may be good for.
 const MaxInviteValid = 24 * time.Hour
@@ -80,17 +86,23 @@ func NewInvite(root, principal string, valid, tokenLifetime time.Duration, now t
 }
 
 // TakeInvite uses the invite with this code up, whatever comes of it:
-// only the caller whose removal of the file succeeds has it.
+// only the caller whose rename of the file succeeds has it.
 func TakeInvite(root, code string, now time.Time) (Invite, error) {
 	path := invitePath(root, code)
-	inv, err := readInvite(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return Invite{}, ErrInvite
+	raw := make([]byte, 8)
+	if _, err := rand.Read(raw); err != nil {
+		return Invite{}, err
 	}
-	if rerr := os.Remove(path); errors.Is(rerr, os.ErrNotExist) {
+	mine := path + "." + hex.EncodeToString(raw) + takenSuffix
+	if err := os.Rename(path, mine); errors.Is(err, os.ErrNotExist) {
 		return Invite{}, ErrInvite
-	} else if rerr != nil {
-		return Invite{}, rerr // it could be used again: not honoured
+	} else if err != nil {
+		return Invite{}, err
+	}
+	inv, err := readInvite(mine)
+	_ = os.Remove(mine) // no longer good for anything
+	if errors.Is(err, os.ErrNotExist) {
+		return Invite{}, ErrInvite // withdrawn at the same moment
 	}
 	if err != nil {
 		return Invite{}, err
@@ -117,7 +129,7 @@ func dropInvites(root string, which func(Invite) bool) (int, error) {
 	}
 	n := 0
 	for _, e := range entries {
-		if !strings.HasSuffix(e.Name(), ".json") {
+		if !strings.HasSuffix(e.Name(), ".json") && !strings.HasSuffix(e.Name(), takenSuffix) {
 			continue
 		}
 		path := filepath.Join(dir, e.Name())
