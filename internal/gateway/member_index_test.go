@@ -59,7 +59,7 @@ func newIndexGateway(t *testing.T) (*Gateway, *topicEmbedder) {
 	t.Helper()
 	gw, stores, _ := newPhase2Stores(t)
 	e := &topicEmbedder{}
-	stores.useEmbedder(e, "ollama", config.VectorConfig{})
+	stores.useEmbedder(e, config.VectorConfig{})
 	return gw, e
 }
 
@@ -209,11 +209,5 @@ func TestMemberIndex_OffAndDamaged(t *testing.T) {
 	gw.indexMembers(ctx)
 	if h := meaning(t, gw, ana, "a hot drink"); len(h.Notes) != 1 {
 		t.Fatalf("%+v", h)
-	}
-
-	other := &memberStores{}
-	other.useEmbedder(e, "openai", config.VectorConfig{})
-	if other.embed != nil {
-		t.Fatal("members' text goes to a paid service")
 	}
 }

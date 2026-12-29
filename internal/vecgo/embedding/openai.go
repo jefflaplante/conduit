@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/jefflaplante/vecgo/embedder"
@@ -30,8 +31,21 @@ type OpenAIEmbedder struct {
 	model      string
 	dimensions int
 	client     *http.Client
-	baseURL    string // configurable for testing; defaults to openAIEmbedURL
+	baseURL    string // the embeddings address; defaults to openAIEmbedURL
+	own        bool   // a compatible server: vectors have the model's own length
 }
+
+// NewCompatibleEmbedder uses an OpenAI-compatible server at base (up to and
+// including /v1). dims is the length of the model's vectors, which cannot be
+// asked for. apiKey can be empty.
+func NewCompatibleEmbedder(base, apiKey, model string, dims int) *OpenAIEmbedder {
+	o := NewOpenAIEmbedder(apiKey, model, dims)
+	o.baseURL, o.own = strings.TrimRight(base, "/")+"/embeddings", true
+	return o
+}
+
+// UseClient sets the HTTP client.
+func (o *OpenAIEmbedder) UseClient(c *http.Client) { o.client = c }
 
 // NewOpenAIEmbedder creates a new OpenAI embedding provider.
 // model can be empty (defaults to "text-embedding-3-small").
@@ -67,6 +81,10 @@ func (o *OpenAIEmbedder) Embed(ctx context.Context, texts []string) ([][]float32
 		Dimensions: o.dimensions,
 	}
 
+	if o.own {
+		reqBody.Dimensions = 0
+	}
+
 	body, err := json.Marshal(reqBody)
 	if err != nil {
 		return nil, fmt.Errorf("openai embed: marshal request: %w", err)
@@ -91,7 +109,9 @@ func (o *OpenAIEmbedder) Embed(ctx context.Context, texts []string) ([][]float32
 			return nil, fmt.Errorf("openai embed: create request: %w", err)
 		}
 		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Authorization", "Bearer "+o.apiKey)
+		if o.apiKey != "" {
+			req.Header.Set("Authorization", "Bearer "+o.apiKey)
+		}
 
 		httpResp, err := o.client.Do(req)
 		if err != nil {
@@ -134,8 +154,14 @@ func (o *OpenAIEmbedder) Embed(ctx context.Context, texts []string) ([][]float32
 	}
 
 	// Convert response to [][]float32
+	if o.own && len(resp.Data) != len(texts) {
+		return nil, fmt.Errorf("openai embed: %d vectors for %d texts", len(resp.Data), len(texts))
+	}
 	vectors := make([][]float32, len(resp.Data))
 	for i, d := range resp.Data {
+		if o.own && len(d.Embedding) != o.dimensions {
+			return nil, fmt.Errorf("openai embed: %s gives vectors of %d numbers; set vector.embed_dims to that", o.model, len(d.Embedding))
+		}
 		vectors[i] = d.Embedding
 	}
 

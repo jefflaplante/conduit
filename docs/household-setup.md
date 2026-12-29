@@ -159,9 +159,11 @@ kept in their own directory and used for nobody else:
   `brain.session_state` or `reflection` on for yourself. They see and
   change it with `/reflection`, `/reflection off`, `/reflection delete`.
 - **Search by meaning** over their notes, facts and messages, when vector
-  search is on and its embeddings come from Ollama. With OpenAI embeddings
-  they have the word search only: what they write would go to a service
-  billed to you.
+  search is on and its embeddings are made at home: by Ollama, or by a
+  server that speaks OpenAI's API and that you marked `free` (see
+  [vecgo-setup.md](vecgo-setup.md#a-server-of-your-own-that-speaks-openais-api)).
+  Members' text is sent only to this machine or a private network address.
+  With OpenAI itself they have the word search only.
 
 The summaries and notes are made by the model the member uses and count
 towards their limits. They are made one at a time, behind everybody's

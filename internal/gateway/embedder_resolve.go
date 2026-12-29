@@ -1,9 +1,13 @@
 package gateway
 
 import (
+	"errors"
 	"log/slog"
+	"net"
 	"net/http"
+	"net/netip"
 	"os"
+	"syscall"
 	"time"
 
 	"github.com/jefflaplante/vecgo/embedder"
@@ -24,6 +28,10 @@ const (
 func shouldAutoEnableVecgo(cfg config.VectorConfig, logger *slog.Logger) bool {
 	// If user explicitly configured a provider, auto-enable.
 	if cfg.EmbedProvider != "" && cfg.EmbedProvider != "auto" {
+		return true
+	}
+
+	if ownEmbedServer(cfg) {
 		return true
 	}
 
@@ -54,8 +62,19 @@ func shouldAutoEnableVecgo(cfg config.VectorConfig, logger *slog.Logger) bool {
 // resolveEmbedder determines the embedding provider based on config and environment.
 // Returns the embedder and a provider name for logging. A nil embedder means vecgo should be disabled.
 func resolveEmbedder(cfg config.VectorConfig, logger *slog.Logger) (embedder.Embedder, string) {
-	switch cfg.EmbedProvider {
+	choice := cfg.EmbedProvider
+	if ownEmbedServer(cfg) && (choice == "" || choice == "auto") {
+		choice = "openai"
+	}
+	switch choice {
 	case "openai":
+		if ownEmbedServer(cfg) {
+			if cfg.EmbedDims <= 0 {
+				logger.Error("vector.openai.base_url needs vector.embed_dims, the length of the model's vectors")
+				return nil, "openai-no-dims"
+			}
+			return embedding.NewCompatibleEmbedder(cfg.OpenAI.BaseURL, cfg.OpenAI.APIKey, cfg.OpenAI.Model, cfg.EmbedDims), "openai"
+		}
 		apiKey := ""
 		model := ""
 		if cfg.OpenAI != nil {
@@ -105,6 +124,60 @@ func resolveEmbedder(cfg config.VectorConfig, logger *slog.Logger) (embedder.Emb
 			return embedding.NewOpenAIEmbedder(apiKey, openaiModel, cfg.EmbedDims), "openai"
 		}
 		return nil, "none"
+	}
+}
+
+func ownEmbedServer(cfg config.VectorConfig) bool {
+	return cfg.OpenAI != nil && cfg.OpenAI.BaseURL != ""
+}
+
+// memberEmbedder is the embedder for household members' text, nil when there
+// is none they may use. Where the server is decides, not what it speaks: the
+// client connects to this machine and private networks only, so what members
+// write never leaves the house. A server that speaks OpenAI's API may pass
+// calls on to a paid one, so the owner has to mark it free as well.
+func memberEmbedder(cfg config.VectorConfig, provider string) embedder.Embedder {
+	switch provider {
+	case "ollama":
+		host, model := ollamaConfigValues(cfg)
+		e := embedding.NewOllamaEmbedder(host, model, cfg.EmbedDims)
+		e.UseClient(homeClient())
+		return e
+	case "openai":
+		if !ownEmbedServer(cfg) || !cfg.OpenAI.Free {
+			return nil
+		}
+		e := embedding.NewCompatibleEmbedder(cfg.OpenAI.BaseURL, cfg.OpenAI.APIKey, cfg.OpenAI.Model, cfg.EmbedDims)
+		e.UseClient(homeClient())
+		return e
+	}
+	return nil
+}
+
+var errNotAtHome = errors.New("the embeddings server is not on this machine or a private network")
+
+// tailnet is the shared address space, which Tailscale uses.
+var tailnet = netip.MustParsePrefix("100.64.0.0/10")
+
+func atHome(ip netip.Addr) bool {
+	ip = ip.Unmap()
+	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || tailnet.Contains(ip)
+}
+
+// homeClient refuses, after the name is resolved, to connect to any address
+// outside the house. It uses no proxy and follows no redirect.
+func homeClient() *http.Client {
+	d := &net.Dialer{Timeout: 10 * time.Second, Control: func(_, address string, _ syscall.RawConn) error {
+		ap, err := netip.ParseAddrPort(address)
+		if err != nil || !atHome(ap.Addr()) {
+			return errNotAtHome
+		}
+		return nil
+	}}
+	return &http.Client{
+		Timeout:       2 * time.Minute,
+		Transport:     &http.Transport{DialContext: d.DialContext, IdleConnTimeout: time.Minute},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 }
 

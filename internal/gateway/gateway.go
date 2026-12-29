@@ -552,7 +552,7 @@ func New(cfg *config.Config) (*Gateway, error) {
 	gw.members, gw.memberAudit = initMembers(cfg, logger)
 	gw.memberStores = newMemberStores(cfg, gw.members, sessionStore, gw.auditMember, logger)
 	gw.cognition.memberReflect = gw.memberReflect
-	gw.memberStores.useEmbedder(searchSvc.Embedder, searchSvc.EmbedProvider, cfg.Vector)
+	gw.memberStores.useEmbedder(memberEmbedder(cfg.Vector, searchSvc.EmbedProvider), cfg.Vector)
 	gw.household = gw.initHousehold(logger)
 	toolsRegistry.SetServices(gw.buildToolServices(cfg, sessionStore, aiRouter, debugBuffer, skillsManager))
 	// conduit-25lt.2: shadow mode for tools. Taps on surface actions with

@@ -53,6 +53,9 @@ func NewOllamaEmbedder(host, model string, dims int) *OllamaEmbedder {
 	}
 }
 
+// UseClient sets the HTTP client.
+func (o *OllamaEmbedder) UseClient(c *http.Client) { o.client = c }
+
 func (o *OllamaEmbedder) Name() string    { return "ollama:" + o.model }
 func (o *OllamaEmbedder) Dimensions() int { return o.dimensions }
 

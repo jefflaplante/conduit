@@ -222,6 +222,8 @@ var fieldDocs = map[string]string{
 	"config.OllamaEmbedConfig.Host":                        "Default: OLLAMA_HOST env or http://localhost:11434",
 	"config.OllamaEmbedConfig.Model":                       "Default: nomic-embed-text",
 	"config.OpenAIEmbedConfig.APIKey":                      "Supports ${ENV_VAR} expansion",
+	"config.OpenAIEmbedConfig.BaseURL":                     "BaseURL is an OpenAI-compatible server to use instead of OpenAI, such as http://127.0.0.1:8000/v1. It needs embed_dims (the model's own vector length). OPENAI_API_KEY is never sent to it, only api_key.",
+	"config.OpenAIEmbedConfig.Free":                        "Free says the server at base_url is your own and costs nothing. Household members' search by meaning uses it only with this set, and only while its address is on this machine or a private network.",
 	"config.OpenAIEmbedConfig.Model":                       "Default: \"text-embedding-3-small\"",
 	"config.PagerDutyConfig.Approval":                      "Approval: write actions (acknowledge, snooze, add_note, resolve, trigger) ask the owner for \"YES <code>\" first unless approval.required is false or the action is in approval.exempt.",
 	"config.PatchOp.Delete":                                "Delete removes the key (the patch gave null).",

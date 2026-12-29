@@ -40,6 +40,14 @@ func (v *VectorConfig) GetVectorWeight() float64 {
 type OpenAIEmbedConfig struct {
 	APIKey string `json:"api_key,omitempty" cfg:"env"` // Supports ${ENV_VAR} expansion
 	Model  string `json:"model,omitempty"`             // Default: "text-embedding-3-small"
+	// BaseURL is an OpenAI-compatible server to use instead of OpenAI, such as
+	// http://127.0.0.1:8000/v1. It needs embed_dims (the model's own vector
+	// length). OPENAI_API_KEY is never sent to it, only api_key.
+	BaseURL string `json:"base_url,omitempty"`
+	// Free says the server at base_url is your own and costs nothing. Household
+	// members' search by meaning uses it only with this set, and only while its
+	// address is on this machine or a private network.
+	Free bool `json:"free,omitempty"`
 }
 
 // OllamaEmbedConfig holds configuration for the Ollama embedding provider.

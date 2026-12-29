@@ -51,11 +51,11 @@ type memberMeaning struct {
 	p principal.Principal
 }
 
-// useEmbedder turns search by meaning on for members when provider keeps
-// their text and its cost in the house.
-func (s *memberStores) useEmbedder(e embedder.Embedder, provider string, vc config.VectorConfig) {
+// useEmbedder turns search by meaning on for members when e, which comes from
+// memberEmbedder, is not nil.
+func (s *memberStores) useEmbedder(e embedder.Embedder, vc config.VectorConfig) {
 	s.wordWeight, s.meaningWeight = vc.GetFTSWeight(), vc.GetVectorWeight()
-	if e != nil && provider == "ollama" {
+	if e != nil {
 		s.embed = e
 	}
 }

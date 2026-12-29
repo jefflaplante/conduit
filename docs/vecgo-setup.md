@@ -129,6 +129,32 @@ Add the `vecgo` section to your gateway config:
 }
 ```
 
+### A server of your own that speaks OpenAI's API
+
+oMLX, LM Studio, llama.cpp and others. These keys are in the `vector` section:
+
+```json
+{
+  "vector": {
+    "enabled": true,
+    "embed_provider": "openai",
+    "embed_dims": 1024,
+    "openai": {
+      "base_url": "http://127.0.0.1:8000/v1",
+      "model": "YOUR-EMBEDDING-MODEL",
+      "api_key": "${EMBED_KEY}",
+      "free": true
+    }
+  }
+}
+```
+
+`embed_dims` is the length of the model's vectors; a wrong one is reported in
+the log with the right number. Leave `api_key` out if the server asks for none;
+`OPENAI_API_KEY` is never sent to it. `free` lets household members' search use
+it, and only while its address is on this machine or a private network
+(Tailscale included).
+
 ### Config Reference
 
 | Field | Type | Default | Description |
