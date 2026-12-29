@@ -26,7 +26,7 @@ type view struct {
 	friendly string
 	spec     spec
 	// class is the state's device_class, whatever the domain (covers
-	// included), for entities.Entity.DeviceClass; never an attribute.
+	// included), for entities.Entity.DeviceClass.
 	class string
 }
 
@@ -182,6 +182,7 @@ func parse(domain, s string, a map[string]any) (string, map[string]any, bool) {
 		if p, ok := number(a, "current_position"); ok && p >= 0 && p <= 100 {
 			attrs["position"] = math.Round(p)
 		}
+		addClass(attrs, a) // a garage door is not a blind (contract v1.10)
 	case entities.DomainLock:
 		m, ok := lockStates[s]
 		if !ok {

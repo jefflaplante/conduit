@@ -108,8 +108,14 @@ func TestDeviceClassAndSecurityDevice(t *testing.T) {
 	if e := get(t, reg, "cover.blind"); e.DeviceClass != "blind" || entities.IsSecurity(e) {
 		t.Fatalf("blind: %+v", e)
 	}
-	if _, has := get(t, reg, "cover.garage").Attributes["device_class"]; has {
-		t.Fatal("a cover's class became a client attribute")
+	// A client tells a garage door from a blind by it.
+	for id, class := range map[string]string{"cover.garage": "garage", "cover.blind": "blind"} {
+		if got := get(t, reg, id).Attributes["device_class"]; got != class {
+			t.Fatalf("%s: class for clients is %v", id, got)
+		}
+	}
+	if _, has := get(t, reg, "lock.front").Attributes["device_class"]; has {
+		t.Fatal("a class nobody needs is sent")
 	}
 	if e := get(t, reg, "sensor.front_battery"); !e.OnSecurityDevice || !entities.IsSecurity(e) {
 		t.Fatalf("lock battery: %+v", e)

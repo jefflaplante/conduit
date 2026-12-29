@@ -2134,6 +2134,11 @@ doors. The evacuation and lockdown switches were ordinary switches before
 and are gone. A client that does not know the domain draws a door
 read-only.
 
+A `cover` carries its `device_class` as an attribute from v1.10 on
+(`garage`, `gate`, `blind`...), when Home Assistant gives one: a client
+tells a garage door from a blind by it. Before that it had only the id to
+go by.
+
 ### Icons
 
 An `icon` node draws a symbol by `name` in the client's own artwork (`size`
