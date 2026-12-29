@@ -223,6 +223,15 @@ func ReadLedger(dataRoot, id string, now time.Time) (l Ledger, found bool, err e
 	return l, found, nil
 }
 
+// Route is what a member's turn runs on.
+type Route struct {
+	Model string
+	// Free says the model is known to cost nothing (a model server of the
+	// household's own). The budgets then neither refuse the turn nor set
+	// anything aside for it; every other limit applies.
+	Free bool
+}
+
 // AdmitTurn admits one turn of member id before any model call: the checks
 // of checkTurn, then the member's single running-turn slot (across
 // all sessions), waiting for it as w allows, then the same checks again on
@@ -234,38 +243,39 @@ func ReadLedger(dataRoot, id string, now time.Time) (l Ledger, found bool, err e
 // lock held, before the wait, during it and after it, so a member who is
 // disabled, or whose limits change, while a turn waits is judged by the
 // new entry.
-func (s *Store) AdmitTurn(ctx context.Context, id string, entry func() (Member, string, error), w TurnWait) (m Member, model string, release func(), err error) {
-	if m, model, err = entry(); err != nil {
-		return m, model, nil, err
+func (s *Store) AdmitTurn(ctx context.Context, id string, entry func() (Member, Route, error), w TurnWait) (m Member, rt Route, release func(), err error) {
+	if m, rt, err = entry(); err != nil {
+		return m, rt, nil, err
 	}
 	// A turn that could not run now does not wait to be told so.
-	if err = s.checkTurn(m, model, false); err != nil {
-		return m, model, nil, err
+	if err = s.checkTurn(m, rt, false); err != nil {
+		return m, rt, nil, err
 	}
 	release, waited, err := s.takeSlot(ctx, id, func() error { _, _, err := entry(); return err }, w)
 	if err != nil {
-		return m, model, nil, err
+		return m, rt, nil, err
 	}
 	if waited {
-		m, model, err = entry()
+		m, rt, err = entry()
 	}
 	if err == nil {
-		err = s.checkTurn(m, model, true)
+		err = s.checkTurn(m, rt, true)
 	}
 	if err != nil {
 		release()
-		return m, model, nil, err
+		return m, rt, nil, err
 	}
-	return m, model, release, nil
+	return m, rt, release, nil
 }
 
 // checkTurn checks a member turn against a trustworthy ledger, the model,
 // the daily and monthly budgets with TurnReserveUSD set aside for this
-// turn, and the hourly turn rate; count adds it to the rate.
-func (s *Store) checkTurn(m Member, model string, count bool) error {
+// turn, and the hourly turn rate; count adds it to the rate. A free model
+// skips the budgets.
+func (s *Store) checkTurn(m Member, rt Route, count bool) error {
 	lim := m.Limits.Effective()
-	if !lim.ModelAllowed(model) {
-		return fmt.Errorf("%w (%s)", ErrModel, model)
+	if !lim.ModelAllowed(rt.Model) {
+		return fmt.Errorf("%w (%s)", ErrModel, rt.Model)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -274,10 +284,10 @@ func (s *Store) checkTurn(m Member, model string, count bool) error {
 	if err != nil {
 		return err
 	}
-	if l.DayUSD+lim.TurnReserveUSD > lim.DailyUSD {
+	if !rt.Free && l.DayUSD+lim.TurnReserveUSD > lim.DailyUSD {
 		return fmt.Errorf("%w ($%.2f of $%.2f)", ErrDailyBudget, l.DayUSD, lim.DailyUSD)
 	}
-	if l.MonthUSD+lim.TurnReserveUSD > lim.MonthlyUSD {
+	if !rt.Free && l.MonthUSD+lim.TurnReserveUSD > lim.MonthlyUSD {
 		return fmt.Errorf("%w ($%.2f of $%.2f)", ErrMonthlyBudget, l.MonthUSD, lim.MonthlyUSD)
 	}
 	if !count {

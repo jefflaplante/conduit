@@ -121,7 +121,7 @@ func (s memoSummarizer) Open(ctx context.Context, principalID string) (threads.M
 	if _, priced := g.ai.TurnCost(provider, model, ai.Usage{PromptTokens: 1}); !priced {
 		return nil, refuse("unpriced_model", fmt.Errorf("model %q has no price", model))
 	}
-	sess := &memoSession{g: g, p: p, provider: provider, model: model}
+	sess := &memoSession{g: g, p: p, provider: provider, model: model, free: g.ai.FreeModel(provider, model)}
 	if p.IsOwner() {
 		sess.cap = g.config.Threads.EffectiveMemoDailyUSD()
 		if sess.cap <= 0 {
@@ -149,6 +149,7 @@ type memoSession struct {
 	provider, model string
 	cap             float64 // owner daily cap (USD)
 	member          members.Member
+	free            bool // the model costs nothing: no budget is asked
 	cost            float64
 }
 
@@ -165,8 +166,11 @@ func (s *memoSession) today() string {
 
 // checkBudget refuses (reason budget) once the owner's daily cap or the
 // member's budget is reached. Spend is recorded after every call, so
-// nothing is running.
+// nothing is running. A free model needs no budget.
 func (s *memoSession) checkBudget(ctx context.Context) error {
+	if s.free {
+		return nil
+	}
 	if s.p.IsMember() {
 		if s.g.members.OverBudget(s.member, 0) {
 			return refuse(threads.ReasonBudget, errors.New("the member's budget is reached"))

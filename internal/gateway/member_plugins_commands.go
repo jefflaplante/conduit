@@ -47,7 +47,7 @@ func pluginNotice(plugin, code string) string {
 
 %[1]s keeps the records you give it, such as food, training or health. You get a copy of your own: nobody else in the household sees it here, and the assistant does not read it for anyone else.
 
-Your records are kept on this household's Conduit server, not only on your phone. The person who runs that server could technically open the files, and backups of the server may hold them. What you ask the assistant about your records is sent to the AI model it uses.
+Your records are kept on this household's Conduit server, not only on your phone. The person who runs that server could technically open the files, and backups of the server may hold them. What you ask the assistant about your records goes to the AI model this server uses, which may run in your home or at an AI company; the person who runs the server can tell you which.
 
 You can stop at any time with /plugins withdraw %[1]s, and then delete your records.
 

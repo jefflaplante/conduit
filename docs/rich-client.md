@@ -4847,7 +4847,13 @@ ssh-keys add --principal m_<name>` (reference/tui-ssh.md). Such a connection:
   members have no `/model`. `session_info` names that model with
   `model_is_default` true. It must belong to a configured, routable
   provider, have a price and be in the member's `--models` list if there is
-  one. If it cannot be used the turn is refused with a message that says to
+  one. A provider marked `"free": true` in `ai.providers` (a model server of
+  your own) prices all its models at 0, unless `ai.pricing_overrides` names
+  them. On a model that costs nothing, whether marked free or priced at 0,
+  the dollar budgets neither refuse a turn nor set anything aside for it;
+  turns per hour, tool rounds and the other limits hold, and a fallback to
+  a model that costs money happens only while the budget allows it. If the
+  model cannot be used the turn is refused with a message that says to
   ask the person who runs the assistant: nothing else answers in its place,
   and the provider's `fallback_model` is not used for a member with a model
   of their own (for other members only when their list allows it);

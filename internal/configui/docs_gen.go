@@ -275,6 +275,7 @@ var fieldDocs = map[string]string{
 	"config.ProviderConfig.ClaudeCode":                     "Settings for type=\"claude-code\"",
 	"config.ProviderConfig.ContextWindow":                  "Override context window size (tokens); 0 = auto-detect from model name",
 	"config.ProviderConfig.FallbackModel":                  "Fallback model for quota/auth errors (default: \"z-ai/glm-5.3\")",
+	"config.ProviderConfig.Free":                           "Free says a call to this provider costs nothing, such as a model server of your own: its models count as priced at 0 whatever their names, unless ai.pricing_overrides names them. Household members may use a model without a price only on such a provider.",
 	"config.ProviderConfig.MaxConcurrent":                  "MaxConcurrent caps the provider calls in flight at once across all of this provider's models (conduit-38cz). 0/omitted = unlimited. A call over the cap waits for a slot (bounded by its turn deadline).",
 	"config.ProviderConfig.ModelMaxConcurrent":             "ModelMaxConcurrent caps calls per model, keyed by model name (matched case-insensitively, with or without a \"provider/\" prefix). A model listed here gets its own pool INSTEAD of the provider-wide max_concurrent; 0 = explicitly unlimited (disables a built-in default, e.g. z.ai's glm-5.3=5 / glm-5.3-flash=50). conduit-38cz.",
 	"config.ProviderConfig.PromptCaching":                  "conduit-3dru: Anthropic prompt caching; nil = inherit ai.prompt_caching, which defaults to enabled",

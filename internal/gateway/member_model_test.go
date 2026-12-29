@@ -21,6 +21,7 @@ type routeProvider struct {
 	got  []string
 	sys  string
 	err  error
+	mute bool // answers with nothing
 }
 
 func (p *routeProvider) Name() string { return p.name }
@@ -35,6 +36,9 @@ func (p *routeProvider) GenerateResponse(_ context.Context, req *ai.GenerateRequ
 	}
 	if p.err != nil {
 		return nil, p.err
+	}
+	if p.mute {
+		return &ai.GenerateResponse{FinishReason: "stop"}, nil
 	}
 	return &ai.GenerateResponse{Content: "ok", FinishReason: "stop", Usage: ai.Usage{PromptTokens: 100_000}}, nil
 }
@@ -199,7 +203,7 @@ func TestMemberModel_Fallback(t *testing.T) {
 		{members.Limits{Models: []string{"small"}}, true},
 		{members.Limits{}, true},
 	} {
-		if got := memberFallbackGate(tc.lim)("cloud/small"); got != tc.want {
+		if got := memberFallbackGate(g.ai, tc.lim, func() bool { return true })("cloud/small"); got != tc.want {
 			t.Errorf("fallback for %+v = %v", tc.lim, got)
 		}
 	}

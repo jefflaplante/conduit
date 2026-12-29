@@ -46,9 +46,9 @@ func withMemberModel(router *ai.Router, session *sessions.Session, m members.Mem
 // checkMemberRoute returns the model a turn of m in session (as returned by
 // withMemberModel) runs on, or why it cannot run: a member's own model
 // needs a configured provider that may be routed to, and every model needs
-// a price, since the cost of an unpriced one cannot be capped. The member's
-// model list is the store's check.
-func checkMemberRoute(router *ai.Router, m members.Member, session *sessions.Session) (string, error) {
+// a price (0 on a provider marked free), since the cost of an unpriced one
+// cannot be capped. The member's model list is the store's check.
+func checkMemberRoute(router *ai.Router, m members.Member, session *sessions.Session) (members.Route, error) {
 	provider, override := session.Context["provider"], session.Context["model"]
 	_, priced := router.TurnCost(provider, override, ai.Usage{PromptTokens: 1})
 	if m.Limits.Model == "" {
@@ -57,38 +57,49 @@ func checkMemberRoute(router *ai.Router, m members.Member, session *sessions.Ses
 			model = router.DefaultModel()
 		}
 		if !priced {
-			return model, errUnpricedModel
+			return members.Route{Model: model}, errUnpricedModel
 		}
-		return model, nil
+		return members.Route{Model: model, Free: router.FreeModel(provider, override)}, nil
 	}
 	model := strings.TrimSpace(m.Limits.Model)
+	bad := members.Route{Model: model}
 	want, _, err := members.SplitModel(model)
 	if err != nil {
-		return model, fmt.Errorf("%w: %v", errMemberModel, err)
+		return bad, fmt.Errorf("%w: %v", errMemberModel, err)
 	}
 	if _, ok := router.GetProviderMeta(want); !ok {
-		return model, fmt.Errorf("%w: no provider named %q", errMemberModel, want)
+		return bad, fmt.Errorf("%w: no provider named %q", errMemberModel, want)
 	}
 	if got, _ := router.EffectiveRoute(provider, override); got != want {
-		return model, fmt.Errorf("%w: %s would run on provider %q", errMemberModel, model, got)
+		return bad, fmt.Errorf("%w: %s would run on provider %q", errMemberModel, model, got)
 	}
 	if err := router.CheckRoutable(want, model); err != nil {
-		return model, fmt.Errorf("%w: %v", errMemberModel, err)
+		return bad, fmt.Errorf("%w: %v", errMemberModel, err)
 	}
 	if !priced {
-		return model, fmt.Errorf("%w: %s has no price configured", errMemberModel, model)
+		return bad, fmt.Errorf("%w: %s has no price configured", errMemberModel, model)
 	}
-	return model, nil
+	return members.Route{Model: model, Free: router.FreeModel(provider, override)}, nil
 }
 
 // memberFallbackGate says which model may take over when the turn's own
 // provider fails: none for a member with their own model, else one the
-// member's model list allows.
-func memberFallbackGate(lim members.Limits) func(model string) bool {
+// member's model list allows and whose cost is known. canPay is asked before
+// a turn moves to a model that costs money: a turn on a free model was let in
+// without a look at the budget.
+func memberFallbackGate(router *ai.Router, lim members.Limits, canPay func() bool) func(model string) bool {
 	if lim.Model != "" {
 		return func(string) bool { return false }
 	}
-	return lim.ModelAllowed
+	return func(model string) bool {
+		if !lim.ModelAllowed(model) {
+			return false
+		}
+		if _, priced := router.TurnCost("", model, ai.Usage{PromptTokens: 1}); !priced {
+			return false
+		}
+		return router.FreeModel("", model) || canPay()
+	}
 }
 
 // sessionAsRun is session as its turns see it: a member's session carries

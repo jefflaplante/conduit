@@ -155,6 +155,12 @@ type ProviderConfig struct {
 	// e.g. z.ai's glm-5.3=5 / glm-5.3-flash=50). conduit-38cz.
 	ModelMaxConcurrent map[string]int `json:"model_max_concurrent,omitempty"`
 
+	// Free says a call to this provider costs nothing, such as a model
+	// server of your own: its models count as priced at 0 whatever their
+	// names, unless ai.pricing_overrides names them. Household members may
+	// use a model without a price only on such a provider.
+	Free bool `json:"free,omitempty"`
+
 	// Routable=false keeps the provider configured (constructed, listed,
 	// priced, visible in the fuel gauge) but the router never sends a call
 	// to it: not as the default, not via a model alias, a bare or

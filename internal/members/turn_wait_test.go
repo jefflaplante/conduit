@@ -10,8 +10,8 @@ import (
 )
 
 // entryOf reads one fixed registry entry.
-func entryOf(m Member) func() (Member, string, error) {
-	return func() (Member, string, error) { return m, "sonnet", nil }
+func entryOf(m Member) func() (Member, Route, error) {
+	return func() (Member, Route, error) { return m, Route{Model: "sonnet"}, nil }
 }
 
 func waiters(s *Store, id string) int {
@@ -34,7 +34,7 @@ func eventually(t *testing.T, what string, cond func() bool) {
 }
 
 // waitingTurn starts a turn that has to wait and returns once it is queued.
-func waitingTurn(t *testing.T, s *Store, ctx context.Context, id string, entry func() (Member, string, error), stop func() error) <-chan func() error {
+func waitingTurn(t *testing.T, s *Store, ctx context.Context, id string, entry func() (Member, Route, error), stop func() error) <-chan func() error {
 	t.Helper()
 	before := waiters(s, id)
 	out := make(chan func() error, 1)
@@ -123,11 +123,11 @@ func TestTurnWaitEndsEarly(t *testing.T) {
 		}
 		return nil
 	})
-	off := waitingTurn(t, s, context.Background(), m.ID, func() (Member, string, error) {
+	off := waitingTurn(t, s, context.Background(), m.ID, func() (Member, Route, error) {
 		if disabled.Load() {
-			return Member{}, "", errOff
+			return Member{}, Route{}, errOff
 		}
-		return m, "sonnet", nil
+		return m, Route{Model: "sonnet"}, nil
 	}, nil)
 	last := waitingTurn(t, s, context.Background(), m.ID, entryOf(m), nil)
 
@@ -175,11 +175,11 @@ func TestTurnWaitChecksAgain(t *testing.T) {
 			m := Member{ID: "m_ana", Limits: Limits{DailyUSD: 1}}
 			release := admit(t, s, m, "sonnet")
 			var changed atomic.Pointer[Member]
-			waiting := waitingTurn(t, s, context.Background(), m.ID, func() (Member, string, error) {
+			waiting := waitingTurn(t, s, context.Background(), m.ID, func() (Member, Route, error) {
 				if c := changed.Load(); c != nil {
-					return *c, "sonnet", nil
+					return *c, Route{Model: "sonnet"}, nil
 				}
-				return m, "sonnet", nil
+				return m, Route{Model: "sonnet"}, nil
 			}, nil)
 			now := m
 			tc.change(s, &now)

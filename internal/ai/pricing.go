@@ -167,7 +167,10 @@ func candidateIDs(provider, model string) []string {
 // matrix. Any exact match beats any prefix match; within a match kind,
 // overrides beat built-ins and earlier (more specific) candidates win.
 func lookupPricing(overrides map[string]ModelPricing, candidates []string) (ModelPricing, bool) {
-	tables := []map[string]ModelPricing{overrides, DefaultPricingMatrix}
+	return lookupIn([]map[string]ModelPricing{overrides, DefaultPricingMatrix}, candidates)
+}
+
+func lookupIn(tables []map[string]ModelPricing, candidates []string) (ModelPricing, bool) {
 	for _, t := range tables {
 		for _, c := range candidates {
 			if p, ok := t[c]; ok {
@@ -200,7 +203,8 @@ type PricingResolver struct {
 	// providerWriteMult holds per-provider overrides of it.
 	writeMult         float64
 	providerWriteMult map[string]float64
-	warned            sync.Map // unknown model key → struct{}: log once
+	free              map[string]bool // providers marked free (lower-cased)
+	warned            sync.Map        // unknown model key → struct{}: log once
 }
 
 // NewPricingResolver creates a resolver. Pass nil for no overrides.
@@ -235,6 +239,12 @@ func NewPricingResolverFromConfig(cfg config.AIConfig) *PricingResolver {
 		pr.writeMult = CacheWriteMultiplier1h
 	}
 	for _, p := range cfg.Providers {
+		if p.Free {
+			if pr.free == nil {
+				pr.free = make(map[string]bool)
+			}
+			pr.free[strings.ToLower(p.Name)] = true
+		}
 		if p.PromptCaching == nil {
 			continue
 		}
@@ -265,7 +275,10 @@ func (pr *PricingResolver) OverrideModels() []string {
 
 // Resolve returns the pricing for model served by provider (provider may be
 // ""). ok=false means the model is unknown — its cost must be treated as
-// unknown, not $0. OpenRouter ":free" variants are known and free.
+// unknown, not $0. OpenRouter ":free" variants are known and free, and so is
+// every model of a provider marked free that has no override of its own (the
+// built-in prices are a vendor's, not those of a server that happens to serve
+// a model of that name).
 func (pr *PricingResolver) Resolve(provider, model string) (ModelPricing, bool) {
 	cands := candidateIDs(provider, model)
 	if len(cands) == 0 {
@@ -274,6 +287,10 @@ func (pr *PricingResolver) Resolve(provider, model string) (ModelPricing, bool) 
 	var overrides map[string]ModelPricing
 	if pr != nil {
 		overrides = pr.overrides
+		if pr.free[strings.ToLower(strings.TrimSpace(provider))] {
+			p, _ := lookupIn([]map[string]ModelPricing{overrides}, cands)
+			return p, true
+		}
 	}
 	if p, ok := lookupPricing(overrides, cands); ok {
 		return p, true

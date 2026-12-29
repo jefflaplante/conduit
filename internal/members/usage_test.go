@@ -12,7 +12,7 @@ import (
 
 // tryAdmit admits a turn of m on model without waiting.
 func tryAdmit(s *Store, m Member, model string) (func(), error) {
-	_, _, release, err := s.AdmitTurn(context.Background(), m.ID, func() (Member, string, error) { return m, model, nil }, TurnWait{})
+	_, _, release, err := s.AdmitTurn(context.Background(), m.ID, func() (Member, Route, error) { return m, Route{Model: model}, nil }, TurnWait{})
 	return release, err
 }
 

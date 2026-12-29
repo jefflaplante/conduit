@@ -134,16 +134,16 @@ func (m gatewayMemberGate) RecordMemberTool(ctx context.Context, p principal.Pri
 // gatewayTurnMembers is the TurnRunner's view of the members registry.
 type gatewayTurnMembers struct{ g *Gateway }
 
-func (m gatewayTurnMembers) AdmitMemberTurn(ctx context.Context, p principal.Principal, route func(members.Member) (string, error), w members.TurnWait) (members.Member, string, func(), error) {
+func (m gatewayTurnMembers) AdmitMemberTurn(ctx context.Context, p principal.Principal, route func(members.Member) (members.Route, error), w members.TurnWait) (members.Member, members.Route, func(), error) {
 	// Close the memory of members who were disabled or removed since.
 	m.g.memberStores.sweep()
-	entry := func() (members.Member, string, error) {
+	entry := func() (members.Member, members.Route, error) {
 		mem, err := m.g.memberFor(p)
 		if err != nil {
-			return mem, "", err
+			return mem, members.Route{}, err
 		}
-		model, err := route(mem)
-		return mem, model, err
+		rt, err := route(mem)
+		return mem, rt, err
 	}
 	return m.g.members.AdmitTurn(ctx, p.ID, entry, w)
 }

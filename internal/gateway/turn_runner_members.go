@@ -25,7 +25,7 @@ type turnMembers interface {
 	// budget with a reserve, rate and model limits), and the release of
 	// p's running slot. route picks the model for an entry. While another
 	// turn of p runs it waits as w allows (members.Store.AdmitTurn).
-	AdmitMemberTurn(ctx context.Context, p principal.Principal, route func(members.Member) (string, error), w members.TurnWait) (members.Member, string, func(), error)
+	AdmitMemberTurn(ctx context.Context, p principal.Principal, route func(members.Member) (members.Route, error), w members.TurnWait) (members.Member, members.Route, func(), error)
 	// AdmitMemberSteer counts a message folded into p's running turn.
 	AdmitMemberSteer(p principal.Principal) error
 	// MemberOverBudget reports whether m is at a cap with running, the
@@ -110,11 +110,11 @@ func (r *TurnRunner) admitPrincipal(ctx context.Context, session *sessions.Sessi
 	if r.members == nil {
 		return adm, errors.New(memberRefusalText(members.ErrUnreadable))
 	}
-	route := func(m members.Member) (string, error) {
+	route := func(m members.Member) (members.Route, error) {
 		adm.session = withMemberModel(r.ai, session, m)
 		return checkMemberRoute(r.ai, m, adm.session)
 	}
-	mem, model, release, err := r.members.AdmitMemberTurn(ctx, p, route, members.TurnWait{
+	mem, rt, release, err := r.members.AdmitMemberTurn(ctx, p, route, members.TurnWait{
 		Max: memberTurnWait,
 		Stop: func() error {
 			if req.ScheduledJob == "" && r.draining != nil && r.draining() {
@@ -134,7 +134,7 @@ func (r *TurnRunner) admitPrincipal(ctx context.Context, session *sessions.Sessi
 			return adm, err
 		}
 		r.members.Audit(members.Event{Event: members.EventTurnRefused, Principal: p.ID, SessionKey: session.Key,
-			Channel: req.ChannelID, Model: model, Reason: err.Error()})
+			Channel: req.ChannelID, Model: rt.Model, Reason: err.Error()})
 		switch {
 		case isLedgerFault(err):
 			r.logger.Error("members: member turns refused until the spend ledger is fixed", "principal", p.ID, "error", err)
@@ -143,7 +143,9 @@ func (r *TurnRunner) admitPrincipal(ctx context.Context, session *sessions.Sessi
 		}
 		return adm, errors.New(memberRefusalText(err))
 	}
-	ctx = ai.WithFallbackGate(ctx, memberFallbackGate(mem.Limits))
+	ctx = ai.WithFallbackGate(ctx, memberFallbackGate(r.ai, mem.Limits, func() bool {
+		return !rt.Free || !r.members.MemberOverBudget(mem, mem.Limits.Effective().TurnReserveUSD)
+	}))
 	ctx, calls := ai.WithCallLedger(ctx)
 	calls.Add(req.IngestSideCalls) // metered at ingress, before this ledger existed
 	ctx = principal.WithDisplayName(ctx, mem.DisplayName)
@@ -164,15 +166,18 @@ func (r *TurnRunner) admitPrincipal(ctx context.Context, session *sessions.Sessi
 	}
 	ctx = tools.WithMaxToolRounds(ctx, mem.Limits.Effective().MaxToolRounds)
 	ctx = tools.WithRoundGuard(ctx, func() string {
-		if r.members.MemberOverBudget(mem, calls.Usage().CostUSD) {
+		// A turn on a free model goes on however the budget stands, until
+		// something in it (a picture, a fallback) did cost money.
+		cost := calls.Usage().CostUSD
+		if (cost > 0 || !rt.Free) && r.members.MemberOverBudget(mem, cost) {
 			return memberLimitReply
 		}
 		return ""
 	})
 	r.members.Audit(members.Event{Event: members.EventTurnStart, Principal: p.ID, SessionKey: session.Key,
-		Channel: req.ChannelID, Model: model})
+		Channel: req.ChannelID, Model: rt.Model})
 	ms := &memberTurnSink{TurnSink: sink, m: r.members, p: p, session: session.Key,
-		channel: req.ChannelID, model: model, start: time.Now(), calls: calls, release: release}
+		channel: req.ChannelID, model: rt.Model, start: time.Now(), calls: calls, release: release}
 	adm.ctx, adm.sink, adm.settle = ctx, ms, ms.settle
 	return adm, nil
 }

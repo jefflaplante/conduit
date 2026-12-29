@@ -196,3 +196,28 @@ func TestRouter_TurnCostResolvesDefaultRoute(t *testing.T) {
 		t.Errorf("openrouter default cost = %v ok=%v, want 0.30", c, ok)
 	}
 }
+
+// Every model of a provider marked free costs 0, also one whose name has a
+// built-in price; an override still wins and other providers are untouched.
+func TestResolver_FreeProvider(t *testing.T) {
+	pr := NewPricingResolverFromConfig(config.AIConfig{
+		Providers:        []config.ProviderConfig{{Name: "House", Free: true}, {Name: "cloud"}},
+		PricingOverrides: map[string]config.PricingOverride{"metered": {InputPerMToken: 2}},
+	})
+	u := Usage{PromptTokens: 1e6, CompletionTokens: 1e6}
+	for _, tc := range []struct {
+		provider, model string
+		cost            float64
+		priced          bool
+	}{
+		{"house", "house/anything", 0, true},
+		{"house", "gpt-4", 0, true},
+		{"house", "metered", 2, true},
+		{"cloud", "anything", 0, false},
+		{"cloud", "gpt-4", 90, true},
+	} {
+		if cost, priced := pr.Cost(tc.provider, tc.model, u); cost != tc.cost || priced != tc.priced {
+			t.Errorf("%s %s = %v %v", tc.provider, tc.model, cost, priced)
+		}
+	}
+}

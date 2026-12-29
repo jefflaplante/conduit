@@ -146,7 +146,7 @@ func checkConfiguredModel(cfg *config.Config, model string) error {
 			return fmt.Errorf("provider %q is configured with routable=false", name)
 		}
 		if _, priced := ai.NewPricingResolverFromConfig(cfg.AI).Resolve(name, bare); !priced {
-			return fmt.Errorf("%s has no price, so a member's spending on it could not be capped; add it to ai.pricing_overrides first", model)
+			return fmt.Errorf("%s has no price, so a member's spending on it could not be capped; add it to ai.pricing_overrides, or mark the provider \"free\": true if it is a model server of your own", model)
 		}
 		return nil
 	}
@@ -250,7 +250,7 @@ func printMember(out io.Writer, m members.Member, defaultModel string, l members
 	}
 	models := strings.Join(set.Models, ", ")
 	if models == "" {
-		models = "any with a price (default)"
+		models = "any with a price, and those of a provider marked free (default)"
 	}
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 	row := func(name, format string, args ...interface{}) {

@@ -197,6 +197,14 @@ func (r *Router) effectiveRoute(provider, model string) (string, string) {
 	return provider, model
 }
 
+// FreeModel reports whether the model a (provider, model) override runs on
+// is known to cost nothing: a price of 0, or a provider marked free.
+func (r *Router) FreeModel(provider, model string) bool {
+	cost, priced := r.TurnCost(provider, model, Usage{PromptTokens: 1e6, CompletionTokens: 1e6,
+		CacheCreationInputTokens: 1e6, CacheReadInputTokens: 1e6})
+	return priced && cost == 0
+}
+
 // TurnCost prices a turn's usage for the session cost counters.
 // priced=false means the model has no known price: the cost is unknown (the
 // returned 0 must not be read as free). conduit-31jg.57
