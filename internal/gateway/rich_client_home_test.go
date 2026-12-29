@@ -15,7 +15,7 @@ import (
 
 func openHomeDB(t *testing.T) *sql.DB {
 	t.Helper()
-	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "gateway.db"))
+	db, err := sql.Open("sqlite", database.BuildDSN(filepath.Join(t.TempDir(), "gateway.db")))
 	if err != nil {
 		t.Fatal(err)
 	}
