@@ -58,6 +58,9 @@ func (s *Source) Execute(ctx context.Context, e entities.Entity, c entities.Comm
 	case !t.spec.settable:
 		return fail(entities.CodeNotControllable, "%s is read-only", e.ID)
 	}
+	if c.Action == entities.ActionLock && !slices.Contains(e.Capabilities, entities.CapLock) {
+		return fail(entities.CodeInvalid, "%s does not support %s", e.ID, c.Action) // it locks itself (doors.go)
+	}
 	calls, err := compile(e.ID, t, c)
 	if err != nil {
 		return err

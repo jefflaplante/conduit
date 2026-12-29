@@ -227,10 +227,17 @@ func (s *Source) entity(id, ident string) entities.Entity {
 	if entities.DomainOf(id) == entities.DomainButton {
 		name, state = doorName(id, v.friendly, e, dev.name), s.doorState(id)
 	}
+	caps := append([]string(nil), v.caps...)
+	if hasE && isDoorLock(e) {
+		caps = []string{entities.CapUnlock}
+		if door := s.doorState(id); door != entities.StateUnknown {
+			attrs["door"] = door
+		}
+	}
 	return entities.Entity{
 		ID: id, Name: name, Area: area, AreaID: areaID, Device: dev.name, State: state, PartOf: s.sensorDoor[id],
 		DeviceClass: v.class, OnSecurityDevice: hasE && e.DeviceID != "" && s.securityDevices[e.DeviceID],
-		Attributes: attrs, Capabilities: append([]string(nil), v.caps...), Available: s.live && v.ok,
+		Attributes: attrs, Capabilities: caps, Available: s.live && v.ok,
 		Controllable: s.caller != nil && v.spec.settable && s.wsUp && !s.pendingLocked(id), Identity: ident,
 	}
 }
