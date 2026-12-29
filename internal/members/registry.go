@@ -112,6 +112,13 @@ type Limits struct {
 	// camera. Off refuses the member's very next camera request, a
 	// running live view included, and deletes nothing.
 	Cameras bool `json:"cameras,omitempty"`
+
+	// Plugins names the plugins the member may use, of those whose config
+	// entry lets members in (plugins.entries[].members). None unless
+	// `conduit member set <name> --plugins a,b`; never for a guest
+	// (PluginsOn). Taking a name off stops the member's instance and
+	// refuses its tools from their next call; it deletes nothing.
+	Plugins []string `json:"plugins,omitempty"`
 }
 
 // Default limits, applied to every zero field (design 5.7 proposal).
@@ -381,9 +388,18 @@ func Save(path string, f *File) error {
 	if err != nil {
 		return err
 	}
+	if err := writeFileAtomic(path, raw); err != nil {
+		return fmt.Errorf("write members registry: %w", err)
+	}
+	return nil
+}
+
+// writeFileAtomic replaces path with raw and a newline (temp file, fsync,
+// rename), mode 0600.
+func writeFileAtomic(path string, raw []byte) error {
 	tmp, err := os.CreateTemp(filepath.Dir(path), ".members-*.json")
 	if err != nil {
-		return fmt.Errorf("write members registry: %w", err)
+		return err
 	}
 	defer os.Remove(tmp.Name())
 	if err := tmp.Chmod(0o600); err != nil {
@@ -470,6 +486,33 @@ func (f *File) SetCameras(id string, on bool) error {
 		}
 	}
 	return fmt.Errorf("%w: %s", ErrNotFound, id)
+}
+
+// ErrGuestPlugins refuses giving a guest a plugin.
+var ErrGuestPlugins = errors.New("a guest never has plugins")
+
+// SetPlugins replaces the plugins member id may use (Limits.Plugins); the
+// caller has checked the names against the config. A guest has none.
+func (f *File) SetPlugins(id string, names []string) error {
+	for i := range f.Members {
+		if f.Members[i].ID == id {
+			if len(names) > 0 && f.Members[i].Kind == KindGuest {
+				return fmt.Errorf("%w: %s", ErrGuestPlugins, id)
+			}
+			f.Members[i].Limits.Plugins = append([]string(nil), names...)
+			return nil
+		}
+	}
+	return fmt.Errorf("%w: %s", ErrNotFound, id)
+}
+
+// PluginsOn is the plugins m is switched on for; a guest has none,
+// whatever the entry says.
+func (m Member) PluginsOn() []string {
+	if m.Kind == KindGuest {
+		return nil
+	}
+	return m.Limits.Plugins
 }
 
 // ErrGuestMemory refuses turning memory on for a guest.

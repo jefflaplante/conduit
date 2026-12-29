@@ -74,3 +74,44 @@ func TestScan_HouseholdSpace(t *testing.T) {
 		t.Fatal("the household WAL is copied raw")
 	}
 }
+
+// Members' own plugin instances follow the owner's rule: out unless asked
+// for or named; the rest of a member's directory stays in.
+func TestScan_MemberPluginData(t *testing.T) {
+	root := t.TempDir()
+	pd := filepath.Join(root, "members", "m_alice", "plugin-data")
+	for _, f := range []string{"acme/a.txt", "acme/x.lock", "other/b.txt", ".tmp/acme/t", "loose"} {
+		write(t, filepath.Join(pd, filepath.FromSlash(f)), "x", 0o600)
+	}
+	write(t, filepath.Join(root, "members", "m_alice", "notes", "plugin-data.md"), "x", 0o600)
+	const at = "members/m_alice/plugin-data"
+	has := func(o Options, want ...string) {
+		t.Helper()
+		o.Root = root
+		plan, err := Scan(o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := rels(plan)
+		if _, ok := got["members/m_alice/notes/plugin-data.md"]; !ok {
+			t.Error("the member's note is not planned")
+		}
+		n := 0
+		for rel, e := range got {
+			if len(rel) > len(at) && rel[:len(at)] == at && !e.Dir {
+				n++
+			}
+		}
+		for _, w := range want {
+			if _, ok := got[at+"/"+w]; !ok {
+				t.Errorf("%s not planned", w)
+			}
+		}
+		if n != len(want) {
+			t.Errorf("%d plugin files planned, want %d", n, len(want))
+		}
+	}
+	has(Options{})
+	has(Options{PluginData: []string{"acme"}}, "acme/a.txt")
+	has(Options{IncludePluginData: true}, "acme/a.txt", "other/b.txt", ".tmp/acme/t", "loose")
+}

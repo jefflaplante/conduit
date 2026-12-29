@@ -27,6 +27,10 @@ type PluginTool struct {
 	tool   Tool
 	// services is the registry's, for the approver (SetToolServices).
 	services atomic.Pointer[types.ToolServices]
+	// member is who may call this tool ("" = the owner's tool), and enter
+	// admits each of their calls (member.go).
+	member string
+	enter  MemberEnter
 }
 
 // Tools returns the plugin's enabled tools as types.Tool values (none when
@@ -45,6 +49,12 @@ func (t *PluginTool) Name() string { return ToolName(t.plugin.Name(), t.tool.Nam
 // Description implements types.Tool.
 func (t *PluginTool) Description() string {
 	d := t.tool.Description + " (" + t.plugin.Name() + " plugin)"
+	if t.member != "" {
+		if t.OwnerApproved() {
+			d += " Each call asks the user to approve it first, and runs only if they do."
+		}
+		return d
+	}
 	if t.OwnerApproved() {
 		d += " The owner's to use: each call asks the owner to approve it first, and runs only if they do."
 	}
@@ -66,7 +76,7 @@ func (t *PluginTool) ReadOnly() bool { return t.tool.Effect == "read" }
 
 // UntrustedOutput reports whether results go in the untrusted-content
 // envelope: always, unless the entry sets trusted_output.
-func (t *PluginTool) UntrustedOutput() bool { return !t.plugin.Entry.TrustedOutput }
+func (t *PluginTool) UntrustedOutput() bool { return t.member != "" || !t.plugin.Entry.TrustedOutput }
 
 // CallTimeout lets the execution engine wait for the plugin's own bound.
 func (t *PluginTool) CallTimeout(map[string]interface{}) (time.Duration, bool) {
@@ -109,6 +119,9 @@ func callContext(ctx context.Context) CallContext {
 // (origins without agent but with tap or cli) waits for the owner's
 // approval instead of running (tool_approval.go).
 func (t *PluginTool) Execute(ctx context.Context, args map[string]interface{}) (*types.ToolResult, error) {
+	if t.member != "" {
+		return t.executeForMember(ctx, args), nil
+	}
 	cc := callContext(ctx)
 	if cc.Origin == OriginAgent {
 		if as := t.tool.ownerOrigin(); as != "" {
@@ -120,6 +133,9 @@ func (t *PluginTool) Execute(ctx context.Context, args map[string]interface{}) (
 
 // run calls the plugin and renders its answer as a tool result.
 func (t *PluginTool) run(ctx context.Context, args map[string]interface{}, cc CallContext) *types.ToolResult {
+	if t.member != "" {
+		return t.runForMember(ctx, args, cc)
+	}
 	res, err := t.plugin.Call(ctx, t.tool.Name, args, cc)
 	if err != nil {
 		msg := err.Error()
@@ -129,6 +145,11 @@ func (t *PluginTool) run(ctx context.Context, args map[string]interface{}, cc Ca
 		}
 		return &types.ToolResult{Success: false, Error: msg}
 	}
+	return t.result(res)
+}
+
+// result renders a plugin's answer.
+func (t *PluginTool) result(res *CallResult) *types.ToolResult {
 	out := &types.ToolResult{Success: res.OK, Content: res.Content, Error: res.Error}
 	if res.OK && out.Content == "" {
 		out.Content = "Done."

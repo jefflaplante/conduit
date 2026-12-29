@@ -412,6 +412,7 @@ conduit member show alice                        # switches, model, limits, and 
 conduit member disable alice                     # refuse their turns, revoke their tokens, unpair their chats
 conduit member enable alice                      # tokens and pairings must be issued again
 conduit member set alice --memory on|off --sharing on|off --home on|off --cameras on|off
+conduit member set alice --plugins journal,weather               # plugins whose entry lets members in; none = no plugins (docs/plugins.md, "Household members")
 conduit member set alice --model anthropic/claude-haiku-4-5      # their model; default = the gateway's default model
 conduit member set alice --daily-usd 1 --monthly-usd 15 --turns-per-hour 20 --web-searches 10
 conduit member set alice --models haiku,sonnet                   # models they may use at all; default = any with a price

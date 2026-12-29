@@ -97,7 +97,8 @@ type PluginEntry struct {
 	// Backup keeps this plugin's private directory in every backup:
 	// `conduit backup create` and the scheduled backup archive
 	// <data_dir>/plugin-data/<name> (databases as consistent snapshots)
-	// and a restore puts it back. Only for an entry with `private_data`.
+	// and a restore puts it back. With `members` "own" the members'
+	// directories of this plugin are kept too. Only for an entry with `private_data`.
 	// The archive then holds what the plugin keeps, in the clear.
 	Backup bool `json:"backup,omitempty"`
 	// Tick has the gateway call one of the plugin's tools on a timer, for
@@ -113,8 +114,125 @@ type PluginEntry struct {
 	// it, when the other plugin shares it, before a call or a view that
 	// declares the need. A need not listed here is not read.
 	Reads []string `json:"reads,omitempty"`
+	// Members says what household members get of this plugin: "off" (the
+	// default) nothing; "shared" the tools named in `member_tools`, run on
+	// the owner's one instance and data; "own" an instance per member, the
+	// same program with a private directory of its own,
+	// <data_dir>/members/<id>/plugin-data/<name>, and none of the owner's
+	// `env`, `args` or `dir` (needs `private_data`). A member also needs
+	// the plugin switched on: `conduit member set <name> --plugins a,b`.
+	// Guests never have plugins.
+	Members string `json:"members,omitempty" validate:"enum=off|shared|own"`
+	// MemberTools names the plugin tools members may call. With `members`
+	// "shared" it is required, and every tool named answers a member with
+	// the owner's data. With "own" it narrows what the member's own
+	// instance offers (empty: every tool the entry registers).
+	MemberTools []string `json:"member_tools,omitempty"`
+	// MemberEnv is added to the environment of a member's own instance
+	// (`members` "own"), which otherwise holds only PATH, LANG, LC_ALL and
+	// TZ, with HOME and TMPDIR inside its private directory. The entry's
+	// `env` never reaches it: name here what it needs, and no file or
+	// credential of the owner's. Values expand ${VAR}.
+	MemberEnv map[string]string `json:"member_env,omitempty"`
+	// MemberArgs come before the protocol verb for a member's own instance
+	// (default ["conduit"]). Required with `members` "own" when the entry
+	// has `args`, which may name the owner's files.
+	MemberArgs []string `json:"member_args,omitempty"`
+	// MemberConsent keeps a member's own instance from starting until that
+	// member has accepted, in their own chat (/plugins), a notice that the
+	// data is kept on the owner's server and that the server's owner could
+	// technically read it. Set it for food, training and health plugins.
+	// Only with `members` "own".
+	MemberConsent bool `json:"member_consent,omitempty"`
 	// Disabled keeps the entry without loading it.
 	Disabled bool `json:"disabled,omitempty"`
+}
+
+// The values of an entry's `members`.
+const (
+	PluginMembersOff    = "off"
+	PluginMembersShared = "shared"
+	PluginMembersOwn    = "own"
+)
+
+// PluginPathsTool is the tool every SDK plugin has that reports where its
+// files are. Members are never offered it: it describes the server.
+const PluginPathsTool = "paths"
+
+// MemberMode is the entry's `members`, "off" when it is not set.
+func (e PluginEntry) MemberMode() string {
+	if e.Members == "" {
+		return PluginMembersOff
+	}
+	return e.Members
+}
+
+// validateMembers checks the member_* settings.
+func (e PluginEntry) validateMembers() error {
+	mode := e.MemberMode()
+	switch mode {
+	case PluginMembersOff, PluginMembersShared, PluginMembersOwn:
+	default:
+		return fmt.Errorf("members: %q is not off, shared or own", e.Members)
+	}
+	if mode != PluginMembersOwn {
+		switch {
+		case len(e.MemberEnv) > 0:
+			return fmt.Errorf("member_env: is only for an entry with members \"own\"")
+		case e.MemberArgs != nil:
+			return fmt.Errorf("member_args: is only for an entry with members \"own\"")
+		case e.MemberConsent:
+			return fmt.Errorf("member_consent: is only for an entry with members \"own\"")
+		}
+	}
+	seen := map[string]bool{}
+	for _, t := range e.MemberTools {
+		if err := e.checkToolRef(t); err != nil {
+			return fmt.Errorf("member_tools: %v", err)
+		}
+		if t == PluginPathsTool {
+			return fmt.Errorf("member_tools: %q tells where files are on this server and is never offered to members", t)
+		}
+		if seen[t] {
+			return fmt.Errorf("member_tools: %q is listed twice", t)
+		}
+		seen[t] = true
+	}
+	switch mode {
+	case PluginMembersOff:
+		if len(e.MemberTools) > 0 {
+			return fmt.Errorf("member_tools: is only for an entry with members \"shared\" or \"own\"")
+		}
+	case PluginMembersShared:
+		if len(e.MemberTools) == 0 {
+			return fmt.Errorf("members: \"shared\" needs member_tools, the tools members may call on your data")
+		}
+	case PluginMembersOwn:
+		if !e.PrivateData {
+			return fmt.Errorf("members: \"own\" needs private_data")
+		}
+		if len(e.Args) > 0 && e.MemberArgs == nil {
+			return fmt.Errorf("members: \"own\" with args needs member_args, the arguments for a member's instance (they must not name your files)")
+		}
+	}
+	for k := range e.MemberEnv {
+		if err := checkMemberEnvName(k); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkMemberEnvName refuses the variables that would point a member's
+// instance out of its own directory.
+func checkMemberEnvName(k string) error {
+	if !pluginEnvNameRe.MatchString(k) {
+		return fmt.Errorf("member_env: %q is not a valid variable name", k)
+	}
+	if strings.HasPrefix(k, "CONDUIT_") || k == "HOME" || k == "TMPDIR" {
+		return fmt.Errorf("member_env: %s is set by the gateway for each member", k)
+	}
+	return nil
 }
 
 // MayRead reports whether the entry consents to reading tool of plugin.
@@ -354,6 +472,9 @@ func (c *PluginsConfig) Validate() error {
 				return fmt.Errorf("%s (%s): tick: every_seconds must be between %d and %d", at, e.Name, PluginMinTickSeconds, PluginMaxTickSeconds)
 			}
 		}
+		if err := e.validateMembers(); err != nil {
+			return fmt.Errorf("%s (%s): %v", at, e.Name, err)
+		}
 		for k := range e.Env {
 			if k == "CONDUIT_PLUGIN_DATA" {
 				return fmt.Errorf("%s (%s): env: CONDUIT_PLUGIN_DATA is set by the gateway (see private_data)", at, e.Name)
@@ -370,22 +491,30 @@ func (c *PluginsConfig) Validate() error {
 // setting (key): the tool is one the entry registers and max_bytes is
 // within the bound the endpoints share.
 func validPluginPost(at string, e PluginEntry, key, tool string, maxBytes int) error {
-	if !ValidPluginToolName(tool) {
-		return fmt.Errorf("%s (%s): %s: tool %q is not a valid tool name", at, e.Name, key, tool)
-	}
-	if len(e.Tools) > 0 {
-		registered := false
-		for _, t := range e.Tools {
-			registered = registered || t == tool
-		}
-		if !registered {
-			return fmt.Errorf("%s (%s): %s: tool %q is not in the entry's tools", at, e.Name, key, tool)
-		}
+	if err := e.checkToolRef(tool); err != nil {
+		return fmt.Errorf("%s (%s): %s: %v", at, e.Name, key, err)
 	}
 	if maxBytes < 0 || maxBytes > PluginIngestMaxBytes {
 		return fmt.Errorf("%s (%s): %s: max_bytes must be between 1 and %d", at, e.Name, key, PluginIngestMaxBytes)
 	}
 	return nil
+}
+
+// checkToolRef checks a tool another setting of the entry names: a valid
+// name, and one the entry registers.
+func (e PluginEntry) checkToolRef(tool string) error {
+	if !ValidPluginToolName(tool) {
+		return fmt.Errorf("tool %q is not a valid tool name", tool)
+	}
+	if len(e.Tools) == 0 {
+		return nil
+	}
+	for _, t := range e.Tools {
+		if t == tool {
+			return nil
+		}
+	}
+	return fmt.Errorf("tool %q is not in the entry's tools", tool)
 }
 
 // BackupDataNames lists the plugins whose private directory a backup

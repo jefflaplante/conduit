@@ -45,6 +45,11 @@ type Plugin struct {
 	// peers is the set the plugin was loaded with, for its needs; nil for
 	// one loaded alone, whose needs then come back not_found.
 	peers *peerSet
+	// member is whose own instance this is ("" = the owner's), and
+	// behind the owner's instance a member's restricted face of it stands
+	// for (member.go).
+	member string
+	behind *Plugin
 }
 
 // callGate admits one write call at a time (see Call) and counts the
@@ -129,9 +134,22 @@ func PrivateDataRoot(dataRoot string) string {
 // not set private_data.
 func (p *Plugin) PrivateDir() string { return p.r.dataDir }
 
+// privateDirs is the plugin's private directory and the directories above
+// it that are its to make, outermost first; the last is the plugin's own.
+func (p *Plugin) privateDirs() []string {
+	if p.member != "" {
+		root := MemberDataRoot(p.dataRoot, p.member)
+		return []string{filepath.Dir(root), root, filepath.Join(root, p.Entry.Name)}
+	}
+	root := PrivateDataRoot(p.dataRoot)
+	return []string{root, filepath.Join(root, p.Entry.Name)}
+}
+
 // preparePrivateDir makes the private directory of an entry with
-// private_data: <dataRoot>/plugin-data/<name>, both owner-only. An existing
-// directory that others may enter is tightened; a symlink is refused.
+// private_data, <dataRoot>/plugin-data/<name> (for a member's instance
+// <dataRoot>/members/<id>/plugin-data/<name>), owner-only like the ones
+// above it. An existing directory that others may enter is tightened; a
+// symlink is refused.
 func (p *Plugin) preparePrivateDir() error {
 	if !p.private {
 		return nil
@@ -139,29 +157,43 @@ func (p *Plugin) preparePrivateDir() error {
 	if p.dataRoot == "" {
 		return fmt.Errorf("private_data needs the gateway's data directory, which is not known")
 	}
-	root := PrivateDataRoot(p.dataRoot)
-	dir := filepath.Join(root, p.Entry.Name)
-	if err := os.MkdirAll(root, 0o700); err != nil {
+	dirs := p.privateDirs()
+	if err := os.MkdirAll(filepath.Dir(dirs[0]), 0o700); err != nil {
 		return fmt.Errorf("private_data: %w", err)
 	}
-	if err := os.Mkdir(dir, 0o700); err != nil && !os.IsExist(err) {
-		return fmt.Errorf("private_data: %w", err)
+	for _, d := range dirs {
+		if err := makePrivateDir(d); err != nil {
+			return err
+		}
 	}
-	for _, d := range []string{root, dir} {
-		fi, err := os.Lstat(d)
-		if err != nil {
-			return fmt.Errorf("private_data: %w", err)
-		}
-		if !fi.IsDir() {
-			return fmt.Errorf("private_data: %s is not a directory", d)
-		}
-		if fi.Mode().Perm() != 0o700 {
-			if err := os.Chmod(d, 0o700); err != nil {
-				return fmt.Errorf("private_data: %w", err)
+	if p.member != "" {
+		p.r.tmpDir = memberTempDir(p.dataRoot, p.member, p.Entry.Name)
+		for _, d := range []string{filepath.Dir(p.r.tmpDir), p.r.tmpDir} {
+			if err := makePrivateDir(d); err != nil {
+				return err
 			}
 		}
 	}
-	p.r.dataDir = dir
+	p.r.dataDir = dirs[len(dirs)-1]
+	return nil
+}
+
+func makePrivateDir(d string) error {
+	if err := os.Mkdir(d, 0o700); err != nil && !os.IsExist(err) {
+		return fmt.Errorf("private_data: %w", err)
+	}
+	fi, err := os.Lstat(d)
+	if err != nil {
+		return fmt.Errorf("private_data: %w", err)
+	}
+	if !fi.IsDir() {
+		return fmt.Errorf("private_data: %s is not a directory", d)
+	}
+	if fi.Mode().Perm() != 0o700 {
+		if err := os.Chmod(d, 0o700); err != nil {
+			return fmt.Errorf("private_data: %w", err)
+		}
+	}
 	return nil
 }
 
@@ -463,6 +495,9 @@ func (p *Plugin) call(ctx context.Context, tool string, args map[string]any, cc 
 		// Whatever the write changed (a switch among them), what other
 		// plugins read before it is not given out after it.
 		defer p.peers.forget(p.Name())
+		if p.behind != nil {
+			defer p.behind.peers.forget(p.Name())
+		}
 		select {
 		case p.gate.writing <- struct{}{}:
 			defer func() { <-p.gate.writing }()
@@ -493,10 +528,16 @@ func (p *Plugin) call(ctx context.Context, tool string, args map[string]any, cc 
 		}
 	}
 	res.Changed = views
-	if fn := p.onChanged.Load(); fn != nil && res.OK && len(views) > 0 {
+	// A member's call to a shared plugin is a call to the owner's instance:
+	// the owner's tiles and timer hear of it.
+	heard := p
+	if p.behind != nil {
+		heard = p.behind
+	}
+	if fn := heard.onChanged.Load(); fn != nil && res.OK && len(views) > 0 {
 		(*fn)(p.Name(), views)
 	}
-	if fn := p.onNextTick.Load(); fn != nil && res.OK && res.NextTickSeconds > 0 {
+	if fn := heard.onNextTick.Load(); fn != nil && res.OK && res.NextTickSeconds > 0 {
 		(*fn)(p.Name(), res.NextTickSeconds)
 	}
 	return &res, nil

@@ -54,11 +54,22 @@ type runner struct {
 	// dataDir is the plugin's private directory ("" = none), passed to it
 	// as CONDUIT_PLUGIN_DATA.
 	dataDir string
+	// member is whose instance this is ("" = the owner's), and tmpDir its
+	// TMPDIR. A member's instance gets a smaller environment (memberEnv).
+	member, tmpDir string
 }
 
 // EnvDataDir names the private directory of a plugin whose entry sets
 // private_data.
 const EnvDataDir = "CONDUIT_PLUGIN_DATA"
+
+// EnvMember names the household member a plugin's instance belongs to. It
+// is set for a member's own instance only, never for the owner's.
+const EnvMember = "CONDUIT_PLUGIN_MEMBER"
+
+// memberPassEnv are the gateway's variables a member's own instance
+// inherits: nothing that says who the owner is or where their files are.
+var memberPassEnv = []string{"PATH", "LANG", "LC_ALL", "TZ"}
 
 // checkExecutable refuses a path that is not a regular executable file, or
 // that someone other than its owner may write: whoever can replace the file
@@ -82,8 +93,12 @@ func checkExecutable(path string) error {
 
 // env builds the plugin's environment.
 func (r *runner) env() []string {
-	out := make([]string, 0, len(passEnv)+len(r.entry.Env)+4)
-	for _, k := range passEnv {
+	pass := passEnv
+	if r.member != "" {
+		pass = memberPassEnv
+	}
+	out := make([]string, 0, len(pass)+len(r.entry.Env)+7)
+	for _, k := range pass {
 		if v, ok := os.LookupEnv(k); ok {
 			out = append(out, k+"="+v)
 		}
@@ -93,6 +108,11 @@ func (r *runner) env() []string {
 	}
 	if r.dataDir != "" {
 		out = append(out, EnvDataDir+"="+r.dataDir)
+	}
+	if r.member != "" {
+		// A program that falls back to a place under the home directory
+		// stays inside the member's own.
+		out = append(out, EnvMember+"="+r.member, "HOME="+r.dataDir, "TMPDIR="+r.tmpDir)
 	}
 	return append(out,
 		"CONDUIT_PLUGIN="+r.entry.Name,
@@ -125,6 +145,9 @@ func (r *runner) run(ctx context.Context, timeout time.Duration, stdin []byte, l
 	cmd.Dir = r.entry.Dir
 	if cmd.Dir == "" {
 		cmd.Dir = filepath.Dir(r.entry.Path)
+	}
+	if r.member != "" {
+		cmd.Dir = r.dataDir
 	}
 	cmd.Env = r.env()
 	cmd.Stdin = bytes.NewReader(stdin)

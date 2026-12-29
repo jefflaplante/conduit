@@ -155,6 +155,28 @@ func (s *Store) Check(id string) (Member, error) {
 	return m, nil
 }
 
+// Active returns the members who may act now, none when the registry
+// cannot be read.
+func (s *Store) Active() []Member {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	f, err := s.currentLocked()
+	if err != nil {
+		return nil
+	}
+	now := s.now()
+	var out []Member
+	for _, m := range f.Members {
+		if m.Active(now) {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
 // Generation returns a number that changes whenever the registry file is
 // seen to change (a grant, a switch, a disable in the CLI), so a periodic
 // caller can tell when to recompute what a member is shown. It reads the

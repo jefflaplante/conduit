@@ -40,6 +40,12 @@ type turnMembers interface {
 	Audit(e members.Event)
 }
 
+// memberPluginSource is the part of turnMembers that knows members'
+// plugins; without it their turns have none.
+type memberPluginSource interface {
+	MemberPlugins(ctx context.Context, p principal.Principal) ai.MemberPlugins
+}
+
 // errForeignSession refuses a turn whose principal is not the one the
 // session belongs to, when either is a member: the owner does not act in
 // a member's conversation and a member never acts in anyone else's.
@@ -151,6 +157,11 @@ func (r *TurnRunner) admitPrincipal(ctx context.Context, session *sessions.Sessi
 	// Phase 4: the member's home screen, granted devices and Home tool
 	// exist only when the member's home switch is on.
 	ctx = principal.WithHome(ctx, mem.HomeOn())
+	// The plugins the owner switched on for them, and that they accepted
+	// where that is needed (member_plugins.go).
+	if mp, ok := r.members.(memberPluginSource); ok {
+		ctx = ai.WithMemberPlugins(ctx, mp.MemberPlugins(ctx, p))
+	}
 	ctx = tools.WithMaxToolRounds(ctx, mem.Limits.Effective().MaxToolRounds)
 	ctx = tools.WithRoundGuard(ctx, func() string {
 		if r.members.MemberOverBudget(mem, calls.Usage().CostUSD) {

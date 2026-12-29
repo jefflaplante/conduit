@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 
+	"conduit/internal/ai"
 	"conduit/internal/principal"
 	"conduit/internal/sessions"
 	"conduit/internal/tools/types"
@@ -70,6 +71,12 @@ func (pb *PromptBuilder) buildMemberSectionList(ctx context.Context, session *se
 	if principal.ToolAllowedIn(ctx, member, "Shared") {
 		raw = append(raw, promptSection{name: "Household Notes", priority: 2, dynamic: true,
 			build: func() string { return pb.buildHouseholdNotesSection(ctx) }})
+	}
+	// Plugins the owner let this member use (docs/plugins.md, "Household
+	// members"); absent without any.
+	if mp := ai.MemberPluginsFor(ctx, member); len(mp.Tools) > 0 || len(mp.Waiting) > 0 {
+		raw = append(raw, promptSection{name: "Plugins", priority: 2,
+			build: func() string { return buildMemberPluginsSection(mp) }})
 	}
 	if hasMemory {
 		// The profile and remembered facts change during a conversation
@@ -137,6 +144,9 @@ func (pb *PromptBuilder) buildMemberToolingSection(ctx context.Context, member p
 		if principal.ToolAllowedIn(ctx, member, t.Name) {
 			names = append(names, t.Name)
 		}
+	}
+	for _, t := range ai.MemberPluginsFor(ctx, member).Tools {
+		names = append(names, t.Name)
 	}
 	var b strings.Builder
 	b.WriteString("## Tooling\n")

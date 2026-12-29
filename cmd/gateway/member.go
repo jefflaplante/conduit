@@ -164,12 +164,13 @@ func onOff(b bool) string {
 // memberSetCmd is `conduit member set <name>`: the on/off switches here and
 // the limits (member_limits.go).
 func memberSetCmd() *cobra.Command {
-	var memory, sharing, home, cameras string
+	var memory, sharing, home, cameras, plugins string
 	var limits memberLimitFlags
 	cmd := &cobra.Command{
 		Use:   "set <name>",
 		Short: "Change a member's settings and limits",
-		Long: `Change a member's settings (--memory, --sharing, --home, --cameras) and
+		Long: `Change a member's settings (--memory, --sharing, --home, --cameras,
+--plugins) and
 limits (--model, --models, --daily-usd, --monthly-usd, --turns-per-hour,
 --web-searches). A limit set to "default" follows Conduit's default again.
 Everything given is checked before anything is saved, and the running
@@ -178,15 +179,21 @@ prints the limits and what the member has used.
 
 --model is the one model the member's turns run on. It needs a configured
 provider and a price. When it cannot be used, their turns are refused; the
-gateway never answers them on another model instead.`,
-		Example: "  conduit member set ana --memory off\n  conduit member set ana --sharing on\n  conduit member set ana --home on\n  conduit member set ana --cameras on\n  conduit member set ana --model anthropic/claude-haiku-4-5 --daily-usd 1\n  conduit member set ana --model default --daily-usd default",
+gateway never answers them on another model instead.
+
+--plugins replaces the list of plugins they may use, from those whose
+config entry lets members in ("members": "shared" or "own"; docs/plugins.md,
+"Household members"). A plugin with "member_consent" starts for them only
+after they have accepted its notice themselves, by sending /plugins in
+their own chat. Taking a plugin off stops it and deletes nothing.`,
+		Example: "  conduit member set ana --memory off\n  conduit member set ana --sharing on\n  conduit member set ana --home on\n  conduit member set ana --cameras on\n  conduit member set ana --plugins fuel,weather\n  conduit member set ana --model anthropic/claude-haiku-4-5 --daily-usd 1\n  conduit member set ana --model default --daily-usd default",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id, err := members.IDFromSlug(args[0])
 			if err != nil {
 				return err
 			}
-			if memory == "" && sharing == "" && home == "" && cameras == "" && !limits.given() {
+			if memory == "" && sharing == "" && home == "" && cameras == "" && !cmd.Flags().Changed("plugins") && !limits.given() {
 				return errNoMemberSetting
 			}
 			camOn, err := parseOnOff("--cameras", cameras)
@@ -230,6 +237,12 @@ gateway never answers them on another model instead.`,
 				}
 			}
 			out := cmd.OutOrStdout()
+			var pluginNotes []string
+			if cmd.Flags().Changed("plugins") {
+				if pluginNotes, err = setMemberPlugins(f, id, plugins); err != nil {
+					return err
+				}
+			}
 			if limits.given() {
 				if err := setMemberLimits(f, id, &limits, out); err != nil {
 					return err
@@ -240,6 +253,9 @@ gateway never answers them on another model instead.`,
 			}
 			if limits.given() {
 				fmt.Fprintf(out, "Limits of %s changed, from their next turn on. `conduit member show %s` prints them.\n", id, strings.TrimPrefix(id, "m_"))
+			}
+			for _, n := range pluginNotes {
+				fmt.Fprintln(out, n)
 			}
 			if cameras != "" {
 				if camOn {
@@ -275,6 +291,7 @@ gateway never answers them on another model instead.`,
 	cmd.Flags().StringVar(&memory, "memory", "", "on or off")
 	cmd.Flags().StringVar(&sharing, "sharing", "", "on or off")
 	cmd.Flags().StringVar(&cameras, "cameras", "", "on or off: the owner's cameras (stills and live view) in their app; never for a guest")
+	cmd.Flags().StringVar(&plugins, "plugins", "", "the plugins they may use, comma separated, or none; never for a guest")
 	cmd.Flags().StringVar(&home, "home", "", "on or off: their own home screen, the owner's shared tiles and the devices granted to them")
 	return cmd
 }
@@ -305,11 +322,11 @@ func memberListCmd() *cobra.Command {
 				return nil
 			}
 			w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-			fmt.Fprintln(w, "ID\tNAME\tKIND\tSTATUS\tMEMORY\tSHARING\tHOME\tCAMERAS\tCREATED")
+			fmt.Fprintln(w, "ID\tNAME\tKIND\tSTATUS\tMEMORY\tSHARING\tHOME\tCAMERAS\tPLUGINS\tCREATED")
 			now := time.Now()
 			for _, m := range f.Members {
-				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", m.ID, m.DisplayName, m.Kind, memberStatus(m, now), onOff(m.MemoryOn()),
-					onOff(m.Limits.Sharing), homeSummary(m), onOff(m.CamerasOn()), m.CreatedAt.Format("2006-01-02"))
+				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", m.ID, m.DisplayName, m.Kind, memberStatus(m, now), onOff(m.MemoryOn()),
+					onOff(m.Limits.Sharing), homeSummary(m), onOff(m.CamerasOn()), pluginSummary(m), m.CreatedAt.Format("2006-01-02"))
 			}
 			return w.Flush()
 		},
@@ -389,7 +406,8 @@ messages from the search index, their part of the household space
 (every item they wrote, a list of theirs with all its entries, their
 place in every audience, their mutes and every relayed message to or
 from them; items others shared with them stay, without them), and
-<data_dir>/members/<id>/ (notes, profile, memory database, usage ledger). Running remove --purge again on a
+<data_dir>/members/<id>/ (notes, profile, memory database, usage ledger, and
+what plugins of their own keep). Running remove --purge again on a
 removed member finishes a purge that was interrupted. A running gateway
 stops using the member's memory at once (the registry says they are gone)
 and never recreates the directory.

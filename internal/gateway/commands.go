@@ -32,6 +32,10 @@ func (g *Gateway) handleCommand(ctx context.Context, msg *protocol.IncomingMessa
 			g.sendCommandResponse(msg, memberHelpText)
 			return true
 		}
+		if p.IsMember() && isMemberPluginsCommand(text) {
+			g.sendCommandResponse(msg, g.memberPluginsCommand(ctx, p, text, msg.ChannelID))
+			return true
+		}
 		if sp, rec := sessionPrincipal(session); rec && sp != p && (sp.IsMember() || p.IsMember()) {
 			g.sendCommandResponse(msg, errForeignSession.Error())
 			return true

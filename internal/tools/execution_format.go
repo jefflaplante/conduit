@@ -21,6 +21,9 @@ func (e *ExecutionEngine) formatToolResultForAI(result *ExecutionResult) string 
 			return envelopeUntrusted(chainToolName+" via "+strings.Join(src, ", "), out)
 		}
 	}
+	if result.Result != nil && result.Result.Untrusted {
+		return envelopeUntrusted(result.ToolCall.Name, out)
+	}
 	return wrapUntrusted(result.ToolCall.Name, out)
 }
 

@@ -12,6 +12,11 @@ type ToolResult struct {
 
 	// Enhanced error information (OCGO-033)
 	ErrorDetails *ToolErrorDetails `json:"error_details,omitempty"`
+
+	// Untrusted puts this result in the untrusted-content envelope
+	// whatever the tool's name says: a member's plugin tool shares its
+	// name with the owner's, whose entry may have trusted_output.
+	Untrusted bool `json:"-"`
 }
 
 // ToolErrorDetails provides structured error information for rich error messages

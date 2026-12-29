@@ -53,9 +53,9 @@ var Rules = []string{
 	"conduit.pid, *.pid.port: " + ReasonPidfile,
 	".conduit-restart.json: " + ReasonBreadcrumb,
 	"logs/: " + ReasonLogs,
-	"plugin-data/: " + ReasonPluginData,
+	"plugin-data/ and members/<id>/plugin-data/: " + ReasonPluginData,
 	"*-wal, *-shm, *-journal beside a database: " + ReasonSidecar,
-	"plugin-data/<name>/**/*.lock: " + ReasonLock,
+	"plugin-data/<name>/**/*.lock, for members too: " + ReasonLock,
 	"gateway.db, brain.db, config file, workspace, skills: " + ReasonElsewhere,
 	"search.db and vector index: " + ReasonDerived,
 	"*.tar.gz, *.tgz, their .tar.gz.sha256 verification files, .conduit-backup-*.partial and the archive being written: " + ReasonArchive,
@@ -106,6 +106,23 @@ func IsPartialArchive(name string) bool {
 // private data (config.PluginDataDirName; this package is stdlib only).
 const PluginDataDir = "plugin-data"
 
+// splitPluginData splits a path in a plugin-data directory, the owner's or
+// a member's (members/<id>/plugin-data), into that directory and the rest
+// ("" for the directory itself). ok is false elsewhere.
+func splitPluginData(rel string) (dir, rest string, ok bool) {
+	parts := strings.Split(rel, "/")
+	n := 0
+	switch {
+	case parts[0] == PluginDataDir:
+		n = 1
+	case len(parts) > 2 && parts[0] == "members" && parts[2] == PluginDataDir:
+		n = 3
+	default:
+		return "", "", false
+	}
+	return strings.Join(parts[:n], "/"), strings.Join(parts[n:], "/"), true
+}
+
 // Options configures Scan. Paths may be relative or contain symlinks; they
 // are resolved before comparison.
 type Options struct {
@@ -127,7 +144,8 @@ type Options struct {
 	// PluginData names the plugins whose own directory,
 	// plugin-data/<name>, is kept without IncludePluginData (config
 	// plugins.entries[] with private_data and backup). The rest of
-	// plugin-data/ stays out.
+	// plugin-data/ stays out. Both hold for members' own instances too
+	// (members/<id>/plugin-data).
 	PluginData []string
 	// IncludeSecrets keeps credential files (IsSecret and SecretPaths).
 	IncludeSecrets bool
@@ -224,13 +242,20 @@ func Scan(opts Options) (*Plan, error) {
 	keptPlugins := map[string]bool{}
 	if !opts.IncludePluginData {
 		for _, name := range opts.PluginData {
-			keptPlugins[PluginDataDir+"/"+name] = true
+			keptPlugins[name] = true
 		}
 	}
-	// inPluginData: rel is directly inside plugin-data/ while only the
-	// named plugins' directories are kept.
-	inPluginData := func(rel string) bool {
-		return !opts.IncludePluginData && path.Dir(rel) == PluginDataDir
+	// pluginDataLeft: rel is a plugin-data directory of which nothing is
+	// kept, or directly inside one and not a directory that is.
+	pluginDataLeft := func(rel string, dir bool) bool {
+		_, rest, ok := splitPluginData(rel)
+		if !ok || opts.IncludePluginData || strings.Contains(rest, "/") {
+			return false
+		}
+		if rest == "" {
+			return dir && len(keptPlugins) == 0
+		}
+		return !dir || !keptPlugins[rest]
 	}
 
 	plan := &Plan{Root: root}
@@ -255,6 +280,7 @@ func Scan(opts Options) (*Plan, error) {
 		rel := filepath.ToSlash(relOS)
 		atTop := !strings.Contains(rel, "/")
 		name := d.Name()
+		_, _, inPlugin := splitPluginData(rel)
 
 		switch {
 		case d.Type()&fs.ModeSymlink != 0:
@@ -269,9 +295,7 @@ func Scan(opts Options) (*Plan, error) {
 				reason = ReasonDerived
 			case atTop && name == "logs" && !opts.IncludeLogs:
 				reason = ReasonLogs
-			case atTop && name == PluginDataDir && !opts.IncludePluginData && len(keptPlugins) == 0:
-				reason = ReasonPluginData
-			case inPluginData(rel) && !keptPlugins[rel]:
+			case pluginDataLeft(rel, true):
 				reason = ReasonPluginData
 			case !opts.IncludeSecrets && isSecret(path, rel):
 				reason = ReasonSecret
@@ -297,7 +321,7 @@ func Scan(opts Options) (*Plan, error) {
 			reason = ReasonElsewhere
 		case derived[path]:
 			reason = ReasonDerived
-		case inPluginData(rel):
+		case pluginDataLeft(rel, false):
 			// A loose file beside the plugins' directories is nobody's.
 			reason = ReasonPluginData
 		case archives[path] || IsPartialArchive(name) || strings.HasSuffix(name, ".tar.gz") || strings.HasSuffix(name, ".tgz") || strings.HasSuffix(name, ".tar.gz.sha256"):
@@ -308,7 +332,7 @@ func Scan(opts Options) (*Plan, error) {
 			reason = ReasonBreadcrumb
 		case isSidecar(path, databases):
 			reason = ReasonSidecar
-		case strings.HasPrefix(rel, PluginDataDir+"/") && strings.HasSuffix(name, ".lock"):
+		case inPlugin && strings.HasSuffix(name, ".lock"):
 			// Held while the plugin runs; it says nothing once restored.
 			reason = ReasonLock
 		case !opts.IncludeSecrets && isSecret(path, rel):

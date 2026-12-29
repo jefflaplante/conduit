@@ -70,9 +70,13 @@ func (t *PluginTool) requestOwnerApproval(ctx context.Context, args map[string]a
 	}
 	name := t.Name()
 	summary := name + " (" + t.plugin.Name() + " plugin)"
+	title := "Run the owner's tool " + summary
+	if t.member != "" {
+		title = "Run " + summary + " for you"
+	}
 	op := approvalgate.Operation{
 		Kind:  ApprovalKind,
-		Title: "Run the owner's tool " + summary,
+		Title: title,
 		Fields: []approval.Field{
 			{Name: "Tool", Value: summary},
 			{Name: "Arguments", Value: approvalgate.Clip(redact.String(string(frozen)), approvalgate.MaxFieldRunes)},
@@ -83,7 +87,10 @@ func (t *PluginTool) requestOwnerApproval(ctx context.Context, args map[string]a
 		Data:    map[string]interface{}{"plugin": t.plugin.Name(), "requires_approval": true},
 	}
 	p, _ := principal.From(ctx)
-	cc := CallContext{Origin: as, Principal: p.String(), forAgent: true} // attended: filled by Plugin.call
+	cc := CallContext{Origin: as, Principal: p.String(), forAgent: as != OriginAgent} // attended: filled by Plugin.call
+	if as == OriginAgent {
+		cc.Interactive = true // the person has just said yes
+	}
 	return approvalgate.Request(ctx, t.approver(), op, func(runCtx context.Context) (*types.ToolResult, error) {
 		return t.run(runCtx, runArgs, cc), nil
 	})

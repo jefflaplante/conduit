@@ -28,7 +28,7 @@ func (r *Registry) ExecuteTool(ctx context.Context, name string, args map[string
 
 	// Multi-user phase 1: a member's turn may call only the member
 	// allowlist, whatever the model named (registry_principal.go).
-	refusal, caller, gate := r.memberRefusal(ctx, name)
+	refusal, caller, gate, memberTool := r.memberRefusal(ctx, name)
 	if refusal != nil {
 		return refusal, nil
 	}
@@ -44,6 +44,12 @@ func (r *Registry) ExecuteTool(ctx context.Context, name string, args map[string
 	enabled := r.isToolEnabledLocked(name)
 	tool, exists := r.tools[name]
 	r.mu.RUnlock()
+
+	// A member's plugin tool runs on their own instance (or the owner's
+	// shared one), never on the tool registered for the owner.
+	if memberTool != nil {
+		tool = memberTool
+	}
 
 	// A member's allowlisted tool that is not enabled or not registered
 	// here: a plain refusal, never the owner's tool names as suggestions.
@@ -85,6 +91,11 @@ func (r *Registry) ExecuteTool(ctx context.Context, name string, args map[string
 	// conduit-25lt.2: classify and record the call against the tool policy.
 	// Shadow mode: this never blocks.
 	r.observePolicy(ctx, name, tool, args)
+	if memberTool != nil {
+		if res := r.memberPolicy(ctx, name, tool, args); res != nil {
+			return res, nil
+		}
+	}
 
 	// Execute tool
 	toolResult, execErr := tool.Execute(ctx, args)

@@ -70,6 +70,10 @@ const (
 	// stills and the list are not logged, a tile asks every few seconds),
 	// Reason "ok" or why it was refused ("off": no cameras switch).
 	EventCamera = "camera"
+	// EventPluginConsent is a member's own answer about a plugin that
+	// keeps records for them: Item the plugin, Action "accept",
+	// "withdraw" or "delete" (their copy's files), Channel the client.
+	EventPluginConsent = "plugin_consent"
 )
 
 // isRefusal reports whether e is a line a member can produce at will: a

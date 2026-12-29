@@ -180,6 +180,10 @@ func (a *ConduitAgentWithIntegration) BuildSystemPrompt(ctx context.Context, ses
 		if principal.SharingEnabled(ctx, m) {
 			cacheKey += ":share"
 		}
+		// Their plugins, by tools and guides.
+		if k := ai.MemberPluginsFor(ctx, m).CacheKey(); k != "" {
+			cacheKey += ":pl=" + k
+		}
 	} else if principal.ToolAllowedIn(ctx, m, "Shared") {
 		// Phase 3: the owner's Tooling line names the household tools
 		// once the household has members. Without members the key is

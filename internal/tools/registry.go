@@ -48,14 +48,15 @@ type Registry struct {
 	// suffixed "Locked" assume the caller holds mu; all other methods acquire
 	// it themselves and must not be called with mu held (RWMutex is not
 	// re-entrant).
-	mu           sync.RWMutex
-	tools        map[string]types.Tool
-	sandboxCfg   config.SandboxConfig
-	enabledTools map[string]bool
-	services     *types.ToolServices
-	resultChars  int            // tools.max_tool_result_chars (conduit-31jg.39)
-	policy       *policy.Engine // tool action policy, shadow mode (conduit-25lt.2); guarded by mu
-	memberGate   MemberToolGate // member quotas and audit (registry_principal.go); guarded by mu
+	mu            sync.RWMutex
+	tools         map[string]types.Tool
+	sandboxCfg    config.SandboxConfig
+	enabledTools  map[string]bool
+	services      *types.ToolServices
+	resultChars   int               // tools.max_tool_result_chars (conduit-31jg.39)
+	policy        *policy.Engine    // tool action policy, shadow mode (conduit-25lt.2); guarded by mu
+	memberGate    MemberToolGate    // member quotas and audit (registry_principal.go); guarded by mu
+	memberPlugins MemberPluginTools // members' plugin tools (registry_principal.go); guarded by mu
 
 	// Plugin tools (registry_plugins.go); guarded by mu.
 	pluginTools      []types.Tool // handed over by SetPluginTools

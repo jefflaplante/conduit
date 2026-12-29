@@ -94,6 +94,10 @@ func (g *Gateway) handleWebSocketCommandFromChat(ctx context.Context, client *Cl
 			sendResponse(memberHelpText)
 			return
 		}
+		if isMemberPluginsCommand(text) {
+			sendResponse(g.memberPluginsCommand(ctx, client.TurnPrincipal(), text, "websocket"))
+			return
+		}
 	}
 
 	// Commands read and change session state (/stop, /reset, /model ...):

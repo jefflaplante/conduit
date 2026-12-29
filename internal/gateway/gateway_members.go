@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"conduit/internal/ai"
 	"conduit/internal/config"
 	"conduit/internal/datadir"
 	"conduit/internal/members"
@@ -166,6 +167,10 @@ func (m gatewayTurnMembers) MemberTurnCost(p principal.Principal, usd float64) {
 	}
 }
 
+func (m gatewayTurnMembers) MemberPlugins(ctx context.Context, p principal.Principal) ai.MemberPlugins {
+	return m.g.memberPlugins.forTurn(ctx, p)
+}
+
 func (m gatewayTurnMembers) Audit(e members.Event) { m.g.auditMember(e) }
 
 func (m gatewayTurnMembers) OwnerSharing() bool { return m.g.household.sharingOn(principal.Owner) }
@@ -195,7 +200,7 @@ var errUnpricedModel = errors.New("that model has no price configured, so it is 
 // added later are refused.
 var memberCommands = map[string]bool{
 	"/reset": true, "/new": true, "/stop": true, "/help": true, "/commands": true,
-	"/context": true, "/goodbye": true, "/end": true,
+	"/context": true, "/goodbye": true, "/end": true, "/plugins": true,
 }
 
 // memberCommandAllowed reports whether a member may run the slash command
@@ -243,7 +248,8 @@ func (g *Gateway) resolveChatSessionFor(p principal.Principal, channelID, userID
 }
 
 // memberSessionCommands is the session_info command list for a member:
-// sessionInfoCommands narrowed to memberCommands.
+// sessionInfoCommands narrowed to memberCommands, and /plugins, which only
+// members have (member_plugins_commands.go).
 func memberSessionCommands() []protocol.SessionCommand {
 	var out []protocol.SessionCommand
 	for _, c := range sessionInfoCommands {
@@ -251,7 +257,7 @@ func memberSessionCommands() []protocol.SessionCommand {
 			out = append(out, c)
 		}
 	}
-	return out
+	return append(out, protocol.SessionCommand{Name: "/plugins", Args: "[accept|withdraw|delete <name>]", Description: "Your plugins: list, start or stop one"})
 }
 
 // memberHelpText answers /help and /commands for a member.
@@ -259,6 +265,7 @@ const memberHelpText = `Commands:
 /new or /reset - start a fresh conversation (also when this one gets long)
 /stop - stop the reply in progress
 /context - how full this conversation is
+/plugins - the plugins you have, and starting or stopping them
 /goodbye or /end - end this conversation`
 
 // memberHelp reports whether text asks for help.

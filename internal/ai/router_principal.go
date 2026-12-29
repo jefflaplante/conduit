@@ -50,7 +50,7 @@ func memberCatalog(ctx context.Context, session *sessions.Session, tools []Tool)
 		t.MemberDescription, t.MemberParameters, t.MemberHomeDescription = "", nil, ""
 		out = append(out, t)
 	}
-	return out
+	return append(out, MemberPluginsFor(ctx, p).Tools...)
 }
 
 // hiddenFromOwner reports whether the owner's or the system's catalog

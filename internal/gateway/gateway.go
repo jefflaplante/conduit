@@ -76,8 +76,10 @@ type Gateway struct {
 	// members is the household members registry and memberAudit the
 	// member audit log (multi-user phase 1, gateway_members.go); nil in
 	// struct-literal test gateways, which then refuse every member.
-	members     *members.Store
-	memberAudit *members.Auditor
+	members *members.Store
+	// memberPlugins are the plugins members have (member_plugins.go).
+	memberPlugins *memberPlugins
+	memberAudit   *members.Auditor
 	// memberStores are members' own notes, profiles and Brains (phase 2,
 	// member_stores.go); nil in struct-literal test gateways.
 	memberStores *memberStores
@@ -544,6 +546,8 @@ func New(cfg *config.Config) (*Gateway, error) {
 		gw.sessions.SetHasMembers(gw.hasMembers)
 	}
 	toolsRegistry.SetMemberToolGate(gatewayMemberGate{gw})
+	gw.memberPlugins = newMemberPlugins(gw)
+	toolsRegistry.SetMemberPluginTools(gw.memberPlugins)
 	if gw.mqttService != nil {
 		gw.actionMQTT.svc = mqtt.NewServiceAdapter(gw.mqttService)
 	}

@@ -134,6 +134,10 @@ func (g *Gateway) pluginsCheck() (hoststat.Check, bool) {
 		c.State = hoststat.Warn
 		c.Detail += "; timer failing: " + strings.Join(bad, ", ")
 	}
+	if n := g.memberPlugins.problems(); n > 0 {
+		c.State = hoststat.Warn
+		c.Detail += fmt.Sprintf("; %d members' copies failing", n)
+	}
 	if g.tools != nil {
 		if n := len(g.tools.PluginToolRejections()); n > 0 {
 			c.State = hoststat.Warn

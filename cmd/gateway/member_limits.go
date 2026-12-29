@@ -260,7 +260,7 @@ func printMember(out io.Writer, m members.Member, defaultModel string, l members
 	if m.ExpiresAt != nil {
 		row("Expires", "%s", m.ExpiresAt.Local().Format("2006-01-02 15:04"))
 	}
-	row("Settings", "memory %s, sharing %s, home %s, cameras %s", onOff(m.MemoryOn()), onOff(set.Sharing), homeSummary(m), onOff(m.CamerasOn()))
+	row("Settings", "memory %s, sharing %s, home %s, cameras %s, plugins %s", onOff(m.MemoryOn()), onOff(set.Sharing), homeSummary(m), onOff(m.CamerasOn()), pluginSummary(m))
 	row("Model", "%s", model)
 	row("Models allowed", "%s", models)
 	used := func(format string, args ...interface{}) string {
@@ -290,4 +290,4 @@ func memberStatus(m members.Member, now time.Time) string {
 	return "enabled"
 }
 
-var errNoMemberSetting = errors.New("give --memory on|off, --sharing on|off, --home on|off, --cameras on|off and/or a limit (" + memberLimitFlagNames + ")")
+var errNoMemberSetting = errors.New("give --memory on|off, --sharing on|off, --home on|off, --cameras on|off, --plugins a,b|none and/or a limit (" + memberLimitFlagNames + ")")

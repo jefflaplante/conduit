@@ -21,6 +21,7 @@ import (
 
 	"conduit/internal/approval"
 	"conduit/internal/config"
+	"conduit/internal/principal"
 	"conduit/internal/redact"
 	"conduit/internal/tools/types"
 )
@@ -123,6 +124,12 @@ func Request(ctx context.Context, r approval.Requester, op Operation, run Run) *
 			"refused", "")
 	}
 
+	// Whose yes it waits for: the person whose turn asked. A member
+	// approves their own turn's calls, never the owner.
+	who := "the owner"
+	if p, _ := principal.From(ctx); p.IsMember() {
+		who = "the user"
+	}
 	// The approval code is deliberately withheld from the model.
 	data := op.data()
 	data["approval_status"] = "pending"
@@ -130,10 +137,10 @@ func Request(ctx context.Context, r approval.Requester, op Operation, run Run) *
 	data["expires_at"] = ticket.ExpiresAt.Format(time.RFC3339)
 	return &types.ToolResult{
 		Success: true,
-		Content: fmt.Sprintf("NOT RUN YET, awaiting the owner's approval. An approval prompt for %s was sent to the owner in this chat. "+
-			"It will run automatically only if the owner approves within %s; otherwise nothing runs. "+
-			"Do not retry or re-issue it; tell the owner you are waiting for their approval.",
-			op.Summary, time.Until(ticket.ExpiresAt).Round(time.Second)),
+		Content: fmt.Sprintf("NOT RUN YET, awaiting %[1]s's approval. An approval prompt for %[2]s was sent to %[1]s in this chat. "+
+			"It will run automatically only if %[1]s approves within %[3]s; otherwise nothing runs. "+
+			"Do not retry or re-issue it; tell %[1]s you are waiting for their approval.",
+			who, op.Summary, time.Until(ticket.ExpiresAt).Round(time.Second)),
 		Data: data,
 	}
 }

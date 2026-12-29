@@ -66,13 +66,18 @@ type peerAnswer struct {
 
 // joinPeers lets the plugins read each other.
 func joinPeers(ps []*Plugin) {
+	set := newPeerSet(ps)
+	for _, p := range ps {
+		p.peers = set
+	}
+}
+
+func newPeerSet(ps []*Plugin) *peerSet {
 	set := &peerSet{byName: map[string]*Plugin{}, now: time.Now, cache: map[string]peerAnswer{}, gen: map[string]int{}}
 	for _, p := range ps {
 		set.byName[p.Name()] = p
 	}
-	for _, p := range ps {
-		p.peers = set
-	}
+	return set
 }
 
 // LoadWithPeers loads the entry called name, disabled or not, and beside

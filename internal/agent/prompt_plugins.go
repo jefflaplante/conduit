@@ -1,11 +1,15 @@
 package agent
 
-import "strings"
+import (
+	"strings"
+
+	"conduit/internal/ai"
+)
 
 // Plugins section: the guides that loaded plugins declare in their
 // manifests (internal/plugins, docs/plugins.md). Empty, and so absent from
-// the prompt, when no plugin is loaded; members never get it (their
-// section allowlist does not name it, and plugin tools are not theirs).
+// the prompt, when no plugin is loaded. A member's section
+// (buildMemberPluginsSection) is about that member's plugins only.
 
 // pluginsMaxChars bounds the whole section; each manifest guide is
 // already bounded by the plugin loader.
@@ -30,10 +34,33 @@ func (pb *PromptBuilder) buildPluginsSection() string {
 	if g == "" {
 		return ""
 	}
-	if r := []rune(g); len(r) > pluginsMaxChars {
-		g = string(r[:pluginsMaxChars]) + "\n…"
-	}
+	g = clipPluginGuide(g)
 	return "## Plugins\n" +
 		"Tools named <plugin>_<tool> come from plugins: programs the owner installed on this host. " +
 		"Prefer them over shell commands for their domain. What follows is each plugin's own guide.\n\n" + g
+}
+
+func clipPluginGuide(g string) string {
+	if r := []rune(g); len(r) > pluginsMaxChars {
+		return string(r[:pluginsMaxChars]) + "\n…"
+	}
+	return g
+}
+
+// buildMemberPluginsSection is the member's: the guides of the plugins
+// they have, and which ones wait for their own yes.
+func buildMemberPluginsSection(mp ai.MemberPlugins) string {
+	var b strings.Builder
+	b.WriteString("## Plugins\n")
+	if g := strings.TrimSpace(mp.Guide); g != "" {
+		b.WriteString("Tools named <plugin>_<tool> come from plugins. " +
+			"Where the guide of a member's own copy says \"the owner\", it means this member: the copy and everything in it is theirs.\n\n" +
+			clipPluginGuide(g) + "\n")
+	}
+	if len(mp.Waiting) > 0 {
+		b.WriteString("\nNot started yet: " + strings.Join(mp.Waiting, ", ") + ". " +
+			"It keeps personal records on this server, so this member has to accept a notice first. " +
+			"Only they can, by sending /plugins in this chat. You cannot accept it for them; say so if they ask for it.\n")
+	}
+	return b.String()
 }

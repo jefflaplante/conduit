@@ -191,6 +191,10 @@ func (g *Gateway) reloadPluginsWith(ctx context.Context, next *config.Config) *P
 		}
 	}
 
+	// A member who lost a plugin loses what runs for them now; the rest
+	// load again from the new entries at their next use.
+	g.memberPlugins.sweep()
+
 	g.rebuildPluginTiles()
 	if tilesRunning {
 		g.startPluginTiles(g.lifecycleCtx())

@@ -117,6 +117,11 @@ prints it and exits non-zero when a plugin did not load.
 | `backup` | false | Keep this plugin's private directory in every backup, `conduit backup create` and the scheduled one (see Private data). Only for an entry with `private_data`; without it the config is refused. |
 | `tick` | none | `{"tool": "tick", "every_seconds": 60}`: call this tool of the plugin on a timer, every 30 to 3600 seconds (see A timer). |
 | `reads` | none | Other plugins' tools this plugin may be given the answers of, as `"<plugin>.<tool>"`, at most 32 (see Reading another plugin). A need that is not listed is not read. |
+| `members` | `"off"` | What household members get of this plugin: nothing, `"shared"` (the tools in `member_tools`, on your one instance and your data) or `"own"` (an instance per member with data of its own; needs `private_data`). See Household members. |
+| `member_tools` | none | The tools members may call. Required with `"shared"`; with `"own"` it narrows the entry's tools. |
+| `member_env` | none | The environment variables of a member's own instance; values expand `${VAR}`. Your `env` never reaches it. |
+| `member_args` | `["conduit"]` | The arguments of a member's own instance. Required with `"own"` when the entry has `args`. |
+| `member_consent` | false | A member's own instance starts only after that member accepted a notice in their own chat. Set it for food, training and health plugins. |
 | `disabled` | false | Keep the entry without loading it. |
 
 ## Security model
@@ -151,8 +156,9 @@ the owner's alone:
   entry lists it in `reads` (see Reading another plugin). A plugin still runs
   as the gateway's user, so this keeps honest programs in their lanes; it is
   not a wall between two programs of one user.
-- **Owner and system only.** Plugin tools are not on the member allowlist,
-  so household members never see or call them. A tile named in
+- **Owner and system only by default.** Household members see and call no
+  plugin tool unless the entry's `members` lets them in and you switched
+  the plugin on for that member (see Household members). A tile named in
   `household_views` is shown to them as a picture of it: no tool, handle or
   argument goes along (see Sharing a tile with the household). A plugin tool's name may not
   collide with any built-in, optional, skill or member tool (compared
@@ -704,6 +710,86 @@ tools, where the plugin decides what each caller may see:
 None of this hides the files from the owner or from another program
 running as the gateway's user.
 
+## Household members
+
+By default household members have no plugins. Two settings must both agree
+before one of them has any:
+
+1. The plugin's entry says what members get, `members`:
+   - `"shared"`: they call the tools in `member_tools` on your instance,
+     and get answers from your data. Good for a weather plugin.
+   - `"own"`: each member has an instance of their own, the same program
+     with its own private directory. Good for a journal, a food log or a
+     training log.
+2. The member is switched on: `conduit member set alice --plugins
+   journal,weather` (`none` takes them all off; `conduit member list` and
+   `show` print them). Guests never have plugins.
+
+```json
+{"name": "weather", "path": "~/bin/weather", "members": "shared", "member_tools": ["now", "week"]},
+{"name": "journal", "path": "~/bin/journal", "private_data": true, "members": "own"},
+{"name": "food", "path": "~/bin/food", "private_data": true, "members": "own", "member_consent": true}
+```
+
+**The member's own yes.** With `member_consent` nothing runs for a member
+until they have accepted a notice. They send `/plugins` in their own chat
+(Telegram or an app); the gateway, not the model, answers
+`/plugins accept food` with a text that says their records are kept on this
+server and that the person who runs it could technically open the files,
+and a code that works once, for them, for ten minutes. Sending it back is
+the yes. No command, setting or tool answers for them: you cannot, and
+neither can the assistant. The answer is kept in
+`<data_dir>/members/<id>/plugin-consent.json` and in the audit log
+(`conduit member audit`). `/plugins withdraw food` stops their instance at
+once and keeps the records; `/plugins delete food` deletes them, after a
+second code.
+
+**A member's own instance** (`"own"`):
+
+- Its private directory is `<data_dir>/members/<id>/plugin-data/<name>`
+  (0700), given as `CONDUIT_PLUGIN_DATA`. It lies in the members tree that
+  the agent's file tools refuse.
+- Its environment holds `PATH`, `LANG`, `LC_ALL`, `TZ`, the usual
+  `CONDUIT_PLUGIN*` variables, `CONDUIT_PLUGIN_MEMBER=m_<name>`, a `HOME`
+  that is its private directory, a `TMPDIR` of its own, and the entry's
+  `member_env`. Your `env`, `args` and `dir` do not reach it. The program
+  still runs as the gateway's user: this keeps an honest program to its own
+  directory, and is not a wall around a hostile one.
+- **A plugin must keep its files in `CONDUIT_PLUGIN_DATA` when
+  `CONDUIT_PLUGIN_MEMBER` is set**, whatever it does for you. The SDK's
+  `datadir` does.
+- It has the entry's tools (`tools`, `member_tools`) and `tick`, and none of
+  its tiles, `ingest`, `query` or `device_tools`.
+- It starts at the member's first turn. At most two processes run for one
+  member and four for all members at a time; the rest wait.
+
+**What a member's turn has.** Their tools are in their catalog and nobody
+else's, and the gateway checks the entry, the switch, the yes and the member
+again at every call, also one approved later. The call names them
+(`principal: "m_<name>"`). Results always go in the untrusted envelope,
+whatever `trusted_output` says. A tool that is a person's own to use
+(origins without `agent`) asks that member, in their chat, with the
+arguments as they will run; on a `"shared"` plugin such a tool is not
+offered. The tool policy is enforced for members' writes: `deny` refuses and
+`ask` asks them. A failure is told in general words and logged without what
+the plugin wrote. The `paths` tool is never offered. The plugins' guides are
+in the member's prompt for the plugins they have.
+
+**Reading another plugin.** A member's own instance is given answers (see
+`reads`) from that member's other instances and from shared plugins' tools
+in `member_tools`, never from yours. Its question, with the arguments the
+need names, goes to your instance when the peer is shared. A shared plugin
+asked by a member reads only other shared ones.
+
+**Stopping.** Taking the plugin off the member, disabling, removing or
+expiring them, their withdrawing, or closing the entry and reloading stops
+what runs for them within a second or so and refuses the next call. Nothing
+is deleted by that. `conduit member remove <name> --purge` deletes their
+directory with everything in it.
+
+**Backups.** Members' directories follow the entry, like yours: left out,
+unless the entry has `backup` or `--include-plugin-data` is given.
+
 ## Home tiles
 
 An entry's `tiles` lists views (at most 16) to show on the owner's home screen:
@@ -792,7 +878,7 @@ line from a private one.
   does closing or hiding the tile on the owner's own home screen, until it
   is drawn there again.
 
-Members get no plugin tools by this, and the plugin's HTTP endpoints stay
+Members get no plugin tools by this (see Household members), and the plugin's HTTP endpoints stay
 the owner's.
 
 ### Redraw

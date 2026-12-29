@@ -53,6 +53,21 @@ func TestPluginsValidate(t *testing.T) {
 		"household long":     {Name: strings.Repeat("a", 24), Path: "/x", Tiles: []string{strings.Repeat("b", 32)}, HouseholdViews: []string{strings.Repeat("b", 32)}},
 		"layout, no page":    {Name: "acme", Path: "/x", Tiles: []string{"today"}, PageLayout: &surface.PageLayout{Kind: "master"}},
 		"layout bad":         {Name: "acme", Path: "/x", Tiles: []string{"today"}, Page: "Journal", PageLayout: &surface.PageLayout{Kind: "columns", Widths: []float64{1}}},
+		"members word":       {Name: "acme", Path: "/x", Members: "all"},
+		"shared, no tools":   {Name: "acme", Path: "/x", Members: "shared"},
+		"shared, paths":      {Name: "acme", Path: "/x", Members: "shared", MemberTools: []string{"paths"}},
+		"shared, not listed": {Name: "acme", Path: "/x", Tools: []string{"a"}, Members: "shared", MemberTools: []string{"b"}},
+		"shared, twice":      {Name: "acme", Path: "/x", Members: "shared", MemberTools: []string{"a", "a"}},
+		"shared, env":        {Name: "acme", Path: "/x", Members: "shared", MemberTools: []string{"a"}, MemberEnv: map[string]string{"A": "b"}},
+		"shared, args":       {Name: "acme", Path: "/x", Members: "shared", MemberTools: []string{"a"}, MemberArgs: []string{"a"}},
+		"shared, consent":    {Name: "acme", Path: "/x", Members: "shared", MemberTools: []string{"a"}, MemberConsent: true},
+		"off, tools":         {Name: "acme", Path: "/x", MemberTools: []string{"a"}},
+		"off, consent":       {Name: "acme", Path: "/x", Members: "off", MemberConsent: true},
+		"own, no data":       {Name: "acme", Path: "/x", Members: "own"},
+		"own, owner's args":  {Name: "acme", Path: "/x", PrivateData: true, Members: "own", Args: []string{"--dir", "/mine", "conduit"}},
+		"own, home":          {Name: "acme", Path: "/x", PrivateData: true, Members: "own", MemberEnv: map[string]string{"HOME": "/x"}},
+		"own, reserved env":  {Name: "acme", Path: "/x", PrivateData: true, Members: "own", MemberEnv: map[string]string{"CONDUIT_PLUGIN_MEMBER": "x"}},
+		"own, bad env":       {Name: "acme", Path: "/x", PrivateData: true, Members: "own", MemberEnv: map[string]string{"A=B": "x"}},
 		"tick tool":          {Name: "acme", Path: "/x", Tick: &PluginTick{Tool: "Tick", EverySeconds: 60}},
 		"tick no tool":       {Name: "acme", Path: "/x", Tick: &PluginTick{EverySeconds: 60}},
 		"tick too fast":      {Name: "acme", Path: "/x", Tick: &PluginTick{Tool: "tick", EverySeconds: PluginMinTickSeconds - 1}},
@@ -66,6 +81,16 @@ func TestPluginsValidate(t *testing.T) {
 		PageLayout: &surface.PageLayout{Kind: "columns", Widths: []float64{0.6, 0.4}}}
 	if err := (&PluginsConfig{Entries: []PluginEntry{paged}}).Validate(); err != nil {
 		t.Errorf("an entry with a page refused: %v", err)
+	}
+	for name, e := range map[string]PluginEntry{
+		"off":    {Name: "acme", Path: "/x", Members: "off"},
+		"shared": {Name: "acme", Path: "/x", Members: "shared", MemberTools: []string{"now"}},
+		"own": {Name: "acme", Path: "/x", PrivateData: true, Members: "own", MemberConsent: true, Args: []string{"--dir", "/mine", "conduit"},
+			MemberArgs: []string{"conduit"}, MemberEnv: map[string]string{"UNITS": "metric"}, MemberTools: []string{"add"}},
+	} {
+		if err := (&PluginsConfig{Entries: []PluginEntry{e}}).Validate(); err != nil {
+			t.Errorf("members %s refused: %v", name, err)
+		}
 	}
 	twelve := PluginEntry{Name: "acme", Path: "/x", Tiles: []string{"a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"}}
 	if err := (&PluginsConfig{Entries: []PluginEntry{twelve}}).Validate(); err != nil {

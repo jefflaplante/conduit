@@ -112,7 +112,7 @@ func (g *Gateway) memberToolCount(p principal.Principal, memory, sharing, home b
 		}
 		return n
 	}
-	n := 0
+	n := g.memberPlugins.toolCount(p.ID)
 	for name := range g.tools.GetAvailableToolsAll() {
 		if principal.ToolAllowedIn(ctx, p, name) {
 			n++

@@ -88,14 +88,19 @@ func purgeMemberConversations(ctx context.Context, out io.Writer, id string) err
 // under the member's lock before any write, so nothing should recreate it;
 // the directory is checked once more after a pause as a guard.
 func removeMemberDir(dir string) error {
-	for attempt := 0; attempt < 2; attempt++ {
-		if err := os.RemoveAll(dir); err != nil {
-			return fmt.Errorf("purge %s: %w", dir, err)
-		}
+	// A plugin instance of theirs may be writing until the gateway's next
+	// check stops it, within seconds: a directory that is not empty yet or
+	// came back is tried again.
+	var err error
+	for attempt := 0; attempt < 6; attempt++ {
+		err = os.RemoveAll(dir)
 		time.Sleep(time.Second)
-		if _, err := os.Lstat(dir); os.IsNotExist(err) {
+		if _, lerr := os.Lstat(dir); os.IsNotExist(lerr) {
 			return nil
 		}
+	}
+	if err != nil {
+		return fmt.Errorf("purge %s: %w", dir, err)
 	}
 	return fmt.Errorf("purge %s: the directory was recreated; stop the gateway and run the purge again", dir)
 }

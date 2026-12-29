@@ -202,16 +202,25 @@ func checkContent(s string) error {
 	return nil
 }
 
+// pluginDataDir is where the member's own plugin instances keep their
+// files, inside the member's directory (plugins.MemberDataRoot).
+const pluginDataDir = "plugin-data"
+
 // DirBytes is the total size of the regular files under dir (0 when dir
-// does not exist). Symlinks are not followed or counted.
+// does not exist). Symlinks are not followed or counted, and neither is
+// what the member's own plugins keep (plugin-data, pluginDataDir): the
+// byte limit is for their notes and memory.
 func DirBytes(dir string) (int64, error) {
 	var total int64
-	err := filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			if errors.Is(err, fs.ErrNotExist) {
 				return nil
 			}
 			return err
+		}
+		if d.IsDir() && path == filepath.Join(dir, pluginDataDir) {
+			return filepath.SkipDir
 		}
 		if d.Type().IsRegular() {
 			info, err := d.Info()
