@@ -21,8 +21,9 @@ import (
 // pluginTileEvery so changes made outside the gateway (the plugin's own
 // CLI) and the passing of the day show up. A draw whose scene is the one
 // already stored writes nothing, so a tile the user closed stays closed
-// until its content changes. The plugin's text reaches only the owner's
-// home screen: the Widget tool lists such a tile without its scene.
+// until its content changes. The plugin's text reaches the owner's home
+// screen, and the household's for the views the entry lists in
+// `household_views` (surface/shared_plugin.go): the Widget tool lists such a tile without its scene.
 
 const (
 	// pluginTileEvery is how often every plugin tile is drawn again.
@@ -79,6 +80,7 @@ type pluginTileSet struct {
 // initPluginTiles reads the configured tiles of the loaded plugins and
 // has each plugin report the views its calls change.
 func (g *Gateway) initPluginTiles() {
+	defer g.shareOwnerPluginTiles() // with ts.mu released
 	ts := &g.pluginTiles
 	ts.mu.Lock()
 	defer ts.mu.Unlock()
@@ -92,6 +94,31 @@ func (g *Gateway) initPluginTiles() {
 		ts.every = pluginTileEvery
 	}
 	ts.tiles = g.configuredPluginTiles()
+}
+
+// ownerHouseholdTiles lists the ids of the owner's tiles their config
+// shares with the household (household_views of the enabled entries).
+func (g *Gateway) ownerHouseholdTiles() []string {
+	var ids []string
+	for _, p := range g.pluginList() {
+		if p.Entry.Disabled {
+			continue
+		}
+		for _, v := range p.Entry.HouseholdViews {
+			ids = append(ids, surface.PluginTileID(p.Name(), v))
+		}
+	}
+	return ids
+}
+
+// shareOwnerPluginTiles puts ownerHouseholdTiles in use. Members lose a
+// tile no longer listed at once, before anything is drawn again. It takes
+// the hub's home lock, under which the delivery of a home op takes ts.mu:
+// call it without ts.mu.
+func (g *Gateway) shareOwnerPluginTiles() {
+	if g.surface != nil {
+		g.surface.SetOwnerHouseholdTiles(g.ownerHouseholdTiles())
+	}
 }
 
 // configuredPluginTiles lists the tiles of the enabled plugins and has
@@ -123,6 +150,7 @@ func (g *Gateway) rebuildPluginTiles() {
 		g.initPluginTiles()
 		return
 	}
+	defer g.shareOwnerPluginTiles() // with ts.mu released
 	defer ts.mu.Unlock()
 	ts.tiles = g.configuredPluginTiles()
 	ps := g.pluginList()
@@ -373,7 +401,7 @@ func (g *Gateway) drawPluginTile(ctx context.Context, t pluginTile) error {
 		}
 		why = fmt.Errorf("the view is not a scene the home screen can show: %w", why)
 	}
-	note := surface.Node{"type": "text", "style": "caption",
+	note := surface.Node{"type": "text", "id": surface.PluginNoteID, "style": "caption",
 		"value": clipRunes(fmt.Sprintf("%s: %v", t.plugin, why), 1000)}
 	if err := g.putPluginTile(t, title, pluginHead{}, note, span); err != nil {
 		g.logger.Error("plugin tile could not be drawn", "component", "plugins", "tile", t.id, "error", err)

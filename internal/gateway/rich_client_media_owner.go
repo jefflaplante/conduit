@@ -102,7 +102,7 @@ func (g *Gateway) memberMayReadMedia(p principal.Principal, id string) bool {
 		return true
 	}
 	if g.surface != nil && g.memberHomeOn(p) {
-		for _, shared := range g.surface.SharedHomeMediaIDs() {
+		for _, shared := range g.surface.SharedHomeMediaIDs(g.memberViewAllowed(p)) {
 			if shared == id {
 				return true
 			}

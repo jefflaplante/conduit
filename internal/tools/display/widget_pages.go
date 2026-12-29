@@ -201,10 +201,14 @@ func (t *WidgetTool) homeList() ([]homeListEntry, []homePageEntry, error) {
 		}
 		return sorted[i].ID < sorted[j].ID
 	})
+	shared := map[string]bool{}
+	for _, id := range t.hub.SharedHomeTiles() {
+		shared[id] = true
+	}
 	home := make([]homeListEntry, 0, len(snap.Widgets))
 	for _, w := range snap.Widgets {
 		i := index[w.Page]
-		entry := homeListEntry{Widget: w, PageNumber: i + 1, PageName: pages[i].Name, PlacementOnly: w.PlacementOnly(), Fields: w.Fields, SharedWithMembers: w.Shared}
+		entry := homeListEntry{Widget: w, PageNumber: i + 1, PageName: pages[i].Name, PlacementOnly: w.PlacementOnly(), Fields: w.Fields, SharedWithMembers: shared[w.ID]}
 		if plugin, view, ok := surface.ParsePluginTileID(w.ID); ok {
 			stub := *w
 			stub.Root = nil

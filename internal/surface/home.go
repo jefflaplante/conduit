@@ -70,6 +70,9 @@ type homeState struct {
 	warnDropped func(ids []string)
 	// onShared is told that a shared tile changed (home_shared.go).
 	onShared func()
+	// household holds the ids of the owner's plugin tiles that members
+	// are shown (shared_plugin.go).
+	household map[string]bool
 	// rules are the home rules, in order (home_rules.go).
 	rules []HomeRule
 }

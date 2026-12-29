@@ -82,6 +82,7 @@ func (g *Gateway) initMemberHome(hub *surface.Hub) {
 	// member may act, home on), whoever asks: the Widget tool or a frame.
 	hub.SetMemberHomeGate(g.memberHomeGate)
 	hub.SetSharedNotifier(g.noteSharedHomeChanged)
+	hub.SetOwnerHouseholdTiles(g.ownerHouseholdTiles())
 }
 
 // errMemberHomeOff refuses a write to a member home the member may not
@@ -161,19 +162,31 @@ func (g *Gateway) memberEntityAllowed(p principal.Principal) func(string) bool {
 }
 
 // memberViewAllowed is what member p's home view asks about each node:
-// memberEntityAllowed for devices, and the member's cameras switch for
-// camera nodes (surface.CameraGrant). Nil when they may see neither.
+// memberEntityAllowed for devices, the member's cameras switch for camera
+// nodes (surface.CameraGrant), and whether p may be shown the plugin tiles
+// the owner shares with the household (surface.PluginTileGrant): not a
+// guest. Nil when they may see none of these.
 func (g *Gateway) memberViewAllowed(p principal.Principal) func(string) bool {
-	entity := g.memberEntityAllowed(p)
-	if !g.memberCamerasOn(p) {
+	entity, cameras, plugins := g.memberEntityAllowed(p), g.memberCamerasOn(p), g.memberSeesPluginTiles(p)
+	if !cameras && !plugins {
 		return entity
 	}
 	return func(id string) bool {
-		if id == surface.CameraGrant {
-			return true
+		switch id {
+		case surface.CameraGrant:
+			return cameras
+		case surface.PluginTileGrant:
+			return plugins
 		}
 		return entity != nil && entity(id)
 	}
+}
+
+// memberSeesPluginTiles reports whether p is a member of the household, and
+// not a guest, who may act now and has home on.
+func (g *Gateway) memberSeesPluginTiles(p principal.Principal) bool {
+	m, ok := g.memberHomeMember(p)
+	return ok && m.Kind != members.KindGuest
 }
 
 // noteAreaGrant reports, once per member and device, that an area grant

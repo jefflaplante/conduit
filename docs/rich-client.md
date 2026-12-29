@@ -4769,6 +4769,13 @@ while connected, the client gets one empty snapshot and nothing after.
   original), an action loses its `mqtt` binding, and a node type one of
   the owner's clients declared becomes "Unavailable" too. Actions on a
   shared tile cannot be activated (`stale_action`).
+- `shared.plugin.<plugin>.<view>` is a tile drawn by one of the owner's
+  plugins, which the owner's config shares (`household_views`,
+  docs/plugins.md "Sharing a tile with the household"); guests are not
+  sent it. It holds display nodes only: no actions, sliders, `ref`,
+  `href`, `detail` or tool arguments; row ids are positions, and change
+  meaning when the tile does. It may carry `detail`, the tile's header
+  line. When the owner stops sharing it the next snapshot is without it.
 - `surface_dismiss` closes one of the member's own tiles (removed: member
   tiles have no schedule). On a shared tile it is answered
   `error_response` `read_only` with `widget_id` naming the tile: hide it on
@@ -4827,6 +4834,8 @@ is bound to the tile as it was (a tile changed meanwhile is not shared).
 Unsharing needs a live owner turn but no approval. Refreshes keep running
 as the owner and keep the flag. The owner's own frames never carry the
 flag; the owner's `Widget list` marks shared tiles `shared_with_members`.
+A plugin's tile is refused here: only the owner's config shares one
+(docs/plugins.md "Sharing a tile with the household").
 In a member's view a replaced device keeps nothing of the original node
 (no id, slot, label or value).
 

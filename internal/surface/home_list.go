@@ -52,7 +52,7 @@ func (h *Hub) CommitHomeListItem(widgetID, nodeID, itemID, effect string, flags 
 			return err
 		}
 	}
-	if w.Shared && h.home.onShared != nil {
+	if h.sharedLocked(w) && h.home.onShared != nil {
 		h.home.onShared()
 	}
 	return nil

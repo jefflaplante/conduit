@@ -48,6 +48,9 @@ func TestPluginsValidate(t *testing.T) {
 		"home tile, no page": {Name: "acme", Path: "/x", Tiles: []string{"today"}, HomeTiles: []string{"today"}},
 		"home tile unlisted": {Name: "acme", Path: "/x", Tiles: []string{"today"}, Page: "Journal", HomeTiles: []string{"week"}},
 		"home tile twice":    {Name: "acme", Path: "/x", Tiles: []string{"today"}, Page: "Journal", HomeTiles: []string{"today", "today"}},
+		"household unlisted": {Name: "acme", Path: "/x", Tiles: []string{"today"}, HouseholdViews: []string{"week"}},
+		"household twice":    {Name: "acme", Path: "/x", Tiles: []string{"today"}, HouseholdViews: []string{"today", "today"}},
+		"household long":     {Name: strings.Repeat("a", 24), Path: "/x", Tiles: []string{strings.Repeat("b", 32)}, HouseholdViews: []string{strings.Repeat("b", 32)}},
 		"layout, no page":    {Name: "acme", Path: "/x", Tiles: []string{"today"}, PageLayout: &surface.PageLayout{Kind: "master"}},
 		"layout bad":         {Name: "acme", Path: "/x", Tiles: []string{"today"}, Page: "Journal", PageLayout: &surface.PageLayout{Kind: "columns", Widths: []float64{1}}},
 		"tick tool":          {Name: "acme", Path: "/x", Tick: &PluginTick{Tool: "Tick", EverySeconds: 60}},
@@ -59,7 +62,7 @@ func TestPluginsValidate(t *testing.T) {
 			t.Errorf("%s: accepted", name)
 		}
 	}
-	paged := PluginEntry{Name: "acme", Path: "/x", Tiles: []string{"today", "glance"}, Page: "My journal", HomeTiles: []string{"glance"},
+	paged := PluginEntry{Name: "acme", Path: "/x", Tiles: []string{"today", "glance"}, HouseholdViews: []string{"glance"}, Page: "My journal", HomeTiles: []string{"glance"},
 		PageLayout: &surface.PageLayout{Kind: "columns", Widths: []float64{0.6, 0.4}}}
 	if err := (&PluginsConfig{Entries: []PluginEntry{paged}}).Validate(); err != nil {
 		t.Errorf("an entry with a page refused: %v", err)

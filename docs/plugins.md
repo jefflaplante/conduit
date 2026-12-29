@@ -108,6 +108,7 @@ prints it and exits non-zero when a plugin did not load.
 | `tiles` | none | Views to show as home tiles, at most 16 (see Home tiles). Each must be a view the manifest declares. |
 | `page` | first page | The name of the home page the tiles are put on, in the order of `tiles`. The page is made when it is missing. |
 | `home_tiles` | none | Tiles (each listed in `tiles`) that stay on the first page although the entry has a `page`. |
+| `household_views` | none | Tiles (each listed in `tiles`) that every household member with a home screen is shown a read-only copy of (see Sharing a tile with the household). They show the owner's data. |
 | `page_layout` | grid | How clients that lay out tiles arrange the entry's page: `{"kind":"master","side":"leading","ratio":0.6,"hero":"plugin.<name>.<view>"}` (one large tile beside the others) or `{"kind":"columns","widths":[0.5,0.25,0.25]}`. Applied when the gateway makes the page, and at start to a page that has no layout; never over one the agent set. Needs `page`. |
 | `ingest` | none | `{"tool": "<tool>", "max_bytes": N}`: lets the owner's devices post data to that tool over HTTP (see Ingest). The tool must be one the entry registers. `max_bytes` bounds one body: 1 MiB when left out, at most 4 MiB. |
 | `query` | none | `{"tool": "<tool>", "max_bytes": N}`: lets the owner's devices ask that tool a question over HTTP and get its `data` back (see Query). The tool must be one the entry registers and the manifest declares `effect: "read"`. `max_bytes` bounds one body: 1 MiB when left out, at most 4 MiB. |
@@ -151,7 +152,9 @@ the owner's alone:
   as the gateway's user, so this keeps honest programs in their lanes; it is
   not a wall between two programs of one user.
 - **Owner and system only.** Plugin tools are not on the member allowlist,
-  so household members never see or call them. A plugin tool's name may not
+  so household members never see or call them. A tile named in
+  `household_views` is shown to them as a picture of it: no tool, handle or
+  argument goes along (see Sharing a tile with the household). A plugin tool's name may not
   collide with any built-in, optional, skill or member tool (compared
   ignoring case and underscores: `web_search` collides with `WebSearch`);
   a colliding tool is refused and reported.
@@ -737,9 +740,55 @@ each list needs its own `id`.
 
 The tile belongs to the gateway: the agent cannot put, patch or remove it,
 share it with members or save it as a view (it can move it to another page).
+Only the entry's `household_views` shares one (below).
 `Widget list` shows it without its content, with a note to read it through
 the plugin's tools, so plugin text reaches the model only inside the
 untrusted envelope.
+
+### Sharing a tile with the household
+
+```json
+{ "name": "wx", "path": "~/.local/bin/wx", "tiles": ["now", "week"], "household_views": ["now"] }
+```
+
+Every household member whose home screen is on (`conduit member set <name>
+--home on`) is shown a copy of the owner's tile, beside the other tiles the
+owner shares, with the id `shared.plugin.<plugin>.<view>`. Guests are not.
+
+**What you share is your own data.** The view is drawn once, by the plugin
+that holds the owner's records, and members see what it says. That suits
+the weather, the bins or what is playing in the kitchen. It does not suit a
+plugin that keeps something personal: a journal (`bujo`), food (`fuel`),
+training (`reps`), health (`vitals`), a calendar or mail (`agenda`,
+`agentmail`, `ownermail`). Their tiles show the owner's private entries to
+everyone in the household, and nothing in the gateway can tell a harmless
+line from a private one.
+
+- **Only the config shares one.** The agent cannot (`Widget share` refuses
+  a plugin's tile, `update_config` refuses the `plugins` section). Edit the
+  file, `conduit config accept`, and the gateway reloads its plugins
+  (or `conduit plugins reload`).
+- **Read-only, and nothing behind it.** The copy is built from a list of
+  the properties a client draws. Buttons, sliders, row actions, menus,
+  compose fields, forms and sheets are left out, and so is everything a row
+  carries without showing it: `ref`, arguments, `detail`, `input_text`,
+  addresses behind links and pictures, and the row's own ids (replaced by
+  its position). A `link` keeps its words, markdown loses its link targets
+  and HTML, an `html` node reads "Unavailable". A property added to the
+  scene vocabulary later is dropped until it is added to that list
+  (`memberProps`, internal/surface/shared_plugin.go).
+- **Devices and cameras** on the tile follow each member's own grants, as
+  on any shared tile. **Pictures** the copy shows may be fetched with the
+  member's token while the tile is shared.
+- **A view that fails** reads "Unavailable" to members; the reason is on
+  the owner's tile.
+- **Taking it away.** A reload without the view (or with the entry disabled
+  or removed) takes the tile off connected members' screens at once. So
+  does closing or hiding the tile on the owner's own home screen, until it
+  is drawn there again.
+
+Members get no plugin tools by this, and the plugin's HTTP endpoints stay
+the owner's.
 
 ### Redraw
 

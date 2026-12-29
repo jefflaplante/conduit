@@ -161,7 +161,7 @@ func (g *Gateway) memberShown(client *Client, p principal.Principal) memberEntit
 		}
 	}
 	if client.MemberHomeCapable() {
-		ids, refs := g.surface.MemberHomeRefs(p.ID, allowed)
+		ids, refs := g.surface.MemberHomeRefs(p.ID, g.memberViewAllowed(p))
 		add(ents, ids)
 		add(srcs, refs.IDs)
 		add(sparks, refs.SparkState)

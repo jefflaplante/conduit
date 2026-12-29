@@ -55,13 +55,13 @@ func (h *Hub) noteSharedLocked(op *Op, before map[string]*Widget) {
 	switch op.Op {
 	case OpWidgetPut:
 		if op.Widget != nil {
-			touched = sharedIn(before, op.Widget.ID) || h.sharedNowLocked(op.Widget.ID)
+			touched = h.sharedLocked(before[op.Widget.ID]) || h.sharedNowLocked(op.Widget.ID)
 		}
 	case OpWidgetPatch, OpWidgetRemove:
-		touched = sharedIn(before, op.WidgetID) || h.sharedNowLocked(op.WidgetID)
+		touched = h.sharedLocked(before[op.WidgetID]) || h.sharedNowLocked(op.WidgetID)
 	default: // clear, snapshot, home.pages: anything may have moved
 		for _, w := range before {
-			if w.Shared {
+			if h.sharedLocked(w) {
 				touched = true
 				break
 			}
@@ -72,14 +72,9 @@ func (h *Hub) noteSharedLocked(op *Op, before map[string]*Widget) {
 	}
 }
 
-func sharedIn(m map[string]*Widget, id string) bool {
-	w := m[id]
-	return w != nil && w.Shared
-}
-
 func (h *Hub) sharedNowLocked(id string) bool {
 	w, ok := h.home.store.widget(homeKey, id)
-	return ok && w.Shared
+	return ok && h.sharedLocked(w)
 }
 
 // ShareHome shares owner tile id with the household's members, or stops
@@ -101,8 +96,8 @@ func (h *Hub) ShareHome(id string, on bool) (*ShareInfo, error) {
 	}
 	if on && IsPluginTile(id) {
 		// A plugin's tile shows the owner's own data (a journal, a task
-		// list) and its rows call the plugin: never members'.
-		return nil, fmt.Errorf("surface: home tile %q is drawn from a plugin and cannot be shared with members", id)
+		// list): only the owner's config shares one (shared_plugin.go).
+		return nil, fmt.Errorf("surface: home tile %q is drawn from a plugin and cannot be shared with members from here: the owner names it in the plugin's household_views in the config file", id)
 	}
 	if on && !ValidID(SharedTilePrefix+id) {
 		return nil, fmt.Errorf("surface: home tile id %q is too long to share (at most %d characters)", id, 64-len(SharedTilePrefix))
@@ -137,11 +132,16 @@ func TileEntityRefs(root Node) []string {
 
 // sharedTilesLocked returns copies of the owner's shared tiles that a
 // member may be shown: neither hidden nor dismissed, sorted by home order.
-// Caller holds the home lock with the home screen loaded.
-func (h *Hub) sharedTilesLocked() []*Widget {
+// Plugin tiles are among them only when allowed(PluginTileGrant). Caller
+// holds the home lock with the home screen loaded.
+func (h *Hub) sharedTilesLocked(allowed func(string) bool) []*Widget {
+	plugins := allowed != nil && allowed(PluginTileGrant)
 	var out []*Widget
 	for _, w := range h.home.store.Snapshot(homeKey).Widgets {
-		if w.Shared && !w.Hidden && !w.Dismissed && !w.PlacementOnly() && ValidID(SharedTilePrefix+w.ID) {
+		if IsPluginTile(w.ID) && !plugins {
+			continue
+		}
+		if h.sharedLocked(w) && !w.Hidden && !w.Dismissed && !w.PlacementOnly() && ValidID(SharedTilePrefix+w.ID) {
 			out = append(out, w)
 		}
 	}
@@ -150,16 +150,22 @@ func (h *Hub) sharedTilesLocked() []*Widget {
 }
 
 // SharedHomeMediaIDs returns the media ids on the owner's shared tiles:
-// the only owner images a member may fetch.
-func (h *Hub) SharedHomeMediaIDs() []string {
+// the only owner images a member may fetch. allowed is as for
+// MemberHomeView; of a plugin's tile only the pictures in the member's
+// copy count.
+func (h *Hub) SharedHomeMediaIDs(allowed func(string) bool) []string {
 	h.home.mu.Lock()
 	defer h.home.mu.Unlock()
 	if h.loadLocked() != nil {
 		return nil
 	}
 	var ids []string
-	for _, w := range h.sharedTilesLocked() {
-		ids = append(ids, MediaIDs(w.Root)...)
+	for _, w := range h.sharedTilesLocked(allowed) {
+		root := w.Root
+		if IsPluginTile(w.ID) {
+			root = PluginViewForMember(root, allowed)
+		}
+		ids = append(ids, MediaIDs(root)...)
 	}
 	return ids
 }
@@ -174,7 +180,7 @@ func (h *Hub) SharedHomeTiles() []string {
 	}
 	var ids []string
 	for _, w := range h.home.store.Snapshot(homeKey).Widgets {
-		if w.Shared {
+		if h.sharedLocked(w) {
 			ids = append(ids, w.ID)
 		}
 	}
@@ -184,8 +190,14 @@ func (h *Hub) SharedHomeTiles() []string {
 // memberCopy is the view of shared owner tile w for a member whose
 // granted entities allowed reports.
 func memberCopy(w *Widget, allowed func(string) bool) *Widget {
-	return &Widget{
+	c := &Widget{
 		ID: SharedTilePrefix + w.ID, Title: w.Title, Slot: HomeScope, Order: w.Order, Span: w.Span,
-		UpdatedAt: w.UpdatedAt, Root: ViewForMember(w.Root, allowed), SharedCopy: true,
+		UpdatedAt: w.UpdatedAt, SharedCopy: true,
 	}
+	if IsPluginTile(w.ID) {
+		c.Detail, c.Root = w.Detail, PluginViewForMember(w.Root, allowed)
+	} else {
+		c.Root = ViewForMember(w.Root, allowed)
+	}
+	return c
 }

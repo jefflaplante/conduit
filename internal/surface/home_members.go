@@ -210,7 +210,7 @@ func (h *Hub) CheckMemberHome(pid, widgetID, itemID string, done bool) (*Result,
 // MemberHomeView is member pid's home screen as one snapshot op: their own
 // tiles, then the owner's shared tiles as the member may see them
 // (memberCopy: entity nodes filtered by allowed, which may be nil to
-// refuse every entity). Rev is left 0 for the caller to set. A member home
+// refuse every entity; it is also asked CameraGrant and PluginTileGrant). Rev is left 0 for the caller to set. A member home
 // is never paged.
 func (h *Hub) MemberHomeView(pid string, allowed func(entity string) bool) (*Op, error) {
 	key, err := memberKey(pid)
@@ -222,7 +222,7 @@ func (h *Hub) MemberHomeView(pid string, allowed func(entity string) bool) (*Op,
 	loadErr := h.loadLocked()
 	var shared []*Widget
 	if loadErr == nil {
-		for _, w := range h.sharedTilesLocked() {
+		for _, w := range h.sharedTilesLocked(allowed) {
 			shared = append(shared, memberCopy(w, allowed))
 		}
 	}

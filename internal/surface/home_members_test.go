@@ -267,13 +267,13 @@ func TestSharedTileMediaIDs(t *testing.T) {
 	if _, err := hub.ApplyHome(&Op{Op: OpWidgetPut, Widget: &Widget{ID: "pic", Root: img}}); err != nil {
 		t.Fatal(err)
 	}
-	if ids := hub.SharedHomeMediaIDs(); len(ids) != 0 {
+	if ids := hub.SharedHomeMediaIDs(nil); len(ids) != 0 {
 		t.Fatalf("unshared media listed: %v", ids)
 	}
 	if _, err := hub.ShareHome("pic", true); err != nil {
 		t.Fatal(err)
 	}
-	if ids := hub.SharedHomeMediaIDs(); len(ids) != 1 {
+	if ids := hub.SharedHomeMediaIDs(nil); len(ids) != 1 {
 		t.Fatalf("shared media = %v", ids)
 	}
 }

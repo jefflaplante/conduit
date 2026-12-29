@@ -60,6 +60,11 @@ type PluginEntry struct {
 	// entry has a `page`: a compact tile for the home page beside a page
 	// of the plugin's own. Each must be listed in `tiles`.
 	HomeTiles []string `json:"home_tiles,omitempty"`
+	// HouseholdViews names the tiles every household member with a home
+	// screen (guests excepted) is shown a read-only copy of. Each must be
+	// listed in `tiles`. The copy shows what the owner's tile shows, with
+	// the owner's data: leave out a journal, food, training or health.
+	HouseholdViews []string `json:"household_views,omitempty"`
 	// PageLayout is how clients that lay out tiles arrange the entry's
 	// page (surface.PageLayout: master or columns; grid is the default).
 	// Applied when the gateway makes the page, and at start to a page
@@ -283,6 +288,19 @@ func (c *PluginsConfig) Validate() error {
 				return fmt.Errorf("%s (%s): home_tiles: %q is listed twice", at, e.Name, v)
 			}
 			home[v] = true
+		}
+		household := map[string]bool{}
+		for _, v := range e.HouseholdViews {
+			if !tiles[v] {
+				return fmt.Errorf("%s (%s): household_views: %q is not listed in tiles", at, e.Name, v)
+			}
+			if household[v] {
+				return fmt.Errorf("%s (%s): household_views: %q is listed twice", at, e.Name, v)
+			}
+			if id := surface.SharedTilePrefix + surface.PluginTileID(e.Name, v); !surface.ValidID(id) {
+				return fmt.Errorf("%s (%s): household_views: %q: the plugin's and the view's names are too long together to share", at, e.Name, v)
+			}
+			household[v] = true
 		}
 		if in := e.Ingest; in != nil {
 			if err := validPluginPost(at, e, "ingest", in.Tool, in.MaxBytes); err != nil {
