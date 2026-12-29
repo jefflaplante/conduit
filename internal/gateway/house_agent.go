@@ -30,8 +30,11 @@ func (g *Gateway) Houses() []types.HouseView {
 		}
 		v := types.HouseView{ID: id, Floors: p.Floors, Rooms: p.Rooms}
 		h.mu.RLock()
-		for _, at := range h.placed[id] {
-			v.Placed = append(v.Placed, at)
+		for entity, at := range h.placed[id] {
+			// Cameras are placed and seen in the apps only.
+			if _, is := house.CameraOf(entity); !is {
+				v.Placed = append(v.Placed, at)
+			}
 		}
 		h.mu.RUnlock()
 		sort.Slice(v.Placed, func(i, j int) bool { return v.Placed[i].Entity < v.Placed[j].Entity })

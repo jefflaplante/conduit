@@ -4845,6 +4845,29 @@ moves the device it is in the room it was moved to. A gateway that keeps
 `ox`, `oy` says `outside: true` in `house_state`; an older one would drop
 them, so a client must not place a device outside there.
 
+#### Cameras (`house.cameras.v1`)
+
+A client that declares `house.cameras.v1` besides `house.v1` can place the
+cameras of `/api/cameras` too ("Cameras" above) and is told where they are.
+A camera's `entity` is `camera:` and its id in the camera list. No home
+entity has a colon in its id, so it is never taken for one; a Home
+Assistant `camera.*` is an entity like any other. A camera has no entity
+state: its name, whether it is online, its stills and its live view come
+from `/api/cameras`.
+
+`house_entities` lists the cameras among the entities (`domain` `camera`,
+`area` `UniFi camera`). `house_place` takes one the camera system knows
+(else `unknown_entity`), or one that is in the house already. A camera that
+is offline, was removed from the camera system, or whose relay is off keeps
+its place until the owner takes it out.
+
+A client that did not declare it gets no placement of a camera; a
+`house_changed` about one reaches it with a `rev` and neither `placed` nor
+`removed`. The same goes for a member without the cameras switch
+(`conduit member set <name> --cameras on`): they are not told that there is
+a camera. When the switch changes, `house_state` is sent again. The `Home`
+tool neither lists nor places cameras.
+
 #### Members and the agent
 
 A member sees the house on a tile the owner shares (Widget `share`, which

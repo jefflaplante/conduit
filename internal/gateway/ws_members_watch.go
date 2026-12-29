@@ -192,6 +192,7 @@ func (g *Gateway) resendGatewayInfo(client *Client) {
 	// goes out again with them.
 	if client.TurnPrincipal().IsMember() {
 		g.sendMemberHome(client)
+		g.sendMemberHouses(client)
 	}
 }
 

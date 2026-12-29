@@ -268,6 +268,7 @@ func (g *Gateway) handleClientHello(client *Client, msg *protocol.ClientHello) {
 	client.setCameraWallCapable(hasCapability(msg.Capabilities, protocol.CapabilityCamerasWallV1))
 	// The house view (house.go).
 	client.setHouseCapable(hasCapability(msg.Capabilities, protocol.CapabilityHouseV1))
+	client.setHouseCameras(hasCapability(msg.Capabilities, protocol.CapabilityHouseCamerasV1))
 	// Pages only add to the home screen: they mean nothing without it.
 	client.setHomePagesCapable(pages)
 	// Saved views are the owner's, like the home screen.

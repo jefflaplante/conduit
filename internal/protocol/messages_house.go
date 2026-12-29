@@ -25,6 +25,11 @@ import (
 // CapabilityHouseV1 is declared by clients that draw house nodes.
 const CapabilityHouseV1 = "house.v1"
 
+// CapabilityHouseCamerasV1 is declared by clients that also draw cameras
+// (/api/cameras) placed in a house, under the id "camera:<id>". Others are
+// never sent one.
+const CapabilityHouseCamerasV1 = "house.cameras.v1"
+
 const (
 	TypeHouseGet          MessageType = "house_get"
 	TypeHousePlace        MessageType = "house_place"
