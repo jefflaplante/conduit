@@ -250,7 +250,9 @@ func (g *Gateway) houseShown(client *Client) []string {
 	h.mu.RLock()
 	for id := range houses {
 		for entity := range h.placed[id] {
-			ids[entity] = struct{}{}
+			if _, is := house.CameraOf(entity); !is {
+				ids[entity] = struct{}{}
+			}
 		}
 	}
 	h.mu.RUnlock()
@@ -275,10 +277,15 @@ func (g *Gateway) houseState(client *Client, id string) *protocol.HouseState {
 	if !owner {
 		allowed = g.memberEntityAllowed(client.TurnPrincipal())
 	}
+	cameras := g.houseCamerasShown(client)
 	h.mu.RLock()
 	st.Rev = h.revs[id]
 	for entity, at := range h.placed[id] {
-		if owner || (allowed != nil && allowed(entity)) {
+		if _, is := house.CameraOf(entity); is {
+			if cameras {
+				st.Placements = append(st.Placements, at)
+			}
+		} else if owner || (allowed != nil && allowed(entity)) {
 			st.Placements = append(st.Placements, at)
 		}
 	}
@@ -365,7 +372,8 @@ func (g *Gateway) handleHouseGet(client *Client, msg *protocol.HouseGet) {
 // errUnknownEntity: only a device the gateway knows can be placed.
 var errUnknownEntity = errors.New("the gateway does not know this device, or it is not one that has a place")
 
-// placeable: a scene, script or automation is nowhere in the house.
+// placeable: a scene, script or automation is nowhere in the house. For
+// cameras see placeableCamera.
 func (g *Gateway) placeable(id string) (entities.Entity, bool) {
 	h := g.homeEntities
 	if h == nil || !entities.ValidID(id) || entities.Opaque(entities.DomainOf(id)) {
@@ -397,7 +405,12 @@ func (g *Gateway) placeInHouse(ctx context.Context, from *Client, id string, at 
 	if err != nil {
 		return at, 0, err
 	}
-	if _, ok := g.placeable(at.Entity); !ok {
+	if cam, is := house.CameraOf(at.Entity); is {
+		if !g.placeableCamera(ctx, from, id, cam) {
+			return at, 0, errUnknownEntity
+		}
+		at.Shows = ""
+	} else if _, ok := g.placeable(at.Entity); !ok {
 		return at, 0, errUnknownEntity
 	}
 	if at, err = plan.Check(at); err != nil {
@@ -452,7 +465,7 @@ func (g *Gateway) unplaceInHouse(ctx context.Context, from *Client, id, entity s
 func (g *Gateway) houseChangedLocked(from *Client, msg *protocol.HouseChanged) {
 	for _, c := range g.allClients() {
 		if c != from && c.TurnPrincipal().IsOwner() && slices.Contains(c.openHouses(), msg.House) && g.houseAllowed(c, msg.House) {
-			g.sendToClient(c, msg)
+			g.sendToClient(c, g.houseChangeFor(c, msg))
 		}
 	}
 	g.sendHouseStatesLocked(func(c *Client) bool { return c.TurnPrincipal().IsMember() })
@@ -508,8 +521,15 @@ func (g *Gateway) handleHouseEntities(client *Client, msg *protocol.HouseEntitie
 	}
 	g.house.mu.RUnlock()
 	query := strings.ToLower(strings.TrimSpace(msg.Query))
-	for _, e := range g.HomeList(entities.Filter{}) { // sorted by id
-		if _, is := placed[e.ID]; is || e.ID <= msg.After || entities.Opaque(e.Domain) {
+	all := g.houseCameraEntities(context.Background(), client)
+	for _, e := range g.HomeList(entities.Filter{}) {
+		if !entities.Opaque(e.Domain) {
+			all = append(all, protocol.HouseEntity{ID: e.ID, Name: e.Name, Domain: e.Domain, Area: e.Area, Controllable: e.Controllable})
+		}
+	}
+	sort.Slice(all, func(i, j int) bool { return all[i].ID < all[j].ID })
+	for _, e := range all {
+		if _, is := placed[e.ID]; is || e.ID <= msg.After {
 			continue
 		}
 		if query != "" && !strings.Contains(strings.ToLower(e.Name+"\n"+e.ID+"\n"+e.Area), query) {
@@ -519,7 +539,7 @@ func (g *Gateway) handleHouseEntities(client *Client, msg *protocol.HouseEntitie
 			out.More = true
 			break
 		}
-		out.Entities = append(out.Entities, protocol.HouseEntity{ID: e.ID, Name: e.Name, Domain: e.Domain, Area: e.Area, Controllable: e.Controllable})
+		out.Entities = append(out.Entities, e)
 	}
 	g.sendToClient(client, out)
 }

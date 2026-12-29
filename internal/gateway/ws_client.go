@@ -82,6 +82,7 @@ type Client struct {
 	pushActive        bool                    // push.v1: the app said it is in front (push_presence)
 	focus             bool                    // owner client that declared "focus.v1" (focus.go)
 	house             bool                    // declared "house.v1" (house.go)
+	houseCameras      bool                    // declared "house.cameras.v1" (house_cameras.go)
 	houses            map[string]struct{}     // the houses it asked for: it is sent their changes
 	focusDevice       string                  // the install behind it, as focus_get or focus_update named it
 	entities          bool                    // owner surface client that declared "entities" (rich_client_entities.go)
