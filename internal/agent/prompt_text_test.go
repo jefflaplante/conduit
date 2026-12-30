@@ -27,26 +27,24 @@ func promptWith(t *testing.T, ctx context.Context, tools ...string) string {
 }
 
 // The prompt may name only tools the catalog carries: guidance about a tool
-// the model does not have costs a failed call. The catalog itself is not
-// enumerated in the prompt — every tool's name, description and schema
-// travel in the request's tools array — so a prompt built with a tool need
-// not name it; the Tooling section must point at the tools array and never
-// restate the list.
+// the model does not have costs a failed call. With the tool there, its
+// guidance must be too, or the first check passes on an empty prompt. Bash
+// has no guidance of its own and only the first check.
 func TestPromptNamesOnlyAvailableTools(t *testing.T) {
 	names := []string{"MemorySearch", "Brain", "Message", "StatusUpdate", "SessionsSend", "SessionsSpawn", "Tts", "Gateway", "MQTT", "Bash"}
 	bare := promptWith(t, context.Background())
-	full := promptWith(t, context.Background(), append(names, "Write")...)
+	full := promptWith(t, context.Background(), names...)
 	for _, n := range names {
 		re := regexp.MustCompile(`\b` + n + `\b`)
 		if n != "Gateway" && re.MatchString(bare) { // "[Gateway record" is not the tool
 			t.Errorf("prompt without %s names it", n)
 		}
+		if n != "Bash" && !re.MatchString(full) {
+			t.Errorf("prompt with %s has no guidance about it", n)
+		}
 	}
 	if strings.Contains(full, "Tools: ") {
-		t.Errorf("full prompt still enumerates tool names in the Tooling section")
-	}
-	if !strings.Contains(full, "tools array") {
-		t.Error("Tooling section does not point at the request's tools array")
+		t.Error("the prompt lists the tools again")
 	}
 }
 

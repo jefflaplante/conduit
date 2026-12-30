@@ -193,11 +193,6 @@ func (a *ConduitAgentWithIntegration) BuildSystemPrompt(ctx context.Context, ses
 		if k := ai.MemberPluginsFor(ctx, m).CacheKey(); k != "" {
 			cacheKey += ":pl=" + k
 		}
-	} else if principal.ToolAllowedIn(ctx, m, "Shared") {
-		// Phase 3: the owner's Tooling line names the household tools
-		// once the household has members. Without members the key is
-		// unchanged.
-		cacheKey += ":share"
 	}
 
 	a.mu.RLock()

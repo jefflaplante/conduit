@@ -122,10 +122,9 @@ func TestMemberPromptSharingOn(t *testing.T) {
 	}
 }
 
-// The owner's prompt: the Tooling section no longer enumerates tool
-// names (the request's tools array carries them), so registered household
-// tools — Shared, Relay — never change the owner prompt at all, with or
-// without a household. The owner's prompt never reads the published notes.
+// Registered household tools (Shared, Relay) never change the owner's
+// prompt, with or without a household: only the request's tool list names
+// them. The owner's prompt never reads the published notes.
 func TestOwnerPromptHouseholdTools(t *testing.T) {
 	wsDir := memberCanaryWorkspace(t)
 	base := []ai.Tool{{Name: "Bash"}, {Name: "Read"}, {Name: "Brain"}, {Name: "WebSearch"}, {Name: "Notes"}}
@@ -160,31 +159,19 @@ func TestOwnerPromptHouseholdTools(t *testing.T) {
 	}
 }
 
-// Goldens for the owner's Tooling section (review): without members the
-// registered household tools are not listed; once the household has
-// members (the owner's sharing switch) they are, after the owner's other
-// tools, and nothing else changes.
-func TestOwnerToolingGoldens(t *testing.T) {
-	wsDir := memberCanaryWorkspace(t)
+// Golden for the owner's Tooling section. It names no tool, so members and
+// household tools in the catalog change nothing.
+func TestOwnerToolingGolden(t *testing.T) {
 	tools := []ai.Tool{{Name: "Bash"}, {Name: "Read"}, {Name: "Brain"}, {Name: "WebSearch"}, {Name: "Message"},
 		{Name: "Notes"}, {Name: "skill_email"}, {Name: "Shared"}, {Name: "Relay"}}
-	pb := newMemberTestBuilderWith(t, wsDir, tools)
-	owner := principal.With(context.Background(), principal.Owner)
-	for _, c := range []struct {
-		ctx    context.Context
-		golden string
-	}{
-		{owner, "owner_tooling_golden.txt"},
-		{principal.WithSharing(owner, true), "owner_tooling_household_golden.txt"},
-	} {
-		got := pb.buildToolingSectionFor(c.ctx)
-		if *updateMemberGolden {
-			if err := os.WriteFile(filepath.Join("testdata", c.golden), []byte(got), 0o600); err != nil {
-				t.Fatal(err)
-			}
+	got := newMemberTestBuilderWith(t, memberCanaryWorkspace(t), tools).buildToolingSection()
+	const golden = "owner_tooling_golden.txt"
+	if *updateMemberGolden {
+		if err := os.WriteFile(filepath.Join("testdata", golden), []byte(got), 0o600); err != nil {
+			t.Fatal(err)
 		}
-		if want := readGolden(t, c.golden); got != want {
-			t.Fatalf("%s differs:\n----- generated -----\n%s----- end -----", c.golden, got)
-		}
+	}
+	if want := readGolden(t, golden); got != want {
+		t.Fatalf("%s differs:\n----- generated -----\n%s----- end -----", golden, got)
 	}
 }

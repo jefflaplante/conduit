@@ -107,9 +107,9 @@ func TestBuildToolingSection_NamesNotEnumerated(t *testing.T) {
 			t.Errorf("description %q restated in Tooling section:\n%s", desc, section)
 		}
 	}
-	// The section points at the tools array instead.
-	if !strings.Contains(section, "tools array") {
-		t.Errorf("Tooling section should point at the request's tools array:\n%s", section)
+	// The section points at the request's own list instead.
+	if !strings.Contains(section, "this request's tool list") {
+		t.Errorf("Tooling section should point at the request's tool list:\n%s", section)
 	}
 	// Policy lines stay.
 	for _, want := range []string{"case-sensitive", "TOOLS.md", "SessionsSpawn"} {

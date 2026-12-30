@@ -20,7 +20,7 @@ A new session starts without this conversation. What you store is what you will 
 - Daily notes go to `memory/YYYY-MM-DD.md`; what stays true goes to `MEMORY.md`. Append new entries and edit only the lines that change.
 
 ## Tooling
-Tool names are case-sensitive; the full catalog (names, descriptions, schemas) is sent with every request in the tools array — call tools exactly as that array names them.
+Tool names are case-sensitive. Use the exact names from this request's tool list.
 TOOLS.md is guidance on using tools; it does not decide which exist.
 To delegate work, call SessionsSpawn; nothing else spawns a sub-agent. Its result arrives automatically as a new turn, so end your turn instead of polling or waiting.
 
@@ -112,7 +112,7 @@ A new session starts without this conversation. What you store is what you will 
 - Daily notes go to `memory/YYYY-MM-DD.md`; what stays true goes to `MEMORY.md`. Append new entries and edit only the lines that change.
 
 ## Tooling
-Tool names are case-sensitive; the full catalog (names, descriptions, schemas) is sent with every request in the tools array — call tools exactly as that array names them.
+Tool names are case-sensitive. Use the exact names from this request's tool list.
 TOOLS.md is guidance on using tools; it does not decide which exist.
 To delegate work, call SessionsSpawn; nothing else spawns a sub-agent. Its result arrives automatically as a new turn, so end your turn instead of polling or waiting.
 
@@ -204,7 +204,7 @@ A new session starts without this conversation. What you store is what you will 
 - Daily notes go to `memory/YYYY-MM-DD.md`; what stays true goes to `MEMORY.md`. Append new entries and edit only the lines that change.
 
 ## Tooling
-Tool names are case-sensitive; the full catalog (names, descriptions, schemas) is sent with every request in the tools array — call tools exactly as that array names them.
+Tool names are case-sensitive. Use the exact names from this request's tool list.
 TOOLS.md is guidance on using tools; it does not decide which exist.
 To delegate work, call SessionsSpawn; nothing else spawns a sub-agent. Its result arrives automatically as a new turn, so end your turn instead of polling or waiting.
 
@@ -296,7 +296,7 @@ A new session starts without this conversation. What you store is what you will 
 - Daily notes go to `memory/YYYY-MM-DD.md`; what stays true goes to `MEMORY.md`. Append new entries and edit only the lines that change.
 
 ## Tooling
-Tool names are case-sensitive; the full catalog (names, descriptions, schemas) is sent with every request in the tools array — call tools exactly as that array names them.
+Tool names are case-sensitive. Use the exact names from this request's tool list.
 TOOLS.md is guidance on using tools; it does not decide which exist.
 To delegate work, call SessionsSpawn; nothing else spawns a sub-agent. Its result arrives automatically as a new turn, so end your turn instead of polling or waiting.
 
@@ -338,14 +338,17 @@ Each round of tool calls costs a full model call, so use as few rounds as the an
 
 Call routine tools without announcing them. A short note helps before long, multi-step or sensitive work.
 
-## Reply Tags
-To quote a message on channels that support it, put one tag in your reply: [[reply_to_current]] for the message you are answering, or [[reply_to:<id>]]. Tags are removed before sending.
-
-## Silent Replies
-When nothing needs saying, your entire message is NO_REPLY: no other text, no markdown.
+## Error Handling
+- Timeout or rate limit: the action may have partly happened. Check state, then retry once.
+- Invalid parameter, not found or refused: do not repeat the same call. Fix the cause or take another approach.
+- Report a failure you cannot get past with the tool, the arguments that matter and the error.
+- Keep "I checked" apart from "I assume".
 
 ---
-[Compact mode: omitted Error Recovery, Safety, Model Aliases, Gateway Actions, Time Context to fit context window. Core capabilities remain active.]
+[Compact mode: omitted Safety, Reply Tags, Model Aliases, Silent Replies, Gateway Actions to fit context window. Core capabilities remain active.]
+===== tiny_context_gemma2 block 1 dynamic=true =====
+## Time Context
+Current time: Mon 2026-09-28 14:30 UTC
 ===== cron_session block 0 dynamic=false =====
 You are Conduit. You are running inside Conduit.
 
@@ -368,7 +371,7 @@ A new session starts without this conversation. What you store is what you will 
 - Daily notes go to `memory/YYYY-MM-DD.md`; what stays true goes to `MEMORY.md`. Append new entries and edit only the lines that change.
 
 ## Tooling
-Tool names are case-sensitive; the full catalog (names, descriptions, schemas) is sent with every request in the tools array — call tools exactly as that array names them.
+Tool names are case-sensitive. Use the exact names from this request's tool list.
 TOOLS.md is guidance on using tools; it does not decide which exist.
 To delegate work, call SessionsSpawn; nothing else spawns a sub-agent. Its result arrives automatically as a new turn, so end your turn instead of polling or waiting.
 
@@ -482,7 +485,7 @@ A new session starts without this conversation. What you store is what you will 
 - Daily notes go to `memory/YYYY-MM-DD.md`; what stays true goes to `MEMORY.md`. Append new entries and edit only the lines that change.
 
 ## Tooling
-Tool names are case-sensitive; the full catalog (names, descriptions, schemas) is sent with every request in the tools array — call tools exactly as that array names them.
+Tool names are case-sensitive. Use the exact names from this request's tool list.
 TOOLS.md is guidance on using tools; it does not decide which exist.
 To delegate work, call SessionsSpawn; nothing else spawns a sub-agent. Its result arrives automatically as a new turn, so end your turn instead of polling or waiting.
 

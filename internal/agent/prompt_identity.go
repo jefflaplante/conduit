@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"context"
 	"fmt"
 	"strings"
 )
@@ -48,28 +47,16 @@ func (pb *PromptBuilder) buildIdentitySection(isOAuth bool) string {
 	return builder.String()
 }
 
-// buildToolingSection lists tool availability. Skill-derived tools are
-// compressed to one line each — their full descriptions and action catalogs
-// are duplicated in the Skills section, so restating them here only inflates
-// the prompt.
+// buildToolingSection holds the rules about calling tools that no single
+// tool's schema can carry. It does not list the tools: the request's tool
+// list already has every name, description and schema, for the turn's own
+// principal and provider (memberCatalog, Anthropic OAuth's subset), and a
+// second list here costs prompt space and can disagree with it.
 func (pb *PromptBuilder) buildToolingSection() string {
-	return pb.buildToolingSectionFor(context.Background())
-}
-
-// buildToolingSectionFor is buildToolingSection for the turn in ctx.
-//
-// The section deliberately does NOT enumerate tool names: every tool the
-// model may call is already sent, with its name, description and schema,
-// in the tools array of the API request itself. Restating the names here
-// duplicated that array in the prompt (~5 KB on a full owner session) and
-// went stale whenever the catalog changed. The section keeps only the
-// policy lines and the skill-tool count (skill tools are compressed to one
-// line each; their descriptions live in the Skills section).
-func (pb *PromptBuilder) buildToolingSectionFor(ctx context.Context) string {
 	var builder strings.Builder
 
 	builder.WriteString("## Tooling\n")
-	builder.WriteString("Tool names are case-sensitive; the full catalog (names, descriptions, schemas) is sent with every request in the tools array — call tools exactly as that array names them.\n")
+	builder.WriteString("Tool names are case-sensitive. Use the exact names from this request's tool list.\n")
 
 	skillTools := 0
 	for _, tool := range pb.tools {
