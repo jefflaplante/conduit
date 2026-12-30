@@ -23,7 +23,7 @@ type row struct {
 	indent int
 	last   bool
 	cells  []part
-	// sort holds a number for each sortable column.
+	// sort holds a number for a column that is not sorted by its text.
 	sort map[string]float64
 	dim  bool
 	// turn is what x stops here.
@@ -55,19 +55,27 @@ func place(cols []col, w int) (xs, ws []int) {
 func (m Model) list(g *grid, y, h int, cols []col, rows []row) {
 	xs, ws := place(cols, g.w)
 	g.fill(y, 0, g.w, bgHead)
-	sorted := ""
-	if n := m.lists[m.view].sort; n > 0 && n <= len(sorts[m.view]) {
-		sorted = sorts[m.view][n-1]
-	}
+	l := m.lists[m.view]
 	for i, c := range cols {
-		k := bold(250)
-		if c.title == sorted {
+		k, end := bold(250), xs[i]+textWidth(c.title)
+		if c.right {
+			end = xs[i] + ws[i]
+		}
+		arrow := "▲"
+		if l.desc() {
+			arrow = "▼"
+		}
+		if c.title == l.by {
 			k = bold(cWhite)
+			g.put(y, min(end, g.w-1), arrow, k) // between the columns when there is no room in it
 		}
 		if c.right {
-			g.right(y, xs[i]+ws[i]-1, c.title, k)
+			g.right(y, end-1, c.title, k)
 		} else {
 			g.put(y, xs[i], c.title, k)
+		}
+		if c.title == l.by { // between the columns when there is no room in it
+			g.put(y, min(end, g.w-1), arrow, k)
 		}
 	}
 	y++
@@ -131,15 +139,123 @@ func (m Model) list(g *grid, y, h int, cols []col, rows []row) {
 }
 
 // treeCol is the column that shows a row's place in the tree.
-var treeCol = [viewCount]int{viewTurns: 0, viewProcs: 7, viewModels: -1, viewPlugins: -1, viewServices: -1, viewJobs: -1}
+var treeCol = [viewCount]int{viewTurns: 0, viewProcs: 7, viewModels: -1, viewPlugins: -1, viewServices: -1, viewJobs: -1, viewFiles: -1, viewAI: -1}
 
-// sorts are the columns s goes through; none is the list's own order.
-var sorts = [viewCount][]string{
-	viewTurns:   {"TOK/S", "OUT", "CTX", "TIME"},
-	viewProcs:   {"CPU%", "RSS", "TIME"},
-	viewModels:  {"NOW", "CALLS", "OUT 1H", "ERR"},
-	viewPlugins: {"RUNS", "P95", "ERR"},
-	viewJobs:    {"TOOK", "RUNS", "FAIL"},
+// smallFirst are the numbers whose low end is the interesting one; other
+// numbers start with the highest, and texts with A.
+var smallFirst = [viewCount]map[string]bool{
+	viewProcs: {"PID": true},
+	viewJobs:  {"NEXT": true, "LAST": true},
+	viewFiles: {"CHANGED": true},
+}
+
+// desc reports whether the list runs from high to low.
+func (l listState) desc() bool { return l.high != l.flip }
+
+// cols are the current view's columns at this width, for a row's cells as
+// they are drawn, and the place of each in the row as it is made.
+func (m Model) cols() ([]col, []int) {
+	var all []col
+	switch m.view {
+	case viewTurns:
+		if m.wide() {
+			all = turnCols
+			break
+		}
+		return turnColsShort, []int{0, 3, 4, 7, 8, 9}
+	case viewProcs:
+		all = procCols
+	case viewModels:
+		all = modelCols
+	case viewPlugins:
+		all = pluginCols
+	case viewServices:
+		all = serviceCols
+	case viewJobs:
+		return m.jobCols()
+	case viewFiles:
+		return m.fileCols()
+	case viewAI:
+		return m.aiCols()
+	}
+	at := make([]int, len(all))
+	for i := range at {
+		at[i] = i
+	}
+	return all, at
+}
+
+// nextSort goes to the next column on the screen; after the last comes the
+// list's own order. Most lists open with their liveliest figures sorted by
+// themselves, so the first column is where it starts.
+func (m *Model) nextSort(rows []row) {
+	l := &m.lists[m.view]
+	cols, at := m.cols()
+	xs, ws := place(cols, m.w)
+	seen := 0 // columns past the right edge are not offered
+	for i, c := range cols {
+		end := xs[i] + 1
+		if c.right {
+			end = xs[i] + ws[i]
+		}
+		if end < m.w {
+			seen = i + 1
+		}
+	}
+	cols = cols[:seen]
+	next := 0
+	for i, c := range cols {
+		if c.title == l.by {
+			next = i + 1
+		}
+	}
+	l.by, l.col, l.high, l.flip = "", 0, false, false
+	if next < len(cols) {
+		l.by, l.col = cols[next].title, at[next]
+		l.high = numeric(rows, l.by) && !smallFirst[m.view][l.by]
+	}
+}
+
+func numeric(rows []row, by string) bool {
+	for _, r := range rows {
+		if _, ok := r.sort[by]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+// order sorts one stretch of rows. What a column does not know comes last,
+// whichever way it runs.
+func (l listState) order(rs []row) {
+	num, down := numeric(rs, l.by), l.desc()
+	text := func(r row) string {
+		if l.col < len(r.cells) {
+			return strings.ToLower(r.cells[l.col].s)
+		}
+		return ""
+	}
+	sort.SliceStable(rs, func(i, j int) bool {
+		if num {
+			a, oka := rs[i].sort[l.by]
+			b, okb := rs[j].sort[l.by]
+			if oka != okb {
+				return oka
+			}
+			if down {
+				a, b = b, a
+			}
+			return a < b
+		}
+		a, b := text(rs[i]), text(rs[j])
+		if (a == "") != (b == "") {
+			return b == ""
+		}
+		if down {
+			a, b = b, a
+		}
+		return a < b
+	})
 }
 
 // rows are the current view's rows, filtered and sorted.
@@ -158,6 +274,10 @@ func (m Model) rows() []row {
 		rs = m.serviceRows()
 	case viewJobs:
 		rs = m.jobRows()
+	case viewFiles:
+		rs = m.fileRows()
+	case viewAI:
+		rs = m.aiRows()
 	}
 	if f := strings.ToLower(strings.TrimSpace(m.filter)); f != "" {
 		kept := rs[:0:0]
@@ -169,23 +289,24 @@ func (m Model) rows() []row {
 		}
 		rs = kept
 	}
-	if n := m.lists[m.view].sort; n > 0 && n <= len(sorts[m.view]) {
-		by := sorts[m.view][n-1]
-		end := len(rs)
-		for i, r := range rs { // what stands below a divider keeps its order
-			if r.divider != "" {
-				end = i
-				break
+	if l := m.lists[m.view]; l.by != "" {
+		from := 0
+		for i := 0; i <= len(rs); i++ { // each part between dividers by itself
+			if i == len(rs) || rs[i].divider != "" {
+				l.order(rs[from:i])
+				from = i + 1
+			} else {
+				rs[i].indent = 0
 			}
 		}
-		for i := range rs[:end] {
-			rs[i].indent = 0
-		}
-		sort.SliceStable(rs[:end], func(i, j int) bool { return rs[i].sort[by] > rs[j].sort[by] })
 	}
 	// A divider with nothing under it goes.
-	if n := len(rs); n > 0 && rs[n-1].divider != "" {
-		rs = rs[:n-1]
+	kept := rs[:0:0]
+	for i, r := range rs {
+		if r.divider == "" || i+1 < len(rs) && rs[i+1].divider == "" {
+			kept = append(kept, r)
+		}
 	}
+	rs = kept
 	return rs
 }

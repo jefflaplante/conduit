@@ -21,6 +21,9 @@ type PatchOp struct {
 	Value interface{}
 	// Delete removes the key (the patch gave null).
 	Delete bool
+	// Append adds Value, an object whose "name" is the last segment, to
+	// the list above it. No patch says so; callers that add an element do.
+	Append bool
 }
 
 // FlattenPatch turns an update_config patch into leaf assignments, merge-

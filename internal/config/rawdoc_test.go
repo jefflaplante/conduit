@@ -277,3 +277,27 @@ func TestReplaceFile_KeepsExistingMode(t *testing.T) {
 		t.Errorf("mode = %v, want 0640", st.Mode().Perm())
 	}
 }
+
+func TestDocument_Append(t *testing.T) {
+	for _, in := range []string{
+		`{"ai":{"providers":[{"name":"a"}]},"keep": 1.50}`,
+		"{\n  \"ai\": {\n    \"providers\": [\n      {\n        \"name\": \"a\"\n      }\n    ]\n  },\n  \"keep\": 1.50\n}\n",
+		`{"ai":{"providers":[]},"keep": 1.50}`,
+		`{"ai":{},"keep": 1.50}`,
+	} {
+		doc, err := ParseDocument([]byte(in))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := doc.Append([]string{"ai", "providers", "b"}, map[string]interface{}{"name": "b"}); err != nil {
+			t.Errorf("%s: %v", in, err)
+			continue
+		}
+		if _, _, ok, err := doc.Lookup([]string{"ai", "providers", "b"}); err != nil || !ok {
+			t.Errorf("not there: %v\n%s", err, doc.Bytes())
+		}
+		if !strings.Contains(string(doc.Bytes()), "1.50") {
+			t.Errorf("the rest was rewritten: %s", doc.Bytes())
+		}
+	}
+}

@@ -34,7 +34,8 @@ func TopRootCmd() *cobra.Command {
 		Long: `htop for the running gateway: the turns in flight with their tokens a
 second, the gateway's processes and memory, the models and their servers,
 plugins, services and the scheduled jobs. x stops a turn, after a question;
-under Jobs you edit, reschedule, pause, run, stop and remove them.
+under Jobs you edit, reschedule, pause, run, stop and remove them. Files
+edits the core markdown files, AI the model providers and aliases.
 
 It asks the gateway over its control socket, as the user the gateway runs
 as. With no socket it uses GET /api/top with an owner token.`,
@@ -165,6 +166,18 @@ func (c *topClient) Job(ctx context.Context, req top.JobRequest) (top.Job, error
 	return j, err
 }
 
+func (c *topClient) File(ctx context.Context, req top.FileRequest) ([]top.File, error) {
+	var f []top.File
+	err := c.ask(ctx, gateway.ControlRequest{Op: gateway.ControlOpTopFile, File: &req}, http.MethodPost, "/api/top/file", &f)
+	return f, err
+}
+
+func (c *topClient) AI(ctx context.Context, req top.AIRequest) ([]top.AIEntry, error) {
+	var e []top.AIEntry
+	err := c.ask(ctx, gateway.ControlRequest{Op: gateway.ControlOpTopAI, AI: &req}, http.MethodPost, "/api/top/ai", &e)
+	return e, err
+}
+
 func (c *topClient) ask(ctx context.Context, req gateway.ControlRequest, method, path string, out any) error {
 	timeout := topAskTimeout
 	if d, ok := ctx.Deadline(); ok {
@@ -203,9 +216,14 @@ func (c *topClient) askHTTP(ctx context.Context, token string, creq gateway.Cont
 	var body io.Reader
 	if method == http.MethodPost {
 		var raw []byte
-		if creq.Job != nil {
+		switch {
+		case creq.Job != nil:
 			raw, _ = json.Marshal(creq.Job)
-		} else {
+		case creq.File != nil:
+			raw, _ = json.Marshal(creq.File)
+		case creq.AI != nil:
+			raw, _ = json.Marshal(creq.AI)
+		default:
 			raw, _ = json.Marshal(gateway.TopStopRequest{Session: creq.Session, Turn: creq.Turn})
 		}
 		body = bytes.NewReader(raw)

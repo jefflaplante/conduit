@@ -245,19 +245,25 @@ func when(now, t time.Time) string {
 }
 
 var allJobCols = []col{
-	{title: "JOB", w: 14, flex: 3}, {title: "STATE", w: 7}, {title: "SCHEDULE", w: 15, flex: 2}, {title: "NEXT", w: 9, right: true}, {title: "LAST", w: 7, right: true},
-	{title: "TOOK", w: 5, right: true}, {title: "RUNS", w: 5, right: true}, {title: "FAIL", w: 4, right: true}, {title: "MODEL", w: 11, flex: 2}, {title: "DETAIL", w: 10, flex: 3},
-	{title: "TYPE", w: 11},
+	{title: "JOB", w: 14, flex: 2}, {title: "STATE", w: 7}, {title: "SCHEDULE", w: 15, flex: 1}, {title: "NEXT", w: 9, right: true}, {title: "LAST", w: 7, right: true},
+	{title: "TOOK", w: 5, right: true}, {title: "RUNS", w: 5, right: true}, {title: "FAIL", w: 4, right: true}, {title: "MODEL", w: 11, flex: 1}, {title: "DETAIL", w: 10, flex: 3},
+	{title: "TYPE", w: 11}, {title: "ID", w: 8, flex: 4},
 }
 
 // jobCols are the columns that fit, and their places in a row.
 func (m Model) jobCols() ([]col, []int) {
 	pick := []int{0, 10, 1, 3} // STATE tells a failing job
 	switch {
-	case m.w >= 110:
-		pick = []int{0, 10, 1, 2, 3, 4, 5, 6, 7, 8, 9}
+	case m.w >= 145:
+		pick = []int{0, 11, 10, 1, 2, 3, 4, 5, 6, 7, 8, 9}
+	case m.w >= 126:
+		pick = []int{0, 11, 10, 1, 2, 3, 4, 5, 6, 7, 8}
+	case m.w >= 116: // without TOOK, so that ids are not cut
+		pick = []int{0, 11, 10, 1, 2, 3, 4, 6, 7, 8}
+	case m.w >= 96:
+		pick = []int{0, 11, 10, 1, 2, 3, 7, 8}
 	case m.w >= 76:
-		pick = []int{0, 10, 1, 2, 3, 7, 8}
+		pick = []int{0, 11, 10, 1, 2, 3}
 	}
 	var out []col
 	for _, i := range pick {
@@ -333,11 +339,21 @@ func (m Model) jobRows() []row {
 		if j.Failures > 0 {
 			fk = fg(cCrit)
 		}
+		order := map[string]float64{}
+		if j.Next != nil {
+			order["NEXT"] = float64(j.Next.Unix())
+		}
+		if j.Last != nil {
+			order["LAST"] = m.snap.Time.Sub(*j.Last).Seconds()
+		}
+		if j.Kind != top.JobShell {
+			order["TOOK"], order["RUNS"], order["FAIL"] = j.Seconds, float64(j.Runs), float64(j.Failures)
+		}
 		out = append(out, row{
 			id: j.ID, dim: !j.Enabled, find: strings.Join([]string{j.Name, j.ID, st, typ, j.When, j.Model, j.Prompt}, " "),
 			cells: []part{{j.Name, fg(cText)}, {st, sk}, {j.When, fg(cText)}, {next, fg(cText)}, {strings.TrimSuffix(last, " ago"), fg(cText)},
-				{secs(j.Seconds), fg(cText)}, {runs, fg(cText)}, {fails, fk}, {model, mk}, {detail, dk}, {typ, tk}},
-			sort: map[string]float64{"TOOK": j.Seconds, "RUNS": float64(j.Runs), "FAIL": float64(j.Failures)},
+				{secs(j.Seconds), fg(cText)}, {runs, fg(cText)}, {fails, fk}, {model, mk}, {detail, dk}, {typ, tk}, {j.ID, fg(cMuted)}},
+			sort: order,
 		})
 	}
 	return out
@@ -447,9 +463,6 @@ func zoneOf(j top.Job) *time.Location {
 
 func (m Model) jobAskBox(g *grid) {
 	a := m.jobAsk
-	if m.box == boxNone {
-		g.dim()
-	}
 	title, lines := "Stop this run?", []string{a.job.Name + " stops now and keeps its schedule.", "What it has not finished is not done until it comes up again."}
 	if a.action == top.JobRemove {
 		title, lines = "Remove this job?", []string{a.job.Name + " and its history are removed. There is no undo; o pauses it instead."}
@@ -459,6 +472,14 @@ func (m Model) jobAskBox(g *grid) {
 		if a.job.Note != "" {
 			lines = append(lines, a.job.Note)
 		}
+	}
+	m.yesNo(g, title, lines, a.yes())
+}
+
+// yesNo draws a question over the screen.
+func (m Model) yesNo(g *grid, title string, lines []string, yes string) {
+	if m.box == boxNone {
+		g.dim()
 	}
 	in := min(76, g.w-2) - 6
 	var text []string
@@ -470,6 +491,6 @@ func (m Model) jobAskBox(g *grid) {
 		g.put(y, x, l, fg(cText))
 		y++
 	}
-	nx := g.put(y+1, x, " y  "+a.yes()+" ", bold(cWhite).on(bgStop))
+	nx := g.put(y+1, x, " y  "+yes+" ", bold(cWhite).on(bgStop))
 	g.put(y+1, nx+3, " n  Leave it ", bold(cWhite).on(bgSel))
 }

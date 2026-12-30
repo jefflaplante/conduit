@@ -2,8 +2,9 @@
 
 `conduit top` is htop for a running gateway: the turns in flight and how
 fast their models write, the gateway's processes and memory, the models and
-the servers behind them, plugins, services and the scheduled jobs. The same figures are on a
-page of Aegis (below) and at `GET /api/top`.
+the servers behind them, plugins, services and the scheduled jobs. It also
+edits the core markdown files and the model providers and aliases. The same
+figures are on a page of Aegis (below) and at `GET /api/top`.
 
 ```bash
 conduit top                 # full screen, a new reading every second
@@ -25,17 +26,24 @@ else the one the TUI saved.
 
 | Key | Does |
 |---|---|
-| `1`–`6`, Tab | Turns, Processes, Models, Plugins, Services, Jobs |
+| `1`–`8`, Tab | Turns, Processes, Models, Plugins, Services, Jobs, Files, AI |
 | arrows, `j` `k`, PgUp PgDn, `g` `G` | move |
 | Enter | everything about the row: a turn's steps, a process's command |
 | `x` | stop the turn (under Jobs, the job's run), after a question |
-| `e` `r` `m` `o` `n` `d` | change a job, below |
+| `e` `r` `m` `o` `n` `d` | change a job, a file or a provider, below |
 | `/` | filter |
-| `s` | sort by the next column |
-| `t` | sub-agents under their parent, or a flat list |
+| `s` | sort by the next column; after the last, the list's own order again |
+| `S` | turn the sorting round |
+| `t` | sub-agents under their parent, or a flat list; ends a sorting |
 | `p` | hold the screen |
 | `?` | help |
 | `q` | leave |
+
+Every column can be sorted by. The header marks it with ▲ (low to high) or ▼
+(high to low): numbers start with the highest, names with A, times with the
+nearest. Rows that have no value stay last either way, and a list with
+parts, such as running and finished turns, is sorted part by part. On a
+narrow screen only the columns that are shown are offered.
 
 ## What the numbers mean
 
@@ -93,7 +101,9 @@ plugin's `stop_turn` asks for the owner's approval.
 
 View `6` lists the gateway's scheduled jobs: running ones first, then by
 when they come up next, paused ones last. FAIL counts the failed runs in a
-row, and a failing job's row shows its last error.
+row, and a failing job's row shows its last error. ID is the job's own id,
+the one the `Cron` tool and `POST /api/top/job` take; Enter shows it in full,
+also on a screen too narrow for the column.
 
 TYPE tells who starts a job and whether it takes a model:
 
@@ -194,6 +204,69 @@ Some jobs belong to something else, and their details say so:
 The agent does not get these controls: it keeps its own `Cron` tool with its
 approvals. Members' reminders are not listed.
 
+## Core files
+
+View `7` lists the markdown files among the workspace's core files
+(`workspace.files.core`): what the agent's prompt is built from, which
+conversations read each, its size, and roughly how many tokens it costs.
+Enter reads a file, `e` edits it, and `e` on one that does not exist writes it.
+
+| In the editor | Does |
+|---|---|
+| Ctrl+S | save |
+| Esc | leave; twice when something was changed |
+| Ctrl+Z | undo |
+| Ctrl+K, Ctrl+U | cut to the end, to the start of the line |
+| Home, End, PgUp, PgDn, Ctrl+Home, Ctrl+End | move |
+
+- **Counts at once.** The next message is answered with the new text. The
+  model server reads the whole prompt once more then, because its cache
+  starts with these files.
+- **Nothing is overwritten unseen.** The agent writes some of these files
+  too. If one has changed since you opened it, the save is refused and your
+  text stays in the editor; Ctrl+S again puts it in place all the same.
+- **The version before** stays beside the file as `<name>.bak`, one per file.
+- `SOUL.md` is also shown to household members.
+- Files over 512 KiB, links that lead out of the workspace, and other files
+  than these are not opened.
+
+## Providers and aliases
+
+View `8` lists the model providers, then the model aliases (`/model fast`).
+
+| STATE | Means |
+|---|---|
+| `default` | takes every call that names no other provider |
+| `in use` | gets calls |
+| `off` | configured, gets none; or one of Conduit's own aliases for a provider that is not set up |
+| `restart` | saved, and waiting for the gateway's next start |
+| `removed` | taken out of the config; works until the restart |
+| `problem` | the row says what: an unset key variable, an alias no provider takes |
+
+`e` changes the row, `a` adds an alias, `n` a provider, `d` removes after a
+question. The form has a provider's address, key, model, fallback,
+context, calls at a time, timeout, whether it is in use, and whether it is
+the default; everything else is under `/config` and `conduit config edit`.
+
+- **When it counts.** Changes to a provider and all changes to aliases count at once. A
+  new or removed provider and another default provider wait for `conduit
+  restart`; the note after saving says which it is.
+- **Keys** are never shown, and only a reference such as `${ACME_KEY}` is
+  taken. Put the key itself into the environment or the secrets file.
+- **Checked first.** The change must pass what a start checks, and the
+  provider must be one that can be built, or nothing is saved. That the
+  server answers is not checked.
+- **Conduit's own aliases** (`haiku`, `sonnet`, `opus`, `default`) stand only
+  while the config has none. The first one you add or change here writes
+  the others into the config too, so none is lost; after that they can be
+  removed like any other.
+- Where a change is saved, the config file or the database, is the same as
+  for the config editor (docs/settings.md).
+
+The agent cannot use either view to change anything: the screen refuses in
+its shell, and the control socket refuses changes from processes the gateway
+started (on Linux; elsewhere only the screen does).
+
 ## The System page of Aegis
 
 The conduit binary is also a plugin (docs/plugins.md) that draws the page:
@@ -267,8 +340,16 @@ and memory, but its name, request and steps are hidden.
   from `kind` (`prompt`, the default, or `shell`; also for `check`), `name`,
   `schedule`, `prompt` (or the command), `model` and `target` under an `id` of 8
   hex digits that you choose; the same request again makes no second job.
-- The control socket answers the ops `top.snapshot`, `top.stop` and
-  `top.job` (with the same object under `job`).
+- `POST /api/top/file` (owner token) takes `{"action", "name", "text",
+  "rev"}` with action `list`, `get` or `save` and answers a list of files.
+  `save` needs the `rev` of `get`, none for a new file; an answer with
+  `conflict` means nothing was saved and carries the present `rev`.
+- `POST /api/top/ai` (owner token) takes `{"action", "kind", "name", "new",
+  "rev", "values"}` with action `list`, `get`, `new`, `save` or `remove` and
+  kind `provider` or `alias`; `get` and `new` answer the form's `fields`.
+  409 = it has changed since; 400 = refused, with the reason in `error`.
+- The control socket answers the ops `top.snapshot`, `top.stop`, `top.job`,
+  `top.file` and `top.ai` (with the same object under `job`, `file`, `ai`).
 
 ## Cost
 

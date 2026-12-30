@@ -127,6 +127,15 @@ func (a *ConduitAgentWithIntegration) newPromptBuilder() *PromptBuilder {
 	return pb
 }
 
+// SetModelAliases replaces the aliases the prompt lists.
+func (a *ConduitAgentWithIntegration) SetModelAliases(aliases map[string]string) {
+	a.mu.Lock()
+	a.modelAliases = aliases
+	a.promptBuilder = a.newPromptBuilder()
+	a.mu.Unlock()
+	a.InvalidatePromptCache()
+}
+
 // SetTools updates the agent's tool definitions (used after deferred initialization)
 func (a *ConduitAgentWithIntegration) SetTools(tools []ai.Tool) {
 	a.mu.Lock()

@@ -1,0 +1,32 @@
+ conduit top  gateway  v0.48.0  up 3d 04:12                                                                                            18:42:07  every 1s  live
+
+ CPU   [||||||||||||||||                                     23.1% of 8 cores]    Tok/s [||||||||||||||||||||||||||||||||||||||||||||||||    102.0  peak 148.0]
+ Mem   [||||||||||||||||||||||||||                                   5.9G/16G]    Slots [|||||||||||||||||||||||||||||||||||||||||||||||||||||| 4/4  1 waiting]
+ Disk  [||||||||||||||||||                                           61G/234G]    Model [|||||||||||||||||||||||||||||||||||||||||||||||||||           71G/96G]
+ Conduit 214M resident, +77M in 4 child processes                                 First token 0.9s p50  4.1s p95
+ Load    0.84 0.71 0.66   Clients 5                                               Cache       91% of input, 1h   Errors 2 of 218 calls, 1h
+
+  1 Turns 7   2 Processes 5   3 Models 3   4 Plugins 4   5 Services   6 Jobs 7   7 Files   8 AI
+ JOB                  ID                  TYPE         STATE    SCHEDULE                NEXT     LAST   TOOK   RUNS  FAIL  MODEL          DETAIL
+ system-tile          system-tile         model turn   running  every 15 min           in 2m      12m    21s  1,440     0  default        Refresh the syste…
+ Job A                job-a               model turn   failed   daily 7:00         Sat 07:00      11h    94s     61     2  fast           AI execution fail…
+ Heartbeat            agent_heartbeat_m…  model turn   ready    every 30 min          in 17m      12m   6.0s    900     0  default        Read HEARTBEAT.md
+ Copy to Acme         copy                cron script  ready    sun 3:30           Sun 03:30        –             –     –  none           /opt/acme/copy --…
+ Call Rex             once                model turn   ready    once, Mar 4 9:00       Mar 4    never             0     0  default        Remind me to call…
+ Old report           old                 model turn   paused   weekdays 18:00                    90d    40s     12     0  default        Write the report
+ REM                  rem                 built-in     ready    daily 3:00         Sun 03:00      16h   8.0s     40     0  none           Run the REM cycle
+
+
+
+
+
+
+
+
+
+
+
+
+
+ Only a model turn uses a model; the system's crontab starts a cron script. FAIL counts failed runs in a row.
+ Enter  Details  a  Add  e  Edit  r  Reschedule  m  Model  o  Pause  n  Run now  x  Stop  d  Remove  ?  Help  q  Quit

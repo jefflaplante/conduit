@@ -1,0 +1,24 @@
+ conduit top  gateway  up 3d 04:12                               18:42:07  live
+ CPU   [|||||||                  23.1%]  Tok/s [|||||||||||||||||||||    102.0]
+ Mem   [||||||||||||          5.9G/16G]  Slots [||||||||||||||| 4/4  1 waiting]
+ Self  [||                    214M+77M]  Model [|||||||||||||||||||||| 71G/96G]
+ ▇▇▆▆▅▄▄▃▂▂▁▁   ▁▁▂▂▃▄▄▅▆▆▇▇█████▇▇▆▅▅▄▃▂▂▁▁▁  ▁▁▁▂▃▃▄▅▅▆▇▇█████▇▇▆▆▅▄▃▃▂▁▁▁
+ ██████████████████████████████████████████████████████████████████████████████
+
+  1 Turns   2 Procs   3 Models   4 Plugins   5 Svcs   6 Jobs   7 Files   8 AI
+ NAME            TYPE         STATE     MODEL                DETAIL
+ Providers ────────────────────────────────────────────────────────────────────
+ studio          openai       default   glm-5.3-flash        http://127.0.0.1…
+ acme            openai       problem   acme-large           ACME_KEY is not …
+ spare           anthropic    off       claude-sonnet-5-6
+ new             ollama       restart   tiny
+ Model aliases ────────────────────────────────────────────────────────────────
+ fast            alias        in use    studio/glm-5.3-fla…  taken by studio
+ haiku           alias        off       claude-haiku-4-5-2…  taken by spare
+
+
+
+
+
+
+ Enter  Details  e  Edit  a  Add alias  n  New provider  d  Remove  s S  Sort  ?

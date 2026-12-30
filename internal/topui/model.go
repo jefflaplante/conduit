@@ -1,6 +1,7 @@
 // Package topui is the screen of `conduit top` (docs/top.md): htop for the
 // gateway. It draws internal/top snapshots, and asks for the stop of a turn
-// and for changes to the scheduled jobs (jobs.go, jobform.go). The command reads over the gateway's control socket; the
+// and for changes to the scheduled jobs (jobs.go, jobform.go), the core files
+// (edit.go) and the providers and aliases (extra.go, fieldform.go). The command reads over the gateway's control socket; the
 // gateway's own terminal (/top over SSH) reads in process.
 package topui
 
@@ -24,6 +25,11 @@ type Source interface {
 	Stop(ctx context.Context, session, turn string) (subAgents int, err error)
 	// Job does one thing to a scheduled job and returns it as it is then.
 	Job(ctx context.Context, req top.JobRequest) (top.Job, error)
+	// File does one thing about the core markdown files: the list, or the
+	// one file it is about.
+	File(ctx context.Context, req top.FileRequest) ([]top.File, error)
+	// AI does the same for the model providers and aliases.
+	AI(ctx context.Context, req top.AIRequest) ([]top.AIEntry, error)
 }
 
 // Options set up a screen.
@@ -59,6 +65,8 @@ const (
 	viewPlugins
 	viewServices
 	viewJobs
+	viewFiles
+	viewAI
 	viewCount
 )
 
@@ -73,9 +81,14 @@ const (
 // listState is where one view's list stands. The selection is a row's id,
 // so it stays on its row while others come and go.
 type listState struct {
-	id   string
-	idx  int
-	sort int
+	id  string
+	idx int
+	// by is the title of the column it is sorted by, "" = its own order,
+	// and col that column's place in a row. high says that it starts with
+	// the highest by itself, flip that S turned it round.
+	by         string
+	col        int
+	high, flip bool
 }
 
 // stopAsk is a stop waiting for its yes.
@@ -109,6 +122,13 @@ type Model struct {
 	stop    *stopAsk
 	jobAsk  *jobAsk
 	form    *jobForm
+	files   []top.File
+	filesAt fetched
+	file    *fileEdit
+	ai      []top.AIEntry
+	aiAt    fetched
+	aiForm  *fieldForm
+	aiAsk   *top.AIEntry
 	whole   top.Job // the job in the detail box with all of its prompt
 	note    string
 	noteBad bool
@@ -169,7 +189,7 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 			return m, nil
 		}
 		m.round++
-		return m, m.tick()
+		return m, tea.Batch(m.tick(), m.extra())
 	case tickMsg:
 		if msg.round != m.round || m.paused || m.asking || m.done {
 			return m, nil
@@ -187,8 +207,23 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 		}
 	case jobMsg:
 		return m.jobDone(msg)
+	case filesMsg:
+		if msg.req.Action != top.EditList {
+			m.filesAt.stale = msg.req.Action == top.EditSave
+			m = m.fileDone(msg)
+			return m, m.extra()
+		}
+		m.filesAt.answered(m.now(), msg.err)
+		if msg.err == nil {
+			m.files = msg.files
+		}
+		return m, m.extra()
+	case aiMsg:
+		m = m.aiDone(msg)
+		return m, m.extra()
 	case tea.KeyMsg:
-		return m.key(msg)
+		next, cmd := m.key(msg)
+		return next, tea.Batch(cmd, next.extra())
 	}
 	return m, nil
 }
@@ -208,8 +243,27 @@ func (m Model) key(k tea.KeyMsg) (Model, tea.Cmd) {
 	if m.form != nil {
 		return m.formKey(k)
 	}
+	if m.file != nil {
+		return m.fileKey(k)
+	}
+	if m.aiAsk != nil {
+		return m.aiAskKey(s)
+	}
+	if m.aiForm != nil {
+		return m.aiFormKey(k)
+	}
 	if m.typing {
 		return m.filterKey(k), nil
+	}
+	if m.view == viewFiles && m.box == boxNone {
+		if next, cmd, ok := m.filesKey(s); ok {
+			return next, cmd
+		}
+	}
+	if m.view == viewAI && m.box != boxHelp {
+		if next, cmd, ok := m.aiKey(s); ok {
+			return next, cmd
+		}
 	}
 	if m.view == viewJobs && m.box != boxHelp {
 		if next, cmd, ok := m.jobKey(s); ok {
@@ -235,7 +289,7 @@ func (m Model) key(k tea.KeyMsg) (Model, tea.Cmd) {
 			m.done = true
 		}
 		m.filter = ""
-	case "1", "2", "3", "4", "5", "6":
+	case "1", "2", "3", "4", "5", "6", "7", "8":
 		m.view = int(s[0] - '1')
 	case "tab", "right", "l":
 		m.view = (m.view + 1) % viewCount
@@ -256,10 +310,16 @@ func (m Model) key(k tea.KeyMsg) (Model, tea.Cmd) {
 	case "/":
 		m.typing = true
 	case "s":
-		l.sort = (l.sort + 1) % (len(sorts[m.view]) + 1)
+		m.nextSort(m.rows())
+	case "S":
+		if l.by == "" {
+			m.nextSort(m.rows())
+		} else {
+			l.flip = !l.flip
+		}
 	case "t":
-		if l.sort != 0 {
-			l.sort, m.flat = 0, false
+		if l.by != "" {
+			l.by, m.flat = "", false
 		} else {
 			m.flat = !m.flat
 		}

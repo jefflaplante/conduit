@@ -279,51 +279,15 @@ func (m Model) formEdit(k tea.KeyMsg) (Model, tea.Cmd) {
 	if (f.at == fieldTarget || f.at == fieldType) && s != "enter" { // chosen, not typed
 		return m, nil
 	}
-	switch s {
-	case "enter":
-		if long && !f.shell() { // a crontab line is one line
-			*in = in.insert([]rune{'\n'})
-		} else {
-			f.step(1)
-		}
-	case "left":
-		in.c = max(in.c-1, 0)
-	case "right":
-		in.c = min(in.c+1, len(in.r))
-	case "home", "ctrl+a":
-		in.c = in.home()
-	case "end", "ctrl+e":
-		in.c = in.end()
-	case "backspace":
-		*in = in.remove(in.c-1, in.c)
-	case "delete", "ctrl+d":
-		*in = in.remove(in.c, in.c+1)
-		// remove keeps the cursor before what went
-	case "ctrl+u":
-		*in = in.remove(in.home(), in.c)
-	case "ctrl+k":
-		*in = in.remove(in.c, in.end())
-	case "pgup", "pgdown":
-		if long {
-			d := 1
-			if s == "pgup" {
-				d = -1
-			}
-			for range 10 {
-				if c, ok := vertical(in.r, in.c, m.formWidth(), d); ok {
-					in.c = c
-				}
-			}
-		}
-	default:
-		if (k.Type == tea.KeyRunes || k.Type == tea.KeySpace) && !k.Alt {
-			t := strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(string(k.Runes))
-			if !long {
-				t = strings.ReplaceAll(t, "\n", " ")
-			}
-			*in = in.insert([]rune(t))
-		}
+	w := 0
+	if long {
+		w = m.formWidth()
 	}
+	if s == "enter" && (!long || f.shell()) { // a crontab line is one line
+		f.step(1)
+		return m, nil
+	}
+	*in, _ = in.key(k, w, 10)
 	return m, nil
 }
 
@@ -380,12 +344,13 @@ func lineOf(ls []span, c int) int {
 	return 0
 }
 
-// vertical moves the cursor a line up or down; false = there is none.
+// vertical moves the cursor d lines, or as far as there are any; false =
+// there is none.
 func vertical(r []rune, c, w, d int) (int, bool) {
 	ls := flow(r, w)
 	at := lineOf(ls, c)
-	to := at + d
-	if to < 0 || to >= len(ls) {
+	to := min(max(at+d, 0), len(ls)-1)
+	if to == at {
 		return c, false
 	}
 	last := ls[to].b
@@ -511,9 +476,8 @@ func barePercent(r []rune) bool {
 	return false
 }
 
-// line draws a one-line field; a long text moves under the cursor.
+// line draws a one-line field.
 func (f *jobForm) line(g *grid, y, x, w, i int) {
-	in, on := f.in[i], i == f.at
 	k := fg(cText)
 	switch {
 	case !f.open(i):
@@ -521,34 +485,7 @@ func (f *jobForm) line(g *grid, y, x, w, i int) {
 	case f.changed(i):
 		k = bold(cText)
 	}
-	if on {
-		for c := x; c < x+w; c++ {
-			g.put(y, c, " ", k.on(bgHead))
-		}
-	}
-	from := 0
-	for from < in.c && textWidth(string(in.r[from:in.c])) > w-1 {
-		from++
-	}
-	text := string(in.r[from:])
-	if !on {
-		text = cut(text, w)
-	}
-	at := x
-	for j, r := range []rune(text) {
-		n := cellWidth(r)
-		if at+n > x+w {
-			break
-		}
-		ink := k
-		if on && from+j == in.c {
-			ink = ink.on(bgSel)
-		}
-		at = g.put(y, at, show(r), ink)
-	}
-	if on && in.c == len(in.r) {
-		g.put(y, at, " ", k.on(bgSel))
-	}
+	g.typed(y, x, w, f.in[i], i == f.at, k)
 }
 
 func show(r rune) string {
@@ -559,35 +496,9 @@ func show(r rune) string {
 }
 
 func (f *jobForm) prompt(g *grid, y, x, w, rows int) {
-	in, on := f.in[fieldPrompt], f.at == fieldPrompt
-	ls := flow(in.r, w)
-	cur := 0
-	if on {
-		cur = lineOf(ls, in.c)
-	}
-	first := min(max(cur-rows+1, 0), max(len(ls)-rows, 0))
-	if cur > rows/2 {
-		first = min(cur-rows/2, max(len(ls)-rows, 0))
-	}
 	k := fg(cText)
 	if !f.open(fieldPrompt) {
 		k = fg(cMuted)
 	}
-	for i := first; i < len(ls) && i < first+rows; i++ {
-		at := x
-		for j := ls[i].a; j < ls[i].b; j++ {
-			ink := k
-			if on && j == in.c {
-				ink = ink.on(bgSel)
-			}
-			at = g.put(y, at, show(in.r[j]), ink)
-		}
-		if on && i == cur && in.c == ls[i].b {
-			g.put(y, at, " ", k.on(bgSel))
-		}
-		y++
-	}
-	if left := len(ls) - first - rows; left > 0 {
-		g.right(y-1, x+w, " ↓ "+plural(left, "more line", "more lines")+" ", fg(cMuted).on(bgBar))
-	}
+	g.flowed(y, x, w, rows, f.in[fieldPrompt], f.at == fieldPrompt, -1, func(span) ink { return k })
 }

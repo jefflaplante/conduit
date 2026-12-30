@@ -33,6 +33,7 @@ import (
 //     (instance rebuilt, throttle limits and pricing rebuilt),
 //     ai.providers.<name>.routable for ANY existing provider (metadata
 //     swap only, no-anthropic-routing),
+//     ai.model_aliases,
 //     ai.pricing_overrides (and the deprecated
 //     ai.smart_routing.pricing_overrides), ai.call_log.* and
 //     ai.subagent_default_model;
@@ -153,7 +154,10 @@ type liveKind struct {
 	providers map[string]bool
 	// routable: providers whose ai.providers.<name>.routable changed
 	// (metadata-only swap, any provider type). no-anthropic-routing
-	routable      map[string]bool
+	routable map[string]bool
+	// aliases: ai.model_aliases changed (looked up at every use; the
+	// prompt's list is rebuilt).
+	aliases       bool
 	pricing       bool
 	callLog       bool
 	subagentModel bool
@@ -167,7 +171,7 @@ type liveKind struct {
 }
 
 func (k liveKind) any() bool {
-	return len(k.providers) > 0 || len(k.routable) > 0 || k.pricing || k.callLog || k.subagentModel || k.toolPolicy || k.agentHeartbeat
+	return len(k.providers) > 0 || len(k.routable) > 0 || k.aliases || k.pricing || k.callLog || k.subagentModel || k.toolPolicy || k.agentHeartbeat
 }
 
 // configPlan is a validated, not yet applied update.
@@ -218,10 +222,20 @@ func (g *Gateway) UpdateConfiguration(ctx context.Context, patch map[string]inte
 // its live part (types.ConfigUpdater). On error nothing changed. Every call
 // counts exactly one outcome in the config update metrics.
 func (g *Gateway) ApplyConfigUpdate(ctx context.Context, patch map[string]interface{}) (*toolstypes.ConfigUpdateResult, error) {
+	ops, err := config.FlattenPatch(patch)
+	if err != nil {
+		g.reload.metrics.Record(monitoring.ConfigUpdateRejectedInvalid)
+		return nil, rejectInvalid(err)
+	}
+	return g.applyConfigOps(ctx, ops)
+}
+
+// applyConfigOps is ApplyConfigUpdate for single assignments.
+func (g *Gateway) applyConfigOps(ctx context.Context, ops []config.PatchOp) (*toolstypes.ConfigUpdateResult, error) {
 	g.reload.mu.Lock()
 	defer g.reload.mu.Unlock()
 
-	res, rebuilt, err := g.applyConfigUpdate(ctx, patch)
+	res, rebuilt, err := g.applyConfigUpdate(ctx, ops)
 	if err != nil {
 		g.reload.metrics.Record(configUpdateOutcome(err))
 		return nil, err
@@ -236,8 +250,8 @@ func (g *Gateway) ApplyConfigUpdate(ctx context.Context, patch map[string]interf
 
 // applyConfigUpdate does the work of ApplyConfigUpdate and also returns the
 // number of provider instances rebuilt. Caller holds g.reload.mu.
-func (g *Gateway) applyConfigUpdate(ctx context.Context, patch map[string]interface{}) (*toolstypes.ConfigUpdateResult, int, error) {
-	plan, err := g.planConfigUpdate(ctx, patch)
+func (g *Gateway) applyConfigUpdate(ctx context.Context, ops []config.PatchOp) (*toolstypes.ConfigUpdateResult, int, error) {
+	plan, err := g.planConfigOps(ctx, ops)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -326,6 +340,9 @@ func (g *Gateway) prepareLive(live liveKind, candidate *config.Config) (*livePre
 			return nil, fmt.Errorf("config update: %w", err)
 		}
 	}
+	if live.aliases {
+		next.AI.ModelAliases = candidate.AI.ModelAliases
+	}
 	if live.pricing {
 		next.AI.PricingOverrides = candidate.AI.PricingOverrides
 		next.AI.SmartRouting = candidate.AI.SmartRouting
@@ -399,6 +416,9 @@ func (p *livePrep) commit(g *Gateway) {
 	if live.any() {
 		g.reload.live.Store(p.next)
 	}
+	if live.aliases && g.agentSystem != nil {
+		g.agentSystem.SetModelAliases(p.next.AI.ModelAliases)
+	}
 }
 
 func (g *Gateway) log() *slog.Logger {
@@ -439,15 +459,22 @@ const toolPolicyRefusal = "tool_policy cannot be changed through update_config; 
 // candidate is always the file with the settings laid over it, so both are
 // validated together.
 func (g *Gateway) planConfigUpdate(ctx context.Context, patch map[string]interface{}) (*configPlan, error) {
+	if g.reload.path == "" {
+		return nil, errConfigReloadUnavailable
+	}
+	ops, err := config.FlattenPatch(patch)
+	if err != nil {
+		return nil, rejectInvalid(err)
+	}
+	return g.planConfigOps(ctx, ops)
+}
+
+func (g *Gateway) planConfigOps(ctx context.Context, ops []config.PatchOp) (*configPlan, error) {
 	path := g.reload.path
 	if path == "" {
 		return nil, errConfigReloadUnavailable
 	}
 	owner := ownerSettings(ctx)
-	ops, err := config.FlattenPatch(patch)
-	if err != nil {
-		return nil, rejectInvalid(err)
-	}
 	for _, op := range ops {
 		if err := config.CheckPatchSecrets(op); err != nil {
 			return nil, rejectInvalid(err)
@@ -490,6 +517,9 @@ func (g *Gateway) planConfigUpdate(ctx context.Context, patch map[string]interfa
 	plan := &configPlan{result: res, path: path, oldData: oldData}
 	for _, op := range ops {
 		_, canonical, _, lerr := effDoc.Lookup(op.Path)
+		if op.Append {
+			canonical, lerr = op.Path, nil // it is not there yet
+		}
 		if lerr != nil {
 			return nil, rejectInvalid(lerr)
 		}
@@ -541,17 +571,22 @@ func (g *Gateway) planConfigUpdate(ctx context.Context, patch map[string]interfa
 		if config.IsRetentionKey(op.Path) {
 			return nil, rejectInvalid(errors.New(retentionRefusal))
 		}
-		_, changed, err := effDoc.Set(op.Path, op.Value, op.Delete)
+		_, changed, err := setConfigOp(effDoc, op)
 		if err != nil {
 			return nil, rejectInvalid(err)
 		}
 		if !toDB {
 			// A file key: the file changes when its own value does.
-			if _, changed, err = doc.Set(op.Path, op.Value, op.Delete); err != nil {
+			if _, changed, err = setConfigOp(doc, op); err != nil {
 				return nil, rejectInvalid(err)
 			}
 			if changed {
 				plan.fileChanged = true
+				if useDB && (op.Delete || op.Append) && len(canonical) == 3 && canonical[0] == "ai" && canonical[1] == "providers" {
+					// Settings stored for a provider that went must not
+					// come to life with the next one of its name.
+					plan.dbChanges = append(plan.dbChanges, g.settingsBelow(ctx, canonical)...)
+				}
 			}
 		} else if changed {
 			plan.dbChanges = append(plan.dbChanges, settings.Change{Path: canonical, Value: op.Value, Delete: op.Delete})
@@ -658,6 +693,13 @@ func (g *Gateway) planConfigUpdate(ctx context.Context, patch map[string]interfa
 	return plan, nil
 }
 
+func setConfigOp(doc *config.Document, op config.PatchOp) ([]string, bool, error) {
+	if op.Append {
+		return op.Path, true, doc.Append(op.Path, op.Value)
+	}
+	return doc.Set(op.Path, op.Value, op.Delete)
+}
+
 // classifyLive is classifyLive plus the keys whose live apply depends on
 // the gateway's state (the tool policy engine).
 func (g *Gateway) classifyLive(path []string, running, candidate *config.Config, k *liveKind) bool {
@@ -712,6 +754,9 @@ func classifyLive(path []string, running, candidate *config.Config, k *liveKind)
 			k.providers = map[string]bool{}
 		}
 		k.providers[path[2]] = true
+		return true
+	case "model_aliases":
+		k.aliases = true
 		return true
 	case "pricing_overrides":
 		k.pricing = true

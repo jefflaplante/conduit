@@ -5,12 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"time"
 
 	"conduit/internal/middleware"
 	"conduit/internal/top"
 )
 
-// GET /api/top, POST /api/top/stop and POST /api/top/job (owner tokens;
+// GET /api/top and POST /api/top/stop, /job, /file and /ai (owner tokens;
 // docs/top.md), and the same operations on the control socket.
 
 // Control socket operations of `conduit top`. They add nothing the
@@ -20,6 +21,8 @@ const (
 	ControlOpTopSnapshot = "top.snapshot"
 	ControlOpTopStop     = "top.stop"
 	ControlOpTopJob      = "top.job"
+	ControlOpTopFile     = "top.file"
+	ControlOpTopAI       = "top.ai"
 )
 
 // TopStopRequest names the turn to stop: a session and the turn that ran in
@@ -95,6 +98,24 @@ func (g *Gateway) handleTopJob(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func (g *Gateway) handleTopFile(w http.ResponseWriter, r *http.Request) {
+	var req top.FileRequest
+	if by, ok := readTopPost(w, r, &req); ok {
+		w.Header().Set("Cache-Control", "no-store")
+		status, body := g.answerTopFile(req, by)
+		writeJSON(w, status, body)
+	}
+}
+
+func (g *Gateway) handleTopAI(w http.ResponseWriter, r *http.Request) {
+	var req top.AIRequest
+	if by, ok := readTopPost(w, r, &req); ok {
+		w.Header().Set("Cache-Control", "no-store")
+		status, body := g.answerTopAI(req, by)
+		writeJSON(w, status, body)
+	}
+}
+
 // readTopPost reads the body of a POST and says who sent it; false = it has
 // been refused.
 func readTopPost(w http.ResponseWriter, r *http.Request, req any) (by string, ok bool) {
@@ -130,3 +151,14 @@ func (s topSource) Stop(_ context.Context, session, turn string) (int, error) {
 func (s topSource) Job(_ context.Context, req top.JobRequest) (top.Job, error) {
 	return s.g.TopJob(req, "ssh "+s.user)
 }
+
+func (s topSource) File(_ context.Context, req top.FileRequest) ([]top.File, error) {
+	return s.g.TopFile(req, "ssh "+s.user)
+}
+
+func (s topSource) AI(_ context.Context, req top.AIRequest) ([]top.AIEntry, error) {
+	return s.g.TopAI(req, "ssh "+s.user)
+}
+
+// topAITimeout bounds one look at the providers or one change of them.
+const topAITimeout = 15 * time.Second

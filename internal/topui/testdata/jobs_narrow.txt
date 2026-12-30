@@ -5,15 +5,15 @@
  ▇▇▆▆▅▄▄▃▂▂▁▁   ▁▁▂▂▃▄▄▅▆▆▇▇█████▇▇▆▅▅▄▃▂▂▁▁▁  ▁▁▁▂▃▃▄▅▅▆▇▇█████▇▇▆▆▅▄▃▃▂▁▁▁
  ██████████████████████████████████████████████████████████████████████████████
 
-  1 Turns 7   2 Procs 5   3 Models 3   4 Plugins 4   5 Services   6 Jobs 7
- JOB             TYPE         STATE    SCHEDULE              NEXT  FAIL  MODEL
- system-tile     model turn   running  every 15 min         in 2m     0  default
- Job A           model turn   failed   daily 7:00       Sat 07:00     2  fast
- Heartbeat       model turn   ready    every 30 min        in 17m     0  default
- Copy to Acme    cron script  ready    sun 3:30         Sun 03:30     –  none
- Call Rex        model turn   ready    once, Mar 4 9:…      Mar 4     0  default
- Old report      model turn   paused   weekdays 18:00                 0  default
- REM             built-in     ready    daily 3:00       Sun 03:00     0  none
+  1 Turns   2 Procs   3 Models   4 Plugins   5 Svcs   6 Jobs   7 Files   8 AI
+ JOB              ID          TYPE         STATE    SCHEDULE              NEXT
+ system-tile      system-ti…  model turn   running  every 15 min         in 2m
+ Job A            job-a       model turn   failed   daily 7:00       Sat 07:00
+ Heartbeat        agent_hea…  model turn   ready    every 30 min        in 17m
+ Copy to Acme     copy        cron script  ready    sun 3:30         Sun 03:30
+ Call Rex         once        model turn   ready    once, Mar 4 9:…      Mar 4
+ Old report       old         model turn   paused   weekdays 18:00
+ REM              rem         built-in     ready    daily 3:00       Sun 03:00
 
 
 

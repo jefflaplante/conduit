@@ -522,6 +522,49 @@ func (d *Document) Set(path []string, value interface{}, del bool) (canonical []
 	return canonical, true, nil
 }
 
+// Append adds value to the end of the array at path without its last
+// segment, which is the new element's name. The array is made when there is
+// none; an element that answers to the name already is an error.
+func (d *Document) Append(path []string, value interface{}) error {
+	if len(path) < 2 {
+		return fmt.Errorf("%s: no list to add to", joinPath(path))
+	}
+	list, name := path[:len(path)-1], path[len(path)-1]
+	arr, _, err := d.walk(list)
+	if err != nil {
+		return err
+	}
+	if arr == nil {
+		_, _, err := d.Set(list, []interface{}{value}, false)
+		return err
+	}
+	if arr.kind != docArray {
+		return fmt.Errorf("%s is not a list", joinPath(list))
+	}
+	if _, ok := findItem(arr, name); ok {
+		return fmt.Errorf("%s has a %q already", joinPath(list), name)
+	}
+	nn, err := newDocNode(value)
+	if err != nil {
+		return err
+	}
+	// What holds the element is written anew, everything else stays as it
+	// was.
+	cur := d.root
+	cur.raw = nil
+	for _, seg := range list {
+		if cur.kind == docArray {
+			i, _ := findItem(cur, seg)
+			cur = cur.items[i]
+		} else {
+			cur = cur.fields[seg]
+		}
+		cur.raw = nil
+	}
+	arr.items = append(arr.items, nn)
+	return nil
+}
+
 // joinPath renders a path for messages and audit logs.
 func joinPath(path []string) string {
 	var b bytes.Buffer

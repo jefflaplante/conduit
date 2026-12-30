@@ -90,6 +90,12 @@ func (a AIConfig) resolveModelProvider(model string) *ProviderConfig {
 	return a.findProviderConfig(lower)
 }
 
+// ProviderForModel returns the provider a model name or "provider/model"
+// goes to, or nil when none takes it.
+func (a AIConfig) ProviderForModel(model string) *ProviderConfig {
+	return a.resolveModelProvider(model)
+}
+
 // EffectiveModelAliases returns ai.model_aliases, or the built-in defaults
 // when none are configured (what the gateway resolves aliases against).
 func (a AIConfig) EffectiveModelAliases() map[string]string {

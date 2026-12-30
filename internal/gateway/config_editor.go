@@ -188,7 +188,7 @@ func liveHint(path []string, running *config.Config) bool {
 		return false
 	}
 	switch path[1] {
-	case "pricing_overrides", "call_log":
+	case "model_aliases", "pricing_overrides", "call_log":
 		return true
 	case "smart_routing":
 		return len(path) >= 3 && path[2] == "pricing_overrides"
