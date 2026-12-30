@@ -119,10 +119,45 @@ These keys work in the list and in a job's details:
 | `n` | run it now, outside its schedule |
 | `x` | stop the run in progress; the job comes up again as scheduled |
 | `d` | remove the job and its history, after a question |
+| `a` | add a job, with the same form |
 
 In the form Tab goes to the next field, Ctrl+S saves, Esc leaves (twice
 when something was changed). In the model field the left and right arrows go
 through the known names; an empty field is the default model.
+
+### Adding a job
+
+`a` opens an empty form. It makes a turn of the agent: the prompt is what the
+agent is to do each time. A script for the system's crontab is not made here:
+that is a shell command, and it keeps its own way in, the agent's `Cron` tool.
+
+- **Send to** is the chat that gets the reply: the left and right arrows go
+  through the chats other jobs answer to and the owner's paired ones. With
+  nobody chosen the reply goes to no chat, and the job acts only through its
+  tools.
+- A schedule that is a single time (`in 20 min`, `tomorrow 9:00`) makes a job
+  that runs once; everything else repeats.
+- Saving twice after a lost answer makes one job, not two.
+
+### Help with the schedule
+
+While the cursor is in the schedule field, of a new job or an old one, the
+form shows under it:
+
+- what the text means, or why it is refused;
+- each field of the cron expression, its value and what it says, also for a
+  schedule in words. The field under the cursor shows what may stand there,
+  and a missing or wrong one is named while you type;
+- the next five runs, from the gateway, in its time zone;
+- what often surprises: with both a day of the month and a weekday set the
+  job runs when either fits, and `* 7 * * *` runs every minute of that hour.
+
+Ctrl+N and Ctrl+P go through examples and back to your own text. Ctrl+T
+writes the schedule as a cron expression, or back in words. The fields are
+minute, hour, day of month, month and weekday; a sixth in front is seconds.
+Sunday is 0, not 7.
+
+### Rules
 
 - **Schedules** may be written in words: `every 15 min`, `every 2 hours`,
   `hourly`, `daily 7:30`, `weekdays 7:30`, `mon,thu 18:00`,
@@ -215,6 +250,11 @@ and memory, but its name, request and steps are hidden.
   the job whatever its state. 409 = it has changed, or does not run; 410 =
   no such job; 422 = refused, with the reason in `error`. The snapshot's
   `jobs` carry only the start of a prompt.
+  Three more actions: `new` answers what a new job starts with (`targets`),
+  `check` reads a `schedule` (for the job `id`, or a new job without one) and
+  changes nothing (`when`, `upcoming`, `per_day`), and `create` makes a job
+  from `name`, `schedule`, `prompt`, `model` and `target` under an `id` of 8
+  hex digits that you choose; the same request again makes no second job.
 - The control socket answers the ops `top.snapshot`, `top.stop` and
   `top.job` (with the same object under `job`).
 

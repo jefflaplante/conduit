@@ -325,6 +325,12 @@ type Job struct {
 	// schedule, model, prompt, run, stop. Note says who else has a say.
 	Fixed []string `json:"fixed,omitempty"`
 	Note  string   `json:"note,omitempty"`
+	// Targets are where a new job's replies may go; Upcoming are the next
+	// runs of a checked schedule and PerDay how many come in 24 hours,
+	// counted up to MaxPerDay.
+	Targets  []string    `json:"targets,omitempty"`
+	Upcoming []time.Time `json:"upcoming,omitempty"`
+	PerDay   int         `json:"per_day,omitempty"`
 	// Rev names this state of the job: a change is refused when it is
 	// not the present one.
 	Rev string `json:"rev"`
@@ -348,6 +354,9 @@ func (j *Job) SetKind(kind string) {
 	}
 }
 
+// MaxPerDay is where counting a schedule's runs ends.
+const MaxPerDay = 1441
+
 // Can reports whether a field or action (Fixed's words) is open.
 func (j Job) Can(what string) bool {
 	for _, f := range j.Fixed {
@@ -367,6 +376,13 @@ const (
 	JobResume = "resume"
 	JobSet    = "set"
 	JobRemove = "remove"
+	// JobNew gives what a new job starts with, JobCheck reads a schedule
+	// (for the job ID, or a new one) and changes nothing, JobCreate makes
+	// the job under an ID the caller picks: 8 hex digits, so that asking
+	// twice makes one job.
+	JobNew    = "new"
+	JobCheck  = "check"
+	JobCreate = "create"
 )
 
 // JobRequest asks for one thing about one job. Schedule is in words or an
@@ -379,4 +395,5 @@ type JobRequest struct {
 	Schedule *string `json:"schedule,omitempty"`
 	Model    *string `json:"model,omitempty"`
 	Prompt   *string `json:"prompt,omitempty"`
+	Target   *string `json:"target,omitempty"` // of a new job: one of its Targets, or ""
 }

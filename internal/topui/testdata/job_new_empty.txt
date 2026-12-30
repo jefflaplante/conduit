@@ -1,0 +1,32 @@
+ conduit top  gateway  v0.48.0  up 3d 04:12                                                    18:42:07  every 1s  live
+            ┌── New job: a turn of the agent ──────────────────────────────────────────────────────────────┐
+ CPU   [||||│                                                                                              │peak 148.0]
+ Mem   [||||│  Name       Job N                                                                            │ 1 waiting]
+ Disk  [||||│  Schedule                                                                                    │   71G/96G]
+ Conduit 214│             In words: daily 7:30, weekdays 7:30, mon,thu 18:00, every 15 min, hourly         │
+ Load    0.8│             Once: in 20 min, 18:30, tomorrow 9:00, 2027-03-04 9:00                           │ calls, 1h
+            │             Or cron: minute, hour, day of month, month, weekday, as in 30 7 * * 1-5          │
+  1 Turns 7 │                                                                                              │
+ JOB        │  Model      the default                                                                      │ DETAIL
+ system-tile│  Send to    123456789                                                                        │ Refresh t…
+ Job A      │  Prompt                                                                                      │ AI execut…
+ Heartbeat  │                                                                                              │ Read HEAR…
+ Copy to Acm│                                                                                              │ /opt/acme…
+ Call Rex   │                                                                                              │ Remind me…
+ Old report │                                                                                              │ Write the…
+ REM        │                                                                                              │ Run the R…
+            │                                                                                              │
+            │                                                                                              │
+            │                                                                                              │
+            │                                                                                              │
+            │                                                                                              │
+            │                                                                                              │
+            │                                                                                              │
+            │                                                                                              │
+            │                                                                                              │
+            │                                                                                              │
+            │                                                                                              │
+            │                                                                                              │
+            └──────────────────────────────────────────────────────────────────────────────────────────────┘
+ Only a model turn uses a model; the system's crontab starts a cron script. FAIL counts failed runs in a row.
+ Ctrl+S  Save  Tab  Next field  Esc  Cancel  Ctrl+N  Next example  Ctrl+T  Cron or words

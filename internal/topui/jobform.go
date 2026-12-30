@@ -8,21 +8,22 @@ import (
 	"conduit/internal/top"
 )
 
-// The form that changes a job. It sends only what was changed, and the
-// gateway judges it: a refusal is shown in the form, with the text kept.
+// The form that changes a job or makes a new one. A change sends only what
+// was changed, and the gateway judges it: a refusal is shown in the form, with the text kept.
 
 const (
 	fieldName = iota
 	fieldSchedule
 	fieldModel
+	fieldTarget // only of a new job
 	fieldPrompt
 	fieldCount
 )
 
-var fieldNames = [fieldCount]string{"Name", "Schedule", "Model", "Prompt"}
+var fieldNames = [fieldCount]string{"Name", "Schedule", "Model", "Send to", "Prompt"}
 
 // The words of top.Job.Fixed.
-var fieldKeys = [fieldCount]string{"name", "schedule", "model", "prompt"}
+var fieldKeys = [fieldCount]string{"name", "schedule", "model", "", "prompt"}
 
 // input is a text being typed. The slices are replaced, never written to:
 // a Model is copied with its form.
@@ -64,7 +65,9 @@ func (i input) end() int {
 
 type jobForm struct {
 	job     top.Job
+	fresh   bool // a new job
 	models  []string
+	help    schedHelp
 	in, was [fieldCount]input
 	at      int
 	loading bool
@@ -75,7 +78,7 @@ type jobForm struct {
 
 func newJobForm(j top.Job, models []string, at int) *jobForm {
 	f := &jobForm{job: j, models: append([]string{""}, models...), at: at}
-	for i, s := range []string{j.Name, j.Edit, j.Model, j.Prompt} {
+	for i, s := range [fieldCount]string{j.Name, j.Edit, j.Model, j.Target, j.Prompt} {
 		r := []rune(s)
 		f.in[i] = input{r, len(r)}
 	}
@@ -87,8 +90,13 @@ func newJobForm(j top.Job, models []string, at int) *jobForm {
 	return f
 }
 
-func (f *jobForm) field() int      { return f.at }
-func (f *jobForm) open(i int) bool { return f.job.Can(fieldKeys[i]) }
+func (f *jobForm) field() int { return f.at }
+func (f *jobForm) open(i int) bool {
+	if i == fieldTarget {
+		return f.fresh
+	}
+	return f.job.Can(fieldKeys[i])
+}
 
 func (f *jobForm) step(d int) {
 	for range fieldCount {
@@ -103,17 +111,58 @@ func (f *jobForm) changed(i int) bool { return string(f.in[i].r) != string(f.was
 
 func (f *jobForm) request() (top.JobRequest, bool) {
 	r := top.JobRequest{ID: f.job.ID, Rev: f.job.Rev, Action: top.JobSet}
+	if f.fresh {
+		r.Action = top.JobCreate
+	}
 	any := false
-	for i, to := range []**string{&r.Name, &r.Schedule, &r.Model, &r.Prompt} {
+	for i, to := range [fieldCount]**string{&r.Name, &r.Schedule, &r.Model, &r.Target, &r.Prompt} {
 		if f.changed(i) {
+			any = true
+		}
+		if f.fresh || f.changed(i) {
 			s := string(f.in[i].r)
-			*to, any = &s, true
+			*to = &s
 		}
 	}
 	return r, any
 }
 
+// missing puts the cursor on a field a new job cannot be without.
+func (f *jobForm) missing() bool {
+	if !f.fresh {
+		return false
+	}
+	why := [fieldCount]string{fieldName: "give the job a name", fieldSchedule: "say when it runs", fieldPrompt: "say what the agent is to do"}
+	for i, w := range why {
+		if w != "" && strings.TrimSpace(string(f.in[i].r)) == "" {
+			f.at, f.err = i, w
+			return true
+		}
+	}
+	return false
+}
+
+// choices are what the arrow keys go through in field i.
+func (f *jobForm) choices(i int) []string {
+	switch i {
+	case fieldModel:
+		return f.models
+	case fieldTarget:
+		return append(append([]string{}, f.job.Targets...), "")
+	}
+	return nil
+}
+
 func (m Model) formKey(k tea.KeyMsg) (Model, tea.Cmd) {
+	next, cmd := m.formEdit(k)
+	// A schedule that reads differently now is judged again.
+	if f := next.form; f != nil && !f.loading && !f.saving && string(f.in[fieldSchedule].r) != f.help.asked {
+		return next, tea.Batch(cmd, next.askCheck())
+	}
+	return next, cmd
+}
+
+func (m Model) formEdit(k tea.KeyMsg) (Model, tea.Cmd) {
 	f := *m.form
 	s := k.String()
 	if f.loading || f.saving {
@@ -146,8 +195,11 @@ func (m Model) formKey(k tea.KeyMsg) (Model, tea.Cmd) {
 			m.say("Nothing was changed.", false)
 			return m, nil
 		}
-		f.saving, f.err = true, ""
-		return m, m.askJob(req, f.job.Name, false)
+		if f.err = ""; f.missing() {
+			return m, nil
+		}
+		f.saving = true
+		return m, m.askJob(req, string(f.in[fieldName].r), false)
 	case "tab":
 		f.step(1)
 		return m, nil
@@ -168,23 +220,29 @@ func (m Model) formKey(k tea.KeyMsg) (Model, tea.Cmd) {
 		f.step(d)
 		return m, nil
 	}
-	if f.at == fieldModel && (s == "left" || s == "right") {
+	if f.at == fieldSchedule && f.scheduleKey(s) {
+		return m, nil
+	}
+	if list := f.choices(f.at); list != nil && (s == "left" || s == "right") {
 		at := -1
-		for i, n := range f.models {
+		for i, n := range list {
 			if n == string(in.r) {
 				at = i
 			}
 		}
 		switch {
 		case s == "right":
-			at = (at + 1) % len(f.models)
+			at = (at + 1) % len(list)
 		case at <= 0:
-			at = len(f.models) - 1
+			at = len(list) - 1
 		default:
 			at--
 		}
-		r := []rune(f.models[at])
+		r := []rune(list[at])
 		*in = input{r, len(r)}
+		return m, nil
+	}
+	if f.at == fieldTarget && s != "enter" { // chosen, not typed
 		return m, nil
 	}
 	switch s {
@@ -313,39 +371,55 @@ func (m Model) formBox(g *grid) {
 		g.dim()
 	}
 	h := g.h - 3
+	title := "Change " + f.job.Name
+	if f.fresh {
+		title = "New job: a turn of the agent"
+	}
 	if f.loading {
-		y, x, in := g.frame(96, 5, "Change "+f.job.Name, bold(cWhite), bgBox)
-		g.put(y, x, cut("Reading the job…", in), fg(cMuted))
+		y, x, in := g.frame(96, 5, title, bold(cWhite), bgBox)
+		g.put(y, x, cut("Asking the gateway…", in), fg(cMuted))
 		return
 	}
-	y, x, in := g.frame(96, h, "Change "+f.job.Name, bold(cWhite), bgBox)
+	y, x, in := g.frame(96, h, title, bold(cWhite), bgBox)
 	bottom := g.h - 4 // the last line inside
 	for i := range fieldPrompt {
+		if i == fieldTarget && !f.fresh {
+			continue
+		}
 		k := fg(cLabel)
 		if i == f.at {
 			k = bold(cWhite)
 		}
 		g.put(y, x, fieldNames[i], k)
 		w := in - formLead
-		if i == fieldModel && len(f.in[i].r) == 0 && i != f.at {
+		empty := len(f.in[i].r) == 0
+		switch {
+		case i == fieldModel && empty && i != f.at:
 			g.put(y, x+formLead, "the default", fg(cMuted))
-		} else {
+		case i == fieldTarget && empty && i != f.at:
+			g.put(y, x+formLead, "nobody", fg(cMuted))
+		default:
 			f.line(g, y, x+formLead, w, i)
 		}
 		y++
+		if i == fieldSchedule && i == f.at {
+			y = m.scheduleHelp(g, y, x+formLead, w, bottom-3)
+		}
 	}
 	hint := ""
 	switch f.at {
-	case fieldSchedule:
-		hint = "every 15 min, daily 7:30, weekdays 7:30, mon,thu 18:00, monthly 1 9:00, or cron"
-		if f.job.Once {
-			hint = "in 20 min, 18:30, tomorrow 9:00, 2027-03-04 9:00, or cron"
-		}
 	case fieldModel:
 		hint = "empty is the default; ← → go through the known ones, or type provider/model"
+	case fieldTarget:
+		hint = "← → choose the chat that gets the reply"
+		if len(f.in[fieldTarget].r) == 0 {
+			hint = "nobody gets the reply; the job can still act through its tools. ← → choose a chat"
+		}
 	}
-	g.put(y, x+formLead, cut(hint, in-formLead), fg(cMuted))
-	y++
+	if hint != "" || f.at != fieldSchedule {
+		g.put(y, x+formLead, cut(hint, in-formLead), fg(cMuted))
+		y++
+	}
 
 	foot := []string{}
 	k := fg(cMuted)

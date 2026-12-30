@@ -68,7 +68,7 @@ func (m Model) chosenJob() (top.Job, bool) {
 
 // jobKey handles the keys of the Jobs view; false = not one of them.
 func (m Model) jobKey(s string) (Model, tea.Cmd, bool) {
-	what := map[string]string{"e": "", "r": "schedule", "m": "model", "o": "", "n": "run", "x": "stop", "f9": "stop", "d": ""}
+	what := map[string]string{"e": "", "r": "schedule", "m": "model", "o": "", "a": "", "n": "run", "x": "stop", "f9": "stop", "d": ""}
 	need, ok := what[s]
 	if !ok {
 		return m, nil, false
@@ -76,6 +76,11 @@ func (m Model) jobKey(s string) (Model, tea.Cmd, bool) {
 	if m.o.NoStop != "" {
 		m.say(m.o.NoStop, true)
 		return m, nil, true
+	}
+	if s == "a" {
+		id := newJobID()
+		m.form = &jobForm{job: top.Job{ID: id}, fresh: true, loading: true}
+		return m, m.askJob(top.JobRequest{ID: id, Action: top.JobNew}, "A new job", true), true
 	}
 	j, ok := m.chosenJob()
 	if !ok {
@@ -131,7 +136,11 @@ func (m Model) jobAskKey(s string) (Model, tea.Cmd) {
 
 // jobDone takes the gateway's answer.
 func (m Model) jobDone(a jobMsg) (Model, tea.Cmd) {
-	if a.req.Action == top.JobGet {
+	if a.req.Action == top.JobCheck {
+		m.checked(a)
+		return m, nil
+	}
+	if a.req.Action == top.JobGet || a.req.Action == top.JobNew {
 		switch f := m.form; {
 		case !a.form:
 			if a.err == nil {
@@ -142,11 +151,17 @@ func (m Model) jobDone(a jobMsg) (Model, tea.Cmd) {
 			m.form = nil
 			m.say(a.name+": "+a.err.Error(), true)
 		default:
-			m.form = newJobForm(a.job, m.snap.JobModels, f.at)
+			a.job.ID = a.req.ID
+			next := newJobForm(a.job, m.snap.JobModels, f.at)
+			next.fresh = f.fresh
+			m.form = next
+			if !f.fresh {
+				return m, m.askCheck()
+			}
 		}
 		return m, nil
 	}
-	if f := m.form; f != nil && f.saving && f.job.ID == a.req.ID && a.req.Action == top.JobSet {
+	if f := m.form; f != nil && f.saving && f.job.ID == a.req.ID && (a.req.Action == top.JobSet || a.req.Action == top.JobCreate) {
 		if a.err != nil {
 			next := *f
 			next.saving, next.err = false, a.err.Error()
@@ -173,6 +188,19 @@ func (m Model) jobDone(a jobMsg) (Model, tea.Cmd) {
 		m.box = boxNone
 	case top.JobSet:
 		m.say("Saved "+j.Name+nextWords(m.snap.Time, j)+".", false)
+	}
+	if a.req.Action == top.JobCreate {
+		m.say("Created "+a.job.Name+nextWords(m.snap.Time, a.job)+".", false)
+		m.box, m.whole = boxNone, a.job
+		m.filter = ""
+		m.lists[viewJobs].id = a.job.ID
+		for _, j := range m.snap.Jobs {
+			if j.ID == a.job.ID {
+				return m, nil
+			}
+		}
+		m.snap.Jobs = append(append([]top.Job{}, m.snap.Jobs...), a.job)
+		return m, nil
 	}
 	// Show it before the next reading does.
 	list := make([]top.Job, 0, len(m.snap.Jobs))
@@ -325,10 +353,10 @@ func (m Model) jobTrouble() bool {
 }
 
 func jobKeys(wide, box bool) [][2]string {
-	keys := [][2]string{{"e", "Edit"}, {"r", "Reschedule"}, {"m", "Model"}, {"o", "Pause"}, {"n", "Run now"}, {"x", "Stop"}, {"d", "Remove"}}
+	keys := [][2]string{{"a", "Add"}, {"e", "Edit"}, {"r", "Reschedule"}, {"m", "Model"}, {"o", "Pause"}, {"n", "Run now"}, {"x", "Stop"}, {"d", "Remove"}}
 	switch {
 	case box:
-		return append([][2]string{{"Esc", "Back"}}, keys...)
+		return append([][2]string{{"Esc", "Back"}}, keys[1:]...)
 	case wide:
 		return append(append([][2]string{{"Enter", "Details"}}, keys...), [2]string{"?", "Help"}, [2]string{"q", "Quit"})
 	}

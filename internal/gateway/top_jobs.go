@@ -196,6 +196,18 @@ func (g *Gateway) TopJob(req top.JobRequest, by string) (top.Job, error) {
 		return top.Job{}, &topJobError{http.StatusServiceUnavailable, "unavailable", "the scheduler is not running"}
 	}
 	now := time.Now().In(ed.Location())
+	switch req.Action {
+	case top.JobNew:
+		targets := g.jobTargets(ed)
+		v := top.Job{Enabled: true, Targets: targets}
+		v.SetKind(top.JobPrompt)
+		if len(targets) > 0 {
+			v.Target = targets[0]
+		}
+		return v, nil
+	case top.JobCreate:
+		return g.createTopJob(ed, req, now, by)
+	}
 	find := func() (scheduler.JobState, error) {
 		for _, s := range ed.States() {
 			if s.ID == req.ID {
@@ -204,9 +216,15 @@ func (g *Gateway) TopJob(req top.JobRequest, by string) (top.Job, error) {
 		}
 		return scheduler.JobState{}, scheduler.ErrNoJob
 	}
+	if req.Action == top.JobCheck && req.ID == "" {
+		return g.checkSchedule(nil, req, now)
+	}
 	st, err := find()
 	if err != nil {
 		return top.Job{}, err
+	}
+	if req.Action == top.JobCheck {
+		return g.checkSchedule(st.Job, req, now)
 	}
 	v := g.topJob(st, now, true)
 	if req.Action == top.JobGet {

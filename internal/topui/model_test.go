@@ -15,6 +15,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/muesli/termenv"
 
+	"conduit/internal/scheduler"
 	"conduit/internal/top"
 )
 
@@ -42,8 +43,23 @@ func (f *fakeSource) Stop(_ context.Context, s, t string) (int, error) {
 }
 
 func (f *fakeSource) Job(_ context.Context, r top.JobRequest) (top.Job, error) {
-	if r.Action != top.JobGet {
+	switch r.Action {
+	case top.JobNew:
+		return top.Job{Enabled: true, Target: "123456789", Targets: []string{"123456789"}}, nil
+	case top.JobCheck:
+		return check(*r.Schedule)
+	case top.JobGet:
+	default:
 		f.asked = append(f.asked, r)
+	}
+	if r.Action == top.JobCreate {
+		j, err := check(*r.Schedule)
+		if err == nil {
+			err = f.jobErr
+		}
+		j.ID, j.Name, j.Rev, j.Enabled, j.Target, j.Prompt = r.ID, *r.Name, "new", true, *r.Target, *r.Prompt
+		j.SetKind(top.JobPrompt)
+		return j, err
 	}
 	for _, j := range f.snap.Jobs {
 		if j.ID == r.ID {
@@ -54,6 +70,26 @@ func (f *fakeSource) Job(_ context.Context, r top.JobRequest) (top.Job, error) {
 		}
 	}
 	return top.Job{}, errors.New("no such job")
+}
+
+// check answers as the gateway does.
+func check(text string) (top.Job, error) {
+	s, once, err := scheduler.NewSchedule(text, sampleNow)
+	if err != nil {
+		return top.Job{}, err
+	}
+	j := scheduler.Job{Type: scheduler.JobTypeGo, Schedule: s, OneShot: once}
+	v := top.Job{Schedule: s, When: j.Words(), Edit: j.EditText(sampleNow), Once: once, PerDay: 1}
+	for at := j.NextAfter(sampleNow); len(v.Upcoming) < 5 && !at.IsZero(); at = j.NextAfter(at) {
+		v.Upcoming = append(v.Upcoming, at)
+		if once {
+			break
+		}
+	}
+	if len(v.Upcoming) > 0 {
+		v.Next = &v.Upcoming[0]
+	}
+	return v, nil
 }
 
 func screen(f *fakeSource, w, h int) Model {

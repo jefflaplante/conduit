@@ -11,4 +11,4 @@
  Call Rex                   model turn   ready        Mar 4
  Old report                 model turn   paus ↓ 1 more row
 
- e  Edit  r  Reschedule  m  Model  o  Pause  n  Run now  x
+ a  Add  e  Edit  r  Reschedule  m  Model  o  Pause  n  Run
