@@ -9,6 +9,7 @@ import (
 	"log"
 	"strings"
 
+	"conduit/internal/activity"
 	"conduit/internal/models"
 )
 
@@ -64,6 +65,12 @@ func (a *AnthropicProvider) GenerateResponseStreaming(ctx context.Context, req *
 // JSON kind as absent: a malformed event is logged and skipped, never a
 // panic (conduit-31jg.12, typed since conduit-31jg.36).
 func (a *AnthropicProvider) parseSSEStream(body io.Reader, onDelta StreamCallback) (*GenerateResponse, error) {
+	return a.readSSEStream(body, onDelta, nil)
+}
+
+// readSSEStream is parseSSEStream that also counts what arrives on act (nil
+// for nobody).
+func (a *AnthropicProvider) readSSEStream(body io.Reader, onDelta StreamCallback, act *activity.Call) (*GenerateResponse, error) {
 	scanner := bufio.NewScanner(body)
 	scanner.Buffer(make([]byte, 0, 64*1024), maxSSELineBytes)
 
@@ -110,6 +117,9 @@ func (a *AnthropicProvider) parseSSEStream(body io.Reader, onDelta StreamCallbac
 		if err := json.Unmarshal([]byte(data), &event); err != nil {
 			log.Printf("[Streaming] Failed to parse event: %v", err)
 			continue
+		}
+		if act != nil {
+			countAnthropicEvent(act, &event)
 		}
 
 		switch event.Type {

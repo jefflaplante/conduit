@@ -264,6 +264,7 @@ var fieldDocs = map[string]string{
 	"config.PromptScalingConfig.LowWaterFraction":          "LowWaterFraction is the share of MaxTokens / MaxMessages that history is cut down to once it exceeds the budget. Cutting in large steps keeps the history prefix byte-stable between trims so provider prompt-cache breakpoints keep hitting (conduit-31jg.63). Default (0): 0.75.",
 	"config.PromptScalingConfig.PromptBudgetPercent":       "PromptBudgetPercent is the percentage of context window allocated to the system prompt for small-context models. Default: 15",
 	"config.ProviderConfig.APIKey":                         "Legacy API key",
+	"config.ProviderConfig.AdminAPIKey":                    "A self-hosted oMLX server's main key, for the live request figures of conduit top; empty = api_key. Never used for model calls",
 	"config.ProviderConfig.Auth":                           "OAuth configuration",
 	"config.ProviderConfig.BaseURL":                        "Custom API base URL (for local/compatible servers)",
 	"config.ProviderConfig.ClaudeCode":                     "Settings for type=\"claude-code\"",

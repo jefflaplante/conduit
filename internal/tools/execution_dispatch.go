@@ -7,6 +7,7 @@ import (
 	"runtime/debug"
 	"time"
 
+	"conduit/internal/activity"
 	"conduit/internal/ai"
 	"conduit/internal/monitoring"
 	"conduit/internal/tools/debuglog"
@@ -107,8 +108,10 @@ func (e *ExecutionEngine) executeSingle(ctx context.Context, call ai.ToolCall) (
 	// remaining shutdown drain budget once draining (conduit-31jg.88).
 	timeout, draining := drainCappedTimeout(ctx, e.callTimeout(call))
 	callCtx, cancelCall := context.WithTimeout(ctx, timeout)
-	callCtx = withCodeEngine(callCtx, e) // the Code tool runs its inner calls through this engine
+	callCtx = withCodeEngine(callCtx, e)       // the Code tool runs its inner calls through this engine
+	live := activity.StartTool(ctx, call.Name) // `conduit top`
 	result, err := e.registry.ExecuteTool(callCtx, call.Name, call.Args)
+	live.End(err != nil || (result != nil && !result.Success))
 	cancelCall()
 	toolRan = true
 	execResult.Result = result

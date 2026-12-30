@@ -5,6 +5,9 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"conduit/internal/activity"
+	"conduit/internal/principal"
 )
 
 // TurnOutcome is how a turn in flight during a shutdown drain ended
@@ -68,6 +71,12 @@ type turnState struct {
 	// id names the turn for the stop record and its approvals
 	// (turn_runner_turnid.go).
 	id string
+	// live is the turn's record in internal/activity, nil until it runs.
+	live *activity.Turn
+	// ranAt is when the turn left the queue; principal who it acts for,
+	// "" until it was admitted.
+	ranAt     time.Time
+	principal principal.Principal
 }
 
 const turnPreviewMax = 120

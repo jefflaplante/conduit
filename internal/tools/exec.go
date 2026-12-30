@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"conduit/internal/activity"
 	"conduit/internal/config"
 	"conduit/internal/procutil"
 	"conduit/internal/tools/approvalgate"
@@ -234,7 +235,7 @@ func (t *ExecTool) run(ctx context.Context, command, cwd string, args map[string
 	cmd.Stdout = buf
 	cmd.Stderr = buf
 
-	err := cmd.Run()
+	err := activity.Run(ctx, cmd, "Bash")
 	if err != nil && procutil.IsWaitDelayOnly(err) && ctx.Err() == nil {
 		// Exited 0 but a background child kept the pipe open: success.
 		err = nil

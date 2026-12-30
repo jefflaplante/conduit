@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"conduit/internal/activity"
 	"conduit/internal/config"
 	"conduit/internal/procutil"
 	"conduit/internal/redact"
@@ -133,7 +134,7 @@ func (r *runner) run(ctx context.Context, timeout time.Duration, stdin []byte, l
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	procutil.ConfigureGroupKill(cmd, 0, 0)
 
-	err := cmd.Run()
+	err := activity.Run(ctx, cmd, "plugin "+r.entry.Name)
 	if err != nil && procutil.IsWaitDelayOnly(err) && ctx.Err() == nil {
 		err = nil
 	}

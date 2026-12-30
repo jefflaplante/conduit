@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"conduit/internal/activity"
 	"conduit/internal/ai"
 	"conduit/internal/approval"
 	"conduit/internal/logging"
@@ -126,6 +127,9 @@ type TurnRunner struct {
 	// stopCause marks turns stopped deliberately (/stop, interrupt, the
 	// disconnect stop policy, the drain): only they lose their approvals.
 	stopCause map[string]bool
+	// finished keeps the last turns that ran (turn_runner_live.go).
+	// Guarded by mu.
+	finished []finishedTurn
 
 	// subagents tracks parent→child sub-agent sessions for SessionsCancel
 	// and the /stop cascade (conduit-38cz, conduit-31jg.84). Own lock.
@@ -527,6 +531,7 @@ func (r *TurnRunner) Run(ctx context.Context, req TurnRequest, sink TurnSink) *T
 		r.openSteerLocked(key, req) // conduit-5uw3
 		r.running[key] = ts.id
 		ts.snap.Running = true
+		ts.ranAt = time.Now()
 	} else {
 		outcome := TurnStopped
 		if errors.Is(lockErr, errTurnDraining) {
@@ -590,6 +595,7 @@ func (r *TurnRunner) Run(ctx context.Context, req TurnRequest, sink TurnSink) *T
 			}
 			r.mu.Lock()
 			r.endTurnLocked(ts, outcome)
+			r.recordFinishedLocked(ts, outcome, rec.res) // turn_runner_live.go
 			delete(r.scheduled, key)
 			r.closeSteerLocked(key) // conduit-5uw3
 			if r.running[key] == ts.id {
@@ -619,6 +625,9 @@ func (r *TurnRunner) Run(ctx context.Context, req TurnRequest, sink TurnSink) *T
 		if r.busyChanged != nil {
 			r.busyChanged(key) // inside the recovered body
 		}
+		// The turn's live record (`conduit top`): what runs under this
+		// context is counted as its own.
+		lockedCtx, ts.live = activity.Default().StartTurn(lockedCtx, ts.id, key)
 		afterUnlock = r.runLocked(lockedCtx, ctx, req, rec, ts)
 		completed = true
 	}()

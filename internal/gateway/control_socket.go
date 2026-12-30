@@ -23,17 +23,18 @@ import (
 //
 // Who may connect is decided by the operating system: the socket is 0600
 // in a directory no other user may write, and on Linux and macOS the
-// peer's user id must be the gateway's (controlPeerUID). It answers one
-// operation, ControlOpPluginsReload, which applies the approved config's
-// plugins section and nothing else: approval, not the caller, is what
-// lets a plugin in, so the agent's shell (same user) asking for it gains
-// nothing it could not have by waiting for a restart.
+// peer's user id must be the gateway's (controlPeerUID). It answers
+// ControlOpPluginsReload, which applies the approved config's plugins
+// section and nothing else: approval, not the caller, is what lets a
+// plugin in, so the agent's shell (same user) asking for it gains nothing
+// it could not have by waiting for a restart. And it answers `conduit
+// top` (top_api.go): a snapshot, and the stop of one named turn.
 //
 // Protocol: one JSON line {"op": "..."} in, one JSON line out:
 // {"status": <HTTP status>, "body": <the HTTP endpoint's body>}, then the
 // connection is closed.
 
-// ControlOpPluginsReload is the only operation the control socket takes.
+// ControlOpPluginsReload reloads the plugins.
 const ControlOpPluginsReload = "plugins.reload"
 
 // ControlSocketSuffix names the socket after the pidfile, like the
@@ -56,6 +57,9 @@ const (
 // ControlRequest is what a client sends.
 type ControlRequest struct {
 	Op string `json:"op"`
+	// Session and Turn name the turn of ControlOpTopStop.
+	Session string `json:"session,omitempty"`
+	Turn    string `json:"turn,omitempty"`
 }
 
 // ControlAnswer is what the gateway answers.
@@ -232,6 +236,11 @@ func (g *Gateway) answerControl(c net.Conn) {
 		ctx, cancel := context.WithTimeout(context.Background(), controlOpTimeout)
 		defer cancel()
 		status, body := g.answerPluginReload(ctx, "control socket")
+		reply(status, body)
+	case ControlOpTopSnapshot:
+		reply(http.StatusOK, g.TopSnapshot())
+	case ControlOpTopStop:
+		status, body := g.answerTopStop(TopStopRequest{Session: req.Session, Turn: req.Turn}, "control socket")
 		reply(status, body)
 	default:
 		reply(http.StatusBadRequest, pluginReloadRefusal{"unknown operation", "unknown_op"})

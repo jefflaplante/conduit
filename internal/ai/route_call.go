@@ -6,6 +6,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"conduit/internal/activity"
 )
 
 // providerRoute pairs a provider with the model string sent to it.
@@ -125,6 +127,7 @@ func (r *Router) callWithRecovery(ctx context.Context, primary providerRoute, re
 			return nil, 0, werr
 		}
 		defer release()
+		ctx = activity.WithCall(ctx, obs.act)
 		start := time.Now()
 		var resp *GenerateResponse
 		var err error
@@ -397,6 +400,7 @@ func (g *contextGuardProvider) call(ctx context.Context, name string, p Provider
 		return nil, werr
 	}
 	defer release()
+	ctx = activity.WithCall(ctx, obs.act)
 	start := time.Now()
 	var resp *GenerateResponse
 	var err error
@@ -552,6 +556,7 @@ func (r *Router) meterCall(ctx context.Context, providerName, model string, resp
 		r.mu.RUnlock()
 	}
 	defer r.logCall(ctx, providerName, model, resp, err, latencyMs, obs) // conduit-2lzv: after cost is stamped
+	defer obs.endActivity(resp, err)                                     // after cost is stamped, like the log
 	observeCall(ctx, providerName, model, err, latencyMs, obs)
 	if err != nil {
 		if r.usageTracker != nil {
