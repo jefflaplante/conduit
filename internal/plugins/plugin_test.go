@@ -357,6 +357,15 @@ func TestToolFilterAndLoad(t *testing.T) {
 	if !strings.HasPrefix(g, "### fake (tools fake_*)") || !strings.Contains(g, "Use fake_echo") || strings.Contains(g, "bad") {
 		t.Errorf("guides = %q", g)
 	}
+	// The description stands in for a guide, and is not repeated beside one.
+	desc := ps[0].Manifest.Description
+	if desc == "" || strings.Contains(g, desc) {
+		t.Errorf("guides repeat the description %q: %q", desc, g)
+	}
+	ps[0].Manifest.Guide = ""
+	if g := Guides(ps); !strings.Contains(g, desc) {
+		t.Errorf("guides without a guide = %q", g)
+	}
 
 	e.Tools = []string{"missing"}
 	if err := New(e, "").LoadManifest(context.Background()); err == nil || !strings.Contains(err.Error(), "does not declare") {

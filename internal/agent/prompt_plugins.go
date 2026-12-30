@@ -14,7 +14,7 @@ import (
 // PluginGuideMaxChars bounds the plugins' guides together: what is past it
 // is cut, and the plugins check of /api/status says so. Each guide is
 // already bounded by the plugin loader.
-const PluginGuideMaxChars = 12000
+const PluginGuideMaxChars = 16000
 
 // SetPluginGuide sets the plugins section body (plugins.Guides).
 func (pb *PromptBuilder) SetPluginGuide(guide string) { pb.pluginGuide = guide }

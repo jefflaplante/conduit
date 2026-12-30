@@ -228,7 +228,7 @@ argument fields so that model typos are reported rather than dropped.
 | `protocol` | 1 |
 | `name` | equals the config entry's `name` |
 | `description` | required, ≤ 1024 characters |
-| `guide` | optional, ≤ 4000 characters; added to the owner's system prompt under "Plugins" |
+| `guide` | optional, ≤ 4000 characters; added to the owner's system prompt under "Plugins", where `description` is used only without one, so begin with what the plugin is |
 | `tools` | 1-64; `name` matches `^[a-z][a-z0-9_]{0,31}$` and is unique; `description` required; `input_schema` a JSON Schema with `"type": "object"`, ≤ 16 KiB; `effect` `read` or `write`; `changes` names declared views; `origins` optional, the origins that may call the tool (`agent`, `tap`, `cli`, `device`, `timer`, `plugin`; empty is anyone; an unknown name fails the load); `data_in_message` optional, shows the call's `data` to the model beside `content`; `share` optional, offers a read tool to other plugins; `needs` optional, what the tool reads of other plugins (both: Reading another plugin) |
 | `views` | 0-24; `name` like a tool name, `description` required, `title` optional; `sheet: true` marks a view a row opens with arguments (Sheets, below), which is never listed in `tiles`; `personal: true` marks one person's own records, which `household_views` never shares; `needs` as for a tool |
 | `sign_in` | optional; names the tool that signs a member in to an outside service from their chat ("Signing in from a chat"). A write tool whose only origin is `cli`, not shared |
@@ -248,7 +248,7 @@ tool is to find. So:
   between devices. It stays registered. Give such tools `origins`.
 - `"additionalProperties": false` is taken off the schema on the way to the
   model; the plugin still refuses unknown fields itself.
-- **The guides share 12,000 characters.** They are put in one after another by
+- **The guides share 16,000 characters.** They are put in one after another by
   plugin name and what does not fit is cut, so the last plugins lose theirs.
   The `plugins` check of `GET /api/status` warns when that happens. Say each
   thing once, in the parameter it belongs to when it has one; the guide is

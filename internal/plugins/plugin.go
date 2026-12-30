@@ -598,10 +598,12 @@ func Guides(ps []*Plugin) string {
 		if p.Entry.OnDemand {
 			how = ", through " + OnDemandName
 		}
-		fmt.Fprintf(&b, "### %s (tools %s_*%s)\n%s", p.Name(), p.Name(), how, strings.TrimSpace(p.Manifest.Description))
-		if g := strings.TrimSpace(p.Manifest.Guide); g != "" {
-			b.WriteString("\n\n" + g)
+		// A guide says what the plugin is; the description stands in for one.
+		text := strings.TrimSpace(p.Manifest.Guide)
+		if text == "" {
+			text = strings.TrimSpace(p.Manifest.Description)
 		}
+		fmt.Fprintf(&b, "### %s (tools %s_*%s)\n%s", p.Name(), p.Name(), how, text)
 	}
 	return b.String()
 }
