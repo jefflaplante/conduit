@@ -13,7 +13,7 @@
  big-model            acme                  38.2            2.4s    0/5      6   210k   4,000    71%    2
 
  studio oMLX 0.8.9 ────────────────────────────────────────────────────────────────────────────────────────────────────
- 4 active, 0 waiting. Its requests need the server's main key: set admin_api_key on the provider.
+ 4 active, 0 waiting. Single requests are listed only with the server's main key.
 
  Output tok/s, last hour, all models ──────────────────────────────────────────────────────────────────────────────────
  100.0 ▇▅▂                        ▂▅▇██▆▄                        ▁▄▆██▇▅▂                        ▃▅▇██▆▃

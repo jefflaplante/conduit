@@ -402,7 +402,7 @@ func (m Model) servers(g *grid, y, end int) {
 			y += 2
 			continue
 		case sv.Limited:
-			g.put(y, 1, cut(fmt.Sprintf("%d active, %d waiting. Its requests need the server's main key: set admin_api_key on the provider.", sv.Active, sv.Waiting), g.w-2), fg(cText))
+			g.put(y, 1, cut(fmt.Sprintf("%d active, %d waiting. Single requests are listed only with the server's main key.", sv.Active, sv.Waiting), g.w-2), fg(cText))
 			y += 2
 			continue
 		case len(sv.Requests) == 0:

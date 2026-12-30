@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -30,6 +31,10 @@ func omlxServer(t *testing.T, key string, asked *atomic.Int32) *httptest.Server 
 	})
 	mux.HandleFunc("/api/status", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{"version":"0.9","active_requests":2,"waiting_requests":0,"model_memory_used":7,"model_memory_max":9}`))
+	})
+	mux.HandleFunc("/v1/models/status", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"models":[{"id":"glm","loaded":true,"actual_size":900,"estimated_size":800,"pinned":true},
+{"id":"next","loaded":false,"is_loading":true,"actual_size":0,"estimated_size":300},{"id":"disk","loaded":false,"estimated_size":500}]}`))
 	})
 	s := httptest.NewServer(mux)
 	t.Cleanup(s.Close)
@@ -82,6 +87,21 @@ func TestOMLXOtherKeys(t *testing.T) {
 	s, ok, _ := askOMLX(t, ServerConfig{Name: "studio", URL: srv.URL, Key: "sub"})
 	if !ok || !s.Limited || s.Active != 2 || s.MemoryMaxBytes != 9 || len(s.Requests) != 0 {
 		t.Fatalf("with another key: %v %+v", ok, s)
+	}
+	want := []ServerModel{{ID: "glm", SizeBytes: 900, Pinned: true}, {ID: "next", SizeBytes: 300, Loading: true}}
+	if !slices.Equal(s.Models, want) {
+		t.Errorf("models in memory: %+v", s.Models)
+	}
+
+	// A server without the model list still gives its totals.
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/status", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"version":"0.1","active_requests":1}`))
+	})
+	old := httptest.NewServer(mux)
+	defer old.Close()
+	if s, ok, _ := askOMLX(t, ServerConfig{Name: "x", URL: old.URL, Key: "sub"}); !ok || s.Error != "" || s.Active != 1 || s.Models != nil {
+		t.Errorf("without a model list: %v %+v", ok, s)
 	}
 
 	// Another server at the address is not shown, and one that is down is
