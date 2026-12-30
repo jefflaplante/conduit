@@ -106,6 +106,12 @@ type PluginEntry struct {
 	// a plugin with work that comes due (a schedule, a hold that ends).
 	// The call has origin "timer" and principal "system".
 	Tick *PluginTick `json:"tick,omitempty"`
+	// OnDemand keeps the parameters of this plugin's tools out of the
+	// owner's requests to the model: they are named in the one tool
+	// "Plugin", which describes and calls them when they are needed. The
+	// plugin's guide stays in the prompt, and nothing else changes (taps,
+	// chains, members and the tool policy see the tools as before).
+	OnDemand bool `json:"on_demand,omitempty"`
 	// TrustedOutput skips the untrusted-content envelope around the
 	// plugin's results. Leave it off unless every word the plugin returns
 	// was written by the owner.

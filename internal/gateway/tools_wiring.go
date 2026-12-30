@@ -34,6 +34,11 @@ func convertToolsToAIFormat(registry *tools.Registry) []ai.Tool {
 
 	for _, name := range names {
 		tool := availableTools[name]
+		// A plugin's machinery (timer rounds, uploads) and the tools of an
+		// on_demand plugin stay callable but are not sent.
+		if l, ok := tool.(interface{ Listed() bool }); ok && !l.Listed() {
+			continue
+		}
 		description := tool.Description()
 		params := tool.Parameters()
 

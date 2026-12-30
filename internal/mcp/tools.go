@@ -23,6 +23,7 @@ var mcpExcludedTools = map[string]bool{
 	"SessionStatus":  true, // Internal session management
 	"StatusUpdate":   true, // Internal status updates
 	"Context":        true, // Internal context/prompt management
+	"Plugin":         true, // Describes and calls plugin tools, which are listed here themselves
 }
 
 // FilterToolsForMCP returns the subset of registry tools suitable for MCP exposure.
@@ -34,6 +35,11 @@ func FilterToolsForMCP(registry types.ToolRegistry) map[string]types.Tool {
 		// Member-only tools (Notes) and the household tools (Shared,
 		// Relay) never run for MCP, the system principal (multi-user
 		// phases 2 and 3).
+		// A plugin tool no agent has a use for (a timer's round, an
+		// upload) is not offered.
+		if f, ok := tool.(interface{ ForAgent() bool }); ok && !f.ForAgent() {
+			continue
+		}
 		if !mcpExcludedTools[name] && !principal.MemberOnly(name) && !principal.IsSharingTool(name) {
 			filtered[name] = tool
 		}

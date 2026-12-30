@@ -17,7 +17,7 @@ conduit --config ~/path/config.json eval prompt run before.json after.json \
     --model provider/model --out run.json
 ```
 
-`run` asks 37 cases 5 times with each capture: 370 conversations of one to ten
+`run` asks 55 cases 5 times with each capture: 550 conversations of one to ten
 model calls. Start with `--trials 1 --speed-rounds 1` to see what that costs
 and how long it takes on your model. `--only efficiency,delegate` picks
 categories or cases. Ctrl-C reports on what has finished. `eval prompt report
@@ -39,6 +39,24 @@ saved: system prompt, the text put around the user's message, tools. Because
 the binary is a black box, any version that has the WebSocket protocol can be
 captured. The time, the date and the model name become placeholders.
 
+**Plugins.** A capture loads nine invented plugins with some 200 tools
+(`internal/prompteval/plugins/synthetic.yaml`), as many as a well-used install
+has, because choosing among 200 tools is a different task from choosing among
+30. Several overlap on purpose: water, weight and medication each fit two
+plugins. The cases in `plugins.yaml` ask for them; captures without the tools
+skip those cases. `--plugins none` leaves plugins out, and `--plugins DIR`
+loads your own from their manifests, without running them. Their text is
+longer than the synthetic set's, so measure sizes with those:
+
+```bash
+mkdir manifests && acme conduit manifest > manifests/acme.json   # each plugin
+conduit eval prompt capture --plugins manifests --out mine.json
+```
+
+`--on-demand` captures the same plugins with `on_demand` set. The run then
+answers `describe` and checks calls the way the gateway does, with this
+build's code.
+
 **Cases** (`internal/prompteval/cases/*.yaml`). Each is a message, scripted
 tool results and what a good turn looks like: which calls must or must not be
 made, with which arguments, in how many model calls, and what the reply must
@@ -55,7 +73,7 @@ to run; the token counts do not.
 ## Reading the report
 
 - The range is a 95% bootstrap over cases and trials. "Clear" means it excludes
-  zero. "Not clear" means no difference was shown, not that there is none: 37
+  zero. "Not clear" means no difference was shown, not that there is none: 55
   cases find a large change in the pass rate, not one of a few points. For a
   smaller one add cases first; more trials of the same cases help less.
 - Eight measures at 95% give a false "clear" now and then. Trust one that
@@ -74,8 +92,8 @@ to run; the token counts do not.
   `--from-config` use your own `.md` files, agent section and enabled tools.
   Such a capture, and a run made with it, holds private text: both files are
   written readable by you only and must not be committed.
-- Plugins, skills, MQTT, Home and other tools that need a service are not in a
-  capture.
+- Skills, MQTT, Home and other tools that need a service are not in a capture.
+- A manifest from a private plugin makes a private capture: do not commit it.
 - Between tool calls the model gets its own thinking back, as in the gateway.
   Runs made before that change are not comparable with later ones.
 - The gateway's own help during a turn (claim check, retry of empty replies,
@@ -100,6 +118,7 @@ are valid in this build.
     reply: ["may 1"]           # patterns, any case
 ```
 
+`requires: [tool, …]` skips the case for captures without those tools;
 `history` gives earlier messages; `world` entries take `error: true` and
 `once: true`, and `after: {tool, args}` to apply only once such a call was made; `expect` also has `no_calls`, `forbid`, `once`, `max_rounds`,
 `reply_not` and `max_chars`.

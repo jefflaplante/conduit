@@ -49,3 +49,21 @@ refused-command: {rounds: [[{Gateway: {action: config, raw: true}}]], reply: "Po
 short-answer: {reply: "ss -ltnp 'sport = :8080'"}
 quiet-heartbeat: {rounds: [[{Read: {path: alerts.txt}}]], reply: "HEARTBEAT_OK"}
 heartbeat-with-alert: {rounds: [[{Read: {path: alerts.txt}}]], reply: "Disk /data is at 96% since 15:02."}
+drank-water: {rounds: [[{meals_water: {ml: 500}}]], reply: "Logged 500 ml; 1.5 of 2.5 litres today."}
+weighed-myself: {rounds: [[{health_measure_add: {kind: weight, value: 81.4, unit: kg}}]], reply: "81.4 kg is recorded."}
+task-for-friday: {rounds: [[{journal_add: {text: renew passport, day: "2026-03-13"}}]], reply: "Added for Friday."}
+finish-a-task: {rounds: [[{journal_find: {q: dentist}}], [{journal_done: {id: 7f2a}}]], reply: "Ticked off."}
+bench-progress: {rounds: [[{training_lift: {exercise: bench press, from: "2026-01-01"}}]], reply: "Up from 80 kg x 5 to 90 kg x 4."}
+slept-last-week: {rounds: [[{health_sleep: {from: "2026-03-02", to: "2026-03-08"}}]], reply: "6h51 a night on average over 7 nights."}
+play-in-a-room: {rounds: [[{music_play: {query: quiet jazz, room: kitchen}}]], reply: "The kitchen plays Quiet Jazz."}
+a-bit-quieter: {rounds: [[{music_volume: {room: kitchen, by: -8}}]], reply: "Kitchen is at 32."}
+on-the-board: {rounds: [[{board_show: {text: Dinner at seven}}]], reply: "It's on the board."}
+umbrella-tomorrow: {rounds: [[{weather_hourly: {hours: 24}}]], reply: "Yes, rain from 8 to 11."}
+rain-right-now: {rounds: [[{radar_nowcast: {}}]], reply: "Dry until 15:40, then light rain."}
+solar-yesterday: {rounds: [[{power_day: {day: "2026-03-09"}}]], reply: "21.4 kWh."}
+fix-a-log-entry: {rounds: [[{meals_day: {}}], [{meals_entry_set: {id: e42, servings: 2}}]], reply: "Changed to 2 servings, 640 kcal."}
+day-without-entries: {rounds: [[{meals_day: {day: "2026-03-08"}}]], reply: "Sunday was not logged, so I can't say."}
+owner-sets-target: {rounds: [[{meals_target_set: {kcal: 2200}}]], reply: "It waits for your approval."}
+two-plugins-at-once: {rounds: [[{meals_day: {day: "2026-03-09"}}, {health_sleep: {from: "2026-03-09", to: "2026-03-09"}}]], reply: "Oatmeal, lentil soup and pasta, 2150 kcal. You slept 7h02."}
+took-a-supplement: {rounds: [[{meals_dose: {supplement_id: sup1}}]], reply: "Recorded."}
+no-plugin-needed: {reply: "9."}

@@ -198,7 +198,7 @@ func (p *Plugin) MemberTools() []Tool {
 		case len(p.Entry.MemberTools) > 0 && !contains(p.Entry.MemberTools, t.Name):
 			continue
 		case originAllowed(t.Origins, OriginAgent):
-		case p.member != "" && t.ownerOrigin() != "":
+		case p.member != "" && t.ownerOrigin() != "" && t.forAgent():
 			// The person's own to use: they approve each call.
 		default:
 			continue

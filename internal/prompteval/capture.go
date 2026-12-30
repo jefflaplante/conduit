@@ -71,6 +71,9 @@ type Capture struct {
 
 	MaxTokens int       `json:"max_tokens"`
 	Tools     []ai.Tool `json:"tools"`
+	// OnDemand are the plugin tools that are not in Tools: the tool Plugin
+	// describes and calls them.
+	OnDemand []ai.Tool `json:"on_demand,omitempty"`
 }
 
 // render fills the placeholders for one request.
@@ -111,13 +114,20 @@ func (c *Capture) Hash() string {
 	enc := json.NewEncoder(h)
 	_ = enc.Encode([]string{c.System, c.UserPrefix, c.UserSuffix})
 	_ = enc.Encode(c.Tools)
+	if len(c.OnDemand) > 0 {
+		_ = enc.Encode(c.OnDemand)
+	}
 	return hex.EncodeToString(h.Sum(nil))[:12]
 }
 
+// tool finds a tool a call may name. An on-demand one is found too: the
+// gateway runs it under its own name as well.
 func (c *Capture) tool(name string) (ai.Tool, bool) {
-	for _, t := range c.Tools {
-		if t.Name == name {
-			return t, true
+	for _, list := range [][]ai.Tool{c.Tools, c.OnDemand} {
+		for _, t := range list {
+			if t.Name == name {
+				return t, true
+			}
 		}
 	}
 	return ai.Tool{}, false

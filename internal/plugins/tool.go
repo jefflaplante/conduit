@@ -49,23 +49,49 @@ func (p *Plugin) Tools() []types.Tool {
 // Name implements types.Tool.
 func (t *PluginTool) Name() string { return ToolName(t.plugin.Name(), t.tool.Name) }
 
-// Description implements types.Tool.
+// Description implements types.Tool. The model reads it with every
+// request, so it adds only what the manifest cannot know; the tool's name
+// already says which plugin it is from.
 func (t *PluginTool) Description() string {
-	d := t.tool.Description + " (" + t.plugin.Name() + " plugin)"
-	if t.member != "" {
-		if t.OwnerApproved() {
-			d += " Each call asks the user to approve it first, and runs only if they do."
-		}
-		return d
+	switch {
+	case !t.OwnerApproved():
+		return t.tool.Description
+	case t.member != "":
+		return t.tool.Description + " The user is asked to approve each call before it runs."
 	}
-	if t.OwnerApproved() {
-		d += " The owner's to use: each call asks the owner to approve it first, and runs only if they do."
-	}
-	return d
+	return t.tool.Description + " The owner is asked to approve each call before it runs."
 }
 
-// Parameters implements types.Tool.
-func (t *PluginTool) Parameters() map[string]interface{} { return t.tool.InputSchema }
+// Parameters implements types.Tool: the manifest's schema without
+// "additionalProperties": false, which the plugin enforces itself and which
+// tells the model nothing.
+func (t *PluginTool) Parameters() map[string]interface{} {
+	if t.tool.InputSchema["additionalProperties"] != false {
+		return t.tool.InputSchema
+	}
+	out := make(map[string]interface{}, len(t.tool.InputSchema))
+	for k, v := range t.tool.InputSchema {
+		if k != "additionalProperties" {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+// ForAgent reports whether the tool is offered to the model at all: it
+// lets the agent call it, or it is something the owner does by hand (tap),
+// which the agent may propose. A tool of neither kind is machinery (an
+// upload, a timer's round, a command-line import).
+func (t *PluginTool) ForAgent() bool { return t.tool.forAgent() }
+
+func (t Tool) forAgent() bool {
+	return originAllowed(t.Origins, OriginAgent) || originAllowed(t.Origins, OriginTap)
+}
+
+// Listed reports whether the owner's catalog carries the tool with its
+// parameters. An entry with on_demand names its tools in the tool Plugin
+// instead (on_demand.go).
+func (t *PluginTool) Listed() bool { return t.ForAgent() && !t.plugin.Entry.OnDemand }
 
 // Plugin is the tool's plugin name.
 func (t *PluginTool) Plugin() string { return t.plugin.Name() }

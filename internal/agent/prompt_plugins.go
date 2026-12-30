@@ -11,9 +11,10 @@ import (
 // the prompt, when no plugin is loaded. A member's section
 // (buildMemberPluginsSection) is about that member's plugins only.
 
-// pluginsMaxChars bounds the whole section; each manifest guide is
+// PluginGuideMaxChars bounds the plugins' guides together: what is past it
+// is cut, and the plugins check of /api/status says so. Each guide is
 // already bounded by the plugin loader.
-const pluginsMaxChars = 12000
+const PluginGuideMaxChars = 12000
 
 // SetPluginGuide sets the plugins section body (plugins.Guides).
 func (pb *PromptBuilder) SetPluginGuide(guide string) { pb.pluginGuide = guide }
@@ -41,8 +42,8 @@ func (pb *PromptBuilder) buildPluginsSection() string {
 }
 
 func clipPluginGuide(g string) string {
-	if r := []rune(g); len(r) > pluginsMaxChars {
-		return string(r[:pluginsMaxChars]) + "\n…"
+	if r := []rune(g); len(r) > PluginGuideMaxChars {
+		return string(r[:PluginGuideMaxChars]) + "\n…"
 	}
 	return g
 }

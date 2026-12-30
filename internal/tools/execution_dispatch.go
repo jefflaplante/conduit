@@ -18,6 +18,7 @@ func (e *ExecutionEngine) ExecuteToolCalls(ctx context.Context, calls []ai.ToolC
 	if len(calls) == 0 {
 		return nil, nil
 	}
+	calls = e.unwrapCalls(calls)
 	if refused := memberFetchOverflow(ctx, calls); refused != nil {
 		return e.executeWithRefusals(ctx, calls, refused)
 	}
@@ -40,6 +41,7 @@ func (e *ExecutionEngine) ExecuteToolCalls(ctx context.Context, calls []ai.ToolC
 // executeSingle executes a single tool call
 func (e *ExecutionEngine) executeSingle(ctx context.Context, call ai.ToolCall) (execResult *ExecutionResult) {
 	start := time.Now()
+	call = e.unwrapCall(call)
 
 	// conduit-31jg.47: middleware, hooks and event callbacks run outside
 	// Registry.ExecuteTool's recover. A panic before the tool ran becomes an

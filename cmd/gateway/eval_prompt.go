@@ -43,8 +43,8 @@ See docs/prompt-eval.md.`,
 }
 
 func promptCaptureCmd() *cobra.Command {
-	var binary, ref, label, out, workspace string
-	var fromConfig bool
+	var binary, ref, label, out, workspace, pluginSet string
+	var fromConfig, onDemand bool
 	cmd := &cobra.Command{
 		Use:   "capture",
 		Short: "Save the system prompt and tools a build sends",
@@ -58,12 +58,19 @@ built first (--ref; run it in the repository).
 By default the workspace and the config are synthetic. --workspace copies the
 .md files at the top of a workspace, and --from-config takes the agent section
 and the enabled tools from the config. The file then holds your own text: it
-is written readable by you only, and must not be committed. Plugins, skills
-and tools that need an outside service are not in a capture.`,
+is written readable by you only, and must not be committed.
+
+A set of synthetic plugins the size of a well-used install is loaded, because
+a model finds the right tool less easily among two hundred than among thirty.
+--plugins DIR loads your own instead, from their manifests (<plugin>.json, each
+the output of "<plugin> conduit manifest"); none is run. --plugins none leaves
+them out. --on-demand sets on_demand for all of them. Skills and tools that
+need an outside service are not in a capture.`,
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			opts := prompteval.CaptureOptions{Binary: binary, Label: label, Workspace: workspace, Log: cmd.ErrOrStderr()}
+			opts := prompteval.CaptureOptions{Binary: binary, Label: label, Workspace: workspace,
+				Plugins: pluginSet, OnDemand: onDemand, Log: cmd.ErrOrStderr()}
 			switch {
 			case binary != "" && ref != "":
 				return errors.New("give --binary or --ref, not both")
@@ -113,6 +120,8 @@ and tools that need an outside service are not in a capture.`,
 	f.StringVar(&label, "label", "", "name in reports (default: the revision, else the file name)")
 	f.StringVar(&workspace, "workspace", "", "workspace whose .md files to use instead of synthetic ones")
 	f.BoolVar(&fromConfig, "from-config", false, "use the agent section and enabled tools of --config")
+	f.StringVar(&pluginSet, "plugins", prompteval.PluginsSynthetic, "plugins to load: synthetic, none, or a directory of manifests")
+	f.BoolVar(&onDemand, "on-demand", false, "load them with on_demand")
 	_ = cmd.MarkFlagRequired("out")
 	return cmd
 }
@@ -199,6 +208,13 @@ reports on what it has.`,
 			}
 			if list, err = selectCases(list, only); err != nil {
 				return err
+			}
+			list, skipped := prompteval.Answerable(list, captures)
+			if len(skipped) > 0 {
+				fmt.Fprintf(cmd.ErrOrStderr(), "%d cases skipped: a capture lacks the tools they are about\n", len(skipped))
+			}
+			if len(list) == 0 && trials > 0 {
+				return errors.New("no case can be asked with these captures")
 			}
 			if trials < 0 || speed < 0 || trials+speed == 0 {
 				return errors.New("--trials and --speed-rounds cannot be negative or both 0")

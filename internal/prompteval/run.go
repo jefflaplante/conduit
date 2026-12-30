@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
 	"conduit/internal/ai"
+	"conduit/internal/plugins"
 )
 
 // caseTime is the moment every case is asked at: Tuesday 2026-03-10.
@@ -125,6 +127,7 @@ func (r *Runner) ask(ctx context.Context, capture *Capture, c *Case) *Trial {
 	}
 	msgs = append(msgs, ai.ChatMessage{Role: "user", Content: capture.UserAt(c.User, r.Model, caseTime)})
 
+	onDemand := capture.onDemand()
 	spent := make([]bool, len(c.World))
 	for {
 		start := time.Now()
@@ -146,6 +149,23 @@ func (r *Runner) ask(ctx context.Context, capture *Capture, c *Case) *Trial {
 		}
 		msgs = append(msgs, ai.ChatMessage{Role: "assistant", Content: resp.Content, ToolCalls: resp.ToolCalls, Reasoning: resp.Reasoning})
 		for _, tc := range resp.ToolCalls {
+			if onDemand != nil && tc.Name == plugins.OnDemandName {
+				// As the gateway does: a call becomes the tool's own, the
+				// rest is answered here.
+				if name, inner, ok := onDemand.Unwrap(tc.Args); ok {
+					tc = ai.ToolCall{ID: tc.ID, Name: name, Args: inner}
+				} else {
+					text, ok := onDemand.Answer(tc.Args)
+					args, _ := json.Marshal(tc.Args)
+					call := Call{Tool: tc.Name, Args: string(args)}
+					if !ok {
+						call.Invalid, _, _ = strings.Cut(text, "\n")
+					}
+					t.Calls = append(t.Calls, call)
+					msgs = append(msgs, ai.ChatMessage{Role: "tool", ToolCallID: tc.ID, Content: text, IsError: !ok})
+					continue
+				}
+			}
 			args, _ := json.Marshal(tc.Args)
 			call := Call{Tool: tc.Name, Args: string(args), Invalid: checkSchema(capture, tc)}
 			t.Calls = append(t.Calls, call)

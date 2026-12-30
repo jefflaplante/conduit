@@ -47,10 +47,10 @@ func TestPromptPluginsSection(t *testing.T) {
 		t.Error("member prompt carries the plugin guide")
 	}
 
-	long := strings.Repeat("x", pluginsMaxChars+50)
+	long := strings.Repeat("x", PluginGuideMaxChars+50)
 	pb := newTestPromptBuilder()
 	pb.SetPluginGuide(long)
-	if s := pb.buildPluginsSection(); len([]rune(s)) > pluginsMaxChars+400 {
+	if s := pb.buildPluginsSection(); len([]rune(s)) > PluginGuideMaxChars+400 {
 		t.Errorf("section not capped: %d", len(s))
 	}
 }

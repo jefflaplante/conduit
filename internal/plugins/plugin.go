@@ -594,7 +594,11 @@ func Guides(ps []*Plugin) string {
 		if b.Len() > 0 {
 			b.WriteString("\n\n")
 		}
-		fmt.Fprintf(&b, "### %s (tools %s_*)\n%s", p.Name(), p.Name(), strings.TrimSpace(p.Manifest.Description))
+		how := ""
+		if p.Entry.OnDemand {
+			how = ", through " + OnDemandName
+		}
+		fmt.Fprintf(&b, "### %s (tools %s_*%s)\n%s", p.Name(), p.Name(), how, strings.TrimSpace(p.Manifest.Description))
 		if g := strings.TrimSpace(p.Manifest.Guide); g != "" {
 			b.WriteString("\n\n" + g)
 		}

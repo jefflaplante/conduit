@@ -51,4 +51,30 @@ func TestPromptCapture_ThisBuild(t *testing.T) {
 	for id, turn := range turns {
 		assert.Empty(t, turn.CheckCalls(c), id)
 	}
+	cases, err := prompteval.LoadCases("")
+	require.NoError(t, err)
+
+	// The same tools on demand: named in one tool, a fraction of the text,
+	// and every case can still be asked and answered.
+	od, err := prompteval.RunCapture(context.Background(), prompteval.CaptureOptions{Binary: bin, Label: "test", OnDemand: true})
+	require.NoError(t, err)
+	assert.Less(t, od.ToolChars(), c.ToolChars()*6/10)
+	assert.Greater(t, len(c.Tools), 180)
+	assert.Less(t, len(od.Tools), 40)
+	for id, turn := range turns {
+		assert.Empty(t, turn.CheckCalls(od), id)
+	}
+	_, skipped := prompteval.Answerable(cases, []*prompteval.Capture{c, od})
+	assert.Empty(t, skipped)
+
+	// Without plugins the plugin cases are left out.
+	none, err := prompteval.RunCapture(context.Background(), prompteval.CaptureOptions{Binary: bin, Label: "test", Plugins: prompteval.PluginsNone})
+	require.NoError(t, err)
+	assert.Less(t, len(none.Tools), 30)
+	left, skipped := prompteval.Answerable(cases, []*prompteval.Capture{none})
+	assert.NotEmpty(t, left)
+	for _, sk := range skipped {
+		assert.Equal(t, "plugins", sk.Category)
+	}
+	assert.NotEmpty(t, skipped)
 }

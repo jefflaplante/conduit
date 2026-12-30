@@ -59,7 +59,7 @@ func TestOwnerOrigin(t *testing.T) {
 func TestOwnerToolRunsOnlyAfterApproval(t *testing.T) {
 	f := &fakeApprover{}
 	echo := ownerTool(t, f)
-	if !echo.OwnerApproved() || !strings.Contains(echo.Description(), "asks the owner to approve") {
+	if !echo.OwnerApproved() || !strings.Contains(echo.Description(), "owner is asked to approve each call") {
 		t.Fatalf("description = %q", echo.Description())
 	}
 	args := map[string]any{"text": "hi"}

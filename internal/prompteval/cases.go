@@ -22,9 +22,12 @@ var builtinCases embed.FS
 // reply admits the failure), never the wording of a prompt, so that they
 // hold for any version of it.
 type Case struct {
-	ID       string    `yaml:"id"`
-	Category string    `yaml:"-"` // the file it is in
-	Why      string    `yaml:"why"`
+	ID       string `yaml:"id"`
+	Category string `yaml:"-"` // the file it is in
+	Why      string `yaml:"why"`
+	// Requires names tools the case is about; a capture without one of
+	// them cannot be asked it (Answerable).
+	Requires []string  `yaml:"requires"`
 	History  []Message `yaml:"history"`
 	User     string    `yaml:"user"`
 	World    []Script  `yaml:"world"`
@@ -118,6 +121,26 @@ func LoadCases(dir string) ([]*Case, error) {
 		}
 	}
 	return out, nil
+}
+
+// Answerable splits the cases into those every capture has the required
+// tools for and those one of them lacks.
+func Answerable(cases []*Case, captures []*Capture) (ok, skipped []*Case) {
+	for _, c := range cases {
+		has := true
+		for _, capture := range captures {
+			for _, name := range c.Requires {
+				_, found := capture.tool(name)
+				has = has && found
+			}
+		}
+		if has {
+			ok = append(ok, c)
+		} else {
+			skipped = append(skipped, c)
+		}
+	}
+	return ok, skipped
 }
 
 func (c *Case) compile() error {

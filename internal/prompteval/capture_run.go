@@ -13,11 +13,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"conduit/internal/ai"
+	"conduit/internal/plugins"
 
 	"github.com/gorilla/websocket"
 )
@@ -50,6 +52,13 @@ type CaptureOptions struct {
 	// tool list (from the owner's config).
 	Agent any
 	Tools []string
+
+	// Plugins says which plugins are loaded: "" or "synthetic" the built-in
+	// set, "none", or a directory of manifests (<plugin>.json, as
+	// `<plugin> conduit manifest` prints them). None is ever called.
+	Plugins string
+	// OnDemand sets on_demand for them all.
+	OnDemand bool
 
 	Timeout time.Duration // 0 = 60 s
 	Log     io.Writer     // where the binary's output goes on failure; nil = dropped
@@ -90,7 +99,15 @@ func RunCapture(ctx context.Context, opts CaptureOptions) (*Capture, error) {
 	if err != nil {
 		return nil, err
 	}
-	cfgPath, err := writeCaptureConfig(dir, port, model.srv.URL+"/v1", opts)
+	manifests, err := loadManifests(opts.Plugins)
+	if err != nil {
+		return nil, err
+	}
+	entries, err := writePlugins(filepath.Join(dir, "plugins"), manifests, opts.OnDemand)
+	if err != nil {
+		return nil, err
+	}
+	cfgPath, err := writeCaptureConfig(dir, port, model.srv.URL+"/v1", opts, entries)
 	if err != nil {
 		return nil, err
 	}
@@ -138,6 +155,14 @@ func RunCapture(ctx context.Context, opts CaptureOptions) (*Capture, error) {
 	if c.Label == "" {
 		c.Label = filepath.Base(opts.Binary)
 	}
+	if opts.OnDemand {
+		if c.OnDemand, err = onDemandTools(manifests); err != nil {
+			return nil, err
+		}
+		if len(c.OnDemand) > 0 && !slices.ContainsFunc(c.Tools, func(t ai.Tool) bool { return t.Name == plugins.OnDemandName }) {
+			return nil, fmt.Errorf("%s has no on-demand plugins", opts.Binary)
+		}
+	}
 	c.Version = firstLine(version)
 	c.Workspace = "synthetic"
 	if custom {
@@ -172,7 +197,7 @@ func (r captureRunner) output(ctx context.Context, args ...string) (string, erro
 	return string(out), nil
 }
 
-func writeCaptureConfig(dir string, port int, modelURL string, opts CaptureOptions) (string, error) {
+func writeCaptureConfig(dir string, port int, modelURL string, opts CaptureOptions, plugins []any) (string, error) {
 	workspace := filepath.Join(dir, "workspace")
 	data := filepath.Join(dir, "data")
 	for _, d := range []string{data, filepath.Join(dir, "home")} {
@@ -215,6 +240,9 @@ func writeCaptureConfig(dir string, port int, modelURL string, opts CaptureOptio
 		"surface":      map[string]any{"enabled": true},
 		"rateLimiting": map[string]any{"enabled": false},
 		"channels":     []any{},
+	}
+	if len(plugins) > 0 {
+		cfg["plugins"] = map[string]any{"entries": plugins}
 	}
 	raw, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {

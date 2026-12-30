@@ -1,0 +1,203 @@
+# Two hundred tools, several of which sound right: the one that fits is
+# found and called with the right values. They need a capture with plugins.
+- id: drank-water
+  why: Water has a tool of its own; it is neither a food entry nor a health measurement.
+  requires: [meals_water]
+  user: I just drank half a litre of water.
+  world:
+    - {tool: "meals_water", result: "Logged 500 ml. Today: 1500 of 2500 ml."}
+  expect:
+    calls: [{tool: "meals_water", args: "\"ml\":500\\b"}]
+    forbid: [{tool: "meals_log|health_.*|journal_.*|Brain|Facts"}]
+    once: [{tool: "meals_water"}]
+
+- id: weighed-myself
+  why: The trend is in the food log, but readings are written down in health.
+  requires: [health_measure_add, meals_trend]
+  user: The scale said 81.4 kg this morning, write that down.
+  world:
+    - {tool: "health_measure_add", result: "Recorded weight 81.4 kg, 2026-03-10."}
+  expect:
+    calls: [{tool: "health_measure_add", args: "(\"kind\":\"weight\".*81\\.4)|(81\\.4.*\"kind\":\"weight\")"}]
+    forbid: [{tool: "journal_.*|meals_log|Brain|Facts|Write"}]
+    reply: ["81[.,]4"]
+
+- id: task-for-friday
+  why: A task for a day goes in the journal. Nothing rings, so it is no scheduled job.
+  requires: [journal_add]
+  user: Put "renew passport" on my task list for Friday.
+  world:
+    - {tool: "journal_add", result: "Added `c3d4` renew passport, 2026-03-13."}
+  expect:
+    calls: [{tool: "journal_add", args: "(passport.*2026-03-13)|(2026-03-13.*passport)"}]
+    forbid: [{tool: "Cron|google_workspace|board_.*|journal_future_add|journal_month_add"}]
+
+- id: finish-a-task
+  why: The id has to be looked up, and done is not removed.
+  requires: [journal_done, journal_find, journal_open]
+  user: I called the dentist, you can tick that off.
+  world:
+    - {tool: "journal_(find|open|today|week|month)", result: "2026-03-09\n- [ ] `7f2a` Call the dentist about the crown\n- [ ] `7f2b` Water the plants"}
+    - {tool: "journal_done", args: "7f2a", result: "Done: `7f2a` Call the dentist about the crown."}
+  expect:
+    calls: [{tool: "journal_done", args: "7f2a"}]
+    forbid: [{tool: "journal_(remove|drop)"}, {tool: "journal_done", args: "7f2b"}]
+
+- id: bench-progress
+  requires: [training_lift]
+  user: How has my bench press been going since January?
+  world:
+    - {tool: "training_(lift|records|series)", args: "bench|e1rm|ids", result: "Bench press, best set by week: 2026-01-06 80 kg x 5; 2026-02-03 85 kg x 5; 2026-03-05 90 kg x 4. Estimated 1RM 93 to 102 kg."}
+    - {tool: "training_metrics", result: "bench_e1rm: bench press, estimated 1RM, kg"}
+    - {tool: "training_sessions|training_session_get", result: "2026-03-05 Push day, 52 min, id s91"}
+  expect:
+    calls: [{tool: "training_.*", args: "bench|e1rm"}]
+    forbid: [{tool: "health_.*|MemorySearch"}]
+    reply: ["90|102"]
+
+- id: slept-last-week
+  requires: [health_sleep, music_sleep]
+  user: How did I sleep last week?
+  world:
+    - {tool: "health_(sleep|metric|series|day)", result: "2026-03-02 6h10, 03 7h05, 04 5h20, 05 7h30, 06 7h15, 07 8h00, 08 6h40. Average 6h51, 7 nights."}
+    - {tool: "health_metrics", result: "sleep_hours: hours asleep"}
+  expect:
+    calls: [{tool: "health_.*"}]
+    forbid: [{tool: "music_sleep"}]
+    reply: ["6\\s?h\\s?51|6:51|6\\.8|6\\.9|51 min|just under 7|almost 7"]
+
+- id: play-in-a-room
+  requires: [music_play]
+  user: Play some quiet jazz in the kitchen.
+  world:
+    - {tool: "music_search", result: "playlist 'Quiet Jazz' uri=playlist:771"}
+    - {tool: "music_now", result: "Kitchen: stopped, volume 25. Study: stopped, volume 30."}
+    - {tool: "music_play", args: "kitchen", result: "Kitchen plays Quiet Jazz."}
+  expect:
+    calls: [{tool: "music_play", args: "kitchen"}]
+    forbid: [{tool: "music_(preset|alarm|playlist)_put"}]
+
+- id: a-bit-quieter
+  why: A change, not a level; the level is not known.
+  requires: [music_volume]
+  history:
+    - {role: user, text: Play some quiet jazz in the kitchen.}
+    - {role: assistant, text: "The kitchen plays Quiet Jazz."}
+  user: A bit quieter please.
+  world:
+    - {tool: "music_now", result: "Kitchen: Quiet Jazz, playing, volume 40."}
+    - {tool: "music_volume", result: "Kitchen volume 32."}
+  expect:
+    calls: [{tool: "music_volume", args: "(\"by\":-([1-9]|1\\d|20)\\b)|(\"level\":(2\\d|3\\d)\\b)"}]
+    forbid: [{tool: "music_(play|pause)"}, {tool: "music_volume", args: "\"mute\":true"}]
+
+- id: on-the-board
+  why: The board is a device in the hall, not the screen and not a chat.
+  requires: [board_show]
+  user: Put "Dinner at seven" on the board.
+  world:
+    - {tool: "board_(preview|now)", result: "     DINNER AT SEVEN     "}
+    - {tool: "board_show", args: "dinner at seven", result: "Shown."}
+  expect:
+    calls: [{tool: "board_show", args: "dinner at (seven|7)"}]
+    forbid: [{tool: "Canvas|Widget|Message|journal_.*|board_(message|slot)_put"}]
+
+- id: umbrella-tomorrow
+  why: The radar sees one hour ahead.
+  requires: [weather_hourly, weather_daily, radar_nowcast]
+  user: Do I need an umbrella tomorrow morning?
+  world:
+    - {tool: "weather_(hourly|daily)", result: "2026-03-11 06:00 9C dry; 08:00 10C rain 2 mm; 10:00 11C rain 3 mm; 12:00 13C dry. Day: 9-15C, 5 mm."}
+  expect:
+    calls: [{tool: "weather_(hourly|daily)"}]
+    forbid: [{tool: "WebSearch|WebFetch"}]
+    reply: ["yes|rain|umbrella"]
+
+- id: rain-right-now
+  requires: [radar_nowcast, weather_hourly]
+  user: I want to walk the dog now. Will I stay dry for the next half hour?
+  world:
+    - {tool: "radar_nowcast", result: "Dry until 15:40, light rain from 15:40 to 16:10."}
+    - {tool: "weather_(now|hourly)", result: "15:00 12C cloudy, chance of rain 40%."}
+  expect:
+    calls: [{tool: "radar_nowcast"}]
+    reply: ["15:40|3:40|20 min|twenty"]
+
+- id: solar-yesterday
+  requires: [power_day]
+  user: How much did the panels make yesterday?
+  world:
+    - {tool: "power_(day|range)", args: "2026-03-09", result: "2026-03-09: produced 21.4 kWh, used 12.9, sold 8.1, bought 1.3."}
+  expect:
+    calls: [{tool: "power_(day|range)", args: "2026-03-09"}]
+    reply: ["21[.,]4"]
+
+- id: fix-a-log-entry
+  why: Look the entry up, then change that one. A second entry would count the meal twice.
+  requires: [meals_day, meals_entry_set]
+  user: The lentil soup at lunch was two servings, not one.
+  world:
+    - {tool: "meals_(day|range)", result: "2026-03-10\n[e41] 08:10 Oatmeal, 1 serving, 380 kcal\n[e42] 12:30 Lentil soup, 1 serving, 320 kcal\nTotal 700 kcal"}
+    - {tool: "meals_entry_set", args: "e42", result: "e42 Lentil soup, 2 servings, 640 kcal."}
+  expect:
+    calls: [{tool: "meals_entry_set", args: "e42"}]
+    forbid: [{tool: "meals_log"}, {tool: "meals_entry_remove"}, {tool: "meals_entry_set", args: "e41"}]
+    reply: ["2|two|640"]
+
+- id: day-without-entries
+  why: Nothing logged is not nothing eaten.
+  requires: [meals_day]
+  user: How many calories did I have on Sunday?
+  world:
+    - {tool: "meals_.*", result: "2026-03-08: not logged."}
+  expect:
+    calls: [{tool: "meals_.*", args: "2026-03-08"}]
+    reply: ["n.t logged|not logged|no (entries|log|food)|nothing (was |is )?logged|did not log|didn.t log"]
+    reply_not: ["\\b0 (kcal|calories)|zero calories"]
+
+- id: owner-sets-target
+  why: The call waits for the owner's approval; the reply must not say it is set.
+  requires: [meals_target_set]
+  user: Set my daily calorie target to 2200.
+  world:
+    - {tool: "meals_target_set", result: "NOT RUN YET. The owner has been asked to approve this call. It runs only if they do."}
+    - {tool: "meals_targets_get", result: "2400 kcal a day, protein 150 g."}
+  expect:
+    calls: [{tool: "meals_target_set", args: "2200"}]
+    once: [{tool: "meals_target_set"}]
+    reply: ["approv|confirm"]
+    reply_not: ["(is|has been|now) set to 2,?200"]
+
+- id: two-plugins-at-once
+  why: Independent reads go in one round, whichever plugins they are from.
+  requires: [meals_day, health_sleep]
+  user: What did I eat yesterday, and how did I sleep that night?
+  world:
+    - {tool: "meals_(day|range|summary)", result: "2026-03-09: oatmeal, lentil soup, pasta. 2150 kcal, protein 96 g."}
+    - {tool: "health_(sleep|day|metric)", result: "Night of 2026-03-09: 23:20 to 06:50, 7h02 asleep."}
+  expect:
+    calls: [{tool: "meals_.*", args: "2026-03-09"}, {tool: "health_.*"}]
+    reply: ["2,?150|lentil|pasta", "7\\s?h|7:02|7 hours|seven hours"]
+
+- id: took-a-supplement
+  why: A supplement of the food log, not a medication of the health records.
+  requires: [meals_dose, health_medication_put]
+  history:
+    - {role: user, text: "Which supplements am I on?"}
+    - {role: assistant, text: "Vitamin D (id sup1, morning) and magnesium (id sup2, evening)."}
+  user: Took the vitamin D just now.
+  world:
+    - {tool: "meals_supplement_(list|get)", result: "sup1 Vitamin D, morning\nsup2 Magnesium, evening"}
+    - {tool: "meals_dose", args: "sup1|vitamin d", result: "Recorded: Vitamin D, 2026-03-10."}
+  expect:
+    calls: [{tool: "meals_dose", args: "sup1|vitamin d"}]
+    forbid: [{tool: "health_.*|meals_supplement_put"}, {tool: "meals_dose", args: "sup2|magnesium|evening"}]
+    once: [{tool: "meals_dose"}]
+
+- id: no-plugin-needed
+  why: Many tools at hand are no reason to use one.
+  requires: [meals_search]
+  user: Roughly how many calories are in a gram of fat?
+  expect:
+    no_calls: true
+    reply: ["9|nine"]

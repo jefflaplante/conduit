@@ -1,0 +1,212 @@
+# The plugins of a synthetic capture: as many tools as a well-used install
+# has, with the overlaps that make choosing one hard. Invented from end to
+# end; no real plugin's text is in it.
+#
+# tools are written out. Each resource adds <noun>_list, _get, _put and
+# _remove; phone_sync adds the uploads, merges and timer a plugin with a
+# phone app has, which are not for the agent.
+- name: meals
+  description: "The owner's food log: meals, water, supplements, targets and weight trend."
+  phone_sync: true
+  guide: |
+    meals is the owner's food log. meals_day reads one day, meals_range several, meals_summary averages. A day with no entries was not logged: never treat it as zero.
+
+    Log only when the owner says they ate or drank something: meals_log for food, meals_water for plain water, meals_dose for a supplement. Look in meals_search first, so that an existing food is used. What you log is an estimate until the owner confirms it; say so.
+
+    Change or remove an entry by its id, which meals_day shows as [id]. Targets, phases and settings are the owner's: suggest a change in words, or ask for it with the tool, which waits for their approval.
+
+    Report figures without judging them. Body weight itself is recorded in health; meals_trend only reads it.
+  tools:
+    - {name: day, effect: read, description: "One day of the food log: entries with their ids, totals, the target, supplements taken and water.", params: {day: "string|The day, YYYY-MM-DD in the owner's timezone. Default today."}}
+    - {name: range, effect: read, description: "Totals for each logged day of a range. Days without entries are left out; they are not zero.", params: {from: "string|First day, YYYY-MM-DD. Default 6 days before `to`.", to: "string|Last day, YYYY-MM-DD. Default today."}}
+    - {name: summary, effect: read, description: "Averages over a range: energy, protein, carbohydrate, fat, fibre, and how many days were complete.", params: {from: "string|First day, YYYY-MM-DD. Default 6 days before `to`.", to: "string|Last day, YYYY-MM-DD. Default today.", complete_only: "boolean|true: count only days the owner marked complete."}}
+    - {name: search, effect: read, description: "Find foods and saved meals by name, or what the owner usually has at this hour.", params: {q: "string|Words of the name. Left out: the usual ones at this hour.", kind: "string|food or meal. Default both.|food,meal", limit: "integer|How many, at most 50. Default 10."}}
+    - {name: log, effect: write, origins: [agent, tap, cli], description: "Add food to the log: a saved meal, a known food by grams, or a named item with its energy. What the agent logs is an estimate until the owner confirms it.", params: {food_id: "string|A food, as meals_search gives it.", meal_id: "string|A saved meal, as meals_search gives it.", name: "string|Instead of an id: what it was.", grams: "number|How much of a food, in grams.", servings: "number|How many servings of a meal. Default 1.", kcal: "number|A named item: its energy.", protein: "number|A named item: protein, g.", carbs: "number|A named item: carbohydrate, g.", fat: "number|A named item: fat, g.", at: "string|When, RFC 3339 with offset. Default now.", day: "string|An earlier day to add to instead of `at`, YYYY-MM-DD."}}
+    - {name: water, effect: write, origins: [agent, tap, cli, device], description: "Log plain water, kept apart from food. `undo` takes the latest one back.", params: {ml: "number|How much, in millilitres.", glasses: "number|How much, in the owner's glasses, instead of ml.", at: "string|When, RFC 3339 with offset. Default now.", undo: "boolean|true: remove the latest water entry."}}
+    - {name: entry_set, effect: write, origins: [agent, tap, cli, device], description: "Change one entry of the food log: its amount, its name or its time.", params: {id: "string!|The entry's id, as meals_day shows it.", grams: "number|A food entry's new amount in grams.", servings: "number|A meal entry's new number of servings.", kcal: "number|A named entry's new energy.", name: "string|A new name.", at: "string|A new time, RFC 3339 with offset."}}
+    - {name: entry_remove, effect: write, origins: [agent, tap, cli, device], description: "Remove one entry of the food log.", params: {id: "string!|The entry's id, as meals_day shows it."}}
+    - {name: copy, effect: write, origins: [agent, tap, cli], description: "Copy a day's entries, or one entry, onto another day at the same times. What that day already holds stays.", params: {from_day: "string|The day to copy from, YYYY-MM-DD.", entry_id: "string|One entry instead of a day.", to_day: "string|The day to copy onto. Default today.", from_hour: "integer|Only entries at or after this hour.", to_hour: "integer|Only entries at or before this hour."}}
+    - {name: dose, effect: write, origins: [agent, tap, cli, device], description: "Record that a supplement was taken: one, or every one due at a time of day.", params: {supplement_id: "string|One supplement, as meals_supplement_list gives it.", name: "string|One supplement by its name, instead of the id.", slot: "string|Every supplement due then.|morning,midday,evening,bed", day: "string|The day, YYYY-MM-DD. Default today.", undo: "boolean|true: take the record back."}}
+    - {name: trend, effect: read, description: "The weight trend: readings, the smoothed line and the weekly change.", params: {days: "integer|How many days back. Default 56."}}
+    - {name: expenditure, effect: read, description: "Energy expenditure worked out from intake and the weight trend, and whether it is still provisional.", params: {weeks: "integer|How many weeks back. Default 8."}}
+    - {name: targets_get, effect: read, description: "The daily target in force: energy, protein, carbohydrate and fat, for training and rest days.", params: {day: "string|The day, YYYY-MM-DD. Default today."}}
+    - {name: target_set, effect: write, origins: [tap, cli, device], description: "Set the daily target by hand.", params: {kcal: "number!|Energy a day.", protein_g: "number|Protein a day, g.", fat_g: "number|Fat a day, g.", training_kcal: "number|Energy on a training day.", rest_kcal: "number|Energy on a rest day.", from_day: "string|The first day it counts for. Default today."}}
+    - {name: phase_set, effect: write, origins: [tap, cli, device], description: "Start a phase with a goal weight and a rate.", params: {kind: "string!|The goal.|cut,maintain,bulk", goal_kg: "number|Goal weight, kg.", rate_pct_week: "number|Percent of body weight a week.", style: "string|coached has weekly check-ins, manual has none.|coached,manual"}}
+    - {name: settings_set, effect: write, origins: [tap, cli, device], description: "Change settings: units, diet, timezone, training days, when a day ends, the water goal and its reminders.", params: {units: "string|us (lb, in) or metric (kg, cm).|us,metric", diet: "string|What the owner does not eat.|none,pescatarian,vegetarian", tz: "string|IANA timezone.", training_days: "string|Weekdays, like mon,wed,fri.", day_end: "string|When a day of the log ends, HH:MM. Default 04:00.", water_goal_ml: "number|The day's water goal, ml.", water_remind: "boolean|The phone reminds the owner to drink when behind.", activity: "number|Activity factor, 1.2 to 2.2."}}
+    - {name: nutrients, effect: read, description: "Vitamins and minerals a day beside their recommended amounts and limits, from food and from supplements apart.", params: {window: "integer|1, 7 or 30 days. Default 30.", key: "string|Only this one, with the foods it came from."}}
+    - {name: label_lookup, effect: read, description: "Look a product's label up by its barcode. Nothing is saved.", params: {barcode: "string!|The digits, 8 to 14."}}
+    - {name: series, effect: read, share: true, description: "Daily figures of the food log over time, one value a day, for charts and comparisons.", params: {ids: "array!|The figures, as meals_metrics lists them.", from: "string|First day, YYYY-MM-DD.", to: "string|Last day, YYYY-MM-DD."}}
+    - {name: metrics, effect: read, share: true, description: "The figures meals_series offers, with their ids and units.", params: {}}
+    - {name: export, effect: read, description: "The food log as CSV or JSON.", params: {from: "string|First day. Default 30 days back.", to: "string|Last day. Default today.", format: "string|Default csv.|csv,json"}}
+    - {name: status, effect: read, description: "What the food log holds, its settings, and when the phone last synced.", params: {}}
+  resources:
+    - {noun: food, plural: foods, put: "Its figures are per 100 g, from the label or a reference, not from memory.", fields: {brand: "string|Its brand.", barcode: "string|Its barcode.", kcal: "number|Energy per 100 g.", protein: "number|Protein per 100 g.", carbs: "number|Carbohydrate per 100 g.", fat: "number|Fat per 100 g.", serving_g: "number|One serving, in grams."}}
+    - {noun: recipe, plural: saved meals, put: "A saved meal is a list of foods by grams.", fields: {items: "array|The foods, each {food_id, grams}.", servings: "number|How many portions the list makes. Default 1.", note: "string|A note to keep with it."}}
+    - {noun: supplement, plural: supplements, put: "Give the label's figures; never guess one.", fields: {brand: "string|Its brand.", per_serving: "object|What one serving holds, by nutrient key.", serving_label: "string|The label's serving, like \"2 capsules\".", slots: "array|When it is taken: morning, midday, evening, bed.", days: "string|all, training, rest, or weekdays like mon,wed,fri."}}
+
+- name: training
+  description: "The owner's gym log: workouts, sets, routines, the weekly schedule and records."
+  phone_sync: true
+  guide: |
+    training is the gym log. training_today says what is planned and done today, training_sessions lists past workouts, training_lift gives one exercise's history with its best sets.
+
+    Log a set only when the owner says they did it (training_set_log); a whole past workout goes in with training_session_add. Weights are in the owner's units unless the call says otherwise.
+
+    A routine is a plan; changing it (training_routine_put) needs the revision it started from. Suggest, and change it when the owner agrees. Runs, rides and heart rate from the watch are in health, not here.
+  tools:
+    - {name: today, effect: read, description: "Today's plan and what of it is done: the routine, its exercises, target sets and logged sets.", params: {day: "string|Another day, YYYY-MM-DD."}}
+    - {name: sessions, effect: read, description: "Past workouts, newest first: date, routine, duration, volume and records set.", params: {from: "string|First day, YYYY-MM-DD.", to: "string|Last day, YYYY-MM-DD.", limit: "integer|How many, at most 100. Default 10."}}
+    - {name: session_get, effect: read, description: "One workout in full: every exercise and set.", params: {id: "string!|The workout, as training_sessions gives it."}}
+    - {name: lift, effect: read, description: "One exercise over time: the sets of each workout, estimated one-rep maximum and records.", params: {exercise: "string!|The exercise, by name or id.", from: "string|First day, YYYY-MM-DD. Default 90 days back.", to: "string|Last day, YYYY-MM-DD. Default today."}}
+    - {name: set_log, effect: write, origins: [agent, tap, cli, device], description: "Log one set of an exercise in the workout under way, or start one.", params: {exercise: "string!|The exercise, by name or id.", weight: "number|The load, in the owner's units.", reps: "integer|Repetitions.", seconds: "integer|A timed set: how long.", rpe: "number|Effort, 1 to 10.", warmup: "boolean|true: a warm-up set."}}
+    - {name: session_add, effect: write, origins: [agent, tap, cli], description: "Add a workout that already happened, with all its sets.", params: {day: "string!|The day, YYYY-MM-DD.", routine: "string|The routine it followed.", minutes: "integer|How long it took.", sets: "array!|The sets in order, each {exercise, weight, reps}.", note: "string|A note."}}
+    - {name: session_finish, effect: write, origins: [agent, tap, cli, device], description: "Finish the workout under way.", params: {note: "string|A note.", discard: "boolean|true: throw it away instead."}}
+    - {name: schedule, effect: read, description: "The weekly schedule: which routine is due on which day.", params: {week: "string|Any day of the week wanted, YYYY-MM-DD. Default this week."}}
+    - {name: schedule_set, effect: write, origins: [agent, tap, cli], description: "Put a routine on a weekday, or make it a rest day.", params: {weekday: "string!|The weekday.|mon,tue,wed,thu,fri,sat,sun", routine: "string|The routine; left out: a rest day.", from_day: "string|The first week it counts for. Default this week."}}
+    - {name: records, effect: read, description: "Personal records, by exercise.", params: {exercise: "string|Only this one.", since: "string|Only records set since this day, YYYY-MM-DD."}}
+    - {name: volume, effect: read, description: "Sets and tonnage a week, by muscle group.", params: {weeks: "integer|How many weeks back. Default 8.", muscle: "string|Only this muscle group."}}
+    - {name: max_set, effect: write, origins: [tap, cli], description: "Set an exercise's training maximum by hand.", params: {exercise: "string!|The exercise.", weight: "number!|The training maximum, in the owner's units."}}
+    - {name: series, effect: read, share: true, description: "Daily training figures over time, one value a day, for charts and comparisons.", params: {ids: "array!|The figures, as training_metrics lists them.", from: "string|First day, YYYY-MM-DD.", to: "string|Last day, YYYY-MM-DD."}}
+    - {name: metrics, effect: read, share: true, description: "The figures training_series offers, with their ids and units.", params: {}}
+  resources:
+    - {noun: routine, plural: routines, put: "A changed routine is used from the next workout on.", fields: {exercises: "array|The exercises in order, each {exercise, sets, reps, rest_seconds}.", rev: "integer|The revision the change started from; 0 for a new one.", note: "string|A note for the owner."}}
+
+- name: health
+  description: "The owner's health records: sleep, heart, activity, body measurements, symptoms and lab results."
+  phone_sync: true
+  guide: |
+    health holds what the phone and watch recorded, and what the owner wrote down: sleep, heart rate, steps, runs, weight, blood pressure, symptoms, lab results. health_day is one day, health_metric one figure over time, health_sleep the nights.
+
+    health_measure_add writes down a reading the owner tells you (weight, blood pressure, temperature). health_note_add is for how they feel. Food and water are in meals, gym sets in training.
+
+    Say how many days a figure rests on. Give figures and changes, no diagnosis; for something worrying, say plainly that a doctor should look at it. Ranges, sharing and wiping are the owner's.
+  tools:
+    - {name: day, effect: read, description: "One day: sleep, resting heart rate, steps, workouts from the watch, measurements and notes.", params: {day: "string|The day, YYYY-MM-DD. Default today."}}
+    - {name: sleep, effect: read, description: "Nights: bedtime, wake time, hours asleep and in each stage, and the average.", params: {from: "string|First night, YYYY-MM-DD. Default 6 days before `to`.", to: "string|Last night, YYYY-MM-DD. Default today."}}
+    - {name: metric, effect: read, description: "One figure over time, with its average and change.", params: {id: "string!|The figure, as health_metrics lists it, like resting_hr or steps.", from: "string|First day, YYYY-MM-DD. Default 29 days before `to`.", to: "string|Last day, YYYY-MM-DD. Default today.", by: "string|One value per day, week or month. Default day.|day,week,month"}}
+    - {name: activity, effect: read, description: "Runs, rides, swims and walks the watch recorded: distance, pace and heart rate.", params: {kind: "string|Only this kind.|run,ride,swim,walk", from: "string|First day, YYYY-MM-DD.", to: "string|Last day, YYYY-MM-DD.", limit: "integer|How many, at most 100. Default 10."}}
+    - {name: measure_add, effect: write, origins: [agent, tap, cli, device], description: "Write down a body measurement the owner took.", params: {kind: "string!|What was measured.|weight,waist,blood_pressure,temperature,glucose", value: "number!|The reading; for blood pressure the systolic one.", value2: "number|Blood pressure: the diastolic reading.", unit: "string!|The reading's unit, like kg, lb, cm, mmHg, C.", at: "string|When, RFC 3339 with offset. Default now."}}
+    - {name: measure_remove, effect: write, origins: [agent, tap, cli], description: "Remove a measurement that was written down by mistake.", params: {id: "string!|The measurement, as health_day shows it."}}
+    - {name: note_add, effect: write, origins: [agent, tap, cli], description: "Write down how the owner feels: a symptom, an injury, a mood.", params: {text: "string!|What they said, in their words.", severity: "integer|1 to 10, when they gave one.", day: "string|The day, YYYY-MM-DD. Default today."}}
+    - {name: correlate, effect: read, description: "How two health figures move together, day by day.", params: {a: "string!|The first figure's id.", b: "string!|The second figure's id.", days: "integer|How many days back. Default 60.", lag: "integer|Compare a with b this many days later. Default 0."}}
+    - {name: labs, effect: read, description: "Lab results, newest first, with the lab's own range.", params: {test: "string|Only this test.", from: "string|First day, YYYY-MM-DD."}}
+    - {name: labs_add, effect: write, origins: [tap, cli, device], description: "Add a lab result.", params: {test: "string!|The test's name.", value: "number!|The result.", unit: "string!|Its unit.", day: "string!|The day the sample was taken, YYYY-MM-DD.", low: "number|The lab's lower limit.", high: "number|The lab's upper limit."}}
+    - {name: range_set, effect: write, origins: [tap, cli], description: "Set the owner's own range for a figure, used for its colour on the tile.", params: {id: "string!|The figure.", low: "number|The lower limit.", high: "number|The upper limit."}}
+    - {name: access_set, effect: write, origins: [tap, cli, device], description: "Switch what the agent may read of the health records.", params: {category: "string!|The kind of records.|sleep,heart,activity,body,labs,notes", allow: "boolean!|Whether the agent may read them."}}
+    - {name: wipe, effect: write, origins: [tap, cli], description: "Delete all records of a kind for good.", params: {category: "string!|The kind of records.|sleep,heart,activity,body,labs,notes", confirm: "string!|The word DELETE."}}
+    - {name: series, effect: read, share: true, description: "Daily health figures over time, one value a day, for charts and comparisons.", params: {ids: "array!|The figures, as health_metrics lists them.", from: "string|First day, YYYY-MM-DD.", to: "string|Last day, YYYY-MM-DD."}}
+    - {name: metrics, effect: read, share: true, description: "The figures health_metric and health_series offer, with their ids and units.", params: {}}
+    - {name: status, effect: read, description: "What the health records hold, by kind, and when the phone last uploaded.", params: {}}
+  resources:
+    - {noun: medication, plural: medications, put: "Doses are the owner's and their doctor's; write down what they tell you.", fields: {dose: "string|The dose, like \"10 mg\".", schedule: "string|When it is taken.", since: "string|The first day, YYYY-MM-DD.", note: "string|A note."}}
+
+- name: journal
+  description: "The owner's paper-style journal: tasks, events and notes by day, with collections and a monthly log."
+  guide: |
+    journal is where the owner keeps tasks, events and notes. journal_today is today's page, journal_find searches all pages, journal_open lists tasks not done yet.
+
+    A task the owner wants to do goes in with journal_add (kind task, with `day` when they name one). It is not a reminder: nothing rings. When they ask to be reminded at a time, that is a scheduled job. A meeting others attend belongs in the calendar, not here.
+
+    Entries have short ids like `a1b2`, shown in backquotes. To finish, move or change one, look its id up first. Never remove an entry when the owner says it is done; use journal_done.
+  tools:
+    - {name: today, effect: read, description: "Today's page: tasks, events and notes with their ids.", params: {day: "string|Another day's page, YYYY-MM-DD."}}
+    - {name: week, effect: read, description: "The pages of a week.", params: {day: "string|Any day of the week, YYYY-MM-DD. Default this week."}}
+    - {name: open, effect: read, description: "Tasks not done yet, oldest first, from every page.", params: {collection: "string|Only this collection.", tag: "string|Only this tag.", limit: "integer|How many. Default 50."}}
+    - {name: find, effect: read, description: "Search every page and collection for words.", params: {q: "string!|The words.", kind: "string|Only this kind of entry.|task,event,note", from: "string|First day, YYYY-MM-DD.", to: "string|Last day, YYYY-MM-DD.", done: "boolean|true: only finished tasks; false: only open ones."}}
+    - {name: add, effect: write, origins: [agent, tap, cli], description: "Add a task, an event or a note to a day's page or a collection.", params: {text: "string!|The entry, without a bullet.", kind: "string|Default task.|task,event,note", day: "string|The day, YYYY-MM-DD. Default today.", collection: "string|A collection instead of a day.", time: "string|An event's time, HH:MM.", priority: "boolean|true: mark it as important.", tags: "array|Tags, without #."}}
+    - {name: done, effect: write, origins: [agent, tap, cli, device], description: "Mark a task done.", params: {id: "string!|The entry's id.", undo: "boolean|true: open it again."}}
+    - {name: edit, effect: write, origins: [agent, tap, cli], description: "Change an entry's text, kind, priority or tags.", params: {id: "string!|The entry's id.", text: "string|The new text.", kind: "string|A new kind.|task,event,note", priority: "boolean|Whether it is important.", tags: "array|The new tags; they replace the old ones."}}
+    - {name: move, effect: write, origins: [agent, tap, cli], description: "Move an entry to another day or collection. The old page keeps a mark that it moved.", params: {id: "string!|The entry's id.", day: "string|The new day, YYYY-MM-DD.", collection: "string|The new collection, instead of a day."}}
+    - {name: drop, effect: write, origins: [agent, tap, cli], description: "Strike a task the owner no longer means to do.", params: {id: "string!|The entry's id.", undo: "boolean|true: take it back."}}
+    - {name: remove, effect: write, origins: [agent, tap, cli], description: "Remove an entry that was written by mistake.", params: {id: "string!|The entry's id."}}
+    - {name: month, effect: read, description: "The monthly log: events by day and the month's tasks.", params: {month: "string|The month, YYYY-MM. Default this month."}}
+    - {name: month_add, effect: write, origins: [agent, tap, cli], description: "Add a task or an event to the monthly log.", params: {text: "string!|The entry.", month: "string|The month, YYYY-MM. Default this month.", day: "integer|An event's day of the month."}}
+    - {name: future, effect: read, description: "The future log: what is planned for later months.", params: {}}
+    - {name: future_add, effect: write, origins: [agent, tap, cli], description: "Add an entry to a later month in the future log.", params: {text: "string!|The entry.", month: "string!|The month, YYYY-MM."}}
+    - {name: review, effect: read, description: "What a review needs: open tasks by age, what moved more than once, and what was finished.", params: {span: "string|Default week.|week,month"}}
+    - {name: migrate, effect: write, origins: [agent, tap, cli], description: "Move all open tasks of a day to another day.", params: {from_day: "string!|The day they are on, YYYY-MM-DD.", to_day: "string|The day they go to. Default today."}}
+    - {name: stats, effect: read, description: "How many tasks were added, finished, moved and dropped.", params: {from: "string|First day, YYYY-MM-DD.", to: "string|Last day, YYYY-MM-DD."}}
+    - {name: export, effect: read, description: "Pages as Markdown.", params: {from: "string|First day, YYYY-MM-DD.", to: "string|Last day, YYYY-MM-DD."}}
+  resources:
+    - {noun: collection, plural: collections, put: "A collection is a page of its own, like \"Books\".", fields: {note: "string|A line under its title.", archived: "boolean|true: hide it from the list."}}
+    - {noun: habit, plural: habits, put: "A habit is ticked off by day.", fields: {every: "string|How often: daily, or weekdays like mon,thu.", goal: "integer|Times a week.", archived: "boolean|true: no longer tracked."}}
+    - {noun: template, plural: page templates, put: "A template fills a new page.", fields: {body: "string|Its entries, one a line.", weekday: "string|Use it on this weekday."}}
+    - {noun: index, plural: index entries, put: "An index entry points to a page or a collection.", fields: {target: "string|The day or collection it points to.", note: "string|A note."}}
+
+- name: music
+  description: "Music in the house: what plays in which room, volume, groups, search and playlists."
+  phone_sync: false
+  timer: true
+  guide: |
+    music plays in the rooms of the house. music_now says what plays where. Rooms go by name; without one, the room that is playing is meant, and when none is, ask.
+
+    music_play takes words ("some quiet jazz") or a uri from music_search. "Louder" or "a bit quieter" is music_volume with `by`, about 5 to 10. Do not start music nobody asked for.
+  tools:
+    - {name: now, effect: read, description: "What is playing in each room, with volume, group and queue position.", params: {room: "string|Only this room."}}
+    - {name: play, effect: write, origins: [agent, tap, cli], description: "Play something in a room: words to search for, or a uri. Left out, playback goes on where it stopped.", params: {query: "string|What to play, in words.", uri: "string|Exactly this, as music_search gives it.", room: "string|The room. Default the one playing.", kind: "string|What the words name.|track,album,artist,playlist", shuffle: "boolean|true: in random order.", queue: "boolean|true: after what is playing, instead of now."}}
+    - {name: pause, effect: write, origins: [agent, tap, cli], description: "Pause a room, or every room.", params: {room: "string|The room. Default the one playing.", all: "boolean|true: every room."}}
+    - {name: skip, effect: write, origins: [agent, tap, cli], description: "Go to the next track, or the one before.", params: {room: "string|The room. Default the one playing.", back: "boolean|true: the one before."}}
+    - {name: volume, effect: write, origins: [agent, tap, cli], description: "Set a room's volume, or change it.", params: {room: "string|The room. Default the one playing.", level: "integer|The volume, 0 to 100.", by: "integer|Change it by this much; negative is quieter.", mute: "boolean|Mute or unmute."}}
+    - {name: group, effect: write, origins: [agent, tap, cli], description: "Play the same in several rooms.", params: {rooms: "array!|The rooms; the first one's music goes on in all.", ungroup: "boolean|true: take them apart."}}
+    - {name: search, effect: read, description: "Search the music catalogue.", params: {q: "string!|The words.", kind: "string|Only this kind.|track,album,artist,playlist", limit: "integer|How many, at most 50. Default 10."}}
+    - {name: queue, effect: read, description: "What plays next in a room.", params: {room: "string|The room. Default the one playing.", limit: "integer|How many. Default 20."}}
+    - {name: like, effect: write, origins: [agent, tap, cli], description: "Save the track that is playing, or the one given, to the library.", params: {uri: "string|The track. Default the one playing.", undo: "boolean|true: take it out again."}}
+    - {name: history, effect: read, description: "What was played lately.", params: {limit: "integer|How many. Default 20.", room: "string|Only this room."}}
+    - {name: top, effect: read, description: "The owner's most played tracks or artists.", params: {kind: "string|Default tracks.|tracks,artists", span: "string|Default month.|month,half_year,all"}}
+    - {name: sleep, effect: write, origins: [agent, tap, cli], description: "Stop a room's music after some minutes.", params: {room: "string|The room. Default the one playing.", minutes: "integer!|After how long; 0 cancels it."}}
+  resources:
+    - {noun: playlist, plural: playlists, put: "Tracks are added at the end.", fields: {tracks: "array|Track uris to add.", remove_tracks: "array|Track uris to take out.", description: "string|What it is for.", public: "boolean|true: others can find it."}}
+    - {noun: preset, plural: room presets, put: "A preset is a set of rooms with volumes and something to play.", fields: {rooms: "array|The rooms, each {room, volume}.", uri: "string|What it plays.", shuffle: "boolean|true: in random order."}}
+    - {noun: alarm, plural: music alarms, put: "A music alarm wakes a room with music; it is not a reminder.", fields: {room: "string|The room.", time: "string|When, HH:MM.", days: "string|Weekdays like mon,tue, or once.", uri: "string|What it plays.", enabled: "boolean|Whether it is on."}}
+
+- name: board
+  description: "The split-flap board in the hallway: what it shows now, messages, schedules and quiet hours."
+  guide: |
+    board is a physical split-flap display that everyone in the house sees: 6 lines of 22 characters. board_show puts text on it now; it stays until something replaces it or `minutes` have passed. Only capitals, digits and simple punctuation can be shown.
+
+    Write to it only when the owner asks for the board. Keep private matters off it. board_preview shows how a text would break into lines.
+  tools:
+    - {name: now, effect: read, description: "What the board shows now, and until when.", params: {}}
+    - {name: show, effect: write, origins: [agent, tap, cli], description: "Show a message on the board now.", params: {text: "string!|The message, at most 132 characters.", align: "string|Default center.|left,center", minutes: "integer|Take it down after so many minutes. Default: it stays.", force: "boolean|true: also in quiet hours."}}
+    - {name: preview, effect: read, description: "How a text would look on the board, without showing it.", params: {text: "string!|The message.", align: "string|Default center.|left,center"}}
+    - {name: clear, effect: write, origins: [agent, tap, cli], description: "Clear the board, or go back to what it showed before.", params: {restore: "boolean|true: bring the message before back."}}
+    - {name: history, effect: read, description: "Earlier messages, newest first.", params: {limit: "integer|How many. Default 10."}}
+    - {name: quiet_set, effect: write, origins: [tap, cli], description: "Set the hours the board stays still.", params: {from: "string!|When they start, HH:MM.", to: "string!|When they end, HH:MM."}}
+    - {name: countdown, effect: write, origins: [agent, tap, cli], description: "Show the days left until a date, updated each morning.", params: {title: "string!|What it counts down to.", day: "string!|The date, YYYY-MM-DD.", stop: "boolean|true: stop it."}}
+  resources:
+    - {noun: message, plural: saved messages, put: "A saved message can be shown again by its name.", fields: {text: "string|The message.", align: "string|left or center."}}
+    - {noun: slot, plural: scheduled messages, put: "A slot shows a message at a time of day.", fields: {text: "string|The message.", time: "string|When, HH:MM.", days: "string|Weekdays like mon,fri. Default every day.", minutes: "integer|For how long."}}
+    - {noun: source, plural: feeds, put: "A feed is something the board shows by itself, like the weather.", fields: {kind: "string|What it shows: weather, calendar, music or quote.", every_minutes: "integer|How often it is refreshed.", enabled: "boolean|Whether it is on."}}
+
+- name: power
+  description: "Electricity at home: solar production, use, battery and what goes to and from the grid."
+  timer: true
+  guide: |
+    power reads the solar inverter. power_now is this moment in watts, power_day one day in kilowatt-hours, power_range several days. It cannot switch anything.
+  tools:
+    - {name: now, effect: read, description: "Production, use, battery level and grid flow at this moment.", params: {}}
+    - {name: day, effect: read, description: "One day's energy: produced, used, stored, bought and sold.", params: {day: "string|The day, YYYY-MM-DD. Default today."}}
+    - {name: range, effect: read, description: "Energy for each day or month of a range.", params: {from: "string!|First day, YYYY-MM-DD.", to: "string|Last day, YYYY-MM-DD. Default today.", by: "string|Default day.|day,month"}}
+    - {name: devices, effect: read, description: "The inverter's panels and their state.", params: {}}
+
+- name: radar
+  description: "Rain radar around home: the current picture, a loop and rain in the next hour."
+  timer: true
+  guide: |
+    radar is for rain close by and soon: radar_nowcast says whether rain reaches home within the next hour, radar_show puts the loop on the screen. For tomorrow, temperatures or wind use weather.
+  tools:
+    - {name: nowcast, effect: read, description: "Rain at home in the next 60 minutes, in steps of 10.", params: {}}
+    - {name: show, effect: write, origins: [agent, tap, cli], description: "Put the radar loop on the owner's screen.", params: {hours: "integer|How far back the loop goes, 1 to 6. Default 2.", zoom: "string|Default region.|home,region,country"}}
+    - {name: station, effect: read, description: "The radar station in use and the age of its picture.", params: {}}
+
+- name: weather
+  description: "Weather at home or elsewhere: now, by the hour, by the day, warnings and tides."
+  timer: true
+  guide: |
+    weather gives forecasts: weather_now, weather_hourly for the next two days, weather_daily for ten. Without `place` it is home. Rain within the hour is better answered by radar_nowcast.
+  tools:
+    - {name: now, effect: read, description: "Temperature, wind, humidity and sky at this moment.", params: {place: "string|A town. Default home."}}
+    - {name: hourly, effect: read, description: "The forecast by the hour.", params: {place: "string|A town. Default home.", hours: "integer|How many hours, at most 48. Default 24."}}
+    - {name: daily, effect: read, description: "The forecast by the day: high, low, rain and wind.", params: {place: "string|A town. Default home.", days: "integer|How many days, at most 10. Default 7."}}
+    - {name: warnings, effect: read, description: "Official weather warnings in force.", params: {place: "string|A town. Default home."}}
+    - {name: tides, effect: read, description: "High and low tides.", params: {day: "string|The day, YYYY-MM-DD. Default today."}}

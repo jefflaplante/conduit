@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"strings"
 
+	"conduit/internal/agent"
 	"conduit/internal/config"
 	"conduit/internal/datadir"
 	"conduit/internal/hoststat"
@@ -34,8 +35,8 @@ func loadPlugins(cfg *config.Config, reg *tools.Registry, logger *slog.Logger) [
 	return ps
 }
 
-// allPluginTools is every plugin's tools, and SeriesJoin when a plugin
-// offers series.
+// allPluginTools is every plugin's tools, SeriesJoin when a plugin offers
+// series, and Plugin when an entry has on_demand.
 func allPluginTools(ps []*plugins.Plugin) []types.Tool {
 	var ts []types.Tool
 	for _, p := range ps {
@@ -43,6 +44,9 @@ func allPluginTools(ps []*plugins.Plugin) []types.Tool {
 	}
 	if join, ok := plugins.NewSeriesJoin(ps); ok {
 		ts = append(ts, join)
+	}
+	if od, ok := plugins.NewOnDemand(ps); ok {
+		ts = append(ts, od)
 	}
 	return ts
 }
@@ -122,6 +126,12 @@ func (g *Gateway) pluginsCheck() (hoststat.Check, bool) {
 	}
 	c := hoststat.Check{Name: "plugins", State: hoststat.OK,
 		Detail: fmt.Sprintf("%d of %d loaded", loaded, enabled)}
+	if g.tools != nil {
+		if n := len([]rune(pluginGuide(ps, g.tools))); n > agent.PluginGuideMaxChars {
+			c.State = hoststat.Warn
+			c.Detail += fmt.Sprintf("; the plugins' guides have %d characters and the prompt takes %d: the last ones are cut", n, agent.PluginGuideMaxChars)
+		}
+	}
 	if len(failed) > 0 {
 		c.State = hoststat.Warn
 		c.Detail += "; not loaded: " + strings.Join(failed, ", ")

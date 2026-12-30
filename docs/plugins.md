@@ -104,6 +104,7 @@ prints it and exits non-zero when a plugin did not load.
 | `dir` | the executable's directory | Working directory. |
 | `timeout_seconds` | 30 | Bound on one call, at most 300. `manifest` is bounded at 10 s. |
 | `tools` | all | Register only these of the plugin's tools. Naming one the plugin does not declare fails the load. |
+| `on_demand` | false | Name this plugin's tools in the one tool `Plugin` instead of listing each with its parameters in every request (see What the model is sent). |
 | `trusted_output` | false | Skip the untrusted-content envelope around results (see Security). |
 | `tiles` | none | Views to show as home tiles, at most 16 (see Home tiles). Each must be a view the manifest declares. |
 | `page` | first page | The name of the home page the tiles are put on, in the order of `tiles`. The page is made when it is missing. |
@@ -233,8 +234,38 @@ argument fields so that model typos are reported rather than dropped.
 | `sign_in` | optional; names the tool that signs a member in to an outside service from their chat ("Signing in from a chat"). A write tool whose only origin is `cli`, not shared |
 
 Text fields may not contain control characters other than newline and tab.
-The registered tool is `<plugin>_<tool>` with the description suffixed
-`(<plugin> plugin)`.
+The registered tool is `<plugin>_<tool>`.
+
+### What the model is sent
+
+Every request to the model carries every tool's name, description and
+parameters, and every plugin's guide. That text is read again whenever the
+provider's cache is cold, and the more of it there is, the harder the right
+tool is to find. So:
+
+- **A tool that lists neither `agent` nor `tap` in its `origins` is not
+  sent**, nor offered over MCP: an upload, a timer's round, a step of a merge
+  between devices. It stays registered. Give such tools `origins`.
+- `"additionalProperties": false` is taken off the schema on the way to the
+  model; the plugin still refuses unknown fields itself.
+- **The guides share 12,000 characters.** They are put in one after another by
+  plugin name and what does not fit is cut, so the last plugins lose theirs.
+  The `plugins` check of `GET /api/status` warns when that happens. Say each
+  thing once, in the parameter it belongs to when it has one; the guide is
+  for choosing between tools and for rules that span them.
+- **`"on_demand": true`** in an entry goes further: the plugin's tools are
+  named in the description of one tool, `Plugin`, and their parameters are
+  left out. The model asks for them (`{"action": "describe", "tools":
+  ["acme_add"]}`) and calls through it (`{"action": "call", "tool":
+  "acme_add", "args": {…}}`). The guide stays in the prompt. A call is turned
+  into one of the named tool before anything else sees it, so the tool
+  policy, approvals, the untrusted envelope and what clients show are the
+  same as for a listed tool; a call with missing or unknown arguments is not
+  made and is answered with the parameters. Chains, the Code tool, taps, MCP
+  and household members are not affected. The price is a round trip the first
+  time a tool is used in a conversation. The list of tools never changes
+  during a conversation, on purpose: adding one later would lose the cached
+  prefix. Measure before switching it on (`docs/prompt-eval.md`).
 
 ### `call <tool>`
 
@@ -283,7 +314,8 @@ leave out `device` fails the load.
 
 The agent may still ask for an owner's tool: one whose `origins` leave out
 `agent` but list `tap` or `cli`. Its description tells the model that each
-call needs the owner's approval. When the agent calls it, nothing runs: the
+call needs the owner's approval. (One that lists neither `agent` nor `tap`
+is not offered to the model at all, see What the model is sent.) When the agent calls it, nothing runs: the
 gateway freezes the call (tool and arguments) and sends the owner an
 approval prompt, as it does for the Home tool's `act`
 (internal/tools/approvalgate, approval kind `plugin.call`). The model is
