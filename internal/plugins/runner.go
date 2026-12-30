@@ -9,8 +9,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
+	"conduit/internal/activity"
 	"conduit/internal/config"
 	"conduit/internal/procutil"
 	"conduit/internal/redact"
@@ -71,6 +73,31 @@ const EnvMember = "CONDUIT_PLUGIN_MEMBER"
 // inherits: nothing that says who the owner is or where their files are.
 var memberPassEnv = []string{"PATH", "LANG", "LC_ALL", "TZ"}
 
+// EnvControlSocket names the gateway's control socket to a plugin that is
+// the gateway's own binary (`conduit top plugin`). Others are not told.
+const EnvControlSocket = "CONDUIT_CONTROL_SOCKET"
+
+var controlSocket atomic.Value
+
+// SetControlSocket records this process's control socket, "" = none.
+func SetControlSocket(path string) { controlSocket.Store(path) }
+
+// ownBinary reports whether path is the running program. An upgrade may
+// replace the file under a running gateway, so an equal path is enough.
+func ownBinary(path string) bool {
+	self, err := os.Executable()
+	if err != nil {
+		return false
+	}
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		path = real
+	}
+	if real, err := filepath.EvalSymlinks(self); err == nil {
+		self = real
+	}
+	return filepath.Clean(path) == filepath.Clean(self)
+}
+
 // checkExecutable refuses a path that is not a regular executable file, or
 // that someone other than its owner may write: whoever can replace the file
 // can run code as the gateway.
@@ -113,6 +140,9 @@ func (r *runner) env() []string {
 		// A program that falls back to a place under the home directory
 		// stays inside the member's own.
 		out = append(out, EnvMember+"="+r.member, "HOME="+r.dataDir, "TMPDIR="+r.tmpDir)
+	} else if sock, _ := controlSocket.Load().(string); sock != "" && ownBinary(r.entry.Path) {
+		// Never for a member: the socket shows and stops everything.
+		out = append(out, EnvControlSocket+"="+sock)
 	}
 	return append(out,
 		"CONDUIT_PLUGIN="+r.entry.Name,
@@ -156,7 +186,7 @@ func (r *runner) run(ctx context.Context, timeout time.Duration, stdin []byte, l
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	procutil.ConfigureGroupKill(cmd, 0, 0)
 
-	err := cmd.Run()
+	err := activity.Run(ctx, cmd, "plugin "+r.entry.Name)
 	if err != nil && procutil.IsWaitDelayOnly(err) && ctx.Err() == nil {
 		err = nil
 	}

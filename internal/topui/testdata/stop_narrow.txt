@@ -1,0 +1,24 @@
+ conduit top  gateway  up 3d 04:12                               18:42:07  live
+ CPU   [|||||||                  23.1%]  Tok/s [|||||||||||||||||||||    102.0]
+ Mem   [||||||||||||          5.9G/16G]  Slots [||||||||||||||| 4/4  1 waiting]
+ Self  [||                    214M+77M]  Model [|||||||||||||||||||||| 71G/96G]
+ ▇▇▆▆▅▄▄▃▂▂▁▁   ▁▁▂▂▃▄▄▅▆▆▇▇█████▇▇▆▅▅▄▃▂▂▁▁▁  ▁▁▁▂▃▃▄▅▅▆▇▇█████▇▇▆▆▅▄▃▃▂▁▁▁
+ ██████████████████████████████████████████████████████████████████████████████
+
+  ┌── Stop this turn? ───────────────────────────────────────────────────────┐
+ S│                                                                          │
+ M│  Main and 1 sub-agent stop now.                                          │
+ └│  The part of the reply already written is not saved.                     │
+ T│  1 message waiting behind it will not run either.                        │
+ (│                                                                          │
+ s│   y  Stop all     n  Keep running                                        │
+ G│                                                                          │
+ M└──────────────────────────────────────────────────────────────────────────┘
+ Finished ─────────────────────────────────────────────────────────────────────
+ Main                   done           43.9   18%     0:31  How large are the…
+ Telegram               failed                        2:00  Summarise the wee…
+
+
+
+
+ y  Stop  n  Keep running

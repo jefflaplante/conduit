@@ -1,0 +1,36 @@
+ conduit top  gateway  v0.48.0  up 3d 04:12                                                    18:42:07  every 1s  live
+
+ CPU   [|||||||||||                      23.1% of 8 cores]    Tok/s [||||||||||||||||||||||||||||||| 102.0  peak 148.0]
+ Mem   [|||||||||||||||||||                      5.9G/16G]    Slots [|||||||||||||||||||||||||||||||||| 4/4  1 waiting]
+ Disk  [|||||||||||||                            61G/234G]    Model [||||||||||||||||||||||||||||||||||||      71G/96G]
+ Conduit 214M resident, +77M in 4 child processes             First token 0.9s p50  4.1s p95
+ Load    0.84 0.71 0.66   Clients 5                           Cache       91% of input, 1h   Errors 2 of 218 calls, 1h
+
+  1 Turns 7   2 Processes 5   3 Models 3   4 Plugins 4   5 Services
+ MODEL                SERVER         NOW  AVG 1H  PREFILL   TTFT  SLOTS  CALLS  IN 1H  OUT 1H  CACHE  ERR  LOADED
+ GLM-Flash            studio       102.0    43.7    1,240   0.9s    4/4    164   5.2M   71.0k    92%    0  59G
+ Small-9B             studio                87.9    3,910   0.3s    4/4     48   470k   11.0k    84%    0  9.8G, 12:00
+ big-model            acme                  38.2            2.4s    0/5      6   210k   4,000    71%    2
+
+ studio oMLX 0.8.9 ────────────────────────────────────────────────────────────────────────────────────────────────────
+ REQUEST     SESSION                        STAGE    PROGRESS                                  TOKENS    TOK/S  ELAPSED
+ 7f31aa      Main                           write    [|||                         ]               464     41.8     0:11
+ 7f35cc      Telegram                       read     [|||||||||||||||||           ]    23.8k of 38.4k    1,240     0:19
+ 7f36dd      (member)                       write                                                 188     24.0     0:08
+ 9900ee      not Conduit's                  wait     [                            ]          0 of 900              0:01
+
+ Output tok/s, last hour, all models ──────────────────────────────────────────────────────────────────────────────────
+ 100.0 ▇▅▂                        ▂▅▇██▆▄                        ▁▄▆██▇▅▂                        ▃▅▇██▆▃
+       ███▇▂                    ▁▆████████▄                     ▄████████▆▁                    ▂▇████████▃
+       █████▅                  ▄███████████▇▂                 ▂▇███████████▄                  ▅███████████▆▁
+       ██████▇▂              ▁▇██████████████▄               ▄██████████████▆▁              ▂███████████████▃
+       ████████▄            ▃█████████████████▆▁           ▁▆█████████████████▃            ▄█████████████████▅
+     0 █████████▆▂        ▁▆████████████████████▄         ▄████████████████████▆▁        ▂▇████████████████████▃
+       17:46                                                                                                     18:42
+
+
+
+
+
+ NOW adds up the running requests, AVG 1H is one request's speed. LOADED shows memory and the time until it is freed.
+ 1-5  View  /  Filter  s  Sort  t  Tree  Enter  Details  x  Stop turn  p  Pause  ?  Help  q  Quit

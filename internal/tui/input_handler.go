@@ -149,6 +149,9 @@ func (m *Model) handleKeyMsg(msg tea.KeyMsg) (tea.Cmd, bool) {
 		if text == ConfigCommand {
 			return m.openConfigEditor(), true
 		}
+		if text == TopCommand {
+			return m.openTop(), true
+		}
 
 		s := m.activeSession()
 		if s == nil {
@@ -276,6 +279,7 @@ func (m *Model) handleKeyMsg(msg tea.KeyMsg) (tea.Cmd, bool) {
 						"/topic [slug|home|park|close|...] - List/switch/manage topics\n"+
 						"/home - Back to the home session\n"+
 						"/config - Edit the gateway configuration (SSH TUI)\n"+
+						"/top - Live monitor: turns, processes, models (SSH TUI)\n"+
 						"/quit, /exit - Exit TUI\n\n"+
 						"Shell Escape (! prefix):\n"+
 						"! <cmd> - Execute shell command (tracks cwd)\n"+

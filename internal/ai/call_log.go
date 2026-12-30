@@ -16,6 +16,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"conduit/internal/activity"
 	"conduit/internal/config"
 	"conduit/internal/datadir"
 	"conduit/internal/logging"
@@ -492,8 +493,9 @@ func WithSideCallLabel(ctx context.Context, label string) context.Context {
 type callObs struct {
 	streaming  bool
 	start      time.Time
-	firstDelta atomic.Int64  // unix nanos, 0 = none yet
-	queueWait  time.Duration // set by acquireProviderSlotObserved
+	firstDelta atomic.Int64   // unix nanos, 0 = none yet
+	queueWait  time.Duration  // set by acquireProviderSlotObserved
+	act        *activity.Call // the call as `conduit top` sees it (activity.go)
 }
 
 // stream marks the attempt as streaming and wraps cb to time the first

@@ -9,6 +9,7 @@ import (
 
 	"conduit/internal/configui"
 	"conduit/internal/protocol"
+	"conduit/internal/topui"
 )
 
 // ShellSecurityConfig holds shell escape security settings for the TUI
@@ -94,6 +95,8 @@ type Model struct {
 
 	// configEditor is the open /config screen; nil = the chat shows.
 	configEditor *configui.Model
+	// top is the open /top screen.
+	top *topui.Model
 }
 
 // NewModel creates the root TUI model
@@ -285,6 +288,9 @@ func (m Model) View() string {
 	}
 	if m.configEditor != nil {
 		return m.configEditor.View()
+	}
+	if m.top != nil {
+		return m.top.View()
 	}
 
 	var sections []string

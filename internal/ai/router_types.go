@@ -88,6 +88,9 @@ type GenerateResponse struct {
 	// Reasoning is the model's thinking, kept to be sent back with the
 	// results of this response's tool calls (reasoning.go).
 	Reasoning *Reasoning `json:"-"`
+	// Timing is what the server measured itself, zero when it says nothing
+	// (openai_timing.go). Not part of Usage: usages are summed and stored.
+	Timing CallTiming `json:"-"`
 }
 
 // ChatMessage represents a message in a conversation

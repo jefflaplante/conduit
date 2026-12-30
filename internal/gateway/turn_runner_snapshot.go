@@ -5,6 +5,9 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"conduit/internal/activity"
+	"conduit/internal/principal"
 )
 
 // TurnOutcome is how a turn in flight during a shutdown drain ended
@@ -71,6 +74,12 @@ type turnState struct {
 	// noticed: the sender was told the message is queued. Only the turn's
 	// own goroutine uses it.
 	noticed bool
+	// live is the turn's record in internal/activity, nil until it runs.
+	live *activity.Turn
+	// ranAt is when the turn left the queue; principal who it acts for,
+	// "" until it was admitted.
+	ranAt     time.Time
+	principal principal.Principal
 }
 
 const turnPreviewMax = 120

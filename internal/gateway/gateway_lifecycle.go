@@ -103,6 +103,9 @@ func (g *Gateway) buildHTTPServer() *http.Server {
 	mux.Handle("/api/status", ownerOnly(http.HandlerFunc(g.handleStatus)))
 	// Housekeeping report (housekeeping.go): store sizes, last runs,
 	// warnings; ?summary=1 for a tile.
+	// Live turns, processes and models (top_api.go).
+	mux.Handle("/api/top", ownerOnly(http.HandlerFunc(g.handleTop)))
+	mux.Handle("/api/top/stop", ownerOnly(http.HandlerFunc(g.handleTopStop)))
 	mux.Handle("/api/housekeeping", ownerOnly(http.HandlerFunc(g.handleHousekeeping)))
 	// Member tokens never run test turns (multi-user design 2.2 row 53).
 	mux.Handle("/api/test/message", protect(g.refuseMemberTokens(
@@ -230,6 +233,7 @@ func (g *Gateway) startSSHServer(ctx context.Context) {
 				Turns:        g.turns(), // conduit-31jg.35: shared turn pipeline
 				ConfigEditor: g.ConfigEditor(),
 				TopicCommand: g.directTopicCommand,
+				Top:          topSource{g, sshUser},
 			})
 		},
 	}
@@ -506,6 +510,8 @@ func (g *Gateway) Start(ctx context.Context) error {
 	g.memberPlugins.startTimers(g.lifecycleCtx())
 	// Members' reminders and scheduled tasks (member_reminders.go).
 	g.startMemberReminders(g.lifecycleCtx())
+	// The figures behind `conduit top` (top_service.go).
+	g.startTop(g.lifecycleCtx())
 	if schedulerReady && g.surface != nil {
 		if err := g.surface.ReconcileRefresh(); err != nil {
 			g.logger.Warn("home tile refresh jobs not fully restored", "error", err)

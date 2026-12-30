@@ -1,0 +1,32 @@
+ conduit top  gateway  v0.48.0  up 3d 04:12                                                    18:42:07  every 1s  live
+
+ CPU   [|||||||||||                      23.1% of 8 cores]    Tok/s [||||||||||||||||||||||||||||||| 102.0  peak 148.0]
+ Mem   [|||||||||||||||||||                      5.9G/16G]    Slots [|||||||||||||||||||||||||||||||||| 4/4  1 waiting]
+ Disk  [|||||||||||||                            61G/234G]    Model [||||||||||||||||||||||||||||||||||||      71G/96G]
+ Conduit 214┌── Main  app, 0:19, WRITE ────────────────────────────────────────────────────────────────────┐
+ Load    0.8│                                                                                              │ calls, 1h
+            │  Request     Compare the two backup plans and pick one                                       │
+ Output  ▃▄▅│  Model       studio/GLM-Flash                                                                │ s
+ tok/s   ███│  Context     38.1k tokens of 200k, 19%                                                       │.0
+            │  Tokens      38.1k in (35.0k from the cache), 612 out, 1 finished call                       │
+  1 Turns 7 │  Started┌── Stop this turn? ───────────────────────────────────────────────────────┐         │
+ SESSION    │  Session│                                                                          │         │
+ Main       │  Turn   │  Main and 1 sub-agent stop now.                                          │         │backup pl…
+ └─ release-│  Sub-age│  The part of the reply already written is not saved.                     │         │hanges si…
+ Telegram   │         │  1 message waiting behind it will not run either.                        │         │ch camera…
+ (member)   │  Step   │                                                                          │   Time  │member's …
+ system-tile│  GLM-Fla│   y  Stop all     n  Keep running                                        │   3.4s  │em tile
+ Garden plan│    Read │                                                                          │   0.1s  │eds to th…
+ Main       │    Sessi└──────────────────────────────────────────────────────────────────────────┘   0.1s  │ce does i…
+ Finished ──│  GLM-Flash, writing now                                            464       41.8       11s  │───────────
+ Main       │                                                                                              │e nightly…
+ Telegram   │                                                                                              │ek 日本語…
+            │                                                                                              │
+            │                                                                                              │
+            └──────────────────────────────────────────────────────────────────────────────────────────────┘
+
+
+
+
+ TOK/S is one request's speed now, ~ when worked out from bytes received; on finished rows, the average.
+ y  Stop  n  Keep running

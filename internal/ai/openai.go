@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"conduit/internal/activity"
 	"conduit/internal/config"
 	"conduit/internal/httpsafe"
 )
@@ -280,6 +281,7 @@ func (o *OpenAIProvider) GenerateResponse(ctx context.Context, req *GenerateRequ
 		Usage:        usage,
 		FinishReason: finishReason,
 		Reasoning:    reasoning,
+		Timing:       responseTiming(openaiResp),
 	}, nil
 }
 
@@ -320,7 +322,9 @@ func (o *OpenAIProvider) GenerateResponseStreaming(ctx context.Context, req *Gen
 	}
 	defer resp.Body.Close()
 
-	return o.parseOpenAISSEStream(resp.Body, model, onDelta)
+	act := activity.CallFrom(ctx)
+	act.SetRequestID(resp.Header.Get(omlxRequestIDHeader))
+	return o.readOpenAISSEStream(resp.Body, model, onDelta, act)
 }
 
 // parseOpenAISSEStream parses OpenAI-format Server-Sent Events.
@@ -328,6 +332,12 @@ func (o *OpenAIProvider) GenerateResponseStreaming(ctx context.Context, req *Gen
 // Tool calls: incremental by index via delta.tool_calls[].function.{name,arguments}
 // Done: data: [DONE]
 func (o *OpenAIProvider) parseOpenAISSEStream(body io.Reader, model string, onDelta StreamCallback) (*GenerateResponse, error) {
+	return o.readOpenAISSEStream(body, model, onDelta, nil)
+}
+
+// readOpenAISSEStream is parseOpenAISSEStream that also counts what arrives
+// on act (nil for nobody).
+func (o *OpenAIProvider) readOpenAISSEStream(body io.Reader, model string, onDelta StreamCallback, act *activity.Call) (*GenerateResponse, error) {
 	scanner := bufio.NewScanner(body)
 	// oMLX sends a finished tool call as one line, so a Write of a large
 	// file passes the scanner's 64 KiB default.
@@ -345,6 +355,7 @@ func (o *OpenAIProvider) parseOpenAISSEStream(body io.Reader, model string, onDe
 		}
 	}
 	var usage Usage
+	var timing CallTiming
 	var finishReason string // bd-1k3o: captured from the terminal chunk's choice.finish_reason
 
 	// Tool calls are assembled incrementally by index
@@ -392,6 +403,7 @@ func (o *OpenAIProvider) parseOpenAISSEStream(body io.Reader, model string, onDe
 		// Extract usage from chunk (sent when stream_options.include_usage is true)
 		if usageObj, ok := chunk["usage"].(map[string]interface{}); ok {
 			usage = parseUsageMap(usageObj)
+			timing = parseUsageTiming(usageObj)
 		}
 
 		choices, ok := chunk["choices"].([]interface{})
@@ -414,6 +426,8 @@ func (o *OpenAIProvider) parseOpenAISSEStream(body io.Reader, model string, onDe
 		if !ok {
 			continue
 		}
+
+		countOpenAIDelta(act, delta)
 
 		// Text content delta
 		emit(thinking.read(delta))
@@ -488,6 +502,7 @@ func (o *OpenAIProvider) parseOpenAISSEStream(body io.Reader, model string, onDe
 		Usage:        usage,
 		FinishReason: finishReason,
 		Reasoning:    thinking.result(o.name, model),
+		Timing:       timing,
 	}, nil
 }
 

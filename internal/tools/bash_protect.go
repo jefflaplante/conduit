@@ -387,6 +387,11 @@ func configAcceptDenial(command string) string {
 			return "`conduit " + c + "` reaches or changes the owner's phones and only the owner may run it"
 		}
 	}
+	// The Aegis page's stop button is this command (docs/top.md). The
+	// agent stops sub-agents with its own tool and nobody else's turn.
+	if strings.Contains(words, " top plugin call stop_turn ") {
+		return "`conduit top plugin call stop_turn` stops a turn and only the owner may ask for it"
+	}
 	// Moving install files aside (or back) is the owner's step; the dry
 	// runs are not refused.
 	for _, c := range []string{"install quarantine", "install restore"} {

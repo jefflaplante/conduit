@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"conduit/internal/activity"
 	"conduit/internal/httpsafe"
 )
 
@@ -283,7 +284,7 @@ func (a *AnthropicProvider) streamMessagesWithRetry(ctx context.Context, body []
 			continue
 		}
 
-		result, streamErr := a.parseSSEStream(resp.Body, tracked)
+		result, streamErr := a.readSSEStream(resp.Body, tracked, activity.CallFrom(ctx))
 		resp.Body.Close()
 		if streamErr == nil {
 			return result, nil

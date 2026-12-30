@@ -102,6 +102,11 @@ func loadPluginsConfig() (config.PluginsConfig, string, error) {
 	if dd, err := datadir.New(cfg.DataDir); err == nil {
 		root = dd.Root()
 	}
+	// A plugin that is this binary (`conduit top plugin`) asks the running
+	// gateway, whose socket the gateway would have named.
+	if sock, err := findControlSocket(controlSocketCandidates()); err == nil {
+		plugins.SetControlSocket(sock)
+	}
 	return cfg.Plugins, root, nil
 }
 

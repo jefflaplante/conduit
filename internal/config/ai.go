@@ -138,9 +138,10 @@ type ThinkingConfig struct {
 // ProviderConfig contains settings for a specific AI provider
 type ProviderConfig struct {
 	Name           string               `json:"name"`
-	Type           string               `json:"type"`                         // "anthropic", "openai", "ollama", "claude-code", etc.
-	APIKey         string               `json:"api_key,omitempty" cfg:"env"`  // Legacy API key
-	BaseURL        string               `json:"base_url,omitempty" cfg:"env"` // Custom API base URL (for local/compatible servers)
+	Type           string               `json:"type"`                              // "anthropic", "openai", "ollama", "claude-code", etc.
+	APIKey         string               `json:"api_key,omitempty" cfg:"env"`       // Legacy API key
+	AdminAPIKey    string               `json:"admin_api_key,omitempty" cfg:"env"` // A self-hosted oMLX server's main key, for the live request figures of conduit top; empty = api_key. Never used for model calls
+	BaseURL        string               `json:"base_url,omitempty" cfg:"env"`      // Custom API base URL (for local/compatible servers)
 	Model          string               `json:"model"`
 	Auth           *AuthConfig          `json:"auth,omitempty"`            // OAuth configuration
 	ContextWindow  int                  `json:"context_window,omitempty"`  // Override context window size (tokens); 0 = auto-detect from model name

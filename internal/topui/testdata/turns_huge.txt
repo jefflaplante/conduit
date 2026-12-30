@@ -1,0 +1,50 @@
+ conduit top  gateway  v0.48.0  up 3d 04:12                                                                                                                                    18:42:07  every 1s  live
+
+ CPU   [||||||||||||||||||||                                                     23.1% of 8 cores]    Tok/s [|||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||           102.0  peak 148.0]
+ Mem   [||||||||||||||||||||||||||||||||||                                               5.9G/16G]    Slots [|||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||| 4/4  1 waiting]
+ Disk  [|||||||||||||||||||||||                                                          61G/234G]    Model [||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||                71G/96G]
+ Conduit 214M resident, +77M in 4 child processes                                                     First token 0.9s p50  4.1s p95
+ Load    0.84 0.71 0.66   Clients 5                                                                   Cache       91% of input, 1h   Errors 2 of 218 calls, 1h
+
+ Output  ▄▅▆▆▇▇█████▇▇▆▅▅▄▃▃▂▁▁▁  ▁▁▁▂▂▃▄▅▅▆▇▇█████▇▇▆▆▅▄▄▃▂▂▁▁   ▁▁▂▂▃▄▄▅▆▆▇▇█████▇▇▆▅▅▄▃▂▂▁▁▁  ▁▁▁▂▃▃▄▅▅▆▇▇█████▇▇▆▆▅▄▃▃▂▁▁▁     last 120 s
+ tok/s   ████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████  now 102.0
+
+  1 Turns 7   2 Processes 5   3 Models 3   4 Plugins 4   5 Services
+ SESSION                       KIND  MODEL                      STATE         TOK/S     IN    OUT   CTX     TIME  REQUEST
+ Main                          app   GLM-Flash                  WRITE          41.8  38.1k    612   19%     0:19  Compare the two backup plans and pick one
+ └─ release-notes              sub   GLM-Flash                  WRITE         ~36.2           434   31%     0:15  Collect merged changes since the last tag
+ Telegram                      chat  GLM-Flash                  READ 62%                            19%     0:19  What did the porch camera see today?
+ (member)                      app   GLM-Flash                  THINK          24.0           188    6%     0:08  hidden: another member's turn
+ system-tile                   cron  GLM-Flash                  TOOL Bash            22.0k     96   11%     0:07  Refresh the system tile
+ Garden plan                   app   GLM-Flash                  WAIT slot                                   0:03  Add the raised beds to the plan
+ Main                          app                              queued                                      0:01  And how much space does it need?
+ Finished ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Main                          app   GLM-Flash                  done           43.9  36.9k  1,120   18%     0:31  How large are the nightly backups?
+ Telegram                      chat  big-model                  failed                                      2:00  Summarise the week 日本語 ✅ and then some more words to cut
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ TOK/S is one request's speed now, ~ when worked out from bytes received; on finished rows, the average.
+ 1-5  View  /  Filter  s  Sort  t  Tree  Enter  Details  x  Stop turn  p  Pause  ?  Help  q  Quit

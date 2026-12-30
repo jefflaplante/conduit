@@ -377,14 +377,17 @@ func (r *Router) modelOr(providerName, model string) string {
 // record gets the same phase/attempt/session fields.
 func (r *Router) acquireProviderSlotObserved(ctx context.Context, providerName, model string, obs *callObs) (func(), error) {
 	t0 := time.Now()
+	r.beginActivity(ctx, providerName, model, obs) // activity.go: `conduit top`
 	release, err := r.acquireProviderSlot(ctx, providerName, model)
 	if obs != nil {
 		obs.queueWait = time.Since(t0)
 	}
 	if err != nil {
+		obs.endActivity(nil, err)
 		r.logQueueAbandon(ctx, providerName, model, err, obs)
+		return release, err
 	}
-	return release, err
+	return obs.sentActivity(release), nil
 }
 
 // logQueueAbandon writes the call-log record for a throttle wait that ended

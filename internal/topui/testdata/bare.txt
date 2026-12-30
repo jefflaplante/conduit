@@ -1,0 +1,32 @@
+ conduit top  gateway  dev  up 0:00                                                            18:42:07  every 1s  live
+
+ CPU   [                                       Linux only]    Tok/s [                                                0]
+ Mem   [                                       Linux only]    Slots [                                      none in use]
+ Disk  [                                       Linux only]    Reply no reply in the last hour
+ Conduit 0B of Go heap                                        First token not measured yet
+ Load    unknown   Clients 0                                  Cache       none of input, 1h   Errors 0 of 0 calls, 1h
+
+ Output    last 0 s
+ tok/s     now 0
+
+  1 Turns 0   2 Processes 0   3 Models 0   4 Plugins 0   5 Services
+ SESSION            KIND  MODEL           STATE         TOK/S     IN    OUT   CTX     TIME  REQUEST
+ Nothing here.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ TOK/S is one request's speed now, ~ when worked out from bytes received; on finished rows, the average.
+ 1-5  View  /  Filter  s  Sort  t  Tree  Enter  Details  x  Stop turn  p  Pause  ?  Help  q  Quit

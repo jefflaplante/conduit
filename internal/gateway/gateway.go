@@ -115,6 +115,7 @@ type Gateway struct {
 	pluginQuery      pluginQueryState  // POST /api/plugins/<name>/query (plugin_query.go)
 	pluginRedraw     pluginRedrawState // surface_refresh and POST /api/plugins/redraw (plugin_redraw.go)
 	pluginTimers     pluginTimerSet    // plugin tools called on a timer (plugin_timer.go)
+	topSvc           topService        // conduit top (top_service.go)
 	channelManager   *channels.Manager
 	scheduler        scheduler.SchedulerInterface
 	compactionEngine *ai.CompactionEngine

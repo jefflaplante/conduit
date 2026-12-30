@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"sync"
 	"time"
+
+	"conduit/internal/activity"
 )
 
 // conduit-31jg.75: metered one-shot ("side") calls.
@@ -112,7 +114,7 @@ func (r *Router) GenerateSideCall(ctx context.Context, providerName string, req 
 	}
 	defer release()
 	start := time.Now()
-	resp, err := provider.GenerateResponse(ctx, req)
+	resp, err := provider.GenerateResponse(activity.WithCall(ctx, obs.act), req)
 	r.meterCall(beginSideCall(ctx), providerName, model, resp, err, time.Since(start).Milliseconds(), obs)
 	if err == nil && resp != nil {
 		SideCallLedgerFrom(ctx).add(resp.Usage)

@@ -21,6 +21,7 @@ import (
 	"conduit/internal/protocol"
 	"conduit/internal/sessions"
 	"conduit/internal/tools"
+	"conduit/internal/topui"
 	"conduit/internal/tui"
 )
 
@@ -51,7 +52,12 @@ type DirectClientConfig struct {
 	// sessionKey, and names the session the tab is to show now ("" = the
 	// same). nil = no topics here.
 	TopicCommand func(ctx context.Context, userID, sessionKey, text string) (reply, open string)
+	// Top backs the TUI's /top screen (internal/topui), nil = not offered.
+	Top topui.Source
 }
+
+// TopSource implements tui.TopWatching.
+func (c *DirectClient) TopSource() topui.Source { return c.config.Top }
 
 // ConfigBackend implements tui.ConfigEditing: the in-process TUI is the
 // owner's, so it may edit the gateway's config.

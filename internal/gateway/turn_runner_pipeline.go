@@ -55,6 +55,7 @@ func (r *TurnRunner) runLocked(ctx, parentCtx context.Context, req TurnRequest, 
 	}
 	// Multi-user phase 0: who this turn acts for, recorded on the session.
 	turnP := r.turnPrincipal(session, req)
+	r.noteTurnPrincipal(ts, turnP) // turn_runner_live.go
 	ctx = principal.With(ctx, turnP)
 	// Phase 1: a member's turn is checked against the registry and its
 	// limits before anything is stored or sent to a model, and no turn
