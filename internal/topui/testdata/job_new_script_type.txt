@@ -1,0 +1,32 @@
+ conduit top  gateway  v0.48.0  up 3d 04:12                                                    18:42:07  every 1s  live
+            ┌── New job ───────────────────────────────────────────────────────────────────────────────────┐
+ CPU   [||||│                                                                                              │peak 148.0]
+ Mem   [||||│  Name       Backup                                                                           │ 1 waiting]
+ Disk  [||||│  Type       cron script                                                                      │   71G/96G]
+ Conduit 214│  Schedule   tomorrow 9:00                                                                    │
+ Load    0.8│             ← → choose. The system's cron runs a command, as the gateway's user; no model    │ calls, 1h
+            │  Command    one line; cron's PATH is short, so give full paths; its output reaches no chat   │
+  1 Turns 7 │                                                                                              │
+ JOB        │                                                                                              │ DETAIL
+ system-tile│                                                                                              │ Refresh t…
+ Job A      │                                                                                              │ AI execut…
+ Heartbeat  │                                                                                              │ Read HEAR…
+ Copy to Acm│                                                                                              │ /opt/acme…
+ Call Rex   │                                                                                              │ Remind me…
+ Old report │                                                                                              │ Write the…
+ REM        │                                                                                              │ Run the R…
+            │                                                                                              │
+            │                                                                                              │
+            │                                                                                              │
+            │                                                                                              │
+            │                                                                                              │
+            │                                                                                              │
+            │                                                                                              │
+            │                                                                                              │
+            │                                                                                              │
+            │                                                                                              │
+            │                                                                                              │
+            │                                                                                              │
+            └──────────────────────────────────────────────────────────────────────────────────────────────┘
+ Only a model turn uses a model; the system's crontab starts a cron script. FAIL counts failed runs in a row.
+ Ctrl+S  Save  Tab  Next field  Esc  Cancel  ← →  Choose

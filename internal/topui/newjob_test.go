@@ -110,6 +110,53 @@ func TestNewJob(t *testing.T) {
 	}
 }
 
+// A command for the system's cron: no model, no chat, one line, no single
+// time.
+func TestNewCronScript(t *testing.T) {
+	f := &fakeSource{snap: sample()}
+	m := newForm(t, f)
+	m = write(t, m, "Backup")
+	m = special(m, tea.KeyTab, tea.KeyTab)
+	m = write(t, m, "tomorrow 9:00")
+	if j, ok := m.form.known(); !ok || !j.Once {
+		t.Fatal("a turn may run once")
+	}
+	m = key(t, special(m, tea.KeyShiftTab), tea.KeyRight)
+	if _, ok := m.form.known(); ok || !strings.Contains(m.form.help.err, "run something once") {
+		t.Errorf("the schedule was not judged again for the type: %q", m.form.help.err)
+	}
+	golden(t, "job_new_script_type", m)
+	m = key(t, special(m, tea.KeyTab), tea.KeyCtrlU)
+	for _, e := range m.form.examples() {
+		if e == "tomorrow 9:00" {
+			t.Error("a single time is an example")
+		}
+	}
+	m = write(t, m, "daily 3:30")
+	m = special(m, tea.KeyTab)
+	if m.form.at != fieldPrompt {
+		t.Fatalf("tab went to %d", m.form.at)
+	}
+	m = write(t, m, "/opt/acme/copy > /tmp/copy-$(date +%F).log")
+	golden(t, "job_new_script", m)
+	m = special(m, tea.KeyEnter) // no second line
+	m = key(t, m, tea.KeyCtrlS)
+	if m.form != nil || len(f.asked) != 1 {
+		t.Fatalf("not saved: %+v", f.asked)
+	}
+	if a := f.asked[0]; a.Kind != top.JobShell || *a.Model != "" || *a.Target != "" || *a.Prompt != "/opt/acme/copy > /tmp/copy-$(date +%F).log" {
+		t.Errorf("%+v", a)
+	}
+}
+
+func TestBarePercent(t *testing.T) {
+	for in, want := range map[string]bool{"date +%F": true, `date +\%F`: false, "%": true, "ls": false} {
+		if barePercent([]rune(in)) != want {
+			t.Errorf("%q", in)
+		}
+	}
+}
+
 func TestNewJobNotFromTheAgentsShell(t *testing.T) {
 	f := &fakeSource{snap: sample()}
 	m := jobsScreen(f, 0)
@@ -123,7 +170,7 @@ func TestNewJobNotFromTheAgentsShell(t *testing.T) {
 func TestScheduleAnswerForOldText(t *testing.T) {
 	f := &fakeSource{snap: sample()}
 	m := newForm(t, f)
-	m = special(m, tea.KeyTab)
+	m = special(m, tea.KeyTab, tea.KeyTab)
 	m, first := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("daily 7:3")})
 	m, second := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("0")})
 	m = answer(t, m, second)
@@ -137,7 +184,7 @@ func TestNewJobFormFitsAnySize(t *testing.T) {
 	f := &fakeSource{snap: sample()}
 	for _, text := range []string{"", "* 7 1 * 1", "0 0 7 1 * 1", "1 2 3", "daily 7:30", strings.Repeat("9 ", 90)} {
 		m := newForm(t, f)
-		m = special(m, tea.KeyTab)
+		m = special(m, tea.KeyTab, tea.KeyTab)
 		m = write(t, m, text)
 		for _, w := range []int{20, 60, 80, 120} {
 			for _, h := range []int{5, 10, 16, 24, 40} {

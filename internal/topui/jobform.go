@@ -13,6 +13,7 @@ import (
 
 const (
 	fieldName = iota
+	fieldType // only of a new job
 	fieldSchedule
 	fieldModel
 	fieldTarget // only of a new job
@@ -20,10 +21,10 @@ const (
 	fieldCount
 )
 
-var fieldNames = [fieldCount]string{"Name", "Schedule", "Model", "Send to", "Prompt"}
+var fieldNames = [fieldCount]string{"Name", "Type", "Schedule", "Model", "Send to", "Prompt"}
 
 // The words of top.Job.Fixed.
-var fieldKeys = [fieldCount]string{"name", "schedule", "model", "", "prompt"}
+var fieldKeys = [fieldCount]string{"name", "", "schedule", "model", "", "prompt"}
 
 // input is a text being typed. The slices are replaced, never written to:
 // a Model is copied with its form.
@@ -78,7 +79,7 @@ type jobForm struct {
 
 func newJobForm(j top.Job, models []string, at int) *jobForm {
 	f := &jobForm{job: j, models: append([]string{""}, models...), at: at}
-	for i, s := range [fieldCount]string{j.Name, j.Edit, j.Model, j.Target, j.Prompt} {
+	for i, s := range [fieldCount]string{j.Name, typeTurn, j.Edit, j.Model, j.Target, j.Prompt} {
 		r := []rune(s)
 		f.in[i] = input{r, len(r)}
 	}
@@ -92,10 +93,35 @@ func newJobForm(j top.Job, models []string, at int) *jobForm {
 
 func (f *jobForm) field() int { return f.at }
 func (f *jobForm) open(i int) bool {
-	if i == fieldTarget {
+	switch {
+	case i == fieldType:
 		return f.fresh
+	case i == fieldTarget:
+		return f.fresh && !f.shell()
+	case i == fieldModel && f.shell():
+		return false
 	}
 	return f.job.Can(fieldKeys[i])
+}
+
+// The types a new job may have, as the list calls them.
+const (
+	typeTurn   = "model turn"
+	typeScript = "cron script"
+)
+
+// shell reports whether the job is a command for the system's cron.
+func (f *jobForm) shell() bool {
+	if f.fresh {
+		return string(f.in[fieldType].r) == typeScript
+	}
+	return f.job.Kind == top.JobShell
+}
+
+// shown reports whether field i is drawn; a job that exists shows what it
+// cannot change, too.
+func (f *jobForm) shown(i int) bool {
+	return f.open(i) || !f.fresh && i != fieldType && i != fieldTarget
 }
 
 func (f *jobForm) step(d int) {
@@ -112,15 +138,18 @@ func (f *jobForm) changed(i int) bool { return string(f.in[i].r) != string(f.was
 func (f *jobForm) request() (top.JobRequest, bool) {
 	r := top.JobRequest{ID: f.job.ID, Rev: f.job.Rev, Action: top.JobSet}
 	if f.fresh {
-		r.Action = top.JobCreate
+		r.Action, r.Kind = top.JobCreate, f.kind()
 	}
 	any := false
-	for i, to := range [fieldCount]**string{&r.Name, &r.Schedule, &r.Model, &r.Target, &r.Prompt} {
+	for i, to := range [fieldCount]**string{&r.Name, new(*string), &r.Schedule, &r.Model, &r.Target, &r.Prompt} {
 		if f.changed(i) {
 			any = true
 		}
 		if f.fresh || f.changed(i) {
 			s := string(f.in[i].r)
+			if f.fresh && !f.open(i) {
+				s = ""
+			}
 			*to = &s
 		}
 	}
@@ -133,6 +162,9 @@ func (f *jobForm) missing() bool {
 		return false
 	}
 	why := [fieldCount]string{fieldName: "give the job a name", fieldSchedule: "say when it runs", fieldPrompt: "say what the agent is to do"}
+	if f.shell() {
+		why[fieldPrompt] = "give the command to run"
+	}
 	for i, w := range why {
 		if w != "" && strings.TrimSpace(string(f.in[i].r)) == "" {
 			f.at, f.err = i, w
@@ -147,6 +179,8 @@ func (f *jobForm) choices(i int) []string {
 	switch i {
 	case fieldModel:
 		return f.models
+	case fieldType:
+		return []string{typeTurn, typeScript}
 	case fieldTarget:
 		return append(append([]string{}, f.job.Targets...), "")
 	}
@@ -156,7 +190,7 @@ func (f *jobForm) choices(i int) []string {
 func (m Model) formKey(k tea.KeyMsg) (Model, tea.Cmd) {
 	next, cmd := m.formEdit(k)
 	// A schedule that reads differently now is judged again.
-	if f := next.form; f != nil && !f.loading && !f.saving && string(f.in[fieldSchedule].r) != f.help.asked {
+	if f := next.form; f != nil && !f.loading && !f.saving && f.schedKey() != f.help.asked {
 		return next, tea.Batch(cmd, next.askCheck())
 	}
 	return next, cmd
@@ -242,12 +276,12 @@ func (m Model) formEdit(k tea.KeyMsg) (Model, tea.Cmd) {
 		*in = input{r, len(r)}
 		return m, nil
 	}
-	if f.at == fieldTarget && s != "enter" { // chosen, not typed
+	if (f.at == fieldTarget || f.at == fieldType) && s != "enter" { // chosen, not typed
 		return m, nil
 	}
 	switch s {
 	case "enter":
-		if long {
+		if long && !f.shell() { // a crontab line is one line
 			*in = in.insert([]rune{'\n'})
 		} else {
 			f.step(1)
@@ -373,7 +407,7 @@ func (m Model) formBox(g *grid) {
 	h := g.h - 3
 	title := "Change " + f.job.Name
 	if f.fresh {
-		title = "New job: a turn of the agent"
+		title = "New job"
 	}
 	if f.loading {
 		y, x, in := g.frame(96, 5, title, bold(cWhite), bgBox)
@@ -383,7 +417,7 @@ func (m Model) formBox(g *grid) {
 	y, x, in := g.frame(96, h, title, bold(cWhite), bgBox)
 	bottom := g.h - 4 // the last line inside
 	for i := range fieldPrompt {
-		if i == fieldTarget && !f.fresh {
+		if !f.shown(i) {
 			continue
 		}
 		k := fg(cLabel)
@@ -408,6 +442,11 @@ func (m Model) formBox(g *grid) {
 	}
 	hint := ""
 	switch f.at {
+	case fieldType:
+		hint = "← → choose. The agent works on a prompt, with a model"
+		if f.shell() {
+			hint = "← → choose. The system's cron runs a command, as the gateway's user; no model"
+		}
 	case fieldModel:
 		hint = "empty is the default; ← → go through the known ones, or type provider/model"
 	case fieldTarget:
@@ -445,14 +484,31 @@ func (m Model) formBox(g *grid) {
 		pk = bold(cWhite)
 	}
 	head := fieldNames[fieldPrompt]
-	if f.job.Kind == top.JobShell {
+	if f.shell() {
 		head = "Command"
 	}
 	g.put(y, x, head, pk)
+	if f.fresh && f.shell() {
+		g.put(y, x+formLead, cut("one line; cron's PATH is short, so give full paths; its output reaches no chat", in-formLead), fg(cMuted))
+		if barePercent(f.in[fieldPrompt].r) {
+			y++
+			g.put(y, x+formLead, cut(`cron ends the command at a bare %: write \%, as in date +\%F`, in-formLead), bold(cWarn))
+		}
+	}
 	y++
 	if room := bottom - y + 1; room > 0 {
 		f.prompt(g, y, x, m.formWidth(), room)
 	}
+}
+
+// barePercent reports a % that cron would take as the command's end.
+func barePercent(r []rune) bool {
+	for i, c := range r {
+		if c == '%' && (i == 0 || r[i-1] != '\\') {
+			return true
+		}
+	}
+	return false
 }
 
 // line draws a one-line field; a long text moves under the cursor.

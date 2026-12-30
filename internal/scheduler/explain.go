@@ -204,8 +204,21 @@ func (c cronField) item(s string) (means, problem string) {
 }
 
 // NewSchedule reads the schedule of a job that does not exist yet: often,
-// or once when the text is a single time.
-func NewSchedule(text string, now time.Time) (schedule string, once bool, err error) {
+// or once when the text is a single time. The system's cron knows neither
+// single times nor seconds.
+func NewSchedule(text string, t JobType, now time.Time) (schedule string, once bool, err error) {
+	if t == JobTypeSystem {
+		if len(ExplainCron(text)) == 6 {
+			return "", false, errors.New("the system's cron has no seconds: write minute, hour, day of month, month, weekday")
+		}
+		schedule, err = ParseWords(text, &Job{Type: t}, now)
+		if err != nil {
+			if _, e := ParseWords(text, &Job{Type: t, OneShot: true}, now); e == nil {
+				err = errors.New("cron cannot run something once: say how often, such as daily 7:30")
+			}
+		}
+		return schedule, false, err
+	}
 	often, single := Job{Type: JobTypeGo}, Job{Type: JobTypeGo, OneShot: true}
 	if schedule, err = ParseWords(text, &often, now); err == nil {
 		return schedule, false, nil

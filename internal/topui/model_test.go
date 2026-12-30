@@ -47,18 +47,18 @@ func (f *fakeSource) Job(_ context.Context, r top.JobRequest) (top.Job, error) {
 	case top.JobNew:
 		return top.Job{Enabled: true, Target: "123456789", Targets: []string{"123456789"}}, nil
 	case top.JobCheck:
-		return check(*r.Schedule)
+		return check(*r.Schedule, r.Kind)
 	case top.JobGet:
 	default:
 		f.asked = append(f.asked, r)
 	}
 	if r.Action == top.JobCreate {
-		j, err := check(*r.Schedule)
+		j, err := check(*r.Schedule, r.Kind)
 		if err == nil {
 			err = f.jobErr
 		}
 		j.ID, j.Name, j.Rev, j.Enabled, j.Target, j.Prompt = r.ID, *r.Name, "new", true, *r.Target, *r.Prompt
-		j.SetKind(top.JobPrompt)
+		j.SetKind(r.Kind)
 		return j, err
 	}
 	for _, j := range f.snap.Jobs {
@@ -73,12 +73,16 @@ func (f *fakeSource) Job(_ context.Context, r top.JobRequest) (top.Job, error) {
 }
 
 // check answers as the gateway does.
-func check(text string) (top.Job, error) {
-	s, once, err := scheduler.NewSchedule(text, sampleNow)
+func check(text, kind string) (top.Job, error) {
+	t := scheduler.JobTypeGo
+	if kind == top.JobShell {
+		t = scheduler.JobTypeSystem
+	}
+	s, once, err := scheduler.NewSchedule(text, t, sampleNow)
 	if err != nil {
 		return top.Job{}, err
 	}
-	j := scheduler.Job{Type: scheduler.JobTypeGo, Schedule: s, OneShot: once}
+	j := scheduler.Job{Type: t, Schedule: s, OneShot: once}
 	v := top.Job{Schedule: s, When: j.Words(), Edit: j.EditText(sampleNow), Once: once, PerDay: 1}
 	for at := j.NextAfter(sampleNow); len(v.Upcoming) < 5 && !at.IsZero(); at = j.NextAfter(at) {
 		v.Upcoming = append(v.Upcoming, at)

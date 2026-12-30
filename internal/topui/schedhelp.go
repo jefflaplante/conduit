@@ -16,8 +16,8 @@ import (
 // gateway, which knows its time zone and the jobs' parser.
 
 type schedHelp struct {
-	asked string // the text the gateway was asked about last
-	text  string // the text its answer is for
+	asked string // the schedKey the gateway was asked about last
+	text  string // the schedKey its answer is for
 	job   top.Job
 	err   string
 	own   []rune // what stood there before the examples
@@ -36,9 +36,23 @@ var (
 	exOnce = []string{"in 20 min", "18:30", "tomorrow 9:00"}
 )
 
+// kind is the kind a new job asks for.
+func (f *jobForm) kind() string {
+	switch {
+	case !f.fresh:
+		return ""
+	case f.shell():
+		return top.JobShell
+	}
+	return top.JobPrompt
+}
+
+// schedKey is what the gateway's answer depends on.
+func (f *jobForm) schedKey() string { return f.kind() + " " + string(f.in[fieldSchedule].r) }
+
 func (f *jobForm) examples() []string {
 	switch {
-	case f.fresh:
+	case f.fresh && !f.shell():
 		return append(append([]string{}, exRepeat...), exOnce...)
 	case f.job.Once:
 		return exOnce
@@ -51,11 +65,11 @@ func (m *Model) askCheck() tea.Cmd {
 	f := *m.form
 	m.form = &f
 	text := string(f.in[fieldSchedule].r)
-	f.help.asked = text
+	f.help.asked = f.schedKey()
 	if strings.TrimSpace(text) == "" || !f.open(fieldSchedule) {
 		return nil
 	}
-	req := top.JobRequest{Action: top.JobCheck, Schedule: &text}
+	req := top.JobRequest{Action: top.JobCheck, Schedule: &text, Kind: f.kind()}
 	if !f.fresh {
 		req.ID = f.job.ID
 	}
@@ -64,12 +78,12 @@ func (m *Model) askCheck() tea.Cmd {
 
 // checked takes the answer, unless the text has changed since.
 func (m *Model) checked(a jobMsg) {
-	if m.form == nil || a.req.Schedule == nil || *a.req.Schedule != string(m.form.in[fieldSchedule].r) || a.req.ID != "" && a.req.ID != m.form.job.ID {
+	if m.form == nil || a.req.Schedule == nil || a.req.Kind+" "+*a.req.Schedule != m.form.schedKey() || a.req.ID != "" && a.req.ID != m.form.job.ID {
 		return
 	}
 	f := *m.form
 	m.form = &f
-	f.help.text, f.help.job, f.help.err = *a.req.Schedule, a.job, ""
+	f.help.text, f.help.job, f.help.err = f.schedKey(), a.job, ""
 	if a.err != nil {
 		f.help.err = a.err.Error()
 	}
@@ -78,7 +92,7 @@ func (m *Model) checked(a jobMsg) {
 // known is the gateway's answer when it is about the text that stands there.
 func (f *jobForm) known() (top.Job, bool) {
 	h := f.help
-	return h.job, h.err == "" && h.job.Schedule != "" && h.text == string(f.in[fieldSchedule].r)
+	return h.job, h.err == "" && h.job.Schedule != "" && h.text == f.schedKey()
 }
 
 // scheduleKey handles the keys only this field has; f is a copy already.
@@ -142,7 +156,7 @@ func (m Model) scheduleHelp(g *grid, y, x, w, end int) int {
 		if f.fresh || !f.job.Once {
 			put("In words: daily 7:30, weekdays 7:30, mon,thu 18:00, every 15 min, hourly", fg(cMuted))
 		}
-		if f.fresh || f.job.Once {
+		if f.fresh && !f.shell() || f.job.Once {
 			put("Once: in 20 min, 18:30, tomorrow 9:00, 2027-03-04 9:00", fg(cMuted))
 		}
 		put("Or cron: minute, hour, day of month, month, weekday, as in 30 7 * * 1-5", fg(cMuted))
@@ -162,7 +176,7 @@ func (m Model) scheduleHelp(g *grid, y, x, w, end int) int {
 			}
 		}
 		put(s, bold(cOK))
-	case !bad && f.help.err != "" && f.help.text == text:
+	case !bad && f.help.err != "" && f.help.text == f.schedKey():
 		put(f.help.err, bold(cWarn))
 	case typed == nil:
 		put("…", fg(cMuted))
