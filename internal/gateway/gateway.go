@@ -641,7 +641,7 @@ func New(cfg *config.Config) (*Gateway, error) {
 	// scheduler_health.go); the notifier gets its heartbeat delivery below.
 	jobHealth := newJobHealthNotifier(cfg.AgentHeartbeat)
 	gw.scheduler = scheduler.New(workspaceDir, gw.executeScheduledJob,
-		schedulerHealthOptions(workspaceDir, cfg.AgentHeartbeat, jobHealth)...)
+		append(schedulerHealthOptions(workspaceDir, cfg.AgentHeartbeat, jobHealth), jobFailureOptions(cfg.DataDir, logger)...)...)
 
 	// Initialize heartbeat integration
 	hbIntegration := heartbeat.NewGatewayIntegration(workspaceDir, sessionStore, gw.scheduler, gw, gw.monitoring.MetricsCollector, cfg.AgentHeartbeat.Model, cfg.AgentHeartbeat.TimeoutSeconds)

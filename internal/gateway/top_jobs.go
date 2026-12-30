@@ -109,7 +109,11 @@ func (g *Gateway) topJob(s scheduler.JobState, now time.Time, full bool) top.Job
 		// from what is shown.
 		v.SetKind(top.JobShell)
 		v.Fixed = []string{"prompt", "model", "run", "stop"}
-		v.Note = "The system's cron runs this command, not Conduit: its runs are not known here, and the command itself is not edited here: remove the job and add it anew."
+		v.Note = "The system's cron runs this command, not Conduit, and reports how it ended. The command itself is not edited here: remove the job and add it anew."
+		if rep, ok := g.scheduler.(interface{ Reports(string) bool }); (!ok || !rep.Reports(j.ID)) && (j.Enabled || j.RunCount == 0) {
+			v.Unreported = true
+			v.Note = "The system's cron runs this command, not Conduit. Its line in the crontab does not report its runs, so they are not known here. The command itself is not edited here: remove the job and add it anew."
+		}
 		v.Prompt = approvalgate.RedactCommand(v.Prompt)
 	case isTile:
 		v.Fixed = []string{"name", "prompt"}
@@ -369,10 +373,15 @@ func (g *Gateway) stopJobRun(v top.Job) error {
 // answerTopJob gives the HTTP status and body of a job request.
 func (g *Gateway) answerTopJob(req top.JobRequest, by string) (int, any) {
 	j, err := g.TopJob(req, by)
+	if err != nil {
+		return topJobRefusal(err)
+	}
+	return http.StatusOK, j
+}
+
+func topJobRefusal(err error) (int, any) {
 	var refused *topJobError
 	switch {
-	case err == nil:
-		return http.StatusOK, j
 	case errors.As(err, &refused):
 		return refused.status, topRefusal{refused.msg, refused.code}
 	case errors.Is(err, scheduler.ErrNoJob):

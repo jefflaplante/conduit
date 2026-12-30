@@ -38,7 +38,9 @@ type Snapshot struct {
 	// what a job's model may be set to by name.
 	Jobs      []Job    `json:"jobs"`
 	JobModels []string `json:"job_models,omitempty"`
-	History   History  `json:"history"`
+	// Failures are what went wrong with them, the open ones first.
+	Failures []JobFailure `json:"job_failures,omitempty"`
+	History  History      `json:"history"`
 }
 
 // Gateway is the running gateway.
@@ -321,6 +323,9 @@ type Job struct {
 	Runs     int        `json:"runs"`
 	Failures int        `json:"failures,omitempty"` // in a row
 	Error    string     `json:"error,omitempty"`    // of the last run
+	// Unreported: nobody tells the gateway of this script's runs, so there
+	// is no count and no last run.
+	Unreported bool `json:"unreported,omitempty"`
 	// Fixed are the things that cannot be changed or done here: name,
 	// schedule, model, prompt, run, stop. Note says who else has a say.
 	Fixed []string `json:"fixed,omitempty"`

@@ -346,6 +346,10 @@ failing cannot go unnoticed (conduit-2six):
   "duration_s", "source": "scheduler"}`. `status` is `"error"`, or `"timeout"` for a
   context-deadline failure (the same values `scripts/cron-status.py` counts); runs cut off by a
   shutdown drain are logged with `"status": "interrupted"`. The file is created mode 0600.
+- **Failures to repair.** The same failures, one entry per job and error with its state and note, are
+  kept in `<data_dir>/cron-failures.json` for `conduit top` (view 9), the System page of Aegis and the
+  Cron tool's `failures` action. System (crontab) jobs report there too. See
+  [docs/top.md](../docs/top.md#failed-jobs).
 - **Failure streak.** Each job carries a `failure_streak` (`count`, `timeouts`, `since`,
   `alerted`) in `cron_jobs.json`. A successful run clears it.
 - **One alert per streak.** When the streak reaches `job_failure_alert_threshold` (default 3), the

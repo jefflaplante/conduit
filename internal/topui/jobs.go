@@ -316,7 +316,7 @@ func (m Model) jobRows() []row {
 		}
 		if j.Last != nil {
 			last = ago(m.snap.Time, *j.Last)
-		} else if j.Kind == top.JobShell {
+		} else if j.Unreported {
 			last = "–"
 		}
 		model, mk := j.Model, fg(cText)
@@ -328,7 +328,7 @@ func (m Model) jobRows() []row {
 		}
 		typ, tk := jobType(j)
 		runs, fails := count(j.Runs), count(j.Failures)
-		if j.Kind == top.JobShell { // nobody tells the gateway
+		if j.Unreported {
 			runs, fails = "–", "–"
 		}
 		detail, dk := j.Prompt, fg(cMuted)
@@ -346,7 +346,7 @@ func (m Model) jobRows() []row {
 		if j.Last != nil {
 			order["LAST"] = m.snap.Time.Sub(*j.Last).Seconds()
 		}
-		if j.Kind != top.JobShell {
+		if !j.Unreported {
 			order["TOOK"], order["RUNS"], order["FAIL"] = j.Seconds, float64(j.Runs), float64(j.Failures)
 		}
 		out = append(out, row{
@@ -416,7 +416,7 @@ func (m Model) jobBox(g *grid, j top.Job) {
 	if j.Failures > 0 {
 		runs += ", the last " + count(j.Failures) + " failed"
 	}
-	if j.Kind == top.JobShell {
+	if j.Unreported {
 		runs = ""
 	}
 	y = g.facts(y, x, in, end, []fact{{"Runs", kind}, {"Started by", by}, {"Schedule", sched}, {"Next", next}, {"Last", last}, {"So far", runs}, {"Error", j.Error},

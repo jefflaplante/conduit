@@ -90,7 +90,7 @@ func TestTopPluginRefresh(t *testing.T) {
 		{"idle, between", at(12, 1, 0), "timer", 1, topPluginIdleTick},
 		{"busy, full round", at(33, 1, 2), "timer", len(topui.TileViews), topPluginBusyTick},
 		{"busy, between", at(12, 1, 2), "timer", 3, topPluginBusyTick},
-		{"a job runs", withJob(at(12, 1, 0)), "timer", 3, topPluginIdleTick},
+		{"a job runs", withJob(at(12, 1, 0)), "timer", 5, topPluginIdleTick},
 	} {
 		r := pluginCall(t, fakeTop(c.snap, nil), "refresh", c.origin, nil)
 		if !r.OK || len(r.Changed) != c.changed || r.NextTickSeconds != c.next {

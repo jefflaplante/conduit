@@ -82,6 +82,9 @@ func (m Model) list(g *grid, y, h int, cols []col, rows []row) {
 	h--
 	if len(rows) == 0 {
 		t := "Nothing here."
+		if m.view == viewFailed {
+			t = m.noFailures()
+		}
 		if m.filter != "" {
 			t = "Nothing matches “" + m.filter + "”."
 		}
@@ -139,14 +142,15 @@ func (m Model) list(g *grid, y, h int, cols []col, rows []row) {
 }
 
 // treeCol is the column that shows a row's place in the tree.
-var treeCol = [viewCount]int{viewTurns: 0, viewProcs: 7, viewModels: -1, viewPlugins: -1, viewServices: -1, viewJobs: -1, viewFiles: -1, viewAI: -1}
+var treeCol = [viewCount]int{viewTurns: 0, viewProcs: 7, viewModels: -1, viewPlugins: -1, viewServices: -1, viewJobs: -1, viewFiles: -1, viewAI: -1, viewFailed: -1}
 
 // smallFirst are the numbers whose low end is the interesting one; other
 // numbers start with the highest, and texts with A.
 var smallFirst = [viewCount]map[string]bool{
-	viewProcs: {"PID": true},
-	viewJobs:  {"NEXT": true, "LAST": true},
-	viewFiles: {"CHANGED": true},
+	viewProcs:  {"PID": true},
+	viewJobs:   {"NEXT": true, "LAST": true},
+	viewFiles:  {"CHANGED": true},
+	viewFailed: {"LAST": true, "SINCE": true},
 }
 
 // desc reports whether the list runs from high to low.
@@ -177,6 +181,8 @@ func (m Model) cols() ([]col, []int) {
 		return m.fileCols()
 	case viewAI:
 		return m.aiCols()
+	case viewFailed:
+		return m.failureCols()
 	}
 	at := make([]int, len(all))
 	for i := range at {
@@ -278,6 +284,8 @@ func (m Model) rows() []row {
 		rs = m.fileRows()
 	case viewAI:
 		rs = m.aiRows()
+	case viewFailed:
+		rs = m.failureRows()
 	}
 	if f := strings.ToLower(strings.TrimSpace(m.filter)); f != "" {
 		kept := rs[:0:0]

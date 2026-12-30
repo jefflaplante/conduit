@@ -32,7 +32,8 @@ import (
 // plugin in, so the agent's shell (same user) asking for it gains nothing
 // it could not have by waiting for a restart. And it answers `conduit
 // top` (top_api.go): a snapshot, the stop of one named turn, the
-// changes to one named job (top_jobs.go), and those to the core files
+// changes to one named job (top_jobs.go) or one of its failures
+// (top_failures.go), and those to the core files
 // (top_files.go) and the providers and aliases (top_ai.go).
 //
 // Protocol: one JSON line {"op": "..."} in, one JSON line out:
@@ -67,6 +68,8 @@ type ControlRequest struct {
 	Turn    string `json:"turn,omitempty"`
 	// Job is what ControlOpTopJob is asked.
 	Job *top.JobRequest `json:"job,omitempty"`
+	// Failure is what ControlOpTopFailure is asked.
+	Failure *top.FailureRequest `json:"failure,omitempty"`
 	// File and AI are what ControlOpTopFile and ControlOpTopAI are asked.
 	File *top.FileRequest `json:"file,omitempty"`
 	AI   *top.AIRequest   `json:"ai,omitempty"`
@@ -270,6 +273,12 @@ func (g *Gateway) answerControl(c net.Conn) {
 			req.Job = &top.JobRequest{}
 		}
 		status, body := g.answerTopJob(*req.Job, "control socket")
+		reply(status, body)
+	case ControlOpTopFailure:
+		if req.Failure == nil {
+			req.Failure = &top.FailureRequest{}
+		}
+		status, body := g.answerTopFailure(*req.Failure, "control socket")
 		reply(status, body)
 	case ControlOpTopFile:
 		if req.File == nil {

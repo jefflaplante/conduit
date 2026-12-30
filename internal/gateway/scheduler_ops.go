@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"strings"
@@ -126,7 +127,10 @@ func (g *Gateway) executeScheduledJob(ctx context.Context, job *scheduler.Job) e
 			return nil
 		}
 
-		g.sendJobTarget(job, responseContent)
+		if err := g.deliverJobTarget(job, responseContent); err != nil {
+			g.logger.Error("failed to send job output", "job_id", job.ID, "target", job.Target, "error", err)
+			return fmt.Errorf("%w: %w", scheduler.ErrNotDelivered, err)
+		}
 	}
 
 	g.logger.Info("job completed", "job_id", job.ID, "response_chars", len(responseContent))
@@ -266,6 +270,9 @@ func (g *Gateway) ListJobs() []*types.SchedulerJob {
 	result := make([]*types.SchedulerJob, len(jobs))
 	for i, job := range jobs {
 		h := health[job.ID]
+		if job.Type == scheduler.JobTypeSystem { // what it printed is under JobFailures
+			h.LastError, _, _ = strings.Cut(h.LastError, ":")
+		}
 		result[i] = &types.SchedulerJob{
 			ID:                  job.ID,
 			Name:                job.Name,
@@ -546,9 +553,16 @@ func jobTarget(target string) (channelID, userID string) {
 	return "telegram", target
 }
 
-// sendJobTarget sends a job's output to its Target (cron turns, and the
-// REM job's run summary).
+// sendJobTarget sends the REM job's run summary; that it does not arrive is
+// no failure of the run.
 func (g *Gateway) sendJobTarget(job *scheduler.Job, text string) {
+	if err := g.deliverJobTarget(job, text); err != nil {
+		g.logger.Error("failed to send job output", "job_id", job.ID, "target", job.Target, "error", err)
+	}
+}
+
+// deliverJobTarget sends a job's output to its Target.
+func (g *Gateway) deliverJobTarget(job *scheduler.Job, text string) error {
 	channelID, userID := jobTarget(job.Target)
 	msg := &protocol.OutgoingMessage{
 		BaseMessage: protocol.BaseMessage{
@@ -561,12 +575,14 @@ func (g *Gateway) sendJobTarget(job *scheduler.Job, text string) {
 		Text:      text,
 	}
 	if g.channelManager == nil {
-		g.logger.Error("failed to send job output", "job_id", job.ID, "target", job.Target, "error", "no channel manager")
-		return
+		return errors.New("no channel manager")
 	}
-	if err := g.channelManager.SendMessage(msg); err != nil {
-		g.logger.Error("failed to send job output", "job_id", job.ID, "target", job.Target, "error", err)
+	if strings.HasPrefix(channelID, "tui_") {
+		return g.channelManager.SendMessage(msg) // makes the screen's adapter when there is none
 	}
+	// The queue of SendMessage only logs what the channel refuses, and the
+	// job would look well.
+	return g.channelManager.SendMessageSync(msg)
 }
 
 // lastNano is the newest stamp uniqueNano gave.

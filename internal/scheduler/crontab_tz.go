@@ -132,14 +132,9 @@ func renderCrontabSchedule(schedule string, daemon *time.Location, now time.Time
 	}, nil
 }
 
-// crontabLine renders the managed crontab line for a system job, applying
-// any CRON_TZ prefix as described above.
-func (s *Scheduler) crontabLine(job *Job) (string, error) {
-	return CrontabLine(job, s.crontagMarker)
-}
-
-// CrontabLine renders the managed crontab line for a system job (marker is
-// usually CrontabMarker).
+// CrontabLine renders the managed crontab line for a system job, applying
+// any CRON_TZ prefix as described above (marker is usually CrontabMarker).
+// The scheduler's own lines also report their runs (crontab_runs.go).
 func CrontabLine(job *Job, marker string) (string, error) {
 	return crontabLineIn(job, marker, crontabDaemonLocation(), time.Now())
 }

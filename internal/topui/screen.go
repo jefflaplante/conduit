@@ -49,6 +49,8 @@ func (m Model) draw() *grid {
 		m.jobAskBox(g)
 	case m.form != nil:
 		m.formBox(g)
+	case m.noteForm != nil:
+		m.noteBox(g)
 	case m.file != nil:
 		m.fileBox(g)
 		if m.note != "" && m.now().Before(m.noteEnd) {
@@ -284,11 +286,14 @@ func (m Model) tabs(g *grid, y int) {
 	if !m.wide() {
 		procs = "Procs"
 	}
-	names := [viewCount]string{"Turns", procs, "Models", "Plugins", "Services", "Jobs", "Files", "AI"}
+	names := [viewCount]string{"Turns", procs, "Models", "Plugins", "Services", "Jobs", "Files", "AI", "Failed"}
 	if g.w < 86 {
 		names[viewServices] = "Svcs"
 	}
-	counts := [viewCount]string{count(len(s.Turns)), count(len(s.Procs)), count(len(s.Models)), count(len(s.Plugins)), "", count(len(s.Jobs)), "", ""}
+	counts := [viewCount]string{count(len(s.Turns)), count(len(s.Procs)), count(len(s.Models)), count(len(s.Plugins)), "", count(len(s.Jobs)), "", "", ""}
+	if n := s.OpenFailures(); n > 0 {
+		counts[viewFailed] = count(n)
+	}
 	// What does not fit goes: first the counts, then the names of the
 	// views that are not open.
 	texts := [viewCount]string{}
@@ -314,7 +319,7 @@ func (m Model) tabs(g *grid, y int) {
 		switch {
 		case i == m.view:
 			k = bold(cWhite).on(bgSel)
-		case i == viewServices && m.trouble(), i == viewJobs && m.jobTrouble(), i == viewAI && m.aiTrouble():
+		case i == viewServices && m.trouble(), i == viewJobs && m.jobTrouble(), i == viewAI && m.aiTrouble(), i == viewFailed && s.OpenFailures() > 0:
 			k = fg(cWarn)
 		}
 		x = g.put(y, x, text, k) + 1
@@ -367,22 +372,25 @@ var hints = [viewCount]string{
 	viewModels:   "NOW adds up the running requests, AVG 1H is one request's speed. LOADED shows memory and the time until it is freed.",
 	viewPlugins:  "RUNS counts the plugin's program starts since the gateway started; LAST and P95 are how long they took.",
 	viewServices: "The gateway's own health checks, read every five seconds.",
+	viewFailed:   "One row for each error of a job. A run that succeeds resolves it; the same error later opens it again.",
 	viewFiles:    "What the agent's prompt is built from. TOKENS is a rough figure: a quarter of the bytes.",
 	viewAI:       "RESTART waits for the gateway's next start. LIMIT is how many calls may run at once. Keys show as references.",
 	viewJobs:     "Only a model turn uses a model; the system's crontab starts a cron script. FAIL counts failed runs in a row.",
 }
 
 func (m Model) keyBar(g *grid) {
-	keys := [][2]string{{"1-8", "View"}, {"/", "Filter"}, {"s S", "Sort"}, {"t", "Tree"}, {"Enter", "Details"}, {"x", "Stop turn"}, {"p", "Hold"}, {"?", "Help"}, {"q", "Quit"}}
+	keys := [][2]string{{"1-9", "View"}, {"/", "Filter"}, {"s S", "Sort"}, {"t", "Tree"}, {"Enter", "Details"}, {"x", "Stop turn"}, {"p", "Hold"}, {"?", "Help"}, {"q", "Quit"}}
 	if !m.wide() {
-		keys = [][2]string{{"1-8", "View"}, {"s S", "Sort"}, {"Enter", "Details"}, {"x", "Stop"}, {"?", "Help"}, {"q", "Quit"}}
+		keys = [][2]string{{"1-9", "View"}, {"s S", "Sort"}, {"Enter", "Details"}, {"x", "Stop"}, {"?", "Help"}, {"q", "Quit"}}
 	}
 	if m.view == viewJobs {
 		keys = jobKeys(m.wide(), m.box == boxDetail)
 	}
 	switch m.view {
+	case viewFailed:
+		keys = failureKeys(m.wide(), m.box == boxDetail)
 	case viewFiles:
-		keys = [][2]string{{"Enter", "Read"}, {"e", "Edit"}, {"/", "Filter"}, {"s S", "Sort"}, {"1-8", "View"}, {"?", "Help"}, {"q", "Quit"}}
+		keys = [][2]string{{"Enter", "Read"}, {"e", "Edit"}, {"/", "Filter"}, {"s S", "Sort"}, {"1-9", "View"}, {"?", "Help"}, {"q", "Quit"}}
 	case viewAI:
 		keys = [][2]string{{"Enter", "Details"}, {"e", "Edit"}, {"a", "Add alias"}, {"n", "New provider"}, {"d", "Remove"}, {"s S", "Sort"}, {"?", "Help"}, {"q", "Quit"}}
 		if m.box == boxDetail {
@@ -390,6 +398,8 @@ func (m Model) keyBar(g *grid) {
 		}
 	}
 	switch {
+	case m.noteForm != nil:
+		keys = [][2]string{{"Enter", "Save"}, {"Esc", "Cancel"}}
 	case m.file != nil && m.file.editing:
 		keys = [][2]string{{"Ctrl+S", "Save"}, {"Esc", "Leave"}, {"Ctrl+Z", "Undo"}, {"Ctrl+K", "Cut line's end"}}
 	case m.file != nil:
@@ -421,7 +431,7 @@ func (m Model) keyBar(g *grid) {
 		keys = [][2]string{{"Enter", "Keep filter"}, {"Esc", "Clear"}}
 	case m.box == boxDetail && m.view == viewTurns:
 		keys = [][2]string{{"x", "Stop turn"}, {"Esc", "Back"}}
-	case m.box != boxNone && (m.box == boxHelp || m.view != viewJobs && m.view != viewAI):
+	case m.box != boxNone && (m.box == boxHelp || m.view != viewJobs && m.view != viewAI && m.view != viewFailed):
 		keys = [][2]string{{"Esc", "Back"}}
 	}
 	y := g.h - 1
