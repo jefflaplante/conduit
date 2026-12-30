@@ -10,15 +10,16 @@ import (
 	"conduit/internal/top"
 )
 
-// GET /api/top and POST /api/top/stop (owner tokens; docs/top.md), and the
-// same two operations on the control socket.
+// GET /api/top, POST /api/top/stop and POST /api/top/job (owner tokens;
+// docs/top.md), and the same operations on the control socket.
 
-// Control socket operations of `conduit top`. Both add nothing the
+// Control socket operations of `conduit top`. They add nothing the
 // gateway's own user could not do: what they read is in that user's files
 // and /proc, and the same user may signal the gateway itself.
 const (
 	ControlOpTopSnapshot = "top.snapshot"
 	ControlOpTopStop     = "top.stop"
+	ControlOpTopJob      = "top.job"
 )
 
 // TopStopRequest names the turn to stop: a session and the turn that ran in
@@ -78,22 +79,39 @@ func (g *Gateway) handleTop(w http.ResponseWriter, r *http.Request) {
 }
 
 func (g *Gateway) handleTopStop(w http.ResponseWriter, r *http.Request) {
+	var req TopStopRequest
+	if by, ok := readTopPost(w, r, &req); ok {
+		status, body := g.answerTopStop(req, by)
+		writeJSON(w, status, body)
+	}
+}
+
+func (g *Gateway) handleTopJob(w http.ResponseWriter, r *http.Request) {
+	var req top.JobRequest
+	if by, ok := readTopPost(w, r, &req); ok {
+		w.Header().Set("Cache-Control", "no-store")
+		status, body := g.answerTopJob(req, by)
+		writeJSON(w, status, body)
+	}
+}
+
+// readTopPost reads the body of a POST and says who sent it; false = it has
+// been refused.
+func readTopPost(w http.ResponseWriter, r *http.Request, req any) (by string, ok bool) {
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", http.MethodPost)
 		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
-		return
+		return "", false
 	}
-	var req TopStopRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, controlMaxRequest)).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, controlMaxRequest)).Decode(req); err != nil {
 		writeJSON(w, http.StatusBadRequest, topRefusal{"the body is not JSON", "invalid_request"})
-		return
+		return "", false
 	}
-	by := "token"
+	by = "token"
 	if info := middleware.GetAuthInfo(r.Context()); info != nil {
 		by += " " + info.ClientName
 	}
-	status, body := g.answerTopStop(req, by)
-	writeJSON(w, status, body)
+	return by, true
 }
 
 // topSource gives the gateway's own terminal the monitor (topui.Source).
@@ -107,4 +125,8 @@ func (s topSource) Snapshot(context.Context) (top.Snapshot, error) { return s.g.
 func (s topSource) Stop(_ context.Context, session, turn string) (int, error) {
 	r, err := s.g.StopTopTurn(TopStopRequest{Session: session, Turn: turn}, "ssh "+s.user)
 	return r.SubAgents, err
+}
+
+func (s topSource) Job(_ context.Context, req top.JobRequest) (top.Job, error) {
+	return s.g.TopJob(req, "ssh "+s.user)
 }

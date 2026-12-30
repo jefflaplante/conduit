@@ -16,7 +16,8 @@ type stubTop struct{}
 func (stubTop) Snapshot(context.Context) (top.Snapshot, error) {
 	return top.Snapshot{Turns: []top.Turn{{ID: "t", Session: "s", Name: "Acme"}}}, nil
 }
-func (stubTop) Stop(context.Context, string, string) (int, error) { return 0, nil }
+func (stubTop) Stop(context.Context, string, string) (int, error)    { return 0, nil }
+func (stubTop) Job(context.Context, top.JobRequest) (top.Job, error) { return top.Job{}, nil }
 
 type topClient struct {
 	GatewayClient

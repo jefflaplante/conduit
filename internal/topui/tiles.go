@@ -59,11 +59,17 @@ var TileViews = []TileView{
 	{Name: "processes", Title: "Processes", Description: "The gateway's processes with CPU and memory.", draw: processTile},
 	{Name: "models", Title: "Models", Description: "Speed per model and what the model servers hold.", draw: modelsTile},
 	{Name: "services", Title: "Services", Description: "Health of the gateway's parts and plugins.", draw: servicesTile},
+	{Name: "jobs", Title: "Jobs", Description: "The scheduled jobs; a tap opens one to change it.", draw: jobsTile},
 	{Name: TurnView, Title: "Turn", Description: "One turn with its steps and a stop button.", Sheet: true},
+	{Name: JobView, Title: "Job", Description: "One scheduled job with what can be done to it.", Sheet: true},
 }
 
 // DrawTile draws a view; false = no such view.
 func DrawTile(name string, args map[string]any, s top.Snapshot) (Tile, bool) {
+	if name == JobView {
+		id, _ := args["job"].(string)
+		return jobTile(s, id), true
+	}
 	if name == TurnView {
 		id, _ := args["turn"].(string)
 		return turnTile(s, id), true
@@ -612,6 +618,17 @@ func Summary(s top.Snapshot) string {
 			text += ", " + speed(v, est) + " tok/s"
 		}
 		line("- %s", text)
+	}
+	paused, failing := 0, 0
+	for _, j := range s.Jobs {
+		if !j.Enabled {
+			paused++
+		} else if j.Failures > 0 {
+			failing++
+		}
+	}
+	if len(s.Jobs) > 0 {
+		line("Scheduled jobs: %d, %d paused, %d whose last run failed.", len(s.Jobs), paused, failing)
 	}
 	for _, v := range s.Services {
 		if v.State == "warn" || v.State == "crit" {

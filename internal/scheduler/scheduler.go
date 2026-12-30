@@ -30,21 +30,23 @@ type JobExecutor func(ctx context.Context, job *Job) error
 
 // Job represents a scheduled job
 type Job struct {
-	ID        string                 `json:"id"`
-	Name      string                 `json:"name,omitempty"`
-	Schedule  string                 `json:"schedule"`         // Cron expression (5 or 6 fields)
-	Type      JobType                `json:"type"`             // "go" or "system"
-	Command   string                 `json:"command"`          // For system: shell command. For go: prompt/task
-	Model     string                 `json:"model,omitempty"`  // For go jobs: AI model to use
-	Target    string                 `json:"target,omitempty"` // Channel/session to send output
-	Enabled   bool                   `json:"enabled"`
-	OneShot   bool                   `json:"oneshot,omitempty"`
-	Skills    []string               `json:"skills,omitempty"` // Skill names to load (empty = all)
-	CreatedAt time.Time              `json:"created_at"`
-	LastRun   *time.Time             `json:"last_run,omitempty"`
-	NextRun   *time.Time             `json:"next_run,omitempty"`
-	RunCount  int                    `json:"run_count"`
-	LastError string                 `json:"last_error,omitempty"`
+	ID        string     `json:"id"`
+	Name      string     `json:"name,omitempty"`
+	Schedule  string     `json:"schedule"`         // Cron expression (5 or 6 fields)
+	Type      JobType    `json:"type"`             // "go" or "system"
+	Command   string     `json:"command"`          // For system: shell command. For go: prompt/task
+	Model     string     `json:"model,omitempty"`  // For go jobs: AI model to use
+	Target    string     `json:"target,omitempty"` // Channel/session to send output
+	Enabled   bool       `json:"enabled"`
+	OneShot   bool       `json:"oneshot,omitempty"`
+	Skills    []string   `json:"skills,omitempty"` // Skill names to load (empty = all)
+	CreatedAt time.Time  `json:"created_at"`
+	LastRun   *time.Time `json:"last_run,omitempty"`
+	NextRun   *time.Time `json:"next_run,omitempty"`
+	RunCount  int        `json:"run_count"`
+	LastError string     `json:"last_error,omitempty"`
+	// LastRunMs is how long the last finished run took.
+	LastRunMs int64                  `json:"last_run_ms,omitempty"`
 	Metadata  map[string]interface{} `json:"metadata,omitempty"`
 
 	// FailureStreak is the current run of consecutive failed runs (nil when

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"conduit/internal/plugins"
+	"conduit/internal/top"
 )
 
 // The control socket: a unix socket the gateway listens on beside its
@@ -30,7 +31,8 @@ import (
 // section and nothing else: approval, not the caller, is what lets a
 // plugin in, so the agent's shell (same user) asking for it gains nothing
 // it could not have by waiting for a restart. And it answers `conduit
-// top` (top_api.go): a snapshot, and the stop of one named turn.
+// top` (top_api.go): a snapshot, the stop of one named turn, and the
+// changes to one named job (top_jobs.go).
 //
 // Protocol: one JSON line {"op": "..."} in, one JSON line out:
 // {"status": <HTTP status>, "body": <the HTTP endpoint's body>}, then the
@@ -50,7 +52,7 @@ const controlPathMax = 103
 const (
 	controlReadTimeout  = 5 * time.Second
 	controlWriteTimeout = 5 * time.Second
-	controlMaxRequest   = 4 << 10
+	controlMaxRequest   = 256 << 10 // a job's prompt is the longest
 	// controlOpTimeout bounds one reload (manifests, stop of the tile
 	// loop and timers, the swap).
 	controlOpTimeout = 2 * time.Minute
@@ -62,6 +64,8 @@ type ControlRequest struct {
 	// Session and Turn name the turn of ControlOpTopStop.
 	Session string `json:"session,omitempty"`
 	Turn    string `json:"turn,omitempty"`
+	// Job is what ControlOpTopJob is asked.
+	Job *top.JobRequest `json:"job,omitempty"`
 }
 
 // ControlAnswer is what the gateway answers.
@@ -244,6 +248,12 @@ func (g *Gateway) answerControl(c net.Conn) {
 		reply(http.StatusOK, g.TopSnapshot())
 	case ControlOpTopStop:
 		status, body := g.answerTopStop(TopStopRequest{Session: req.Session, Turn: req.Turn}, "control socket")
+		reply(status, body)
+	case ControlOpTopJob:
+		if req.Job == nil {
+			req.Job = &top.JobRequest{}
+		}
+		status, body := g.answerTopJob(*req.Job, "control socket")
 		reply(status, body)
 	default:
 		reply(http.StatusBadRequest, pluginReloadRefusal{"unknown operation", "unknown_op"})

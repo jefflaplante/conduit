@@ -1,0 +1,32 @@
+ conduit top  gateway  v0.48.0  up 3d 04:12                                                    18:42:07  every 1s  live
+            ┌── Change Job A ──────────────────────────────────────────────────────────────────────────────┐
+ CPU   [||||│                                                                                              │peak 148.0]
+ Mem   [||||│  Name       Job A                                                                            │ 1 waiting]
+ Disk  [||||│  Schedule   daily 7:00                                                                       │   71G/96G]
+ Conduit 214│  Model      fast                                                                             │
+ Load    0.8│                                                                                              │ calls, 1h
+            │  Prompt                                                                                      │
+  1 Turns 7 │  Collect the news of the day and write a short summary of what matters to a person who       │
+ JOB        │  runs servers for a living.                                                                  │L
+ system-tile│                                                                                              │sh the …
+ Job A      │  Leave out sport.                                                                            │ecution…
+ Heartbeat  │   - at most five items                                                                       │HEARTBE…
+ Copy to Acm│                                                                                              │acme/co…
+ Call Rex   │                                                                                              │d me to…
+ Old report │                                                                                              │ the re…
+            │                                                                                              │
+            │                                                                                              │
+            │                                                                                              │
+            │                                                                                              │
+            │                                                                                              │
+            │                                                                                              │
+            │                                                                                              │
+            │                                                                                              │
+            │                                                                                              │
+            │                                                                                              │
+            │                                                                                              │
+            │                                                                                              │
+            │                                                                                              │
+            └──────────────────────────────────────────────────────────────────────────────────────────────┘
+ NEXT and SCHEDULE are in the gateway's time zone. FAIL counts failed runs in a row. TOOK is the last run.
+ Ctrl+S  Save  Tab  Next field  Esc  Cancel

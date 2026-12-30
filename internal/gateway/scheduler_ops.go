@@ -99,6 +99,9 @@ func (g *Gateway) executeScheduledJob(ctx context.Context, job *scheduler.Job) e
 		ScheduledJob:         job.ID,
 		Principal:            principal.Owner, // jobs are the owner's (see above)
 	}, discardTurnSink{})
+	if res.Cancelled && ctx.Err() == nil {
+		return fmt.Errorf("%w: %w", scheduler.ErrRunStopped, context.Canceled)
+	}
 	if res.Err != nil {
 		return fmt.Errorf("AI execution failed: %w", res.Err)
 	}
@@ -192,6 +195,9 @@ func (e *turnAIExecutor) ExecutePrompt(ctx context.Context, session *sessions.Se
 	case res.Cancelled, res.Dropped:
 		// Wrap context.Canceled so the heartbeat executor stops retrying a
 		// turn that was stopped (/stop, shutdown).
+		if ctx.Err() == nil {
+			return nil, fmt.Errorf("heartbeat turn: %w (%v): %w", scheduler.ErrRunStopped, res.Err, context.Canceled)
+		}
 		return nil, fmt.Errorf("heartbeat turn stopped (%v): %w", res.Err, context.Canceled)
 	case res.Err != nil:
 		return nil, res.Err

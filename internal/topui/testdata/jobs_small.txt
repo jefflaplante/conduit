@@ -1,0 +1,14 @@
+ conduit top  gateway  up 3d 04:12           18:42:07  live
+ CPU   [|||||          23.1%]  Tok/s [|||||||||||||| 102.0]
+ Mem   [||||||||    5.9G/16G]  Slots [||||| 4/4  1 waiting]
+ Self  [||          214M+77M]  Model [|||||||||||| 71G/96G]
+  1 Turns   2 Procs   3 Models   4 Plugins   5 Services   6
+ JOB             STATE    SCHEDULE              NEXT  FAIL
+ system-tile     running  every 15 min         in 2m     0
+ Job A           failed   daily 7:00       Sat 07:00     2
+ Heartbeat       ready    every 30 min        in 17m     0
+ Copy to Acme    ready    sun 3:30         Sun 03:30     –
+ Call Rex        ready    once, Mar 4 9:…      Mar 4     0
+ Old report      paused   weekdays 18:00                 0
+
+ e  Edit  r  Reschedule  m  Model  o  Pause  n  Run now  x

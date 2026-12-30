@@ -42,8 +42,13 @@ func (m Model) draw() *grid {
 	case boxHelp:
 		m.help(g)
 	}
-	if m.stop != nil {
+	switch {
+	case m.stop != nil:
 		m.stopBox(g)
+	case m.jobAsk != nil:
+		m.jobAskBox(g)
+	case m.form != nil:
+		m.formBox(g)
 	}
 	m.keyBar(g)
 	return g
@@ -274,19 +279,25 @@ func (m Model) tabs(g *grid, y int) {
 	for i, t := range []struct {
 		name string
 		n    int
-	}{{"Turns", len(s.Turns)}, {procs, len(s.Procs)}, {"Models", len(s.Models)}, {"Plugins", len(s.Plugins)}, {"Services", 0}} {
+	}{{"Turns", len(s.Turns)}, {procs, len(s.Procs)}, {"Models", len(s.Models)}, {"Plugins", len(s.Plugins)}, {"Services", 0}, {"Jobs", len(s.Jobs)}} {
 		text := fmt.Sprintf(" %d %s ", i+1, t.name)
-		if t.name != "Services" {
+		if t.name != "Services" && g.w >= 76 {
 			text += count(t.n) + " "
 		}
 		k := fg(cMuted)
 		switch {
 		case i == m.view:
 			k = bold(cWhite).on(bgSel)
-		case i == viewServices && m.trouble():
+		case i == viewServices && m.trouble(), i == viewJobs && m.jobTrouble():
 			k = fg(cWarn)
 		}
 		x = g.put(y, x, text, k) + 1
+	}
+	if x > g.w-32 && (m.typing || m.filter != "") { // over the last tabs
+		x = g.w - 32
+		for i := x; i < g.w; i++ {
+			g.cells[y*g.w+i] = cell{' ', fg(cText)}
+		}
 	}
 	switch {
 	case m.typing:
@@ -330,21 +341,32 @@ var hints = [viewCount]string{
 	viewModels:   "NOW adds up the running requests, AVG 1H is one request's speed. LOADED shows memory and the time until it is freed.",
 	viewPlugins:  "RUNS counts the plugin's program starts since the gateway started; LAST and P95 are how long they took.",
 	viewServices: "The gateway's own health checks, read every five seconds.",
+	viewJobs:     "NEXT and SCHEDULE are in the gateway's time zone. FAIL counts failed runs in a row. TOOK is the last run.",
 }
 
 func (m Model) keyBar(g *grid) {
-	keys := [][2]string{{"1-5", "View"}, {"/", "Filter"}, {"s", "Sort"}, {"t", "Tree"}, {"Enter", "Details"}, {"x", "Stop turn"}, {"p", "Pause"}, {"?", "Help"}, {"q", "Quit"}}
+	keys := [][2]string{{"1-6", "View"}, {"/", "Filter"}, {"s", "Sort"}, {"t", "Tree"}, {"Enter", "Details"}, {"x", "Stop turn"}, {"p", "Hold"}, {"?", "Help"}, {"q", "Quit"}}
 	if !m.wide() {
-		keys = [][2]string{{"1-5", "View"}, {"s", "Sort"}, {"Enter", "Details"}, {"x", "Stop"}, {"?", "Help"}, {"q", "Quit"}}
+		keys = [][2]string{{"1-6", "View"}, {"s", "Sort"}, {"Enter", "Details"}, {"x", "Stop"}, {"?", "Help"}, {"q", "Quit"}}
+	}
+	if m.view == viewJobs {
+		keys = jobKeys(m.wide(), m.box == boxDetail)
 	}
 	switch {
+	case m.form != nil:
+		keys = [][2]string{{"Ctrl+S", "Save"}, {"Tab", "Next field"}, {"Esc", "Cancel"}}
+		if m.form.field() == fieldModel {
+			keys = append(keys, [2]string{"← →", "Choose"})
+		}
+	case m.jobAsk != nil:
+		keys = [][2]string{{"y", m.jobAsk.yes()}, {"n", "Leave it"}}
 	case m.stop != nil:
 		keys = [][2]string{{"y", "Stop"}, {"n", "Keep running"}}
 	case m.typing:
 		keys = [][2]string{{"Enter", "Keep filter"}, {"Esc", "Clear"}}
 	case m.box == boxDetail && m.view == viewTurns:
 		keys = [][2]string{{"x", "Stop turn"}, {"Esc", "Back"}}
-	case m.box != boxNone:
+	case m.box != boxNone && (m.box == boxHelp || m.view != viewJobs):
 		keys = [][2]string{{"Esc", "Back"}}
 	}
 	y := g.h - 1

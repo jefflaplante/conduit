@@ -48,11 +48,17 @@ func TestTilesAreValidScenes(t *testing.T) {
 		odd.Turns[i].Name = strings.Repeat("name\n", 80)
 		odd.Turns[i].Request = strings.Repeat("ünï \x00", 200)
 	}
+	odd.Jobs = append([]top.Job(nil), full.Jobs...)
+	for i := range odd.Jobs {
+		odd.Jobs[i].ID = "ünï {{x}} " + odd.Jobs[i].ID
+		odd.Jobs[i].Name = strings.Repeat("name\n", 80)
+		odd.Jobs[i].Prompt, odd.Jobs[i].Clipped = strings.Repeat("ünï \x00{{form.x}}", 2000), false
+	}
 	for what, s := range map[string]top.Snapshot{"full": full, "empty": {Time: time.Now()}, "private": private, "odd": odd} {
 		out := map[string]any{}
 		for _, v := range TileViews {
 			t.Run(what+"/"+v.Name, func(t *testing.T) {
-				tile, n := drawn(t, v.Name, map[string]any{"turn": id}, s)
+				tile, n := drawn(t, v.Name, map[string]any{"turn": id, "job": "job-a"}, s)
 				out[v.Name] = map[string]any{"title": tile.Title, "detail": tile.Detail, "column": tile.Column, "root": n}
 			})
 		}
@@ -100,5 +106,47 @@ func TestTurnSheet(t *testing.T) {
 		if raw, _ := json.Marshal(n); strings.Contains(string(raw), "SECRET") {
 			t.Errorf("%s shows another member's request", v)
 		}
+	}
+}
+
+func TestJobSheet(t *testing.T) {
+	s := sample()
+	s.Jobs[1].Clipped, s.Jobs[1].Prompt = false, samplePrompt
+	sheet := func(id string) string {
+		_, n := drawn(t, JobView, map[string]any{"job": id}, s)
+		raw, _ := json.Marshal(n)
+		return string(raw)
+	}
+	for id, c := range map[string]struct{ has, hasNot []string }{
+		"job-a":                {[]string{RunJobTool, PauseJobTool, ChangeJobTool, RemoveJobTool, "edit-prompt", "{{form.prompt}}", `"rev":"r2"`, `"value":"default"`}, []string{StopJobTool}},
+		"system-tile":          {[]string{StopJobTool}, []string{RunJobTool}},
+		"copy":                 {[]string{"{{form.schedule}}", PauseJobTool, RemoveJobTool, "/opt/acme/copy"}, []string{RunJobTool, StopJobTool, "form.model", "edit-prompt"}},
+		"agent_heartbeat_main": {[]string{"{{form.model}}"}, []string{"form.name", "edit-prompt"}},
+		"old":                  {[]string{"Resume"}, nil},
+		"gone":                 {[]string{"not there any more"}, []string{RemoveJobTool}},
+	} {
+		got := sheet(id)
+		for _, w := range c.has {
+			if !strings.Contains(got, w) {
+				t.Errorf("%s: no %s", id, w)
+			}
+		}
+		for _, w := range c.hasNot {
+			if strings.Contains(got, w) {
+				t.Errorf("%s: has %s", id, w)
+			}
+		}
+	}
+	// More models than a choice holds make it a text field.
+	for i := range 10 {
+		s.JobModels = append(s.JobModels, strings.Repeat("m", i+1))
+	}
+	if got := sheet("job-a"); !strings.Contains(got, "{{form.model}}") || strings.Contains(got, `"options"`) {
+		t.Error("many models: no text field")
+	}
+	// A prompt no form holds is left to the terminal.
+	s.Jobs[1].Prompt = strings.Repeat("x", 10_001)
+	if got := sheet("job-a"); strings.Contains(got, "edit-prompt") || !strings.Contains(got, ChangeJobTool) {
+		t.Error("too long a prompt is offered in a form")
 	}
 }

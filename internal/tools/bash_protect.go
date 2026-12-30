@@ -4,6 +4,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"conduit/internal/config"
@@ -346,6 +347,9 @@ func (c *protectCheck) otherExistingFile(s string) bool {
 	return sandbox.CheckWrite(p) == nil
 }
 
+// topToolRe is a call of one of the owner's buttons in `conduit top plugin`.
+var topToolRe = regexp.MustCompile(` ((?:top plugin|plugins) call (?:\S+ )?(?:stop_turn|(?:run|stop|pause|change|remove)_job)) `)
+
 // configAcceptDenial refuses `conduit config accept` (approving the config
 // file is the owner's step, never the agent's) and any command that names
 // the variable that marks the agent's shell, since unsetting it is the
@@ -387,10 +391,11 @@ func configAcceptDenial(command string) string {
 			return "`conduit " + c + "` reaches or changes the owner's phones and only the owner may run it"
 		}
 	}
-	// The Aegis page's stop button is this command (docs/top.md). The
-	// agent stops sub-agents with its own tool and nobody else's turn.
-	if strings.Contains(words, " top plugin call stop_turn ") {
-		return "`conduit top plugin call stop_turn` stops a turn and only the owner may ask for it"
+	// The buttons of the Aegis page are these commands (docs/top.md). The
+	// agent stops sub-agents and changes jobs with its own tools, and
+	// nobody else's turn.
+	if m := topToolRe.FindStringSubmatch(words); m != nil {
+		return "`" + m[1] + "` stops a turn or changes a scheduled job for the owner and only the owner may ask for it"
 	}
 	// Moving install files aside (or back) is the owner's step; the dry
 	// runs are not refused.

@@ -40,6 +40,7 @@ type topPlugin struct {
 	name string // the entry's
 	ask  func(context.Context) (top.Snapshot, error)
 	stop func(ctx context.Context, session, turn string) (int, error)
+	job  func(context.Context, top.JobRequest) (top.Job, error)
 }
 
 func topPluginCmd() *cobra.Command {
@@ -57,7 +58,7 @@ run by hand; try "conduit plugins view conduit running" instead.`,
 				name = "conduit"
 			}
 			c := &topClient{socket: os.Getenv(plugins.EnvControlSocket)}
-			p := topPlugin{name: name, ask: c.Snapshot, stop: c.Stop}
+			p := topPlugin{name: name, ask: c.Snapshot, stop: c.Stop, job: c.Job}
 			ctx, cancel := context.WithTimeout(cmd.Context(), topPluginAsk)
 			defer cancel()
 			out, err := p.run(ctx, args, cmd.InOrStdin())
@@ -113,13 +114,14 @@ func (p topPlugin) manifest() plugins.Manifest {
 					"turn": map[string]any{"type": "string", "description": "The turn as status and the page name it, such as t12-1798601286."}}}},
 		},
 	}
+	m.Tools = append(m.Tools, jobTools()...)
 	for _, v := range topui.TileViews {
 		m.Views = append(m.Views, plugins.View{Name: v.Name, Title: v.Title, Description: v.Description, Sheet: v.Sheet})
 		if !v.Sheet {
 			m.Tools[1].Changes = append(m.Tools[1].Changes, v.Name)
 		}
 	}
-	m.Tools[1].Changes = append(m.Tools[1].Changes, topui.TurnView)
+	m.Tools[1].Changes = append(m.Tools[1].Changes, topui.TurnView, topui.JobView)
 	return m
 }
 
@@ -127,6 +129,17 @@ func (p topPlugin) view(ctx context.Context, name string, args map[string]any) p
 	s, err := p.snapshot(ctx)
 	if err != nil {
 		return plugins.ViewResult{Error: err.Error()}
+	}
+	if id, _ := args["job"].(string); name == topui.JobView && id != "" {
+		// The snapshot has only the start of a prompt.
+		for i, j := range s.Jobs {
+			if j.ID != id && topui.JobRef(j.ID) != id {
+				continue
+			}
+			if whole, err := p.job(ctx, top.JobRequest{ID: j.ID, Action: top.JobGet}); err == nil {
+				s.Jobs[i] = whole
+			}
+		}
 	}
 	t, ok := topui.DrawTile(name, args, s)
 	if !ok {
@@ -158,6 +171,18 @@ func (p topPlugin) snapshot(ctx context.Context) (top.Snapshot, error) {
 
 func (p topPlugin) call(ctx context.Context, tool string, req plugins.CallRequest) plugins.CallResult {
 	fail := func(err error) plugins.CallResult { return plugins.CallResult{Error: err.Error()} }
+	if isJobTool(tool) || tool == topui.StopTool {
+		if o := req.Context.Origin; o != plugins.OriginTap && o != plugins.OriginCLI {
+			return fail(errors.New(plugins.OriginRefusal(tool, o)))
+		}
+	}
+	if isJobTool(tool) {
+		content, err := p.callJob(ctx, tool, req.Args)
+		if err != nil {
+			return fail(err)
+		}
+		return plugins.CallResult{OK: true, Content: content, Changed: []string{"jobs", topui.JobView, "running"}, NextTickSeconds: topPluginBusyTick}
+	}
 	s, err := p.snapshot(ctx)
 	if err != nil {
 		return fail(err)
@@ -168,11 +193,6 @@ func (p topPlugin) call(ctx context.Context, tool string, req plugins.CallReques
 	case "refresh":
 		return refreshResult(s, req.Context.Origin == plugins.OriginCLI)
 	case topui.StopTool:
-		switch req.Context.Origin {
-		case plugins.OriginTap, plugins.OriginCLI:
-		default:
-			return fail(errors.New(plugins.OriginRefusal(tool, req.Context.Origin)))
-		}
 		id, _ := req.Args["turn"].(string)
 		for _, t := range s.Turns {
 			if topui.TurnRef(t) != id {
@@ -214,6 +234,12 @@ func refreshResult(s top.Snapshot, all bool) plugins.CallResult {
 		return r
 	}
 	r.Changed = []string{"running"}
+	for _, j := range s.Jobs {
+		if j.Running {
+			r.Changed = append(r.Changed, "jobs", topui.JobView)
+			break
+		}
+	}
 	if busy {
 		r.Changed = append(r.Changed, "processes", topui.TurnView)
 	}

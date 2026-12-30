@@ -30,12 +30,30 @@ type fakeSource struct {
 	err     error
 	stopped []string
 	stopErr error
+	asked   []top.JobRequest
+	jobErr  error
+	prompt  string
 }
 
 func (f *fakeSource) Snapshot(context.Context) (top.Snapshot, error) { return f.snap, f.err }
 func (f *fakeSource) Stop(_ context.Context, s, t string) (int, error) {
 	f.stopped = append(f.stopped, s+"/"+t)
 	return 1, f.stopErr
+}
+
+func (f *fakeSource) Job(_ context.Context, r top.JobRequest) (top.Job, error) {
+	if r.Action != top.JobGet {
+		f.asked = append(f.asked, r)
+	}
+	for _, j := range f.snap.Jobs {
+		if j.ID == r.ID {
+			if r.Action == top.JobGet {
+				j.Prompt, j.Clipped = f.prompt, false
+			}
+			return j, f.jobErr
+		}
+	}
+	return top.Job{}, errors.New("no such job")
 }
 
 func screen(f *fakeSource, w, h int) Model {
@@ -90,6 +108,9 @@ func TestScreens(t *testing.T) {
 		{"stop", sample(), 120, 32, []string{"enter", "x"}},
 		{"stop_narrow", sample(), 80, 24, []string{"x"}},
 		{"help", sample(), 120, 32, []string{"?"}},
+		{"jobs", sample(), 120, 32, []string{"6"}},
+		{"jobs_narrow", sample(), 80, 24, []string{"6", "down"}},
+		{"jobs_small", sample(), 60, 14, []string{"6"}},
 		{"bare", bare, 120, 32, nil},
 		{"bare_models", bare, 120, 32, []string{"3"}},
 	} {
@@ -117,10 +138,10 @@ func TestViewFitsAnySize(t *testing.T) {
 	r.SetColorProfile(termenv.ANSI256)
 	for _, w := range []int{1, 20, 60, 79, 80, 109, 110, 133, 200} {
 		for _, h := range []int{1, 5, 14, 21, 24, 28, 32, 50} {
-			for _, k := range []string{"1", "2", "3", "4", "5"} {
+			for _, k := range []string{"1", "2", "3", "4", "5", "6"} {
 				m := screen(&fakeSource{snap: sample()}, w, h)
 				m.p.r = r
-				for _, extra := range [][]string{{k}, {k, "enter"}, {"1", "x"}, {"?"}} {
+				for _, extra := range [][]string{{k}, {k, "enter"}, {"1", "x"}, {"?"}, {"6", "x"}, {"6", "d"}, {"6", "/", "J"}} {
 					m2, _ := press(m, extra...)
 					lines := strings.Split(m2.View(), "\n")
 					if len(lines) != h {

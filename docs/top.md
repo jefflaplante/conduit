@@ -2,7 +2,7 @@
 
 `conduit top` is htop for a running gateway: the turns in flight and how
 fast their models write, the gateway's processes and memory, the models and
-the servers behind them, plugins and services. The same figures are on a
+the servers behind them, plugins, services and the scheduled jobs. The same figures are on a
 page of Aegis (below) and at `GET /api/top`.
 
 ```bash
@@ -25,10 +25,11 @@ else the one the TUI saved.
 
 | Key | Does |
 |---|---|
-| `1`–`5`, Tab | Turns, Processes, Models, Plugins, Services |
+| `1`–`6`, Tab | Turns, Processes, Models, Plugins, Services, Jobs |
 | arrows, `j` `k`, PgUp PgDn, `g` `G` | move |
 | Enter | everything about the row: a turn's steps, a process's command |
-| `x` | stop the turn, after a question |
+| `x` | stop the turn (under Jobs, the job's run), after a question |
+| `e` `r` `m` `o` `n` `d` | change a job, below |
 | `/` | filter |
 | `s` | sort by the next column |
 | `t` | sub-agents under their parent, or a flat list |
@@ -88,6 +89,50 @@ only if it is still the one that was named, and logs who asked. The agent
 may not stop turns: `conduit top` run from its shell refuses, and the
 plugin's `stop_turn` asks for the owner's approval.
 
+## Cron jobs
+
+View `6` lists the gateway's scheduled jobs: running ones first, then by
+when they come up next, paused ones last. FAIL counts the failed runs in a
+row, and a failing job's row shows its last error. These keys work in the
+list and in a job's details:
+
+| Key | Does |
+|---|---|
+| `e` | edit: name, schedule, model and prompt in one form |
+| `r`, `m` | the same form, at the schedule or the model |
+| `o` | pause, or resume; a paused job keeps everything and does not run |
+| `n` | run it now, outside its schedule |
+| `x` | stop the run in progress; the job comes up again as scheduled |
+| `d` | remove the job and its history, after a question |
+
+In the form Tab goes to the next field, Ctrl+S saves, Esc leaves (twice
+when something was changed). In the model field the left and right arrows go
+through the known names; an empty field is the default model.
+
+- **Schedules** may be written in words: `every 15 min`, `every 2 hours`,
+  `hourly`, `daily 7:30`, `weekdays 7:30`, `mon,thu 18:00`,
+  `monthly 1 9:00`, or as a cron expression. A job that runs once takes a
+  time: `in 20 min`, `18:30`, `tomorrow 9:00`, `2027-03-04 9:00`. Times are
+  in the gateway's zone, or the job's own (`CRON_TZ=`), which words keep.
+- **A change keeps the history** and is saved at once. It names the state of
+  the job you were looking at, so when the agent or another window has
+  changed the job since, it is refused and nothing is overwritten. A
+  schedule that never comes up and a model without a provider are refused
+  too, with the reason in the form.
+- **A stopped run** counts as neither a failure nor a success.
+
+Some jobs belong to something else, and their details say so:
+
+| Job | Can |
+|---|---|
+| refresh of a home tile | everything but name and prompt; the new schedule becomes the tile's, and removing the job ends the refreshes and leaves the tile |
+| the heartbeat from the config (`agent_heartbeat`) | schedule, model, pause, run, stop, remove: until the gateway restarts, when the config sets it again |
+| the nightly REM job | name, schedule, pause, run, remove; it is back after a restart while `brain.rem_enabled` is on, so pause it instead |
+| a system job (a line in the user's crontab) | name, schedule, pause, remove. The system's cron runs it, so its runs are not known here, and its command cannot be edited here: it runs in your shell as it was approved |
+
+The agent does not get these controls: it keeps its own `Cron` tool with its
+approvals. Members' reminders are not listed.
+
 ## The System page of Aegis
 
 The conduit binary is also a plugin (docs/plugins.md) that draws the page:
@@ -97,7 +142,7 @@ The conduit binary is also a plugin (docs/plugins.md) that draws the page:
   "name": "conduit",
   "path": "/opt/conduit/bin/conduit",
   "args": ["top", "plugin"],
-  "tiles": ["speed", "gateway", "running", "processes", "models", "services"],
+  "tiles": ["speed", "gateway", "running", "processes", "models", "services", "jobs"],
   "page": "System",
   "tick": {"tool": "refresh", "every_seconds": 30}
 }]}}
@@ -107,9 +152,13 @@ The conduit binary is also a plugin (docs/plugins.md) that draws the page:
 plugin where its control socket is, so two gateways on one machine do not
 mix. Run `conduit config accept` after the edit; no restart is needed.
 
-- **Tiles.** Speed, Gateway, Running now, Processes, Models, Services, in
+- **Tiles.** Speed, Gateway, Running now, Processes, Models, Services, Jobs, in
   three columns on a wide screen. A tap on a turn opens it with its steps
   and a Stop button; a swipe stops it. Both ask first.
+- **Jobs.** A swipe runs a job (or stops its run) or pauses it. A tap opens
+  it with buttons to run or stop, pause, change its name, schedule and
+  model, edit the prompt, and remove it after a question. A prompt over
+  10,000 characters is edited in the terminal only.
 - **How fresh.** While turns run and a client is connected, Running now and
   Processes are redrawn every 5 s, the rest every 30 s. While nothing runs,
   a new turn shows within 10 s. With no client connected nothing is drawn.
@@ -144,7 +193,15 @@ and memory, but its name, request and steps are hidden.
 - `POST /api/top/stop` (owner token) takes `{"session", "turn"}` from a
   snapshot and answers `{"stopped", "dropped_queued", "sub_agents"}`, or
   409 when that turn is no longer the one running.
-- The control socket answers the ops `top.snapshot` and `top.stop`.
+- `POST /api/top/job` (owner token) takes `{"id", "action", "rev"}` with
+  action `get`, `run`, `stop`, `pause`, `resume`, `set` or `remove`, and for
+  `set` any of `name`, `schedule`, `model`, `prompt`. It answers the job as
+  it is then. `rev` comes from the snapshot or `get`; leave it out to act on
+  the job whatever its state. 409 = it has changed, or does not run; 410 =
+  no such job; 422 = refused, with the reason in `error`. The snapshot's
+  `jobs` carry only the start of a prompt.
+- The control socket answers the ops `top.snapshot`, `top.stop` and
+  `top.job` (with the same object under `job`).
 
 ## Cost
 
