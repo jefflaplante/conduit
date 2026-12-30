@@ -58,7 +58,7 @@ func (g *Gateway) topJobs(now time.Time) []top.Job {
 	states := ed.States()
 	out := make([]top.Job, 0, len(states))
 	for _, s := range states {
-		out = append(out, topJob(s, now, false))
+		out = append(out, g.topJob(s, now, false))
 	}
 	rank := func(j top.Job) int {
 		switch {
@@ -88,11 +88,12 @@ func (g *Gateway) topJobs(now time.Time) []top.Job {
 }
 
 // topJob describes a job; full gives the whole prompt.
-func topJob(s scheduler.JobState, now time.Time, full bool) top.Job {
+func (g *Gateway) topJob(s scheduler.JobState, now time.Time, full bool) top.Job {
 	j := s.Job
-	v := top.Job{ID: j.ID, Name: j.Name, Kind: "prompt", Schedule: j.Schedule, When: j.Words(), Edit: j.EditText(now),
+	v := top.Job{ID: j.ID, Name: j.Name, Schedule: j.Schedule, When: j.Words(), Edit: j.EditText(now),
 		Prompt: j.Command, Model: j.Model, Target: j.Target, Enabled: j.Enabled, Once: j.OneShot, Running: s.Running,
 		Last: j.LastRun, Seconds: float64(j.LastRunMs) / 1000, Runs: j.RunCount, Failures: j.ConsecutiveFailures(), Error: j.LastError, Rev: j.Rev()}
+	v.SetKind(top.JobPrompt)
 	if v.Name == "" {
 		v.Name = j.ID
 	}
@@ -106,7 +107,8 @@ func topJob(s scheduler.JobState, now time.Time, full bool) top.Job {
 	case j.Type == scheduler.JobTypeSystem:
 		// Its command runs unchecked in the owner's shell. It was approved
 		// as it stands, so it is not changed from a screen.
-		v.Kind, v.Fixed = "shell", []string{"prompt", "model", "run", "stop"}
+		v.SetKind(top.JobShell)
+		v.Fixed = []string{"prompt", "model", "run", "stop"}
 		v.Note = "The system's cron runs this command, not Conduit: its runs are not known here, and the command itself is changed by the agent, with your approval."
 		v.Prompt = approvalgate.RedactCommand(v.Prompt)
 	case isTile:
@@ -118,7 +120,8 @@ func topJob(s scheduler.JobState, now time.Time, full bool) top.Job {
 	case heartbeat.IsHeartbeatJob(j):
 		v.Fixed = []string{"prompt"}
 		v.Note = "Works through HEARTBEAT.md."
-	case isREMJob(j):
+	case isREMJob(j) && g.remRunsDirectly(): // else it is a turn like any other
+		v.SetKind(top.JobBuiltin)
 		v.Fixed = []string{"prompt", "model", "stop"}
 		v.Note = "Tidies the brain at night, without a model. A removed job is back after a restart while brain.rem_enabled is on: pause it instead."
 	}
@@ -205,7 +208,7 @@ func (g *Gateway) TopJob(req top.JobRequest, by string) (top.Job, error) {
 	if err != nil {
 		return top.Job{}, err
 	}
-	v := topJob(st, now, true)
+	v := g.topJob(st, now, true)
 	if req.Action == top.JobGet {
 		return v, nil
 	}
@@ -244,7 +247,7 @@ func (g *Gateway) TopJob(req top.JobRequest, by string) (top.Job, error) {
 	if st, err = find(); err != nil {
 		return v, nil // it ran once and is gone already
 	}
-	return topJob(st, now, true), nil
+	return g.topJob(st, now, true), nil
 }
 
 func (g *Gateway) hasRefreshTile(id string) bool {

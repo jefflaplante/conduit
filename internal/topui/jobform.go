@@ -371,7 +371,7 @@ func (m Model) formBox(g *grid) {
 		pk = bold(cWhite)
 	}
 	head := fieldNames[fieldPrompt]
-	if f.job.Kind == "shell" {
+	if f.job.Kind == top.JobShell {
 		head = "Command"
 	}
 	g.put(y, x, head, pk)

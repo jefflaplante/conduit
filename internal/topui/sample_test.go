@@ -95,6 +95,11 @@ func sample() top.Snapshot {
 			Fixed: []string{"prompt", "model", "run", "stop"}, Note: "The system's cron runs this command, not Conduit.", Rev: "r4"},
 		{ID: "once", Name: "Call Rex", Kind: "prompt", Schedule: "0 0 9 4 3 *", When: "once, Mar 4 9:00", Edit: "0 9 4 3 *", Prompt: "Remind me to call Rex", Enabled: true, Once: true, Next: in(62 * 24 * time.Hour), Rev: "r5"},
 		{ID: "old", Name: "Old report", Kind: "prompt", Schedule: "0 0 18 * * 1-5", When: "weekdays 18:00", Edit: "weekdays 18:00", Prompt: "Write the report", Last: in(-90 * 24 * time.Hour), Seconds: 40, Runs: 12, Rev: "r6"},
+		{ID: "rem", Name: "REM", Kind: "builtin", Schedule: "0 0 3 * * *", When: "daily 3:00", Edit: "daily 3:00", Prompt: "Run the REM cycle", Enabled: true, Next: in(32*time.Hour + 18*time.Minute), Last: in(-16 * time.Hour), Seconds: 8, Runs: 40,
+			Fixed: []string{"prompt", "model", "stop"}, Note: "Tidies the brain at night, without a model.", Rev: "r7"},
+	}
+	for i := range s.Jobs {
+		s.Jobs[i].SetKind(s.Jobs[i].Kind)
 	}
 	wave := func(n int, base, amp float64) []float64 {
 		out := make([]float64, n)

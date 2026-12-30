@@ -6,7 +6,7 @@
  Conduit 214M resident, +77M in 4 child processes             First token 0.9s p50  4.1s p95
  Load    0.84 0.71 0.66   Clients 5                           Cache       91% of input, 1h   Errors 2 of 218 calls, 1h
 
-  1 Turns 7   2 Processes 5   3 Models 3   4 Plugins 4   5 Services   6 Jobs 6
+  1 Turns 7   2 Processes 5   3 Models 3   4 Plugins 4   5 Services   6 Jobs 7
      PID  OWNER                         CPU%    RSS  THR   FDS     TIME  COMMAND
     2817  gateway                        6.2   214M   19   143  1:52:08  conduit server --config config.json
    48211  Bash, system-tile              0.1   2.0M    1     4     0:00  ├─ sh -c ./bin/system-report --json

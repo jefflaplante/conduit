@@ -341,7 +341,7 @@ var hints = [viewCount]string{
 	viewModels:   "NOW adds up the running requests, AVG 1H is one request's speed. LOADED shows memory and the time until it is freed.",
 	viewPlugins:  "RUNS counts the plugin's program starts since the gateway started; LAST and P95 are how long they took.",
 	viewServices: "The gateway's own health checks, read every five seconds.",
-	viewJobs:     "NEXT and SCHEDULE are in the gateway's time zone. FAIL counts failed runs in a row. TOOK is the last run.",
+	viewJobs:     "Only a model turn uses a model; the system's crontab starts a cron script. FAIL counts failed runs in a row.",
 }
 
 func (m Model) keyBar(g *grid) {

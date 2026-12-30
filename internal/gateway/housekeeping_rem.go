@@ -40,6 +40,11 @@ func isREMJob(job *scheduler.Job) bool {
 	return ok && v
 }
 
+// remRunsDirectly reports whether a REM job runs without a model turn.
+func (g *Gateway) remRunsDirectly() bool {
+	return g.housekeepingSvc != nil && g.housekeepingSvc.runner != nil && remAvailable(g)
+}
+
 // remRun runs the owner's REM cycle and remAvailable says whether there is
 // one (seams for tests; the gateway's REMCycle otherwise).
 var (
@@ -62,10 +67,10 @@ func remPhases() []string {
 // in this process or a CLI run holds the lease) is recorded "not run
 // (busy)" and is not a job failure.
 func (g *Gateway) runREMJob(ctx context.Context, job *scheduler.Job) (bool, error) {
-	svc := g.housekeepingSvc
-	if svc == nil || svc.runner == nil || !remAvailable(g) {
+	if !g.remRunsDirectly() {
 		return false, nil
 	}
+	svc := g.housekeepingSvc
 	t, ok := svc.runner.Registry.Get(maintenance.TaskREMCycle)
 	if !ok {
 		return false, nil

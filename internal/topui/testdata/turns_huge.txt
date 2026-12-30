@@ -9,7 +9,7 @@
  Output  ▄▅▆▆▇▇█████▇▇▆▅▅▄▃▃▂▁▁▁  ▁▁▁▂▂▃▄▅▅▆▇▇█████▇▇▆▆▅▄▄▃▂▂▁▁   ▁▁▂▂▃▄▄▅▆▆▇▇█████▇▇▆▅▅▄▃▂▂▁▁▁  ▁▁▁▂▃▃▄▅▅▆▇▇█████▇▇▆▆▅▄▃▃▂▁▁▁     last 120 s
  tok/s   ████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████  now 102.0
 
-  1 Turns 7   2 Processes 5   3 Models 3   4 Plugins 4   5 Services   6 Jobs 6
+  1 Turns 7   2 Processes 5   3 Models 3   4 Plugins 4   5 Services   6 Jobs 7
  SESSION                       KIND  MODEL                      STATE         TOK/S     IN    OUT   CTX     TIME  REQUEST
  Main                          app   GLM-Flash                  WRITE          41.8  38.1k    612   19%     0:19  Compare the two backup plans and pick one
  └─ release-notes              sub   GLM-Flash                  WRITE         ~36.2           434   31%     0:15  Collect merged changes since the last tag

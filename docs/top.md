@@ -93,8 +93,23 @@ plugin's `stop_turn` asks for the owner's approval.
 
 View `6` lists the gateway's scheduled jobs: running ones first, then by
 when they come up next, paused ones last. FAIL counts the failed runs in a
-row, and a failing job's row shows its last error. These keys work in the
-list and in a job's details:
+row, and a failing job's row shows its last error.
+
+TYPE tells who starts a job and whether it takes a model:
+
+| Type | Started by | Model |
+|---|---|---|
+| `model turn` | Conduit's scheduler | every run is a turn of the agent: prompts, reminders, the heartbeat, refreshes of home tiles |
+| `built-in` | Conduit's scheduler | none: Conduit's own code, the nightly REM job |
+| `cron script` | the system's crontab | none that Conduit runs; what the script itself calls is not known |
+
+`/` filters by type too (`/cron script`), and `--json` has it as `kind`
+(`prompt`, `builtin`, `shell`), `scheduler` (`conduit`, `crontab`) and
+`uses_model`. A prompt that only starts a script is still a model turn: the
+type says what a job uses, not what it needs. Only jobs made through Conduit
+are listed, not other lines of the crontab or systemd timers.
+
+These keys work in the list and in a job's details:
 
 | Key | Does |
 |---|---|

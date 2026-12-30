@@ -219,22 +219,45 @@ func when(now, t time.Time) string {
 var allJobCols = []col{
 	{title: "JOB", w: 14, flex: 3}, {title: "STATE", w: 7}, {title: "SCHEDULE", w: 15, flex: 2}, {title: "NEXT", w: 9, right: true}, {title: "LAST", w: 7, right: true},
 	{title: "TOOK", w: 5, right: true}, {title: "RUNS", w: 5, right: true}, {title: "FAIL", w: 4, right: true}, {title: "MODEL", w: 11, flex: 2}, {title: "DETAIL", w: 10, flex: 3},
+	{title: "TYPE", w: 11},
 }
 
 // jobCols are the columns that fit, and their places in a row.
 func (m Model) jobCols() ([]col, []int) {
-	pick := []int{0, 1, 2, 3, 7}
+	pick := []int{0, 10, 1, 3} // STATE tells a failing job
 	switch {
 	case m.w >= 110:
-		pick = []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9}
+		pick = []int{0, 10, 1, 2, 3, 4, 5, 6, 7, 8, 9}
 	case m.w >= 76:
-		pick = []int{0, 1, 2, 3, 7, 8}
+		pick = []int{0, 10, 1, 2, 3, 7, 8}
 	}
 	var out []col
 	for _, i := range pick {
 		out = append(out, allJobCols[i])
 	}
 	return out, pick
+}
+
+// jobType says what a job is: who starts it and whether it takes a model.
+func jobType(j top.Job) (string, ink) {
+	switch j.Kind {
+	case top.JobShell:
+		return "cron script", fg(cWarn)
+	case top.JobBuiltin:
+		return "built-in", fg(cMuted)
+	}
+	return "model turn", fg(cMain)
+}
+
+// jobRuns says the same in full.
+func jobRuns(j top.Job) (by, what string) {
+	switch j.Kind {
+	case top.JobShell:
+		return "the system's crontab", "a shell command; Conduit runs no model for it"
+	case top.JobBuiltin:
+		return "Conduit", "Conduit's own code, without a model"
+	}
+	return "Conduit", "a turn of the agent, with a model"
 }
 
 func jobState(j top.Job) (string, ink) {
@@ -259,18 +282,19 @@ func (m Model) jobRows() []row {
 		}
 		if j.Last != nil {
 			last = ago(m.snap.Time, *j.Last)
-		} else if j.Kind == "shell" {
+		} else if j.Kind == top.JobShell {
 			last = "–"
 		}
 		model, mk := j.Model, fg(cText)
 		switch {
-		case j.Kind == "shell":
-			model, mk = "–", fg(cMuted)
+		case !j.UsesModel:
+			model, mk = "none", fg(cMuted)
 		case model == "":
 			model, mk = "default", fg(cMuted)
 		}
+		typ, tk := jobType(j)
 		runs, fails := count(j.Runs), count(j.Failures)
-		if j.Kind == "shell" { // nobody tells the gateway
+		if j.Kind == top.JobShell { // nobody tells the gateway
 			runs, fails = "–", "–"
 		}
 		detail, dk := j.Prompt, fg(cMuted)
@@ -282,9 +306,9 @@ func (m Model) jobRows() []row {
 			fk = fg(cCrit)
 		}
 		out = append(out, row{
-			id: j.ID, dim: !j.Enabled, find: strings.Join([]string{j.Name, j.ID, st, j.When, j.Model, j.Prompt}, " "),
+			id: j.ID, dim: !j.Enabled, find: strings.Join([]string{j.Name, j.ID, st, typ, j.When, j.Model, j.Prompt}, " "),
 			cells: []part{{j.Name, fg(cText)}, {st, sk}, {j.When, fg(cText)}, {next, fg(cText)}, {strings.TrimSuffix(last, " ago"), fg(cText)},
-				{secs(j.Seconds), fg(cText)}, {runs, fg(cText)}, {fails, fk}, {model, mk}, {detail, dk}},
+				{secs(j.Seconds), fg(cText)}, {runs, fg(cText)}, {fails, fk}, {model, mk}, {detail, dk}, {typ, tk}},
 			sort: map[string]float64{"TOOK": j.Seconds, "RUNS": float64(j.Runs), "FAIL": float64(j.Failures)},
 		})
 	}
@@ -334,10 +358,10 @@ func (m Model) jobBox(g *grid, j top.Job) {
 			last += ", took " + secs(j.Seconds)
 		}
 	}
-	kind := "a turn of the agent"
+	by, kind := jobRuns(j)
 	model := j.Model
-	if j.Kind == "shell" {
-		kind = "a command in the system's crontab"
+	if !j.UsesModel {
+		model = ""
 	} else if model == "" {
 		model = "the default"
 	}
@@ -348,10 +372,10 @@ func (m Model) jobBox(g *grid, j top.Job) {
 	if j.Failures > 0 {
 		runs += ", the last " + count(j.Failures) + " failed"
 	}
-	if j.Kind == "shell" {
+	if j.Kind == top.JobShell {
 		runs = ""
 	}
-	y = g.facts(y, x, in, end, []fact{{"Runs", kind}, {"Schedule", sched}, {"Next", next}, {"Last", last}, {"So far", runs}, {"Error", j.Error},
+	y = g.facts(y, x, in, end, []fact{{"Runs", kind}, {"Started by", by}, {"Schedule", sched}, {"Next", next}, {"Last", last}, {"So far", runs}, {"Error", j.Error},
 		{"Model", model}, {"Sent to", j.Target}, {"Job", j.ID}, {"Note", j.Note}})
 	if y+2 > end {
 		return
@@ -362,7 +386,7 @@ func (m Model) jobBox(g *grid, j top.Job) {
 	}
 	y++
 	head := "Prompt"
-	if j.Kind == "shell" {
+	if j.Kind == top.JobShell {
 		head = "Command"
 	}
 	g.put(y, x, head, bold(cMuted))

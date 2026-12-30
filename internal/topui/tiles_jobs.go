@@ -108,8 +108,9 @@ func jobItem(s top.Snapshot, j top.Job) map[string]any {
 	st, tone := jobTone(j)
 	it := map[string]any{"id": JobRef(j.ID), "ref": j.Rev, "title": orName(cut(j.Name, 80)), "tone": tone, "value": st,
 		"sheet": map[string]any{"view": JobView, "args": map[string]any{"job": JobRef(j.ID)}}}
-	sub := []string{j.When}
-	if j.Model != "" {
+	typ, _ := jobType(j)
+	sub := []string{typ, j.When}
+	if j.UsesModel && j.Model != "" {
 		sub = append(sub, j.Model)
 	}
 	if st == "failed" {
@@ -220,10 +221,13 @@ func jobSheet(s top.Snapshot, j top.Job) Tile {
 			pairs = append(pairs, map[string]any{"k": k, "v": cut(v, 160)})
 		}
 	}
-	if j.Kind == "shell" {
-		pair("Runs", "a command in the system's crontab")
-	} else {
+	by, what := jobRuns(j)
+	pair("Runs", what)
+	pair("Started by", by)
+	if j.UsesModel {
 		pair("Model", or(j.Model, "the default"))
+	}
+	if j.Kind != top.JobShell {
 		pair("Runs so far", count(j.Runs))
 	}
 	if j.Failures > 0 {
@@ -233,7 +237,7 @@ func jobSheet(s top.Snapshot, j top.Job) Tile {
 	kids = append(kids, label("Details"), node{"type": "kv", "pairs": pairs})
 	if j.Prompt != "" {
 		head := "Prompt"
-		if j.Kind == "shell" {
+		if j.Kind == top.JobShell {
 			head = "Command"
 		}
 		kids = append(kids, label(head), node{"type": "text", "value": cut(j.Prompt, 4000), "style": "body"})
