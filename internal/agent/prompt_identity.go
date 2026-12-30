@@ -4,8 +4,6 @@ import (
 	"context"
 	"fmt"
 	"strings"
-
-	"conduit/internal/principal"
 )
 
 // defaultOperatingPrinciples are used when no custom principles are configured.
@@ -58,35 +56,26 @@ func (pb *PromptBuilder) buildToolingSection() string {
 	return pb.buildToolingSectionFor(context.Background())
 }
 
-// buildToolingSectionFor is buildToolingSection for the turn in ctx: the
-// household tools (Shared, Relay) are listed only when the turn has
-// sharing on, which for the owner means the household has members
-// (multi-user phase 3). Without them the section is byte-identical to
-// before.
+// buildToolingSectionFor is buildToolingSection for the turn in ctx.
+//
+// The section deliberately does NOT enumerate tool names: every tool the
+// model may call is already sent, with its name, description and schema,
+// in the tools array of the API request itself. Restating the names here
+// duplicated that array in the prompt (~5 KB on a full owner session) and
+// went stale whenever the catalog changed. The section keeps only the
+// policy lines and the skill-tool count (skill tools are compressed to one
+// line each; their descriptions live in the Skills section).
 func (pb *PromptBuilder) buildToolingSectionFor(ctx context.Context) string {
-	p, _ := principal.From(ctx)
 	var builder strings.Builder
 
 	builder.WriteString("## Tooling\n")
-	builder.WriteString("Tool names are case-sensitive. Call tools exactly as listed.\n")
+	builder.WriteString("Tool names are case-sensitive; the full catalog (names, descriptions, schemas) is sent with every request in the tools array — call tools exactly as that array names them.\n")
 
-	toolNames := make([]string, 0, len(pb.tools))
 	skillTools := 0
 	for _, tool := range pb.tools {
 		if strings.HasPrefix(tool.Name, "skill_") {
 			skillTools++
-			continue
 		}
-		// The same decision as the catalog and ExecuteTool: member-only
-		// tools (Notes) are never the owner's, the household tools only
-		// with the turn's sharing switch.
-		if !principal.ToolAllowedIn(ctx, p, tool.Name) {
-			continue
-		}
-		toolNames = append(toolNames, tool.Name)
-	}
-	if len(toolNames) > 0 {
-		builder.WriteString(fmt.Sprintf("Tools: %s\n", strings.Join(toolNames, ", ")))
 	}
 	if skillTools > 0 {
 		builder.WriteString(fmt.Sprintf("- skill_*: %d skill-derived tools — see Skills section for names/actions/descriptions\n", skillTools))

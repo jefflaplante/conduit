@@ -87,22 +87,29 @@ func TestBuildFullPrompt_LargeContext(t *testing.T) {
 	}
 }
 
-func TestBuildToolingSection_NamesOnly(t *testing.T) {
+func TestBuildToolingSection_NamesNotEnumerated(t *testing.T) {
 	pb := newTestPromptBuilder()
 	section := pb.buildToolingSection()
 
-	// Every non-skill tool must be listed by name...
+	// The tools array sent with every LLM call already carries every tool
+	// name, description and schema; the section must not restate any of it.
+	if strings.Contains(section, "Tools: ") {
+		t.Errorf("Tooling section still enumerates tool names:\n%s", section)
+	}
 	for _, name := range []string{"Read", "Write", "Bash", "MemorySearch", "Message", "Gateway"} {
-		if !strings.Contains(section, name) {
-			t.Errorf("tool %q missing from Tooling section:\n%s", name, section)
+		if strings.Contains(section, name) {
+			t.Errorf("tool name %q restated in Tooling section:\n%s", name, section)
 		}
 	}
-	// ...but its full description must NOT be restated (it already lives in the
-	// tools array sent with every LLM call — restating it is pure duplication).
+	// ...and neither may a full description.
 	for _, desc := range []string{"Read a file", "Run a command", "Send a message", "Gateway control"} {
 		if strings.Contains(section, desc) {
 			t.Errorf("description %q restated in Tooling section:\n%s", desc, section)
 		}
+	}
+	// The section points at the tools array instead.
+	if !strings.Contains(section, "tools array") {
+		t.Errorf("Tooling section should point at the request's tools array:\n%s", section)
 	}
 	// Policy lines stay.
 	for _, want := range []string{"case-sensitive", "TOOLS.md", "SessionsSpawn"} {
@@ -145,8 +152,8 @@ func TestBuildToolingSection_SkillToolsCompressed(t *testing.T) {
 	if strings.Contains(section, "Generate daily solar reports") {
 		t.Errorf("skill tool description leaked into Tooling section:\n%s", section)
 	}
-	if !strings.Contains(section, "Bash") {
-		t.Errorf("built-in tools still listed alongside skill summary:\n%s", section)
+	if strings.Contains(section, "Bash") {
+		t.Errorf("built-in tool names should not be enumerated alongside the skill summary:\n%s", section)
 	}
 }
 

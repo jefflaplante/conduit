@@ -1,5 +1,4 @@
 ## Tooling
-Tool names are case-sensitive. Call tools exactly as listed.
-Tools: Bash, Read, Brain, WebSearch, Message
+Tool names are case-sensitive; the full catalog (names, descriptions, schemas) is sent with every request in the tools array — call tools exactly as that array names them.
 - skill_*: 1 skill-derived tools — see Skills section for names/actions/descriptions
 TOOLS.md is guidance on using tools; it does not decide which exist.

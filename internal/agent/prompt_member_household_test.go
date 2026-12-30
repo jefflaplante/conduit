@@ -122,10 +122,10 @@ func TestMemberPromptSharingOn(t *testing.T) {
 	}
 }
 
-// The owner's prompt: without members (no sharing switch) the Tooling
-// line is exactly what it was without the household tools registered;
-// with members it names Shared and Relay and nothing else changes. The
-// owner's prompt never reads the published notes.
+// The owner's prompt: the Tooling section no longer enumerates tool
+// names (the request's tools array carries them), so registered household
+// tools — Shared, Relay — never change the owner prompt at all, with or
+// without a household. The owner's prompt never reads the published notes.
 func TestOwnerPromptHouseholdTools(t *testing.T) {
 	wsDir := memberCanaryWorkspace(t)
 	base := []ai.Tool{{Name: "Bash"}, {Name: "Read"}, {Name: "Brain"}, {Name: "WebSearch"}, {Name: "Notes"}}
@@ -146,17 +146,14 @@ func TestOwnerPromptHouseholdTools(t *testing.T) {
 	}
 	owner := principal.With(context.Background(), principal.Owner)
 	before := render(base, owner)
-	for _, ctx := range []context.Context{owner, context.Background(), principal.WithSharing(context.Background(), true)} {
+	for _, ctx := range []context.Context{owner, context.Background(), principal.WithSharing(context.Background(), true), principal.WithSharing(owner, true)} {
 		if got := render(withHH, ctx); got != before {
-			t.Fatal("owner/system prompt changed by registered household tools without a household")
+			t.Fatal("owner/system prompt changed by registered household tools")
 		}
 	}
 	got := render(withHH, principal.WithSharing(owner, true))
-	if !strings.Contains(before, "Tools: Bash, Read, Brain, WebSearch\n") {
-		t.Fatalf("unexpected owner Tooling line:\n%s", before)
-	}
-	if strings.ReplaceAll(got, "Tools: Bash, Read, Brain, WebSearch, Shared, Relay\n", "Tools: Bash, Read, Brain, WebSearch\n") != before {
-		t.Fatalf("owner prompt with a household changed beyond the Tooling line:\n%s", got)
+	if strings.Contains(got, "Tools: ") {
+		t.Fatalf("owner Tooling section still enumerates tool names:\n%s", got)
 	}
 	if strings.Contains(got, "Household Notes") || strings.Contains(got, "CANARY-PUBLISHED") || calls != 0 {
 		t.Fatal("owner prompt read the published notes")

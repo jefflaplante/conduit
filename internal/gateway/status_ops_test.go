@@ -26,46 +26,49 @@ func TestReloadSkillTools_InvalidatesPromptCache(t *testing.T) {
 				SkillsIntegration: true,
 			},
 		},
-		[]ai.Tool{{Name: "OriginalTool", Description: "original tool"}},
+		[]ai.Tool{{Name: "skill_alpha", Description: "original skill tool"}},
 		nil, nil, sm, nil, nil,
 	)
 	agentSys.SetPromptCacheTTL(10 * time.Minute)
 
-	// Build prompt to populate cache — it will mention "OriginalTool"
+	// Build prompt to populate cache — the Tooling section counts skill
+	// tools, so the skill count is the catalog-derived text that proves a
+	// rebuild happened (tool names themselves travel in the request's tools
+	// array, not the prompt).
 	blocks, err := agentSys.BuildSystemPrompt(context.Background(), nil)
 	if err != nil {
 		t.Fatalf("BuildSystemPrompt: %v", err)
 	}
 	promptBefore := blocksToText(blocks)
-	if !strings.Contains(promptBefore, "OriginalTool") {
-		t.Fatal("expected prompt to contain OriginalTool")
+	if !strings.Contains(promptBefore, "skill_*: 1 skill-derived") {
+		t.Fatal("expected prompt to count 1 skill tool")
 	}
 
-	// Now swap the agent's tools to include a new tool name
+	// Now swap the agent's tools to include a new skill tool
 	agentSys.SetTools([]ai.Tool{
-		{Name: "OriginalTool", Description: "original tool"},
-		{Name: "BrandNewTool", Description: "added after reload"},
+		{Name: "skill_alpha", Description: "original skill tool"},
+		{Name: "skill_beta", Description: "added after reload"},
 	})
 
-	// SetTools already invalidates — verify the new prompt has BrandNewTool
+	// SetTools already invalidates — verify the new prompt counts 2
 	blocks, err = agentSys.BuildSystemPrompt(context.Background(), nil)
 	if err != nil {
 		t.Fatalf("BuildSystemPrompt after SetTools: %v", err)
 	}
 	promptAfterSetTools := blocksToText(blocks)
-	if !strings.Contains(promptAfterSetTools, "BrandNewTool") {
-		t.Fatal("expected prompt to contain BrandNewTool after SetTools (cache should have been invalidated)")
+	if !strings.Contains(promptAfterSetTools, "skill_*: 2 skill-derived") {
+		t.Fatal("expected prompt to count 2 skill tools after SetTools (cache should have been invalidated)")
 	}
 
 	// Now test ReloadSkillTools path specifically:
 	// Prime cache again with current tools
 	_, _ = agentSys.BuildSystemPrompt(context.Background(), nil)
 
-	// Swap tools back to just OriginalTool without calling SetTools
+	// Swap tools back to one skill tool without calling ReloadSkillTools
 	// (simulating what would happen if the prompt was stale)
-	agentSys.SetTools([]ai.Tool{{Name: "OriginalTool", Description: "original tool"}})
+	agentSys.SetTools([]ai.Tool{{Name: "skill_alpha", Description: "original skill tool"}})
 
-	// Prime cache with OriginalTool-only prompt
+	// Prime cache with the one-skill-tool prompt
 	_, _ = agentSys.BuildSystemPrompt(context.Background(), nil)
 
 	// Now add tools and call ReloadSkillTools (which is the code path we fixed)
@@ -109,36 +112,36 @@ func TestReloadSkillTools_NoSkillsManager(t *testing.T) {
 func TestPromptCacheInvalidation_Direct(t *testing.T) {
 	agentSys := agent.NewConduitAgentWithIntegration(
 		agent.AgentConfig{Name: "test-cache"},
-		[]ai.Tool{{Name: "TestTool", Description: "a test tool"}},
+		[]ai.Tool{{Name: "skill_test", Description: "a test skill tool"}},
 		nil, nil, nil, nil, nil,
 	)
 	agentSys.SetPromptCacheTTL(10 * time.Minute)
 
-	// Build prompt — should mention TestTool
+	// Build prompt — the Tooling section should count the one skill tool
 	blocks, err := agentSys.BuildSystemPrompt(context.Background(), nil)
 	if err != nil {
 		t.Fatalf("first BuildSystemPrompt: %v", err)
 	}
 	prompt1 := blocksToText(blocks)
-	if !strings.Contains(prompt1, "TestTool") {
-		t.Fatal("expected prompt to contain TestTool")
+	if !strings.Contains(prompt1, "skill_*: 1 skill-derived") {
+		t.Fatal("expected prompt to count 1 skill tool")
 	}
 
-	// Update tools to add a second tool
+	// Update tools to add a second skill tool
 	agentSys.SetTools([]ai.Tool{
-		{Name: "TestTool", Description: "a test tool"},
-		{Name: "AddedTool", Description: "new tool"},
+		{Name: "skill_test", Description: "a test skill tool"},
+		{Name: "skill_added", Description: "new skill tool"},
 	})
 
 	// After SetTools (which calls InvalidatePromptCache), the next prompt
-	// should include AddedTool
+	// should count both
 	blocks, err = agentSys.BuildSystemPrompt(context.Background(), nil)
 	if err != nil {
 		t.Fatalf("post-invalidation BuildSystemPrompt: %v", err)
 	}
 	prompt2 := blocksToText(blocks)
-	if !strings.Contains(prompt2, "AddedTool") {
-		t.Error("expected prompt to contain AddedTool after cache invalidation")
+	if !strings.Contains(prompt2, "skill_*: 2 skill-derived") {
+		t.Error("expected prompt to count 2 skill tools after cache invalidation")
 	}
 }
 

@@ -46,8 +46,7 @@ A new session starts without this conversation. What you store is what you will 
 - Daily notes go to `memory/YYYY-MM-DD.md`; what stays true goes to `MEMORY.md`. Append new entries and edit only the lines that change.
 
 ## Tooling
-Tool names are case-sensitive. Call tools exactly as listed.
-Tools: Read, Write, Bash, MemorySearch, Message, Gateway, SessionsSpawn
+Tool names are case-sensitive; the full catalog (names, descriptions, schemas) is sent with every request in the tools array — call tools exactly as that array names them.
 TOOLS.md is guidance on using tools; it does not decide which exist.
 To delegate work, call SessionsSpawn; nothing else spawns a sub-agent. Its result arrives automatically as a new turn, so end your turn instead of polling or waiting.
 
