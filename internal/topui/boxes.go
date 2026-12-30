@@ -97,6 +97,19 @@ func (m Model) detail(g *grid) {
 			}
 		}
 	}
+	if m.view == viewFailed {
+		for _, f := range m.snap.Failures {
+			if f.ID == m.boxID {
+				g.dim()
+				m.failureBox(g, f)
+				return
+			}
+		}
+		g.dim()
+		y, x, _ := g.frame(60, 5, "Failure", bold(cWhite), bgBox)
+		g.put(y, x, "It is not there any more.", fg(cText))
+		return
+	}
 	title, list := m.boxID, []fact{{"", "It is not there any more."}}
 	switch m.view {
 	case viewProcs:
@@ -284,7 +297,7 @@ func (m Model) stopBox(g *grid) {
 }
 
 var helpText = [][2]string{
-	{"1 to 8, Tab", "choose a view"},
+	{"1 to 9, Tab", "choose a view"},
 	{"↑ ↓ PgUp PgDn", "move; Home and End go to the ends"},
 	{"Enter", "everything about the row"},
 	{"/", "show only rows that hold a text; Esc clears it"},
@@ -297,6 +310,7 @@ var helpText = [][2]string{
 	{"Enter e", "Files: read a core file, change it"},
 	{"e a n d", "AI: change, add an alias, add a provider, remove"},
 	{"o n d", "Jobs: pause or resume, run now, remove after a question"},
+	{"n e v w r", "Failed: retry now, edit the job, seen, note, resolve or open again"},
 	{"p", "hold the screen still"},
 	{"q", "leave"},
 	{"", ""},

@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"conduit/internal/logrotate"
+	"conduit/internal/redact"
 )
 
 // conduit-2six: job-failure observability.
@@ -122,7 +123,7 @@ func (e JobHealthEvent) Message(loc *time.Location) string {
 		if e.LastError != "" {
 			fmt.Fprintf(&b, "\nLast error: %s", truncate(e.LastError, 300))
 		}
-		b.WriteString("\nNo further alerts for this job until it succeeds again.")
+		b.WriteString("\nNo further alerts for this job until it succeeds again. conduit top lists it under Failed.")
 	}
 	return b.String()
 }
@@ -260,7 +261,7 @@ func newFailureLogRecord(snap *Job, runErr error, interrupted bool, streak int, 
 		JobID:               snap.ID,
 		Status:              status,
 		Summary:             summary,
-		Error:               truncate(runErr.Error(), maxLoggedErrorLen),
+		Error:               truncate(redact.String(runErr.Error()), maxLoggedErrorLen),
 		Timeout:             timeout,
 		ConsecutiveFailures: streak,
 		DurationSeconds:     elapsed.Round(time.Millisecond).Seconds(),

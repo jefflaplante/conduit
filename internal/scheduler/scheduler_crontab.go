@@ -42,18 +42,23 @@ func (s *Scheduler) addSystemCrontab(job *Job) error {
 	entries = s.filterCrontabEntries(entries, job.ID)
 
 	// Add new entry (conduit-31jg.74: CRON_TZ schedules get a zone guard)
-	entry, err := s.crontabLine(job)
+	entry, reports, err := s.crontabLine(job)
 	if err != nil {
 		return err
 	}
 	entries = append(entries, entry)
 
 	// Write back
-	return s.writeSystemCrontab(entries)
+	if err := s.writeSystemCrontab(entries); err != nil {
+		return err
+	}
+	s.noteReports(job.ID, reports)
+	return nil
 }
 
 // removeSystemCrontab removes a job from the system crontab
 func (s *Scheduler) removeSystemCrontab(job *Job) error {
+	s.noteReports(job.ID, false)
 	entries, err := s.readSystemCrontab()
 	if err != nil {
 		return err

@@ -2,31 +2,31 @@
 
  CPU   [||||||┌── Keys and words ────────────────────────────────────────────────────────────────────────┐  peak 148.0]
  Mem   [||||||│                                                                                          │4  1 waiting]
- Disk  [||||||│  1 to 8, Tab     choose a view                                                           │     71G/96G]
+ Disk  [||||||│  1 to 9, Tab     choose a view                                                           │     71G/96G]
  Conduit 214M │  ↑ ↓ PgUp PgDn   move; Home and End go to the ends                                       │
  Load    0.84 │  Enter           everything about the row                                                │18 calls, 1h
               │  /               show only rows that hold a text; Esc clears it                          │
  Output  ▃▄▅▅▆│  s               sort by the next column; after the last, the list's own order           │90 s
  tok/s   █████│  S               turn the sorting round; ▲ is low to high, ▼ high to low                 │02.0
               │  t               sub-agents and child processes under their parent, or flat              │
-  1 Turns 7   │  x               stop a turn, after a question; its sub-agents stop with it; or a job'…  │
+  1 Turns 7   │  x               stop a turn, after a question; its sub-agents stop with it; or a job'…  │ 2
  SESSION      │  e r m           Jobs: change a job, its schedule, its model                             │
  Main         │  a               Jobs: add a job, with help for its schedule                             │o backup pl…
  └─ release-no│  Enter e         Files: read a core file, change it                                      │ changes si…
  Telegram     │  e a n d         AI: change, add an alias, add a provider, remove                        │orch camera…
  (member)     │  o n d           Jobs: pause or resume, run now, remove after a question                 │r member's …
- system-tile  │  p               hold the screen still                                                   │stem tile
- Garden plan  │  q               leave                                                                   │ beds to th…
- Main         │                                                                                          │pace does i…
- Finished ────│  WRITE THINK     the model writes its answer, or thinks                                  │─────────────
- Main         │  READ 62%        the model reads the prompt; the share comes from oMLX                   │the nightly…
- Telegram     │  WAIT slot       every slot of the provider is taken                                     │week 日本語…
+ system-tile  │  n e v w r       Failed: retry now, edit the job, seen, note, resolve or open again      │stem tile
+ Garden plan  │  p               hold the screen still                                                   │ beds to th…
+ Main         │  q               leave                                                                   │pace does i…
+ Finished ────│                                                                                          │─────────────
+ Main         │  WRITE THINK     the model writes its answer, or thinks                                  │the nightly…
+ Telegram     │  READ 62%        the model reads the prompt; the share comes from oMLX                   │week 日本語…
+              │  WAIT slot       every slot of the provider is taken                                     │
               │  TOOL Bash       a tool runs, no model call does                                         │
               │  BUSY            between those                                                           │
               │  ~41.8           worked out from the bytes received; the exact count comes at the end    │
               │                                                                                          │
               └──────────────────────────────────────────────────────────────────────────────────────────┘
-
 
  TOK/S is one request's speed now, ~ when worked out from bytes received; on finished rows, the average.
  Esc  Back

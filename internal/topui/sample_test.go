@@ -91,7 +91,7 @@ func sample() top.Snapshot {
 			Next: in(12*time.Hour + 18*time.Minute), Last: in(-11 * time.Hour), Seconds: 94, Runs: 61, Failures: 2, Error: "AI execution failed: the model server did not answer", Rev: "r2"},
 		{ID: "agent_heartbeat_main", Name: "Heartbeat", Kind: "prompt", Schedule: "0 */30 * * * *", When: "every 30 min", Edit: "every 30 min", Prompt: "Read HEARTBEAT.md", Enabled: true,
 			Next: in(18 * time.Minute), Last: in(-12 * time.Minute), Seconds: 6, Runs: 900, Fixed: []string{"name", "prompt"}, Note: "The config sets this job (agent_heartbeat): a change here lasts until the gateway restarts, and a removed job is back then.", Rev: "r3"},
-		{ID: "copy", Name: "Copy to Acme", Kind: "shell", Schedule: "30 3 * * 0", When: "sun 3:30", Edit: "sun 3:30", Prompt: "/opt/acme/copy --all", Enabled: true, Next: in(32*time.Hour + 48*time.Minute),
+		{ID: "copy", Name: "Copy to Acme", Kind: "shell", Unreported: true, Schedule: "30 3 * * 0", When: "sun 3:30", Edit: "sun 3:30", Prompt: "/opt/acme/copy --all", Enabled: true, Next: in(32*time.Hour + 48*time.Minute),
 			Fixed: []string{"prompt", "model", "run", "stop"}, Note: "The system's cron runs this command, not Conduit.", Rev: "r4"},
 		{ID: "once", Name: "Call Rex", Kind: "prompt", Schedule: "0 0 9 4 3 *", When: "once, Mar 4 9:00", Edit: "0 9 4 3 *", Prompt: "Remind me to call Rex", Enabled: true, Once: true, Next: in(62 * 24 * time.Hour), Rev: "r5"},
 		{ID: "old", Name: "Old report", Kind: "prompt", Schedule: "0 0 18 * * 1-5", When: "weekdays 18:00", Edit: "weekdays 18:00", Prompt: "Write the report", Last: in(-90 * 24 * time.Hour), Seconds: 40, Runs: 12, Rev: "r6"},
@@ -100,6 +100,18 @@ func sample() top.Snapshot {
 	}
 	for i := range s.Jobs {
 		s.Jobs[i].SetKind(s.Jobs[i].Kind)
+	}
+	fr := func(h float64, sec float64, e string) top.FailedRun {
+		return top.FailedRun{At: sampleNow.Add(-time.Duration(h * float64(time.Hour))), Seconds: sec, Error: e}
+	}
+	s.Failures = []top.JobFailure{
+		{ID: "0a11b2c3", JobID: "job-a", Name: "Job A", Kind: "prompt", Cause: "network", Error: "AI execution failed: dial tcp 192.0.2.10:8000: connect: connection refused", Hint: "A server could not be reached or broke off. Look whether it runs (Models, Services), then retry.",
+			First: *in(-35 * time.Hour), Last: *in(-11 * time.Hour), Count: 2, State: "open", Changed: *in(-35 * time.Hour), Rev: "f1",
+			Runs: []top.FailedRun{fr(11, 94, "AI execution failed: dial tcp 192.0.2.10:8000: connect: connection refused"), fr(35, 3, "AI execution failed: dial tcp 192.0.2.10:8000: connect: connection refused")}},
+		{ID: "0b11b2c3", JobID: "once-2", Name: "Water the plants", Kind: "prompt", Cause: "limit", Error: "AI execution failed: 429 too many requests", First: *in(-50 * time.Hour), Last: *in(-50 * time.Hour), Count: 1, State: "open", Changed: *in(-50 * time.Hour), Job: "gone", Rev: "f2"},
+		{ID: "0c11b2c3", JobID: "copy", Name: "Copy to Acme", Kind: "shell", Cause: "exit", Error: "exit status 1: rsync: mkdir failed: No space left on device (28)", First: *in(-15 * 24 * time.Hour), Last: *in(-24 * time.Hour), Count: 3, State: "seen", Changed: *in(-20 * time.Hour),
+			Note: "Bigger disk ordered", NoRetry: "The system's cron starts this script; it runs again when it comes up.", Rev: "f3"},
+		{ID: "0d11b2c3", JobID: "rem", Name: "REM", Kind: "builtin", Cause: "interrupted", Error: "the gateway stopped", First: *in(-80 * time.Hour), Last: *in(-80 * time.Hour), Count: 1, State: "resolved", By: "run", Changed: *in(-56 * time.Hour), Reopened: 1, Rev: "f4"},
 	}
 	wave := func(n int, base, amp float64) []float64 {
 		out := make([]float64, n)

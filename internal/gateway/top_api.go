@@ -11,7 +11,7 @@ import (
 	"conduit/internal/top"
 )
 
-// GET /api/top and POST /api/top/stop, /job, /file and /ai (owner tokens;
+// GET /api/top and POST /api/top/stop, /job, /failure, /file and /ai (owner tokens;
 // docs/top.md), and the same operations on the control socket.
 
 // Control socket operations of `conduit top`. They add nothing the
@@ -21,6 +21,7 @@ const (
 	ControlOpTopSnapshot = "top.snapshot"
 	ControlOpTopStop     = "top.stop"
 	ControlOpTopJob      = "top.job"
+	ControlOpTopFailure  = "top.failure"
 	ControlOpTopFile     = "top.file"
 	ControlOpTopAI       = "top.ai"
 )
@@ -150,6 +151,10 @@ func (s topSource) Stop(_ context.Context, session, turn string) (int, error) {
 
 func (s topSource) Job(_ context.Context, req top.JobRequest) (top.Job, error) {
 	return s.g.TopJob(req, "ssh "+s.user)
+}
+
+func (s topSource) Failure(_ context.Context, req top.FailureRequest) (top.JobFailure, error) {
+	return s.g.TopFailure(req, "ssh "+s.user)
 }
 
 func (s topSource) File(_ context.Context, req top.FileRequest) ([]top.File, error) {

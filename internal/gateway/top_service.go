@@ -131,7 +131,7 @@ func (g *Gateway) fillTop(s *top.Snapshot) {
 	}
 	s.Plugins = g.topPlugins()
 	s.Services = g.topServices()
-	s.Jobs, s.JobModels = g.topJobs(time.Now()), g.topJobModels()
+	s.Jobs, s.JobModels, s.Failures = g.topJobs(time.Now()), g.topJobModels(), g.topFailures()
 }
 
 // topTurn describes one turn. A household member's turn shows that it runs

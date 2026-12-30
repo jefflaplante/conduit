@@ -193,14 +193,18 @@ func (s *Scheduler) runSnapshot(snap *Job) {
 
 	// conduit-2six: the failure log and job-health notice go out after the
 	// lock is released (file I/O, channel delivery).
-	ev, rec := s.finishRun(snap, err, started)
+	s.report(s.finishRun(snap, err, started, time.Now()))
+}
+
+func (s *Scheduler) report(ev *JobHealthEvent, rec *failureLogRecord) {
 	s.appendFailureLog(rec)
 	s.emitHealthEvent(ev)
 }
 
-// finishRun records a run's outcome on the live job (if it still exists)
-// under s.mu and returns the job-health event and failure-log record to emit.
-func (s *Scheduler) finishRun(snap *Job, err error, started time.Time) (*JobHealthEvent, *failureLogRecord) {
+// finishRun records the outcome of a run that ended at now on the live job
+// (if it still exists) under s.mu and returns the job-health event and
+// failure-log record to emit.
+func (s *Scheduler) finishRun(snap *Job, err error, started, now time.Time) (*JobHealthEvent, *failureLogRecord) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.running, snap.ID)
@@ -211,7 +215,7 @@ func (s *Scheduler) finishRun(snap *Job, err error, started time.Time) (*JobHeal
 	// not a genuine job failure; make that visible.
 	interrupted := err != nil && s.ctx.Err() != nil
 	stopped := !interrupted && errors.Is(err, ErrRunStopped)
-	elapsed := time.Since(started).Round(time.Second)
+	elapsed := now.Sub(started).Round(time.Second)
 	switch {
 	case interrupted:
 		log.Printf("[Scheduler] Job %s interrupted by shutdown after %s: %v", snap.ID, elapsed, err)
@@ -223,7 +227,6 @@ func (s *Scheduler) finishRun(snap *Job, err error, started time.Time) (*JobHeal
 		log.Printf("[Scheduler] Job %s completed", snap.ID)
 	}
 
-	now := time.Now()
 	job, exists := s.jobs[snap.ID]
 	var rec *failureLogRecord
 	if err != nil && !stopped {
@@ -231,7 +234,14 @@ func (s *Scheduler) finishRun(snap *Job, err error, started time.Time) (*JobHeal
 		if exists && !interrupted {
 			streak = job.ConsecutiveFailures() + 1
 		}
-		rec = newFailureLogRecord(snap, err, interrupted, streak, time.Since(started), now)
+		rec = newFailureLogRecord(snap, err, interrupted, streak, now.Sub(started), now)
+		cause := causeOf(err)
+		if interrupted {
+			cause = CauseInterrupted
+		}
+		s.failures.add(snap, cause, err.Error(), now, now.Sub(started))
+	} else if err == nil {
+		s.failures.settle(snap.ID, ByRun, now)
 	}
 	if !exists {
 		return nil, rec // removed while running
@@ -243,7 +253,7 @@ func (s *Scheduler) finishRun(snap *Job, err error, started time.Time) (*JobHeal
 		if job.Metadata == nil {
 			job.Metadata = make(map[string]interface{})
 		}
-		job.Metadata[MetaInterruptedAt] = time.Now().UTC().Format(time.RFC3339)
+		job.Metadata[MetaInterruptedAt] = now.UTC().Format(time.RFC3339)
 	case stopped:
 		// A person ended it: what the runs before said stands.
 	case err != nil:
@@ -262,6 +272,10 @@ func (s *Scheduler) finishRun(snap *Job, err error, started time.Time) (*JobHeal
 	if job.OneShot && !(interrupted && s.rerunPolicy(job)) {
 		if job.Type == JobTypeGo && job.entryID != 0 {
 			s.cron.Remove(job.entryID)
+		} else if job.Type == JobTypeSystem {
+			if err := s.removeSystemCrontab(job); err != nil {
+				log.Printf("[Scheduler] One-shot job %s stays in the crontab: %v", job.ID, err)
+			}
 		}
 		delete(s.jobs, job.ID)
 		s.saveJobs()

@@ -1,6 +1,7 @@
 // Package topui is the screen of `conduit top` (docs/top.md): htop for the
 // gateway. It draws internal/top snapshots, and asks for the stop of a turn
-// and for changes to the scheduled jobs (jobs.go, jobform.go), the core files
+// and for changes to the scheduled jobs (jobs.go, jobform.go) and their
+// failures (failures.go), the core files
 // (edit.go) and the providers and aliases (extra.go, fieldform.go). The command reads over the gateway's control socket; the
 // gateway's own terminal (/top over SSH) reads in process.
 package topui
@@ -25,6 +26,8 @@ type Source interface {
 	Stop(ctx context.Context, session, turn string) (subAgents int, err error)
 	// Job does one thing to a scheduled job and returns it as it is then.
 	Job(ctx context.Context, req top.JobRequest) (top.Job, error)
+	// Failure does one thing to a failure of a job and returns it.
+	Failure(ctx context.Context, req top.FailureRequest) (top.JobFailure, error)
 	// File does one thing about the core markdown files: the list, or the
 	// one file it is about.
 	File(ctx context.Context, req top.FileRequest) ([]top.File, error)
@@ -67,6 +70,7 @@ const (
 	viewJobs
 	viewFiles
 	viewAI
+	viewFailed
 	viewCount
 )
 
@@ -104,36 +108,38 @@ type Model struct {
 	p    *painter
 	w, h int
 
-	snap    top.Snapshot
-	have    bool
-	at      time.Time // of snap, by this side's clock
-	err     error
-	round   int
-	asking  bool
-	paused  bool
-	done    bool
-	view    int
-	lists   [viewCount]listState
-	flat    bool
-	filter  string
-	typing  bool
-	box     boxKind
-	boxID   string
-	stop    *stopAsk
-	jobAsk  *jobAsk
-	form    *jobForm
-	files   []top.File
-	filesAt fetched
-	file    *fileEdit
-	ai      []top.AIEntry
-	aiAt    fetched
-	aiForm  *fieldForm
-	aiAsk   *top.AIEntry
-	whole   top.Job // the job in the detail box with all of its prompt
-	note    string
-	noteBad bool
-	noteEnd time.Time
-	now     func() time.Time
+	snap     top.Snapshot
+	have     bool
+	at       time.Time // of snap, by this side's clock
+	err      error
+	round    int
+	asking   bool
+	paused   bool
+	done     bool
+	view     int
+	lists    [viewCount]listState
+	flat     bool
+	filter   string
+	typing   bool
+	box      boxKind
+	boxID    string
+	stop     *stopAsk
+	jobAsk   *jobAsk
+	form     *jobForm
+	files    []top.File
+	filesAt  fetched
+	file     *fileEdit
+	ai       []top.AIEntry
+	aiAt     fetched
+	aiForm   *fieldForm
+	aiAsk    *top.AIEntry
+	whole    top.Job        // the job in the detail box with all of its prompt
+	failure  top.JobFailure // the failure in the detail box, whole
+	noteForm *noteForm
+	note     string
+	noteBad  bool
+	noteEnd  time.Time
+	now      func() time.Time
 }
 
 // New returns a screen; a nil renderer is the default one.
@@ -189,7 +195,7 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 			return m, nil
 		}
 		m.round++
-		return m, tea.Batch(m.tick(), m.extra())
+		return m, tea.Batch(m.tick(), m.extra(), m.followFailure())
 	case tickMsg:
 		if msg.round != m.round || m.paused || m.asking || m.done {
 			return m, nil
@@ -207,6 +213,8 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 		}
 	case jobMsg:
 		return m.jobDone(msg)
+	case failureMsg:
+		return m.failureDone(msg), nil
 	case filesMsg:
 		if msg.req.Action != top.EditList {
 			m.filesAt.stale = msg.req.Action == top.EditSave
@@ -243,6 +251,9 @@ func (m Model) key(k tea.KeyMsg) (Model, tea.Cmd) {
 	if m.form != nil {
 		return m.formKey(k)
 	}
+	if m.noteForm != nil {
+		return m.noteKey(k)
+	}
 	if m.file != nil {
 		return m.fileKey(k)
 	}
@@ -270,6 +281,11 @@ func (m Model) key(k tea.KeyMsg) (Model, tea.Cmd) {
 			return next, cmd
 		}
 	}
+	if m.view == viewFailed && m.box != boxHelp {
+		if next, cmd, ok := m.failureKey(s); ok {
+			return next, cmd
+		}
+	}
 	if m.box != boxNone {
 		switch s {
 		case "esc", "q", "enter", "?":
@@ -289,7 +305,7 @@ func (m Model) key(k tea.KeyMsg) (Model, tea.Cmd) {
 			m.done = true
 		}
 		m.filter = ""
-	case "1", "2", "3", "4", "5", "6", "7", "8":
+	case "1", "2", "3", "4", "5", "6", "7", "8", "9":
 		m.view = int(s[0] - '1')
 	case "tab", "right", "l":
 		m.view = (m.view + 1) % viewCount
@@ -336,6 +352,10 @@ func (m Model) key(k tea.KeyMsg) (Model, tea.Cmd) {
 			if m.view == viewJobs {
 				m.whole = top.Job{}
 				return m, m.askJob(top.JobRequest{ID: r.id, Action: top.JobGet}, "", false)
+			}
+			if m.view == viewFailed {
+				m.failure = top.JobFailure{}
+				return m, m.askFailure(top.FailureRequest{ID: r.id, Action: top.FailureGet}, "")
 			}
 		}
 	case "?", "f1":

@@ -1,0 +1,32 @@
+ conduit top  gateway  up 3d 04:12                               18:42:07  live
+ CPU   [|||||||                  23.1%]  Tok/s [|||||||||||||||||||||    102.0]
+ Mem   [||||||||||||          5.9G/16G]  Slots [||||||||||||||| 4/4  1 waiting]
+ Self  [||                    214M+77M]  Model [|||||||||||||||||||||| 71G/96G]
+ ▇▇▆▆▅▄▄▃▂▂▁▁   ▁▁▂▂▃▄▄▅▆▆▇▇█████▇▇▆▅▅▄▃▂▂▁▁▁  ▁▁▁▂▃▃▄▅▅▆▇▇█████▇▇▆▆▅▄▃▃▂▁▁▁
+ ██████████████████████████████████████████████████████████████████████████████
+
+  1   2   3   4   5   6   7   8   9 Failed
+ JOB                                      STATE     CAUSE        TIMES     LAST
+ To repair ────────────────────────────────────────────────────────────────────
+ Job A                                    open      network          2      11h
+ Water the plants                         open      limit            1      50h
+ Copy to Acme                             seen      exit             3      24h
+ Resolved ─────────────────────────────────────────────────────────────────────
+ REM                                      resolved  interrupted      1       3d
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ Enter  Details  n  Retry  e  Edit  v  Seen  w  Note  r  Resolve  ?  Help

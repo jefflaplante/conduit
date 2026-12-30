@@ -27,13 +27,15 @@ func TestMain(m *testing.M) {
 }
 
 type fakeSource struct {
-	snap    top.Snapshot
-	err     error
-	stopped []string
-	stopErr error
-	asked   []top.JobRequest
-	jobErr  error
-	prompt  string
+	snap     top.Snapshot
+	err      error
+	stopped  []string
+	stopErr  error
+	asked    []top.JobRequest
+	jobErr   error
+	failAsks []top.FailureRequest
+	failErr  error
+	prompt   string
 
 	fileAsks []top.FileRequest
 	onFile   func(top.FileRequest) ([]top.File, error)
@@ -45,6 +47,26 @@ func (f *fakeSource) Snapshot(context.Context) (top.Snapshot, error) { return f.
 func (f *fakeSource) Stop(_ context.Context, s, t string) (int, error) {
 	f.stopped = append(f.stopped, s+"/"+t)
 	return 1, f.stopErr
+}
+
+func (f *fakeSource) Failure(_ context.Context, r top.FailureRequest) (top.JobFailure, error) {
+	f.failAsks = append(f.failAsks, r)
+	for _, v := range f.snap.Failures {
+		if v.ID != r.ID || f.failErr != nil {
+			continue
+		}
+		switch r.Action {
+		case top.FailureOpen, top.FailureSeen, top.FailureResolved:
+			v.State, v.Rev = r.Action, "new"
+		case top.FailureNote:
+			v.Note, v.Rev = *r.Note, "new"
+		}
+		return v, nil
+	}
+	if f.failErr == nil {
+		f.failErr = errors.New("gone")
+	}
+	return top.JobFailure{}, f.failErr
 }
 
 func (f *fakeSource) Job(_ context.Context, r top.JobRequest) (top.Job, error) {

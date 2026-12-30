@@ -2,8 +2,8 @@
 
 `conduit top` is htop for a running gateway: the turns in flight and how
 fast their models write, the gateway's processes and memory, the models and
-the servers behind them, plugins, services and the scheduled jobs. It also
-edits the core markdown files and the model providers and aliases. The same
+the servers behind them, plugins, services, the scheduled jobs and what
+went wrong with them. It also edits the core markdown files and the model providers and aliases. The same
 figures are on a page of Aegis (below) and at `GET /api/top`.
 
 ```bash
@@ -26,11 +26,12 @@ else the one the TUI saved.
 
 | Key | Does |
 |---|---|
-| `1`–`8`, Tab | Turns, Processes, Models, Plugins, Services, Jobs, Files, AI |
+| `1`–`9`, Tab | Turns, Processes, Models, Plugins, Services, Jobs, Files, AI, Failed |
 | arrows, `j` `k`, PgUp PgDn, `g` `G` | move |
 | Enter | everything about the row: a turn's steps, a process's command |
 | `x` | stop the turn (under Jobs, the job's run), after a question |
 | `e` `r` `m` `o` `n` `d` | change a job, a file or a provider, below |
+| `n` `e` `v` `w` `r` | under Failed: retry, edit the job, seen, note, resolve |
 | `/` | filter |
 | `s` | sort by the next column; after the last, the list's own order again |
 | `S` | turn the sorting round |
@@ -64,7 +65,7 @@ narrow screen only the columns that are shown are offered.
   only. Everything else works elsewhere too.
 
 Model speeds and counts cover the last hour and start again with the
-gateway. Nothing is written to disk.
+gateway. They are not written to disk.
 
 ## oMLX
 
@@ -199,10 +200,84 @@ Some jobs belong to something else, and their details say so:
 | refresh of a home tile | everything but name and prompt; the new schedule becomes the tile's, and removing the job ends the refreshes and leaves the tile |
 | the heartbeat from the config (`agent_heartbeat`) | schedule, model, pause, run, stop, remove: until the gateway restarts, when the config sets it again |
 | the nightly REM job | name, schedule, pause, run, remove; it is back after a restart while `brain.rem_enabled` is on, so pause it instead |
-| a system job (a line in the user's crontab) | name, schedule, pause, remove. The system's cron runs it, so its runs are not known here, and its command, shown without its secrets, cannot be edited here: remove the job and add it anew |
+| a system job (a line in the user's crontab) | name, schedule, pause, remove. The system's cron runs it, so it cannot be started or stopped here; its runs are reported ("Failed jobs", below). Its command, shown without its secrets, cannot be edited: remove the job and add it anew |
 
 The agent does not get these controls: it keeps its own `Cron` tool with its
 approvals. Members' reminders are not listed.
+
+## Failed jobs
+
+View `9` lists what went wrong with scheduled jobs. Each error of a job is one
+row, however often it came; the number on the tab counts the open ones. The
+list is kept in `<data_dir>/cron-failures.json`, so it survives a restart, a
+job's next good run, and the job itself.
+
+| State | Means |
+|---|---|
+| `open` | nobody has dealt with it |
+| `seen` | you know; it stays on the list and off the count |
+| `resolved` | done: by you, by the agent, by a run that went well, or because the job was removed |
+
+A run that succeeds resolves the job's failures. If the same error comes back,
+the row opens again with its count and its note. Resolved rows are dropped
+after 30 days, and at most 200 are kept.
+
+| Key | Does |
+|---|---|
+| Enter | the whole error, what usually repairs it, the last 10 failed runs, your note |
+| `n` | run the job again now. A job that ran once and is gone is put back for it |
+| `e` | edit the job: schedule, model, prompt |
+| `v` | seen; again: open |
+| `w` | write a note |
+| `r` | resolve; again: open |
+
+CAUSE is worked out from the error:
+
+| Cause | Is |
+|---|---|
+| `timeout` | the run took longer than it may |
+| `limit` | the provider refused for its rate or usage limit |
+| `sign-in` | a key or a login was refused |
+| `too long` | the request was longer than the model reads |
+| `model` | no provider has the model |
+| `network` | a server could not be reached |
+| `exit` | a script ended with an error; its last error output is shown |
+| `delivery` | the job did its work, and the chat did not take the answer |
+| `missed` | a cron script did not start when it was due |
+| `interrupted` | the gateway stopped during the run |
+| `schedule` | the job's schedule could not be set up |
+| `error` | none of these; read the text |
+
+A run you stopped is no failure. At the first start with this version the
+failures of the last 14 days are read from `memory/cron-log.jsonl`.
+
+### Cron scripts
+
+The system's cron tells nobody how a script ended, so Conduit puts a short
+prefix in front of the lines it made in the crontab. It writes the start, the
+exit status and the last error output of each run to `<data_dir>/cron-runs`,
+from where the gateway takes them, also those of the time it was down.
+
+- **Existing jobs** get the prefix when the gateway starts. A line that was
+  edited by hand is left as it is; its runs stay unknown, and the job's row
+  and details say so.
+- **A script that ends with a status other than 0 counts as failed**, also one
+  that has always done so. End its command with `|| true` if that is normal.
+- **Its output** still goes where it went: cron mails what is printed, and
+  Conduit reads the error output beside it. The error output reaches cron when
+  the script has ended, no longer line by line.
+- **`missed`** is found only while the gateway runs: a script that was due and
+  has not started two minutes later. Usually no cron daemon runs. A script that
+  starts and is killed with its shell reports no end and is not counted.
+- **Long lines** stay without the prefix where it would make them longer than
+  cron takes (990 characters).
+- Three failed runs in a row send the same alert as for other jobs
+  (`agent_heartbeat.job_failure_alert_threshold`).
+
+The agent sees the failures with the `Cron` tool (`failures`) and may resolve
+one it has repaired (`resolve_failure`), with a note on what it did; the list
+says that it was the agent. What a script printed is marked for it as text
+that is not to be obeyed.
 
 ## Core files
 
@@ -276,7 +351,7 @@ The conduit binary is also a plugin (docs/plugins.md) that draws the page:
   "name": "conduit",
   "path": "/opt/conduit/bin/conduit",
   "args": ["top", "plugin"],
-  "tiles": ["speed", "gateway", "running", "processes", "models", "services", "jobs"],
+  "tiles": ["speed", "gateway", "running", "processes", "models", "services", "jobs", "failures"],
   "page": "System",
   "tick": {"tool": "refresh", "every_seconds": 30}
 }]}}
@@ -286,13 +361,16 @@ The conduit binary is also a plugin (docs/plugins.md) that draws the page:
 plugin where its control socket is, so two gateways on one machine do not
 mix. Run `conduit config accept` after the edit; no restart is needed.
 
-- **Tiles.** Speed, Gateway, Running now, Processes, Models, Services, Jobs, in
-  three columns on a wide screen. A tap on a turn opens it with its steps
+- **Tiles.** Speed, Gateway, Running now, Processes, Models, Services, Jobs,
+  Failed jobs, in three columns on a wide screen. A tap on a turn opens it with its steps
   and a Stop button; a swipe stops it. Both ask first.
 - **Jobs.** A swipe runs a job (or stops its run) or pauses it. A tap opens
   it with buttons to run or stop, pause, change its name, schedule and
   model, edit the prompt, and remove it after a question. A prompt over
   10,000 characters is edited in the terminal only.
+- **Failed jobs.** What is open or seen. A swipe retries, marks as seen or
+  resolves; a tap opens the error with the same buttons, a note, and a way to
+  the job. The tile is new: an entry made before needs `"failures"` in `tiles`.
 - **How fresh.** While turns run and a client is connected, Running now and
   Processes are redrawn every 5 s, the rest every 30 s. While nothing runs,
   a new turn shows within 10 s. With no client connected nothing is drawn.
@@ -340,6 +418,10 @@ and memory, but its name, request and steps are hidden.
   from `kind` (`prompt`, the default, or `shell`; also for `check`), `name`,
   `schedule`, `prompt` (or the command), `model` and `target` under an `id` of 8
   hex digits that you choose; the same request again makes no second job.
+- `POST /api/top/failure` (owner token) takes `{"id", "action", "rev",
+  "note"}` with action `get`, `retry`, `seen`, `resolved`, `open` or `note`
+  and answers the failure. 409 = it has changed; 410 = not kept any more. The
+  snapshot's `failures` carry the start of each error.
 - `POST /api/top/file` (owner token) takes `{"action", "name", "text",
   "rev"}` with action `list`, `get` or `save` and answers a list of files.
   `save` needs the `rev` of `get`, none for a new file; an answer with
@@ -349,7 +431,8 @@ and memory, but its name, request and steps are hidden.
   kind `provider` or `alias`; `get` and `new` answer the form's `fields`.
   409 = it has changed since; 400 = refused, with the reason in `error`.
 - The control socket answers the ops `top.snapshot`, `top.stop`, `top.job`,
-  `top.file` and `top.ai` (with the same object under `job`, `file`, `ai`).
+  `top.failure`, `top.file` and `top.ai` (with the same object under `job`,
+  `failure`, `file`, `ai`).
 
 ## Cost
 

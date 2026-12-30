@@ -227,7 +227,7 @@ func jobSheet(s top.Snapshot, j top.Job) Tile {
 	if j.UsesModel {
 		pair("Model", or(j.Model, "the default"))
 	}
-	if j.Kind != top.JobShell {
+	if !j.Unreported {
 		pair("Runs so far", count(j.Runs))
 	}
 	if j.Failures > 0 {

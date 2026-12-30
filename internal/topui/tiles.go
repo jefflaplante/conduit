@@ -60,8 +60,10 @@ var TileViews = []TileView{
 	{Name: "models", Title: "Models", Description: "Speed per model and what the model servers hold.", draw: modelsTile},
 	{Name: "services", Title: "Services", Description: "Health of the gateway's parts and plugins.", draw: servicesTile},
 	{Name: "jobs", Title: "Jobs", Description: "The scheduled jobs; a tap opens one to change it.", draw: jobsTile},
+	{Name: "failures", Title: "Failed jobs", Description: "What went wrong with the scheduled jobs and is not repaired yet; a tap opens one.", draw: failuresTile},
 	{Name: TurnView, Title: "Turn", Description: "One turn with its steps and a stop button.", Sheet: true},
 	{Name: JobView, Title: "Job", Description: "One scheduled job with what can be done to it.", Sheet: true},
+	{Name: FailureView, Title: "Failed job", Description: "One failure of a scheduled job: what happened, what may repair it, retry.", Sheet: true},
 }
 
 // DrawTile draws a view; false = no such view.
@@ -69,6 +71,10 @@ func DrawTile(name string, args map[string]any, s top.Snapshot) (Tile, bool) {
 	if name == JobView {
 		id, _ := args["job"].(string)
 		return jobTile(s, id), true
+	}
+	if name == FailureView {
+		id, _ := args["failure"].(string)
+		return failureTile(s, id), true
 	}
 	if name == TurnView {
 		id, _ := args["turn"].(string)
@@ -629,6 +635,13 @@ func Summary(s top.Snapshot) string {
 	}
 	if len(s.Jobs) > 0 {
 		line("Scheduled jobs: %d, %d paused, %d whose last run failed.", len(s.Jobs), paused, failing)
+	}
+	for i, f := range s.Failures {
+		if f.State == top.FailureResolved || i == 10 {
+			break
+		}
+		// Not the text itself: a script may print anybody's words.
+		line("Job %s failed %d times (%s, %s), last %s; the Cron tool's action failures has the error.", f.Name, f.Count, f.Cause, f.State, ago(s.Time, f.Last))
 	}
 	for _, v := range s.Services {
 		if v.State == "warn" || v.State == "crit" {

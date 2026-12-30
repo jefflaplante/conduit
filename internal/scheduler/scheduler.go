@@ -110,6 +110,13 @@ type Scheduler struct {
 	failureThreshold int
 	failureLog       string
 	logMu            sync.Mutex
+
+	// failures are the entries of failures.go, nil = none are kept. runDir
+	// is where cron scripts report their runs (crontab_runs.go), and
+	// reporting (guarded by mu) since when each job's line does.
+	failures  *failureBook
+	runDir    string
+	reporting map[string]time.Time
 }
 
 // ErrJobRunning is returned by RunNow when the job is already executing.
@@ -173,10 +180,16 @@ func (s *Scheduler) Start() error {
 		s.lastContentHash = sha256.Sum256(data)
 	}
 
+	s.openFailures()
+
 	// Normalize and schedule all enabled Go jobs
 	for _, job := range s.jobs {
 		if normalized, err := normalizeSchedule(job.Schedule, job.Type); err != nil {
 			log.Printf("[Scheduler] Job %s has invalid schedule %q: %v", job.ID, job.Schedule, err)
+			if job.Enabled {
+				s.failures.add(job, CauseSchedule, fmt.Sprintf("%v: %v", errSchedule, err), time.Now(), 0)
+				continue
+			}
 		} else {
 			job.Schedule = normalized
 		}
@@ -186,6 +199,8 @@ func (s *Scheduler) Start() error {
 			}
 		}
 	}
+
+	s.syncRunReports()
 
 	// Start the cron scheduler
 	s.cron.Start()
@@ -199,6 +214,10 @@ func (s *Scheduler) Start() error {
 	// registers itself.
 	s.wg.Add(1)
 	go s.watchJobsFile()
+	if s.runDir != "" {
+		s.wg.Add(1)
+		go s.watchRuns()
+	}
 
 	log.Printf("[Scheduler] Started with %d jobs (%d Go, %d system)",
 		len(s.jobs), s.countByType(JobTypeGo), s.countByType(JobTypeSystem))
