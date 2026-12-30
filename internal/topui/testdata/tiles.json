@@ -1,0 +1,699 @@
+{
+ "gateway": {
+  "column": 1,
+  "detail": "v0.48.0, up 3 days",
+  "root": {
+   "children": [
+    {
+     "label": "Host CPU, 8 cores",
+     "max": 100,
+     "min": 0,
+     "sig_digits": 3,
+     "source": {
+      "entity": "sensor.conduit_host_cpu"
+     },
+     "style": "bar",
+     "type": "gauge",
+     "unit": "%",
+     "value": 23.1
+    },
+    {
+     "label": "Host memory, 15.6 GB",
+     "max": 100,
+     "min": 0,
+     "sig_digits": 3,
+     "source": {
+      "entity": "sensor.conduit_host_memory"
+     },
+     "style": "bar",
+     "type": "gauge",
+     "unit": "%",
+     "value": 37.8
+    },
+    {
+     "label": "Disk, 234 GB",
+     "max": 100,
+     "min": 0,
+     "sig_digits": 3,
+     "style": "bar",
+     "type": "gauge",
+     "unit": "%",
+     "value": 26.1
+    },
+    {
+     "children": [
+      {
+       "label": "Conduit",
+       "size": "s",
+       "source": {
+        "entity": "sensor.conduit_memory"
+       },
+       "type": "metric",
+       "unit": "MB",
+       "value": "214"
+      },
+      {
+       "label": "Children",
+       "size": "s",
+       "type": "metric",
+       "unit": "MB",
+       "value": "77"
+      },
+      {
+       "label": "Connections",
+       "size": "s",
+       "type": "metric",
+       "value": "5"
+      },
+      {
+       "label": "Failed calls, 1 h",
+       "size": "s",
+       "tone": "warn",
+       "type": "metric",
+       "value": "2"
+      }
+     ],
+     "columns": 2,
+     "type": "grid"
+    }
+   ],
+   "gap": 10,
+   "type": "stack"
+  },
+  "title": "Gateway"
+ },
+ "models": {
+  "column": 3,
+  "detail": "4 of 9 slots",
+  "root": {
+   "children": [
+    {
+     "label": "Model memory, studio",
+     "max": 96,
+     "min": 0,
+     "sig_digits": 3,
+     "style": "bar",
+     "type": "gauge",
+     "unit": "GB",
+     "value": 71.2
+    },
+    {
+     "columns": [
+      "Model",
+      "Tok/s",
+      "First",
+      "Calls"
+     ],
+     "rows": [
+      [
+       "GLM-Flash",
+       "43.7",
+       "0.9s",
+       "164"
+      ],
+      [
+       "Small-9B",
+       "87.9",
+       "0.3s",
+       "48"
+      ],
+      [
+       "big-model",
+       "38.2",
+       "2.4s",
+       "6"
+      ]
+     ],
+     "type": "table"
+    },
+    {
+     "style": "caption",
+     "tone": "muted",
+     "type": "text",
+     "value": "The last hour, per reply."
+    }
+   ],
+   "gap": 10,
+   "type": "stack"
+  },
+  "title": "Models"
+ },
+ "processes": {
+  "column": 2,
+  "detail": "5 processes",
+  "root": {
+   "children": [
+    {
+     "columns": [
+      "Process",
+      "CPU",
+      "Memory"
+     ],
+     "rows": [
+      [
+       "Conduit",
+       "6.2%",
+       "214M"
+      ],
+      [
+       "system-report for system-tile",
+       "11.3%",
+       "36M"
+      ],
+      [
+       "music (plugin)",
+       "3.1%",
+       "21M"
+      ],
+      [
+       "health (plugin)",
+       "1.0%",
+       "18M"
+      ],
+      [
+       "sh for system-tile",
+       "0.1%",
+       "2.0M"
+      ]
+     ],
+     "type": "table"
+    }
+   ],
+   "gap": 10,
+   "type": "stack"
+  },
+  "title": "Processes"
+ },
+ "running": {
+  "column": 2,
+  "detail": "5 running, 2 waiting",
+  "root": {
+   "children": [
+    {
+     "actions": [
+      {
+       "confirm": "Stop this turn and its sub-agents? The part already written is not saved.",
+       "effect": "keep",
+       "icon": "bujo-struck",
+       "id": "stop",
+       "label": "Stop",
+       "plugin": {
+        "args": {
+         "turn": "{{item.ref}}"
+        },
+        "tool": "stop_turn"
+       },
+       "tone": "crit",
+       "undo": false
+      }
+     ],
+     "id": "turns",
+     "items": [
+      {
+       "id": "t1-1798828908",
+       "ref": "t1-1798828908",
+       "sheet": {
+        "args": {
+         "turn": "t1-1798828908"
+        },
+        "view": "turn"
+       },
+       "subtitle": "Compare the two backup plans and pick one",
+       "title": "Main",
+       "tone": "accent",
+       "value": "41.8 tok/s",
+       "value_detail": "writing"
+      },
+      {
+       "id": "t2-1798828912",
+       "indent": 1,
+       "ref": "t2-1798828912",
+       "sheet": {
+        "args": {
+         "turn": "t2-1798828912"
+        },
+        "view": "turn"
+       },
+       "subtitle": "Collect merged changes since the last tag",
+       "title": "release-notes",
+       "tone": "accent",
+       "value": "~36.2 tok/s",
+       "value_detail": "writing"
+      },
+      {
+       "id": "t3-1798828908",
+       "ref": "t3-1798828908",
+       "sheet": {
+        "args": {
+         "turn": "t3-1798828908"
+        },
+        "view": "turn"
+       },
+       "subtitle": "What did the porch camera see today?",
+       "title": "Telegram",
+       "tone": "info",
+       "value": "0:19",
+       "value_detail": "reading 62%"
+      },
+      {
+       "id": "t4-1798828919",
+       "ref": "t4-1798828919",
+       "sheet": {
+        "args": {
+         "turn": "t4-1798828919"
+        },
+        "view": "turn"
+       },
+       "subtitle": "Request hidden",
+       "title": "(member)",
+       "tone": "accent",
+       "value": "24.0 tok/s",
+       "value_detail": "thinking"
+      },
+      {
+       "id": "t5-1798828920",
+       "ref": "t5-1798828920",
+       "sheet": {
+        "args": {
+         "turn": "t5-1798828920"
+        },
+        "view": "turn"
+       },
+       "subtitle": "Refresh the system tile",
+       "title": "system-tile",
+       "tone": "ok",
+       "value": "0:07",
+       "value_detail": "running Bash"
+      },
+      {
+       "id": "t6-1798828924",
+       "ref": "t6-1798828924",
+       "sheet": {
+        "args": {
+         "turn": "t6-1798828924"
+        },
+        "view": "turn"
+       },
+       "subtitle": "Add the raised beds to the plan",
+       "title": "Garden plan",
+       "tone": "warn",
+       "value": "0:03",
+       "value_detail": "waiting for a slot"
+      },
+      {
+       "id": "t7-1798828926",
+       "ref": "t7-1798828926",
+       "sheet": {
+        "args": {
+         "turn": "t7-1798828926"
+        },
+        "view": "turn"
+       },
+       "subtitle": "And how much space does it need?",
+       "title": "Main",
+       "tone": "muted",
+       "value": "0:01",
+       "value_detail": "queued"
+      }
+     ],
+     "menu": [
+      "stop"
+     ],
+     "trailing": [
+      "stop"
+     ],
+     "type": "list"
+    }
+   ],
+   "gap": 10,
+   "type": "stack"
+  },
+  "title": "Running now"
+ },
+ "services": {
+  "column": 3,
+  "detail": "2 warnings",
+  "root": {
+   "children": [
+    {
+     "items": [
+      {
+       "detail": "online",
+       "label": "telegram",
+       "state": "ok"
+      },
+      {
+       "detail": "14 jobs, next mail-triage at 18:43:00",
+       "label": "scheduler",
+       "state": "ok"
+      },
+      {
+       "detail": "no device list yet",
+       "label": "home",
+       "state": "warn"
+      },
+      {
+       "detail": "open",
+       "label": "brain",
+       "state": "ok"
+      },
+      {
+       "detail": "the manifest is not JSON",
+       "label": "radar (plugin)",
+       "state": "crit"
+      }
+     ],
+     "type": "status_list"
+    }
+   ],
+   "gap": 10,
+   "type": "stack"
+  },
+  "title": "Services"
+ },
+ "speed": {
+  "column": 1,
+  "detail": "4 replies under way",
+  "root": {
+   "children": [
+    {
+     "label": "Now",
+     "sig_digits": 3,
+     "source": {
+      "entity": "sensor.conduit_tokens_per_second"
+     },
+     "type": "metric",
+     "unit": "tok/s",
+     "value": "102.0"
+    },
+    {
+     "axis": false,
+     "kind": "area",
+     "legend": false,
+     "series": [
+      {
+       "name": "tok/s",
+       "tone": "accent",
+       "values": [
+        40,
+        51.9,
+        63.4,
+        73.9,
+        83,
+        90.5,
+        95.9,
+        99.1,
+        100,
+        98.4,
+        94.6,
+        88.5,
+        80.5,
+        70.9,
+        60.1,
+        48.5,
+        36.5,
+        24.7,
+        13.4,
+        3.3,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        2.1,
+        12.1,
+        23.2,
+        35,
+        47,
+        58.7,
+        69.6,
+        79.4,
+        87.6,
+        93.9,
+        98.1,
+        99.9,
+        99.4,
+        96.4,
+        91.3,
+        84.1,
+        75.1,
+        64.7,
+        53.4,
+        41.5,
+        29.5,
+        18,
+        7.4,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        7.8,
+        18.5,
+        30.1,
+        42,
+        53.9,
+        65.2,
+        75.5,
+        84.4,
+        91.5,
+        96.6,
+        99.4,
+        99.9,
+        97.9,
+        93.7,
+        87.3,
+        79,
+        69.2,
+        58.2,
+        46.5,
+        34.5,
+        22.7,
+        11.7,
+        1.7,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        3.7,
+        13.9,
+        25.2,
+        37,
+        49,
+        60.6,
+        71.4,
+        80.9,
+        88.8,
+        94.8,
+        98.5,
+        100,
+        99,
+        95.7,
+        90.2,
+        82.7,
+        73.4,
+        62.9,
+        51.4,
+        39.5,
+        27.6,
+        16.1,
+        5.7,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+       ]
+      }
+     ],
+     "title": "Last hour",
+     "type": "chart"
+    },
+    {
+     "children": [
+      {
+       "label": "A reply",
+       "size": "s",
+       "type": "metric",
+       "unit": "tok/s",
+       "value": "43.7"
+      },
+      {
+       "label": "First token",
+       "size": "s",
+       "type": "metric",
+       "value": "0.9s"
+      },
+      {
+       "label": "From cache",
+       "size": "s",
+       "type": "metric",
+       "unit": "%",
+       "value": "91"
+      },
+      {
+       "label": "Calls",
+       "size": "s",
+       "type": "metric",
+       "value": "218"
+      }
+     ],
+     "columns": 2,
+     "type": "grid"
+    }
+   ],
+   "gap": 10,
+   "type": "stack"
+  },
+  "title": "Speed"
+ },
+ "turn": {
+  "column": 0,
+  "detail": "writing",
+  "root": {
+   "children": [
+    {
+     "style": "body",
+     "type": "text",
+     "value": "Compare the two backup plans and pick one"
+    },
+    {
+     "children": [
+      {
+       "label": "State",
+       "size": "s",
+       "tone": "accent",
+       "type": "metric",
+       "value": "writing"
+      },
+      {
+       "label": "Time",
+       "size": "s",
+       "type": "metric",
+       "value": "0:19"
+      },
+      {
+       "label": "Speed",
+       "size": "s",
+       "type": "metric",
+       "unit": "tok/s",
+       "value": "41.8"
+      },
+      {
+       "label": "Context",
+       "size": "s",
+       "type": "metric",
+       "unit": "% of 200k",
+       "value": "19"
+      }
+     ],
+     "columns": 2,
+     "type": "grid"
+    },
+    {
+     "style": "label",
+     "type": "text",
+     "value": "Steps"
+    },
+    {
+     "columns": [
+      "Step",
+      "Tokens",
+      "Tok/s",
+      "Time"
+     ],
+     "rows": [
+      [
+       "GLM-Flash",
+       "148",
+       "43.1",
+       "3.4s"
+      ],
+      [
+       "Read",
+       "–",
+       "–",
+       "0.1s"
+      ],
+      [
+       "SessionsSpawn, failed",
+       "–",
+       "–",
+       "0.1s"
+      ],
+      [
+       ", writing",
+       "464",
+       "41.8",
+       "11s"
+      ]
+     ],
+     "type": "table"
+    },
+    {
+     "style": "label",
+     "type": "text",
+     "value": "Details"
+    },
+    {
+     "pairs": [
+      {
+       "k": "Started",
+       "v": "18:41:48"
+      },
+      {
+       "k": "Kind",
+       "v": "app"
+      },
+      {
+       "k": "Model",
+       "v": "GLM-Flash on studio"
+      },
+      {
+       "k": "Input",
+       "v": "38.1k tokens, 35.0k from the cache"
+      },
+      {
+       "k": "Output",
+       "v": "612"
+      },
+      {
+       "k": "Sub-agents",
+       "v": "release-notes"
+      }
+     ],
+     "type": "kv"
+    },
+    {
+     "action_id": "stop-turn",
+     "confirm": "Stop this turn and 1 sub-agent? The part already written is not saved.",
+     "icon": "stop",
+     "label": "Stop turn",
+     "plugin": {
+      "args": {
+       "turn": "t1-1798828908"
+      },
+      "tool": "stop_turn"
+     },
+     "tone": "crit",
+     "type": "action"
+    }
+   ],
+   "gap": 10,
+   "type": "stack"
+  },
+  "title": "Main"
+ }
+}

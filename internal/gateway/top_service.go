@@ -78,6 +78,7 @@ func (g *Gateway) startTop(ctx context.Context) {
 		defer g.topSvc.wg.Done()
 		c.Run(ctx)
 	}()
+	g.startTopSensors(ctx)
 }
 
 // TopSnapshot implements topui.Source for the gateway's own terminal.

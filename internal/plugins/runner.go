@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"conduit/internal/activity"
@@ -61,6 +62,31 @@ type runner struct {
 // private_data.
 const EnvDataDir = "CONDUIT_PLUGIN_DATA"
 
+// EnvControlSocket names the gateway's control socket to a plugin that is
+// the gateway's own binary (`conduit top plugin`). Others are not told.
+const EnvControlSocket = "CONDUIT_CONTROL_SOCKET"
+
+var controlSocket atomic.Value
+
+// SetControlSocket records this process's control socket, "" = none.
+func SetControlSocket(path string) { controlSocket.Store(path) }
+
+// ownBinary reports whether path is the running program. An upgrade may
+// replace the file under a running gateway, so an equal path is enough.
+func ownBinary(path string) bool {
+	self, err := os.Executable()
+	if err != nil {
+		return false
+	}
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		path = real
+	}
+	if real, err := filepath.EvalSymlinks(self); err == nil {
+		self = real
+	}
+	return filepath.Clean(path) == filepath.Clean(self)
+}
+
 // checkExecutable refuses a path that is not a regular executable file, or
 // that someone other than its owner may write: whoever can replace the file
 // can run code as the gateway.
@@ -94,6 +120,9 @@ func (r *runner) env() []string {
 	}
 	if r.dataDir != "" {
 		out = append(out, EnvDataDir+"="+r.dataDir)
+	}
+	if sock, _ := controlSocket.Load().(string); sock != "" && ownBinary(r.entry.Path) {
+		out = append(out, EnvControlSocket+"="+sock)
 	}
 	return append(out,
 		"CONDUIT_PLUGIN="+r.entry.Name,

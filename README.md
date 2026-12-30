@@ -113,6 +113,7 @@ See [Getting Started](reference/getting-started.md) for detailed setup instructi
 - **[Household Members](docs/rich-client.md#household-members)** — `conduit member` adds members and guests with their own tokens, sessions, spend limits and, opt-in, memory, a shared household space and relay, and a home screen with granted devices. Nothing changes until the first member exists
 
 ### Operations
+- **[Live Monitor](docs/top.md)** — `conduit top` is htop for the gateway: turns in flight with tokens a second, processes, memory, models and their servers, plugins and services, in the terminal or as a page of tiles in Aegis
 - **[Housekeeping](docs/housekeeping.md)** — `conduit maintenance` keeps databases and files in check: session cleanup, database optimization and integrity checks, a report (`conduit maintenance report`, `GET /api/housekeeping`), an optional in-process scheduler, scheduled verified backups and retention tasks that only report until you turn them on
 - **[Backups](BACKUPS.md)** — `conduit backup create|restore|list` (portable archives, credentials included unless `--no-secrets`, a printed restore plan) and `scripts/pre-upgrade-backup.sh` for a cold copy before an upgrade
 - **[Deployment](DEPLOYMENT.md)** — systemd units, container images (`latest`, `full`, `sre`, `iot`, `toolbox`), Compose, Podman Quadlet and a Kubernetes kustomize base ([deploy/README.md](deploy/README.md)). Upgrading an existing install: [UPGRADING.md](UPGRADING.md)
@@ -222,6 +223,7 @@ Use `/model <alias>` to switch models. The provider auto-resolves based on the m
 | [API & Protocol](reference/api-protocol.md) | HTTP endpoints and WebSocket protocol |
 | [Rich Clients & Tailnet](docs/rich-client.md) | Surface, voice, TLS and the embedded Tailscale listener. Step-by-step tailnet setup for the gateway and the Mac client: [Aegis README](https://github.com/jefflaplante/aegis#over-the-tailnet) |
 | [Skills System](reference/skills.md) | Creating and using skills |
+| [Conduit top](docs/top.md) | The live monitor: keys, what the numbers mean, stopping a turn, the System page of Aegis |
 | [Plugins](docs/plugins.md) | Standalone programs that add tools: config, security model, the JSON protocol, home tiles and swipe actions |
 | [The bujo plugin](docs/plugin-bujo.md) | A bullet journal for the agent and the home screen: install, tools, tiles, policy |
 | [The vitals plugin](docs/plugin-vitals.md) | Health figures uploaded by the iPhone: install, uploads, the Health page, what the agent may read, policy |

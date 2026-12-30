@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
+
+	"conduit/internal/plugins"
 )
 
 // The control socket: a unix socket the gateway listens on beside its
@@ -78,6 +80,7 @@ type controlSocket struct {
 // opens none. Call before Start.
 func (g *Gateway) SetControlSocket(path string) {
 	g.controlPath = path
+	plugins.SetControlSocket(path)
 }
 
 // ControlSocketUsable reports why path cannot hold the control socket, or

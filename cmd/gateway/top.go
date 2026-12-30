@@ -80,6 +80,7 @@ as. With no socket it uses GET /api/top with an owner token.`,
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print one snapshot as JSON and leave")
 	cmd.Flags().StringVar(&token, "token", "", "owner token: ask over HTTP instead of the control socket")
 	cmd.Flags().Int("port", 0, "gateway port for --token (default: from the config, then the pidfile)")
+	cmd.AddCommand(topPluginCmd())
 	return cmd
 }
 

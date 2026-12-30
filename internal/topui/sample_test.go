@@ -10,7 +10,6 @@ import (
 
 var sampleNow = time.Date(2027, 1, 1, 18, 42, 7, 0, time.UTC)
 
-const gib = 1 << 30
 const mib = 1 << 20
 
 // sample is an invented gateway in the middle of its work.
