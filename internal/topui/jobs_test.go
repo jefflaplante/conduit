@@ -206,3 +206,20 @@ func TestJobFormAnyText(t *testing.T) {
 		}
 	}
 }
+
+func TestJobTypesTellSchedulerAndModel(t *testing.T) {
+	for kind, want := range map[string]struct {
+		label, by string
+		model     bool
+	}{
+		top.JobPrompt:  {"model turn", top.ByConduit, true},
+		top.JobBuiltin: {"built-in", top.ByConduit, false},
+		top.JobShell:   {"cron script", top.ByCrontab, false},
+	} {
+		var j top.Job
+		j.SetKind(kind)
+		if l, _ := jobType(j); l != want.label || j.Scheduler != want.by || j.UsesModel != want.model {
+			t.Errorf("%s: %q, %s, %v", kind, l, j.Scheduler, j.UsesModel)
+		}
+	}
+}

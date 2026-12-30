@@ -294,9 +294,12 @@ const (
 type Job struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
-	// Kind is prompt (a turn of the agent) or shell (a command in the
-	// system's crontab).
-	Kind string `json:"kind"`
+	// Kind is one of the Job kinds below. Scheduler and UsesModel say the
+	// same in two answers: who starts it, and whether Conduit runs a model
+	// for it (what a script calls by itself is not known).
+	Kind      string `json:"kind"`
+	Scheduler string `json:"scheduler"`
+	UsesModel bool   `json:"uses_model"`
 	// Schedule is the expression, When the same in words, Edit what a
 	// field to change it starts with.
 	Schedule string `json:"schedule"`
@@ -325,6 +328,24 @@ type Job struct {
 	// Rev names this state of the job: a change is refused when it is
 	// not the present one.
 	Rev string `json:"rev"`
+}
+
+// The kinds of a job, and who schedules them.
+const (
+	JobPrompt  = "prompt"  // a turn of the agent
+	JobBuiltin = "builtin" // Conduit's own code, no model
+	JobShell   = "shell"   // a command in the system's crontab
+
+	ByConduit = "conduit"
+	ByCrontab = "crontab"
+)
+
+// SetKind sets the kind and what follows from it.
+func (j *Job) SetKind(kind string) {
+	j.Kind, j.Scheduler, j.UsesModel = kind, ByConduit, kind == JobPrompt
+	if kind == JobShell {
+		j.Scheduler = ByCrontab
+	}
 }
 
 // Can reports whether a field or action (Fixed's words) is open.

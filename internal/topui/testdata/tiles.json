@@ -235,6 +235,14 @@
        "v": "daily 7:00"
       },
       {
+       "k": "Runs",
+       "v": "a turn of the agent, with a model"
+      },
+      {
+       "k": "Started by",
+       "v": "Conduit"
+      },
+      {
        "k": "Model",
        "v": "fast"
       },
@@ -285,7 +293,7 @@
  },
  "jobs": {
   "column": 3,
-  "detail": "6 jobs, 1 failing, 1 paused",
+  "detail": "7 jobs, 1 failing, 1 paused",
   "root": {
    "children": [
     {
@@ -366,7 +374,7 @@
         },
         "view": "job"
        },
-       "subtitle": "every 15 min",
+       "subtitle": "model turn, every 15 min",
        "title": "system-tile",
        "tone": "accent",
        "trailing": [
@@ -390,7 +398,7 @@
         },
         "view": "job"
        },
-       "subtitle": "daily 7:00, fast, 2 failures",
+       "subtitle": "model turn, daily 7:00, fast, 2 failures",
        "title": "Job A",
        "tone": "crit",
        "trailing": [
@@ -415,7 +423,7 @@
         },
         "view": "job"
        },
-       "subtitle": "every 30 min",
+       "subtitle": "model turn, every 30 min",
        "title": "Heartbeat",
        "tone": "ok",
        "trailing": [
@@ -436,7 +444,7 @@
         },
         "view": "job"
        },
-       "subtitle": "sun 3:30",
+       "subtitle": "cron script, sun 3:30",
        "title": "Copy to Acme",
        "tone": "ok",
        "trailing": [
@@ -460,7 +468,7 @@
         },
         "view": "job"
        },
-       "subtitle": "once, Mar 4 9:00",
+       "subtitle": "model turn, once, Mar 4 9:00",
        "title": "Call Rex",
        "tone": "ok",
        "trailing": [
@@ -484,13 +492,37 @@
         },
         "view": "job"
        },
-       "subtitle": "weekdays 18:00",
+       "subtitle": "model turn, weekdays 18:00",
        "title": "Old report",
        "tone": "muted",
        "trailing": [
         "resume"
        ],
        "value": "paused"
+      },
+      {
+       "id": "j8fbd42ad079a",
+       "leading": [
+        "run"
+       ],
+       "menu": [
+        "run",
+        "pause"
+       ],
+       "ref": "r7",
+       "sheet": {
+        "args": {
+         "job": "j8fbd42ad079a"
+        },
+        "view": "job"
+       },
+       "subtitle": "built-in, daily 3:00",
+       "title": "REM",
+       "tone": "ok",
+       "trailing": [
+        "pause"
+       ],
+       "value": "Sun 03:00"
       }
      ],
      "max_rows": 10,

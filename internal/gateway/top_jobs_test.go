@@ -7,7 +7,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"conduit/internal/housekeeping"
 	"conduit/internal/scheduler"
 	"conduit/internal/surface"
 	"conduit/internal/top"
@@ -181,5 +183,27 @@ func TestTopJobRequestBound(t *testing.T) {
 	st, j, body := do(top.JobRequest{ID: "job-a", Action: top.JobSet, Prompt: &long})
 	if st != http.StatusOK || j.Prompt != long {
 		t.Fatalf("the longest prompt: %d %.200s", st, body)
+	}
+}
+
+func TestTopJobKinds(t *testing.T) {
+	gw, _, _ := newTopJobsGateway(t)
+	was := remAvailable
+	remAvailable = func(*Gateway) bool { return true }
+	t.Cleanup(func() { remAvailable = was })
+	rem := &scheduler.Job{ID: "rem", Schedule: "0 0 3 * * *", Type: scheduler.JobTypeGo, Metadata: map[string]any{"rem_sleep": true}}
+	kind := func(j *scheduler.Job) top.Job { return gw.topJob(scheduler.JobState{Job: j}, time.Now(), false) }
+
+	gw.housekeepingSvc = nil
+	if v := kind(rem); v.Kind != top.JobPrompt || !v.UsesModel {
+		t.Errorf("a REM job that falls back to a turn: %+v", v)
+	}
+	gw.housekeepingSvc = &housekeepingService{runner: &housekeeping.Runner{}}
+	if v := kind(rem); v.Kind != top.JobBuiltin || v.UsesModel || v.Scheduler != top.ByConduit {
+		t.Errorf("REM job: %+v", v)
+	}
+	gw.housekeepingSvc = nil
+	if v := kind(&scheduler.Job{ID: "copy", Schedule: "30 3 * * 0", Command: "/opt/acme/copy", Type: scheduler.JobTypeSystem}); v.Kind != top.JobShell || v.UsesModel || v.Scheduler != top.ByCrontab {
+		t.Errorf("system job: %+v", v)
 	}
 }
