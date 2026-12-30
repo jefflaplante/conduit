@@ -40,7 +40,8 @@ else the one the TUI saved.
 
 - **Tok/s** on a turn is what its running model call writes now. It is
   worked out from the bytes received, marked `~`, until the server says
-  itself (oMLX does while a request runs, most others at the end). The
+  itself (oMLX does while a request runs if it has the main key, and like
+  most others at the end). The
   figure at the top adds up all running calls.
 - **A reply's speed** (Models) is output tokens over the time the model
   spent writing, thinking included. The time before the first token is
@@ -59,19 +60,24 @@ gateway. Nothing is written to disk.
 ## oMLX
 
 For a provider on this machine or the local network that turns out to be an
-oMLX server, the gateway also shows what the server holds in memory and
-every request on it, those of other clients included. oMLX opens its
-activity to its main key only. If the provider's `api_key` is a lesser one,
-give the main key in the same provider entry:
+oMLX server, the gateway also shows what the server holds in memory. The
+provider's ordinary `api_key` is enough for the memory in use and its limit,
+the loaded models with their sizes, and how many requests are active and
+waiting, those of other clients included.
+
+oMLX opens the rest to its main key only: each request by itself, how far it
+has read its prompt, its measured speed while it runs, the time until a model
+is unloaded, and memory pressure. If you want those, give the main key in the
+same provider entry. It is optional, and it also opens the server's admin
+functions, so leave it out unless you need them:
 
 ```json
 {"name": "studio", "type": "openai", "base_url": "http://192.0.2.10:8000/v1",
  "api_key": "${OMLX_KEY}", "admin_api_key": "${OMLX_MAIN_KEY}"}
 ```
 
-`admin_api_key` is used for these reads and for nothing else. Without it
-the totals are shown and the requests are not. The server is asked only
-while somebody looks.
+`admin_api_key` is used for these reads and for nothing else. The server is
+asked only while somebody looks.
 
 ## Stopping a turn
 

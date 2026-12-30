@@ -19,7 +19,8 @@ import (
 // oMLX, the model server on the owner's own machine, says how far each
 // request is. GET /admin/api/activity lists the models in memory and every
 // request with its progress and speed; it takes the server's main key. Any
-// other key gets the totals from GET /api/status.
+// other key gets the totals from GET /api/status and the models in memory
+// from GET /v1/models/status.
 
 // ServerConfig names one server to ask.
 type ServerConfig struct {
@@ -38,6 +39,9 @@ const (
 	omlxRetry   = 30 * time.Second
 	omlxMaxBody = 1 << 20
 	omlxMaxRows = 100
+	// omlxModelsEvery spaces the reads of the model list with an ordinary
+	// key: it is long, holds every model on the disk and changes rarely.
+	omlxModelsEvery = 10 * time.Second
 )
 
 // errNotOMLX: something else answers there.
@@ -58,6 +62,11 @@ type omlxPoller struct {
 	tryFull time.Time
 	version string
 	hidden  bool // not oMLX: not shown
+
+	// The model list as an ordinary key gets it. Only fetch uses these,
+	// and only one runs at a time.
+	models     []ServerModel
+	modelsNext time.Time
 }
 
 func newOMLXPoller(cfg ServerConfig) (*omlxPoller, error) {
@@ -244,7 +253,45 @@ func (p *omlxPoller) fetch(ctx context.Context, full bool) (s Server, limited bo
 	s.Version, s.Limited = clip(st.Version, 40), true
 	s.Active, s.Waiting = max(*st.Active, 0), max(st.Waiting, 0)
 	s.MemoryUsedBytes, s.MemoryMaxBytes = bytesOf(st.MemUsed), bytesOf(st.MemMax)
+	s.Models = p.askModels(ctx, time.Now())
 	return s, true, nil
+}
+
+// askModels lists the models in memory for a key that does not open the
+// activity feed. An older server without the list, or one that fails to
+// answer, leaves it empty; the totals stand without it. A model offered
+// under a second name (a profile) is listed under both, since calls may
+// name either.
+func (p *omlxPoller) askModels(ctx context.Context, now time.Time) []ServerModel {
+	if now.Before(p.modelsNext) {
+		return p.models
+	}
+	var a struct {
+		Models []struct {
+			omlxModel
+			Loaded bool `json:"loaded"`
+		} `json:"models"`
+	}
+	p.models, p.modelsNext = nil, now.Add(omlxModelsEvery)
+	if _, err := p.get(ctx, "/v1/models/status", &a); err != nil {
+		p.modelsNext = now.Add(omlxRetry)
+		return nil
+	}
+	for _, m := range a.Models {
+		if (m.Loaded || m.Loading) && len(p.models) < omlxMaxRows {
+			p.models = append(p.models, m.view())
+		}
+	}
+	return p.models
+}
+
+// view is the model as a snapshot shows it.
+func (m omlxModel) view() ServerModel {
+	size := m.Actual
+	if size <= 0 {
+		size = m.Estimated
+	}
+	return ServerModel{ID: clip(m.ID, 120), SizeBytes: bytesOf(size), Loading: m.Loading, Pinned: m.Pinned, UnloadSeconds: max(m.TTL, 0)}
 }
 
 func (p *omlxPoller) askVersion(ctx context.Context) string {
@@ -265,12 +312,9 @@ func fillOMLX(s *Server, a omlxActivity) {
 	s.Pressure = clip(am.Press.Level, 20)
 	s.Active, s.Waiting = max(am.TotalActive, 0), max(am.TotalWaiting, 0)
 	for _, m := range am.Models {
-		size := m.Actual
-		if size <= 0 {
-			size = m.Estimated
-		}
-		id := clip(m.ID, 120)
-		s.Models = append(s.Models, ServerModel{ID: id, SizeBytes: bytesOf(size), Loading: m.Loading, Pinned: m.Pinned, UnloadSeconds: max(m.TTL, 0)})
+		lm := m.view()
+		id := lm.ID
+		s.Models = append(s.Models, lm)
 		for _, r := range m.Generating {
 			s.Requests = append(s.Requests, ServerRequest{ID: clip(r.ID, 80), Model: id, Stage: StateWriting,
 				Done: max(r.Generated, 0), Total: max(r.Max, 0), Speed: max(r.Speed, 0), Seconds: max(r.Elapsed, 0)})

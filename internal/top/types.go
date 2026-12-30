@@ -194,7 +194,7 @@ type Server struct {
 	Kind    string `json:"kind"`
 	Version string `json:"version,omitempty"`
 	// Error says why nothing is known, Limited that the key opens the
-	// totals only, not the requests.
+	// totals and the models in memory, not the requests.
 	Error   string `json:"error,omitempty"`
 	Limited bool   `json:"limited,omitempty"`
 
