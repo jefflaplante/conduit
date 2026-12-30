@@ -82,6 +82,426 @@
   },
   "title": "Gateway"
  },
+ "job": {
+  "column": 0,
+  "detail": "daily 7:00",
+  "root": {
+   "children": [
+    {
+     "children": [
+      {
+       "label": "State",
+       "size": "s",
+       "tone": "crit",
+       "type": "metric",
+       "value": "failed"
+      },
+      {
+       "label": "Next",
+       "size": "s",
+       "type": "metric",
+       "value": "Sat 07:00"
+      },
+      {
+       "label": "Last run",
+       "size": "s",
+       "type": "metric",
+       "value": "11h ago"
+      },
+      {
+       "label": "Took",
+       "size": "s",
+       "type": "metric",
+       "value": "94s"
+      }
+     ],
+     "columns": 2,
+     "type": "grid"
+    },
+    {
+     "style": "body",
+     "tone": "crit",
+     "type": "text",
+     "value": "AI execution failed: the model server did not answer"
+    },
+    {
+     "axis": "h",
+     "children": [
+      {
+       "action_id": "run-job",
+       "icon": "play",
+       "label": "Run now",
+       "plugin": {
+        "args": {
+         "job": "jba724b9dde76",
+         "rev": "r2"
+        },
+        "tool": "run_job"
+       },
+       "type": "action"
+      },
+      {
+       "action_id": "pause-job",
+       "icon": "pause",
+       "label": "Pause",
+       "plugin": {
+        "args": {
+         "job": "jba724b9dde76",
+         "rev": "r2"
+        },
+        "tool": "pause_job"
+       },
+       "type": "action"
+      }
+     ],
+     "gap": 8,
+     "type": "stack"
+    },
+    {
+     "axis": "h",
+     "children": [
+      {
+       "action_id": "change-job",
+       "form": {
+        "fields": [
+         {
+          "default": "Job A",
+          "kind": "text",
+          "label": "Name",
+          "name": "name",
+          "placeholder": "Name"
+         },
+         {
+          "default": "daily 7:00",
+          "kind": "text",
+          "label": "When: every 15 min, daily 7:30, mon,thu 18:00, or cron",
+          "name": "schedule",
+          "placeholder": "weekdays 7:30"
+         },
+         {
+          "default": "fast",
+          "kind": "choice",
+          "label": "Model",
+          "name": "model",
+          "options": [
+           {
+            "label": "The default",
+            "value": "default"
+           },
+           {
+            "label": "acme/big-model",
+            "value": "acme/big-model"
+           },
+           {
+            "label": "fast",
+            "value": "fast"
+           },
+           {
+            "label": "studio/GLM-Flash",
+            "value": "studio/GLM-Flash"
+           }
+          ]
+         }
+        ],
+        "submit": "Save",
+        "title": "Change the job"
+       },
+       "label": "Change",
+       "plugin": {
+        "args": {
+         "job": "jba724b9dde76",
+         "model": "{{form.model}}",
+         "name": "{{form.name}}",
+         "rev": "r2",
+         "schedule": "{{form.schedule}}"
+        },
+        "tool": "change_job"
+       },
+       "type": "action"
+      }
+     ],
+     "gap": 8,
+     "type": "stack"
+    },
+    {
+     "style": "label",
+     "type": "text",
+     "value": "Details"
+    },
+    {
+     "pairs": [
+      {
+       "k": "Schedule",
+       "v": "daily 7:00"
+      },
+      {
+       "k": "Model",
+       "v": "fast"
+      },
+      {
+       "k": "Runs so far",
+       "v": "61"
+      },
+      {
+       "k": "Failed in a row",
+       "v": "2"
+      },
+      {
+       "k": "Sent to",
+       "v": "123456789"
+      }
+     ],
+     "type": "kv"
+    },
+    {
+     "style": "label",
+     "type": "text",
+     "value": "Prompt"
+    },
+    {
+     "style": "body",
+     "type": "text",
+     "value": "Collect the news of the day and write a"
+    },
+    {
+     "action_id": "remove-job",
+     "confirm": "Remove this job and its history? There is no undo; Pause keeps it.",
+     "label": "Remove job",
+     "plugin": {
+      "args": {
+       "job": "jba724b9dde76",
+       "rev": "r2"
+      },
+      "tool": "remove_job"
+     },
+     "tone": "crit",
+     "type": "action"
+    }
+   ],
+   "gap": 10,
+   "type": "stack"
+  },
+  "title": "Job A"
+ },
+ "jobs": {
+  "column": 3,
+  "detail": "6 jobs, 1 failing, 1 paused",
+  "root": {
+   "children": [
+    {
+     "actions": [
+      {
+       "effect": "keep",
+       "icon": "bujo-event",
+       "id": "run",
+       "label": "Run now",
+       "plugin": {
+        "args": {
+         "rev": "{{item.ref}}"
+        },
+        "tool": "run_job"
+       },
+       "tone": "accent",
+       "undo": false
+      },
+      {
+       "confirm": "Stop this run? What it has not finished waits until the job comes up again.",
+       "effect": "keep",
+       "icon": "bujo-struck",
+       "id": "stop",
+       "label": "Stop",
+       "plugin": {
+        "args": {
+         "rev": "{{item.ref}}"
+        },
+        "tool": "stop_job"
+       },
+       "tone": "crit",
+       "undo": false
+      },
+      {
+       "effect": "keep",
+       "icon": "mute",
+       "id": "pause",
+       "label": "Pause",
+       "plugin": {
+        "args": {
+         "rev": "{{item.ref}}"
+        },
+        "tool": "pause_job"
+       },
+       "tone": "warn",
+       "undo": false
+      },
+      {
+       "effect": "keep",
+       "icon": "undo",
+       "id": "resume",
+       "label": "Resume",
+       "plugin": {
+        "args": {
+         "rev": "{{item.ref}}"
+        },
+        "tool": "pause_job"
+       },
+       "tone": "ok",
+       "undo": false
+      }
+     ],
+     "id": "jobs",
+     "items": [
+      {
+       "id": "j9c449ced2cf4",
+       "leading": [
+        "stop"
+       ],
+       "menu": [
+        "stop",
+        "pause"
+       ],
+       "ref": "r1",
+       "sheet": {
+        "args": {
+         "job": "j9c449ced2cf4"
+        },
+        "view": "job"
+       },
+       "subtitle": "every 15 min",
+       "title": "system-tile",
+       "tone": "accent",
+       "trailing": [
+        "pause"
+       ],
+       "value": "running"
+      },
+      {
+       "id": "jba724b9dde76",
+       "leading": [
+        "run"
+       ],
+       "menu": [
+        "run",
+        "pause"
+       ],
+       "ref": "r2",
+       "sheet": {
+        "args": {
+         "job": "jba724b9dde76"
+        },
+        "view": "job"
+       },
+       "subtitle": "daily 7:00, fast, 2 failures",
+       "title": "Job A",
+       "tone": "crit",
+       "trailing": [
+        "pause"
+       ],
+       "value": "Sat 07:00",
+       "value_detail": "failed"
+      },
+      {
+       "id": "j24cb274075db",
+       "leading": [
+        "run"
+       ],
+       "menu": [
+        "run",
+        "pause"
+       ],
+       "ref": "r3",
+       "sheet": {
+        "args": {
+         "job": "j24cb274075db"
+        },
+        "view": "job"
+       },
+       "subtitle": "every 30 min",
+       "title": "Heartbeat",
+       "tone": "ok",
+       "trailing": [
+        "pause"
+       ],
+       "value": "in 17m"
+      },
+      {
+       "id": "j6f5a6034e770",
+       "leading": [],
+       "menu": [
+        "pause"
+       ],
+       "ref": "r4",
+       "sheet": {
+        "args": {
+         "job": "j6f5a6034e770"
+        },
+        "view": "job"
+       },
+       "subtitle": "sun 3:30",
+       "title": "Copy to Acme",
+       "tone": "ok",
+       "trailing": [
+        "pause"
+       ],
+       "value": "Sun 03:30"
+      },
+      {
+       "id": "j200651a8b2d5",
+       "leading": [
+        "run"
+       ],
+       "menu": [
+        "run",
+        "pause"
+       ],
+       "ref": "r5",
+       "sheet": {
+        "args": {
+         "job": "j200651a8b2d5"
+        },
+        "view": "job"
+       },
+       "subtitle": "once, Mar 4 9:00",
+       "title": "Call Rex",
+       "tone": "ok",
+       "trailing": [
+        "pause"
+       ],
+       "value": "Mar 4"
+      },
+      {
+       "id": "jcba06b5736fa",
+       "leading": [
+        "run"
+       ],
+       "menu": [
+        "run",
+        "resume"
+       ],
+       "ref": "r6",
+       "sheet": {
+        "args": {
+         "job": "jcba06b5736fa"
+        },
+        "view": "job"
+       },
+       "subtitle": "weekdays 18:00",
+       "title": "Old report",
+       "tone": "muted",
+       "trailing": [
+        "resume"
+       ],
+       "value": "paused"
+      }
+     ],
+     "max_rows": 10,
+     "type": "list"
+    }
+   ],
+   "gap": 10,
+   "type": "stack"
+  },
+  "title": "Jobs"
+ },
  "models": {
   "column": 3,
   "detail": "4 of 9 slots",

@@ -47,8 +47,10 @@ type Job struct {
 	LastError string     `json:"last_error,omitempty"`
 	// LastQueuedMs is how long the last run waited for a busy model; the
 	// executor sets it on its copy of the job.
-	LastQueuedMs int64                  `json:"last_queued_ms,omitempty"`
-	Metadata     map[string]interface{} `json:"metadata,omitempty"`
+	LastQueuedMs int64 `json:"last_queued_ms,omitempty"`
+	// LastRunMs is how long the last finished run took.
+	LastRunMs int64                  `json:"last_run_ms,omitempty"`
+	Metadata  map[string]interface{} `json:"metadata,omitempty"`
 
 	// FailureStreak is the current run of consecutive failed runs (nil when
 	// the last run succeeded); runtime state like LastError (conduit-2six).

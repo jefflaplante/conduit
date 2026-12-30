@@ -591,6 +591,14 @@ func (r homeRefresher) SetRefresh(w *surface.Widget, cron string) error {
 		(existing.Schedule == cron || existing.Schedule == "0 "+cron) {
 		return nil
 	}
+	// A job that is there keeps its history, and what the owner chose for
+	// it: its model, and that it is paused.
+	if up, ok := sched.(jobEditor); ok {
+		_, err := up.UpdateJob(job.ID, "", scheduler.JobChange{Name: &job.Name, Schedule: &job.Schedule, Command: &job.Command})
+		if !errors.Is(err, scheduler.ErrNoJob) {
+			return err
+		}
+	}
 	return sched.AddJob(job)
 }
 

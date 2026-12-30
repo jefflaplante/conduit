@@ -88,6 +88,15 @@ func (m Model) detail(g *grid) {
 			}
 		}
 	}
+	if m.view == viewJobs {
+		for _, j := range m.snap.Jobs {
+			if j.ID == m.boxID {
+				g.dim()
+				m.jobBox(g, j)
+				return
+			}
+		}
+	}
 	title, list := m.boxID, []fact{{"", "It is not there any more."}}
 	switch m.view {
 	case viewProcs:
@@ -258,13 +267,15 @@ func (m Model) stopBox(g *grid) {
 }
 
 var helpText = [][2]string{
-	{"1 to 5, Tab", "choose a view"},
+	{"1 to 6, Tab", "choose a view"},
 	{"↑ ↓ PgUp PgDn", "move; Home and End go to the ends"},
 	{"Enter", "everything about the row"},
 	{"/", "show only rows that hold a text; Esc clears it"},
 	{"s", "sort by the next column; after the last, the list's own order"},
 	{"t", "sub-agents and child processes under their parent, or flat"},
-	{"x", "stop a turn, after a question; its sub-agents stop with it"},
+	{"x", "stop a turn, after a question; its sub-agents stop with it; or a job's run"},
+	{"e r m", "Jobs: change a job, its schedule, its model"},
+	{"o n d", "Jobs: pause or resume, run now, remove after a question"},
 	{"p", "hold the screen still"},
 	{"q", "leave"},
 	{"", ""},

@@ -39,6 +39,16 @@ func (m Model) body(g *grid, y, end int) {
 		m.list(g, y, h, pluginCols, rows)
 	case viewServices:
 		m.list(g, y, h, serviceCols, rows)
+	case viewJobs:
+		cols, pick := m.jobCols()
+		for i := range rows {
+			var cells []part
+			for _, c := range pick {
+				cells = append(cells, rows[i].cells[c])
+			}
+			rows[i].cells = cells
+		}
+		m.list(g, y, h, cols, rows)
 	}
 }
 

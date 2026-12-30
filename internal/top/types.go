@@ -34,7 +34,11 @@ type Snapshot struct {
 	Plugins   []Plugin   `json:"plugins"`
 	Services  []Service  `json:"services"`
 	Databases []Database `json:"databases,omitempty"`
-	History   History    `json:"history"`
+	// Jobs are the owner's scheduled jobs, the soonest first; JobModels
+	// what a job's model may be set to by name.
+	Jobs      []Job    `json:"jobs"`
+	JobModels []string `json:"job_models,omitempty"`
+	History   History  `json:"history"`
 }
 
 // Gateway is the running gateway.
@@ -285,3 +289,73 @@ const (
 	DayPoints  = 96
 	DayStep    = 15 * time.Minute
 )
+
+// Job is one scheduled job (docs/top.md, "Cron jobs").
+type Job struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// Kind is prompt (a turn of the agent) or shell (a command in the
+	// system's crontab).
+	Kind string `json:"kind"`
+	// Schedule is the expression, When the same in words, Edit what a
+	// field to change it starts with.
+	Schedule string `json:"schedule"`
+	When     string `json:"when"`
+	Edit     string `json:"edit"`
+	// Prompt is the prompt or command; in a snapshot only its start, and
+	// Clipped says so.
+	Prompt  string `json:"prompt"`
+	Clipped bool   `json:"clipped,omitempty"`
+	// Model is empty for the default.
+	Model    string     `json:"model,omitempty"`
+	Target   string     `json:"target,omitempty"`
+	Enabled  bool       `json:"enabled"`
+	Once     bool       `json:"once,omitempty"`
+	Running  bool       `json:"running,omitempty"`
+	Next     *time.Time `json:"next_run,omitempty"`
+	Last     *time.Time `json:"last_run,omitempty"`
+	Seconds  float64    `json:"last_seconds,omitempty"` // of the last finished run
+	Runs     int        `json:"runs"`
+	Failures int        `json:"failures,omitempty"` // in a row
+	Error    string     `json:"error,omitempty"`    // of the last run
+	// Fixed are the things that cannot be changed or done here: name,
+	// schedule, model, prompt, run, stop. Note says who else has a say.
+	Fixed []string `json:"fixed,omitempty"`
+	Note  string   `json:"note,omitempty"`
+	// Rev names this state of the job: a change is refused when it is
+	// not the present one.
+	Rev string `json:"rev"`
+}
+
+// Can reports whether a field or action (Fixed's words) is open.
+func (j Job) Can(what string) bool {
+	for _, f := range j.Fixed {
+		if f == what {
+			return false
+		}
+	}
+	return true
+}
+
+// What a JobRequest asks for.
+const (
+	JobGet    = "get" // the whole job, prompt included
+	JobRun    = "run"
+	JobStop   = "stop" // the run in progress
+	JobPause  = "pause"
+	JobResume = "resume"
+	JobSet    = "set"
+	JobRemove = "remove"
+)
+
+// JobRequest asks for one thing about one job. Schedule is in words or an
+// expression; nil fields stay as they are.
+type JobRequest struct {
+	ID       string  `json:"id"`
+	Action   string  `json:"action"`
+	Rev      string  `json:"rev,omitempty"`
+	Name     *string `json:"name,omitempty"`
+	Schedule *string `json:"schedule,omitempty"`
+	Model    *string `json:"model,omitempty"`
+	Prompt   *string `json:"prompt,omitempty"`
+}

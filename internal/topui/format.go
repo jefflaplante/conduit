@@ -105,6 +105,9 @@ func ago(now, t time.Time) string {
 	case d < time.Hour:
 		return fmt.Sprintf("%dm ago", int(d.Minutes()))
 	}
+	if d >= 72*time.Hour {
+		return fmt.Sprintf("%dd ago", int(d.Hours())/24)
+	}
 	return fmt.Sprintf("%dh ago", int(d.Hours()))
 }
 

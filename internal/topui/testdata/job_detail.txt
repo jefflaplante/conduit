@@ -1,0 +1,32 @@
+ conduit top  gateway  v0.48.0  up 3d 04:12                                                    18:42:07  every 1s  live
+            ┌── Job A  failed ─────────────────────────────────────────────────────────────────────────────┐
+ CPU   [||||│                                                                                              │peak 148.0]
+ Mem   [||||│  Runs        a turn of the agent                                                             │ 1 waiting]
+ Disk  [||||│  Schedule    daily 7:00 (0 0 7 * * *)                                                        │   71G/96G]
+ Conduit 214│  Next        Sat Jan 2 07:00 UTC                                                             │
+ Load    0.8│  Last        Fri Jan 1 07:42, took 94s                                                       │ calls, 1h
+            │  So far      61, the last 2 failed                                                           │
+  1 Turns 7 │  Error       AI execution failed: the model server did not answer                            │
+ JOB        │  Model       fast                                                                            │L
+ system-tile│  Sent to     123456789                                                                       │sh the …
+ Job A      │  Job         job-a                                                                           │ecution…
+ Heartbeat  │                                                                                              │HEARTBE…
+ Copy to Acm│  Prompt                                                                                      │acme/co…
+ Call Rex   │  Collect the news of the day and write a short summary of what matters to a person who runs  │d me to…
+ Old report │  servers for a living.                                                                       │ the re…
+            │                                                                                              │
+            │  Leave out sport.                                                                            │
+            │  - at most five items                                                                        │
+            │                                                                                              │
+            │                                                                                              │
+            │                                                                                              │
+            │                                                                                              │
+            │                                                                                              │
+            │                                                                                              │
+            │                                                                                              │
+            │                                                                                              │
+            │                                                                                              │
+            │                                                                                              │
+            └──────────────────────────────────────────────────────────────────────────────────────────────┘
+ NEXT and SCHEDULE are in the gateway's time zone. FAIL counts failed runs in a row. TOOK is the last run.
+ Esc  Back  e  Edit  r  Reschedule  m  Model  o  Pause  n  Run now  x  Stop  d  Remove

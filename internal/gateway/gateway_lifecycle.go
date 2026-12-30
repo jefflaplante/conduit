@@ -106,6 +106,7 @@ func (g *Gateway) buildHTTPServer() *http.Server {
 	// Live turns, processes and models (top_api.go).
 	mux.Handle("/api/top", ownerOnly(http.HandlerFunc(g.handleTop)))
 	mux.Handle("/api/top/stop", ownerOnly(http.HandlerFunc(g.handleTopStop)))
+	mux.Handle("/api/top/job", ownerOnly(http.HandlerFunc(g.handleTopJob)))
 	mux.Handle("/api/housekeeping", ownerOnly(http.HandlerFunc(g.handleHousekeeping)))
 	// Member tokens never run test turns (multi-user design 2.2 row 53).
 	mux.Handle("/api/test/message", protect(g.refuseMemberTokens(

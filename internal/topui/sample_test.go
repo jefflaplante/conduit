@@ -82,6 +82,20 @@ func sample() top.Snapshot {
 		},
 		Databases: []top.Database{{Name: "gateway.db", Bytes: 412 * mib, WALBytes: 31 * mib / 10}, {Name: "search.db", Bytes: 188 * mib, WALBytes: 400 << 10}, {Name: "brain.db", Bytes: 24 * mib}},
 	}
+	in := func(d time.Duration) *time.Time { t := sampleNow.Add(d).Truncate(time.Minute); return &t }
+	s.JobModels = []string{"acme/big-model", "fast", "studio/GLM-Flash"}
+	s.Jobs = []top.Job{
+		{ID: "system-tile", Name: "system-tile", Kind: "prompt", Schedule: "0 */15 * * * *", When: "every 15 min", Edit: "every 15 min", Prompt: "Refresh the system tile", Enabled: true, Running: true,
+			Next: in(3 * time.Minute), Last: in(-12 * time.Minute), Seconds: 21, Runs: 1440, Rev: "r1"},
+		{ID: "job-a", Name: "Job A", Kind: "prompt", Schedule: "0 0 7 * * *", When: "daily 7:00", Edit: "daily 7:00", Prompt: "Collect the news of the day and write a", Clipped: true, Model: "fast", Target: "123456789", Enabled: true,
+			Next: in(12*time.Hour + 18*time.Minute), Last: in(-11 * time.Hour), Seconds: 94, Runs: 61, Failures: 2, Error: "AI execution failed: the model server did not answer", Rev: "r2"},
+		{ID: "agent_heartbeat_main", Name: "Heartbeat", Kind: "prompt", Schedule: "0 */30 * * * *", When: "every 30 min", Edit: "every 30 min", Prompt: "Read HEARTBEAT.md", Enabled: true,
+			Next: in(18 * time.Minute), Last: in(-12 * time.Minute), Seconds: 6, Runs: 900, Fixed: []string{"name", "prompt"}, Note: "The config sets this job (agent_heartbeat): a change here lasts until the gateway restarts, and a removed job is back then.", Rev: "r3"},
+		{ID: "copy", Name: "Copy to Acme", Kind: "shell", Schedule: "30 3 * * 0", When: "sun 3:30", Edit: "sun 3:30", Prompt: "/opt/acme/copy --all", Enabled: true, Next: in(32*time.Hour + 48*time.Minute),
+			Fixed: []string{"prompt", "model", "run", "stop"}, Note: "The system's cron runs this command, not Conduit.", Rev: "r4"},
+		{ID: "once", Name: "Call Rex", Kind: "prompt", Schedule: "0 0 9 4 3 *", When: "once, Mar 4 9:00", Edit: "0 9 4 3 *", Prompt: "Remind me to call Rex", Enabled: true, Once: true, Next: in(62 * 24 * time.Hour), Rev: "r5"},
+		{ID: "old", Name: "Old report", Kind: "prompt", Schedule: "0 0 18 * * 1-5", When: "weekdays 18:00", Edit: "weekdays 18:00", Prompt: "Write the report", Last: in(-90 * 24 * time.Hour), Seconds: 40, Runs: 12, Rev: "r6"},
+	}
 	wave := func(n int, base, amp float64) []float64 {
 		out := make([]float64, n)
 		for i := range out {

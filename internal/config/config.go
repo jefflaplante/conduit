@@ -339,7 +339,8 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("max_tool_chains must be greater than 0")
 	}
 	if c.Tools.MaxToolChains < 10 {
-		fmt.Printf("WARNING: max_tool_chains is set to %d, which may be too low for complex tasks. Consider using 25 or higher.\n", c.Tools.MaxToolChains)
+		// Not to stdout: commands print JSON there.
+		fmt.Fprintf(os.Stderr, "WARNING: max_tool_chains is set to %d, which may be too low for complex tasks. Consider using 25 or higher.\n", c.Tools.MaxToolChains)
 	}
 
 	// Validate timezone if set

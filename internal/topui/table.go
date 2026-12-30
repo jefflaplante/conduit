@@ -131,7 +131,7 @@ func (m Model) list(g *grid, y, h int, cols []col, rows []row) {
 }
 
 // treeCol is the column that shows a row's place in the tree.
-var treeCol = [viewCount]int{viewTurns: 0, viewProcs: 7, viewModels: -1, viewPlugins: -1, viewServices: -1}
+var treeCol = [viewCount]int{viewTurns: 0, viewProcs: 7, viewModels: -1, viewPlugins: -1, viewServices: -1, viewJobs: -1}
 
 // sorts are the columns s goes through; none is the list's own order.
 var sorts = [viewCount][]string{
@@ -139,6 +139,7 @@ var sorts = [viewCount][]string{
 	viewProcs:   {"CPU%", "RSS", "TIME"},
 	viewModels:  {"NOW", "CALLS", "OUT 1H", "ERR"},
 	viewPlugins: {"RUNS", "P95", "ERR"},
+	viewJobs:    {"TOOK", "RUNS", "FAIL"},
 }
 
 // rows are the current view's rows, filtered and sorted.
@@ -155,6 +156,8 @@ func (m Model) rows() []row {
 		rs = m.pluginRows()
 	case viewServices:
 		rs = m.serviceRows()
+	case viewJobs:
+		rs = m.jobRows()
 	}
 	if f := strings.ToLower(strings.TrimSpace(m.filter)); f != "" {
 		kept := rs[:0:0]

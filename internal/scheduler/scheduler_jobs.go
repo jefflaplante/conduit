@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"errors"
 	"fmt"
 	"time"
 )
@@ -39,11 +40,12 @@ func (s *Scheduler) AddJob(job *Job) error {
 	}
 	job.Schedule = normalized
 
-	if job.Type == JobTypeGo {
+	// A job added switched off waits for EnableJob.
+	if job.Enabled && job.Type == JobTypeGo {
 		if err := s.scheduleGoJob(job); err != nil {
 			return err
 		}
-	} else if job.Type == JobTypeSystem {
+	} else if job.Enabled && job.Type == JobTypeSystem {
 		if err := s.addSystemCrontab(job); err != nil {
 			return err
 		}
@@ -55,12 +57,25 @@ func (s *Scheduler) AddJob(job *Job) error {
 
 // RemoveJob removes a job
 func (s *Scheduler) RemoveJob(jobID string) error {
+	err := s.RemoveJobIf(jobID, "")
+	if errors.Is(err, ErrNoJob) {
+		return fmt.Errorf("job %s not found", jobID)
+	}
+	return err
+}
+
+// RemoveJobIf removes a job that is still the one the caller saw: rev is
+// its Rev then, "" for whatever it is.
+func (s *Scheduler) RemoveJobIf(jobID, rev string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	job, exists := s.jobs[jobID]
 	if !exists {
-		return fmt.Errorf("job %s not found", jobID)
+		return ErrNoJob
+	}
+	if rev != "" && rev != job.Rev() {
+		return ErrJobChanged
 	}
 
 	if job.Type == JobTypeGo && job.entryID != 0 {

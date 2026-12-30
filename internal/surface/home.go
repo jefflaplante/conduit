@@ -226,6 +226,19 @@ func (h *Hub) DismissHome(id string) (res *Result, kept bool, err error) {
 	return res, true, err
 }
 
+// SetHomeRefresh gives a tile that has a refresh schedule another one, on
+// the user's behalf: every is what a tile's refresh.every takes, RefreshOff
+// ends the refreshes and leaves the tile.
+func (h *Hub) SetHomeRefresh(id, every string) (*Result, error) {
+	w, ok := h.HomeWidget(id)
+	if !ok || w.Refresh == nil {
+		return nil, fmt.Errorf("surface: no home tile %q with a refresh schedule", id)
+	}
+	next := *w
+	next.Refresh = &Refresh{Every: every, Instructions: w.Refresh.Instructions}
+	return h.applyHome(&Op{Op: OpWidgetPut, Widget: &next, Restated: true}, w.Dismissed)
+}
+
 // CheckHome ticks or unticks one item of a checklist on a home tile, on
 // the user's behalf and without an agent turn. The tile is stored again
 // with that one flag changed; its schedule, width and place are kept. It

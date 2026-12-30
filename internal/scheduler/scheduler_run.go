@@ -211,10 +211,13 @@ func (s *Scheduler) finishRun(snap *Job, err error, started time.Time) (*JobHeal
 	// cancelled (drain budget expired / Stop) was interrupted by shutdown,
 	// not a genuine job failure; make that visible.
 	interrupted := err != nil && s.ctx.Err() != nil
+	stopped := !interrupted && errors.Is(err, ErrRunStopped)
 	elapsed := time.Since(started).Round(time.Second)
 	switch {
 	case interrupted:
 		log.Printf("[Scheduler] Job %s interrupted by shutdown after %s: %v", snap.ID, elapsed, err)
+	case stopped:
+		log.Printf("[Scheduler] Job %s stopped after %s", snap.ID, elapsed)
 	case err != nil:
 		log.Printf("[Scheduler] Job %s failed: %v", snap.ID, err)
 	default:
@@ -224,7 +227,7 @@ func (s *Scheduler) finishRun(snap *Job, err error, started time.Time) (*JobHeal
 	now := time.Now()
 	job, exists := s.jobs[snap.ID]
 	var rec *failureLogRecord
-	if err != nil {
+	if err != nil && !stopped {
 		streak := 0
 		if exists && !interrupted {
 			streak = job.ConsecutiveFailures() + 1
@@ -235,6 +238,7 @@ func (s *Scheduler) finishRun(snap *Job, err error, started time.Time) (*JobHeal
 		return nil, rec // removed while running
 	}
 	job.LastQueuedMs = snap.LastQueuedMs
+	job.LastRunMs = now.Sub(started).Milliseconds()
 	switch {
 	case interrupted:
 		job.LastError = fmt.Sprintf(interruptedErrorFmt, elapsed, err)
@@ -242,6 +246,8 @@ func (s *Scheduler) finishRun(snap *Job, err error, started time.Time) (*JobHeal
 			job.Metadata = make(map[string]interface{})
 		}
 		job.Metadata[MetaInterruptedAt] = time.Now().UTC().Format(time.RFC3339)
+	case stopped:
+		// A person ended it: what the runs before said stands.
 	case err != nil:
 		job.LastError = err.Error()
 	default:
@@ -249,7 +255,7 @@ func (s *Scheduler) finishRun(snap *Job, err error, started time.Time) (*JobHeal
 	}
 	// conduit-2six: interrupted runs neither extend nor reset the streak.
 	var ev *JobHealthEvent
-	if !interrupted {
+	if !interrupted && !stopped {
 		ev = s.updateStreakLocked(job, err, now)
 	}
 

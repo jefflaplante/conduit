@@ -1,6 +1,6 @@
 // Package topui is the screen of `conduit top` (docs/top.md): htop for the
-// gateway. It draws internal/top snapshots and asks for one thing, the stop
-// of a turn. The command reads over the gateway's control socket; the
+// gateway. It draws internal/top snapshots, and asks for the stop of a turn
+// and for changes to the scheduled jobs (jobs.go, jobform.go). The command reads over the gateway's control socket; the
 // gateway's own terminal (/top over SSH) reads in process.
 package topui
 
@@ -22,13 +22,15 @@ type Source interface {
 	// Stop stops the named turn while it is still running, and says how
 	// many sub-agents stopped with it.
 	Stop(ctx context.Context, session, turn string) (subAgents int, err error)
+	// Job does one thing to a scheduled job and returns it as it is then.
+	Job(ctx context.Context, req top.JobRequest) (top.Job, error)
 }
 
 // Options set up a screen.
 type Options struct {
 	// Interval is the time between snapshots, 0 = one second.
 	Interval time.Duration
-	// NoStop, when set, is why x does nothing here.
+	// NoStop, when set, is why nothing is stopped or changed here.
 	NoStop string
 }
 
@@ -56,6 +58,7 @@ const (
 	viewModels
 	viewPlugins
 	viewServices
+	viewJobs
 	viewCount
 )
 
@@ -104,6 +107,9 @@ type Model struct {
 	box     boxKind
 	boxID   string
 	stop    *stopAsk
+	jobAsk  *jobAsk
+	form    *jobForm
+	whole   top.Job // the job in the detail box with all of its prompt
 	note    string
 	noteBad bool
 	noteEnd time.Time
@@ -179,6 +185,8 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 		default:
 			m.say("Stopped "+msg.name+".", false)
 		}
+	case jobMsg:
+		return m.jobDone(msg)
 	case tea.KeyMsg:
 		return m.key(msg)
 	}
@@ -194,8 +202,19 @@ func (m Model) key(k tea.KeyMsg) (Model, tea.Cmd) {
 	if m.stop != nil {
 		return m.stopKey(s)
 	}
+	if m.jobAsk != nil {
+		return m.jobAskKey(s)
+	}
+	if m.form != nil {
+		return m.formKey(k)
+	}
 	if m.typing {
 		return m.filterKey(k), nil
+	}
+	if m.view == viewJobs && m.box != boxHelp {
+		if next, cmd, ok := m.jobKey(s); ok {
+			return next, cmd
+		}
 	}
 	if m.box != boxNone {
 		switch s {
@@ -216,7 +235,7 @@ func (m Model) key(k tea.KeyMsg) (Model, tea.Cmd) {
 			m.done = true
 		}
 		m.filter = ""
-	case "1", "2", "3", "4", "5":
+	case "1", "2", "3", "4", "5", "6":
 		m.view = int(s[0] - '1')
 	case "tab", "right", "l":
 		m.view = (m.view + 1) % viewCount
@@ -254,6 +273,10 @@ func (m Model) key(k tea.KeyMsg) (Model, tea.Cmd) {
 	case "enter":
 		if r, _, ok := m.selected(); ok {
 			m.box, m.boxID = boxDetail, r.id
+			if m.view == viewJobs {
+				m.whole = top.Job{}
+				return m, m.askJob(top.JobRequest{ID: r.id, Action: top.JobGet}, "", false)
+			}
 		}
 	case "?", "f1":
 		m.box = boxHelp

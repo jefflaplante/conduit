@@ -9,6 +9,8 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strings"
+	"sync"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -31,7 +33,8 @@ func TopRootCmd() *cobra.Command {
 		Short: "Live monitor: turns, processes, memory and model speed",
 		Long: `htop for the running gateway: the turns in flight with their tokens a
 second, the gateway's processes and memory, the models and their servers,
-plugins and services. x stops a turn, after a question.
+plugins, services and the scheduled jobs. x stops a turn, after a question;
+under Jobs you edit, reschedule, pause, run, stop and remove them.
 
 It asks the gateway over its control socket, as the user the gateway runs
 as. With no socket it uses GET /api/top with an owner token.`,
@@ -68,8 +71,12 @@ as. With no socket it uses GET /api/top with an owner token.`,
 			}
 			o := topui.Options{Interval: interval}
 			if why := agentShellReason(); why != "" {
-				o.NoStop = "Turns are not stopped from here: " + why + "."
+				o.NoStop = "Nothing is stopped or changed from here: " + why + "."
 			}
+			if src.token == "" {
+				src.candidates()
+			}
+			src.httpPort()
 			p := tea.NewProgram(topScreen{topui.New(src, nil, o)}, tea.WithAltScreen(), tea.WithContext(cmd.Context()))
 			_, err = p.Run()
 			return err
@@ -106,6 +113,33 @@ type topClient struct {
 	token string
 	// socket is the control socket to use, "" = look for it.
 	socket string
+
+	// Where to look comes from the config, which is read once: reading it
+	// may print a warning, and that would land on the screen every second.
+	candsOnce, portOnce sync.Once
+	cands               []string
+	port                int
+}
+
+func (c *topClient) candidates() []string {
+	c.candsOnce.Do(func() { c.cands = controlSocketCandidates() })
+	return c.cands
+}
+
+// gatewayAlive is gatewayRunning over the remembered places.
+func (c *topClient) gatewayAlive() bool {
+	for _, sock := range c.candidates() {
+		pid, err := readPidfile(strings.TrimSuffix(sock, gateway.ControlSocketSuffix))
+		if err == nil && processAlive(pid) {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *topClient) httpPort() int {
+	c.portOnce.Do(func() { c.port = resolveStatusPort(c.cmd) })
+	return c.port
 }
 
 func (c *topClient) Snapshot(ctx context.Context) (top.Snapshot, error) {
@@ -120,6 +154,12 @@ func (c *topClient) Stop(ctx context.Context, session, turn string) (int, error)
 	return r.SubAgents, err
 }
 
+func (c *topClient) Job(ctx context.Context, req top.JobRequest) (top.Job, error) {
+	var j top.Job
+	err := c.ask(ctx, gateway.ControlRequest{Op: gateway.ControlOpTopJob, Job: &req}, http.MethodPost, "/api/top/job", &j)
+	return j, err
+}
+
 func (c *topClient) ask(ctx context.Context, req gateway.ControlRequest, method, path string, out any) error {
 	timeout := topAskTimeout
 	if d, ok := ctx.Deadline(); ok {
@@ -128,7 +168,7 @@ func (c *topClient) ask(ctx context.Context, req gateway.ControlRequest, method,
 	if c.token == "" {
 		sock, err := c.socket, error(nil)
 		if sock == "" {
-			sock, err = findControlSocket(controlSocketCandidates())
+			sock, err = findControlSocket(c.candidates())
 		}
 		if err == nil {
 			var ans gateway.ControlAnswer
@@ -141,7 +181,7 @@ func (c *topClient) ask(ctx context.Context, req gateway.ControlRequest, method,
 		}
 		token, tokErr := redrawToken("")
 		if tokErr != nil {
-			if errors.Is(err, errNoControlSocket) && !gatewayRunning() {
+			if errors.Is(err, errNoControlSocket) && !c.gatewayAlive() {
 				return errors.New("no running gateway found")
 			}
 			return err
@@ -157,10 +197,15 @@ func (c *topClient) ask(ctx context.Context, req gateway.ControlRequest, method,
 func (c *topClient) askHTTP(ctx context.Context, token string, creq gateway.ControlRequest, method, path string, out any) error {
 	var body io.Reader
 	if method == http.MethodPost {
-		raw, _ := json.Marshal(gateway.TopStopRequest{Session: creq.Session, Turn: creq.Turn})
+		var raw []byte
+		if creq.Job != nil {
+			raw, _ = json.Marshal(creq.Job)
+		} else {
+			raw, _ = json.Marshal(gateway.TopStopRequest{Session: creq.Session, Turn: creq.Turn})
+		}
 		body = bytes.NewReader(raw)
 	}
-	url := fmt.Sprintf("http://localhost:%d%s", resolveStatusPort(c.cmd), path)
+	url := fmt.Sprintf("http://localhost:%d%s", c.httpPort(), path)
 	req, err := http.NewRequestWithContext(ctx, method, url, body)
 	if err != nil {
 		return err
