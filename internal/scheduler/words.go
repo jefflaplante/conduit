@@ -22,6 +22,11 @@ var (
 	monthRe = regexp.MustCompile(`^(?:monthly|every month)(?: on)?(?: the| day)? (\d{1,2})(?:st|nd|rd|th)? (.+)$`)
 )
 
+var (
+	errPassed = errors.New("that time has passed")
+	errFar    = errors.New("that is more than a year away")
+)
+
 var dayNames = []string{"sun", "mon", "tue", "wed", "thu", "fri", "sat"}
 
 // ParseWords turns what a person typed into a schedule for job: plain words
@@ -69,10 +74,16 @@ func ParseWords(text string, job *Job, now time.Time) (string, error) {
 
 func repeatExpr(s string) (string, error) {
 	switch s {
-	case "hourly", "every hour":
+	case "hourly", "every hour", "@hourly":
 		return "0 * * * *", nil
 	case "every minute":
 		return "* * * * *", nil
+	case "@daily", "@midnight":
+		return "0 0 * * *", nil
+	case "@weekly":
+		return "0 0 * * 0", nil
+	case "@monthly":
+		return "0 0 1 * *", nil
 	}
 	if m := everyRe.FindStringSubmatch(s); m != nil {
 		n, _ := strconv.Atoi(m[1])
@@ -196,9 +207,9 @@ func onceAt(s string, now time.Time) (time.Time, error) {
 	}
 	switch {
 	case !at.After(now):
-		return time.Time{}, errors.New("that time has passed")
+		return time.Time{}, errPassed
 	case at.After(now.AddDate(0, 0, 360)):
-		return time.Time{}, errors.New("that is more than a year away")
+		return time.Time{}, errFar
 	}
 	return at, nil
 }

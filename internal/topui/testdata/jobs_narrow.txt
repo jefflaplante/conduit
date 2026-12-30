@@ -21,4 +21,4 @@
 
 
 
- e  Edit  r  Reschedule  m  Model  o  Pause  n  Run now  x  Stop  d  Remove  ?
+ a  Add  e  Edit  r  Reschedule  m  Model  o  Pause  n  Run now  x  Stop  d  Rem

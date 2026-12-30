@@ -275,6 +275,7 @@ var helpText = [][2]string{
 	{"t", "sub-agents and child processes under their parent, or flat"},
 	{"x", "stop a turn, after a question; its sub-agents stop with it; or a job's run"},
 	{"e r m", "Jobs: change a job, its schedule, its model"},
+	{"a", "Jobs: add a job, with help for its schedule"},
 	{"o n d", "Jobs: pause or resume, run now, remove after a question"},
 	{"p", "hold the screen still"},
 	{"q", "leave"},

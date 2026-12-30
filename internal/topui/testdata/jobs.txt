@@ -29,4 +29,4 @@
 
 
  Only a model turn uses a model; the system's crontab starts a cron script. FAIL counts failed runs in a row.
- Enter  Details  e  Edit  r  Reschedule  m  Model  o  Pause  n  Run now  x  Stop  d  Remove  ?  Help  q  Quit
+ Enter  Details  a  Add  e  Edit  r  Reschedule  m  Model  o  Pause  n  Run now  x  Stop  d  Remove  ?  Help  q  Quit
