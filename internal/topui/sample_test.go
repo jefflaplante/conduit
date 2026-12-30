@@ -1,0 +1,99 @@
+package topui
+
+import (
+	"math"
+	"time"
+
+	"conduit/internal/activity"
+	"conduit/internal/top"
+)
+
+var sampleNow = time.Date(2027, 1, 1, 18, 42, 7, 0, time.UTC)
+
+const gib = 1 << 30
+const mib = 1 << 20
+
+// sample is an invented gateway in the middle of its work.
+func sample() top.Snapshot {
+	glm := func(c activity.CallView) *activity.CallView { return &c }
+	stats := func(calls, prompt, cached, out int) activity.TurnStats {
+		return activity.TurnStats{Calls: calls, PromptTokens: prompt, CachedTokens: cached, OutputTokens: out, Provider: "studio", Model: "GLM-Flash"}
+	}
+	at := func(sec float64) time.Time { return sampleNow.Add(-time.Duration(sec * float64(time.Second))) }
+	s := top.Snapshot{
+		Time:    sampleNow,
+		Gateway: top.Gateway{Version: "v0.48.0", PID: 2817, UptimeSeconds: 3*86400 + 4*3600 + 12*60, Clients: 5},
+		Host: top.Host{Supported: true, CPUs: 8, CPUPercent: 23.1, Load1: .84, Load5: .71, Load15: .66,
+			MemTotalBytes: 156 * gib / 10, MemUsedBytes: 59 * gib / 10, DiskTotalBytes: 234 * gib, DiskUsedBytes: 61 * gib},
+		Process: top.Process{CPUPercent: 6.2, RSSBytes: 214 * mib, Threads: 19, OpenFiles: 143, HeapBytes: 96 * mib, HeapSysBytes: 141 * mib, Goroutines: 412,
+			GCPauseSeconds: .0004, GCPerMinute: 11, Children: 4, ChildRSSBytes: 77 * mib, ChildCPUPercent: 15.5, PeakRSSBytes: 219 * mib, OpenFilesAllowed: 1024},
+		LLM: top.LLM{TokensPerSecond: 102, Peak: 148, Active: 4, Waiting: 1, SlotLimit: 4, SlotsUsed: 4, Calls: 218, Errors: 2, PromptTokens: 530_000, CachedTokens: 5_350_000,
+			OutputTokens: 86_000, ReplySpeed: 43.7, FirstP50: .9, FirstP95: 4.1},
+		Turns: []top.Turn{
+			{ID: "t1", Session: "s1", Name: "Main", Kind: "app", Request: "Compare the two backup plans and pick one", State: top.StateWriting, StartedAt: at(19), Seconds: 19,
+				Stats: stats(1, 3100, 35000, 148), ContextTokens: 38100, ContextWindow: 200000, Call: glm(activity.CallView{Stage: activity.StageWriting, OutputTokens: 464, TokensPerSecond: 41.8, Measured: true, Seconds: 11.1}),
+				Steps: []activity.Step{{Kind: "call", Name: "GLM-Flash", Seconds: 3.4, OutputTokens: 148, TokensPerSecond: 43.1}, {Kind: "tool", Name: "Read", Seconds: .1}, {Kind: "tool", Name: "SessionsSpawn", Failed: true, Seconds: .05}}},
+			{ID: "t2", Session: "s2", Parent: "s1", Name: "release-notes", Kind: "sub", Request: "Collect merged changes since the last tag", State: top.StateWriting, StartedAt: at(15), Seconds: 15,
+				Stats: stats(0, 0, 0, 0), ContextTokens: 61400, ContextWindow: 200000, Call: glm(activity.CallView{Stage: activity.StageWriting, OutputTokens: 434, TokensPerSecond: 36.2, Seconds: 15})},
+			{ID: "t3", Session: "s3", Name: "Telegram", Kind: "chat", Request: "What did the porch camera see today?", State: top.StateReading, StartedAt: at(19), Seconds: 19,
+				Stats: stats(0, 0, 0, 0), ContextWindow: 200000, Call: glm(activity.CallView{Stage: activity.StageReading, PromptDone: 23800, PromptTotal: 38400, PromptTokensPerSecond: 1240, Measured: true})},
+			{ID: "t4", Session: "s4", Name: "(member)", Private: true, Kind: "app", State: top.StateWriting, StartedAt: at(8), Seconds: 8,
+				Stats: stats(0, 0, 0, 0), ContextTokens: 12700, ContextWindow: 200000, Call: glm(activity.CallView{Stage: activity.StageWriting, Thinking: true, OutputTokens: 188, TokensPerSecond: 24, Measured: true})},
+			{ID: "t5", Session: "s5", Name: "system-tile", Kind: "cron", Request: "Refresh the system tile", State: top.StateTool, Tool: "Bash", StartedAt: at(7), Seconds: 7,
+				Stats: stats(1, 2000, 20000, 96), ContextTokens: 22000, ContextWindow: 200000},
+			{ID: "t6", Session: "s6", Name: "Garden plan", Kind: "app", Request: "Add the raised beds to the plan", State: top.StateWaiting, StartedAt: at(3), Seconds: 3, Stats: stats(0, 0, 0, 0)},
+			{ID: "t7", Session: "s1", Name: "Main", Kind: "app", Request: "And how much space does it need?", State: top.StateQueued, StartedAt: at(1), Seconds: 1},
+		},
+		Finished: []top.Turn{
+			{ID: "f1", Session: "s1", Name: "Main", Kind: "app", Request: "How large are the nightly backups?", State: top.StateDone, Seconds: 31, StartedAt: at(90), ContextTokens: 36900, ContextWindow: 200000,
+				Stats: activity.TurnStats{Calls: 2, PromptTokens: 36900, OutputTokens: 1120, TokensPerSecond: 43.9, Provider: "studio", Model: "GLM-Flash"}},
+			{ID: "f2", Session: "s3", Name: "Telegram", Kind: "chat", Request: "Summarise the week 日本語 ✅ and then some more words to cut", State: top.StateFailed, Seconds: 120, StartedAt: at(300),
+				Stats: activity.TurnStats{Provider: "acme", Model: "big-model"}},
+		},
+		Procs: []top.Proc{
+			{PID: 2817, Owner: "gateway", CPUPercent: 6.2, RSSBytes: 214 * mib, Threads: 19, OpenFiles: 143, Seconds: 6728, Age: 273000, Command: "conduit server --config config.json"},
+			{PID: 48211, PPID: 2817, Depth: 1, Owner: "Bash", Session: "s5", SessionTag: "system-tile", TurnID: "t5", CPUPercent: .1, RSSBytes: 2 * mib, Threads: 1, OpenFiles: 4, Seconds: 0, Command: "sh -c ./bin/system-report --json"},
+			{PID: 48212, PPID: 48211, Depth: 2, Owner: "Bash", Session: "s5", SessionTag: "system-tile", TurnID: "t5", CPUPercent: 11.3, RSSBytes: 36 * mib, Threads: 9, OpenFiles: 12, Seconds: 7, Command: "system-report --json"},
+			{PID: 48230, PPID: 2817, Depth: 1, Owner: "plugin music", CPUPercent: 3.1, RSSBytes: 21 * mib, Threads: 8, OpenFiles: 9, Command: "music conduit call tick"},
+			{PID: 48231, PPID: 2817, Depth: 1, Owner: "plugin health", CPUPercent: 1, RSSBytes: 18 * mib, Threads: 7, OpenFiles: 8, Command: "health conduit view today"},
+		},
+		Models: []activity.ModelStats{
+			{Provider: "studio", Model: "GLM-Flash", Active: 4, Waiting: 1, Calls: 164, PromptTokens: 400_000, CachedTokens: 4_800_000, OutputTokens: 71_000, LiveTokensPerSecond: 102, TokensPerSecond: 43.7, PromptTokensPerSecond: 1240, FirstTokenP50: .9, FirstTokenP95: 4.1},
+			{Provider: "studio", Model: "Small-9B", Calls: 48, PromptTokens: 75_000, CachedTokens: 395_000, OutputTokens: 11_000, TokensPerSecond: 87.9, PromptTokensPerSecond: 3910, FirstTokenP50: .3},
+			{Provider: "acme", Model: "big-model", Calls: 6, Errors: 2, PromptTokens: 61_000, CachedTokens: 149_000, OutputTokens: 4000, TokensPerSecond: 38.2, FirstTokenP50: 2.4},
+		},
+		Slots: []top.Slots{{Provider: "studio", Used: 4, Limit: 4, Waiting: 1}, {Provider: "acme", Limit: 5}},
+		Servers: []top.Server{{Name: "studio", Kind: "oMLX", Version: "0.8.9", MemoryUsedBytes: 712 * gib / 10, MemoryMaxBytes: 96 * gib, Active: 4,
+			Models: []top.ServerModel{{ID: "GLM-Flash", SizeBytes: 589 * gib / 10, Pinned: true}, {ID: "Small-9B", SizeBytes: 98 * gib / 10, UnloadSeconds: 720}},
+			Requests: []top.ServerRequest{
+				{ID: "7f31aa", Stage: top.StateWriting, Done: 464, Total: 4096, Speed: 41.8, Seconds: 11, Session: "s1", Name: "Main"},
+				{ID: "7f35cc", Stage: top.StateReading, Done: 23800, Total: 38400, Speed: 1240, Seconds: 19, Session: "s3", Name: "Telegram"},
+				{ID: "7f36dd", Stage: top.StateWriting, Done: 188, Speed: 24, Seconds: 8, Session: "s4", Name: "(member)", Private: true},
+				{ID: "9900ee", Stage: top.StateWaiting, Total: 900, Seconds: 1},
+			}}},
+		Plugins: []top.Plugin{
+			{Name: "health", Version: "0.9.0", State: "ok", Tools: 14, Tiles: 6, Runs: activity.RunStats{Runs: 210, LastAt: at(4), LastSeconds: .2, SlowSeconds: .4}},
+			{Name: "music", Version: "1.2.0", State: "ok", Tools: 9, Tiles: 3, Every: 30, Running: true, Runs: activity.RunStats{Runs: 1440, Errors: 3, LastAt: at(1), LastSeconds: .3, SlowSeconds: 1.1}},
+			{Name: "old", State: "disabled"},
+			{Name: "radar", State: "error", Detail: "the manifest is not JSON"},
+		},
+		Services: []top.Service{
+			{Name: "telegram", State: "ok", Detail: "online"}, {Name: "scheduler", State: "ok", Detail: "14 jobs, next mail-triage at 18:43:00"},
+			{Name: "home", State: "warn", Detail: "no device list yet"}, {Name: "brain", State: "ok", Detail: "open"},
+		},
+		Databases: []top.Database{{Name: "gateway.db", Bytes: 412 * mib, WALBytes: 31 * mib / 10}, {Name: "search.db", Bytes: 188 * mib, WALBytes: 400 << 10}, {Name: "brain.db", Bytes: 24 * mib}},
+	}
+	wave := func(n int, base, amp float64) []float64 {
+		out := make([]float64, n)
+		for i := range out {
+			out[i] = math.Max(base+amp*math.Sin(float64(i)/5), 0)
+		}
+		return out
+	}
+	s.History = top.History{
+		Tokens: top.Track{Live: wave(top.LivePoints, 80, 25), Hour: wave(top.HourPoints, 40, 60), Day: wave(top.DayPoints, 20, 30)},
+		CPU:    top.Track{Live: wave(top.LivePoints, 20, 5), Hour: wave(top.HourPoints, 20, 5), Day: wave(top.DayPoints, 20, 5)},
+		Memory: top.Track{Live: wave(top.LivePoints, 214*mib, mib), Hour: wave(top.HourPoints, 214*mib, mib), Day: wave(top.DayPoints, 180*mib, 30*mib)},
+	}
+	return s
+}

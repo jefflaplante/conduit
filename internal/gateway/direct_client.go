@@ -21,6 +21,7 @@ import (
 	"conduit/internal/protocol"
 	"conduit/internal/sessions"
 	"conduit/internal/tools"
+	"conduit/internal/topui"
 	"conduit/internal/tui"
 )
 
@@ -47,7 +48,12 @@ type DirectClientConfig struct {
 	// ConfigEditor backs the TUI's /config screen (internal/configui). nil
 	// = the screen is not offered.
 	ConfigEditor configui.Backend
+	// Top backs the TUI's /top screen (internal/topui), nil = not offered.
+	Top topui.Source
 }
+
+// TopSource implements tui.TopWatching.
+func (c *DirectClient) TopSource() topui.Source { return c.config.Top }
 
 // ConfigBackend implements tui.ConfigEditing: the in-process TUI is the
 // owner's, so it may edit the gateway's config.

@@ -1,0 +1,32 @@
+ conduit top  gateway  v0.48.0  up 3d 04:12                                                    18:42:07  every 1s  live
+
+ CPU   [|||||||||||                      23.1% of 8 cores]    Tok/s [||||||||||||||||||||||||||||||| 102.0  peak 148.0]
+ Mem   [|||||||||||||||||||                      5.9G/16G]    Slots [|||||||||||||||||||||||||||||||||| 4/4  1 waiting]
+ Disk  [|||||||||||||                            61G/234G]    Model [||||||||||||||||||||||||||||||||||||      71G/96G]
+ Conduit 214M resident, +77M in 4 child processes             First token 0.9s p50  4.1s p95
+ Load    0.84 0.71 0.66   Clients 5                           Cache       91% of input, 1h   Errors 2 of 218 calls, 1h
+
+  1 Turns 7   2 Processes 5   3 Models 3   4 Plugins 4   5 Services
+ PLUGIN               VERSION    STATE     TOOLS  TILES  TIMER   RUNS  ERR   LAST    P95  DETAIL
+ health               0.9.0      ok           14      6           210    0   0.2s   0.4s  4s ago
+ music                1.2.0      ok            9      3    30s  1,440    3   0.3s   1.1s  running now
+ old                             disabled                           0    0
+ radar                           error                              0    0                the manifest is not JSON
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ RUNS counts the plugin's program starts since the gateway started; LAST and P95 are how long they took.
+ 1-5  View  /  Filter  s  Sort  t  Tree  Enter  Details  x  Stop turn  p  Pause  ?  Help  q  Quit

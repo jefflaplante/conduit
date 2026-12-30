@@ -3,7 +3,6 @@ package gateway
 import (
 	"context"
 	"fmt"
-	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -216,6 +215,9 @@ func (g *Gateway) readTopName(t TurnSnapshot) string {
 			}
 		}
 	}
+	if t.Kind == TurnKindInteractive && t.Source == "websocket" {
+		return "App" // its sessions carry the terminal's prefix too
+	}
 	switch prefix, _, _ := strings.Cut(t.SessionKey, "_"); prefix {
 	case "telegram":
 		return "Telegram"
@@ -246,7 +248,7 @@ func (g *Gateway) topDatabases() []top.DatabaseFile {
 		if t.Member != "" || t.Path == "" {
 			continue // how much a member has stored is theirs
 		}
-		out = append(out, top.DatabaseFile{Name: filepath.Base(t.Path), Path: t.Path})
+		out = append(out, top.DatabaseFile{Name: t.Name + ".db", Path: t.Path})
 	}
 	return out
 }

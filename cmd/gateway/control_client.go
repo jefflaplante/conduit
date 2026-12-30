@@ -74,6 +74,14 @@ func findControlSocket(cands []string) (string, error) {
 // askControl sends one operation over the socket at path and returns the
 // gateway's answer.
 func askControl(path, op string, timeout time.Duration) (gateway.ControlAnswer, error) {
+	return askControlFor(path, gateway.ControlRequest{Op: op}, timeout)
+}
+
+// controlAnswerMax bounds an answer: a snapshot of a busy gateway is the
+// largest, a few hundred KiB.
+const controlAnswerMax = 4 << 20
+
+func askControlFor(path string, creq gateway.ControlRequest, timeout time.Duration) (gateway.ControlAnswer, error) {
 	var ans gateway.ControlAnswer
 	c, err := net.DialTimeout("unix", path, 5*time.Second)
 	if err != nil {
@@ -88,11 +96,11 @@ func askControl(path, op string, timeout time.Duration) (gateway.ControlAnswer, 
 	}
 	defer c.Close()
 	_ = c.SetDeadline(time.Now().Add(timeout))
-	req, _ := json.Marshal(gateway.ControlRequest{Op: op})
+	req, _ := json.Marshal(creq)
 	if _, err := c.Write(append(req, '\n')); err != nil {
 		return ans, err
 	}
-	line, err := bufio.NewReader(io.LimitReader(c, 1<<20)).ReadBytes('\n')
+	line, err := bufio.NewReader(io.LimitReader(c, controlAnswerMax)).ReadBytes('\n')
 	if err != nil && !(errors.Is(err, io.EOF) && len(line) > 0) {
 		if errors.Is(err, io.EOF) {
 			return ans, errors.New("the gateway closed the control socket without an answer")

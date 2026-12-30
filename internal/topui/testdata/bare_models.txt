@@ -1,0 +1,32 @@
+ conduit top  gateway  dev  up 0:00                                                            18:42:07  every 1s  live
+
+ CPU   [                                       Linux only]    Tok/s [                                                0]
+ Mem   [                                       Linux only]    Slots [                                      none in use]
+ Disk  [                                       Linux only]    Reply no reply in the last hour
+ Conduit 0B of Go heap                                        First token not measured yet
+ Load    unknown   Clients 0                                  Cache       none of input, 1h   Errors 0 of 0 calls, 1h
+
+  1 Turns 0   2 Processes 0   3 Models 0   4 Plugins 0   5 Services
+ MODEL                SERVER         NOW  AVG 1H  PREFILL   TTFT  SLOTS  CALLS  IN 1H  OUT 1H  CACHE  ERR  LOADED
+ Nothing here.
+
+
+ Output tok/s, last hour, all models ──────────────────────────────────────────────────────────────────────────────────
+ Nothing recorded yet.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ NOW adds up the running requests, AVG 1H is one request's speed. LOADED shows memory and the time until it is freed.
+ 1-5  View  /  Filter  s  Sort  t  Tree  Enter  Details  x  Stop turn  p  Pause  ?  Help  q  Quit

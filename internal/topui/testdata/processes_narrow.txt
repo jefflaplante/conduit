@@ -1,0 +1,24 @@
+ conduit top  gateway  up 3d 04:12                               18:42:07  live
+ CPU   [|||||||                  23.1%]  Tok/s [|||||||||||||||||||||    102.0]
+ Mem   [||||||||||||          5.9G/16G]  Slots [||||||||||||||| 4/4  1 waiting]
+ Self  [||                    214M+77M]  Model [|||||||||||||||||||||| 71G/96G]
+ ▇▇▆▆▅▄▄▃▂▂▁▁   ▁▁▂▂▃▄▄▅▆▆▇▇█████▇▇▆▅▅▄▃▂▂▁▁▁  ▁▁▁▂▃▃▄▅▅▆▇▇█████▇▇▆▆▅▄▃▃▂▁▁▁
+ ██████████████████████████████████████████████████████████████████████████████
+
+  1 Turns 7   2 Procs 5   3 Models 3   4 Plugins 4   5 Services
+     PID  OWNER              CPU%    RSS  THR   FDS     TIME  COMMAND
+    2817  gateway             6.2   214M   19   143  1:52:08  conduit server -…
+   48211  Bash, system-ti…    0.1   2.0M    1     4     0:00  ├─ sh -c ./bin/s…
+   48212  Bash, system-ti…   11.3    36M    9    12     0:07     └─ system-rep…
+   48230  plugin music        3.1    21M    8     9     0:00  ├─ music conduit…
+   48231  plugin health       1.0    18M    7     8     0:00  └─ health condui…
+
+
+
+
+
+
+
+
+
+ 1-5  View  s  Sort  Enter  Details  x  Stop  ?  Help  q  Quit

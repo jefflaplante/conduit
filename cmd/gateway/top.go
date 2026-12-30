@@ -1,0 +1,204 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/spf13/cobra"
+
+	"conduit/internal/gateway"
+	"conduit/internal/top"
+	"conduit/internal/topui"
+)
+
+// `conduit top` (docs/top.md): the live monitor of the running gateway.
+
+// TopRootCmd returns the `top` command.
+func TopRootCmd() *cobra.Command {
+	var interval time.Duration
+	var once, asJSON bool
+	var token string
+	cmd := &cobra.Command{
+		Use:   "top",
+		Short: "Live monitor: turns, processes, memory and model speed",
+		Long: `htop for the running gateway: the turns in flight with their tokens a
+second, the gateway's processes and memory, the models and their servers,
+plugins and services. x stops a turn, after a question.
+
+It asks the gateway over its control socket, as the user the gateway runs
+as. With no socket it uses GET /api/top with an owner token.`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			cmd.SilenceUsage = true
+			if interval < 200*time.Millisecond || interval > time.Hour {
+				return errors.New("--interval must be between 200ms and 1h")
+			}
+			src := &topClient{cmd: cmd, token: token}
+			ctx, cancel := context.WithTimeout(cmd.Context(), topAskTimeout)
+			defer cancel()
+			snap, err := src.Snapshot(ctx)
+			if err != nil {
+				return err
+			}
+			out := cmd.OutOrStdout()
+			if once || asJSON {
+				// CPU shares are differences: the first look since a
+				// while has none yet.
+				time.Sleep(time.Second)
+				if snap, err = src.Snapshot(ctx); err != nil {
+					return err
+				}
+				if asJSON {
+					enc := json.NewEncoder(out)
+					enc.SetIndent("", "  ")
+					return enc.Encode(snap)
+				}
+				return topui.Text(out, snap, 0, 120, 32)
+			}
+			if !stdinIsTerminal() || !isTerminal(os.Stdout) {
+				return errors.New("conduit top needs a terminal; use --once or --json")
+			}
+			o := topui.Options{Interval: interval}
+			if why := agentShellReason(); why != "" {
+				o.NoStop = "Turns are not stopped from here: " + why + "."
+			}
+			p := tea.NewProgram(topScreen{topui.New(src, nil, o)}, tea.WithAltScreen(), tea.WithContext(cmd.Context()))
+			_, err = p.Run()
+			return err
+		},
+	}
+	cmd.Flags().DurationVarP(&interval, "interval", "i", time.Second, "time between updates")
+	cmd.Flags().BoolVar(&once, "once", false, "print the first screen as text and leave")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "print one snapshot as JSON and leave")
+	cmd.Flags().StringVar(&token, "token", "", "owner token: ask over HTTP instead of the control socket")
+	cmd.Flags().Int("port", 0, "gateway port for --token (default: from the config, then the pidfile)")
+	return cmd
+}
+
+const topAskTimeout = 10 * time.Second
+
+func isTerminal(f *os.File) bool {
+	fi, err := f.Stat()
+	return err == nil && fi.Mode()&os.ModeCharDevice != 0
+}
+
+// topScreen runs topui.Model as a program.
+type topScreen struct{ m topui.Model }
+
+func (t topScreen) Init() tea.Cmd { return t.m.Init() }
+func (t topScreen) View() string  { return t.m.View() }
+func (t topScreen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	m, cmd := t.m.Update(msg)
+	if m.Done() {
+		return topScreen{m}, tea.Quit
+	}
+	return topScreen{m}, cmd
+}
+
+// topClient asks the running gateway: over the control socket, or over
+// HTTP with a token.
+type topClient struct {
+	cmd   *cobra.Command
+	token string
+	// socket is the control socket to use, "" = look for it.
+	socket string
+}
+
+func (c *topClient) Snapshot(ctx context.Context) (top.Snapshot, error) {
+	var s top.Snapshot
+	err := c.ask(ctx, gateway.ControlRequest{Op: gateway.ControlOpTopSnapshot}, http.MethodGet, "/api/top", &s)
+	return s, err
+}
+
+func (c *topClient) Stop(ctx context.Context, session, turn string) (int, error) {
+	var r gateway.TopStopResult
+	err := c.ask(ctx, gateway.ControlRequest{Op: gateway.ControlOpTopStop, Session: session, Turn: turn}, http.MethodPost, "/api/top/stop", &r)
+	return r.SubAgents, err
+}
+
+func (c *topClient) ask(ctx context.Context, req gateway.ControlRequest, method, path string, out any) error {
+	timeout := topAskTimeout
+	if d, ok := ctx.Deadline(); ok {
+		timeout = max(time.Until(d), time.Millisecond)
+	}
+	if c.token == "" {
+		sock, err := c.socket, error(nil)
+		if sock == "" {
+			sock, err = findControlSocket(controlSocketCandidates())
+		}
+		if err == nil {
+			var ans gateway.ControlAnswer
+			if ans, err = askControlFor(sock, req, timeout); err == nil {
+				return topAnswer(ans.Status, ans.Body, out)
+			}
+		}
+		if c.cmd == nil {
+			return err
+		}
+		token, tokErr := redrawToken("")
+		if tokErr != nil {
+			if errors.Is(err, errNoControlSocket) && !gatewayRunning() {
+				return errors.New("no running gateway found")
+			}
+			return err
+		}
+		if herr := c.askHTTP(ctx, token, req, method, path, out); herr != nil {
+			return fmt.Errorf("%w; over HTTP: %w", err, herr)
+		}
+		return nil
+	}
+	return c.askHTTP(ctx, c.token, req, method, path, out)
+}
+
+func (c *topClient) askHTTP(ctx context.Context, token string, creq gateway.ControlRequest, method, path string, out any) error {
+	var body io.Reader
+	if method == http.MethodPost {
+		raw, _ := json.Marshal(gateway.TopStopRequest{Session: creq.Session, Turn: creq.Turn})
+		body = bytes.NewReader(raw)
+	}
+	url := fmt.Sprintf("http://localhost:%d%s", resolveStatusPort(c.cmd), path)
+	req, err := http.NewRequestWithContext(ctx, method, url, body)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("%w at %s", errGatewayNotAnswering, url)
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, controlAnswerMax))
+	if err != nil {
+		return err
+	}
+	return topAnswer(resp.StatusCode, raw, out)
+}
+
+func topAnswer(status int, raw []byte, out any) error {
+	if status == http.StatusOK {
+		if err := json.Unmarshal(raw, out); err != nil {
+			return errors.New("the gateway's answer is not one this command knows: are both the same version?")
+		}
+		return nil
+	}
+	var e struct {
+		Error string `json:"error"`
+		Code  string `json:"code"`
+	}
+	_ = json.Unmarshal(raw, &e)
+	switch {
+	case e.Code == "unknown_op" || status == http.StatusNotFound:
+		return errors.New("the running gateway is older than this command: restart it (conduit restart)")
+	case e.Error != "":
+		return errors.New(e.Error)
+	}
+	return fmt.Errorf("the gateway refused (HTTP %d)", status)
+}

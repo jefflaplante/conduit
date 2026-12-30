@@ -1,0 +1,411 @@
+// Package topui is the screen of `conduit top` (docs/top.md): htop for the
+// gateway. It draws internal/top snapshots and asks for one thing, the stop
+// of a turn. The command reads over the gateway's control socket; the
+// gateway's own terminal (/top over SSH) reads in process.
+package topui
+
+import (
+	"context"
+	"io"
+	"strings"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+
+	"conduit/internal/top"
+)
+
+// Source is the gateway.
+type Source interface {
+	Snapshot(ctx context.Context) (top.Snapshot, error)
+	// Stop stops the named turn while it is still running, and says how
+	// many sub-agents stopped with it.
+	Stop(ctx context.Context, session, turn string) (subAgents int, err error)
+}
+
+// Options set up a screen.
+type Options struct {
+	// Interval is the time between snapshots, 0 = one second.
+	Interval time.Duration
+	// NoStop, when set, is why x does nothing here.
+	NoStop string
+}
+
+// Msg is a message for this screen only.
+type Msg interface{ topMsg() }
+
+type snapMsg struct {
+	snap top.Snapshot
+	err  error
+}
+type tickMsg struct{ round int }
+type stopMsg struct {
+	name string
+	subs int
+	err  error
+}
+
+func (snapMsg) topMsg() {}
+func (tickMsg) topMsg() {}
+func (stopMsg) topMsg() {}
+
+const (
+	viewTurns = iota
+	viewProcs
+	viewModels
+	viewPlugins
+	viewServices
+	viewCount
+)
+
+type boxKind int
+
+const (
+	boxNone boxKind = iota
+	boxDetail
+	boxHelp
+)
+
+// listState is where one view's list stands. The selection is a row's id,
+// so it stays on its row while others come and go.
+type listState struct {
+	id   string
+	idx  int
+	sort int
+}
+
+// stopAsk is a stop waiting for its yes.
+type stopAsk struct {
+	session, turn, name string
+	subs, queued        int
+}
+
+// Model is the screen.
+type Model struct {
+	src  Source
+	o    Options
+	p    *painter
+	w, h int
+
+	snap    top.Snapshot
+	have    bool
+	at      time.Time // of snap, by this side's clock
+	err     error
+	round   int
+	asking  bool
+	paused  bool
+	done    bool
+	view    int
+	lists   [viewCount]listState
+	flat    bool
+	filter  string
+	typing  bool
+	box     boxKind
+	boxID   string
+	stop    *stopAsk
+	note    string
+	noteBad bool
+	noteEnd time.Time
+	now     func() time.Time
+}
+
+// New returns a screen; a nil renderer is the default one.
+func New(src Source, r *lipgloss.Renderer, o Options) Model {
+	if r == nil {
+		r = lipgloss.DefaultRenderer()
+	}
+	if o.Interval <= 0 {
+		o.Interval = time.Second
+	}
+	return Model{src: src, o: o, p: &painter{r: r, styles: map[ink]lipgloss.Style{}}, w: 120, h: 32, now: time.Now}
+}
+
+// Done reports that the person closed the screen.
+func (m Model) Done() bool { return m.done }
+
+// Init asks for the first snapshot.
+func (m Model) Init() tea.Cmd { return m.ask() }
+
+const askTimeout = 5 * time.Second
+
+func (m Model) ask() tea.Cmd {
+	src := m.src
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), askTimeout)
+		defer cancel()
+		s, err := src.Snapshot(ctx)
+		return snapMsg{s, err}
+	}
+}
+
+func (m Model) tick() tea.Cmd {
+	n := m.round
+	return tea.Tick(m.o.Interval, func(time.Time) tea.Msg { return tickMsg{n} })
+}
+
+func (m *Model) say(s string, bad bool) {
+	m.note, m.noteBad, m.noteEnd = s, bad, m.now().Add(6*time.Second)
+}
+
+// Update handles a message.
+func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tea.WindowSizeMsg:
+		m.w, m.h = msg.Width, msg.Height
+	case snapMsg:
+		m.asking = false
+		m.err = msg.err
+		if msg.err == nil && !m.paused {
+			m.snap, m.have, m.at = msg.snap, true, m.now()
+		}
+		if m.paused {
+			return m, nil
+		}
+		m.round++
+		return m, m.tick()
+	case tickMsg:
+		if msg.round != m.round || m.paused || m.asking || m.done {
+			return m, nil
+		}
+		m.asking = true
+		return m, m.ask()
+	case stopMsg:
+		switch {
+		case msg.err != nil:
+			m.say("Not stopped: "+msg.err.Error(), true)
+		case msg.subs > 0:
+			m.say("Stopped "+msg.name+" and "+plural(msg.subs, "sub-agent", "sub-agents")+".", false)
+		default:
+			m.say("Stopped "+msg.name+".", false)
+		}
+	case tea.KeyMsg:
+		return m.key(msg)
+	}
+	return m, nil
+}
+
+func (m Model) key(k tea.KeyMsg) (Model, tea.Cmd) {
+	s := k.String()
+	if s == "ctrl+c" {
+		m.done = true
+		return m, nil
+	}
+	if m.stop != nil {
+		return m.stopKey(s)
+	}
+	if m.typing {
+		return m.filterKey(k), nil
+	}
+	if m.box != boxNone {
+		switch s {
+		case "esc", "q", "enter", "?":
+			m.box = boxNone
+			return m, nil
+		case "x":
+		default:
+			return m, nil
+		}
+	}
+	l := &m.lists[m.view]
+	switch s {
+	case "q", "f10":
+		m.done = true
+	case "esc":
+		if m.filter == "" {
+			m.done = true
+		}
+		m.filter = ""
+	case "1", "2", "3", "4", "5":
+		m.view = int(s[0] - '1')
+	case "tab", "right", "l":
+		m.view = (m.view + 1) % viewCount
+	case "shift+tab", "left", "h":
+		m.view = (m.view + viewCount - 1) % viewCount
+	case "up", "k":
+		m.move(-1)
+	case "down", "j":
+		m.move(1)
+	case "pgup", "ctrl+b":
+		m.move(-10)
+	case "pgdown", "ctrl+f", " ":
+		m.move(10)
+	case "home", "g":
+		m.move(-1 << 20)
+	case "end", "G":
+		m.move(1 << 20)
+	case "/":
+		m.typing = true
+	case "s":
+		l.sort = (l.sort + 1) % (len(sorts[m.view]) + 1)
+	case "t":
+		if l.sort != 0 {
+			l.sort, m.flat = 0, false
+		} else {
+			m.flat = !m.flat
+		}
+	case "p":
+		m.paused = !m.paused
+		if !m.paused {
+			m.round++
+			m.asking = true
+			return m, m.ask()
+		}
+	case "enter":
+		if r, _, ok := m.selected(); ok {
+			m.box, m.boxID = boxDetail, r.id
+		}
+	case "?", "f1":
+		m.box = boxHelp
+	case "x", "f9":
+		m.askStop()
+	}
+	return m, nil
+}
+
+func (m Model) filterKey(k tea.KeyMsg) Model {
+	switch k.Type {
+	case tea.KeyEnter:
+		m.typing = false
+	case tea.KeyEsc:
+		m.typing, m.filter = false, ""
+	case tea.KeyBackspace:
+		if r := []rune(m.filter); len(r) > 0 {
+			m.filter = string(r[:len(r)-1])
+		}
+	case tea.KeyRunes, tea.KeySpace:
+		if len(m.filter) < 60 {
+			m.filter += string(k.Runes)
+		}
+	}
+	return m
+}
+
+// move takes the selection n rows down.
+func (m *Model) move(n int) {
+	rows := m.rows()
+	_, at, ok := m.selected()
+	if !ok {
+		return
+	}
+	step := 1
+	if n < 0 {
+		step, n = -1, -n
+	}
+	for i := at + step; i >= 0 && i < len(rows) && n > 0; i += step {
+		if rows[i].divider == "" {
+			at = i
+			n--
+		}
+	}
+	m.lists[m.view].id, m.lists[m.view].idx = rows[at].id, at
+}
+
+// selected is the row under the cursor: the one chosen, or once that is
+// gone the one in its place.
+func (m Model) selected() (row, int, bool) { return pick(m.rows(), m.lists[m.view]) }
+
+func pick(rows []row, l listState) (row, int, bool) {
+	for i, r := range rows {
+		if r.id == l.id && r.divider == "" && l.id != "" {
+			return r, i, true
+		}
+	}
+	for i := min(l.idx, len(rows)-1); i >= 0; i-- {
+		if rows[i].divider == "" {
+			return rows[i], i, true
+		}
+	}
+	for i, r := range rows {
+		if r.divider == "" {
+			return r, i, true
+		}
+	}
+	return row{}, 0, false
+}
+
+// askStop puts the question for the turn under the cursor.
+func (m *Model) askStop() {
+	if m.o.NoStop != "" {
+		m.say(m.o.NoStop, true)
+		return
+	}
+	turn := ""
+	if m.view == viewTurns && m.box == boxDetail {
+		turn = m.boxID
+	} else if r, _, ok := m.selected(); ok {
+		turn = r.turn
+	}
+	if turn == "" {
+		m.say("x stops a turn: choose one under Turns, or a process that a turn started.", true)
+		return
+	}
+	for _, t := range m.snap.Turns {
+		if t.ID != turn {
+			continue
+		}
+		if t.State == top.StateQueued {
+			m.say("This message has not started. It goes when the turn in front of it is stopped.", true)
+			return
+		}
+		a := &stopAsk{session: t.Session, turn: t.ID, name: t.Name, subs: len(m.below(t.Session))}
+		for _, q := range m.snap.Turns {
+			if q.Session == t.Session && q.ID != t.ID {
+				a.queued++
+			}
+		}
+		m.stop = a
+		return
+	}
+	m.say("That turn has ended already.", true)
+}
+
+// below lists the running sub-agents under a session, all the way down.
+func (m Model) below(session string) []top.Turn {
+	var out []top.Turn
+	seen := map[string]bool{session: true}
+	for grew := true; grew; {
+		grew = false
+		for _, t := range m.snap.Turns {
+			if t.Parent != "" && seen[t.Parent] && !seen[t.Session] {
+				seen[t.Session], grew = true, true
+				out = append(out, t)
+			}
+		}
+	}
+	return out
+}
+
+func (m Model) stopKey(s string) (Model, tea.Cmd) {
+	switch s {
+	case "y", "Y":
+		a, src := *m.stop, m.src
+		m.stop = nil
+		m.say("Stopping "+a.name+"…", false)
+		return m, func() tea.Msg {
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			n, err := src.Stop(ctx, a.session, a.turn)
+			return stopMsg{a.name, n, err}
+		}
+	case "n", "N", "esc", "q":
+		m.stop = nil
+	}
+	return m, nil
+}
+
+// View draws the screen.
+func (m Model) View() string {
+	if m.w <= 0 || m.h <= 0 {
+		return ""
+	}
+	return m.p.paint(m.draw())
+}
+
+// Text writes one screen of s without colours, w by h.
+func Text(out io.Writer, s top.Snapshot, view, w, h int) error {
+	m := New(nil, nil, Options{})
+	m.snap, m.have, m.at, m.w, m.h, m.view = s, true, m.now(), w, h, view
+	_, err := io.WriteString(out, strings.TrimRight(m.draw().text(), "\n")+"\n")
+	return err
+}

@@ -220,6 +220,7 @@ func (g *Gateway) startSSHServer(ctx context.Context) {
 				SkillCount:   skillCount,
 				Turns:        g.turns(), // conduit-31jg.35: shared turn pipeline
 				ConfigEditor: g.ConfigEditor(),
+				Top:          topSource{g, sshUser},
 			})
 		},
 	}

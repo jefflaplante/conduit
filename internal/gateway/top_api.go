@@ -1,11 +1,13 @@
 package gateway
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
 
 	"conduit/internal/middleware"
+	"conduit/internal/top"
 )
 
 // GET /api/top and POST /api/top/stop (owner tokens; docs/top.md), and the
@@ -92,4 +94,17 @@ func (g *Gateway) handleTopStop(w http.ResponseWriter, r *http.Request) {
 	}
 	status, body := g.answerTopStop(req, by)
 	writeJSON(w, status, body)
+}
+
+// topSource gives the gateway's own terminal the monitor (topui.Source).
+type topSource struct {
+	g    *Gateway
+	user string
+}
+
+func (s topSource) Snapshot(context.Context) (top.Snapshot, error) { return s.g.TopSnapshot(), nil }
+
+func (s topSource) Stop(_ context.Context, session, turn string) (int, error) {
+	r, err := s.g.StopTopTurn(TopStopRequest{Session: session, Turn: turn}, "ssh "+s.user)
+	return r.SubAgents, err
 }
