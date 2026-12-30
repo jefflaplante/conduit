@@ -140,3 +140,7 @@ __pycache__/
 
 # Per-machine make settings (see Makefile)
 local.mk
+
+# A converted floor plan is private (docs/house-plan.md)
+/house*.json
+/house*.html

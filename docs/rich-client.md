@@ -4844,6 +4844,9 @@ It is off until a plan is imported:
 conduit house import house.json --id home
 ```
 
+`houseplan` makes such a file from Polycam scans of a house:
+[house-plan.md](house-plan.md).
+
 `conduit house list` shows what is stored (counts only) and
 `conduit house remove <id>` takes one away; its placements stay for when it
 is imported again. Both changes are refused from the agent's shell, and a

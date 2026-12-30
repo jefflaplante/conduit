@@ -1,6 +1,6 @@
 # Conduit Gateway Makefile
 
-.PHONY: build build-prod build-full build-prod-full build-sre build-iot build-custom \
+.PHONY: build houseplan build-prod build-full build-prod-full build-sre build-iot build-custom \
         run test test-full test-coverage clean deps format lint \
         install-deps install init dev health help \
         container-core container-full container-sre container-iot container-toolbox \
@@ -93,6 +93,12 @@ build: hooks
 	@mkdir -p $(BUILD_DIR)
 	$(GOBUILD) -buildvcs=false -tags "$(BUILD_TAGS)" -ldflags="$(LDFLAGS)" -o $(BUILD_DIR)/$(BINARY_NAME) $(MAIN_PATH)
 	@echo "Built $(BUILD_DIR)/$(BINARY_NAME)"
+
+# Polycam floor plans to a house plan (docs/house-plan.md)
+houseplan:
+	@mkdir -p $(BUILD_DIR)
+	$(GOBUILD) -o $(BUILD_DIR)/houseplan ./cmd/houseplan
+	@echo "Built $(BUILD_DIR)/houseplan"
 
 # Build with optimizations for production
 build-prod:
