@@ -127,9 +127,20 @@ through the known names; an empty field is the default model.
 
 ### Adding a job
 
-`a` opens an empty form. It makes a turn of the agent: the prompt is what the
-agent is to do each time. A script for the system's crontab is not made here:
-that is a shell command, and it keeps its own way in, the agent's `Cron` tool.
+`a` opens an empty form. **Type** (left and right arrows) says what the job is:
+
+- `model turn`: the prompt is what the agent is to do each time.
+- `cron script`: a command that becomes a line of the crontab of the user the
+  gateway runs as. It takes no model, runs also while the gateway is down,
+  and its output goes to no chat. Only the owner can make one here, so it asks
+  no approval and passes no Bash policy; the agent's own way, the `Cron` tool,
+  keeps both. The command is one line. Cron's PATH is short, so give full
+  paths, and cron ends a command at a bare `%`: write `\%` (the form warns).
+  Cron knows neither seconds nor single times, so those are refused. A
+  machine without a `crontab` command, such as a container, refuses too; that
+  a cron daemon is running is not checked.
+
+For a model turn there is more:
 
 - **Send to** is the chat that gets the reply: the left and right arrows go
   through the chats other jobs answer to and the owner's paired ones. With
@@ -178,7 +189,7 @@ Some jobs belong to something else, and their details say so:
 | refresh of a home tile | everything but name and prompt; the new schedule becomes the tile's, and removing the job ends the refreshes and leaves the tile |
 | the heartbeat from the config (`agent_heartbeat`) | schedule, model, pause, run, stop, remove: until the gateway restarts, when the config sets it again |
 | the nightly REM job | name, schedule, pause, run, remove; it is back after a restart while `brain.rem_enabled` is on, so pause it instead |
-| a system job (a line in the user's crontab) | name, schedule, pause, remove. The system's cron runs it, so its runs are not known here, and its command cannot be edited here: it runs in your shell as it was approved |
+| a system job (a line in the user's crontab) | name, schedule, pause, remove. The system's cron runs it, so its runs are not known here, and its command, shown without its secrets, cannot be edited here: remove the job and add it anew |
 
 The agent does not get these controls: it keeps its own `Cron` tool with its
 approvals. Members' reminders are not listed.
@@ -253,7 +264,8 @@ and memory, but its name, request and steps are hidden.
   Three more actions: `new` answers what a new job starts with (`targets`),
   `check` reads a `schedule` (for the job `id`, or a new job without one) and
   changes nothing (`when`, `upcoming`, `per_day`), and `create` makes a job
-  from `name`, `schedule`, `prompt`, `model` and `target` under an `id` of 8
+  from `kind` (`prompt`, the default, or `shell`; also for `check`), `name`,
+  `schedule`, `prompt` (or the command), `model` and `target` under an `id` of 8
   hex digits that you choose; the same request again makes no second job.
 - The control socket answers the ops `top.snapshot`, `top.stop` and
   `top.job` (with the same object under `job`).

@@ -13,9 +13,10 @@ import (
 	"conduit/internal/top"
 )
 
-// New jobs from `conduit top`. They are turns of the agent only: a shell
-// command in the crontab keeps its own way in (the Cron tool and the
-// owner's approval), or an owner token would be a shell.
+// New jobs from `conduit top`: turns of the agent, or commands in the
+// system's crontab. Only the owner gets here (the control socket or an owner
+// token), so a command needs no approval and passes no Bash policy; the
+// agent's own way, the Cron tool, keeps both.
 
 const topUpcoming = 5
 
@@ -64,12 +65,22 @@ func (g *Gateway) checkSchedule(job *scheduler.Job, req top.JobRequest, now time
 		return top.Job{}, jobRefused("the schedule is longer than 200 characters")
 	}
 	j := scheduler.Job{Type: scheduler.JobTypeGo}
+	switch req.Kind {
+	case "", top.JobPrompt:
+	case top.JobShell:
+		j.Type = scheduler.JobTypeSystem
+	default:
+		return top.Job{}, jobRefused("a new job is a prompt or a shell command")
+	}
 	var err error
 	if job == nil {
-		j.Schedule, j.OneShot, err = scheduler.NewSchedule(text, now)
+		j.Schedule, j.OneShot, err = scheduler.NewSchedule(text, j.Type, now)
 	} else {
 		j.ID, j.Type, j.OneShot = job.ID, job.Type, job.OneShot
 		j.Schedule, err = scheduler.ParseWords(text, job, now)
+	}
+	if err == nil && job == nil && j.Type == scheduler.JobTypeSystem {
+		err = scheduler.CheckCrontabJob(&j)
 	}
 	if err != nil {
 		return top.Job{}, jobRefused("%v", err)
@@ -108,11 +119,16 @@ func (g *Gateway) createTopJob(ed jobEditor, req top.JobRequest, now time.Time, 
 		return strings.TrimSpace(*s)
 	}
 	name, prompt, model, target := get(req.Name), get(req.Prompt), get(req.Model), get(req.Target)
+	kind := scheduler.JobTypeGo
+	shell := req.Kind == top.JobShell
+	if shell {
+		kind = scheduler.JobTypeSystem
+	}
 	for _, s := range ed.States() {
 		if s.ID != req.ID {
 			continue
 		}
-		if s.Name == name && s.Command == prompt { // asked again: the first answer was lost
+		if s.Type == kind && s.Name == name && s.Command == prompt { // asked again: the first answer was lost
 			return g.topJob(s, now, true), nil
 		}
 		return top.Job{}, jobRefused("this job was created already, before your last changes: close the form and change it in the list")
@@ -122,6 +138,10 @@ func (g *Gateway) createTopJob(ed jobEditor, req top.JobRequest, now time.Time, 
 		return top.Job{}, jobRefused("a job needs a name")
 	case utf8.RuneCountInString(name) > topMaxJobName:
 		return top.Job{}, jobRefused("the name is longer than %d characters", topMaxJobName)
+	case shell && prompt == "":
+		return top.Job{}, jobRefused("a cron script needs a command")
+	case shell && (model != "" || target != ""):
+		return top.Job{}, jobRefused("a cron script has no model, and its output goes to no chat")
 	case prompt == "":
 		return top.Job{}, jobRefused("a job needs a prompt: what the agent is to do")
 	case utf8.RuneCountInString(prompt) > topMaxPrompt:
@@ -145,12 +165,17 @@ func (g *Gateway) createTopJob(ed jobEditor, req top.JobRequest, now time.Time, 
 	if err != nil {
 		return top.Job{}, err
 	}
-	job := &scheduler.Job{ID: req.ID, Name: name, Schedule: sched.Schedule, Type: scheduler.JobTypeGo, Command: prompt,
+	job := &scheduler.Job{ID: req.ID, Name: name, Schedule: sched.Schedule, Type: kind, Command: prompt,
 		Model: model, Target: target, Enabled: true, OneShot: sched.Once}
+	if shell {
+		if err := scheduler.CheckCrontabJob(job); err != nil {
+			return top.Job{}, jobRefused("%v", err)
+		}
+	}
 	if err := g.scheduler.AddJob(job); err != nil {
 		return top.Job{}, jobRefused("%v", err)
 	}
-	g.logger.Info("scheduled job created from conduit top", "component", "top", "job_id", req.ID, "once", sched.Once, "by", by)
+	g.logger.Info("scheduled job created from conduit top", "component", "top", "job_id", req.ID, "type", kind, "once", sched.Once, "by", by)
 	for _, s := range ed.States() {
 		if s.ID == req.ID {
 			return g.topJob(s, now, true), nil

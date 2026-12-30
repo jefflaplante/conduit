@@ -395,5 +395,6 @@ type JobRequest struct {
 	Schedule *string `json:"schedule,omitempty"`
 	Model    *string `json:"model,omitempty"`
 	Prompt   *string `json:"prompt,omitempty"`
+	Kind     string  `json:"kind,omitempty"`   // of a new job: JobPrompt, the default, or JobShell
 	Target   *string `json:"target,omitempty"` // of a new job: one of its Targets, or ""
 }

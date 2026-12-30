@@ -105,11 +105,11 @@ func (g *Gateway) topJob(s scheduler.JobState, now time.Time, full bool) top.Job
 	tile, isTile := strings.CutPrefix(j.ID, homeRefreshJobPrefix)
 	switch {
 	case j.Type == scheduler.JobTypeSystem:
-		// Its command runs unchecked in the owner's shell. It was approved
-		// as it stands, so it is not changed from a screen.
+		// Its command is shown without its secrets, so it cannot be edited
+		// from what is shown.
 		v.SetKind(top.JobShell)
 		v.Fixed = []string{"prompt", "model", "run", "stop"}
-		v.Note = "The system's cron runs this command, not Conduit: its runs are not known here, and the command itself is changed by the agent, with your approval."
+		v.Note = "The system's cron runs this command, not Conduit: its runs are not known here, and the command itself is not edited here: remove the job and add it anew."
 		v.Prompt = approvalgate.RedactCommand(v.Prompt)
 	case isTile:
 		v.Fixed = []string{"name", "prompt"}

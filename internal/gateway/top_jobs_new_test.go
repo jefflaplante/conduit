@@ -1,6 +1,8 @@
 package gateway
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -57,6 +59,63 @@ func TestTopJobCreate(t *testing.T) {
 		if name != "no model" && !strings.Contains(body, name) {
 			t.Errorf("%s: %s", name, body)
 		}
+	}
+}
+
+// fakeCrontab puts a stand-in crontab command first on PATH and gives the
+// file it keeps.
+func fakeCrontab(t *testing.T) string {
+	t.Helper()
+	bin, store := t.TempDir(), filepath.Join(t.TempDir(), "tab")
+	script := "#!/bin/sh\ncase \"$1\" in\n-l) cat " + store + " ;;\n-) cat > " + store + " ;;\nesac\n"
+	for path, text := range map[string]string{filepath.Join(bin, "crontab"): script, store: "15 3 * * * /usr/bin/true\n"} {
+		if err := os.WriteFile(path, []byte(text), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return store
+}
+
+func TestTopJobCreateCronScript(t *testing.T) {
+	store := fakeCrontab(t)
+	tab := func() string { b, _ := os.ReadFile(store); return string(b) }
+	_, _, do := newTopJobsGateway(t)
+	was := tab()
+	req := func() top.JobRequest {
+		return top.JobRequest{Action: top.JobCreate, Kind: top.JobShell, ID: "0a1b2c3d", Name: text("Copy"), Schedule: text("daily 3:30"), Model: text(""), Target: text(""), Prompt: text("/opt/acme/copy --all")}
+	}
+	for want, change := range map[string]func(*top.JobRequest){
+		"one line":           func(r *top.JobRequest) { r.Prompt = text("true\n* * * * * payload") },
+		"a command":          func(r *top.JobRequest) { r.Prompt = text(" ") },
+		"no model":           func(r *top.JobRequest) { r.Model = text("haiku") },
+		"no chat":            func(r *top.JobRequest) { r.Target = text("123456789") },
+		"run something once": func(r *top.JobRequest) { r.Schedule = text("tomorrow 9:00") },
+		"no seconds":         func(r *top.JobRequest) { r.Schedule = text("30 0 3 * * *") },
+		"a script":           func(r *top.JobRequest) { r.Prompt = text(strings.Repeat("x", 1200)) },
+		"or a shell":         func(r *top.JobRequest) { r.Kind = "root" },
+	} {
+		r := req()
+		change(&r)
+		if status, _, body := do(r); status == 200 || !strings.Contains(body, want) || tab() != was {
+			t.Errorf("%s: %d %s\n%s", want, status, body, tab())
+		}
+	}
+	for range 2 { // the second asks again
+		status, j, body := do(req())
+		if status != 200 || j.Kind != top.JobShell || j.UsesModel || j.When != "daily 3:30" || j.Next == nil {
+			t.Fatalf("%d %s", status, body)
+		}
+		if got := tab(); got != was+"30 3 * * * /opt/acme/copy --all # CONDUIT-MANAGED CONDUIT-JOB-ID:0a1b2c3d\n" {
+			t.Errorf("crontab:\n%s", got)
+		}
+	}
+	if status, _, body := do(top.JobRequest{Action: top.JobRemove, ID: "0a1b2c3d"}); status != 200 || tab() != was {
+		t.Errorf("remove: %d %s\n%s", status, body, tab())
+	}
+	t.Setenv("PATH", t.TempDir())
+	if status, _, body := do(top.JobRequest{Action: top.JobCheck, Kind: top.JobShell, Schedule: text("daily 3:30")}); status == 200 || !strings.Contains(body, "no crontab command") {
+		t.Errorf("without crontab: %d %s", status, body)
 	}
 }
 

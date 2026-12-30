@@ -1,10 +1,34 @@
 package scheduler
 
 import (
+	"errors"
 	"fmt"
 	"os/exec"
 	"strings"
 )
+
+// maxCrontabLine is what fits in a line: Vixie cron takes commands of
+// fewer than 1000 characters.
+const maxCrontabLine = 990
+
+// CheckCrontabJob says why job cannot be a line of the crontab here, nil
+// when it can.
+func CheckCrontabJob(job *Job) error {
+	if _, err := exec.LookPath("crontab"); err != nil {
+		return errors.New("the gateway's machine has no crontab command, so there is no system cron to run it")
+	}
+	if strings.ContainsAny(job.Command, crontabControlChars) {
+		return errors.New("a cron command is one line: join commands with && or ;, or put them in a script")
+	}
+	line, err := CrontabLine(job, CrontabMarker)
+	if err != nil {
+		return err
+	}
+	if len(line) > maxCrontabLine {
+		return errors.New("the command is longer than a crontab line may be: put it in a script")
+	}
+	return nil
+}
 
 // addSystemCrontab adds a job to the system crontab
 func (s *Scheduler) addSystemCrontab(job *Job) error {
@@ -86,7 +110,10 @@ func (s *Scheduler) writeSystemCrontab(entries []string) error {
 
 	cmd := exec.Command("crontab", "-")
 	cmd.Stdin = strings.NewReader(content)
-	return cmd.Run()
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("failed to write crontab: %w (output: %s)", err, strings.TrimSpace(string(out)))
+	}
+	return nil
 }
 
 // filterCrontabEntries removes entries for a specific job ID

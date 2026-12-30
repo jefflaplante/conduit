@@ -356,7 +356,7 @@ func (m Model) keyBar(g *grid) {
 	case m.form != nil:
 		keys = [][2]string{{"Ctrl+S", "Save"}, {"Tab", "Next field"}, {"Esc", "Cancel"}}
 		switch m.form.field() {
-		case fieldModel, fieldTarget:
+		case fieldType, fieldModel, fieldTarget:
 			keys = append(keys, [2]string{"← →", "Choose"})
 		case fieldSchedule:
 			keys = append(keys, [2]string{"Ctrl+N", "Next example"}, [2]string{"Ctrl+T", "Cron or words"})

@@ -61,7 +61,7 @@ func TestExplainCronAgreesWithTheParser(t *testing.T) {
 				continue
 			}
 			fine := parts[at].Problem == ""
-			_, _, err := NewSchedule(s, now)
+			_, _, err := NewSchedule(s, JobTypeGo, now)
 			// The parser lets these two pass; they are slips all the same.
 			if f == "1," || f == "*-3" {
 				fine = err == nil
@@ -81,7 +81,7 @@ func TestNewSchedule(t *testing.T) {
 		"in 20 min": "once", "18:30": "once", "tomorrow 9:00": "once", "2027-03-04 9:00": "once",
 		"2026-03-04 9:00": "passed", "2029-03-04 9:00": "year away", "whenever": "!", "": "!",
 	} {
-		s, once, err := NewSchedule(in, now)
+		s, once, err := NewSchedule(in, JobTypeGo, now)
 		switch {
 		case want == "once":
 			if err != nil || !once {
