@@ -398,3 +398,102 @@ type JobRequest struct {
 	Kind     string  `json:"kind,omitempty"`   // of a new job: JobPrompt, the default, or JobShell
 	Target   *string `json:"target,omitempty"` // of a new job: one of its Targets, or ""
 }
+
+// File is one of the workspace's core markdown files, the ones the agent's
+// prompt is built from (docs/top.md, "Core files").
+type File struct {
+	Name string `json:"name"`
+	// Use says who reads it and when.
+	Use     string     `json:"use,omitempty"`
+	Size    int64      `json:"size"`
+	Changed *time.Time `json:"changed,omitempty"`
+	Missing bool       `json:"missing,omitempty"`
+	// Problem is why it cannot be read or changed here.
+	Problem string `json:"problem,omitempty"`
+	// Text and Rev come with a read and a save: Rev names this text, and
+	// is empty when the file does not exist.
+	Text string `json:"text,omitempty"`
+	Rev  string `json:"rev,omitempty"`
+	// Conflict: nothing was saved, the file is not at the Rev the change
+	// was made from; Rev is what it is at now.
+	Conflict bool `json:"conflict,omitempty"`
+}
+
+// MaxFileBytes is the longest core file that is read or saved here.
+const MaxFileBytes = 512 << 10
+
+// What a FileRequest and an AIRequest ask for.
+const (
+	EditList   = "list"
+	EditGet    = "get"
+	EditSave   = "save"
+	EditNew    = "new"    // an AIRequest: the empty form
+	EditRemove = "remove" // an AIRequest
+)
+
+// FileRequest asks for one thing about the core files. A save names the Rev
+// of the text it was made from.
+type FileRequest struct {
+	Action string `json:"action"`
+	Name   string `json:"name,omitempty"`
+	Text   string `json:"text,omitempty"`
+	Rev    string `json:"rev,omitempty"`
+}
+
+// The kinds of an AIEntry.
+const (
+	AIProvider = "provider"
+	AIAlias    = "alias"
+)
+
+// AIEntry is a model provider or a model alias (docs/top.md, "Providers and
+// aliases").
+type AIEntry struct {
+	Kind string `json:"kind"`
+	Name string `json:"name"`
+	// Type is the provider's, Model its model or what the alias stands for.
+	Type    string `json:"type,omitempty"`
+	Model   string `json:"model,omitempty"`
+	Address string `json:"address,omitempty"`
+	// Key is the reference to the credential, or a word for it; never the
+	// credential.
+	Key     string `json:"key,omitempty"`
+	Limit   int    `json:"limit,omitempty"`
+	Default bool   `json:"default,omitempty"`
+	Off     bool   `json:"off,omitempty"` // no call is sent to it
+	// BuiltIn: an alias Conduit brings itself.
+	BuiltIn bool `json:"built_in,omitempty"`
+	// Pending: the running gateway does not work with this yet, a restart
+	// brings it.
+	Pending bool `json:"pending,omitempty"`
+	// Problem is what is wrong with it.
+	Problem string    `json:"problem,omitempty"`
+	Fields  []AIField `json:"fields,omitempty"` // with get, new and save
+	Rev     string    `json:"rev,omitempty"`
+	// Note says what a save did, or what to know before one.
+	Note string `json:"note,omitempty"`
+}
+
+// AIField is one line of the form for an entry.
+type AIField struct {
+	Key   string `json:"key"`
+	Label string `json:"label"`
+	Value string `json:"value"`
+	Hint  string `json:"hint,omitempty"`
+	// Choices are what the arrow keys go through; Only: nothing else may
+	// be put in.
+	Choices []string `json:"choices,omitempty"`
+	Only    bool     `json:"only,omitempty"`
+	Fixed   bool     `json:"fixed,omitempty"`
+}
+
+// AIRequest asks for one thing about the providers and aliases. Values are
+// the changed fields by key, all of them for a new entry (New).
+type AIRequest struct {
+	Action string            `json:"action"`
+	Kind   string            `json:"kind,omitempty"`
+	Name   string            `json:"name,omitempty"`
+	New    bool              `json:"new,omitempty"`
+	Rev    string            `json:"rev,omitempty"`
+	Values map[string]string `json:"values,omitempty"`
+}

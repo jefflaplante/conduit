@@ -135,6 +135,23 @@ func (m Model) detail(g *grid) {
 				}
 			}
 		}
+	case viewAI:
+		if e, ok := m.chosenAI(); ok {
+			title = e.Name
+			st, _ := aiState(e)
+			if e.Kind == top.AIAlias {
+				list = []fact{{"Stands for", e.Model}, {"Taken by", e.Type}, {"State", st}, {"Problem", e.Problem}}
+				if e.BuiltIn {
+					list = append(list, fact{"Note", "Conduit brings this alias itself; e changes what it stands for."})
+				}
+				break
+			}
+			lim := "no limit"
+			if e.Limit > 0 {
+				lim = count(e.Limit) + " calls"
+			}
+			list = []fact{{"Type", e.Type}, {"Model", e.Model}, {"Address", e.Address}, {"API key", e.Key}, {"At a time", lim}, {"State", st}, {"Problem", e.Problem}, {"Note", e.Note}}
+		}
 	case viewServices:
 		for _, s := range m.snap.Services {
 			if s.Name == m.boxID {
@@ -267,15 +284,18 @@ func (m Model) stopBox(g *grid) {
 }
 
 var helpText = [][2]string{
-	{"1 to 6, Tab", "choose a view"},
+	{"1 to 8, Tab", "choose a view"},
 	{"↑ ↓ PgUp PgDn", "move; Home and End go to the ends"},
 	{"Enter", "everything about the row"},
 	{"/", "show only rows that hold a text; Esc clears it"},
 	{"s", "sort by the next column; after the last, the list's own order"},
+	{"S", "turn the sorting round; ▲ is low to high, ▼ high to low"},
 	{"t", "sub-agents and child processes under their parent, or flat"},
 	{"x", "stop a turn, after a question; its sub-agents stop with it; or a job's run"},
 	{"e r m", "Jobs: change a job, its schedule, its model"},
 	{"a", "Jobs: add a job, with help for its schedule"},
+	{"Enter e", "Files: read a core file, change it"},
+	{"e a n d", "AI: change, add an alias, add a provider, remove"},
 	{"o n d", "Jobs: pause or resume, run now, remove after a question"},
 	{"p", "hold the screen still"},
 	{"q", "leave"},

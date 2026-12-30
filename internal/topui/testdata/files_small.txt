@@ -1,0 +1,14 @@
+ conduit top  gateway  up 3d 04:12           18:42:07  live
+ CPU   [|||||          23.1%]  Tok/s [|||||||||||||| 102.0]
+ Mem   [||||||||    5.9G/16G]  Slots [||||| 4/4  1 waiting]
+ Self  [||          214M+77M]  Model [|||||||||||| 71G/96G]
+  1   2   3   4   5   6   7 Files   8
+ FILE             STATE       SIZE  READ IN
+ SOUL.md          ok            5K  every conversation, a…
+ USER.md          ok          900B  every conversation of…
+ TOOLS.md         missing           every conversation of…
+ MEMORY.md        problem     684K  it is longer than 512…
+
+
+
+ Enter  Read  e  Edit  /  Filter  s S  Sort  1-8  View  ?  H

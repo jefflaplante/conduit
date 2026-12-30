@@ -19,6 +19,9 @@ func (stubTop) Snapshot(context.Context) (top.Snapshot, error) {
 func (stubTop) Stop(context.Context, string, string) (int, error)    { return 0, nil }
 func (stubTop) Job(context.Context, top.JobRequest) (top.Job, error) { return top.Job{}, nil }
 
+func (stubTop) File(context.Context, top.FileRequest) ([]top.File, error) { return nil, nil }
+func (stubTop) AI(context.Context, top.AIRequest) ([]top.AIEntry, error)  { return nil, nil }
+
 type topClient struct {
 	GatewayClient
 	src topui.Source

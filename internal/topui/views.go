@@ -15,41 +15,41 @@ func (m Model) body(g *grid, y, end int) {
 	rows := m.rows()
 	h := end - y
 	switch m.view {
-	case viewTurns:
-		if m.wide() {
-			m.list(g, y, h, turnCols, rows)
-		} else {
-			m.list(g, y, h, turnColsShort, shortTurns(rows))
-		}
 	case viewProcs:
 		use := h
 		if h >= 18 && m.wide() {
 			use = min(max(len(rows)+1, 4), h-13)
 			m.inside(g, y+use+1, end)
 		}
-		m.list(g, y, use, procCols, rows)
+		h = use
 	case viewModels:
 		use := h
 		if h >= 12 && m.wide() {
 			use = min(max(len(rows)+1, 3), h/3)
 			m.servers(g, y+use+1, end)
 		}
-		m.list(g, y, use, modelCols, rows)
-	case viewPlugins:
-		m.list(g, y, h, pluginCols, rows)
-	case viewServices:
-		m.list(g, y, h, serviceCols, rows)
-	case viewJobs:
-		cols, pick := m.jobCols()
-		for i := range rows {
-			var cells []part
-			for _, c := range pick {
+		h = use
+	case viewFiles, viewAI:
+		if t, bad := m.extraState(); t != "" {
+			k := fg(cMuted)
+			if bad {
+				k = fg(cCrit)
+			}
+			g.put(y, 1, cut(t, g.w-2), k)
+			return
+		}
+	}
+	cols, pick := m.cols()
+	for i := range rows {
+		var cells []part
+		for _, c := range pick {
+			if c < len(rows[i].cells) {
 				cells = append(cells, rows[i].cells[c])
 			}
-			rows[i].cells = cells
 		}
-		m.list(g, y, h, cols, rows)
+		rows[i].cells = cells
 	}
+	m.list(g, y, h, cols, rows)
 }
 
 // ---- Turns ----
@@ -63,16 +63,6 @@ var turnCols = []col{
 var turnColsShort = []col{
 	{title: "SESSION", w: 15, flex: 1}, {title: "STATE", w: 11}, {title: "TOK/S", w: 6, right: true}, {title: "CTX", w: 4, right: true},
 	{title: "TIME", w: 7, right: true}, {title: "REQUEST", w: 6, flex: 2},
-}
-
-func shortTurns(rows []row) []row {
-	out := append([]row(nil), rows...)
-	for i := range out {
-		if c := out[i].cells; len(c) == len(turnCols) {
-			out[i].cells = []part{c[0], c[3], c[4], c[7], c[8], c[9]}
-		}
-	}
-	return out
 }
 
 // stateText is a turn's state in the list, with its colour.
@@ -130,6 +120,13 @@ func turnCtx(t top.Turn) int {
 	return t.ContextTokens
 }
 
+func share(a, whole float64) float64 {
+	if whole <= 0 {
+		return 0
+	}
+	return a / whole
+}
+
 func turnRow(t top.Turn, live bool) row {
 	st, c := stateText(t)
 	v, est := turnSpeed(t, live)
@@ -150,7 +147,7 @@ func turnRow(t top.Turn, live bool) row {
 			{orBlank(t.Stats.PromptTokens + t.Stats.CachedTokens), fg(cText)}, {orBlank(turnOut(t)), fg(cText)},
 			{percent(float64(ctx), float64(t.ContextWindow)), fg(cText)}, {clock(t.Seconds), fg(cText)}, req,
 		},
-		sort: map[string]float64{"TOK/S": v, "OUT": float64(turnOut(t)), "CTX": float64(ctx), "TIME": t.Seconds},
+		sort: map[string]float64{"TOK/S": v, "IN": float64(t.Stats.PromptTokens + t.Stats.CachedTokens), "OUT": float64(turnOut(t)), "CTX": share(float64(ctx), float64(t.ContextWindow)), "TIME": t.Seconds},
 	}
 }
 
@@ -233,7 +230,7 @@ func (m Model) procRows() []row {
 				{fmt.Sprint(p.PID), fg(cText)}, {owner, fg(cRead)}, {fmt.Sprintf("%.1f", p.CPUPercent), fg(cText)}, {size(p.RSSBytes), fg(cText)},
 				{fmt.Sprint(p.Threads), fg(cText)}, {fmt.Sprint(p.OpenFiles), fg(cText)}, {clock(p.Seconds), fg(cText)}, {p.Command, fg(cText)},
 			},
-			sort: map[string]float64{"CPU%": p.CPUPercent, "RSS": float64(p.RSSBytes), "TIME": p.Seconds},
+			sort: map[string]float64{"PID": float64(p.PID), "CPU%": p.CPUPercent, "RSS": float64(p.RSSBytes), "THR": float64(p.Threads), "FDS": float64(p.OpenFiles), "TIME": p.Seconds},
 		}
 		if m.flat {
 			r.indent = 0
@@ -347,7 +344,8 @@ func (m Model) modelRows() []row {
 				{orBlank(in), fg(cText)}, {orBlank(s.OutputTokens), fg(cText)}, {percent(float64(s.CachedTokens), float64(in)), fg(cText)}, {count(s.Errors), ek},
 				{m.loaded(s), fg(cMuted)},
 			},
-			sort: map[string]float64{"NOW": s.LiveTokensPerSecond, "CALLS": float64(s.Calls), "OUT 1H": float64(s.OutputTokens), "ERR": float64(s.Errors)},
+			sort: map[string]float64{"NOW": s.LiveTokensPerSecond, "AVG 1H": s.TokensPerSecond, "PREFILL": s.PromptTokensPerSecond, "TTFT": s.FirstTokenP50,
+				"CALLS": float64(s.Calls), "IN 1H": float64(in), "OUT 1H": float64(s.OutputTokens), "CACHE": share(float64(s.CachedTokens), float64(in)), "ERR": float64(s.Errors)},
 		})
 	}
 	return out
@@ -546,7 +544,7 @@ func (m Model) pluginRows() []row {
 				{every, fg(cText)}, {count(p.Runs.Runs), fg(cText)}, {count(p.Runs.Errors), ek}, {secs(p.Runs.LastSeconds), fg(cText)}, {secs(p.Runs.SlowSeconds), fg(cText)},
 				{detail, fg(cMuted)},
 			},
-			sort: map[string]float64{"RUNS": float64(p.Runs.Runs), "P95": p.Runs.SlowSeconds, "ERR": float64(p.Runs.Errors)},
+			sort: map[string]float64{"TOOLS": float64(p.Tools), "TILES": float64(p.Tiles), "TIMER": float64(p.Every), "RUNS": float64(p.Runs.Runs), "LAST": p.Runs.LastSeconds, "P95": p.Runs.SlowSeconds, "ERR": float64(p.Runs.Errors)},
 		})
 	}
 	return out

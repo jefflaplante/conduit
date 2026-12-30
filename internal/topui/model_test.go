@@ -34,6 +34,11 @@ type fakeSource struct {
 	asked   []top.JobRequest
 	jobErr  error
 	prompt  string
+
+	fileAsks []top.FileRequest
+	onFile   func(top.FileRequest) ([]top.File, error)
+	aiAsks   []top.AIRequest
+	onAI     func(top.AIRequest) ([]top.AIEntry, error)
 }
 
 func (f *fakeSource) Snapshot(context.Context) (top.Snapshot, error) { return f.snap, f.err }
@@ -70,6 +75,22 @@ func (f *fakeSource) Job(_ context.Context, r top.JobRequest) (top.Job, error) {
 		}
 	}
 	return top.Job{}, errors.New("no such job")
+}
+
+func (f *fakeSource) File(_ context.Context, r top.FileRequest) ([]top.File, error) {
+	f.fileAsks = append(f.fileAsks, r)
+	if f.onFile != nil {
+		return f.onFile(r)
+	}
+	return sampleFiles(), nil
+}
+
+func (f *fakeSource) AI(_ context.Context, r top.AIRequest) ([]top.AIEntry, error) {
+	f.aiAsks = append(f.aiAsks, r)
+	if f.onAI != nil {
+		return f.onAI(r)
+	}
+	return sampleAI(), nil
 }
 
 // check answers as the gateway does.
@@ -151,11 +172,19 @@ func TestScreens(t *testing.T) {
 		{"jobs", sample(), 120, 32, []string{"6"}},
 		{"jobs_narrow", sample(), 80, 24, []string{"6", "down"}},
 		{"jobs_small", sample(), 60, 14, []string{"6"}},
+		{"jobs_wide", sample(), 160, 32, []string{"6"}},
+		{"files", sample(), 120, 32, []string{"7"}},
+		{"files_small", sample(), 60, 14, []string{"7"}},
+		{"ai", sample(), 120, 32, []string{"8"}},
+		{"ai_narrow", sample(), 80, 24, []string{"8"}},
 		{"bare", bare, 120, 32, nil},
 		{"bare_models", bare, 120, 32, []string{"3"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			m, _ := press(screen(&fakeSource{snap: c.s}, c.w, c.h), c.keys...)
+			if m.view == viewFiles || m.view == viewAI {
+				m = settle(m, m.askNow())
+			}
 			got := m.draw().text() + "\n"
 			path := filepath.Join("testdata", c.name+".txt")
 			if *update {

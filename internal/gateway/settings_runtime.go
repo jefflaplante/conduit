@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"slices"
 	"sync"
 	"time"
 
@@ -98,6 +99,25 @@ func (g *Gateway) saveSettings(ctx context.Context, changes []settings.Change) (
 		who.Source = o.Source
 	}
 	return st.Apply(ctx, changes, who)
+}
+
+// settingsBelow is the removal of every stored setting under path.
+func (g *Gateway) settingsBelow(ctx context.Context, path []string) []settings.Change {
+	st := g.settingsStore()
+	if st == nil {
+		return nil
+	}
+	rows, err := st.List(ctx)
+	if err != nil {
+		return nil
+	}
+	var out []settings.Change
+	for _, r := range rows {
+		if len(r.Path) > len(path) && slices.Equal(r.Path[:len(path)], path) {
+			out = append(out, settings.Change{Path: r.Path, Unset: true})
+		}
+	}
+	return out
 }
 
 // noteSettings records that the running config holds the settings as of

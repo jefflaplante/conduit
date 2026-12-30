@@ -35,6 +35,10 @@ type topService struct {
 	services   []top.Service
 	servicesAt time.Time
 	refreshing bool
+
+	// editMu lets one change of a core file, provider or alias in at a time.
+	editMu sync.Mutex
+	aiSeen aiParsed // guarded by editMu
 }
 
 type cachedName struct {

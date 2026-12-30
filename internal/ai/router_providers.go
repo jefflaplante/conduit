@@ -71,6 +71,18 @@ func newProviderInstance(ai config.AIConfig, providerCfg config.ProviderConfig) 
 	return provider, nil
 }
 
+// CheckProvider reports why the provider named name could not be built from
+// cfg. The gateway does not start with a provider it cannot build.
+func CheckProvider(cfg config.AIConfig, name string) error {
+	for _, p := range cfg.Providers {
+		if p.Name == name {
+			_, err := newProviderInstance(cfg, p)
+			return err
+		}
+	}
+	return nil
+}
+
 // providerMetaFor derives the router metadata for a provider config.
 func providerMetaFor(providerCfg config.ProviderConfig) ProviderMeta {
 	return ProviderMeta{

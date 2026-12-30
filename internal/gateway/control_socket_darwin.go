@@ -27,3 +27,7 @@ func controlPeerUID(c *net.UnixConn) (int, bool, error) {
 	}
 	return int(cred.Uid), true, nil
 }
+
+// controlPeerIsChild: not known here; the command itself refuses in the
+// agent's shell.
+func controlPeerIsChild(*net.UnixConn) bool { return false }

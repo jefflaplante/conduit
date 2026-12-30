@@ -383,8 +383,8 @@ func (g *Gateway) handleCompactCommand(ctx context.Context, msg *protocol.Incomi
 // getModelAliases returns the configured model aliases, falling back to defaults
 // if the config has none.
 func (g *Gateway) getModelAliases() map[string]string {
-	if len(g.config.AI.ModelAliases) > 0 {
-		return g.config.AI.ModelAliases
+	if a := g.currentConfig().AI.ModelAliases; len(a) > 0 {
+		return a
 	}
 	return config.DefaultModelAliases()
 }
