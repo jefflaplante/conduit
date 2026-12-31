@@ -42,6 +42,8 @@ Query: "power setup"
 
 Results from both searches are deduplicated and merged using RRF. Items appearing in both keyword and semantic results get boosted scores.
 
+The `Find` tool with `semantic: true` merges its document hits the same way, with the same weights. Messages and beads have no vector index, so with `semantic` the sources take turns by rank (best document, best message or issue, second document, ...): the documents always have nearest neighbours and would otherwise fill the list. Without `semantic` Find is a keyword search and orders by BM25 as before.
+
 ### What Gets Indexed
 
 Vecgo indexes all `.md` files in the workspace directory at startup:

@@ -448,7 +448,7 @@ func TestFindToolSemanticSearch(t *testing.T) {
 	}
 	mockVector := &mockVectorService{
 		results: []types.VectorSearchResult{
-			{ID: "vec-doc1", Score: 0.85, Content: "Vector matched content", Metadata: map[string]string{"source": "workspace", "title": "VecDoc"}},
+			{ID: "vec-doc1", Score: 0.85, Content: "Vector matched content", Metadata: map[string]string{"path": "vec.md", "title": "VecDoc"}},
 			{ID: "vec-doc2", Score: 0.65, Content: "Another vector match", Metadata: map[string]string{"path": "notes/vec.md"}},
 		},
 	}
@@ -465,7 +465,7 @@ func TestFindToolSemanticSearch(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.True(t, result.Success)
-	assert.Contains(t, result.Content, "VecDoc")
+	assert.Contains(t, result.Content, "vec.md")
 	assert.Contains(t, result.Content, "notes/vec.md")
 
 	// Should include both FTS and vector results.
@@ -532,18 +532,6 @@ func TestFindToolSemanticFalseSkipsVector(t *testing.T) {
 	// Only FTS results — no vector results.
 	data := result.Data
 	assert.Equal(t, 1, data["result_count"])
-}
-
-func TestSourceFromMetadata(t *testing.T) {
-	assert.Equal(t, "workspace", sourceFromMetadata(map[string]string{"source": "workspace"}))
-	assert.Equal(t, "document", sourceFromMetadata(map[string]string{}))
-	assert.Equal(t, "document", sourceFromMetadata(nil))
-}
-
-func TestTitleFromMetadata(t *testing.T) {
-	assert.Equal(t, "My Title", titleFromMetadata(map[string]string{"title": "My Title"}, "fallback"))
-	assert.Equal(t, "notes/file.md", titleFromMetadata(map[string]string{"path": "notes/file.md"}, "fallback"))
-	assert.Equal(t, "fallback-id", titleFromMetadata(map[string]string{}, "fallback-id"))
 }
 
 func TestFindToolGetUsageExamples(t *testing.T) {

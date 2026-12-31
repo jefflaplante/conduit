@@ -82,17 +82,18 @@ func (t *MemorySearchTool) mergeHybrid(ftsSearch, vectorSearch func() ([]MemoryR
 		return ftsResults, nil
 	}
 
-	// Read RRF weights from config (defaults: fts=1.0, vector=1.5)
-	ftsWeight := 1.0
-	vectorWeight := 1.5
-	if t.services.ConfigMgr != nil {
-		ftsWeight = t.services.ConfigMgr.Vector.GetFTSWeight()
-		vectorWeight = t.services.ConfigMgr.Vector.GetVectorWeight()
-	}
-
 	// Merge using Reciprocal Rank Fusion with per-list weights
-	merged := reciprocalRankFusion([]float64{ftsWeight, vectorWeight}, ftsResults, vectorResults)
-	return merged, nil
+	return reciprocalRankFusion(hybridWeights(t.services), ftsResults, vectorResults), nil
+}
+
+// hybridWeights returns the configured weights of the search by words and the
+// search by meaning, in that order (defaults: 1.0 and 1.5).
+func hybridWeights(services *types.ToolServices) []float64 {
+	if services.ConfigMgr == nil {
+		return []float64{1.0, 1.5}
+	}
+	v := services.ConfigMgr.Vector
+	return []float64{v.GetFTSWeight(), v.GetVectorWeight()}
 }
 
 // searchMemoryFilesVector performs semantic vector search only.
@@ -110,7 +111,11 @@ func (t *MemorySearchTool) searchMemoryFilesVectorRaw(ctx context.Context, query
 	if err != nil {
 		return nil, fmt.Errorf("vector search failed: %w", err)
 	}
+	return vectorMemoryResults(vecResults), nil
+}
 
+// vectorMemoryResults converts vector hits to file MemoryResults.
+func vectorMemoryResults(vecResults []types.VectorSearchResult) []MemoryResult {
 	var results []MemoryResult
 	for _, vr := range vecResults {
 		content := vr.Content
@@ -141,7 +146,7 @@ func (t *MemorySearchTool) searchMemoryFilesVectorRaw(ctx context.Context, query
 		})
 	}
 
-	return results, nil
+	return results
 }
 
 // reciprocalRankFusion merges ranked result lists using Reciprocal Rank Fusion.
@@ -168,6 +173,7 @@ func reciprocalRankFusion(weights []float64, lists ...[]MemoryResult) []MemoryRe
 	// Map from dedup key to fused entry, and the file passages by path
 	fused := make(map[string]*fusedEntry)
 	byPath := make(map[string][]*fusedEntry)
+	var entries []*fusedEntry // in the order found, so that ties keep one order
 
 	for listIdx, list := range lists {
 		found := make(map[*fusedEntry]bool) // what this list has added to
@@ -195,6 +201,7 @@ func reciprocalRankFusion(weights []float64, lists ...[]MemoryResult) []MemoryRe
 			} else {
 				e := &fusedEntry{result: result, score: rrfScore}
 				fused[key], found[e] = e, true
+				entries = append(entries, e)
 				if result.passage != "" {
 					byPath[result.Path] = append(byPath[result.Path], e)
 				}
@@ -211,14 +218,14 @@ func reciprocalRankFusion(weights []float64, lists ...[]MemoryResult) []MemoryRe
 	maxPossible := sumWeights / float64(rrfK+1)
 
 	// Collect and sort by fused score
-	results := make([]MemoryResult, 0, len(fused))
-	for _, entry := range fused {
+	results := make([]MemoryResult, 0, len(entries))
+	for _, entry := range entries {
 		entry.result.Score = entry.score / maxPossible
 		entry.result.SearchType = "hybrid"
 		results = append(results, entry.result)
 	}
 
-	sort.Slice(results, func(i, j int) bool {
+	sort.SliceStable(results, func(i, j int) bool {
 		return results[i].Score > results[j].Score
 	})
 

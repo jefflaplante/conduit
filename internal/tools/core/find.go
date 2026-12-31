@@ -70,7 +70,7 @@ func (t *FindTool) Parameters() map[string]interface{} {
 			},
 			"semantic": map[string]interface{}{
 				"type":        "boolean",
-				"description": "Also search by meaning, when a vector index exists",
+				"description": "Also search workspace documents by meaning, when a vector index exists",
 				"default":     false,
 			},
 		},
@@ -85,7 +85,7 @@ type FindResult struct {
 	Title       string  `json:"title"`        // Display title
 	Summary     string  `json:"summary"`      // Content preview
 	SourceID    string  `json:"source_id"`    // Unique ID within source
-	BackendUsed string  `json:"backend_used"` // "fts5", "vector", or "fallback"
+	BackendUsed string  `json:"backend_used"` // "fts5", "vector", or "hybrid"
 }
 
 // Execute runs the Find search.
@@ -120,7 +120,9 @@ func (t *FindTool) Execute(ctx context.Context, args map[string]interface{}) (*t
 		status = s
 	}
 
+	// Only documents have a vector index.
 	semantic, _ := args["semantic"].(bool)
+	semantic = semantic && (scope == "all" || scope == "memory")
 
 	// Check if searcher is available
 	if t.services == nil || t.services.Searcher == nil {
@@ -129,6 +131,7 @@ func (t *FindTool) Execute(ctx context.Context, args map[string]interface{}) (*t
 
 	// Run searches based on scope
 	var results []FindResult
+	var wordHits, meaningHits []MemoryResult // documents, for mergeFindDocuments
 	var searchErrors []string
 	var wg sync.WaitGroup
 	var mu sync.Mutex
@@ -143,11 +146,19 @@ func (t *FindTool) Execute(ctx context.Context, args map[string]interface{}) (*t
 				searchErrors = append(searchErrors, err.Error())
 				mu.Unlock()
 			})
-			docs, err := t.services.Searcher.SearchDocuments(ctx, query, limit)
+			fetch := limit
+			if semantic {
+				fetch = max(limit, findMergeFetch)
+			}
+			docs, err := t.services.Searcher.SearchDocuments(ctx, query, fetch)
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil {
 				searchErrors = append(searchErrors, fmt.Sprintf("document search: %v", err))
+				return
+			}
+			if semantic {
+				wordHits = documentMemoryResults(docs)
 				return
 			}
 			for _, doc := range docs {
@@ -235,38 +246,44 @@ func (t *FindTool) Execute(ctx context.Context, args map[string]interface{}) (*t
 		}()
 	}
 
-	wg.Wait()
-
-	// Vector/semantic search (if requested)
-	if semantic {
-		if t.services.VectorSearch != nil {
-			vecResults, vecErr := t.services.VectorSearch.Search(ctx, query, limit)
-			if vecErr != nil {
-				searchErrors = append(searchErrors, fmt.Sprintf("vector search: %v", vecErr))
-			} else {
-				for _, vr := range vecResults {
-					results = append(results, FindResult{
-						Source:      sourceFromMetadata(vr.Metadata),
-						Score:       vr.Score,
-						Title:       titleFromMetadata(vr.Metadata, vr.ID),
-						Summary:     truncate(vr.Content, 200),
-						SourceID:    vr.ID,
-						BackendUsed: "vector",
-					})
-				}
+	// Search by meaning (if requested)
+	if semantic && t.services.VectorSearch == nil {
+		mu.Lock()
+		searchErrors = append(searchErrors, "vector search requested but not available (enable vector in config)")
+		mu.Unlock()
+	} else if semantic {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer types.RecoverPanic("Find vector search", func(err error) {
+				mu.Lock()
+				searchErrors = append(searchErrors, err.Error())
+				mu.Unlock()
+			})
+			hits, err := t.services.VectorSearch.Search(ctx, query, max(limit, findMergeFetch))
+			mu.Lock()
+			defer mu.Unlock()
+			if err != nil {
+				searchErrors = append(searchErrors, fmt.Sprintf("vector search: %v", err))
+				return
 			}
-		} else {
-			searchErrors = append(searchErrors, "vector search requested but not available (enable vector in config)")
-		}
+			meaningHits = vectorMemoryResults(hits)
+		}()
 	}
 
+	wg.Wait()
+
 	// Sort by score (descending)
-	sort.Slice(results, func(i, j int) bool {
+	sort.SliceStable(results, func(i, j int) bool {
 		return results[i].Score > results[j].Score
 	})
 
 	// Deduplicate by SourceID (keep highest score)
 	results = deduplicateResults(results)
+
+	if semantic {
+		results = interleaveSources(t.mergeFindDocuments(wordHits, meaningHits), results)
+	}
 
 	// Trim to limit
 	if len(results) > limit {
@@ -327,25 +344,6 @@ func (t *FindTool) fallbackSearch(ctx context.Context, query string, scope strin
 			"scope":        scope,
 		},
 	}, nil
-}
-
-// sourceFromMetadata extracts a display source type from vector result metadata.
-func sourceFromMetadata(meta map[string]string) string {
-	if s, ok := meta["source"]; ok && s != "" {
-		return s
-	}
-	return "document"
-}
-
-// titleFromMetadata extracts a display title from vector result metadata.
-func titleFromMetadata(meta map[string]string, fallbackID string) string {
-	if t, ok := meta["title"]; ok && t != "" {
-		return t
-	}
-	if p, ok := meta["path"]; ok && p != "" {
-		return p
-	}
-	return fallbackID
 }
 
 // normalizeRank converts BM25 rank to a 0-1 score.
