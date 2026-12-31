@@ -180,6 +180,12 @@ func (c *topClient) AI(ctx context.Context, req top.AIRequest) ([]top.AIEntry, e
 	return e, err
 }
 
+func (c *topClient) Fix(ctx context.Context, req top.FixRequest) (top.FixResult, error) {
+	var r top.FixResult
+	err := c.ask(ctx, gateway.ControlRequest{Op: gateway.ControlOpTopFix, Fix: &req}, http.MethodPost, "/api/top/fix", &r)
+	return r, err
+}
+
 func (c *topClient) Skill(ctx context.Context, req top.SkillRequest) ([]top.Skill, error) {
 	var s []top.Skill
 	err := c.ask(ctx, gateway.ControlRequest{Op: gateway.ControlOpTopSkill, Skill: &req}, http.MethodPost, "/api/top/skill", &s)
@@ -233,6 +239,8 @@ func (c *topClient) askHTTP(ctx context.Context, token string, creq gateway.Cont
 			raw, _ = json.Marshal(creq.File)
 		case creq.AI != nil:
 			raw, _ = json.Marshal(creq.AI)
+		case creq.Fix != nil:
+			raw, _ = json.Marshal(creq.Fix)
 		case creq.Skill != nil:
 			raw, _ = json.Marshal(creq.Skill)
 		default:

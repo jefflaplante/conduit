@@ -3,6 +3,7 @@ package plugins
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -50,6 +51,8 @@ type Plugin struct {
 	// for (member.go).
 	member string
 	behind *Plugin
+
+	failure atomic.Pointer[Failure]
 }
 
 // callGate admits one write call at a time (see Call) and counts the
@@ -462,9 +465,40 @@ func (p *Plugin) CallIngest(ctx context.Context, tool string, args map[string]an
 	return p.call(ctx, tool, args, cc, MaxIngestDataBytes+IngestEnvelopeBytes, MaxIngestDataBytes)
 }
 
+// Failure is a run of the plugin's program that did not end as it should.
+type Failure struct {
+	At time.Time
+	// What was run: "call <tool>" or "view <name>".
+	What string
+	Err  error
+}
+
+// LastFailure is the latest failed run of this instance since it was
+// loaded; false = none. A household member's instance has its own.
+func (p *Plugin) LastFailure() (Failure, bool) {
+	f := p.failure.Load()
+	if f == nil {
+		return Failure{}, false
+	}
+	return *f, true
+}
+
+// noteFailure keeps err unless the caller gave up.
+func (p *Plugin) noteFailure(ctx context.Context, what string, err error) {
+	if err != nil && !errors.Is(ctx.Err(), context.Canceled) {
+		p.failure.Store(&Failure{At: time.Now(), What: what, Err: err})
+	}
+}
+
 // call runs a tool with stdout bounded by limit and, when maxData is set,
 // the result's data by maxData.
 func (p *Plugin) call(ctx context.Context, tool string, args map[string]any, cc CallContext, limit, maxData int) (*CallResult, error) {
+	res, err := p.callOnce(ctx, tool, args, cc, limit, maxData)
+	p.noteFailure(ctx, "call "+tool, err)
+	return res, err
+}
+
+func (p *Plugin) callOnce(ctx context.Context, tool string, args map[string]any, cc CallContext, limit, maxData int) (*CallResult, error) {
 	// The manifest's origins are enforced here, on every path into the
 	// plugin, before it runs; the plugin checks again itself.
 	if t, ok := p.manifestTool(tool); ok && !originAllowed(t.Origins, cc.Origin) {
@@ -551,6 +585,12 @@ func (p *Plugin) call(ctx context.Context, tool string, args map[string]any, cc 
 // View runs `view <name>`. The scene is returned as the plugin wrote it;
 // the caller validates it before drawing it.
 func (p *Plugin) View(ctx context.Context, name string, args map[string]any) (*ViewResult, error) {
+	res, err := p.viewOnce(ctx, name, args)
+	p.noteFailure(ctx, "view "+name, err)
+	return res, err
+}
+
+func (p *Plugin) viewOnce(ctx context.Context, name string, args map[string]any) (*ViewResult, error) {
 	attended := true
 	peers := p.readPeers(ctx, p.viewNeeds(name), args, CallContext{Origin: RootView, Principal: principal.Owner.String(), Attended: &attended})
 	req, err := json.Marshal(ViewRequest{Protocol: ProtocolVersion, View: name, Args: args, Peers: peers, Supports: []string{SheetCapability, RichCapability, CompactCapability, BarsCapability, FormsCapability}})

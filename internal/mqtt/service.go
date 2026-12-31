@@ -198,6 +198,18 @@ func (s *Service) Stop() {
 	}
 }
 
+// Reconnect starts the connection to the broker over and reports whether it
+// is up; when it is not, the attempts go on in the background.
+func (s *Service) Reconnect(ctx context.Context) (bool, error) {
+	if s.client == nil {
+		return false, ErrNotConnected
+	}
+	if err := s.client.Reconnect(ctx); err != nil {
+		return false, err
+	}
+	return s.client.IsConnected(), nil
+}
+
 // Status returns the current service status.
 func (s *Service) Status() ServiceStatus {
 	connected := false

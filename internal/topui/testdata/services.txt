@@ -7,11 +7,11 @@
  Load    0.84 0.71 0.66   Clients 5                           Cache       91% of input, 1h   Errors 2 of 218 calls, 1h
 
   1 Turns 7   2 Processes 5   3 Models 3   4 Plugins 4   5 Services   6 Jobs 7   7 Files   8 AI   9 Failed 2   0 Skills
- SERVICE         STATE   DETAIL
- home            warn    no device list yet
+ SERVICE         STATE   DETAIL                                                      F DOES
+ home            warn    no device list yet                                          Connect to the MQTT broker again
  telegram        ok      online
  scheduler       ok      14 jobs, next mail-triage at 18:43:00
- brain           ok      open
+ search          ok      by words
 
 
 
@@ -28,5 +28,5 @@
 
 
 
- The gateway's own health checks, read every five seconds.
- 0-9  View  /  Filter  s S  Sort  t  Tree  Enter  Details  x  Stop turn  p  Hold  ?  Help  q  Quit
+ The gateway's own checks, read every five seconds. Enter says what is wrong and what can be done; f does the first.
+ 0-9  View  Enter  Details  f  Connect to the MQTT broker again  /  Filter  s S  Sort  ?  Help  q  Quit

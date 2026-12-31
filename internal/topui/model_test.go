@@ -38,6 +38,8 @@ type fakeSource struct {
 	prompt   string
 
 	skillAsks []top.SkillRequest
+	fixes     []top.FixRequest
+	onFix     func(top.FixRequest) (top.FixResult, error)
 	onSkill   func(top.SkillRequest) ([]top.Skill, error)
 
 	fileAsks []top.FileRequest
@@ -108,6 +110,14 @@ func (f *fakeSource) File(_ context.Context, r top.FileRequest) ([]top.File, err
 		return f.onFile(r)
 	}
 	return sampleFiles(), nil
+}
+
+func (f *fakeSource) Fix(_ context.Context, r top.FixRequest) (top.FixResult, error) {
+	f.fixes = append(f.fixes, r)
+	if f.onFix != nil {
+		return f.onFix(r)
+	}
+	return top.FixResult{Label: "Connect again", State: top.FixDone, Text: "It is online.", At: sampleNow}, nil
 }
 
 func (f *fakeSource) Skill(_ context.Context, r top.SkillRequest) ([]top.Skill, error) {
@@ -198,6 +208,11 @@ func TestScreens(t *testing.T) {
 		{"models_limited", limited, 120, 36, []string{"3"}},
 		{"plugins", sample(), 120, 32, []string{"4"}},
 		{"services", sample(), 120, 32, []string{"5"}},
+		{"services_narrow", sample(), 80, 24, []string{"5"}},
+		{"service_detail", sample(), 120, 32, []string{"5", "enter"}},
+		{"service_detail_small", sample(), 60, 14, []string{"5", "enter", "down"}},
+		{"service_ask", sample(), 120, 32, []string{"5", "f"}},
+		{"plugin_detail", sample(), 120, 32, []string{"4", "end", "enter"}},
 		{"detail", sample(), 120, 32, []string{"enter"}},
 		{"stop", sample(), 120, 32, []string{"enter", "x"}},
 		{"stop_narrow", sample(), 80, 24, []string{"x"}},
@@ -245,7 +260,7 @@ func TestViewFitsAnySize(t *testing.T) {
 			for _, k := range []string{"1", "2", "3", "4", "5", "6"} {
 				m := screen(&fakeSource{snap: sample()}, w, h)
 				m.p.r = r
-				for _, extra := range [][]string{{k}, {k, "enter"}, {"1", "x"}, {"?"}, {"6", "x"}, {"6", "d"}, {"6", "/", "J"}} {
+				for _, extra := range [][]string{{k}, {k, "enter"}, {"1", "x"}, {"?"}, {"6", "x"}, {"6", "d"}, {"6", "/", "J"}, {"5", "f"}, {"4", "end", "enter", "end"}} {
 					m2, _ := press(m, extra...)
 					lines := strings.Split(m2.View(), "\n")
 					if len(lines) != h {

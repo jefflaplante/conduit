@@ -1,0 +1,32 @@
+ conduit top  gateway  v0.48.0  up 3d 04:12                                                    18:42:07  every 1s  live
+
+ CPU   [|||||||||||                      23.1% of 8 cores]    Tok/s [||||||||||||||||||||||||||||||| 102.0  peak 148.0]
+ Mem   [|||||||||||||||||||                      5.9G/16G]    Slots [|||||||||||||||||||||||||||||||||| 4/4  1 waiting]
+ Disk  [|||||||||||||                            61G/234G]    Model [||||||||||||||||||||||||||||||||||||      71G/96G]
+ Conduit 214M resident, +77M in 4 child processes             First token 0.9s p50  4.1s p95
+ Load    0.84 0.71 0.66   Clients 5                           Cache       91% of input, 1h   Errors 2 of 218 calls, 1h
+          ┌── home ──────────────────────────────────────────────────────────────────────────────────────────┐
+  1 Turns │                                                                                                  │ 0 Skills
+ SERVICE  │  State         warn since 18:35:27                                                               │
+ home     │                                                                                                  │r again
+ telegram │  Problem       no zigbee2mqtt device list yet                                                    │
+ scheduler│  To do         zigbee2mqtt keeps its list on the broker: is it running, and is                   │
+ search   │                home.zigbee2mqtt.base_topic its topic?                                            │
+          │                                                                                                  │
+          │  Press 1       Connect to the MQTT broker again (asks first)                                     │
+          │                                                                                                  │
+          │  Entities      41, 39 available, 22 controllable                                                 │
+          │  Over MQTT     last message 3s ago                                                               │
+          │                                                                                                  │
+          │  Before        Dec 31 17:42 ok 41 entities                                                       │
+          │                                                                                                  │
+          └──────────────────────────────────────────────────────────────────────────────────────────────────┘
+
+
+
+
+
+
+
+ The gateway's own checks, read every five seconds. Enter says what is wrong and what can be done; f does the first.
+ Esc  Back  ↑ ↓  Scroll  1  Do it

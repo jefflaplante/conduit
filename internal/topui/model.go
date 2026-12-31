@@ -2,8 +2,8 @@
 // gateway. It draws internal/top snapshots, and asks for the stop of a turn
 // and for changes to the scheduled jobs (jobs.go, jobform.go) and their
 // failures (failures.go), the core files
-// (edit.go), the providers and aliases (extra.go, fieldform.go) and the
-// skills (skills.go). The command reads over the gateway's control socket; the
+// (edit.go), the providers and aliases (extra.go, fieldform.go), the skills
+// (skills.go) and what is wrong with a service or plugin (health.go). The command reads over the gateway's control socket; the
 // gateway's own terminal (/top over SSH) reads in process.
 package topui
 
@@ -36,6 +36,9 @@ type Source interface {
 	AI(ctx context.Context, req top.AIRequest) ([]top.AIEntry, error)
 	// Skill does the same for the skills.
 	Skill(ctx context.Context, req top.SkillRequest) ([]top.Skill, error)
+	// Fix does one of the fixes offered for a service or a plugin. One
+	// that takes long is answered while it still runs.
+	Fix(ctx context.Context, req top.FixRequest) (top.FixResult, error)
 }
 
 // Options set up a screen.
@@ -139,6 +142,8 @@ type Model struct {
 	skills   []top.Skill
 	skillsAt fetched
 	skillAsk *skillAsk
+	fixAsk   *fixAsk
+	scroll   int // of the open service or plugin
 	aiAsk    *top.AIEntry
 	whole    top.Job        // the job in the detail box with all of its prompt
 	failure  top.JobFailure // the failure in the detail box, whole
@@ -239,6 +244,8 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 	case skillMsg:
 		m, cmd := m.skillDone(msg)
 		return m, tea.Batch(cmd, m.extra())
+	case fixMsg:
+		return m.fixDone(msg), nil
 	case tea.KeyMsg:
 		next, cmd := m.key(msg)
 		return next, tea.Batch(cmd, next.extra())
@@ -273,6 +280,9 @@ func (m Model) key(k tea.KeyMsg) (Model, tea.Cmd) {
 	if m.skillAsk != nil {
 		return m.skillAskKey(s)
 	}
+	if m.fixAsk != nil {
+		return m.fixAskKey(s)
+	}
 	if m.aiForm != nil {
 		return m.aiFormKey(k)
 	}
@@ -286,6 +296,11 @@ func (m Model) key(k tea.KeyMsg) (Model, tea.Cmd) {
 	}
 	if m.view == viewSkills && m.box == boxNone {
 		if next, cmd, ok := m.skillKey(s); ok {
+			return next, cmd
+		}
+	}
+	if (m.view == viewServices || m.view == viewPlugins) && m.box != boxHelp {
+		if next, cmd, ok := m.healthKey(s); ok {
 			return next, cmd
 		}
 	}
@@ -368,7 +383,7 @@ func (m Model) key(k tea.KeyMsg) (Model, tea.Cmd) {
 		}
 	case "enter":
 		if r, _, ok := m.selected(); ok {
-			m.box, m.boxID = boxDetail, r.id
+			m.box, m.boxID, m.scroll = boxDetail, r.id, 0
 			if m.view == viewJobs {
 				m.whole = top.Job{}
 				return m, m.askJob(top.JobRequest{ID: r.id, Action: top.JobGet}, "", false)

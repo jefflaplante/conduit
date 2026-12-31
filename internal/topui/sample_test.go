@@ -74,11 +74,21 @@ func sample() top.Snapshot {
 			{Name: "health", Version: "0.9.0", State: "ok", Tools: 14, Tiles: 6, Runs: activity.RunStats{Runs: 210, LastAt: at(4), LastSeconds: .2, SlowSeconds: .4}},
 			{Name: "music", Version: "1.2.0", State: "ok", Tools: 9, Tiles: 3, Every: 30, Running: true, Runs: activity.RunStats{Runs: 1440, Errors: 3, LastAt: at(1), LastSeconds: .3, SlowSeconds: 1.1}},
 			{Name: "old", State: "disabled"},
-			{Name: "radar", State: "error", Detail: "the manifest is not JSON"},
+			{Name: "radar", State: "error", Detail: "the manifest is not JSON", Health: top.Health{Since: ptr(at(7200)),
+				Facts:    []top.Fact{{Name: "Program", Text: "/opt/acme/radar conduit"}, {Name: "Time limit", Text: "30s for one call"}, {Name: "Env", Text: "RADAR_KEY (names only)"}},
+				Problems: []top.Problem{{State: "crit", Text: "It did not load: the manifest is not JSON", Do: "`conduit plugins describe radar` runs the same check in a shell."}},
+				Fixes:    []top.Fix{{ID: "reload", Label: "Load the plugins again", Helps: true}, {ID: "disable", Label: "Switch it off", Ask: "Its tools, tiles and timer stop until you switch it on again. This writes the config file."}},
+				Last:     &top.FixResult{Label: "Load the plugins again", State: top.FixFailed, Text: "3 loaded, 1 not: radar: the manifest is not JSON", At: at(60)}}},
 		},
 		Services: []top.Service{
 			{Name: "telegram", State: "ok", Detail: "online"}, {Name: "scheduler", State: "ok", Detail: "14 jobs, next mail-triage at 18:43:00"},
-			{Name: "home", State: "warn", Detail: "no device list yet"}, {Name: "brain", State: "ok", Detail: "open"},
+			{Name: "home", State: "warn", Detail: "no device list yet", Health: top.Health{Since: ptr(at(400)),
+				Facts: []top.Fact{{Name: "Entities", Text: "41, 39 available, 22 controllable"}, {Name: "Over MQTT", Text: "last message 3s ago"}},
+				Problems: []top.Problem{{State: "warn", Text: "no zigbee2mqtt device list yet",
+					Do: "zigbee2mqtt keeps its list on the broker: is it running, and is home.zigbee2mqtt.base_topic its topic?"}},
+				Fixes:   []top.Fix{{ID: "mqtt", Label: "Connect to the MQTT broker again", Helps: true, Ask: "It is connected now. Messages of the next moment are missed; the retained ones come again."}},
+				Changes: []top.Change{{At: at(90000), State: "ok", Detail: "41 entities"}}}},
+			{Name: "search", State: "ok", Detail: "by words", Health: top.Health{Fixes: []top.Fix{{ID: "reindex", Label: "Bring the index up to date"}}}},
 		},
 		Databases: []top.Database{{Name: "gateway.db", Bytes: 412 * mib, WALBytes: 31 * mib / 10}, {Name: "search.db", Bytes: 188 * mib, WALBytes: 400 << 10}, {Name: "brain.db", Bytes: 24 * mib}},
 	}
@@ -127,3 +137,5 @@ func sample() top.Snapshot {
 	}
 	return s
 }
+
+func ptr[T any](v T) *T { return &v }

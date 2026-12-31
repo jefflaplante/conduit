@@ -2,17 +2,13 @@ package gateway
 
 import (
 	"context"
-	"fmt"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
-	"conduit/internal/activity"
 	"conduit/internal/ai"
-	"conduit/internal/channels"
 	"conduit/internal/datadir"
-	"conduit/internal/hoststat"
 	"conduit/internal/maintenance"
 	"conduit/internal/tools/approvalgate"
 	"conduit/internal/top"
@@ -32,9 +28,11 @@ type topService struct {
 
 	mu         sync.Mutex
 	names      map[string]cachedName
-	services   []top.Service
+	services   []servicePart // top_services.go
 	servicesAt time.Time
 	refreshing bool
+	restart    func() error            // tests
+	health     map[string]*healthTrack // by kind and name, top_health.go
 
 	// editMu lets one change of a core file, provider or alias in at a time.
 	editMu sync.Mutex
@@ -81,6 +79,11 @@ func (g *Gateway) startTop(ctx context.Context) {
 	go func() {
 		defer g.topSvc.wg.Done()
 		c.Run(ctx)
+	}()
+	g.topSvc.wg.Add(1)
+	go func() {
+		defer g.topSvc.wg.Done()
+		g.watchTopHealth(ctx)
 	}()
 	g.startTopSensors(ctx)
 }
@@ -276,124 +279,6 @@ func (g *Gateway) topServers() []top.ServerConfig {
 			key = p.APIKey
 		}
 		out = append(out, top.ServerConfig{Name: p.Name, URL: p.BaseURL, Key: key})
-	}
-	return out
-}
-
-func (g *Gateway) topPlugins() []top.Plugin {
-	runs := activity.Default().Runs()
-	var out []top.Plugin
-	for _, p := range g.pluginList() {
-		v := top.Plugin{Name: p.Name(), State: hoststat.OK, Tiles: len(p.Entry.Tiles), Running: p.Busy(), Runs: runs["plugin "+p.Name()]}
-		if p.Entry.Tick != nil {
-			v.Every = p.Entry.Tick.EverySeconds
-		}
-		switch {
-		case p.Entry.Disabled:
-			v.State = "disabled"
-		case !p.Loaded():
-			v.State = "error"
-			if p.Err != nil {
-				v.Detail = p.Err.Error()
-			}
-		default:
-			v.Version, v.Tools = p.Manifest.Version, len(p.Manifest.Tools)
-		}
-		out = append(out, v)
-	}
-	bad := map[string]bool{}
-	for _, n := range g.pluginTileProblems() {
-		bad[strings.SplitN(strings.TrimPrefix(n, "plugin."), ".", 2)[0]] = true
-	}
-	timers := map[string]bool{}
-	for _, n := range g.pluginTimerProblems() {
-		timers[strings.SplitN(n, " ", 2)[0]] = true
-	}
-	for i := range out {
-		if out[i].State != hoststat.OK {
-			continue
-		}
-		if bad[out[i].Name] {
-			out[i].State, out[i].Detail = hoststat.Warn, "a tile shows an error"
-		} else if timers[out[i].Name] {
-			out[i].State, out[i].Detail = hoststat.Warn, "its timer fails"
-		}
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
-	return out
-}
-
-// topServices returns the health checks of a few seconds ago, and has them
-// read again in the background when they are older: some ask the adapters,
-// and a snapshot must not wait for one.
-func (g *Gateway) topServices() []top.Service {
-	s := &g.topSvc
-	s.mu.Lock()
-	first := s.servicesAt.IsZero()
-	due := time.Since(s.servicesAt) > topServicesTTL && !s.refreshing
-	s.refreshing = s.refreshing || due
-	out := s.services
-	s.mu.Unlock()
-	if !due {
-		return out
-	}
-	read := func() []top.Service {
-		list := g.readTopServices()
-		s.mu.Lock()
-		s.services, s.servicesAt, s.refreshing = list, time.Now(), false
-		s.mu.Unlock()
-		return list
-	}
-	if first {
-		return read()
-	}
-	go read()
-	return out
-}
-
-func (g *Gateway) readTopServices() []top.Service {
-	now := time.Now()
-	var out []top.Service
-	add := func(c hoststat.Check, ok bool) {
-		if ok {
-			out = append(out, top.Service{Name: c.Name, State: c.State, Detail: c.Detail})
-		}
-	}
-	if g.channelManager != nil {
-		st := g.channelManager.GetStatus()
-		ids := make([]string, 0, len(st))
-		for id := range st {
-			ids = append(ids, id)
-		}
-		sort.Strings(ids)
-		for _, id := range ids {
-			state := hoststat.Warn
-			switch st[id].Status {
-			case channels.StatusOnline:
-				state = hoststat.OK
-			case channels.StatusError, channels.StatusOffline:
-				state = hoststat.Crit
-			}
-			out = append(out, top.Service{Name: id, State: state, Detail: strings.TrimSpace(string(st[id].Status) + "  " + st[id].Message)})
-		}
-	}
-	if sc, ok := g.scheduler.(interface {
-		Next() (int, string, time.Time)
-	}); ok {
-		n, name, at := sc.Next()
-		d := fmt.Sprintf("%d jobs", n)
-		if name != "" {
-			d += fmt.Sprintf(", next %s at %s", name, at.Local().Format("15:04:05"))
-		}
-		out = append(out, top.Service{Name: "scheduler", State: hoststat.OK, Detail: d})
-	}
-	add(g.homeCheck(now))
-	add(g.itemActionsCheck(now))
-	add(g.pluginsCheck())
-	add(g.pushCheck())
-	add(g.camerasCheck())
-	if g.cognition.BrainEnabled() {
-		out = append(out, top.Service{Name: "brain", State: hoststat.OK, Detail: "open"})
 	}
 	return out
 }

@@ -33,6 +33,7 @@ else the one the TUI saved.
 | `e` `r` `m` `o` `n` `d` | change a job, a file or a provider, below |
 | `n` `e` `v` `w` `r` | under Failed: retry, edit the job, seen, note, resolve |
 | `e` `a` `d` `m` `u` | under Skills: edit, add, remove, share with members, stop sharing |
+| `f` | under Services and Plugins: do what may put the row right |
 | `/` | filter |
 | `s` | sort by the next column; after the last, the list's own order again |
 | `S` | turn the sorting round |
@@ -98,6 +99,56 @@ close. The part already written is not stored. The gateway stops the turn
 only if it is still the one that was named, and logs who asked. The agent
 may not stop turns: `conduit top` run from its shell refuses, and the
 plugin's `stop_turn` asks for the owner's approval.
+
+## Services
+
+The view lists the gateway's own checks, the worst first. Enter opens one:
+
+- since when it is in its state, and the states before, as far as this run of
+  the gateway has seen (a look once a minute when nobody watches),
+- each problem with what you can do about it by hand: the config key, the
+  command, or where to look,
+- what the gateway itself can do now, under the keys `1` to `9`. One that
+  disturbs something says so and asks first. `Last try` says how it went,
+- the facts: address, counts, times.
+
+`f`, in the list or in the box, does the first one that may end a present
+problem; the column F DOES names it. It does nothing on a row that is well.
+
+| Row | What the gateway can do |
+|---|---|
+| gateway | restart itself, like `conduit restart`. Not offered while the config file is not the approved one: it would not start again. The row warns about that, and names the parts of the config that wait for a restart |
+| a channel | connect again |
+| home | connect to Home Assistant again, also after it rejected the token (one attempt); connect to the MQTT broker again |
+| mqtt | connect again |
+| list_actions | take the failure marks off the rows; start a stalled worker again |
+| plugins | load every plugin again |
+| push | send to Apple again now, instead of after the five minutes' pause |
+| cameras | ask the console again now, and sign in again for recorded video. A pause that the console asked for is kept |
+| search | bring the index up to date |
+| housekeeping | tidy the databases (`db_optimize`, `fts_optimize`), measure again |
+| scheduler, ai, model_queue, brain, load, memory, disk | nothing; the box says where to look |
+
+Like `conduit restart`, the restart needs a service manager when one started
+the gateway (systemd with `Restart=always`, a container's restart policy);
+otherwise the program starts itself again. A new token, key or address in the
+config needs a restart: connecting again uses the ones read at the start.
+
+One fix at a time runs for a row. One that takes more than a few seconds goes
+on while you do something else. Each is logged with who asked for it.
+
+## Plugins
+
+Enter shows the same for a plugin: its program and arguments (secrets hidden),
+the names of its environment (never a value), its tools, each tile with the
+time it was drawn or its error, the timer, what devices and members may use,
+what it asks to read and is not given, and the last call that failed.
+
+What can be done: draw its tiles again, run its timer now, load the plugins
+again (the config file and every manifest, docs/plugins.md), and switch it off
+or on. Switching writes `disabled` for this entry into the config file and
+approves the result; it is refused, and nothing is written, when the file is
+not the approved one.
 
 ## Cron jobs
 
@@ -485,10 +536,15 @@ and memory, but its name, request and steps are hidden.
   directory from the list; `new` answers the form's `fields`, `create` takes
   `values`. An answer with `conflict` means nothing was changed. 409 = no such
   skill any more; 400 = refused, with the reason in `error`.
+- `POST /api/top/fix` (owner token) takes `{"kind", "name", "fix"}`: kind
+  `service` or `plugin`, the row's name and the `id` of one of its `fixes` in
+  the snapshot. It answers `{"label", "state", "text", "at"}` with state
+  `done`, `failed` or, after a few seconds, `running`; the row's `last` then
+  says how it ended. 409 = not offered any more, or one runs already.
 - The control socket answers the ops `top.snapshot`, `top.stop`, `top.job`,
-  `top.failure`, `top.file`, `top.ai` and `top.skill` (with the same object
-  under `job`, `failure`, `file`, `ai`, `skill`). Changes to files, providers
-  and skills are refused to processes that the gateway started.
+  `top.failure`, `top.file`, `top.ai`, `top.skill` and `top.fix` (with the
+  same object under `job`, `failure`, `file`, `ai`, `skill`, `fix`). Fixes and
+  changes to files, providers and skills are refused to processes that the gateway started.
 
 ## Cost
 

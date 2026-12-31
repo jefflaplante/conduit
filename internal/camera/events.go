@@ -222,6 +222,8 @@ func (s *Service) WatchDetections() {
 			}
 			select {
 			case <-time.After(jitter(wait)):
+			case <-s.again:
+				wait = eventsRetryMin
 			case <-s.ctx.Done():
 				return
 			}
@@ -266,6 +268,10 @@ func (s *Service) followEvents() error {
 	alive()
 	conn.SetPongHandler(func(string) error { alive(); return nil })
 	s.events.setUp(true)
+	select {
+	case <-s.again: // asked for while it connected
+	default:
+	}
 
 	done := make(chan struct{})
 	defer close(done)

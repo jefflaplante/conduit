@@ -1126,8 +1126,8 @@
        "state": "warn"
       },
       {
-       "detail": "open",
-       "label": "brain",
+       "detail": "by words",
+       "label": "search",
        "state": "ok"
       },
       {

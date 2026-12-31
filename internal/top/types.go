@@ -245,13 +245,14 @@ type ServerRequest struct {
 type Plugin struct {
 	Name    string            `json:"name"`
 	Version string            `json:"version,omitempty"`
-	State   string            `json:"state"` // ok, disabled, error
+	State   string            `json:"state"` // ok, warn, disabled, error
 	Detail  string            `json:"detail,omitempty"`
 	Tools   int               `json:"tools"`
 	Tiles   int               `json:"tiles"`
 	Every   int               `json:"tick_seconds,omitempty"`
 	Running bool              `json:"running,omitempty"`
 	Runs    activity.RunStats `json:"runs"`
+	Health
 }
 
 // Service is one part of the gateway with its health.
@@ -259,6 +260,7 @@ type Service struct {
 	Name   string `json:"name"`
 	State  string `json:"state"` // ok, warn, crit, off
 	Detail string `json:"detail,omitempty"`
+	Health
 }
 
 // Database is one database file.

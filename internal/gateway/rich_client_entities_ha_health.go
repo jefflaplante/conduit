@@ -61,7 +61,7 @@ func (h *homeEntities) homeAssistantFacts(now time.Time) haFacts {
 		state = "stopped"
 	case !w.everUp.Load():
 		state = "waiting for home assistant"
-		if now.Sub(w.startedAt) >= haConnectGrace {
+		if now.Sub(w.started()) >= haConnectGrace {
 			f.crit = append(f.crit, fmt.Sprintf("home assistant not connected after %s", haConnectGrace))
 			state = "never connected"
 		}

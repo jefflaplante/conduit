@@ -28,5 +28,5 @@
 
 
 
- RUNS counts the plugin's program starts since the gateway started; LAST and P95 are how long they took.
- 0-9  View  /  Filter  s S  Sort  t  Tree  Enter  Details  x  Stop turn  p  Hold  ?  Help  q  Quit
+ RUNS counts the plugin's program starts since the gateway started. Enter says what is wrong and what can be done.
+ 0-9  View  Enter  Details  /  Filter  s S  Sort  ?  Help  q  Quit

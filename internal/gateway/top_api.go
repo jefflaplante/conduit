@@ -26,6 +26,7 @@ const (
 	ControlOpTopFile     = "top.file"
 	ControlOpTopAI       = "top.ai"
 	ControlOpTopSkill    = "top.skill"
+	ControlOpTopFix      = "top.fix"
 )
 
 // TopStopRequest names the turn to stop: a session and the turn that ran in
@@ -128,6 +129,15 @@ func (g *Gateway) handleTopSkill(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func (g *Gateway) handleTopFix(w http.ResponseWriter, r *http.Request) {
+	var req top.FixRequest
+	if by, ok := readTopPost(w, r, &req); ok {
+		w.Header().Set("Cache-Control", "no-store")
+		status, body := g.answerTopFix(req, by)
+		writeJSON(w, status, body)
+	}
+}
+
 // readTopPost reads the body of a POST and says who sent it; false = it has
 // been refused.
 func readTopPost(w http.ResponseWriter, r *http.Request, req any) (by string, ok bool) {
@@ -174,6 +184,10 @@ func (s topSource) File(_ context.Context, req top.FileRequest) ([]top.File, err
 
 func (s topSource) AI(_ context.Context, req top.AIRequest) ([]top.AIEntry, error) {
 	return s.g.TopAI(req, "ssh "+s.user)
+}
+
+func (s topSource) Fix(_ context.Context, req top.FixRequest) (top.FixResult, error) {
+	return s.g.TopFix(req, "ssh "+s.user)
 }
 
 func (s topSource) Skill(_ context.Context, req top.SkillRequest) ([]top.Skill, error) {

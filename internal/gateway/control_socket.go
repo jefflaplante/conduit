@@ -76,6 +76,8 @@ type ControlRequest struct {
 	AI   *top.AIRequest   `json:"ai,omitempty"`
 	// Skill is what ControlOpTopSkill is asked.
 	Skill *top.SkillRequest `json:"skill,omitempty"`
+	// Fix is what ControlOpTopFix is asked.
+	Fix *top.FixRequest `json:"fix,omitempty"`
 }
 
 // ControlAnswer is what the gateway answers.
@@ -309,6 +311,15 @@ func (g *Gateway) answerControl(c net.Conn) {
 			return
 		}
 		status, body := g.answerTopSkill(*req.Skill, "control socket")
+		reply(status, body)
+	case ControlOpTopFix:
+		if refuseChild() {
+			return
+		}
+		if req.Fix == nil {
+			req.Fix = &top.FixRequest{}
+		}
+		status, body := g.answerTopFix(*req.Fix, "control socket")
 		reply(status, body)
 	default:
 		reply(http.StatusBadRequest, pluginReloadRefusal{"unknown operation", "unknown_op"})

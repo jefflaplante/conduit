@@ -553,6 +553,19 @@ func (d *Dispatcher) Status() Status {
 	return st
 }
 
+// Resume ends the pauses that Apple's refusals made, and says how many
+// there were. The next notification finds out whether it takes them again.
+func (d *Dispatcher) Resume() int {
+	n := 0
+	for _, b := range d.breakers {
+		if b.open(d.now()) {
+			b.ok()
+			n++
+		}
+	}
+	return n
+}
+
 // auditLine is one line of logs/push.jsonl.
 type auditLine struct {
 	Time      string `json:"time"`

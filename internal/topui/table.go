@@ -179,6 +179,9 @@ func (m Model) cols() ([]col, []int) {
 		all = pluginCols
 	case viewServices:
 		all = serviceCols
+		if !m.wide() {
+			all = all[:3]
+		}
 	case viewJobs:
 		return m.jobCols()
 	case viewFiles:

@@ -3,9 +3,12 @@ package gateway
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jefflaplante/vecgo/embedder"
@@ -33,6 +36,9 @@ import (
 // lifecycle methods.
 type SearchService struct {
 	logger *slog.Logger
+
+	reindexing sync.Mutex // one Reindex at a time
+	reindexed  atomic.Pointer[reindexed]
 
 	// WorkspaceDir is the filesystem root used for FTS5 indexing (workspace
 	// Markdown corpus) and for the vector indexer's file walker. Stored on
@@ -282,6 +288,42 @@ func (s *SearchService) WireBrainIndexer(ctx context.Context, brainDB *sql.DB) {
 	}
 }
 
+// Reindex brings every full-text index up to date with what it is made
+// from. One that fails does not keep the others; the first error returns.
+func (s *SearchService) Reindex(ctx context.Context) error {
+	s.reindexing.Lock()
+	defer s.reindexing.Unlock()
+	var first error
+	do := func(what string, run func(context.Context) error) {
+		if err := run(ctx); err != nil {
+			s.logger.Warn("re-index failed", "index", what, "error", err)
+			if first == nil {
+				first = fmt.Errorf("%s: %w", what, err)
+			}
+		}
+	}
+	if s.FTSIndexer != nil {
+		do("workspace", s.FTSIndexer.IndexWorkspace)
+	}
+	if s.BeadsIndexer != nil {
+		do("beads", s.BeadsIndexer.IndexBeads)
+	}
+	if s.BrainIndexer != nil {
+		do("brain", s.BrainIndexer.IndexBrain)
+	}
+	if s.MessageSyncer != nil {
+		do("messages", s.MessageSyncer.IncrementalSync)
+	}
+	s.reindexed.Store(&reindexed{time.Now(), first})
+	return first
+}
+
+// reindexed is how the last Reindex went.
+type reindexed struct {
+	at  time.Time
+	err error
+}
+
 // Start launches the FTS file watcher and the periodic safety-net re-index
 // goroutine. Both goroutines exit when ctx is cancelled. Safe to call when
 // optional components (watcher, indexer) are nil — their goroutines are
@@ -306,31 +348,7 @@ func (s *SearchService) Start(ctx context.Context) error {
 				case <-ctx.Done():
 					return
 				case <-ticker.C:
-					// Full workspace re-index as safety net
-					if err := s.FTSIndexer.IndexWorkspace(ctx); err != nil {
-						s.logger.Warn("FTS5 periodic re-index failed", "error", err)
-					}
-
-					// Re-index beads if available
-					if s.BeadsIndexer != nil {
-						if err := s.BeadsIndexer.IndexBeads(ctx); err != nil {
-							s.logger.Warn("beads periodic re-index failed", "error", err)
-						}
-					}
-
-					// Re-index brain LTM if available
-					if s.BrainIndexer != nil {
-						if err := s.BrainIndexer.IndexBrain(ctx); err != nil {
-							s.logger.Warn("brain periodic re-index failed", "error", err)
-						}
-					}
-
-					// Run incremental message sync as safety net
-					if s.MessageSyncer != nil {
-						if err := s.MessageSyncer.IncrementalSync(ctx); err != nil {
-							s.logger.Warn("message incremental sync failed", "error", err)
-						}
-					}
+					_ = s.Reindex(ctx) // each failure is logged
 				}
 			}
 		}()
