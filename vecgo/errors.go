@@ -3,6 +3,8 @@ package vecgo
 import (
 	"errors"
 	"fmt"
+
+	"github.com/jefflaplante/vecgo/index"
 )
 
 // Common errors
@@ -10,7 +12,7 @@ var (
 	ErrNotTrained     = errors.New("vecgo: embedder not trained")
 	ErrEmptyQuery     = errors.New("vecgo: empty query")
 	ErrEmptyCorpus    = errors.New("vecgo: empty corpus")
-	ErrDimMismatch    = errors.New("vecgo: vector dimension mismatch")
+	ErrDimMismatch    = index.ErrDimensions
 	ErrNotFound       = errors.New("vecgo: vector not found")
 	ErrONNXDisabled   = errors.New("vecgo: ONNX support not compiled (use -tags onnx)")
 	ErrStorageCorrupt = errors.New("vecgo: storage data corrupted")

@@ -7,6 +7,7 @@ type Vector struct {
 	ID        string
 	Embedding []float32
 	Metadata  map[string]string
+	Content   string // the text that was embedded
 }
 
 // Storage persists vectors and the HNSW graph.

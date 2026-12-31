@@ -7,7 +7,7 @@ Pure Go vector search library with HNSW indexing, used by Conduit for semantic d
 - **HNSW Index** — Hierarchical Navigable Small World graph for fast approximate nearest neighbor search
 - **Multiple Embedders** — TF-IDF (local) and OpenAI embeddings support
 - **Markdown Chunker** — Intelligent document chunking that preserves heading context
-- **SQLite Persistence** — Optional persistent storage for vectors and metadata
+- **SQLite Persistence** — Optional persistent storage for vectors, texts and metadata; only changes are written
 - **Pipeline API** — Fluent builder for configuring search pipelines
 
 ## Installation
@@ -47,7 +47,7 @@ Conduit wraps vecgo through `internal/vecgo/service.go`, providing:
 - HTTP REST API (`/api/vector/*`)
 - Integration with MemorySearch tool for hybrid search
 
-See [VECTOR.md](../VECTOR.md) for the complete setup guide.
+See [docs/vecgo-setup.md](../docs/vecgo-setup.md) for the setup guide.
 
 ## Components
 
@@ -87,7 +87,7 @@ vecgo.NewBuilder().
 ### Pipeline Operations
 
 ```go
-// Add or update a document
+// Add a document, or replace the one with this ID (a failed Add leaves it)
 pipeline.Add(ctx, id, content, metadata)
 
 // Remove a document
@@ -101,6 +101,11 @@ pipeline.Save(ctx)
 pipeline.Load(ctx)
 pipeline.Close()
 ```
+
+`Load` deletes what another embedding model (`Name()` or `Dimensions()`) made;
+`HasDocument(id)` then tells which documents to add again. An embedder whose
+model wants queries put differently from texts implements
+`embedder.QueryEmbedder`.
 
 ### Search Results
 

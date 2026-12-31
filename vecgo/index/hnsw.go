@@ -1,8 +1,8 @@
 package index
 
 import (
-	"bytes"
-	"encoding/gob"
+	"errors"
+	"fmt"
 	"math"
 	"math/rand"
 	"sort"
@@ -11,6 +11,10 @@ import (
 	"github.com/jefflaplante/vecgo/internal/mathutil"
 	"github.com/jefflaplante/vecgo/storage"
 )
+
+// ErrDimensions is returned for a vector whose length is not that of the
+// vectors already in the index.
+var ErrDimensions = errors.New("vector dimension mismatch")
 
 // HNSWConfig configures the HNSW index.
 type HNSWConfig struct {
@@ -22,9 +26,10 @@ type HNSWConfig struct {
 
 func (c *HNSWConfig) withDefaults() HNSWConfig {
 	cfg := *c
-	if cfg.M == 0 {
+	if cfg.M <= 0 {
 		cfg.M = 16
 	}
+	cfg.M = max(cfg.M, 2)
 	if cfg.EfConstruction == 0 {
 		cfg.EfConstruction = 200
 	}
@@ -37,41 +42,66 @@ func (c *HNSWConfig) withDefaults() HNSWConfig {
 	return cfg
 }
 
-// hnswNode is an HNSW graph node. Fields are exported for gob serialization.
+// hnswNode is a node of the graph. A removed node leaves an empty slot
+// (no neighbor lists) that nothing links to and a later node takes.
 type hnswNode struct {
-	ID        string
-	Vector    []float32
-	Metadata  map[string]string
-	Level     int
-	Neighbors [][]uint32 // Neighbors[level] = list of neighbor indices
+	id        string
+	vector    []float32 // of length 1, so a dot product is the similarity
+	metadata  map[string]string
+	neighbors [][]uint32 // neighbors[level] = slots of the neighbors
 }
 
-// HNSW is a Hierarchical Navigable Small World graph index.
+func (n *hnswNode) live() bool { return n.neighbors != nil }
+
+// HNSW is a Hierarchical Navigable Small World graph index over the cosine
+// distance.
 type HNSW struct {
 	nodes      []hnswNode
+	free       []uint32 // empty slots
 	idToIndex  map[string]uint32
 	entryPoint int32 // -1 if empty
 	maxLevel   int
+	dims       int // length of the vectors, when there are any
 	cfg        HNSWConfig
 	mu         sync.RWMutex
 }
 
 // NewHNSW creates a new HNSW index.
 func NewHNSW(cfg HNSWConfig) *HNSW {
-	cfg = cfg.withDefaults()
-	return &HNSW{
-		idToIndex:  make(map[string]uint32),
-		entryPoint: -1,
-		cfg:        cfg,
-	}
+	return &HNSW{idToIndex: make(map[string]uint32), entryPoint: -1, cfg: cfg.withDefaults()}
 }
 
-// Add inserts vectors into the index.
+// Add inserts vectors into the index. One whose ID is there already
+// replaces it. With a vector of the wrong length nothing is added.
 func (h *HNSW) Add(vectors []storage.Vector) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	return h.add(vectors)
+}
 
+func (h *HNSW) add(vectors []storage.Vector) error {
+	if len(vectors) == 0 {
+		return nil
+	}
+	dims := h.dims
+	if h.entryPoint < 0 {
+		dims = len(vectors[0].Embedding)
+	}
+	var known []string
 	for _, v := range vectors {
+		if len(v.Embedding) != dims {
+			return fmt.Errorf("%w: %d numbers, not %d", ErrDimensions, len(v.Embedding), dims)
+		}
+		if _, ok := h.idToIndex[v.ID]; ok {
+			known = append(known, v.ID)
+		}
+	}
+	h.remove(known)
+	h.dims = dims
+	for _, v := range vectors {
+		if _, ok := h.idToIndex[v.ID]; ok {
+			h.remove([]string{v.ID}) // twice in one call: the last one stays
+		}
 		h.addOne(v)
 	}
 	return nil
@@ -79,20 +109,22 @@ func (h *HNSW) Add(vectors []storage.Vector) error {
 
 func (h *HNSW) addOne(v storage.Vector) {
 	level := h.randomLevel()
-	idx := uint32(len(h.nodes))
-
 	n := hnswNode{
-		ID:        v.ID,
-		Vector:    v.Embedding,
-		Metadata:  v.Metadata,
-		Level:     level,
-		Neighbors: make([][]uint32, level+1),
-	}
-	for i := range n.Neighbors {
-		n.Neighbors[i] = make([]uint32, 0, h.cfg.M)
+		id:        v.ID,
+		vector:    mathutil.Unit(v.Embedding),
+		metadata:  v.Metadata,
+		neighbors: make([][]uint32, level+1),
 	}
 
-	h.nodes = append(h.nodes, n)
+	var idx uint32
+	if last := len(h.free) - 1; last >= 0 {
+		idx = h.free[last]
+		h.free = h.free[:last]
+		h.nodes[idx] = n
+	} else {
+		idx = uint32(len(h.nodes))
+		h.nodes = append(h.nodes, n)
+	}
 	h.idToIndex[v.ID] = idx
 
 	if h.entryPoint < 0 {
@@ -101,19 +133,17 @@ func (h *HNSW) addOne(v storage.Vector) {
 		return
 	}
 
-	// Find entry point at top level and descend
-	currNode := uint32(h.entryPoint)
+	// Descend from the top to the node's own level.
+	curr := uint32(h.entryPoint)
 	for l := h.maxLevel; l > level; l-- {
-		currNode = h.searchLayerOne(v.Embedding, currNode, l)
+		curr = h.searchLayerOne(n.vector, curr, l)
 	}
 
-	// Insert at each level from level down to 0
+	// Connect it at each level from there down to 0.
 	for l := min(level, h.maxLevel); l >= 0; l-- {
-		neighbors := h.searchLayer(v.Embedding, currNode, h.cfg.EfConstruction, l)
-		h.selectAndConnect(idx, neighbors, l)
-		if len(neighbors) > 0 {
-			currNode = neighbors[0]
-		}
+		near := h.searchLayer(n.vector, curr, h.cfg.EfConstruction, l)
+		h.connect(idx, near, l)
+		curr = near[0].idx
 	}
 
 	if level > h.maxLevel {
@@ -123,165 +153,161 @@ func (h *HNSW) addOne(v storage.Vector) {
 }
 
 func (h *HNSW) randomLevel() int {
-	r := rand.Float64()
-	return int(-math.Log(r) * h.cfg.LevelMult)
+	return int(-math.Log(1-rand.Float64()) * h.cfg.LevelMult) // 1-r is never 0
+}
+
+func (h *HNSW) distance(query []float32, idx uint32) float32 {
+	return 1 - mathutil.DotProduct(query, h.nodes[idx].vector)
+}
+
+// linkedAt returns idx's neighbors at level, none above its own levels.
+func (h *HNSW) linkedAt(idx uint32, level int) []uint32 {
+	if level >= len(h.nodes[idx].neighbors) {
+		return nil
+	}
+	return h.nodes[idx].neighbors[level]
+}
+
+func (h *HNSW) maxLinks(level int) int {
+	if level == 0 {
+		return h.cfg.M * 2
+	}
+	return h.cfg.M
 }
 
 func (h *HNSW) searchLayerOne(query []float32, entry uint32, level int) uint32 {
 	curr := entry
-	currDist := mathutil.CosineDistance(query, h.nodes[curr].Vector)
-
-	for {
-		changed := false
-		if level < len(h.nodes[curr].Neighbors) {
-			for _, neighbor := range h.nodes[curr].Neighbors[level] {
-				dist := mathutil.CosineDistance(query, h.nodes[neighbor].Vector)
-				if dist < currDist {
-					curr = neighbor
-					currDist = dist
-					changed = true
-				}
+	currDist := h.distance(query, curr)
+	for changed := true; changed; {
+		changed = false
+		for _, neighbor := range h.linkedAt(curr, level) {
+			if dist := h.distance(query, neighbor); dist < currDist {
+				curr, currDist, changed = neighbor, dist, true
 			}
-		}
-		if !changed {
-			break
 		}
 	}
 	return curr
 }
 
-func (h *HNSW) searchLayer(query []float32, entry uint32, ef, level int) []uint32 {
-	visited := make(map[uint32]bool)
-	candidates := &distHeap{}
-	results := &distHeap{}
+// searchLayer returns up to ef nodes near query, nearest first.
+func (h *HNSW) searchLayer(query []float32, entry uint32, ef, level int) []distItem {
+	visited := make([]bool, len(h.nodes))
+	candidates := &distHeap{}         // nearest on top
+	results := &distHeap{worst: true} // farthest on top
 
-	dist := mathutil.CosineDistance(query, h.nodes[entry].Vector)
-	candidates.push(distItem{idx: entry, dist: dist})
-	results.push(distItem{idx: entry, dist: dist})
+	start := distItem{idx: entry, dist: h.distance(query, entry)}
+	candidates.push(start)
+	results.push(start)
 	visited[entry] = true
 
-	for candidates.len() > 0 {
+	for len(candidates.items) > 0 {
 		curr := candidates.pop()
-
-		if results.len() > 0 && curr.dist > results.peek().dist && results.len() >= ef {
+		if len(results.items) >= ef && curr.dist > results.items[0].dist {
 			break
 		}
-
-		if level < len(h.nodes[curr.idx].Neighbors) {
-			for _, neighbor := range h.nodes[curr.idx].Neighbors[level] {
-				if visited[neighbor] {
-					continue
-				}
-				visited[neighbor] = true
-
-				nDist := mathutil.CosineDistance(query, h.nodes[neighbor].Vector)
-				if results.len() < ef || nDist < results.peek().dist {
-					candidates.push(distItem{idx: neighbor, dist: nDist})
-					results.push(distItem{idx: neighbor, dist: nDist})
-					if results.len() > ef {
-						results.popLast()
-					}
+		for _, neighbor := range h.linkedAt(curr.idx, level) {
+			if visited[neighbor] {
+				continue
+			}
+			visited[neighbor] = true
+			item := distItem{idx: neighbor, dist: h.distance(query, neighbor)}
+			if len(results.items) < ef || item.dist < results.items[0].dist {
+				candidates.push(item)
+				results.push(item)
+				if len(results.items) > ef {
+					results.pop()
 				}
 			}
 		}
 	}
 
-	result := make([]uint32, results.len())
-	for i := range result {
-		result[i] = results.items[i].idx
-	}
-	return result
+	sortByDistance(results.items)
+	return results.items
 }
 
-func (h *HNSW) selectAndConnect(idx uint32, neighbors []uint32, level int) {
-	m := h.cfg.M
-	if level == 0 {
-		m = h.cfg.M * 2
+// connect links idx to the best of near (nearest first), both ways.
+func (h *HNSW) connect(idx uint32, near []distItem, level int) {
+	m := h.maxLinks(level)
+	for _, s := range h.choose(near, h.cfg.M) {
+		h.nodes[idx].neighbors[level] = append(h.nodes[idx].neighbors[level], s.idx)
+		back := append(h.nodes[s.idx].neighbors[level], idx)
+		if len(back) > m {
+			back = h.chooseFor(s.idx, back, m)
+		}
+		h.nodes[s.idx].neighbors[level] = back
 	}
+}
 
-	// Select up to M neighbors
-	selected := neighbors
-	if len(selected) > m {
-		selected = selected[:m]
+// choose picks up to m of near (nearest first) to link to. One that is
+// nearer to a node already picked than to the new node is passed over: it
+// can be reached through that one, and the link is better spent on another
+// direction. Without this, groups of similar texts end up cut off from each
+// other. Links left over go to the nearest passed over.
+func (h *HNSW) choose(near []distItem, m int) []distItem {
+	if len(near) <= m {
+		return near
 	}
-
-	// Connect bidirectionally
-	h.nodes[idx].Neighbors[level] = append(h.nodes[idx].Neighbors[level], selected...)
-	for _, n := range selected {
-		if level < len(h.nodes[n].Neighbors) {
-			h.nodes[n].Neighbors[level] = append(h.nodes[n].Neighbors[level], idx)
-			// Prune if too many
-			if len(h.nodes[n].Neighbors[level]) > m {
-				h.pruneConnections(n, level, m)
+	picked := make([]distItem, 0, m)
+	var passed []distItem
+	for _, c := range near {
+		if len(picked) == m {
+			return picked
+		}
+		apart := true
+		for _, p := range picked {
+			if h.distance(h.nodes[c.idx].vector, p.idx) < c.dist {
+				apart = false
+				break
 			}
 		}
+		if apart {
+			picked = append(picked, c)
+		} else {
+			passed = append(passed, c)
+		}
 	}
+	return append(picked, passed[:min(m-len(picked), len(passed))]...)
 }
 
-func (h *HNSW) pruneConnections(idx uint32, level, m int) {
-	neighbors := h.nodes[idx].Neighbors[level]
-	if len(neighbors) <= m {
-		return
+// chooseFor is choose among slots, for the node at idx.
+func (h *HNSW) chooseFor(idx uint32, slots []uint32, m int) []uint32 {
+	items := make([]distItem, len(slots))
+	for i, s := range slots {
+		items[i] = distItem{idx: s, dist: h.distance(h.nodes[idx].vector, s)}
 	}
-
-	// Sort by distance to idx and keep closest M
-	type nd struct {
-		n    uint32
-		dist float32
+	sortByDistance(items)
+	items = h.choose(items, m)
+	out := make([]uint32, len(items), m+1)
+	for i, it := range items {
+		out[i] = it.idx
 	}
-	nds := make([]nd, len(neighbors))
-	for i, n := range neighbors {
-		nds[i] = nd{n: n, dist: mathutil.CosineDistance(h.nodes[idx].Vector, h.nodes[n].Vector)}
-	}
-	sort.Slice(nds, func(i, j int) bool { return nds[i].dist < nds[j].dist })
-
-	h.nodes[idx].Neighbors[level] = make([]uint32, m)
-	for i := 0; i < m; i++ {
-		h.nodes[idx].Neighbors[level][i] = nds[i].n
-	}
+	return out
 }
 
-// Search returns the k nearest neighbors to the query.
+// Search returns the k nearest neighbors to the query, nearest first.
 func (h *HNSW) Search(query []float32, k int) ([]SearchResult, error) {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 
-	if h.entryPoint < 0 {
+	if h.entryPoint < 0 || k <= 0 {
 		return nil, nil
 	}
+	if len(query) != h.dims {
+		return nil, fmt.Errorf("%w: %d numbers, not %d", ErrDimensions, len(query), h.dims)
+	}
+	query = mathutil.Unit(query)
 
-	// Descend from top to level 0
-	currNode := uint32(h.entryPoint)
+	curr := uint32(h.entryPoint)
 	for l := h.maxLevel; l > 0; l-- {
-		currNode = h.searchLayerOne(query, currNode, l)
+		curr = h.searchLayerOne(query, curr, l)
 	}
+	near := h.searchLayer(query, curr, max(h.cfg.EfSearch, k), 0)
 
-	// Search at level 0
-	neighbors := h.searchLayer(query, currNode, max(h.cfg.EfSearch, k), 0)
-
-	// Convert to results
-	results := make([]SearchResult, 0, k)
-	for _, idx := range neighbors {
-		if len(results) >= k {
-			break
-		}
-		n := h.nodes[idx]
-		results = append(results, SearchResult{
-			ID:       n.ID,
-			Distance: mathutil.CosineDistance(query, n.Vector),
-			Metadata: n.Metadata,
-		})
+	results := make([]SearchResult, min(k, len(near)))
+	for i := range results {
+		n := &h.nodes[near[i].idx]
+		results[i] = SearchResult{ID: n.id, Distance: near[i].dist, Metadata: n.metadata}
 	}
-
-	// Sort by distance
-	sort.Slice(results, func(i, j int) bool {
-		return results[i].Distance < results[j].Distance
-	})
-
-	if len(results) > k {
-		results = results[:k]
-	}
-
 	return results, nil
 }
 
@@ -289,11 +315,76 @@ func (h *HNSW) Search(query []float32, k int) ([]SearchResult, error) {
 func (h *HNSW) Remove(ids []string) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	// Lazy deletion - mark as deleted
-	for _, id := range ids {
-		delete(h.idToIndex, id)
-	}
+	h.remove(ids)
 	return nil
+}
+
+// remove takes nodes out of the graph. A node that linked to one of them is
+// linked to what that one led to instead, so no part is cut off.
+func (h *HNSW) remove(ids []string) {
+	gone := make(map[uint32]bool, len(ids))
+	for _, id := range ids {
+		if idx, ok := h.idToIndex[id]; ok {
+			gone[idx] = true
+			delete(h.idToIndex, id)
+		}
+	}
+	if len(gone) == 0 {
+		return
+	}
+	for i := range h.nodes {
+		idx := uint32(i)
+		if gone[idx] {
+			continue
+		}
+		for level, links := range h.nodes[i].neighbors {
+			for _, l := range links {
+				if gone[l] {
+					h.nodes[i].neighbors[level] = h.relink(idx, level, gone)
+					break
+				}
+			}
+		}
+	}
+	for idx := range gone {
+		h.nodes[idx] = hnswNode{}
+		h.free = append(h.free, idx)
+	}
+	if h.entryPoint >= 0 && gone[uint32(h.entryPoint)] {
+		h.findEntryPoint()
+	}
+}
+
+// relink returns the links of idx at level with every gone node replaced by
+// the nodes behind it.
+func (h *HNSW) relink(idx uint32, level int, gone map[uint32]bool) []uint32 {
+	seen := map[uint32]bool{idx: true}
+	var keep []uint32
+	todo := append([]uint32(nil), h.nodes[idx].neighbors[level]...)
+	for len(todo) > 0 {
+		n := todo[len(todo)-1]
+		todo = todo[:len(todo)-1]
+		if seen[n] {
+			continue
+		}
+		seen[n] = true
+		if gone[n] {
+			todo = append(todo, h.linkedAt(n, level)...)
+		} else {
+			keep = append(keep, n)
+		}
+	}
+	return h.chooseFor(idx, keep, h.maxLinks(level))
+}
+
+// findEntryPoint makes a node of the highest level the entry point.
+func (h *HNSW) findEntryPoint() {
+	h.entryPoint, h.maxLevel = -1, 0
+	for i := range h.nodes {
+		if n := &h.nodes[i]; n.live() && (h.entryPoint < 0 || len(n.neighbors)-1 > h.maxLevel) {
+			h.entryPoint, h.maxLevel = int32(i), len(n.neighbors)-1
+		}
+	}
 }
 
 // Len returns the number of vectors in the index.
@@ -303,75 +394,36 @@ func (h *HNSW) Len() int {
 	return len(h.idToIndex)
 }
 
-// hnswData is the serializable representation of the HNSW index.
-type hnswData struct {
-	Nodes      []hnswNode
-	IdToIndex  map[string]uint32
-	EntryPoint int32
-	MaxLevel   int
-	Cfg        HNSWConfig
-}
-
-// Marshal serializes the index.
-func (h *HNSW) Marshal() ([]byte, error) {
-	h.mu.RLock()
-	defer h.mu.RUnlock()
-
-	data := hnswData{
-		Nodes:      h.nodes,
-		IdToIndex:  h.idToIndex,
-		EntryPoint: h.entryPoint,
-		MaxLevel:   h.maxLevel,
-		Cfg:        h.cfg,
-	}
-
-	var buf bytes.Buffer
-	if err := gob.NewEncoder(&buf).Encode(data); err != nil {
-		return nil, err
-	}
-	return buf.Bytes(), nil
-}
-
-// Unmarshal deserializes the index.
-func (h *HNSW) Unmarshal(data []byte) error {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-
-	var d hnswData
-	if err := gob.NewDecoder(bytes.NewReader(data)).Decode(&d); err != nil {
-		return err
-	}
-
-	h.nodes = d.Nodes
-	h.idToIndex = d.IdToIndex
-	h.entryPoint = d.EntryPoint
-	h.maxLevel = d.MaxLevel
-	h.cfg = d.Cfg
-
-	return nil
-}
-
-// distItem for priority queue
+// distItem is a node and its distance from what is looked for.
 type distItem struct {
 	idx  uint32
 	dist float32
 }
 
-// distHeap is a simple min-heap for search
-type distHeap struct {
-	items []distItem
+func sortByDistance(items []distItem) {
+	sort.Slice(items, func(i, j int) bool { return items[i].dist < items[j].dist })
 }
 
-func (h *distHeap) len() int { return len(h.items) }
+// distHeap keeps the nearest item on top, or the farthest one if worst is
+// set.
+type distHeap struct {
+	items []distItem
+	worst bool
+}
+
+func (h *distHeap) above(i, j int) bool {
+	if h.worst {
+		i, j = j, i
+	}
+	return h.items[i].dist < h.items[j].dist
+}
 
 func (h *distHeap) push(item distItem) {
 	h.items = append(h.items, item)
-	// Bubble up
-	i := len(h.items) - 1
-	for i > 0 {
+	for i := len(h.items) - 1; i > 0; {
 		parent := (i - 1) / 2
-		if h.items[i].dist >= h.items[parent].dist {
-			break
+		if !h.above(i, parent) {
+			return
 		}
 		h.items[i], h.items[parent] = h.items[parent], h.items[i]
 		i = parent
@@ -379,47 +431,20 @@ func (h *distHeap) push(item distItem) {
 }
 
 func (h *distHeap) pop() distItem {
-	item := h.items[0]
-	h.items[0] = h.items[len(h.items)-1]
-	h.items = h.items[:len(h.items)-1]
-	h.bubbleDown(0)
-	return item
-}
-
-func (h *distHeap) peek() distItem {
-	return h.items[0]
-}
-
-func (h *distHeap) popLast() {
-	// Remove the max item (for results pruning)
-	if len(h.items) == 0 {
-		return
-	}
-	maxIdx := 0
-	for i := 1; i < len(h.items); i++ {
-		if h.items[i].dist > h.items[maxIdx].dist {
-			maxIdx = i
+	top, last := h.items[0], len(h.items)-1
+	h.items[0] = h.items[last]
+	h.items = h.items[:last]
+	for i := 0; ; {
+		best := i
+		for _, child := range []int{2*i + 1, 2*i + 2} {
+			if child < last && h.above(child, best) {
+				best = child
+			}
 		}
-	}
-	h.items = append(h.items[:maxIdx], h.items[maxIdx+1:]...)
-}
-
-func (h *distHeap) bubbleDown(i int) {
-	for {
-		left := 2*i + 1
-		right := 2*i + 2
-		smallest := i
-
-		if left < len(h.items) && h.items[left].dist < h.items[smallest].dist {
-			smallest = left
+		if best == i {
+			return top
 		}
-		if right < len(h.items) && h.items[right].dist < h.items[smallest].dist {
-			smallest = right
-		}
-		if smallest == i {
-			break
-		}
-		h.items[i], h.items[smallest] = h.items[smallest], h.items[i]
-		i = smallest
+		h.items[i], h.items[best] = h.items[best], h.items[i]
+		i = best
 	}
 }

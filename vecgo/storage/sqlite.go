@@ -63,42 +63,21 @@ func (s *SQLite) init() error {
 	if _, err := s.db.Exec(schema); err != nil {
 		return fmt.Errorf("schema creation failed: %w", err)
 	}
+	if err := s.addState(); err != nil {
+		return fmt.Errorf("schema update failed: %w", err)
+	}
 
 	return nil
 }
 
 // Save stores vectors in the database.
 func (s *SQLite) Save(ctx context.Context, vectors []Vector) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-
-	stmt, err := tx.PrepareContext(ctx,
-		"INSERT OR REPLACE INTO vectors (id, embedding, metadata) VALUES (?, ?, ?)")
-	if err != nil {
-		return err
-	}
-	defer stmt.Close()
-
-	for _, v := range vectors {
-		embBytes := encodeFloat32Slice(v.Embedding)
-		var metaJSON []byte
-		if v.Metadata != nil {
-			metaJSON, _ = json.Marshal(v.Metadata)
-		}
-		if _, err := stmt.ExecContext(ctx, v.ID, embBytes, metaJSON); err != nil {
-			return err
-		}
-	}
-
-	return tx.Commit()
+	return s.tx(ctx, func(tx *sql.Tx) error { return putVectors(ctx, tx, vectors) })
 }
 
 // Load returns all stored vectors.
 func (s *SQLite) Load(ctx context.Context) ([]Vector, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT id, embedding, metadata FROM vectors")
+	rows, err := s.db.QueryContext(ctx, "SELECT id, embedding, metadata, content FROM vectors")
 	if err != nil {
 		return nil, err
 	}
@@ -108,11 +87,12 @@ func (s *SQLite) Load(ctx context.Context) ([]Vector, error) {
 	for rows.Next() {
 		var v Vector
 		var embBytes []byte
-		var metaJSON sql.NullString
+		var metaJSON, content sql.NullString
 
-		if err := rows.Scan(&v.ID, &embBytes, &metaJSON); err != nil {
+		if err := rows.Scan(&v.ID, &embBytes, &metaJSON, &content); err != nil {
 			return nil, err
 		}
+		v.Content = content.String
 		v.Embedding = decodeFloat32Slice(embBytes)
 		if metaJSON.Valid && metaJSON.String != "" {
 			json.Unmarshal([]byte(metaJSON.String), &v.Metadata)
@@ -125,25 +105,7 @@ func (s *SQLite) Load(ctx context.Context) ([]Vector, error) {
 
 // Delete removes vectors by ID.
 func (s *SQLite) Delete(ctx context.Context, ids []string) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-
-	stmt, err := tx.PrepareContext(ctx, "DELETE FROM vectors WHERE id = ?")
-	if err != nil {
-		return err
-	}
-	defer stmt.Close()
-
-	for _, id := range ids {
-		if _, err := stmt.ExecContext(ctx, id); err != nil {
-			return err
-		}
-	}
-
-	return tx.Commit()
+	return s.tx(ctx, func(tx *sql.Tx) error { return deleteVectors(ctx, tx, ids) })
 }
 
 // SaveGraph stores the HNSW graph data.

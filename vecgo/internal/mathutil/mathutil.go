@@ -2,13 +2,43 @@ package mathutil
 
 import "math"
 
-// DotProduct computes the dot product of two vectors.
+// DotProduct computes the dot product of two vectors of the same length.
 func DotProduct(a, b []float32) float32 {
-	var sum float32
-	for i := range a {
-		sum += a[i] * b[i]
+	b = b[:len(a)]
+	var s0, s1, s2, s3 float32
+	i := 0
+	for ; i+4 <= len(a); i += 4 {
+		s0 += a[i] * b[i]
+		s1 += a[i+1] * b[i+1]
+		s2 += a[i+2] * b[i+2]
+		s3 += a[i+3] * b[i+3]
 	}
-	return sum
+	for ; i < len(a); i++ {
+		s0 += a[i] * b[i]
+	}
+	return s0 + s1 + s2 + s3
+}
+
+// Unit returns v scaled to length 1. A vector without a direction (all zero,
+// or with a number that is not finite) becomes all zero, which is similar to
+// nothing. One that has length 1 already is returned as it is.
+func Unit(v []float32) []float32 {
+	var sum float64
+	for _, f := range v {
+		sum += float64(f) * float64(f)
+	}
+	if math.Abs(sum-1) < 1e-6 {
+		return v
+	}
+	out := make([]float32, len(v))
+	if sum == 0 || math.IsNaN(sum) || math.IsInf(sum, 0) {
+		return out
+	}
+	norm := math.Sqrt(sum)
+	for i, f := range v {
+		out[i] = float32(float64(f) / norm)
+	}
+	return out
 }
 
 // Norm computes the L2 norm (magnitude) of a vector.

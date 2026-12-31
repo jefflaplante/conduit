@@ -58,10 +58,11 @@ func TestHNSW_Search(t *testing.T) {
 
 func TestHNSW_MarshalUnmarshal(t *testing.T) {
 	h1 := NewHNSW(HNSWConfig{})
-	h1.Add([]storage.Vector{
+	vectors := []storage.Vector{
 		{ID: "1", Embedding: []float32{1, 0, 0}},
 		{ID: "2", Embedding: []float32{0, 1, 0}},
-	})
+	}
+	h1.Add(vectors)
 
 	data, err := h1.Marshal()
 	if err != nil {
@@ -69,7 +70,7 @@ func TestHNSW_MarshalUnmarshal(t *testing.T) {
 	}
 
 	h2 := NewHNSW(HNSWConfig{})
-	if err := h2.Unmarshal(data); err != nil {
+	if err := h2.Unmarshal(data, vectors); err != nil {
 		t.Fatalf("Unmarshal failed: %v", err)
 	}
 

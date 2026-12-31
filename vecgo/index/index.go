@@ -20,9 +20,9 @@ type Index interface {
 	// Remove vectors by ID
 	Remove(ids []string) error
 
-	// Serialize/deserialize the graph
+	// Serialize/deserialize the graph. The vectors are not in it.
 	Marshal() ([]byte, error)
-	Unmarshal(data []byte) error
+	Unmarshal(data []byte, vectors []storage.Vector) error
 
 	// Stats
 	Len() int
