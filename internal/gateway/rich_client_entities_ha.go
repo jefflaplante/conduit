@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"runtime/debug"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -66,11 +67,13 @@ type haWiring struct {
 	src       *ha.Source
 	transport haTransport
 	readOnly  bool
-	startedAt time.Time
 	now       func() time.Time
 
-	cancel context.CancelFunc
-	done   chan struct{} // closed when the transport's Run has returned
+	mu        sync.Mutex // guards the next four
+	startedAt time.Time
+	cancel    context.CancelFunc
+	done      chan struct{} // closed when the transport's Run has returned
+	transRun  func(context.Context, haclient.Sink) error
 
 	everUp    atomic.Bool
 	downSince atomic.Int64 // Unix ns of the last up→down; 0 while up or never up
@@ -158,10 +161,12 @@ func (w *haWiring) noteConnected(up bool) {
 // the health check reports.
 func (w *haWiring) run(run func(context.Context, haclient.Sink) error, logger *slog.Logger) {
 	ctx, cancel := context.WithCancel(context.Background())
-	w.cancel = cancel
-	w.done = make(chan struct{})
+	done := make(chan struct{})
+	w.mu.Lock()
+	w.cancel, w.done, w.transRun = cancel, done, run
+	w.mu.Unlock()
 	go func() {
-		defer close(w.done)
+		defer close(done)
 		defer func() {
 			if r := recover(); r != nil {
 				w.stopped.Store(true)
@@ -185,19 +190,54 @@ func (w *haWiring) run(run func(context.Context, haclient.Sink) error, logger *s
 	}()
 }
 
-// stop ends the transport and waits for it, at most homeStopWait.
-func (w *haWiring) stop(logger *slog.Logger) {
-	if w.cancel == nil {
-		return
+// stop ends the transport and waits for it, at most homeStopWait; false =
+// it still runs.
+func (w *haWiring) stop(logger *slog.Logger) bool {
+	w.mu.Lock()
+	cancel, done := w.cancel, w.done
+	w.mu.Unlock()
+	if cancel == nil {
+		return true
 	}
-	w.cancel()
+	cancel()
 	t := time.NewTimer(homeStopWait)
 	defer t.Stop()
 	select {
-	case <-w.done:
+	case <-done:
+		return true
 	case <-t.C:
 		logger.Warn("home assistant transport did not stop in time", "component", "home")
+		return false
 	}
+}
+
+func (w *haWiring) started() time.Time {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.startedAt
+}
+
+// restart starts the transport over, as at the gateway's start. After a
+// rejected token this is one attempt more, made because a person asked.
+func (w *haWiring) restart(logger *slog.Logger) error {
+	w.mu.Lock()
+	run := w.transRun
+	w.mu.Unlock()
+	if run == nil {
+		return errors.New("the connection was never started")
+	}
+	if !w.stop(logger) {
+		return errors.New("the present connection does not end; try again in a moment")
+	}
+	w.mu.Lock()
+	w.startedAt = w.now()
+	w.mu.Unlock()
+	w.everUp.Store(false)
+	w.downSince.Store(0)
+	w.stopped.Store(false)
+	w.authInvalid.Store(false)
+	w.run(run, logger)
+	return nil
 }
 
 // commandTimeout is the budget of one command to id: slowTimeout for a

@@ -20,7 +20,7 @@ import (
 // updated. Nothing here reads the owner's workspace except SOUL.md, which
 // is shared by design (the owner reviews it before adding members). No
 // USER.md, MEMORY.md, AGENTS.md, TOOLS.md, daily memory, session state,
-// Brain or Situation Awareness, skills, topics, email identity, host or
+// Brain or Situation Awareness, skills but the shared ones, topics, email identity, host or
 // workspace path.
 //
 // The owner prompt is built exactly as before: this list is chosen only
@@ -79,6 +79,10 @@ func (pb *PromptBuilder) buildMemberSectionList(ctx context.Context, session *se
 	if mp := ai.MemberPluginsFor(ctx, member); len(mp.Tools) > 0 || len(mp.Waiting) > 0 {
 		raw = append(raw, promptSection{name: "Plugins", priority: 2,
 			build: func() string { return buildMemberPluginsSection(mp) }})
+	}
+	if list := principal.SkillsFor(ctx, member); len(list) > 0 {
+		raw = append(raw, promptSection{name: "Member Skills", priority: 2,
+			build: func() string { return buildMemberSkillsSection(list) }})
 	}
 	if hasMemory {
 		// The profile and remembered facts change during a conversation
@@ -160,6 +164,17 @@ func (pb *PromptBuilder) buildMemberToolingSection(ctx context.Context, member p
 		b.WriteString(fmt.Sprintf("Tools: %s\n", strings.Join(names, ", ")))
 	}
 	b.WriteString("Only these tools exist here; do not claim to have used any other.\n")
+	return b.String()
+}
+
+// buildMemberSkillsSection lists the skills the owner shares. Their text is
+// read when it is needed.
+func buildMemberSkillsSection(list []principal.SkillInfo) string {
+	var b strings.Builder
+	b.WriteString("## Shared Skills\nInstructions for particular tasks. When a request fits one, read it with the Skill tool first and follow it with the tools you have here.\n")
+	for _, s := range list {
+		b.WriteString("- " + s.Name + ": " + s.Description + "\n")
+	}
 	return b.String()
 }
 

@@ -6,7 +6,7 @@
  Conduit 214│  Schedule    daily 7:00 (0 0 7 * * *)                                                        │
  Load    0.8│  Next        Sat Jan 2 07:00 UTC                                                             │ calls, 1h
             │  Last        Fri Jan 1 07:42, took 94s                                                       │
-  1 Turns 7 │  So far      61, the last 2 failed                                                           │
+  1 Turns 7 │  So far      61, the last 2 failed                                                           │   0 Skills
  JOB        │  Error       AI execution failed: the model server did not answer                            │DEL
  system-tile│  Model       fast                                                                            │fault
  Job A      │  Sent to     123456789                                                                       │st

@@ -6,7 +6,7 @@
  Conduit 214│  Schedule   daily 3:30                                                                       │
  Load    0.8│                                                                                              │ calls, 1h
             │  Command    one line; cron's PATH is short, so give full paths; its output reaches no chat   │
-  1 Turns 7 │             cron ends the command at a bare %: write \%, as in date +\%F                     │
+  1 Turns 7 │             cron ends the command at a bare %: write \%, as in date +\%F                     │   0 Skills
  JOB        │  /opt/acme/copy > /tmp/copy-$(date +%F).log                                                  │DEL
  system-tile│                                                                                              │fault
  Job A      │                                                                                              │st

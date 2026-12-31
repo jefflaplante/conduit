@@ -6,7 +6,7 @@
  Conduit 214│  Schedule   tomorrow 9:00                                                                    │
  Load    0.8│             ← → choose. The system's cron runs a command, as the gateway's user; no model    │ calls, 1h
             │  Command    one line; cron's PATH is short, so give full paths; its output reaches no chat   │
-  1 Turns 7 │                                                                                              │
+  1 Turns 7 │                                                                                              │   0 Skills
  JOB        │                                                                                              │DEL
  system-tile│                                                                                              │fault
  Job A      │                                                                                              │st

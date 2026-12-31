@@ -35,7 +35,8 @@ func TopRootCmd() *cobra.Command {
 second, the gateway's processes and memory, the models and their servers,
 plugins, services and the scheduled jobs. x stops a turn, after a question;
 under Jobs you edit, reschedule, pause, run, stop and remove them. Files
-edits the core markdown files, AI the model providers and aliases.
+edits the core markdown files, AI the model providers and aliases. Failed
+lists what went wrong with the jobs, to look at, retry and resolve.
 
 It asks the gateway over its control socket, as the user the gateway runs
 as. With no socket it uses GET /api/top with an owner token.`,
@@ -161,6 +162,12 @@ func (c *topClient) Job(ctx context.Context, req top.JobRequest) (top.Job, error
 	return j, err
 }
 
+func (c *topClient) Failure(ctx context.Context, req top.FailureRequest) (top.JobFailure, error) {
+	var f top.JobFailure
+	err := c.ask(ctx, gateway.ControlRequest{Op: gateway.ControlOpTopFailure, Failure: &req}, http.MethodPost, "/api/top/failure", &f)
+	return f, err
+}
+
 func (c *topClient) File(ctx context.Context, req top.FileRequest) ([]top.File, error) {
 	var f []top.File
 	err := c.ask(ctx, gateway.ControlRequest{Op: gateway.ControlOpTopFile, File: &req}, http.MethodPost, "/api/top/file", &f)
@@ -171,6 +178,18 @@ func (c *topClient) AI(ctx context.Context, req top.AIRequest) ([]top.AIEntry, e
 	var e []top.AIEntry
 	err := c.ask(ctx, gateway.ControlRequest{Op: gateway.ControlOpTopAI, AI: &req}, http.MethodPost, "/api/top/ai", &e)
 	return e, err
+}
+
+func (c *topClient) Fix(ctx context.Context, req top.FixRequest) (top.FixResult, error) {
+	var r top.FixResult
+	err := c.ask(ctx, gateway.ControlRequest{Op: gateway.ControlOpTopFix, Fix: &req}, http.MethodPost, "/api/top/fix", &r)
+	return r, err
+}
+
+func (c *topClient) Skill(ctx context.Context, req top.SkillRequest) ([]top.Skill, error) {
+	var s []top.Skill
+	err := c.ask(ctx, gateway.ControlRequest{Op: gateway.ControlOpTopSkill, Skill: &req}, http.MethodPost, "/api/top/skill", &s)
+	return s, err
 }
 
 func (c *topClient) ask(ctx context.Context, req gateway.ControlRequest, method, path string, out any) error {
@@ -214,10 +233,16 @@ func (c *topClient) askHTTP(ctx context.Context, token string, creq gateway.Cont
 		switch {
 		case creq.Job != nil:
 			raw, _ = json.Marshal(creq.Job)
+		case creq.Failure != nil:
+			raw, _ = json.Marshal(creq.Failure)
 		case creq.File != nil:
 			raw, _ = json.Marshal(creq.File)
 		case creq.AI != nil:
 			raw, _ = json.Marshal(creq.AI)
+		case creq.Fix != nil:
+			raw, _ = json.Marshal(creq.Fix)
+		case creq.Skill != nil:
+			raw, _ = json.Marshal(creq.Skill)
 		default:
 			raw, _ = json.Marshal(gateway.TopStopRequest{Session: creq.Session, Turn: creq.Turn})
 		}

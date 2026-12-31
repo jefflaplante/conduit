@@ -57,10 +57,14 @@ import (
 //   - Image (daily use): a separate member implementation that looks at
 //     pictures the member sent, by id; no file path, address or data. Only
 //     while WithPhotos says so.
+//   - Skill (skills.go): the instructions of the skills the owner shares,
+//     as the owner saw them. Text only: no script, action or file of a
+//     skill. Only while something is shared (WithSkills).
 var memberTools = map[string]bool{
 	"Home":         true,
 	"Reminders":    true,
 	"Image":        true,
+	"Skill":        true,
 	"WebSearch":    true,
 	"WebFetch":     true,
 	"StatusUpdate": true,
@@ -79,6 +83,8 @@ var memberOnlyTools = map[string]bool{
 	"Notes": true,
 	// The owner has Cron.
 	"Reminders": true,
+	// The owner has the skills themselves (skill_*).
+	"Skill": true,
 }
 
 // MemberOnly reports whether the tool name exists only in members' turns
@@ -209,6 +215,9 @@ func ToolAllowedIn(ctx context.Context, p Principal, name string) bool {
 		return false
 	}
 	if normalizeTool(name) == "image" && !PhotosEnabled(ctx, p) {
+		return false
+	}
+	if normalizeTool(name) == "skill" && len(SkillsFor(ctx, p)) == 0 {
 		return false
 	}
 	return !IsMemoryTool(name) || MemoryEnabled(ctx, p)

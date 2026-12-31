@@ -116,6 +116,7 @@ type Service struct {
 	wg      sync.WaitGroup // the list request and the event feed
 	keep    *keeper
 	events  *events
+	again   chan struct{} // the event feed is to connect now
 	scaleMu sync.Mutex
 	addrs   *addresses
 	sharp   *sharpStills
@@ -187,7 +188,7 @@ func newService(opt Options, start relayStarter) (*Service, error) {
 		ctx:     ctx,
 		cancel:  cancel,
 		keep:    newKeeper(ctx),
-		events:  newEvents(),
+		events:  newEvents(), again: make(chan struct{}, 1),
 	}
 	s.addrs = newAddresses(s)
 	s.sharp = newSharpStills(s)

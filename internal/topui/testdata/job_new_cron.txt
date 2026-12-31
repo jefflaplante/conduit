@@ -6,7 +6,7 @@
  Conduit 214│  Schedule   30 7 1 * 1-5                                                                     │
  Load    0.8│             fine, but too special to say in words                                            │ calls, 1h
             │             minute        30              30                                                 │
-  1 Turns 7 │             hour          7               7                                                  │
+  1 Turns 7 │             hour          7               7                                                  │   0 Skills
  JOB        │             day of month  1               1                                                  │DEL
  system-tile│             month         *               every month                                        │fault
  Job A      │             weekday       1-5             Monday to Friday          0-6 or sun-sat   * , - / │st

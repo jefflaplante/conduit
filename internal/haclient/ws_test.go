@@ -371,21 +371,32 @@ func TestCancelStopsEverything(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- c.Run(ctx, sink) }()
-	waitFor(t, "socket", func() bool { return c.Health().Connected })
-	cancel()
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Errorf("Run = %v", err)
+	end := func() {
+		t.Helper()
+		cancel()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Errorf("Run = %v", err)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("Run did not return")
 		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("Run did not return")
 	}
+	waitFor(t, "socket", func() bool { return c.Health().Connected })
+	if err := c.Run(ctx, sink); err == nil {
+		t.Error("a second Run beside the first was accepted")
+	}
+	end()
+	// After the first has ended, another starts over (a person asked).
+	again, stop := context.WithCancel(context.Background())
+	defer stop()
+	cancel = stop
+	go func() { done <- c.Run(again, sink) }()
+	waitFor(t, "socket again", func() bool { return c.Health().Connected })
+	end()
 	f.srv.Close()
 	waitFor(t, "goroutines back to the baseline", func() bool { return runtime.NumGoroutine() <= before })
-	if err := c.Run(context.Background(), sink); err == nil {
-		t.Error("second Run accepted")
-	}
 }
 
 func TestQueueBounded(t *testing.T) {

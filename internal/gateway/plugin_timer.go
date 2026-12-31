@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"maps"
 	"sort"
 	"sync"
 	"time"
@@ -225,4 +226,12 @@ func (g *Gateway) pluginTimerProblems() []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// pluginTimerFailures says for each of them what went wrong.
+func (g *Gateway) pluginTimerFailures() map[string]string {
+	ts := &g.pluginTimers
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	return maps.Clone(ts.failed)
 }

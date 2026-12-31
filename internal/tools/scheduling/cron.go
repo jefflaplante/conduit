@@ -46,8 +46,8 @@ func (t *CronTool) Parameters() map[string]interface{} {
 		"properties": map[string]interface{}{
 			"action": map[string]interface{}{
 				"type":        "string",
-				"enum":        []string{"schedule", "list", "cancel", "run", "enable", "disable", "status", "heartbeat_list", "heartbeat_enable", "heartbeat_disable", "heartbeat_status"},
-				"description": "cancel, run, enable and disable need jobId (list shows it). The heartbeat_* actions act on all heartbeat jobs at once.",
+				"enum":        []string{"schedule", "list", "cancel", "run", "enable", "disable", "status", "failures", "resolve_failure", "heartbeat_list", "heartbeat_enable", "heartbeat_disable", "heartbeat_status"},
+				"description": "cancel, run, enable and disable need jobId (list shows it). failures lists what went wrong with jobs and a hint for each; a later run that succeeds resolves an entry by itself. The heartbeat_* actions act on all heartbeat jobs at once.",
 			},
 			"schedule": map[string]interface{}{
 				"type":        "string",
@@ -74,6 +74,14 @@ func (t *CronTool) Parameters() map[string]interface{} {
 			"jobId": map[string]interface{}{
 				"type":        "string",
 				"description": "Job to cancel, run, enable or disable",
+			},
+			"failureId": map[string]interface{}{
+				"type":        "string",
+				"description": "Entry for resolve_failure",
+			},
+			"note": map[string]interface{}{
+				"type":        "string",
+				"description": "With resolve_failure: what was wrong and what was done",
 			},
 			"oneshot": map[string]interface{}{
 				"type":        "boolean",
@@ -116,6 +124,10 @@ func (t *CronTool) Execute(ctx context.Context, args map[string]interface{}) (*t
 		return t.disableJob(ctx, args)
 	case "status":
 		return t.getStatus(ctx, args)
+	case "failures":
+		return t.listFailures()
+	case "resolve_failure":
+		return t.resolveFailure(args)
 	case "heartbeat_list":
 		return t.listHeartbeatJobs(ctx, args)
 	case "heartbeat_enable":
@@ -168,7 +180,7 @@ func (t *CronTool) SelfTest(ctx context.Context, opts *types.SelfTestOptions) *t
 		gatewayDep.Available = true
 		gatewayDep.Status = "connected"
 		result.Capabilities = []string{
-			"schedule", "list", "cancel", "run", "enable", "disable", "status",
+			"schedule", "list", "cancel", "run", "enable", "disable", "status", "failures", "resolve_failure",
 			"heartbeat_list", "heartbeat_enable", "heartbeat_disable", "heartbeat_status",
 		}
 

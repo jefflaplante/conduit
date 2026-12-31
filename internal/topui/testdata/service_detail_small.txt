@@ -1,0 +1,14 @@
+ conduit top  gateway  up 3d 04:12           18:42:07  live
+ ┌── home ────────────────────────────────────────────────┐
+ │                                                        │
+ │                                                        │
+ │  Problem       no zigbee2mqtt device list yet          │
+ │  To do         zigbee2mqtt keeps its list on the       │
+ │                broker: is it running, and is           │
+ │                home.zigbee2mqtt.base_topic its topic?  │
+ │                                                        │
+ │  Press 1       Connect to the MQTT broker again (asks  │
+ │                                                        │
+ └─────────────────────────────────────── ↓ 6 more lines ─┘
+
+ Esc  Back  ↑ ↓  Scroll  1  Do it

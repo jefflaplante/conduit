@@ -11,7 +11,8 @@ import (
 	"conduit/internal/top"
 )
 
-// GET /api/top and POST /api/top/stop, /job, /file and /ai (owner tokens;
+// GET /api/top and POST /api/top/stop, /job, /failure, /file, /ai and
+// /skill (owner tokens;
 // docs/top.md), and the same operations on the control socket.
 
 // Control socket operations of `conduit top`. They add nothing the
@@ -21,8 +22,11 @@ const (
 	ControlOpTopSnapshot = "top.snapshot"
 	ControlOpTopStop     = "top.stop"
 	ControlOpTopJob      = "top.job"
+	ControlOpTopFailure  = "top.failure"
 	ControlOpTopFile     = "top.file"
 	ControlOpTopAI       = "top.ai"
+	ControlOpTopSkill    = "top.skill"
+	ControlOpTopFix      = "top.fix"
 )
 
 // TopStopRequest names the turn to stop: a session and the turn that ran in
@@ -116,6 +120,24 @@ func (g *Gateway) handleTopAI(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func (g *Gateway) handleTopSkill(w http.ResponseWriter, r *http.Request) {
+	var req top.SkillRequest
+	if by, ok := readTopPost(w, r, &req); ok {
+		w.Header().Set("Cache-Control", "no-store")
+		status, body := g.answerTopSkill(req, by)
+		writeJSON(w, status, body)
+	}
+}
+
+func (g *Gateway) handleTopFix(w http.ResponseWriter, r *http.Request) {
+	var req top.FixRequest
+	if by, ok := readTopPost(w, r, &req); ok {
+		w.Header().Set("Cache-Control", "no-store")
+		status, body := g.answerTopFix(req, by)
+		writeJSON(w, status, body)
+	}
+}
+
 // readTopPost reads the body of a POST and says who sent it; false = it has
 // been refused.
 func readTopPost(w http.ResponseWriter, r *http.Request, req any) (by string, ok bool) {
@@ -152,12 +174,24 @@ func (s topSource) Job(_ context.Context, req top.JobRequest) (top.Job, error) {
 	return s.g.TopJob(req, "ssh "+s.user)
 }
 
+func (s topSource) Failure(_ context.Context, req top.FailureRequest) (top.JobFailure, error) {
+	return s.g.TopFailure(req, "ssh "+s.user)
+}
+
 func (s topSource) File(_ context.Context, req top.FileRequest) ([]top.File, error) {
 	return s.g.TopFile(req, "ssh "+s.user)
 }
 
 func (s topSource) AI(_ context.Context, req top.AIRequest) ([]top.AIEntry, error) {
 	return s.g.TopAI(req, "ssh "+s.user)
+}
+
+func (s topSource) Fix(_ context.Context, req top.FixRequest) (top.FixResult, error) {
+	return s.g.TopFix(req, "ssh "+s.user)
+}
+
+func (s topSource) Skill(_ context.Context, req top.SkillRequest) ([]top.Skill, error) {
+	return s.g.TopSkill(req, "ssh "+s.user)
 }
 
 // topAITimeout bounds one look at the providers or one change of them.

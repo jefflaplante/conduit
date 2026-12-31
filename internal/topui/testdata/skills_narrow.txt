@@ -1,0 +1,24 @@
+ conduit top  gateway  up 3d 04:12                               18:42:07  live
+ CPU   [|||||||                  23.1%]  Tok/s [|||||||||||||||||||||    102.0]
+ Mem   [||||||||||||          5.9G/16G]  Slots [||||||||||||||| 4/4  1 waiting]
+ Self  [||                    214M+77M]  Model [|||||||||||||||||||||| 71G/96G]
+ ▇▇▆▆▅▄▄▃▂▂▁▁   ▁▁▂▂▃▄▄▅▆▆▇▇█████▇▇▆▅▅▄▃▂▂▁▁▁  ▁▁▁▂▃▃▄▅▅▆▇▇█████▇▇▆▆▅▄▃▃▂▁▁▁
+ ██████████████████████████████████████████████████████████████████████████████
+
+  1   2   3   4   5   6   7   8   9   0 Skills
+ SKILL             STATE     SHARED   ACTIONS   CHANGED  USED FOR
+ /srv/acme/skills ─────────────────────────────────────────────────────────────
+ baking            in use    yes                    50h  Plan a bake backwards…
+ packing           in use    older                   1h  Make a packing list f…
+ report            in use    no             2        3h  Write the weekly repo…
+ scan              problem   no                      3h  skill scan: none of t…
+ Not there any more ───────────────────────────────────────────────────────────
+ old               gone      older                       members still have th…
+
+
+
+
+
+
+
+ Enter  Read  e  Edit  a  Add  d  Remove  m  Share  u  Unshare  ?  Help  q  Quit

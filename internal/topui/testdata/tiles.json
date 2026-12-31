@@ -1,4 +1,325 @@
 {
+ "failure": {
+  "column": 0,
+  "detail": "network",
+  "root": {
+   "children": [
+    {
+     "children": [
+      {
+       "label": "State",
+       "size": "s",
+       "tone": "crit",
+       "type": "metric",
+       "value": "open"
+      },
+      {
+       "label": "Cause",
+       "size": "s",
+       "type": "metric",
+       "value": "network"
+      },
+      {
+       "label": "Last",
+       "size": "s",
+       "type": "metric",
+       "value": "11h ago"
+      },
+      {
+       "label": "Failed",
+       "size": "s",
+       "type": "metric",
+       "value": "2 times"
+      }
+     ],
+     "columns": 2,
+     "type": "grid"
+    },
+    {
+     "style": "body",
+     "tone": "crit",
+     "type": "text",
+     "value": "AI execution failed: dial tcp 192.0.2.10:8000: connect: connection refused"
+    },
+    {
+     "style": "body",
+     "type": "text",
+     "value": "A server could not be reached or broke off. Look whether it runs (Models, Services), then retry."
+    },
+    {
+     "axis": "h",
+     "children": [
+      {
+       "action_id": "retry",
+       "confirm": "Run this job again now?",
+       "label": "Retry now",
+       "plugin": {
+        "args": {
+         "failure": "0a11b2c3",
+         "rev": "f1"
+        },
+        "tool": "retry_failure"
+       },
+       "type": "action"
+      },
+      {
+       "action_id": "seen",
+       "label": "Seen",
+       "plugin": {
+        "args": {
+         "failure": "0a11b2c3",
+         "rev": "f1",
+         "state": "seen"
+        },
+        "tool": "mark_failure"
+       },
+       "type": "action"
+      },
+      {
+       "action_id": "resolve",
+       "label": "Resolve",
+       "plugin": {
+        "args": {
+         "failure": "0a11b2c3",
+         "rev": "f1",
+         "state": "resolved"
+        },
+        "tool": "mark_failure"
+       },
+       "tone": "ok",
+       "type": "action"
+      }
+     ],
+     "gap": 8,
+     "type": "stack"
+    },
+    {
+     "axis": "h",
+     "children": [
+      {
+       "action_id": "open-job",
+       "label": "Open the job",
+       "sheet": {
+        "args": {
+         "job": "jba724b9dde76"
+        },
+        "view": "job"
+       },
+       "type": "action"
+      },
+      {
+       "action_id": "note",
+       "form": {
+        "fields": [
+         {
+          "kind": "text",
+          "label": "What was wrong, what was done",
+          "multiline": true,
+          "name": "note",
+          "optional": true
+         }
+        ],
+        "submit": "Save",
+        "title": "Note"
+       },
+       "label": "Note",
+       "plugin": {
+        "args": {
+         "failure": "0a11b2c3",
+         "note": "{{form.note}}",
+         "rev": "f1"
+        },
+        "tool": "mark_failure"
+       },
+       "type": "action"
+      }
+     ],
+     "gap": 8,
+     "type": "stack"
+    },
+    {
+     "style": "label",
+     "type": "text",
+     "value": "Details"
+    },
+    {
+     "pairs": [
+      {
+       "k": "First",
+       "v": "Thu Dec 31 07:42"
+      },
+      {
+       "k": "Last",
+       "v": "Fri Jan 1 07:42"
+      }
+     ],
+     "type": "kv"
+    },
+    {
+     "style": "label",
+     "type": "text",
+     "value": "Failed runs"
+    },
+    {
+     "pairs": [
+      {
+       "k": "Jan 1 07:42",
+       "v": "AI execution failed: dial tcp 192.0.2.10:8000: connect: connection refused"
+      },
+      {
+       "k": "Dec 31 07:42",
+       "v": "AI execution failed: dial tcp 192.0.2.10:8000: connect: connection refused"
+      }
+     ],
+     "type": "kv"
+    }
+   ],
+   "gap": 10,
+   "type": "stack"
+  },
+  "title": "Job A"
+ },
+ "failures": {
+  "column": 3,
+  "detail": "2 open, 1 seen",
+  "root": {
+   "children": [
+    {
+     "actions": [
+      {
+       "confirm": "Run this job again now?",
+       "effect": "keep",
+       "icon": "bujo-event",
+       "id": "retry",
+       "label": "Retry",
+       "plugin": {
+        "args": {
+         "failure": "{{item.id}}",
+         "rev": "{{item.ref}}"
+        },
+        "tool": "retry_failure"
+       },
+       "tone": "accent",
+       "undo": false
+      },
+      {
+       "effect": "keep",
+       "icon": "mute",
+       "id": "seen",
+       "label": "Seen",
+       "plugin": {
+        "args": {
+         "failure": "{{item.id}}",
+         "rev": "{{item.ref}}",
+         "state": "seen"
+        },
+        "tool": "mark_failure"
+       },
+       "tone": "warn",
+       "undo": false
+      },
+      {
+       "effect": "keep",
+       "icon": "check",
+       "id": "resolve",
+       "label": "Resolve",
+       "plugin": {
+        "args": {
+         "failure": "{{item.id}}",
+         "rev": "{{item.ref}}",
+         "state": "resolved"
+        },
+        "tool": "mark_failure"
+       },
+       "tone": "ok",
+       "undo": false
+      }
+     ],
+     "id": "failures",
+     "items": [
+      {
+       "id": "0a11b2c3",
+       "leading": [
+        "retry",
+        "resolve"
+       ],
+       "menu": [
+        "retry",
+        "resolve",
+        "seen"
+       ],
+       "ref": "f1",
+       "sheet": {
+        "args": {
+         "failure": "0a11b2c3"
+        },
+        "view": "failure"
+       },
+       "subtitle": "network, 2 times, dial tcp 192.0.2.10:8000: connect: connection refused",
+       "title": "Job A",
+       "tone": "crit",
+       "trailing": [
+        "seen"
+       ],
+       "value": "11h"
+      },
+      {
+       "id": "0b11b2c3",
+       "leading": [
+        "retry",
+        "resolve"
+       ],
+       "menu": [
+        "retry",
+        "resolve",
+        "seen"
+       ],
+       "ref": "f2",
+       "sheet": {
+        "args": {
+         "failure": "0b11b2c3"
+        },
+        "view": "failure"
+       },
+       "subtitle": "limit, 1 time, 429 too many requests",
+       "title": "Water the plants",
+       "tone": "crit",
+       "trailing": [
+        "seen"
+       ],
+       "value": "50h"
+      },
+      {
+       "id": "0c11b2c3",
+       "leading": [
+        "resolve"
+       ],
+       "menu": [
+        "resolve"
+       ],
+       "ref": "f3",
+       "sheet": {
+        "args": {
+         "failure": "0c11b2c3"
+        },
+        "view": "failure"
+       },
+       "subtitle": "exit, 3 times, exit status 1: rsync: mkdir failed: No space left on device (28)",
+       "title": "Copy to Acme",
+       "tone": "warn",
+       "trailing": [],
+       "value": "24h"
+      }
+     ],
+     "max_rows": 8,
+     "type": "list"
+    }
+   ],
+   "gap": 10,
+   "type": "stack"
+  },
+  "title": "Failed jobs"
+ },
  "gateway": {
   "column": 1,
   "detail": "v0.48.0, up 3 days",
@@ -805,8 +1126,8 @@
        "state": "warn"
       },
       {
-       "detail": "open",
-       "label": "brain",
+       "detail": "by words",
+       "label": "search",
        "state": "ok"
       },
       {

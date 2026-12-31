@@ -234,3 +234,32 @@ func TestClient_Connect_ContextCancelStopsRetry(t *testing.T) {
 		t.Fatal("client connected after cancel")
 	}
 }
+
+// Reconnect starts over: with the broker down the attempts go on, and with
+// it up the topics are subscribed again on a new connection whose loss is
+// noted, while the old one's end is not.
+func TestClient_Reconnect(t *testing.T) {
+	withConnectTiming(t, 50*time.Millisecond, 50*time.Millisecond)
+	addr := closedAddr(t)
+	c := NewClient(config.MQTTConfig{BrokerURL: "tcp://" + addr, Topics: []string{"acme/#"}}, func(Event) {})
+	defer c.Close()
+	if err := c.Connect(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	if err := c.Reconnect(ctx); err != nil || c.IsConnected() {
+		t.Fatalf("broker down: %v, connected %v", err, c.IsConnected())
+	}
+	cancel() // the asker is gone; the attempts are not
+	b := startFakeBroker(t, addr)
+	waitFor(t, 5*time.Second, c.IsConnected, "connection")
+	waitFor(t, 5*time.Second, func() bool { return len(b.topics()) == 1 }, "subscription")
+	if err := c.Reconnect(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, 5*time.Second, func() bool { return len(b.topics()) == 2 }, "second subscription")
+	time.Sleep(100 * time.Millisecond)
+	if !c.IsConnected() {
+		t.Fatal("the end of the old connection was taken for the new one's")
+	}
+}

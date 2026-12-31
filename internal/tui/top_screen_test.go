@@ -16,11 +16,20 @@ type stubTop struct{}
 func (stubTop) Snapshot(context.Context) (top.Snapshot, error) {
 	return top.Snapshot{Turns: []top.Turn{{ID: "t", Session: "s", Name: "Acme"}}}, nil
 }
-func (stubTop) Stop(context.Context, string, string) (int, error)    { return 0, nil }
+func (stubTop) Stop(context.Context, string, string) (int, error) { return 0, nil }
+func (stubTop) Failure(context.Context, top.FailureRequest) (top.JobFailure, error) {
+	return top.JobFailure{}, nil
+}
 func (stubTop) Job(context.Context, top.JobRequest) (top.Job, error) { return top.Job{}, nil }
 
 func (stubTop) File(context.Context, top.FileRequest) ([]top.File, error) { return nil, nil }
-func (stubTop) AI(context.Context, top.AIRequest) ([]top.AIEntry, error)  { return nil, nil }
+func (stubTop) Fix(context.Context, top.FixRequest) (top.FixResult, error) {
+	return top.FixResult{}, nil
+}
+func (stubTop) Skill(context.Context, top.SkillRequest) ([]top.Skill, error) {
+	return nil, nil
+}
+func (stubTop) AI(context.Context, top.AIRequest) ([]top.AIEntry, error) { return nil, nil }
 
 type topClient struct {
 	GatewayClient

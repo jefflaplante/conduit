@@ -27,13 +27,20 @@ func TestMain(m *testing.M) {
 }
 
 type fakeSource struct {
-	snap    top.Snapshot
-	err     error
-	stopped []string
-	stopErr error
-	asked   []top.JobRequest
-	jobErr  error
-	prompt  string
+	snap     top.Snapshot
+	err      error
+	stopped  []string
+	stopErr  error
+	asked    []top.JobRequest
+	jobErr   error
+	failAsks []top.FailureRequest
+	failErr  error
+	prompt   string
+
+	skillAsks []top.SkillRequest
+	fixes     []top.FixRequest
+	onFix     func(top.FixRequest) (top.FixResult, error)
+	onSkill   func(top.SkillRequest) ([]top.Skill, error)
 
 	fileAsks []top.FileRequest
 	onFile   func(top.FileRequest) ([]top.File, error)
@@ -45,6 +52,26 @@ func (f *fakeSource) Snapshot(context.Context) (top.Snapshot, error) { return f.
 func (f *fakeSource) Stop(_ context.Context, s, t string) (int, error) {
 	f.stopped = append(f.stopped, s+"/"+t)
 	return 1, f.stopErr
+}
+
+func (f *fakeSource) Failure(_ context.Context, r top.FailureRequest) (top.JobFailure, error) {
+	f.failAsks = append(f.failAsks, r)
+	for _, v := range f.snap.Failures {
+		if v.ID != r.ID || f.failErr != nil {
+			continue
+		}
+		switch r.Action {
+		case top.FailureOpen, top.FailureSeen, top.FailureResolved:
+			v.State, v.Rev = r.Action, "new"
+		case top.FailureNote:
+			v.Note, v.Rev = *r.Note, "new"
+		}
+		return v, nil
+	}
+	if f.failErr == nil {
+		f.failErr = errors.New("gone")
+	}
+	return top.JobFailure{}, f.failErr
 }
 
 func (f *fakeSource) Job(_ context.Context, r top.JobRequest) (top.Job, error) {
@@ -83,6 +110,22 @@ func (f *fakeSource) File(_ context.Context, r top.FileRequest) ([]top.File, err
 		return f.onFile(r)
 	}
 	return sampleFiles(), nil
+}
+
+func (f *fakeSource) Fix(_ context.Context, r top.FixRequest) (top.FixResult, error) {
+	f.fixes = append(f.fixes, r)
+	if f.onFix != nil {
+		return f.onFix(r)
+	}
+	return top.FixResult{Label: "Connect again", State: top.FixDone, Text: "It is online.", At: sampleNow}, nil
+}
+
+func (f *fakeSource) Skill(_ context.Context, r top.SkillRequest) ([]top.Skill, error) {
+	f.skillAsks = append(f.skillAsks, r)
+	if f.onSkill != nil {
+		return f.onSkill(r)
+	}
+	return sampleSkills(), nil
 }
 
 func (f *fakeSource) AI(_ context.Context, r top.AIRequest) ([]top.AIEntry, error) {
@@ -165,6 +208,11 @@ func TestScreens(t *testing.T) {
 		{"models_limited", limited, 120, 36, []string{"3"}},
 		{"plugins", sample(), 120, 32, []string{"4"}},
 		{"services", sample(), 120, 32, []string{"5"}},
+		{"services_narrow", sample(), 80, 24, []string{"5"}},
+		{"service_detail", sample(), 120, 32, []string{"5", "enter"}},
+		{"service_detail_small", sample(), 60, 14, []string{"5", "enter", "down"}},
+		{"service_ask", sample(), 120, 32, []string{"5", "f"}},
+		{"plugin_detail", sample(), 120, 32, []string{"4", "end", "enter"}},
 		{"detail", sample(), 120, 32, []string{"enter"}},
 		{"stop", sample(), 120, 32, []string{"enter", "x"}},
 		{"stop_narrow", sample(), 80, 24, []string{"x"}},
@@ -177,12 +225,14 @@ func TestScreens(t *testing.T) {
 		{"files_small", sample(), 60, 14, []string{"7"}},
 		{"ai", sample(), 120, 32, []string{"8"}},
 		{"ai_narrow", sample(), 80, 24, []string{"8"}},
+		{"skills", sample(), 120, 32, []string{"0"}},
+		{"skills_narrow", sample(), 80, 24, []string{"0"}},
 		{"bare", bare, 120, 32, nil},
 		{"bare_models", bare, 120, 32, []string{"3"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			m, _ := press(screen(&fakeSource{snap: c.s}, c.w, c.h), c.keys...)
-			if m.view == viewFiles || m.view == viewAI {
+			if m.view == viewFiles || m.view == viewAI || m.view == viewSkills {
 				m = settle(m, m.askNow())
 			}
 			got := m.draw().text() + "\n"
@@ -210,7 +260,7 @@ func TestViewFitsAnySize(t *testing.T) {
 			for _, k := range []string{"1", "2", "3", "4", "5", "6"} {
 				m := screen(&fakeSource{snap: sample()}, w, h)
 				m.p.r = r
-				for _, extra := range [][]string{{k}, {k, "enter"}, {"1", "x"}, {"?"}, {"6", "x"}, {"6", "d"}, {"6", "/", "J"}} {
+				for _, extra := range [][]string{{k}, {k, "enter"}, {"1", "x"}, {"?"}, {"6", "x"}, {"6", "d"}, {"6", "/", "J"}, {"5", "f"}, {"4", "end", "enter", "end"}} {
 					m2, _ := press(m, extra...)
 					lines := strings.Split(m2.View(), "\n")
 					if len(lines) != h {

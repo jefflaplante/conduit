@@ -37,10 +37,11 @@ const (
 )
 
 type topPlugin struct {
-	name string // the entry's
-	ask  func(context.Context) (top.Snapshot, error)
-	stop func(ctx context.Context, session, turn string) (int, error)
-	job  func(context.Context, top.JobRequest) (top.Job, error)
+	name    string // the entry's
+	ask     func(context.Context) (top.Snapshot, error)
+	stop    func(ctx context.Context, session, turn string) (int, error)
+	job     func(context.Context, top.JobRequest) (top.Job, error)
+	failure func(context.Context, top.FailureRequest) (top.JobFailure, error)
 }
 
 func topPluginCmd() *cobra.Command {
@@ -61,7 +62,7 @@ run by hand; try "conduit plugins view conduit running" instead.`,
 				return errors.New("the monitor is the owner's: it cannot be a member's plugin")
 			}
 			c := &topClient{socket: os.Getenv(plugins.EnvControlSocket)}
-			p := topPlugin{name: name, ask: c.Snapshot, stop: c.Stop, job: c.Job}
+			p := topPlugin{name: name, ask: c.Snapshot, stop: c.Stop, job: c.Job, failure: c.Failure}
 			ctx, cancel := context.WithTimeout(cmd.Context(), topPluginAsk)
 			defer cancel()
 			out, err := p.run(ctx, args, cmd.InOrStdin())
@@ -117,14 +118,14 @@ func (p topPlugin) manifest() plugins.Manifest {
 					"turn": map[string]any{"type": "string", "description": "The turn as status and the page name it, such as t12-1798601286."}}}},
 		},
 	}
-	m.Tools = append(m.Tools, jobTools()...)
+	m.Tools = append(append(m.Tools, jobTools()...), failureTools()...)
 	for _, v := range topui.TileViews {
 		m.Views = append(m.Views, plugins.View{Name: v.Name, Title: v.Title, Description: v.Description, Sheet: v.Sheet})
 		if !v.Sheet {
 			m.Tools[1].Changes = append(m.Tools[1].Changes, v.Name)
 		}
 	}
-	m.Tools[1].Changes = append(m.Tools[1].Changes, topui.TurnView, topui.JobView)
+	m.Tools[1].Changes = append(m.Tools[1].Changes, topui.TurnView, topui.JobView, topui.FailureView)
 	return m
 }
 
@@ -141,6 +142,16 @@ func (p topPlugin) view(ctx context.Context, name string, args map[string]any) p
 			}
 			if whole, err := p.job(ctx, top.JobRequest{ID: j.ID, Action: top.JobGet}); err == nil {
 				s.Jobs[i] = whole
+			}
+		}
+	}
+	if id, _ := args["failure"].(string); name == topui.FailureView && id != "" {
+		for i, f := range s.Failures {
+			if f.ID != id {
+				continue
+			}
+			if whole, err := p.failure(ctx, top.FailureRequest{ID: id, Action: top.FailureGet}); err == nil {
+				s.Failures[i] = whole
 			}
 		}
 	}
@@ -174,7 +185,7 @@ func (p topPlugin) snapshot(ctx context.Context) (top.Snapshot, error) {
 
 func (p topPlugin) call(ctx context.Context, tool string, req plugins.CallRequest) plugins.CallResult {
 	fail := func(err error) plugins.CallResult { return plugins.CallResult{Error: err.Error()} }
-	if isJobTool(tool) || tool == topui.StopTool {
+	if isJobTool(tool) || isFailureTool(tool) || tool == topui.StopTool {
 		if o := req.Context.Origin; o != plugins.OriginTap && o != plugins.OriginCLI {
 			return fail(errors.New(plugins.OriginRefusal(tool, o)))
 		}
@@ -185,6 +196,13 @@ func (p topPlugin) call(ctx context.Context, tool string, req plugins.CallReques
 			return fail(err)
 		}
 		return plugins.CallResult{OK: true, Content: content, Changed: []string{"jobs", topui.JobView, "running"}, NextTickSeconds: topPluginBusyTick}
+	}
+	if isFailureTool(tool) {
+		content, err := p.callFailure(ctx, tool, req.Args)
+		if err != nil {
+			return fail(err)
+		}
+		return plugins.CallResult{OK: true, Content: content, Changed: failureChanges, NextTickSeconds: topPluginBusyTick}
 	}
 	s, err := p.snapshot(ctx)
 	if err != nil {
@@ -239,7 +257,7 @@ func refreshResult(s top.Snapshot, all bool) plugins.CallResult {
 	r.Changed = []string{"running"}
 	for _, j := range s.Jobs {
 		if j.Running {
-			r.Changed = append(r.Changed, "jobs", topui.JobView)
+			r.Changed = append(r.Changed, "jobs", topui.JobView, "failures", topui.FailureView)
 			break
 		}
 	}

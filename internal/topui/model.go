@@ -1,7 +1,9 @@
 // Package topui is the screen of `conduit top` (docs/top.md): htop for the
 // gateway. It draws internal/top snapshots, and asks for the stop of a turn
-// and for changes to the scheduled jobs (jobs.go, jobform.go), the core files
-// (edit.go) and the providers and aliases (extra.go, fieldform.go). The command reads over the gateway's control socket; the
+// and for changes to the scheduled jobs (jobs.go, jobform.go) and their
+// failures (failures.go), the core files
+// (edit.go), the providers and aliases (extra.go, fieldform.go), the skills
+// (skills.go) and what is wrong with a service or plugin (health.go). The command reads over the gateway's control socket; the
 // gateway's own terminal (/top over SSH) reads in process.
 package topui
 
@@ -25,11 +27,18 @@ type Source interface {
 	Stop(ctx context.Context, session, turn string) (subAgents int, err error)
 	// Job does one thing to a scheduled job and returns it as it is then.
 	Job(ctx context.Context, req top.JobRequest) (top.Job, error)
+	// Failure does one thing to a failure of a job and returns it.
+	Failure(ctx context.Context, req top.FailureRequest) (top.JobFailure, error)
 	// File does one thing about the core markdown files: the list, or the
 	// one file it is about.
 	File(ctx context.Context, req top.FileRequest) ([]top.File, error)
 	// AI does the same for the model providers and aliases.
 	AI(ctx context.Context, req top.AIRequest) ([]top.AIEntry, error)
+	// Skill does the same for the skills.
+	Skill(ctx context.Context, req top.SkillRequest) ([]top.Skill, error)
+	// Fix does one of the fixes offered for a service or a plugin. One
+	// that takes long is answered while it still runs.
+	Fix(ctx context.Context, req top.FixRequest) (top.FixResult, error)
 }
 
 // Options set up a screen.
@@ -67,6 +76,8 @@ const (
 	viewJobs
 	viewFiles
 	viewAI
+	viewFailed
+	viewSkills
 	viewCount
 )
 
@@ -104,36 +115,43 @@ type Model struct {
 	p    *painter
 	w, h int
 
-	snap    top.Snapshot
-	have    bool
-	at      time.Time // of snap, by this side's clock
-	err     error
-	round   int
-	asking  bool
-	paused  bool
-	done    bool
-	view    int
-	lists   [viewCount]listState
-	flat    bool
-	filter  string
-	typing  bool
-	box     boxKind
-	boxID   string
-	stop    *stopAsk
-	jobAsk  *jobAsk
-	form    *jobForm
-	files   []top.File
-	filesAt fetched
-	file    *fileEdit
-	ai      []top.AIEntry
-	aiAt    fetched
-	aiForm  *fieldForm
-	aiAsk   *top.AIEntry
-	whole   top.Job // the job in the detail box with all of its prompt
-	note    string
-	noteBad bool
-	noteEnd time.Time
-	now     func() time.Time
+	snap     top.Snapshot
+	have     bool
+	at       time.Time // of snap, by this side's clock
+	err      error
+	round    int
+	asking   bool
+	paused   bool
+	done     bool
+	view     int
+	lists    [viewCount]listState
+	flat     bool
+	filter   string
+	typing   bool
+	box      boxKind
+	boxID    string
+	stop     *stopAsk
+	jobAsk   *jobAsk
+	form     *jobForm
+	files    []top.File
+	filesAt  fetched
+	file     *fileEdit
+	ai       []top.AIEntry
+	aiAt     fetched
+	aiForm   *fieldForm
+	skills   []top.Skill
+	skillsAt fetched
+	skillAsk *skillAsk
+	fixAsk   *fixAsk
+	scroll   int // of the open service or plugin
+	aiAsk    *top.AIEntry
+	whole    top.Job        // the job in the detail box with all of its prompt
+	failure  top.JobFailure // the failure in the detail box, whole
+	noteForm *noteForm
+	note     string
+	noteBad  bool
+	noteEnd  time.Time
+	now      func() time.Time
 }
 
 // New returns a screen; a nil renderer is the default one.
@@ -189,7 +207,7 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 			return m, nil
 		}
 		m.round++
-		return m, tea.Batch(m.tick(), m.extra())
+		return m, tea.Batch(m.tick(), m.extra(), m.followFailure())
 	case tickMsg:
 		if msg.round != m.round || m.paused || m.asking || m.done {
 			return m, nil
@@ -207,6 +225,8 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 		}
 	case jobMsg:
 		return m.jobDone(msg)
+	case failureMsg:
+		return m.failureDone(msg), nil
 	case filesMsg:
 		if msg.req.Action != top.EditList {
 			m.filesAt.stale = msg.req.Action == top.EditSave
@@ -221,6 +241,11 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 	case aiMsg:
 		m = m.aiDone(msg)
 		return m, m.extra()
+	case skillMsg:
+		m, cmd := m.skillDone(msg)
+		return m, tea.Batch(cmd, m.extra())
+	case fixMsg:
+		return m.fixDone(msg), nil
 	case tea.KeyMsg:
 		next, cmd := m.key(msg)
 		return next, tea.Batch(cmd, next.extra())
@@ -243,11 +268,20 @@ func (m Model) key(k tea.KeyMsg) (Model, tea.Cmd) {
 	if m.form != nil {
 		return m.formKey(k)
 	}
+	if m.noteForm != nil {
+		return m.noteKey(k)
+	}
 	if m.file != nil {
 		return m.fileKey(k)
 	}
 	if m.aiAsk != nil {
 		return m.aiAskKey(s)
+	}
+	if m.skillAsk != nil {
+		return m.skillAskKey(s)
+	}
+	if m.fixAsk != nil {
+		return m.fixAskKey(s)
 	}
 	if m.aiForm != nil {
 		return m.aiFormKey(k)
@@ -260,6 +294,16 @@ func (m Model) key(k tea.KeyMsg) (Model, tea.Cmd) {
 			return next, cmd
 		}
 	}
+	if m.view == viewSkills && m.box == boxNone {
+		if next, cmd, ok := m.skillKey(s); ok {
+			return next, cmd
+		}
+	}
+	if (m.view == viewServices || m.view == viewPlugins) && m.box != boxHelp {
+		if next, cmd, ok := m.healthKey(s); ok {
+			return next, cmd
+		}
+	}
 	if m.view == viewAI && m.box != boxHelp {
 		if next, cmd, ok := m.aiKey(s); ok {
 			return next, cmd
@@ -267,6 +311,11 @@ func (m Model) key(k tea.KeyMsg) (Model, tea.Cmd) {
 	}
 	if m.view == viewJobs && m.box != boxHelp {
 		if next, cmd, ok := m.jobKey(s); ok {
+			return next, cmd
+		}
+	}
+	if m.view == viewFailed && m.box != boxHelp {
+		if next, cmd, ok := m.failureKey(s); ok {
 			return next, cmd
 		}
 	}
@@ -289,8 +338,10 @@ func (m Model) key(k tea.KeyMsg) (Model, tea.Cmd) {
 			m.done = true
 		}
 		m.filter = ""
-	case "1", "2", "3", "4", "5", "6", "7", "8":
+	case "1", "2", "3", "4", "5", "6", "7", "8", "9":
 		m.view = int(s[0] - '1')
+	case "0":
+		m.view = viewSkills
 	case "tab", "right", "l":
 		m.view = (m.view + 1) % viewCount
 	case "shift+tab", "left", "h":
@@ -332,10 +383,14 @@ func (m Model) key(k tea.KeyMsg) (Model, tea.Cmd) {
 		}
 	case "enter":
 		if r, _, ok := m.selected(); ok {
-			m.box, m.boxID = boxDetail, r.id
+			m.box, m.boxID, m.scroll = boxDetail, r.id, 0
 			if m.view == viewJobs {
 				m.whole = top.Job{}
 				return m, m.askJob(top.JobRequest{ID: r.id, Action: top.JobGet}, "", false)
+			}
+			if m.view == viewFailed {
+				m.failure = top.JobFailure{}
+				return m, m.askFailure(top.FailureRequest{ID: r.id, Action: top.FailureGet}, "")
 			}
 		}
 	case "?", "f1":

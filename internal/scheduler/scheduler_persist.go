@@ -201,6 +201,7 @@ func (s *Scheduler) reloadFromData(data []byte, hash [32]byte) error {
 				s.cron.Remove(job.entryID)
 			}
 			delete(s.jobs, id)
+			s.failures.settle(id, ByRemoval, time.Now())
 			removed++
 		}
 	}

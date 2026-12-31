@@ -1,0 +1,32 @@
+ conduit top  gateway  v0.48.0  up 3d 04:12                                                    18:42:07  every 1s  live
+            ┌── Job A  open ───────────────────────────────────────────────────────────────────────────────┐
+ CPU   [||||│                                                                                              │peak 148.0]
+ Mem   [||||│  Cause       network                                                                         │ 1 waiting]
+ Disk  [||||│  Error       AI execution failed: dial tcp 192.0.2.10:8000: connect: connection refused      │   71G/96G]
+ Conduit 214│  Repair      A server could not be reached or broke off. Look whether it runs (Models,       │
+ Load    0.8│              Services), then retry.                                                          │ calls, 1h
+            │  Failed      2 times, first Thu Dec 31 07:42, last Fri Jan 1 07:42                           │
+  1 Turns 7 │  Runs        a turn of the agent, with a model                                               │   0 Skills
+ JOB        │  Job         job-a                                                                           │
+ To repair ─│                                                                                              │───────────
+ Job A      │  Failed runs                                                                           Took  │.2.10:8000…
+ Water the p│  Fri Jan 1 07:42   AI execution failed: dial tcp 192.0.2.10:8000: connect: conne…       94s  │equests
+ Copy to Acm│  Thu Dec 31 07:42  AI execution failed: dial tcp 192.0.2.10:8000: connect: conne…      3.0s  │ rsync: mk…
+ Resolved ──│                                                                                              │───────────
+ REM        │                                                                                              │opped
+            │                                                                                              │
+            │                                                                                              │
+            │                                                                                              │
+            │                                                                                              │
+            │                                                                                              │
+            │                                                                                              │
+            │                                                                                              │
+            │                                                                                              │
+            │                                                                                              │
+            │                                                                                              │
+            │                                                                                              │
+            │                                                                                              │
+            │                                                                                              │
+            └──────────────────────────────────────────────────────────────────────────────────────────────┘
+ One row for each error of a job. A run that succeeds resolves it; the same error later opens it again.
+ Esc  Back  n  Retry now  e  Edit job  v  Seen  w  Note  r  Resolve

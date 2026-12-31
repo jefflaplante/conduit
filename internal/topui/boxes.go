@@ -97,6 +97,23 @@ func (m Model) detail(g *grid) {
 			}
 		}
 	}
+	if m.view == viewFailed {
+		for _, f := range m.snap.Failures {
+			if f.ID == m.boxID {
+				g.dim()
+				m.failureBox(g, f)
+				return
+			}
+		}
+		g.dim()
+		y, x, _ := g.frame(60, 5, "Failure", bold(cWhite), bgBox)
+		g.put(y, x, "It is not there any more.", fg(cText))
+		return
+	}
+	if m.view == viewServices || m.view == viewPlugins {
+		m.healthBox(g)
+		return
+	}
 	title, list := m.boxID, []fact{{"", "It is not there any more."}}
 	switch m.view {
 	case viewProcs:
@@ -124,17 +141,6 @@ func (m Model) detail(g *grid) {
 				}
 			}
 		}
-	case viewPlugins:
-		for _, p := range m.snap.Plugins {
-			if p.Name == m.boxID {
-				list = []fact{{"State", p.State}, {"Detail", p.Detail}, {"Version", p.Version}, {"Offers", plural(p.Tools, "tool", "tools") + ", " + plural(p.Tiles, "tile", "tiles")},
-					{"Runs", fmt.Sprintf("%s since the gateway started, %s failed", count(p.Runs.Runs), count(p.Runs.Errors))}, {"Last run", ago(m.snap.Time, p.Runs.LastAt)},
-					{"Took", secs(p.Runs.LastSeconds)}, {"P95", secs(p.Runs.SlowSeconds)}}
-				if p.Every > 0 {
-					list = append(list, fact{"Timer", fmt.Sprintf("every %d s", p.Every)})
-				}
-			}
-		}
 	case viewAI:
 		if e, ok := m.chosenAI(); ok {
 			title = e.Name
@@ -151,12 +157,6 @@ func (m Model) detail(g *grid) {
 				lim = count(e.Limit) + " calls"
 			}
 			list = []fact{{"Type", e.Type}, {"Model", e.Model}, {"Address", e.Address}, {"API key", e.Key}, {"At a time", lim}, {"State", st}, {"Problem", e.Problem}, {"Note", e.Note}}
-		}
-	case viewServices:
-		for _, s := range m.snap.Services {
-			if s.Name == m.boxID {
-				list = []fact{{"State", s.State}, {"Detail", s.Detail}}
-			}
 		}
 	}
 	g.dim()
@@ -284,7 +284,7 @@ func (m Model) stopBox(g *grid) {
 }
 
 var helpText = [][2]string{
-	{"1 to 8, Tab", "choose a view"},
+	{"0 to 9, Tab", "choose a view"},
 	{"↑ ↓ PgUp PgDn", "move; Home and End go to the ends"},
 	{"Enter", "everything about the row"},
 	{"/", "show only rows that hold a text; Esc clears it"},
@@ -294,9 +294,12 @@ var helpText = [][2]string{
 	{"x", "stop a turn, after a question; its sub-agents stop with it; or a job's run"},
 	{"e r m", "Jobs: change a job, its schedule, its model"},
 	{"a", "Jobs: add a job, with help for its schedule"},
-	{"Enter e", "Files: read a core file, change it"},
+	{"Enter e", "Files, Skills: read the text, change it"},
+	{"a d m u", "Skills: add, remove, share with members, stop sharing"},
 	{"e a n d", "AI: change, add an alias, add a provider, remove"},
+	{"f, Enter 1-9", "Services, Plugins: do what is offered about a problem"},
 	{"o n d", "Jobs: pause or resume, run now, remove after a question"},
+	{"n e v w r", "Failed: retry now, edit the job, seen, note, resolve or open again"},
 	{"p", "hold the screen still"},
 	{"q", "leave"},
 	{"", ""},

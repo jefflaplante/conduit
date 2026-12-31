@@ -41,12 +41,17 @@ func (h *homeEntities) noteSourceMessage(topic string) {
 
 // homeCheck is the check, or false when home devices are off.
 func (g *Gateway) homeCheck(now time.Time) (hoststat.Check, bool) {
+	c, _, _, ok := g.homeProblems(now)
+	return c, ok
+}
+
+// homeProblems is the check with what is behind it, one line each.
+func (g *Gateway) homeProblems(now time.Time) (c hoststat.Check, crit, warn []string, ok bool) {
 	h := g.homeEntities
 	if h == nil {
-		return hoststat.Check{}, false
+		return hoststat.Check{}, nil, nil, false
 	}
 	st := g.HomeStatus()
-	var crit, warn []string
 	if h.usesMQTT && !st.Connected {
 		crit = append(crit, "MQTT broker disconnected")
 	}
@@ -72,11 +77,11 @@ func (g *Gateway) homeCheck(now time.Time) (hoststat.Check, bool) {
 		crit, warn = append(crit, f.crit...), append(warn, f.warn...)
 		haDetail = f.detail
 	}
-	c := hoststat.Check{Name: "home", State: hoststat.OK}
+	c = hoststat.Check{Name: "home", State: hoststat.OK}
 	reasons := warn
 	switch {
 	case len(crit) > 0:
-		c.State, reasons = hoststat.Crit, append(crit, warn...)
+		c.State, reasons = hoststat.Crit, append(append([]string(nil), crit...), warn...)
 	case len(warn) > 0:
 		c.State = hoststat.Warn
 	}
@@ -100,5 +105,5 @@ func (g *Gateway) homeCheck(now time.Time) (hoststat.Check, bool) {
 		parts = append(parts, haDetail)
 	}
 	c.Detail = strings.Join(parts, "; ")
-	return c, true
+	return c, crit, warn, true
 }

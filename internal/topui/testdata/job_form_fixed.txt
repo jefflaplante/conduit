@@ -6,7 +6,7 @@
  Conduit 214│             …                                                                                │
  Load    0.8│                                                                                              │ calls, 1h
             │  Model      the default                                                                      │
-  1 Turns 7 │  Prompt                                                                                      │
+  1 Turns 7 │  Prompt                                                                                      │   0 Skills
  JOB        │  Collect the news of the day and write a short summary of what matters to a person who       │DEL
  system-tile│  runs servers for a living.                                                                  │fault
  Job A      │                                                                                              │st

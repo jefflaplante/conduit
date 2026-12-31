@@ -1,0 +1,24 @@
+ conduit top  gateway  up 3d 04:12                               18:42:07  live
+ CPU   [|||||||                  23.1%]  Tok/s [|||||||||||||||||||||    102.0]
+ Mem   [||||||||||||          5.9G/16G]  Slots [||||||||||||||| 4/4  1 waiting]
+ Self  [||                    214M+77M]  Model [|||||||||||||||||||||| 71G/96G]
+ ▇▇▆▆▅▄▄▃▂▂▁▁   ▁▁▂▂▃▄▄▅▆▆▇▇█████▇▇▆▅▅▄▃▂▂▁▁▁  ▁▁▁▂▃▃▄▅▅▆▇▇█████▇▇▆▆▅▄▃▃▂▁▁▁
+ ██████████████████████████████████████████████████████████████████████████████
+
+  1   2   3   4   5 Svcs   6   7   8   9   0
+ SERVICE         STATE   DETAIL
+ home            warn    no device list yet
+ telegram        ok      online
+ scheduler       ok      14 jobs, next mail-triage at 18:43:00
+ search          ok      by words
+
+
+
+
+
+
+
+
+
+
+ 0-9  View  Enter  Details  f  Connect to the MQTT b…  s S  Sort  ?  Help  q  Qu

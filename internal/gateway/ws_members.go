@@ -76,6 +76,7 @@ func (g *Gateway) describePrincipal(client *Client, info *protocol.GatewayInfo) 
 	}
 	pi := &protocol.PrincipalInfo{ID: p.ID, Kind: string(p.Kind)}
 	memory, sharing, home, reminders, photos := false, false, false, false, false
+	var shared []principal.SkillInfo
 	if m, err := g.members.Lookup(p.ID); err == nil {
 		pi.DisplayName = m.DisplayName
 		memory = m.MemoryOn()
@@ -83,6 +84,7 @@ func (g *Gateway) describePrincipal(client *Client, info *protocol.GatewayInfo) 
 		home = m.HomeOn()
 		reminders = m.RemindersOn()
 		photos = photosOn(m) && g.photosFor(p)
+		shared = g.memberSkillList(m)
 	}
 	info.Principal = pi
 	// Members have no owner features; the household space and relay
@@ -97,16 +99,16 @@ func (g *Gateway) describePrincipal(client *Client, info *protocol.GatewayInfo) 
 	// devices (member_plugins_device.go).
 	info.Plugins = g.memberPlugins.devicePlugins(p.ID)
 	// Counts describe what this connection can use, not the owner's setup.
-	info.ToolCount = g.memberToolCount(p, memory, sharing, home, reminders, photos)
-	info.SkillCount = 0
+	info.ToolCount = g.memberToolCount(p, memory, sharing, home, reminders, photos, shared)
+	info.SkillCount = len(shared)
 }
 
 // memberToolCount is how many tools member p can use: the member
-// allowlist, narrowed to the enabled tools and to memory, sharing, home,
-// reminders and photos on or off.
-func (g *Gateway) memberToolCount(p principal.Principal, memory, sharing, home, reminders, photos bool) int {
+// allowlist, narrowed to the enabled tools, to memory, sharing, home,
+// reminders and photos on or off, and to the skills shared with them.
+func (g *Gateway) memberToolCount(p principal.Principal, memory, sharing, home, reminders, photos bool, shared []principal.SkillInfo) int {
 	ctx := principal.WithHome(principal.WithSharing(principal.WithMemory(principal.With(context.Background(), p), memory), sharing), home)
-	ctx = principal.WithPhotos(principal.WithReminders(ctx, reminders), photos)
+	ctx = principal.WithSkills(principal.WithPhotos(principal.WithReminders(ctx, reminders), photos), shared)
 	if g.tools == nil {
 		n := 0
 		for _, name := range principal.MemberTools() {

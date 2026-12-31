@@ -86,7 +86,8 @@ plugins, cameras or reminders.
 |---|---|---|
 | `Bash`, `Read`, `Write`, `Edit`, `Find`, `Glob`, `Code` | Yours | They reach your files as the server's user |
 | `Ssh`, `Kubernetes`, `Datadog`, `PagerDuty`, `Sre`, `UniFi` | Yours | Your systems and your credentials |
-| Skills, `Chain` | Yours | They run your programs and tools |
+| Skills | The instructions of those you share | `m` in the Skills view of `conduit top` (top.md, "Skills"). Scripts and actions stay yours: they run your programs |
+| `Chain` | Yours | It runs your tools |
 | Sub-agents (`SessionsSpawn` and the like) | Yours | Several turns at once; a member has one at a time so that nobody holds the model server |
 | `Gateway`, `/config`, `conduit` commands, the tool policy | Yours | The gateway's settings |
 | `Context`, `DebugLog`, status and housekeeping pages | Yours | They show the server and everyone's use of it |

@@ -54,11 +54,16 @@ func TestTilesAreValidScenes(t *testing.T) {
 		odd.Jobs[i].Name = strings.Repeat("name\n", 80)
 		odd.Jobs[i].Prompt, odd.Jobs[i].Clipped = strings.Repeat("ünï \x00{{form.x}}", 2000), false
 	}
+	odd.Failures = append([]top.JobFailure(nil), full.Failures...)
+	for i := range odd.Failures {
+		odd.Failures[i].Error = strings.Repeat("ünï \x00{{form.x}}\n", 400)
+		odd.Failures[i].Note, odd.Failures[i].Name = odd.Failures[i].Error, odd.Failures[i].Error
+	}
 	for what, s := range map[string]top.Snapshot{"full": full, "empty": {Time: time.Now()}, "private": private, "odd": odd} {
 		out := map[string]any{}
 		for _, v := range TileViews {
 			t.Run(what+"/"+v.Name, func(t *testing.T) {
-				tile, n := drawn(t, v.Name, map[string]any{"turn": id, "job": "job-a"}, s)
+				tile, n := drawn(t, v.Name, map[string]any{"turn": id, "job": "job-a", "failure": "0a11b2c3"}, s)
 				out[v.Name] = map[string]any{"title": tile.Title, "detail": tile.Detail, "column": tile.Column, "root": n}
 			})
 		}

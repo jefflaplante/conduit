@@ -1,0 +1,32 @@
+ conduit top  gateway  v0.48.0  up 3d 04:12                                                    18:42:07  every 1s  live
+
+ CPU   [|||||||||||                      23.1% of 8 cores]    Tok/s [||||||||||||||||||||||||||||||| 102.0  peak 148.0]
+ Mem   [|||||||||||||||||||                      5.9G/16G]    Slots [|||||||||||||||||||||||||||||||||| 4/4  1 waiting]
+ Disk  [|||||||||||||                            61G/234G]    Model [||||||||||||||||||||||||||||||||||||      71G/96G]
+ Conduit 214M resident, +77M in 4 child processes             First token 0.9s p50  4.1s p95
+ Load    0.84 0.71 0.66   Clients 5                           Cache       91% of input, 1h   Errors 2 of 218 calls, 1h
+          ┌── Plugin radar ──────────────────────────────────────────────────────────────────────────────────┐
+  1 Turns │                                                                                                  │ 0 Skills
+ PLUGIN   │  State         error since 16:42:07                                                              │
+ health   │                                                                                                  │
+ music    │  Problem       It did not load: the manifest is not JSON                                         │
+ old      │  To do         `conduit plugins describe radar` runs the same check in a shell.                  │
+ radar    │                                                                                                  │JSON
+          │  Press 1       Load the plugins again                                                            │
+          │  Press 2       Switch it off (asks first)                                                        │
+          │  Last try      Load the plugins again: failed at 18:41:07. 3 loaded, 1 not: radar: the manifest  │
+          │                is not JSON                                                                       │
+          │                                                                                                  │
+          │  Program       /opt/acme/radar conduit                                                           │
+          │  Time limit    30s for one call                                                                  │
+          │  Env           RADAR_KEY (names only)                                                            │
+          │                                                                                                  │
+          └──────────────────────────────────────────────────────────────────────────────────────────────────┘
+
+
+
+
+
+
+ RUNS counts the plugin's program starts since the gateway started. Enter says what is wrong and what can be done.
+ Esc  Back  ↑ ↓  Scroll  1-2  Do it

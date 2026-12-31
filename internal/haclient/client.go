@@ -244,11 +244,13 @@ func (c *Client) Health() Health {
 // and polls GET /api/states every 30 s so entities are not blind. It
 // returns nil when ctx is done (after every goroutine it started has
 // exited) and ErrAuthInvalid when the token is rejected. Run may be called
-// once.
+// again once it has returned: a person asked for another attempt.
 func (c *Client) Run(ctx context.Context, sink Sink) error {
 	if !c.running.CompareAndSwap(false, true) {
 		return errors.New("home_assistant: Run called twice")
 	}
+	defer c.running.Store(false)
+	c.authInvalid.Store(false)
 	ctx, cancel := context.WithCancel(ctx)
 	var wg sync.WaitGroup
 	wg.Add(1)

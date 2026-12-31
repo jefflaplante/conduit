@@ -2,7 +2,7 @@
  CPU   [|||||          23.1%]  Tok/s [|||||||||||||| 102.0]
  Mem   [||||||||    5.9G/16G]  Slots [||||| 4/4  1 waiting]
  Self  [||          214M+77M]  Model [|||||||||||| 71G/96G]
-  1 Turns   2   3   4   5   6   7   8
+  1 Turns   2   3   4   5   6   7   8   9   0
  SESSION          STATE         TOK/S   CTX     TIME  REQUES
  system-tile      TOOL Bash             11%     0:07  Refre…
  Garden plan      WAIT slot                     0:03  Add t…
@@ -11,4 +11,4 @@
  Main             done           43.9   18%     0:31  How l…
  Telegram         failed                        2:00  Summa…
 
- 1-8  View  s S  Sort  Enter  Details  x  Stop  ?  Help  q
+ 0-9  View  s S  Sort  Enter  Details  x  Stop  ?  Help  q

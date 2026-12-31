@@ -55,6 +55,14 @@ type MemberView struct {
 	Reminders ReminderService
 	// Photos are the pictures the member sent (nil: none for this account).
 	Photos PhotoService
+	// Skills are the ones the owner shares (nil: none for this account).
+	Skills SkillService
+}
+
+// SkillService reads the skills the owner shares with a member.
+type SkillService interface {
+	// Skill returns the instructions of the skill called name.
+	Skill(ctx context.Context, name string) (string, error)
 }
 
 // PhotoService reads the pictures one member sent.
@@ -144,6 +152,7 @@ func (s *ToolServices) For(p principal.Principal) *ToolServices {
 	out.MemberMeaning = v.Meaning
 	out.Reminders = v.Reminders
 	out.Photos = v.Photos
+	out.Skills = v.Skills
 	return out
 }
 

@@ -29,7 +29,7 @@ func (m Model) body(g *grid, y, end int) {
 			m.servers(g, y+use+1, end)
 		}
 		h = use
-	case viewFiles, viewAI:
+	case viewFiles, viewAI, viewSkills:
 		if t, bad := m.extraState(); t != "" {
 			k := fg(cMuted)
 			if bad {
@@ -550,7 +550,16 @@ func (m Model) pluginRows() []row {
 	return out
 }
 
-var serviceCols = []col{{title: "SERVICE", w: 14}, {title: "STATE", w: 6}, {title: "DETAIL", w: 20, flex: 1}}
+var serviceCols = []col{{title: "SERVICE", w: 14}, {title: "STATE", w: 6}, {title: "DETAIL", w: 20, flex: 1}, {title: "F DOES", w: 34}}
+
+// firstFix is what f does on a row of the list.
+func firstFix(h top.Health) string {
+	if h.Last != nil && h.Last.State == top.FixRunning {
+		return h.Last.Label + "…"
+	}
+	f, _ := h.Help()
+	return f.Label
+}
 
 func (m Model) serviceRows() []row {
 	list := append([]top.Service(nil), m.snap.Services...)
@@ -565,7 +574,7 @@ func (m Model) serviceRows() []row {
 	out := make([]row, 0, len(list))
 	for _, s := range list {
 		out = append(out, row{id: s.Name, find: s.Name + " " + s.State + " " + s.Detail,
-			cells: []part{{s.Name, fg(cText)}, {s.State, stateInk(s.State)}, {s.Detail, fg(cText)}}})
+			cells: []part{{s.Name, fg(cText)}, {s.State, stateInk(s.State)}, {s.Detail, fg(cText)}, {firstFix(s.Health), fg(cMain)}}})
 	}
 	return out
 }

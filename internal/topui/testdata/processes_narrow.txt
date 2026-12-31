@@ -5,7 +5,7 @@
  ▇▇▆▆▅▄▄▃▂▂▁▁   ▁▁▂▂▃▄▄▅▆▆▇▇█████▇▇▆▅▅▄▃▂▂▁▁▁  ▁▁▁▂▃▃▄▅▅▆▇▇█████▇▇▆▆▅▄▃▃▂▁▁▁
  ██████████████████████████████████████████████████████████████████████████████
 
-  1 Turns   2 Procs   3 Models   4 Plugins   5 Svcs   6 Jobs   7 Files   8 AI
+  1   2 Procs   3   4   5   6   7   8   9   0
      PID  OWNER              CPU%    RSS  THR   FDS     TIME  COMMAND
     2817  gateway             6.2   214M   19   143  1:52:08  conduit server -…
    48211  Bash, system-ti…    0.1   2.0M    1     4     0:00  ├─ sh -c ./bin/s…
@@ -21,4 +21,4 @@
 
 
 
- 1-8  View  s S  Sort  Enter  Details  x  Stop  ?  Help  q  Quit
+ 0-9  View  s S  Sort  Enter  Details  x  Stop  ?  Help  q  Quit

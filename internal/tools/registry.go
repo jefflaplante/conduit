@@ -202,6 +202,8 @@ func (r *Registry) registerAllTools() {
 		core.NewNotesTool(r.services),
 		// A member's reminders and scheduled tasks (member-only).
 		scheduling.NewRemindersTool(r.services),
+		// What a member reads of the skills the owner shares (member-only).
+		core.NewSkillTool(r.services),
 		// The household space and messages between people (phase 3):
 		// the owner's only once the household has members, a member's
 		// with sharing on; never the system's.

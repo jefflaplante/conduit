@@ -392,7 +392,8 @@ Schedule recurring tasks and reminders, and manage heartbeat jobs.
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
-| `action` | string | Yes | `schedule`, `list`, `cancel`, `run`, `enable`, `disable`, `status`, `heartbeat_list`, `heartbeat_enable`, `heartbeat_disable`, `heartbeat_status` |
+| `action` | string | Yes | `schedule`, `list`, `cancel`, `run`, `enable`, `disable`, `status`, `failures`, `resolve_failure`, `heartbeat_list`, `heartbeat_enable`, `heartbeat_disable`, `heartbeat_status` |
+| `failureId`, `note` | string | Conditional | For `resolve_failure`: an id from `failures`, and what was done |
 | `schedule` | string | Conditional | Cron expression (for `schedule`, unless `delayMinutes` is given). May start with `CRON_TZ=<zone> ` |
 | `delayMinutes` | int | No | Run once in N minutes instead of on a cron expression |
 | `command` | string | Conditional | Go jobs: the AI prompt. System jobs: the shell command |

@@ -6,7 +6,7 @@
  Conduit 214│  Schedule   weekdays 7:30                                                                    │
  Load    0.8│             as cron: 30 7 * * 1-5                                                            │ calls, 1h
             │             minute        30              30                                                 │
-  1 Turns 7 │             hour          7               7                                                  │
+  1 Turns 7 │             hour          7               7                                                  │   0 Skills
  JOB        │             day of month  *               every day                                          │DEL
  system-tile│             month         *               every month                                        │fault
  Job A      │             weekday       1-5             Monday to Friday                                   │st

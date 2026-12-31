@@ -49,11 +49,17 @@ func (m Model) draw() *grid {
 		m.jobAskBox(g)
 	case m.form != nil:
 		m.formBox(g)
+	case m.noteForm != nil:
+		m.noteBox(g)
 	case m.file != nil:
 		m.fileBox(g)
 		if m.note != "" && m.now().Before(m.noteEnd) {
 			m.noteLine(g) // not dimmed
 		}
+	case m.skillAsk != nil:
+		m.yesNo(g, m.skillAsk.title, m.skillAsk.lines, m.skillAsk.yes)
+	case m.fixAsk != nil:
+		m.yesNo(g, m.fixAsk.fix.Label+"?", []string{m.fixAsk.fix.Ask}, "Do it")
 	case m.aiAsk != nil:
 		m.aiAskBox(g)
 	case m.aiForm != nil:
@@ -284,22 +290,25 @@ func (m Model) tabs(g *grid, y int) {
 	if !m.wide() {
 		procs = "Procs"
 	}
-	names := [viewCount]string{"Turns", procs, "Models", "Plugins", "Services", "Jobs", "Files", "AI"}
+	names := [viewCount]string{"Turns", procs, "Models", "Plugins", "Services", "Jobs", "Files", "AI", "Failed", "Skills"}
 	if g.w < 86 {
 		names[viewServices] = "Svcs"
 	}
-	counts := [viewCount]string{count(len(s.Turns)), count(len(s.Procs)), count(len(s.Models)), count(len(s.Plugins)), "", count(len(s.Jobs)), "", ""}
+	counts := [viewCount]string{count(len(s.Turns)), count(len(s.Procs)), count(len(s.Models)), count(len(s.Plugins)), "", count(len(s.Jobs)), "", "", "", ""}
+	if n := s.OpenFailures(); n > 0 {
+		counts[viewFailed] = count(n)
+	}
 	// What does not fit goes: first the counts, then the names of the
 	// views that are not open.
 	texts := [viewCount]string{}
 	for level := range 3 {
 		used := 1
 		for i, n := range names {
-			t := fmt.Sprintf(" %d %s ", i+1, n)
+			t := fmt.Sprintf(" %d %s ", (i+1)%10, n)
 			if level == 0 && counts[i] != "" {
 				t += counts[i] + " "
 			} else if level == 2 && i != m.view {
-				t = fmt.Sprintf(" %d ", i+1)
+				t = fmt.Sprintf(" %d ", (i+1)%10)
 			}
 			texts[i] = t
 			used += textWidth(t) + 1
@@ -314,7 +323,7 @@ func (m Model) tabs(g *grid, y int) {
 		switch {
 		case i == m.view:
 			k = bold(cWhite).on(bgSel)
-		case i == viewServices && m.trouble(), i == viewJobs && m.jobTrouble(), i == viewAI && m.aiTrouble():
+		case i == viewServices && m.trouble(), i == viewPlugins && m.pluginTrouble(), i == viewJobs && m.jobTrouble(), i == viewAI && m.aiTrouble(), i == viewFailed && s.OpenFailures() > 0, i == viewSkills && m.skillTrouble():
 			k = fg(cWarn)
 		}
 		x = g.put(y, x, text, k) + 1
@@ -343,6 +352,16 @@ func (m Model) trouble() bool {
 	return false
 }
 
+// pluginTrouble reports a plugin that does not do what it should.
+func (m Model) pluginTrouble() bool {
+	for _, p := range m.snap.Plugins {
+		if p.State == "warn" || p.State == "error" {
+			return true
+		}
+	}
+	return false
+}
+
 // noteLine shows an answer to a key, or what the view means.
 func (m Model) noteLine(g *grid) {
 	y := g.h - 2
@@ -365,24 +384,32 @@ var hints = [viewCount]string{
 	viewTurns:    "TOK/S is one request's speed now, ~ when worked out from bytes received; on finished rows, the average.",
 	viewProcs:    "Only the gateway and what it started. x stops the turn that a process belongs to.",
 	viewModels:   "NOW adds up the running requests, AVG 1H is one request's speed. LOADED shows memory and the time until it is freed.",
-	viewPlugins:  "RUNS counts the plugin's program starts since the gateway started; LAST and P95 are how long they took.",
-	viewServices: "The gateway's own health checks, read every five seconds.",
+	viewPlugins:  "RUNS counts the plugin's program starts since the gateway started. Enter says what is wrong and what can be done.",
+	viewServices: "The gateway's own checks, read every five seconds. Enter says what is wrong and what can be done; f does the first.",
+	viewFailed:   "One row for each error of a job. A run that succeeds resolves it; the same error later opens it again.",
 	viewFiles:    "What the agent's prompt is built from. TOKENS is a rough figure: a quarter of the bytes.",
 	viewAI:       "RESTART waits for the gateway's next start. LIMIT is how many calls may run at once. Keys show as references.",
+	viewSkills:   "SHARED is what household members can read. OLDER: they have the text from before the last change; m gives them this one.",
 	viewJobs:     "Only a model turn uses a model; the system's crontab starts a cron script. FAIL counts failed runs in a row.",
 }
 
 func (m Model) keyBar(g *grid) {
-	keys := [][2]string{{"1-8", "View"}, {"/", "Filter"}, {"s S", "Sort"}, {"t", "Tree"}, {"Enter", "Details"}, {"x", "Stop turn"}, {"p", "Hold"}, {"?", "Help"}, {"q", "Quit"}}
+	keys := [][2]string{{"0-9", "View"}, {"/", "Filter"}, {"s S", "Sort"}, {"t", "Tree"}, {"Enter", "Details"}, {"x", "Stop turn"}, {"p", "Hold"}, {"?", "Help"}, {"q", "Quit"}}
 	if !m.wide() {
-		keys = [][2]string{{"1-8", "View"}, {"s S", "Sort"}, {"Enter", "Details"}, {"x", "Stop"}, {"?", "Help"}, {"q", "Quit"}}
+		keys = [][2]string{{"0-9", "View"}, {"s S", "Sort"}, {"Enter", "Details"}, {"x", "Stop"}, {"?", "Help"}, {"q", "Quit"}}
 	}
 	if m.view == viewJobs {
 		keys = jobKeys(m.wide(), m.box == boxDetail)
 	}
 	switch m.view {
+	case viewFailed:
+		keys = failureKeys(m.wide(), m.box == boxDetail)
 	case viewFiles:
-		keys = [][2]string{{"Enter", "Read"}, {"e", "Edit"}, {"/", "Filter"}, {"s S", "Sort"}, {"1-8", "View"}, {"?", "Help"}, {"q", "Quit"}}
+		keys = [][2]string{{"Enter", "Read"}, {"e", "Edit"}, {"/", "Filter"}, {"s S", "Sort"}, {"0-9", "View"}, {"?", "Help"}, {"q", "Quit"}}
+	case viewSkills:
+		keys = skillKeys(m.wide())
+	case viewServices, viewPlugins:
+		keys = m.healthKeys()
 	case viewAI:
 		keys = [][2]string{{"Enter", "Details"}, {"e", "Edit"}, {"a", "Add alias"}, {"n", "New provider"}, {"d", "Remove"}, {"s S", "Sort"}, {"?", "Help"}, {"q", "Quit"}}
 		if m.box == boxDetail {
@@ -390,10 +417,16 @@ func (m Model) keyBar(g *grid) {
 		}
 	}
 	switch {
+	case m.noteForm != nil:
+		keys = [][2]string{{"Enter", "Save"}, {"Esc", "Cancel"}}
 	case m.file != nil && m.file.editing:
 		keys = [][2]string{{"Ctrl+S", "Save"}, {"Esc", "Leave"}, {"Ctrl+Z", "Undo"}, {"Ctrl+K", "Cut line's end"}}
 	case m.file != nil:
 		keys = [][2]string{{"e", "Edit"}, {"↑ ↓ PgUp PgDn", "Move"}, {"Esc", "Back"}}
+	case m.skillAsk != nil:
+		keys = [][2]string{{"y", m.skillAsk.yes}, {"n", "Leave it"}}
+	case m.fixAsk != nil:
+		keys = [][2]string{{"y", "Do it"}, {"n", "Leave it"}}
 	case m.aiAsk != nil:
 		keys = [][2]string{{"y", "Remove"}, {"n", "Leave it"}}
 	case m.aiForm != nil:
@@ -421,7 +454,7 @@ func (m Model) keyBar(g *grid) {
 		keys = [][2]string{{"Enter", "Keep filter"}, {"Esc", "Clear"}}
 	case m.box == boxDetail && m.view == viewTurns:
 		keys = [][2]string{{"x", "Stop turn"}, {"Esc", "Back"}}
-	case m.box != boxNone && (m.box == boxHelp || m.view != viewJobs && m.view != viewAI):
+	case m.box != boxNone && (m.box == boxHelp || m.view != viewJobs && m.view != viewAI && m.view != viewFailed && m.view != viewServices && m.view != viewPlugins):
 		keys = [][2]string{{"Esc", "Back"}}
 	}
 	y := g.h - 1

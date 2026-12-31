@@ -32,8 +32,10 @@ import (
 // plugin in, so the agent's shell (same user) asking for it gains nothing
 // it could not have by waiting for a restart. And it answers `conduit
 // top` (top_api.go): a snapshot, the stop of one named turn, the
-// changes to one named job (top_jobs.go), and those to the core files
-// (top_files.go) and the providers and aliases (top_ai.go).
+// changes to one named job (top_jobs.go) or one of its failures
+// (top_failures.go), and those to the core files
+// (top_files.go), the providers and aliases (top_ai.go) and the skills
+// (top_skills.go).
 //
 // Protocol: one JSON line {"op": "..."} in, one JSON line out:
 // {"status": <HTTP status>, "body": <the HTTP endpoint's body>}, then the
@@ -67,9 +69,15 @@ type ControlRequest struct {
 	Turn    string `json:"turn,omitempty"`
 	// Job is what ControlOpTopJob is asked.
 	Job *top.JobRequest `json:"job,omitempty"`
+	// Failure is what ControlOpTopFailure is asked.
+	Failure *top.FailureRequest `json:"failure,omitempty"`
 	// File and AI are what ControlOpTopFile and ControlOpTopAI are asked.
 	File *top.FileRequest `json:"file,omitempty"`
 	AI   *top.AIRequest   `json:"ai,omitempty"`
+	// Skill is what ControlOpTopSkill is asked.
+	Skill *top.SkillRequest `json:"skill,omitempty"`
+	// Fix is what ControlOpTopFix is asked.
+	Fix *top.FixRequest `json:"fix,omitempty"`
 }
 
 // ControlAnswer is what the gateway answers.
@@ -241,7 +249,7 @@ func (g *Gateway) answerControl(c net.Conn) {
 		return
 	}
 	_ = c.SetReadDeadline(time.Time{})
-	// Config and prompt files are the owner's: what the gateway itself
+	// Config, prompt files and skills are the owner's: what the gateway itself
 	// started (the agent's shell, a plugin) does not change them here. The
 	// agent has its own ways to ask, which the owner approves.
 	refuseChild := func() bool {
@@ -271,6 +279,12 @@ func (g *Gateway) answerControl(c net.Conn) {
 		}
 		status, body := g.answerTopJob(*req.Job, "control socket")
 		reply(status, body)
+	case ControlOpTopFailure:
+		if req.Failure == nil {
+			req.Failure = &top.FailureRequest{}
+		}
+		status, body := g.answerTopFailure(*req.Failure, "control socket")
+		reply(status, body)
 	case ControlOpTopFile:
 		if req.File == nil {
 			req.File = &top.FileRequest{}
@@ -288,6 +302,24 @@ func (g *Gateway) answerControl(c net.Conn) {
 			return
 		}
 		status, body := g.answerTopAI(*req.AI, "control socket")
+		reply(status, body)
+	case ControlOpTopSkill:
+		if req.Skill == nil {
+			req.Skill = &top.SkillRequest{}
+		}
+		if req.Skill.Changes() && refuseChild() {
+			return
+		}
+		status, body := g.answerTopSkill(*req.Skill, "control socket")
+		reply(status, body)
+	case ControlOpTopFix:
+		if refuseChild() {
+			return
+		}
+		if req.Fix == nil {
+			req.Fix = &top.FixRequest{}
+		}
+		status, body := g.answerTopFix(*req.Fix, "control socket")
 		reply(status, body)
 	default:
 		reply(http.StatusBadRequest, pluginReloadRefusal{"unknown operation", "unknown_op"})

@@ -193,6 +193,9 @@ func (a *ConduitAgentWithIntegration) BuildSystemPrompt(ctx context.Context, ses
 		if k := ai.MemberPluginsFor(ctx, m).CacheKey(); k != "" {
 			cacheKey += ":pl=" + k
 		}
+		if k := principal.SkillsKey(ctx, m); k != "" {
+			cacheKey += ":sk=" + k
+		}
 	}
 
 	a.mu.RLock()

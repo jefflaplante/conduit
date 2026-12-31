@@ -38,7 +38,9 @@ type Snapshot struct {
 	// what a job's model may be set to by name.
 	Jobs      []Job    `json:"jobs"`
 	JobModels []string `json:"job_models,omitempty"`
-	History   History  `json:"history"`
+	// Failures are what went wrong with them, the open ones first.
+	Failures []JobFailure `json:"job_failures,omitempty"`
+	History  History      `json:"history"`
 }
 
 // Gateway is the running gateway.
@@ -243,13 +245,14 @@ type ServerRequest struct {
 type Plugin struct {
 	Name    string            `json:"name"`
 	Version string            `json:"version,omitempty"`
-	State   string            `json:"state"` // ok, disabled, error
+	State   string            `json:"state"` // ok, warn, disabled, error
 	Detail  string            `json:"detail,omitempty"`
 	Tools   int               `json:"tools"`
 	Tiles   int               `json:"tiles"`
 	Every   int               `json:"tick_seconds,omitempty"`
 	Running bool              `json:"running,omitempty"`
 	Runs    activity.RunStats `json:"runs"`
+	Health
 }
 
 // Service is one part of the gateway with its health.
@@ -257,6 +260,7 @@ type Service struct {
 	Name   string `json:"name"`
 	State  string `json:"state"` // ok, warn, crit, off
 	Detail string `json:"detail,omitempty"`
+	Health
 }
 
 // Database is one database file.
@@ -321,6 +325,9 @@ type Job struct {
 	Runs     int        `json:"runs"`
 	Failures int        `json:"failures,omitempty"` // in a row
 	Error    string     `json:"error,omitempty"`    // of the last run
+	// Unreported: nobody tells the gateway of this script's runs, so there
+	// is no count and no last run.
+	Unreported bool `json:"unreported,omitempty"`
 	// Fixed are the things that cannot be changed or done here: name,
 	// schedule, model, prompt, run, stop. Note says who else has a say.
 	Fixed []string `json:"fixed,omitempty"`
@@ -427,8 +434,8 @@ const (
 	EditList   = "list"
 	EditGet    = "get"
 	EditSave   = "save"
-	EditNew    = "new"    // an AIRequest: the empty form
-	EditRemove = "remove" // an AIRequest
+	EditNew    = "new"    // an AIRequest, a SkillRequest: the empty form
+	EditRemove = "remove" // an AIRequest, a SkillRequest
 )
 
 // FileRequest asks for one thing about the core files. A save names the Rev

@@ -171,6 +171,10 @@ func (m gatewayTurnMembers) MemberPlugins(ctx context.Context, p principal.Princ
 	return m.g.memberPlugins.forTurn(ctx, p)
 }
 
+func (m gatewayTurnMembers) MemberSkills(mem members.Member) []principal.SkillInfo {
+	return m.g.memberSkillList(mem)
+}
+
 func (m gatewayTurnMembers) Audit(e members.Event) { m.g.auditMember(e) }
 
 func (m gatewayTurnMembers) OwnerSharing() bool { return m.g.household.sharingOn(principal.Owner) }

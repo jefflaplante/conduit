@@ -9,7 +9,7 @@
  Output  ▃▄▅│  Model       studio/GLM-Flash                                                                │ s
  tok/s   ███│  Context     38.1k tokens of 200k, 19%                                                       │.0
             │  Tokens      38.1k in (35.0k from the cache), 612 out, 1 finished call                       │
-  1 Turns 7 │  Started     18:41:48                                                                        │
+  1 Turns 7 │  Started     18:41:48                                                                        │   0 Skills
  SESSION    │  Session     s1                                                                              │
  Main       │  Turn        t1                                                                              │backup pl…
  └─ release-│  Sub-agents  release-notes (WRITE, 0:15)                                                     │hanges si…

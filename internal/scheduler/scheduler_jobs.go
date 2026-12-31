@@ -87,6 +87,7 @@ func (s *Scheduler) RemoveJobIf(jobID, rev string) error {
 	}
 
 	delete(s.jobs, jobID)
+	s.failures.settle(jobID, ByRemoval, time.Now())
 	return s.saveJobs()
 }
 

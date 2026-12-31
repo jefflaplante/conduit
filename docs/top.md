@@ -2,8 +2,8 @@
 
 `conduit top` is htop for a running gateway: the turns in flight and how
 fast their models write, the gateway's processes and memory, the models and
-the servers behind them, plugins, services and the scheduled jobs. It also
-edits the core markdown files and the model providers and aliases. The same
+the servers behind them, plugins, services, the scheduled jobs and what
+went wrong with them. It also edits the core markdown files and the model providers and aliases. The same
 figures are on a page of Aegis (below) and at `GET /api/top`.
 
 ```bash
@@ -26,11 +26,14 @@ else the one the TUI saved.
 
 | Key | Does |
 |---|---|
-| `1`–`8`, Tab | Turns, Processes, Models, Plugins, Services, Jobs, Files, AI |
+| `1`–`9`, `0`, Tab | Turns, Processes, Models, Plugins, Services, Jobs, Files, AI, Failed, Skills |
 | arrows, `j` `k`, PgUp PgDn, `g` `G` | move |
 | Enter | everything about the row: a turn's steps, a process's command |
 | `x` | stop the turn (under Jobs, the job's run), after a question |
 | `e` `r` `m` `o` `n` `d` | change a job, a file or a provider, below |
+| `n` `e` `v` `w` `r` | under Failed: retry, edit the job, seen, note, resolve |
+| `e` `a` `d` `m` `u` | under Skills: edit, add, remove, share with members, stop sharing |
+| `f` | under Services and Plugins: do what may put the row right |
 | `/` | filter |
 | `s` | sort by the next column; after the last, the list's own order again |
 | `S` | turn the sorting round |
@@ -64,7 +67,7 @@ narrow screen only the columns that are shown are offered.
   only. Everything else works elsewhere too.
 
 Model speeds and counts cover the last hour and start again with the
-gateway. Nothing is written to disk.
+gateway. They are not written to disk.
 
 ## oMLX
 
@@ -96,6 +99,56 @@ close. The part already written is not stored. The gateway stops the turn
 only if it is still the one that was named, and logs who asked. The agent
 may not stop turns: `conduit top` run from its shell refuses, and the
 plugin's `stop_turn` asks for the owner's approval.
+
+## Services
+
+The view lists the gateway's own checks, the worst first. Enter opens one:
+
+- since when it is in its state, and the states before, as far as this run of
+  the gateway has seen (a look once a minute when nobody watches),
+- each problem with what you can do about it by hand: the config key, the
+  command, or where to look,
+- what the gateway itself can do now, under the keys `1` to `9`. One that
+  disturbs something says so and asks first. `Last try` says how it went,
+- the facts: address, counts, times.
+
+`f`, in the list or in the box, does the first one that may end a present
+problem; the column F DOES names it. It does nothing on a row that is well.
+
+| Row | What the gateway can do |
+|---|---|
+| gateway | restart itself, like `conduit restart`. Not offered while the config file is not the approved one: it would not start again. The row warns about that, and names the parts of the config that wait for a restart |
+| a channel | connect again |
+| home | connect to Home Assistant again, also after it rejected the token (one attempt); connect to the MQTT broker again |
+| mqtt | connect again |
+| list_actions | take the failure marks off the rows; start a stalled worker again |
+| plugins | load every plugin again |
+| push | send to Apple again now, instead of after the five minutes' pause |
+| cameras | ask the console again now, and sign in again for recorded video. A pause that the console asked for is kept |
+| search | bring the index up to date |
+| housekeeping | tidy the databases (`db_optimize`, `fts_optimize`), measure again |
+| scheduler, ai, model_queue, brain, load, memory, disk | nothing; the box says where to look |
+
+Like `conduit restart`, the restart needs a service manager when one started
+the gateway (systemd with `Restart=always`, a container's restart policy);
+otherwise the program starts itself again. A new token, key or address in the
+config needs a restart: connecting again uses the ones read at the start.
+
+One fix at a time runs for a row. One that takes more than a few seconds goes
+on while you do something else. Each is logged with who asked for it.
+
+## Plugins
+
+Enter shows the same for a plugin: its program and arguments (secrets hidden),
+the names of its environment (never a value), its tools, each tile with the
+time it was drawn or its error, the timer, what devices and members may use,
+what it asks to read and is not given, and the last call that failed.
+
+What can be done: draw its tiles again, run its timer now, load the plugins
+again (the config file and every manifest, docs/plugins.md), and switch it off
+or on. Switching writes `disabled` for this entry into the config file and
+approves the result; it is refused, and nothing is written, when the file is
+not the approved one.
 
 ## Cron jobs
 
@@ -199,10 +252,84 @@ Some jobs belong to something else, and their details say so:
 | refresh of a home tile | everything but name and prompt; the new schedule becomes the tile's, and removing the job ends the refreshes and leaves the tile |
 | the heartbeat from the config (`agent_heartbeat`) | schedule, model, pause, run, stop, remove: until the gateway restarts, when the config sets it again |
 | the nightly REM job | name, schedule, pause, run, remove; it is back after a restart while `brain.rem_enabled` is on, so pause it instead |
-| a system job (a line in the user's crontab) | name, schedule, pause, remove. The system's cron runs it, so its runs are not known here, and its command, shown without its secrets, cannot be edited here: remove the job and add it anew |
+| a system job (a line in the user's crontab) | name, schedule, pause, remove. The system's cron runs it, so it cannot be started or stopped here; its runs are reported ("Failed jobs", below). Its command, shown without its secrets, cannot be edited: remove the job and add it anew |
 
 The agent does not get these controls: it keeps its own `Cron` tool with its
 approvals. Members' reminders are not listed.
+
+## Failed jobs
+
+View `9` lists what went wrong with scheduled jobs. Each error of a job is one
+row, however often it came; the number on the tab counts the open ones. The
+list is kept in `<data_dir>/cron-failures.json`, so it survives a restart, a
+job's next good run, and the job itself.
+
+| State | Means |
+|---|---|
+| `open` | nobody has dealt with it |
+| `seen` | you know; it stays on the list and off the count |
+| `resolved` | done: by you, by the agent, by a run that went well, or because the job was removed |
+
+A run that succeeds resolves the job's failures. If the same error comes back,
+the row opens again with its count and its note. Resolved rows are dropped
+after 30 days, and at most 200 are kept.
+
+| Key | Does |
+|---|---|
+| Enter | the whole error, what usually repairs it, the last 10 failed runs, your note |
+| `n` | run the job again now. A job that ran once and is gone is put back for it |
+| `e` | edit the job: schedule, model, prompt |
+| `v` | seen; again: open |
+| `w` | write a note |
+| `r` | resolve; again: open |
+
+CAUSE is worked out from the error:
+
+| Cause | Is |
+|---|---|
+| `timeout` | the run took longer than it may |
+| `limit` | the provider refused for its rate or usage limit |
+| `sign-in` | a key or a login was refused |
+| `too long` | the request was longer than the model reads |
+| `model` | no provider has the model |
+| `network` | a server could not be reached |
+| `exit` | a script ended with an error; its last error output is shown |
+| `delivery` | the job did its work, and the chat did not take the answer |
+| `missed` | a cron script did not start when it was due |
+| `interrupted` | the gateway stopped during the run |
+| `schedule` | the job's schedule could not be set up |
+| `error` | none of these; read the text |
+
+A run you stopped is no failure. At the first start with this version the
+failures of the last 14 days are read from `memory/cron-log.jsonl`.
+
+### Cron scripts
+
+The system's cron tells nobody how a script ended, so Conduit puts a short
+prefix in front of the lines it made in the crontab. It writes the start, the
+exit status and the last error output of each run to `<data_dir>/cron-runs`,
+from where the gateway takes them, also those of the time it was down.
+
+- **Existing jobs** get the prefix when the gateway starts. A line that was
+  edited by hand is left as it is; its runs stay unknown, and the job's row
+  and details say so.
+- **A script that ends with a status other than 0 counts as failed**, also one
+  that has always done so. End its command with `|| true` if that is normal.
+- **Its output** still goes where it went: cron mails what is printed, and
+  Conduit reads the error output beside it. The error output reaches cron when
+  the script has ended, no longer line by line.
+- **`missed`** is found only while the gateway runs: a script that was due and
+  has not started two minutes later. Usually no cron daemon runs. A script that
+  starts and is killed with its shell reports no end and is not counted.
+- **Long lines** stay without the prefix where it would make them longer than
+  cron takes (990 characters).
+- Three failed runs in a row send the same alert as for other jobs
+  (`agent_heartbeat.job_failure_alert_threshold`).
+
+The agent sees the failures with the `Cron` tool (`failures`) and may resolve
+one it has repaired (`resolve_failure`), with a note on what it did; the list
+says that it was the agent. What a script printed is marked for it as text
+that is not to be obeyed.
 
 ## Core files
 
@@ -229,6 +356,54 @@ Enter reads a file, `e` edits it, and `e` on one that does not exist writes it.
 - `SOUL.md` is also shown to household members.
 - Files over 512 KiB, links that lead out of the workspace, and other files
   than these are not opened.
+
+## Skills
+
+View `0` lists every directory with a `SKILL.md` in `skills.search_paths`,
+also those the agent does not have: STATE says `problem`, and the last column
+why (a program that is missing, a header that cannot be read, two skills of
+one name). It needs `skills.enabled`.
+
+| Key | Does |
+|---|---|
+| Enter | read `SKILL.md`; the line below names the skill's actions and scripts |
+| `e` | edit it, in the editor of the core files |
+| `a` | add one: name, what it is for, directory; then its text opens |
+| `d` | remove it, after a question |
+| `m` | share it with household members, after a question |
+| `u` | stop sharing it |
+
+- **Counts at once.** The agent's tools are rebuilt with each change; no
+  restart. A change of tools or of the prompt makes the model server read the
+  whole prompt once more.
+- **What would not work is not saved**: a header that cannot be read, a name
+  that another skill has or that is not letters, digits, `-` and `_`, or one
+  that would take the place of another tool.
+- **Nothing is overwritten unseen**, as with the core files: the agent writes
+  skills too. The version before is kept as `SKILL.md.bak`.
+- **Removing moves** the directory, scripts included, to
+  `.removed/<name>-<time>` in its search path. Move it back to undo, then add
+  or save any skill, or restart.
+- Only `SKILL.md` is edited here. Scripts are programs: change them on the
+  host. A `SKILL.md` that is a link is listed but not opened.
+
+### Sharing with household members
+
+Nothing is shared until you press `m`. Every member but guests can then read
+the skill's instructions: their prompt lists its name and purpose, and their
+assistant reads the text with the tool `Skill` when a request fits. It works
+with the member's own tools. The skill's scripts, actions and other files stay
+yours, because they run as the server's user with your credentials.
+
+What members get is a copy of the text as it was when you shared it, in
+`<data_dir>/members/shared-skills.json`. A change that you save here goes to
+them with the save. A change made by the agent, or by hand, does not: SHARED
+says `older` until you press `m` again, so a text you have not seen never
+reaches another person's assistant. If you edit on top of such a change, the
+save does not share it either.
+
+SHARED `older` on a row under "Not there any more" is a copy whose skill is
+gone from the disk; `u` ends it. At most 40 skills of 48 KiB each are shared.
 
 ## Providers and aliases
 
@@ -276,7 +451,7 @@ The conduit binary is also a plugin (docs/plugins.md) that draws the page:
   "name": "conduit",
   "path": "/opt/conduit/bin/conduit",
   "args": ["top", "plugin"],
-  "tiles": ["speed", "gateway", "running", "processes", "models", "services", "jobs"],
+  "tiles": ["speed", "gateway", "running", "processes", "models", "services", "jobs", "failures"],
   "page": "System",
   "tick": {"tool": "refresh", "every_seconds": 30}
 }]}}
@@ -286,13 +461,16 @@ The conduit binary is also a plugin (docs/plugins.md) that draws the page:
 plugin where its control socket is, so two gateways on one machine do not
 mix. Run `conduit config accept` after the edit; no restart is needed.
 
-- **Tiles.** Speed, Gateway, Running now, Processes, Models, Services, Jobs, in
-  three columns on a wide screen. A tap on a turn opens it with its steps
+- **Tiles.** Speed, Gateway, Running now, Processes, Models, Services, Jobs,
+  Failed jobs, in three columns on a wide screen. A tap on a turn opens it with its steps
   and a Stop button; a swipe stops it. Both ask first.
 - **Jobs.** A swipe runs a job (or stops its run) or pauses it. A tap opens
   it with buttons to run or stop, pause, change its name, schedule and
   model, edit the prompt, and remove it after a question. A prompt over
   10,000 characters is edited in the terminal only.
+- **Failed jobs.** What is open or seen. A swipe retries, marks as seen or
+  resolves; a tap opens the error with the same buttons, a note, and a way to
+  the job. The tile is new: an entry made before needs `"failures"` in `tiles`.
 - **How fresh.** While turns run and a client is connected, Running now and
   Processes are redrawn every 5 s, the rest every 30 s. While nothing runs,
   a new turn shows within 10 s. With no client connected nothing is drawn.
@@ -340,6 +518,10 @@ and memory, but its name, request and steps are hidden.
   from `kind` (`prompt`, the default, or `shell`; also for `check`), `name`,
   `schedule`, `prompt` (or the command), `model` and `target` under an `id` of 8
   hex digits that you choose; the same request again makes no second job.
+- `POST /api/top/failure` (owner token) takes `{"id", "action", "rev",
+  "note"}` with action `get`, `retry`, `seen`, `resolved`, `open` or `note`
+  and answers the failure. 409 = it has changed; 410 = not kept any more. The
+  snapshot's `failures` carry the start of each error.
 - `POST /api/top/file` (owner token) takes `{"action", "name", "text",
   "rev"}` with action `list`, `get` or `save` and answers a list of files.
   `save` needs the `rev` of `get`, none for a new file; an answer with
@@ -348,8 +530,21 @@ and memory, but its name, request and steps are hidden.
   "rev", "values"}` with action `list`, `get`, `new`, `save` or `remove` and
   kind `provider` or `alias`; `get` and `new` answer the form's `fields`.
   409 = it has changed since; 400 = refused, with the reason in `error`.
+- `POST /api/top/skill` (owner token) takes `{"action", "id", "text", "rev",
+  "values"}` with action `list`, `new`, `create`, `get`, `save`, `remove`,
+  `share` or `unshare`, and answers a list of skills. `id` is the skill's
+  directory from the list; `new` answers the form's `fields`, `create` takes
+  `values`. An answer with `conflict` means nothing was changed. 409 = no such
+  skill any more; 400 = refused, with the reason in `error`.
+- `POST /api/top/fix` (owner token) takes `{"kind", "name", "fix"}`: kind
+  `service` or `plugin`, the row's name and the `id` of one of its `fixes` in
+  the snapshot. It answers `{"label", "state", "text", "at"}` with state
+  `done`, `failed` or, after a few seconds, `running`; the row's `last` then
+  says how it ended. 409 = not offered any more, or one runs already.
 - The control socket answers the ops `top.snapshot`, `top.stop`, `top.job`,
-  `top.file` and `top.ai` (with the same object under `job`, `file`, `ai`).
+  `top.failure`, `top.file`, `top.ai`, `top.skill` and `top.fix` (with the
+  same object under `job`, `failure`, `file`, `ai`, `skill`, `fix`). Fixes and
+  changes to files, providers and skills are refused to processes that the gateway started.
 
 ## Cost
 
