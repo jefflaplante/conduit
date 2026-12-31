@@ -37,6 +37,10 @@ type MemoryResult struct {
 	Role       string  `json:"role,omitempty"`
 	Timestamp  string  `json:"timestamp,omitempty"`
 	SearchType string  `json:"search_type,omitempty"` // "fts5", "vector", or "hybrid"
+
+	// The whole passage of a file and the headings above it, by which the
+	// hybrid search knows that both searches found the same one.
+	heading, passage string
 }
 
 func NewMemorySearchTool(services *types.ToolServices, sandboxCfg config.SandboxConfig) *MemorySearchTool {

@@ -3,6 +3,7 @@ package fts
 import (
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func TestChunkMarkdown_BasicHeadings(t *testing.T) {
@@ -146,5 +147,64 @@ Content C.
 		if c.Index != i {
 			t.Errorf("chunk %d has Index=%d, expected %d", i, c.Index, i)
 		}
+	}
+}
+
+func TestChunkMarkdown_CodeBlockLinesAreNoHeadings(t *testing.T) {
+	text := "# Setup\n\nRun this:\n\n```bash\nset -e\n\n# install it\nmake install\n```\n\nDone.\n\n#tag line\n\n## Next\n\nx"
+	chunks := ChunkMarkdown(text, 500)
+	if len(chunks) != 2 {
+		t.Fatalf("got %d chunks: %+v", len(chunks), chunks)
+	}
+	if c := chunks[0]; c.Heading != "# Setup" || !strings.Contains(c.Content, "# install it\nmake install\n```\n\nDone.") || !strings.Contains(c.Content, "#tag line") {
+		t.Errorf("first chunk: %+v", c)
+	}
+	if c := chunks[1]; c.Heading != "# Setup > ## Next" || c.Content != "x" {
+		t.Errorf("second chunk: %+v", c)
+	}
+
+	// Headings after a fence that is never closed are still headings.
+	if got := ChunkMarkdown("# A\n\n```\ncode\n\n# B\n\ntext", 500); len(got) != 2 || got[1].Heading != "# B" {
+		t.Errorf("open fence: %+v", got)
+	}
+}
+
+func TestChunkMarkdown_NoChunkIsOverTheLimit(t *testing.T) {
+	texts := map[string]string{
+		"table":     strings.Repeat("| a b c d |\n", 2000),
+		"sentences": strings.Repeat("One two three four five. ", 500),
+		"words":     strings.Repeat("word ", 3000),
+		"no spaces": strings.Repeat("x", 20000),
+		"japanese":  strings.Repeat("検索語", 4000),
+		"code":      "```\n" + strings.Repeat("a = b + c\n\n", 1500) + "```",
+	}
+	for name, text := range texts {
+		chunks := ChunkMarkdown("## H\n\n"+text, 200)
+		var all strings.Builder
+		for i, c := range chunks {
+			if n := textSize(c.Content); n > 200 {
+				t.Errorf("%s: chunk %d has %d tokens", name, i, n)
+			}
+			if !utf8.ValidString(c.Content) {
+				t.Errorf("%s: chunk %d is cut inside a character", name, i)
+			}
+			if c.Heading != "## H" || c.Index != i {
+				t.Errorf("%s: chunk %d: heading %q, index %d", name, i, c.Heading, c.Index)
+			}
+			all.WriteString(c.Content)
+		}
+		squeeze := func(s string) string { return strings.Join(strings.Fields(s), "") }
+		if squeeze(all.String()) != squeeze(text) {
+			t.Errorf("%s: text was lost or changed", name)
+		}
+		if most := 2*textSize(text)/200 + 2; len(chunks) > most {
+			t.Errorf("%s: %d chunks, want at most %d", name, len(chunks), most)
+		}
+	}
+}
+
+func TestChunkHash_ChangesWithTheSize(t *testing.T) {
+	if ChunkHash([]byte("a"), 500) == ChunkHash([]byte("a"), 400) {
+		t.Error("another size must give another hash")
 	}
 }

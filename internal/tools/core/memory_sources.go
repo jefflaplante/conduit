@@ -71,6 +71,8 @@ func documentMemoryResults(docResults []fts.DocumentResult) []MemoryResult {
 			Context:    heading + "\n" + dr.Content,
 			Source:     "file",
 			SearchType: "fts5",
+			heading:    dr.Heading,
+			passage:    dr.Content,
 		})
 	}
 

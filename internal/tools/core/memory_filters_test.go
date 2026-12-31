@@ -203,6 +203,7 @@ func TestExecute_FilteredFTS5(t *testing.T) {
 	assert.Equal(t, MemoryResult{
 		Path: "memory/a.md", Content: "alpha widget", Score: 0.5,
 		Context: "## A\nalpha widget", Source: "file", SearchType: "fts5",
+		heading: "## A", passage: "alpha widget",
 	}, results[0])
 	assert.Equal(t, 0, res.Data["sessionResults"])
 }

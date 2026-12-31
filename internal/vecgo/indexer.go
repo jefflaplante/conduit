@@ -2,7 +2,6 @@ package vecgo
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -10,10 +9,13 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"conduit/internal/fts"
 
 	"github.com/jefflaplante/vecgo/embedder"
 )
@@ -30,6 +32,7 @@ import (
 type Indexer struct {
 	svc          *Service
 	workspaceDir string
+	chunkSize    int               // part of the hashes: another size is another index
 	hashes       map[string]string // relPath -> SHA-256 hex
 	mu           sync.Mutex        // one scan or file at a time; held while embedding
 
@@ -121,6 +124,10 @@ func NewIndexer(svc *Service, cfg IndexerConfig) *Indexer {
 		workerDone:   make(chan struct{}),
 	}
 
+	if svc != nil {
+		idx.chunkSize = svc.cfg.ChunkSize
+	}
+
 	// Load .vectorignore rules
 	if cfg.WorkspaceDir != "" {
 		idx.ignore = loadIgnoreFile(filepath.Join(cfg.WorkspaceDir, ".vectorignore"))
@@ -150,17 +157,7 @@ func (idx *Indexer) IndexNow(ctx context.Context) (*IndexResult, error) {
 
 	result := &IndexResult{StartTime: time.Now()}
 
-	// Collect all .md files
-	var mdFiles []string
-	err := filepath.WalkDir(idx.workspaceDir, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return nil // skip inaccessible paths
-		}
-		if !d.IsDir() && strings.HasSuffix(strings.ToLower(d.Name()), ".md") {
-			mdFiles = append(mdFiles, path)
-		}
-		return nil
-	})
+	mdFiles, err := idx.markdownFiles()
 	if err != nil {
 		return nil, fmt.Errorf("failed to walk workspace directory: %w", err)
 	}
@@ -182,7 +179,7 @@ func (idx *Indexer) IndexNow(ctx context.Context) (*IndexResult, error) {
 		}
 
 		// Skip files matched by .vectorignore
-		if idx.ignore.isIgnored(relPath) {
+		if idx.ignored(relPath) {
 			result.FilesSkipped++
 			continue
 		}
@@ -249,7 +246,7 @@ func (idx *Indexer) IndexFile(ctx context.Context, relativePath string) error {
 	idx.mu.Lock()
 	defer idx.mu.Unlock()
 
-	if idx.ignore.isIgnored(relativePath) {
+	if idx.ignored(relativePath) {
 		return nil
 	}
 
@@ -293,7 +290,7 @@ func (idx *Indexer) EnsureIndexed(ctx context.Context, relativePath string) {
 		return
 	}
 
-	if idx.ignore.isIgnored(relativePath) {
+	if idx.ignored(relativePath) {
 		return
 	}
 
@@ -500,17 +497,7 @@ func (idx *Indexer) staggeredScan(ctx context.Context) {
 		return
 	}
 
-	// Collect all .md files
-	var mdFiles []string
-	err := filepath.WalkDir(idx.workspaceDir, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return nil
-		}
-		if !d.IsDir() && strings.HasSuffix(strings.ToLower(d.Name()), ".md") {
-			mdFiles = append(mdFiles, path)
-		}
-		return nil
-	})
+	mdFiles, err := idx.markdownFiles()
 	if err != nil {
 		log.Printf("vecgo indexer: staggered scan walk failed: %v", err)
 		return
@@ -530,7 +517,7 @@ func (idx *Indexer) staggeredScan(ctx context.Context) {
 			continue
 		}
 
-		if idx.ignore.isIgnored(relPath) {
+		if idx.ignored(relPath) {
 			skipped++
 			continue
 		}
@@ -586,6 +573,31 @@ func (idx *Indexer) staggeredScan(ctx context.Context) {
 		indexed, skipped, removed, failed)
 }
 
+// markdownFiles lists the .md files of the workspace, without those that
+// `conduit install quarantine` moved aside.
+func (idx *Indexer) markdownFiles() ([]string, error) {
+	var files []string
+	err := filepath.WalkDir(idx.workspaceDir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil // skip inaccessible paths
+		}
+		if d.IsDir() && d.Name() == fts.QuarantineDir {
+			return filepath.SkipDir
+		}
+		if !d.IsDir() && strings.HasSuffix(strings.ToLower(d.Name()), ".md") {
+			files = append(files, path)
+		}
+		return nil
+	})
+	return files, err
+}
+
+// ignored reports whether a file is kept out of the index: by .vectorignore,
+// or because it was moved aside.
+func (idx *Indexer) ignored(relPath string) bool {
+	return slices.Contains(strings.Split(filepath.ToSlash(relPath), "/"), fts.QuarantineDir) || idx.ignore.isIgnored(relPath)
+}
+
 // pollLoop runs periodic scans until Stop is called.
 func (idx *Indexer) pollLoop(ctx context.Context) {
 	defer close(idx.stopped)
@@ -630,7 +642,7 @@ func (idx *Indexer) checkFileChanged(fullPath, relPath string) (data []byte, has
 		return nil, "", false, fmt.Errorf("read %s: %w", relPath, err)
 	}
 
-	hash = fmt.Sprintf("%x", sha256.Sum256(data))
+	hash = fts.ChunkHash(data, idx.chunkSize)
 
 	if existingHash, ok := idx.hashes[relPath]; ok && existingHash == hash {
 		return nil, "", false, nil

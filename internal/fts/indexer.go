@@ -2,7 +2,6 @@ package fts
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
 	"fmt"
 	"io/fs"
@@ -52,7 +51,7 @@ func (idx *Indexer) IndexWorkspace(ctx context.Context) error {
 		if err != nil {
 			return nil // skip inaccessible paths
 		}
-		if d.IsDir() && d.Name() == quarantineDir {
+		if d.IsDir() && d.Name() == QuarantineDir {
 			return filepath.SkipDir // moved aside by `conduit install quarantine`
 		}
 		if !d.IsDir() && strings.HasSuffix(strings.ToLower(d.Name()), ".md") {
@@ -139,8 +138,7 @@ func (idx *Indexer) indexFile(ctx context.Context, fullPath, relPath string) err
 	}
 	content := string(data)
 
-	// Compute hash
-	hash := fmt.Sprintf("%x", sha256.Sum256(data))
+	hash := ChunkHash(data, idx.maxTokens)
 
 	// Check if file hash has changed
 	if idx.metadataEnabled(ctx) {
@@ -264,6 +262,6 @@ func (idx *Indexer) removeStaleMetadata(ctx context.Context, seenPaths map[strin
 	return nil
 }
 
-// quarantineDir is installinv.QuarantineDir: files the owner moved aside are
+// QuarantineDir is installinv.QuarantineDir: files the owner moved aside are
 // no longer workspace content, so they are neither indexed nor watched.
-const quarantineDir = ".conduit-quarantine"
+const QuarantineDir = ".conduit-quarantine"

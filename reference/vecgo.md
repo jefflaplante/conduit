@@ -49,9 +49,13 @@ Vecgo indexes all `.md` files in the workspace directory at startup:
 - `MEMORY.md` and `memory/*.md` files
 - Any other `.md` files in the workspace
 
-Files are chunked by Markdown headings (~500 tokens per chunk), embedded, and stored in an HNSW (Hierarchical Navigable Small World) index backed by SQLite.
+Not indexed: files listed in `.vectorignore` and `.conduit-quarantine/`.
 
-The index is incremental — files are SHA-256 hashed and only re-indexed when content changes.
+Files are cut by the same code as for the keyword search (`fts.ChunkMarkdown`): at Markdown headings (never inside a code block), then at paragraphs, lines, sentences and words, so that no chunk is over `chunk_size`. Each chunk is embedded with all the headings above it in front (`# Notes > ## Pump`). A passage that both searches find is therefore known to be the same: it is one result, and its two ranks add up.
+
+Tokens are estimated: one per word, or one per 10 bytes for text with few spaces. Chunks are embedded and stored in an HNSW (Hierarchical Navigable Small World) index backed by SQLite.
+
+The index is incremental — files are SHA-256 hashed and only re-indexed when the content, `chunk_size` or the way files are cut (`chunkVersion` in internal/fts/chunker.go) changes. After such an upgrade every file is embedded once more in the background; the old entries stay searchable until theirs is replaced.
 
 ### Search Modes
 
@@ -171,7 +175,7 @@ Just run Ollama on localhost. No config.json changes needed.
 |-------|------|---------|-------------|
 | `enabled` | bool | auto | Explicit enable/disable. Omit to auto-detect |
 | `path` | string | `""` | Vector DB path. Empty = derived from gateway DB (e.g., `gateway.vector.db`) |
-| `chunk_size` | int | `500` | Max tokens per chunk when splitting documents |
+| `chunk_size` | int | `500` | Max tokens per chunk. The keyword search always uses 500; with another value the two searches cut long sections differently and merge less exactly |
 | `embed_dims` | int | `0` | Embedding dimensions. 0 = use embedder default (768 Ollama, 1536 OpenAI) |
 | `embed_provider` | string | `"auto"` | `"auto"`, `"ollama"`, `"openai"` |
 | `fts_weight` | float | `1.0` | RRF weight for FTS5 (keyword) results. Higher values boost keyword matches |

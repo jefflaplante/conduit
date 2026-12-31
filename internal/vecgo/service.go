@@ -12,7 +12,6 @@ import (
 	"conduit/internal/tools/types"
 
 	"github.com/jefflaplante/vecgo"
-	"github.com/jefflaplante/vecgo/chunker"
 	"github.com/jefflaplante/vecgo/embedder"
 )
 
@@ -86,7 +85,7 @@ func NewService(cfg Config) (*Service, error) {
 	}
 
 	builder := vecgo.NewBuilder().
-		WithChunker(chunker.NewMarkdown(cfg.ChunkSize)).
+		WithChunker(noteChunker{cfg.ChunkSize}).
 		WithEmbedder(cfg.resolveEmbedder()).
 		WithHNSW(cfg.HNSWM, cfg.HNSWEfC, cfg.HNSWEfS)
 

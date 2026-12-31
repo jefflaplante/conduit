@@ -75,3 +75,10 @@ func TestMarkdown_PreservesCodeBlocks(t *testing.T) {
 		t.Error("code block was split across chunks")
 	}
 }
+
+func TestMarkdownCommentInCodeIsNoHeading(t *testing.T) {
+	chunks := NewMarkdown(500).Chunk("# Setup\n\n```\n# install it\nmake\n```\n\n## Next\n\nx")
+	if len(chunks) != 2 || chunks[0].Metadata["heading"] != "Setup" || chunks[1].Metadata["heading"] != "Next" {
+		t.Errorf("got %+v", chunks)
+	}
+}

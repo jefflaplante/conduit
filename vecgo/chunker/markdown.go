@@ -2,6 +2,7 @@ package chunker
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -31,7 +32,7 @@ func (m *Markdown) ChunkWithMetadata(text string, meta map[string]string) []Chun
 	var chunks []Chunk
 
 	// Find all headings
-	headings := headingRegex.FindAllStringSubmatchIndex(text, -1)
+	headings := findHeadings(text)
 
 	if len(headings) == 0 {
 		// No headings - chunk by size only
@@ -76,6 +77,15 @@ func (m *Markdown) ChunkWithMetadata(text string, meta map[string]string) []Chun
 	}
 
 	return chunks
+}
+
+// findHeadings returns the matches of headingRegex outside code blocks, where
+// a line such as "# install" is a comment.
+func findHeadings(text string) [][]int {
+	blocks := codeBlockRegex.FindAllStringIndex(text, -1)
+	return slices.DeleteFunc(headingRegex.FindAllStringSubmatchIndex(text, -1), func(h []int) bool {
+		return slices.ContainsFunc(blocks, func(b []int) bool { return b[0] <= h[0] && h[0] < b[1] })
+	})
 }
 
 func (m *Markdown) chunkBySize(text, heading string, meta map[string]string) []Chunk {

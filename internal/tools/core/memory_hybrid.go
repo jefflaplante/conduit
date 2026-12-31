@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"sort"
+	"strings"
 	"sync"
 
 	"conduit/internal/tools/types"
@@ -135,6 +136,8 @@ func (t *MemorySearchTool) searchMemoryFilesVectorRaw(ctx context.Context, query
 			Context:    contextStr,
 			Source:     "file",
 			SearchType: "vector",
+			heading:    vr.Metadata["heading"],
+			passage:    strings.TrimPrefix(vr.Content, vr.Metadata["heading"]+"\n\n"),
 		})
 	}
 
@@ -145,7 +148,7 @@ func (t *MemorySearchTool) searchMemoryFilesVectorRaw(ctx context.Context, query
 // Each list has a corresponding weight in the weights slice. A result's fused score
 // is the sum of weight/(k + rank + 1) across all lists where it appears.
 // If weights is nil, all lists default to weight 1.0.
-// Results are identified by their content+path to handle deduplication.
+// A passage of a file that several lists have is one result (samePassage).
 func reciprocalRankFusion(weights []float64, lists ...[]MemoryResult) []MemoryResult {
 	type fusedEntry struct {
 		result MemoryResult
@@ -162,25 +165,38 @@ func reciprocalRankFusion(weights []float64, lists ...[]MemoryResult) []MemoryRe
 		weights = expanded
 	}
 
-	// Map from dedup key to fused entry
+	// Map from dedup key to fused entry, and the file passages by path
 	fused := make(map[string]*fusedEntry)
+	byPath := make(map[string][]*fusedEntry)
 
 	for listIdx, list := range lists {
+		found := make(map[*fusedEntry]bool) // what this list has added to
 		w := weights[listIdx]
 		for rank, result := range list {
 			key := resultDeduplicationKey(result)
 			rrfScore := w / float64(rrfK+rank+1) // rank is 0-based, so +1
 
-			if existing, ok := fused[key]; ok {
+			existing := fused[key]
+			if existing == nil {
+				for _, e := range byPath[result.Path] {
+					if !found[e] && samePassage(e.result, result) {
+						existing = e
+						break
+					}
+				}
+			}
+			if existing != nil {
+				found[existing] = true
 				existing.score += rrfScore
 				// Keep the result with more context or better metadata
 				if len(result.Context) > len(existing.result.Context) {
 					existing.result.Context = result.Context
 				}
 			} else {
-				fused[key] = &fusedEntry{
-					result: result,
-					score:  rrfScore,
+				e := &fusedEntry{result: result, score: rrfScore}
+				fused[key], found[e] = e, true
+				if result.passage != "" {
+					byPath[result.Path] = append(byPath[result.Path], e)
 				}
 			}
 		}
@@ -210,7 +226,7 @@ func reciprocalRankFusion(weights []float64, lists ...[]MemoryResult) []MemoryRe
 }
 
 // resultDeduplicationKey generates a key for deduplicating results across search methods.
-// For file results, we use path + a content prefix; for session results, session key + content prefix.
+// For file results, we use path + the passage and its headings (a content prefix without them); for session results, session key + content prefix.
 func resultDeduplicationKey(r MemoryResult) string {
 	contentKey := r.Content
 	if len(contentKey) > 100 {
@@ -219,5 +235,16 @@ func resultDeduplicationKey(r MemoryResult) string {
 	if r.Source == "session" {
 		return "session:" + r.SessionKey + ":" + contentKey
 	}
+	if r.passage != "" {
+		return "file:" + r.Path + ":" + r.heading + "\n" + r.passage
+	}
 	return "file:" + r.Path + ":" + contentKey
+}
+
+// samePassage reports whether two hits in one file are the same passage. The
+// searches cut files alike, but with another vector.chunk_size the pieces of
+// a long section differ: then one within the other counts.
+func samePassage(a, b MemoryResult) bool {
+	return a.Path == b.Path && a.heading == b.heading && a.passage != "" && b.passage != "" &&
+		(strings.Contains(a.passage, b.passage) || strings.Contains(b.passage, a.passage))
 }
