@@ -26,7 +26,7 @@ func (stubTop) File(context.Context, top.FileRequest) ([]top.File, error) { retu
 func (stubTop) Skill(context.Context, top.SkillRequest) ([]top.Skill, error) {
 	return nil, nil
 }
-func (stubTop) AI(context.Context, top.AIRequest) ([]top.AIEntry, error)  { return nil, nil }
+func (stubTop) AI(context.Context, top.AIRequest) ([]top.AIEntry, error) { return nil, nil }
 
 type topClient struct {
 	GatewayClient
