@@ -69,7 +69,7 @@ func inviteAddress(cfg *config.Config, given string, tailnet bool) (*url.URL, er
 		return nil, errors.New("--url must be the address alone, with no user name, password or query")
 	}
 	if ip := net.ParseIP(u.Hostname()); u.Scheme == "http" && !tailnet && u.Hostname() != "localhost" && (ip == nil || !ip.IsLoopback()) {
-		return nil, errors.New("Aegis sends nothing over plain http outside a tailnet: use an https address (docs/rich-client.md \"HTTPS\"), or --tailnet if the app is to join yours itself")
+		return nil, errors.New("the app (Aegis) sends nothing over plain http outside a tailnet: use an https address (docs/rich-client.md \"HTTPS\"), or --tailnet if the app is to join yours itself")
 	}
 	u.Path = strings.TrimRight(u.Path, "/")
 	return u, nil

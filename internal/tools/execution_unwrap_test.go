@@ -11,7 +11,7 @@ import (
 )
 
 // wrapTool stands for acme_add when its call names it.
-type wrapTool struct{ inner, own int }
+type wrapTool struct{ own int }
 
 func (w *wrapTool) Name() string                       { return "Plugin" }
 func (w *wrapTool) Description() string                { return "wrap" }

@@ -92,7 +92,6 @@ type lightSample struct {
 	rss         uint64
 	threads     int
 	selfCPU     float64
-	selfAt      time.Time
 }
 
 // New returns a collector. Run it for the history; Snapshot works without.

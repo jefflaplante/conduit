@@ -446,7 +446,7 @@ func (g *Gateway) TopAI(req top.AIRequest, by string) ([]top.AIEntry, error) {
 		case cur.Rev != req.Rev:
 			return nil, errTopAIChanged
 		case cur.BuiltIn:
-			return nil, errors.New("Conduit brings this alias itself; change what it stands for instead")
+			return nil, errors.New("this alias is built into Conduit; change what it stands for instead")
 		case cur.Default:
 			return nil, errors.New("it is the default provider; make another one the default first")
 		}

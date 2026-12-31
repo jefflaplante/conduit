@@ -279,8 +279,7 @@ func (g *Gateway) runReminderTask(ctx context.Context, p principal.Principal, r 
 // a session of its own that is deleted afterwards (name is part of its key).
 func (g *Gateway) runMemberBackground(ctx context.Context, p principal.Principal, name, job, prompt string) (string, map[string]string, error) {
 	key := fmt.Sprintf(agent.CronSessionKeyPrefix+"%s-%s_%d", p.ID, name, uniqueNano())
-	session, err := g.sessions.GetOrCreateSessionByKey(key, memberUserPrefix+p.ID, "cron")
-	if err != nil {
+	if _, err := g.sessions.GetOrCreateSessionByKey(key, memberUserPrefix+p.ID, "cron"); err != nil {
 		return "", nil, err
 	}
 	defer func() {
@@ -293,7 +292,9 @@ func (g *Gateway) runMemberBackground(ctx context.Context, p principal.Principal
 	if _, err := g.sessions.StampSessionPrincipal(key, p.ID); err != nil {
 		return "", nil, err
 	}
-	if session, err = g.sessions.GetSession(key); err != nil {
+	// Read again: the turn needs the session with its principal on it.
+	session, err := g.sessions.GetSession(key)
+	if err != nil {
 		return "", nil, err
 	}
 	res := g.turns().Run(ctx, TurnRequest{

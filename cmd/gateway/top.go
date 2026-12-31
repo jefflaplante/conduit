@@ -49,8 +49,9 @@ as. With no socket it uses GET /api/top with an owner token.`,
 			src := &topClient{cmd: cmd, token: token}
 			ctx, cancel := context.WithTimeout(cmd.Context(), topAskTimeout)
 			defer cancel()
-			snap, err := src.Snapshot(ctx)
-			if err != nil {
+			// Asked once up front whatever the mode: a gateway that does not
+			// answer is an error here, not an empty screen.
+			if _, err := src.Snapshot(ctx); err != nil {
 				return err
 			}
 			out := cmd.OutOrStdout()
@@ -58,7 +59,8 @@ as. With no socket it uses GET /api/top with an owner token.`,
 				// CPU shares are differences: the first look since a
 				// while has none yet.
 				time.Sleep(time.Second)
-				if snap, err = src.Snapshot(ctx); err != nil {
+				snap, err := src.Snapshot(ctx)
+				if err != nil {
 					return err
 				}
 				if asJSON {
@@ -80,7 +82,7 @@ as. With no socket it uses GET /api/top with an owner token.`,
 			}
 			src.httpPort()
 			p := tea.NewProgram(topScreen{topui.New(src, nil, o)}, tea.WithAltScreen(), tea.WithContext(cmd.Context()))
-			_, err = p.Run()
+			_, err := p.Run()
 			return err
 		},
 	}

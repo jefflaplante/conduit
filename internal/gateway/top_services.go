@@ -417,7 +417,7 @@ func (h *homeEntities) reconnectHA(ctx context.Context) (string, error) {
 		}
 		switch {
 		case h.ha.authInvalid.Load():
-			return "", errors.New("Home Assistant rejected the access token")
+			return "", errors.New("the access token was rejected by Home Assistant")
 		case h.ha.stopped.Load():
 			return "", errors.New("the connection ended; the gateway's log says why")
 		case h.ha.src.Connected():
