@@ -280,7 +280,7 @@ the sign-in are in spot's README under "For the rest of the household".
 
 ## The message board
 
-A Vestaboard is one board for the whole house, so members use **your** copy
+The message board is one for the whole house, so members use **your** copy
 of vesta:
 
 ```json
