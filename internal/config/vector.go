@@ -7,17 +7,21 @@ import (
 
 // VectorConfig holds configuration for the optional vector/semantic search service.
 type VectorConfig struct {
-	Enabled       bool               `json:"enabled"`
-	Path          string             `json:"path,omitempty"`           // Path to vector DB file (derived from gateway DB if empty)
-	ChunkSize     int                `json:"chunk_size,omitempty"`     // Max tokens per chunk (default 500)
-	EmbedDims     int                `json:"embed_dims,omitempty"`     // Embedding dimensions (0 = use embedder default: 768 Ollama, 1536 OpenAI)
-	EmbedProvider string             `json:"embed_provider,omitempty"` // "" or "auto" (default), "ollama", "openai"
-	EmbedTimeout  int                `json:"embed_timeout,omitempty"`  // Per-file embedding timeout in seconds (default 300)
-	EmbedPacing   int                `json:"embed_pacing,omitempty"`   // Delay between embedding calls in seconds (default 2)
-	FTSWeight     float64            `json:"fts_weight,omitempty"`     // RRF weight for FTS5 keyword results (default 1.0)
-	VectorWeight  float64            `json:"vector_weight,omitempty"`  // RRF weight for vector semantic results (default 1.5)
-	OpenAI        *OpenAIEmbedConfig `json:"openai,omitempty"`
-	Ollama        *OllamaEmbedConfig `json:"ollama,omitempty"`
+	Enabled       bool    `json:"enabled"`
+	Path          string  `json:"path,omitempty"`           // Path to vector DB file (derived from gateway DB if empty)
+	ChunkSize     int     `json:"chunk_size,omitempty"`     // Max tokens per chunk (default 500)
+	EmbedDims     int     `json:"embed_dims,omitempty"`     // Embedding dimensions (0 = use embedder default: 768 Ollama, 1536 OpenAI)
+	EmbedProvider string  `json:"embed_provider,omitempty"` // "" or "auto" (default), "ollama", "openai"
+	EmbedTimeout  int     `json:"embed_timeout,omitempty"`  // Per-file embedding timeout in seconds (default 300)
+	EmbedPacing   int     `json:"embed_pacing,omitempty"`   // Delay between embedding calls in seconds (default 2)
+	FTSWeight     float64 `json:"fts_weight,omitempty"`     // RRF weight for FTS5 keyword results (default 1.0)
+	VectorWeight  float64 `json:"vector_weight,omitempty"`  // RRF weight for vector semantic results (default 1.5)
+	// QueryPrefix goes in front of a search query, for models that want one.
+	// Empty = known by the model's name (Qwen3-Embedding, Harrier), "none" =
+	// nothing. The indexed texts never get one.
+	QueryPrefix string             `json:"query_prefix,omitempty"`
+	OpenAI      *OpenAIEmbedConfig `json:"openai,omitempty"`
+	Ollama      *OllamaEmbedConfig `json:"ollama,omitempty"`
 }
 
 // GetFTSWeight returns the configured FTS5 RRF weight, defaulting to 1.0.

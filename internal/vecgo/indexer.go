@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"errors"
 	"fmt"
 	"io/fs"
 	"log"
@@ -14,7 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	_ "modernc.org/sqlite"
+	"github.com/jefflaplante/vecgo/embedder"
 )
 
 // Indexer watches workspace memory files and indexes them into the vector
@@ -30,7 +31,11 @@ type Indexer struct {
 	svc          *Service
 	workspaceDir string
 	hashes       map[string]string // relPath -> SHA-256 hex
-	mu           sync.Mutex
+	mu           sync.Mutex        // one scan or file at a time; held while embedding
+
+	// What Status tells, readable while a scan holds mu.
+	tracked atomic.Int64
+	away    atomic.Pointer[string] // why the embedding server is not available
 
 	// Polling configuration
 	pollInterval time.Duration
@@ -202,6 +207,9 @@ func (idx *Indexer) IndexNow(ctx context.Context) (*IndexResult, error) {
 		// Submit to embed worker and wait for result
 		embedErr := idx.submitAndWait(ctx, relPath, data, hash, meta)
 		if embedErr != nil {
+			if errors.Is(embedErr, embedder.ErrUnavailable) {
+				return result, embedErr // nor for the next file
+			}
 			log.Printf("vecgo indexer: error indexing %s: %v", relPath, embedErr)
 			result.Errors = append(result.Errors, fmt.Sprintf("%s: %v", relPath, embedErr))
 			continue
@@ -218,6 +226,7 @@ func (idx *Indexer) IndexNow(ctx context.Context) (*IndexResult, error) {
 				result.FilesRemoved++
 			}
 			delete(idx.hashes, path)
+			idx.tracked.Store(int64(len(idx.hashes)))
 			idx.deleteHashQuiet(ctx, path)
 		}
 	}
@@ -271,6 +280,7 @@ func (idx *Indexer) RemoveFile(ctx context.Context, relativePath string) error {
 		return err
 	}
 	delete(idx.hashes, relativePath)
+	idx.tracked.Store(int64(len(idx.hashes)))
 	idx.deleteHashQuiet(ctx, relativePath)
 	return idx.svc.Save(ctx)
 }
@@ -355,14 +365,15 @@ func (idx *Indexer) Stop() {
 
 // Status returns the current state of the indexer.
 func (idx *Indexer) Status() IndexerStatus {
-	idx.mu.Lock()
-	defer idx.mu.Unlock()
-
-	return IndexerStatus{
+	s := IndexerStatus{
 		WorkspaceDir: idx.workspaceDir,
-		TrackedFiles: len(idx.hashes),
+		TrackedFiles: int(idx.tracked.Load()),
 		PollInterval: idx.pollInterval,
 	}
+	if why := idx.away.Load(); why != nil {
+		s.Unavailable = *why
+	}
+	return s
 }
 
 // embedWorker processes embedding jobs sequentially with pacing.
@@ -403,18 +414,23 @@ func (idx *Indexer) embedWorker(ctx context.Context) {
 		}
 		first = false
 
-		log.Printf("vecgo indexer: embedding started: %s (%d bytes)", job.relPath, len(job.data))
+		if idx.away.Load() == nil {
+			log.Printf("vecgo indexer: embedding started: %s (%d bytes)", job.relPath, len(job.data))
+		}
 		embedStart := time.Now()
 
 		// Per-file timeout ensures one slow embedding doesn't starve the rest.
 		fileCtx, fileCancel := context.WithTimeout(job.ctx, idx.embedTimeout)
-		err := idx.svc.Index(fileCtx, job.relPath, string(job.data), job.meta)
+		err := idx.embed(fileCtx, job)
 		fileCancel()
+		idx.noteServer(err)
 
 		embedDur := time.Since(embedStart)
 
 		if err != nil {
-			log.Printf("vecgo indexer: embedding failed: %s after %v: %v", job.relPath, embedDur, err)
+			if !errors.Is(err, embedder.ErrUnavailable) {
+				log.Printf("vecgo indexer: embedding failed: %s after %v: %v", job.relPath, embedDur, err)
+			}
 			job.resultCh <- indexJobResult{err: fmt.Errorf("index %s: %w", job.relPath, err)}
 		} else {
 			log.Printf("vecgo indexer: embedding complete: %s in %v", job.relPath, embedDur)
@@ -432,10 +448,37 @@ func (idx *Indexer) embedWorker(ctx context.Context) {
 	}
 }
 
+// embed indexes one file. A panic is that file's error, not the gateway's end.
+func (idx *Indexer) embed(ctx context.Context, job indexJob) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("panic: %v", r)
+		}
+	}()
+	return idx.svc.Index(ctx, job.relPath, string(job.data), job.meta)
+}
+
+// noteServer keeps whether the embedding server answers, and logs it once
+// each time that changes.
+func (idx *Indexer) noteServer(err error) {
+	if errors.Is(err, embedder.ErrUnavailable) {
+		why := err.Error()
+		if _, cause, ok := strings.Cut(why, embedder.ErrUnavailable.Error()+": "); ok && cause != "" {
+			why = cause
+		}
+		if idx.away.Swap(&why) == nil {
+			log.Printf("vecgo indexer: the embedding server is not available, indexing waits for it (asked again every %v): %v", idx.pollInterval, err)
+		}
+	} else if err == nil && idx.away.Swap(nil) != nil {
+		log.Printf("vecgo indexer: the embedding server is back")
+	}
+}
+
 // recordHash records a successfully indexed file's hash in memory and in
 // the hash DB. Caller holds idx.mu.
 func (idx *Indexer) recordHash(ctx context.Context, relPath, hash string) {
 	idx.hashes[relPath] = hash
+	idx.tracked.Store(int64(len(idx.hashes)))
 	if idx.hashDB != nil {
 		if persistErr := idx.persistHash(ctx, relPath, hash); persistErr != nil {
 			log.Printf("vecgo indexer: failed to persist hash for %s: %v", relPath, persistErr)
@@ -473,7 +516,7 @@ func (idx *Indexer) staggeredScan(ctx context.Context) {
 		return
 	}
 
-	var indexed, skipped, errors int
+	var indexed, skipped, failed int
 	currentPaths := make(map[string]bool, len(mdFiles))
 
 	for _, fullPath := range mdFiles {
@@ -497,7 +540,7 @@ func (idx *Indexer) staggeredScan(ctx context.Context) {
 		data, hash, changed, checkErr := idx.checkFileChanged(fullPath, relPath)
 		if checkErr != nil {
 			log.Printf("vecgo indexer: staggered scan error checking %s: %v", relPath, checkErr)
-			errors++
+			failed++
 			continue
 		}
 		if !changed {
@@ -507,8 +550,11 @@ func (idx *Indexer) staggeredScan(ctx context.Context) {
 
 		meta := idx.buildMeta(relPath)
 		if embedErr := idx.submitAndWait(ctx, relPath, data, hash, meta); embedErr != nil {
+			if errors.Is(embedErr, embedder.ErrUnavailable) {
+				return // the next periodic scan goes on from here
+			}
 			log.Printf("vecgo indexer: staggered scan error indexing %s: %v", relPath, embedErr)
-			errors++
+			failed++
 			continue
 		}
 		indexed++
@@ -524,6 +570,7 @@ func (idx *Indexer) staggeredScan(ctx context.Context) {
 				removed++
 			}
 			delete(idx.hashes, path)
+			idx.tracked.Store(int64(len(idx.hashes)))
 			idx.deleteHashQuiet(ctx, path)
 		}
 	}
@@ -536,7 +583,7 @@ func (idx *Indexer) staggeredScan(ctx context.Context) {
 	}
 
 	log.Printf("vecgo indexer: startup scan complete: %d indexed, %d skipped, %d removed, %d errors",
-		indexed, skipped, removed, errors)
+		indexed, skipped, removed, failed)
 }
 
 // pollLoop runs periodic scans until Stop is called.
@@ -557,6 +604,9 @@ func (idx *Indexer) pollLoop(ctx context.Context) {
 			result, err := idx.IndexNow(scanCtx)
 			cancel()
 
+			if errors.Is(err, embedder.ErrUnavailable) {
+				continue // noted when it went away
+			}
 			if err != nil {
 				log.Printf("vecgo indexer: periodic scan failed: %v", err)
 				continue
@@ -646,74 +696,6 @@ func (idx *Indexer) submitAndWait(ctx context.Context, relPath string, data []by
 	}
 }
 
-// --- Persistent hash storage ---
-
-// initHashDB opens a SQLite connection for the file_hashes table.
-func (idx *Indexer) initHashDB(dbPath string) error {
-	dsn := fmt.Sprintf("file:%s?_pragma=journal_mode%%3Dwal&_pragma=busy_timeout%%3D5000&_pragma=synchronous%%3Dnormal", dbPath)
-	db, err := sql.Open("sqlite", dsn)
-	if err != nil {
-		return fmt.Errorf("open hash db: %w", err)
-	}
-	db.SetMaxOpenConns(2)
-	db.SetMaxIdleConns(1)
-
-	_, err = db.Exec(`CREATE TABLE IF NOT EXISTS file_hashes (
-		path TEXT PRIMARY KEY,
-		hash TEXT NOT NULL,
-		indexed_at TEXT NOT NULL
-	)`)
-	if err != nil {
-		db.Close()
-		return fmt.Errorf("create file_hashes table: %w", err)
-	}
-
-	idx.hashDB = db
-	return nil
-}
-
-// loadHashes populates the in-memory hash map from SQLite.
-func (idx *Indexer) loadHashes(ctx context.Context) error {
-	rows, err := idx.hashDB.QueryContext(ctx, "SELECT path, hash FROM file_hashes")
-	if err != nil {
-		return fmt.Errorf("query file_hashes: %w", err)
-	}
-	defer rows.Close()
-
-	for rows.Next() {
-		var path, hash string
-		if err := rows.Scan(&path, &hash); err != nil {
-			return fmt.Errorf("scan file_hashes row: %w", err)
-		}
-		idx.hashes[path] = hash
-	}
-	return rows.Err()
-}
-
-// persistHash writes a file hash to SQLite.
-func (idx *Indexer) persistHash(ctx context.Context, relPath, hash string) error {
-	_, err := idx.hashDB.ExecContext(ctx,
-		"INSERT OR REPLACE INTO file_hashes (path, hash, indexed_at) VALUES (?, ?, ?)",
-		relPath, hash, time.Now().UTC().Format(time.RFC3339))
-	return err
-}
-
-// deleteHash removes a file hash from SQLite.
-func (idx *Indexer) deleteHash(ctx context.Context, relPath string) error {
-	_, err := idx.hashDB.ExecContext(ctx, "DELETE FROM file_hashes WHERE path = ?", relPath)
-	return err
-}
-
-// deleteHashQuiet removes a persisted hash, logging errors without returning them.
-func (idx *Indexer) deleteHashQuiet(ctx context.Context, relPath string) {
-	if idx.hashDB == nil {
-		return
-	}
-	if err := idx.deleteHash(ctx, relPath); err != nil {
-		log.Printf("vecgo indexer: failed to delete hash for %s: %v", relPath, err)
-	}
-}
-
 // IndexResult contains the results of an indexing run.
 type IndexResult struct {
 	StartTime    time.Time     `json:"start_time"`
@@ -730,4 +712,7 @@ type IndexerStatus struct {
 	WorkspaceDir string        `json:"workspace_dir"`
 	TrackedFiles int           `json:"tracked_files"`
 	PollInterval time.Duration `json:"poll_interval"`
+	// Unavailable says why the embedding server did not answer the last time
+	// it was asked, "" when it did. It is asked again at every scan.
+	Unavailable string `json:"unavailable,omitempty"`
 }

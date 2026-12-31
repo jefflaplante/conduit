@@ -2,9 +2,12 @@ package vecgo
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"strings"
+	"sync/atomic"
+	"time"
 
 	"conduit/internal/tools/types"
 
@@ -50,9 +53,19 @@ func DefaultConfig() Config {
 
 // Service wraps a vecgo.Pipeline and implements types.VectorService.
 type Service struct {
-	pipeline *vecgo.Pipeline
-	cfg      Config
+	pipeline  *vecgo.Pipeline
+	cfg       Config
+	awayUntil atomic.Int64 // Unix ns: no query is embedded before (see Search)
 }
+
+const (
+	// queryTimeout bounds the embedding of a query: a search by words is
+	// waiting for it.
+	queryTimeout = 10 * time.Second
+	// awayFor is how long searches go without the embedding server after it
+	// did not answer, so that not each of them waits for it.
+	awayFor = 30 * time.Second
+)
 
 // NewService creates a new VecGo vector search service.
 func NewService(cfg Config) (*Service, error) {
@@ -102,8 +115,16 @@ func (s *Service) Search(ctx context.Context, query string, limit int) ([]types.
 		limit = 10
 	}
 
-	results, err := s.pipeline.Search(ctx, query, limit)
+	if time.Now().UnixNano() < s.awayUntil.Load() {
+		return nil, fmt.Errorf("vecgo: search: %w (asked again within %v)", embedder.ErrUnavailable, awayFor)
+	}
+	bounded, cancel := context.WithTimeout(ctx, queryTimeout)
+	defer cancel()
+	results, err := s.pipeline.Search(bounded, query, limit)
 	if err != nil {
+		if ctx.Err() == nil && (errors.Is(err, embedder.ErrUnavailable) || bounded.Err() != nil) {
+			s.awayUntil.Store(time.Now().Add(awayFor).UnixNano())
+		}
 		// Return empty results for empty-corpus errors instead of failing.
 		if strings.Contains(err.Error(), "empty corpus") || strings.Contains(err.Error(), "not trained") {
 			return nil, nil
@@ -128,8 +149,12 @@ func (s *Service) Index(ctx context.Context, id, content string, metadata map[st
 	if err := s.pipeline.Add(ctx, id, content, metadata); err != nil {
 		return fmt.Errorf("vecgo: index: %w", err)
 	}
+	s.awayUntil.Store(0)
 	return nil
 }
+
+// Has reports whether anything is indexed under id.
+func (s *Service) Has(id string) bool { return s.pipeline.HasDocument(id) }
 
 // Remove deletes a document from the vector index.
 func (s *Service) Remove(ctx context.Context, id string) error {

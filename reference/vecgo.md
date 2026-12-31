@@ -97,10 +97,13 @@ Equal weights (`1.0` / `1.0`) restore the original behavior where both search me
 
 When `embed_provider` is not set (or set to `"auto"`), the gateway resolves embedders in this order:
 
-1. **`OLLAMA_HOST` env var** — use that Ollama instance
-2. **Ollama at localhost:11434** — probe with HTTP GET `/api/version`
-3. **`OPENAI_API_KEY` env var** — use OpenAI `text-embedding-3-small`
-4. **None available** — vecgo disabled, MemorySearch falls back to FTS5-only
+1. **`openai.base_url`**, then **`ollama.host`** in the config — that server, whether or not it answers now
+2. **`OLLAMA_HOST` env var** — use that Ollama instance
+3. **Ollama at localhost:11434** — probe with HTTP GET `/api/version`
+4. **`OPENAI_API_KEY` env var** — use OpenAI `text-embedding-3-small`
+5. **None available** — with `vector.enabled: true`, Ollama at localhost is asked until it answers; otherwise vecgo is disabled and MemorySearch uses FTS5 only
+
+A server that is down at the start or goes away later is asked again every 30 seconds. Meanwhile MemorySearch uses FTS5 only; after a failed query, searches do not wait for the server for 30 seconds. The log has one line when it goes away and one when it is back.
 
 Even without `vector.enabled: true` in config, the gateway will auto-enable vecgo if any embedder is detected. To force-disable vecgo, set `vector.enabled: false` explicitly.
 
@@ -175,6 +178,8 @@ Just run Ollama on localhost. No config.json changes needed.
 | `vector_weight` | float | `1.5` | RRF weight for vector (semantic) results. Higher values boost semantic matches |
 | `ollama.host` | string | `$OLLAMA_HOST` or `http://localhost:11434` | Ollama API endpoint |
 | `ollama.model` | string | `nomic-embed-text` | Ollama embedding model |
+| `query_prefix` | string | by model | Text in front of a search query, for models trained with one. Known by name: Qwen3-Embedding and Harrier. `"none"` = nothing. Indexed texts never get one, so changing it needs no re-index |
+| `openai.base_url` | string | — | An OpenAI-compatible server of your own ([setup](../docs/vecgo-setup.md)); needs `embed_dims` |
 | `openai.api_key` | string | `$OPENAI_API_KEY` | OpenAI API key |
 | `openai.model` | string | `text-embedding-3-small` | OpenAI embedding model |
 
@@ -214,12 +219,17 @@ Vecgo stores its data in a separate SQLite database:
 
 The vector DB is independent from the main gateway DB and search DB. Deleting it triggers a full re-index on next startup.
 
+The file records which model made its embeddings. When that is not the configured one (or the file is from a version that did not store the chunks' text), it is emptied at the start and every file is embedded again in the background. A saved change writes only the chunks that changed, plus the graph (links only).
+
+Going back to an older Conduit: delete the file first. The older version cannot read the graph and would leave search by meaning empty.
+
 ## Troubleshooting
 
 ### Vecgo not enabling
 
 Check startup logs for:
-- `vector search disabled: no embedding provider available` — no Ollama or OpenAI detected
+- `vector search disabled: no embedding provider available` — nothing usable configured (an earlier line says what is missing)
+- `the embedding server is not available, indexing waits for it` — the server does not answer; the line says why
 - `failed to initialize vector search` — embedder found but service failed to start
 
 Verify Ollama is running:
@@ -241,11 +251,7 @@ ollama list | grep nomic-embed-text
 
 ### Switching embedding models
 
-If you change the embedding model (e.g., from `nomic-embed-text` to `mxbai-embed-large`), the vector dimensions change. Delete the vector DB to trigger a full re-index:
-
-```bash
-rm gateway.vector.db  # or your configured path
-```
+Change the config and restart. The index is emptied and filled again by itself (see Storage).
 
 ## See Also
 

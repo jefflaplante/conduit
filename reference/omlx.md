@@ -53,3 +53,10 @@ oMLX ignores z.ai's `thinking` object. Conduit uses the fields below when
 | `"effort"` | `reasoning_effort`; GLM takes `low` and `high`, anything else means `max` |
 
 Leave `type` out to keep the model's setting in oMLX.
+
+## Embeddings
+
+oMLX serves embedding models at `/v1/embeddings`, which Conduit's vector search
+can use: see [docs/vecgo-setup.md](../docs/vecgo-setup.md). Conduit puts the
+query instruction of Qwen3-Embedding and Harrier into the text itself, so no
+oMLX setting is needed for it.

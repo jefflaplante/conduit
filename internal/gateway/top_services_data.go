@@ -102,7 +102,15 @@ func (g *Gateway) searchParts(now time.Time) []*servicePart {
 		p.v.Detail += " and by meaning"
 		p.fact("By meaning", "with %s", s.EmbedProvider)
 		if s.VectorIndexer != nil {
-			p.fact("Files", "%d indexed by meaning", s.VectorIndexer.Status().TrackedFiles)
+			st := s.VectorIndexer.Status()
+			p.fact("Files", "%d indexed by meaning", st.TrackedFiles)
+			if st.Unavailable != "" {
+				if p.v.State == hoststat.OK {
+					p.v.State, p.v.Detail = hoststat.Warn, "by words only: the embedding server does not answer"
+				}
+				p.problem(hoststat.Warn, "The embedding server does not answer: "+st.Unavailable,
+					"It is asked again every 30 seconds and search by meaning resumes by itself. Is it running, with the model loaded?")
+			}
 		}
 	} else if cfg.Vector.Enabled {
 		if p.v.State == hoststat.OK {

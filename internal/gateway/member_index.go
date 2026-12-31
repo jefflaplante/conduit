@@ -341,9 +341,11 @@ func (m *memberMeaning) SearchByMeaning(ctx context.Context, query string, limit
 	defer x.Close()
 	bounded, cancel := context.WithTimeout(ctx, memberIndexQueryTime)
 	defer cancel()
-	q := indexParts(query, 1)
-	vecs, err := s.embed.Embed(bounded, q)
-	if err != nil || len(vecs) != 1 {
+	var vec []float32
+	if q := indexParts(query, 1); len(q) == 1 {
+		vec, err = embedder.Query(bounded, s.embed, q[0])
+	}
+	if err != nil || vec == nil {
 		return out, s.safeErr(m.p, "meaning.search", errors.Join(errors.New("no embedding of the query"), err))
 	}
 	near := func(kind string) []memberindex.Hit {
@@ -351,7 +353,7 @@ func (m *memberMeaning) SearchByMeaning(ctx context.Context, query string, limit
 			return nil
 		}
 		var hits []memberindex.Hit
-		hits, err = x.Search(ctx, kind, vecs[0], memberIndexFloor, limit)
+		hits, err = x.Search(ctx, kind, vec, memberIndexFloor, limit)
 		return hits
 	}
 	notes, facts, messages := near(memberindex.KindNote), near(memberindex.KindFact), near(memberindex.KindMessage)

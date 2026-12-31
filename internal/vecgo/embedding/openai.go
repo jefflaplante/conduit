@@ -1,18 +1,13 @@
 package embedding
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
-	"math"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/jefflaplante/vecgo/embedder"
-
-	"conduit/internal/httpsafe"
 )
 
 // Compile-time interface check.
@@ -22,7 +17,6 @@ const (
 	defaultOpenAIModel = "text-embedding-3-small"
 	defaultDimensions  = 1536
 	openAIEmbedURL     = "https://api.openai.com/v1/embeddings"
-	maxRetries         = 3
 )
 
 // OpenAIEmbedder implements embedder.Embedder using the OpenAI embeddings API.
@@ -33,6 +27,8 @@ type OpenAIEmbedder struct {
 	client     *http.Client
 	baseURL    string // the embeddings address; defaults to openAIEmbedURL
 	own        bool   // a compatible server: vectors have the model's own length
+
+	queryPrefix string
 }
 
 // NewCompatibleEmbedder uses an OpenAI-compatible server at base (up to and
@@ -41,6 +37,7 @@ type OpenAIEmbedder struct {
 func NewCompatibleEmbedder(base, apiKey, model string, dims int) *OpenAIEmbedder {
 	o := NewOpenAIEmbedder(apiKey, model, dims)
 	o.baseURL, o.own = strings.TrimRight(base, "/")+"/embeddings", true
+	o.client = newClient(2 * time.Minute) // it may have to load the model first
 	return o
 }
 
@@ -61,7 +58,7 @@ func NewOpenAIEmbedder(apiKey, model string, dims int) *OpenAIEmbedder {
 		apiKey:     apiKey,
 		model:      model,
 		dimensions: dims,
-		client:     &http.Client{Timeout: 30 * time.Second},
+		client:     newClient(30 * time.Second),
 		baseURL:    openAIEmbedURL,
 	}
 }
@@ -71,86 +68,21 @@ func (o *OpenAIEmbedder) Dimensions() int { return o.dimensions }
 
 // Embed sends texts to the OpenAI embeddings API and returns vectors.
 func (o *OpenAIEmbedder) Embed(ctx context.Context, texts []string) ([][]float32, error) {
+	return o.embed(ctx, texts, maxRetries)
+}
+
+func (o *OpenAIEmbedder) embed(ctx context.Context, texts []string, retries int) ([][]float32, error) {
 	if len(texts) == 0 {
 		return nil, nil
 	}
 
-	reqBody := openAIEmbedRequest{
-		Model:      o.model,
-		Input:      texts,
-		Dimensions: o.dimensions,
-	}
-
+	reqBody := openAIEmbedRequest{Model: o.model, Input: texts, Dimensions: o.dimensions}
 	if o.own {
 		reqBody.Dimensions = 0
 	}
-
-	body, err := json.Marshal(reqBody)
-	if err != nil {
-		return nil, fmt.Errorf("openai embed: marshal request: %w", err)
-	}
-
 	var resp openAIEmbedResponse
-	var lastErr error
-
-	for attempt := 0; attempt <= maxRetries; attempt++ {
-		if attempt > 0 {
-			// Exponential backoff: 1s, 2s, 4s
-			backoff := time.Duration(math.Pow(2, float64(attempt-1))) * time.Second
-			select {
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			case <-time.After(backoff):
-			}
-		}
-
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, o.baseURL, bytes.NewReader(body))
-		if err != nil {
-			return nil, fmt.Errorf("openai embed: create request: %w", err)
-		}
-		req.Header.Set("Content-Type", "application/json")
-		if o.apiKey != "" {
-			req.Header.Set("Authorization", "Bearer "+o.apiKey)
-		}
-
-		httpResp, err := o.client.Do(req)
-		if err != nil {
-			lastErr = fmt.Errorf("openai embed: request failed: %w", err)
-			continue
-		}
-
-		respBody, err := httpsafe.ReadLimited(httpResp.Body, httpsafe.APIBodyLimit) // conduit-31jg.7
-		httpResp.Body.Close()
-		if err != nil {
-			lastErr = fmt.Errorf("openai embed: read response: %w", err)
-			continue
-		}
-
-		if httpResp.StatusCode == http.StatusTooManyRequests {
-			lastErr = fmt.Errorf("openai embed: rate limited (429)")
-			continue
-		}
-
-		if httpResp.StatusCode != http.StatusOK {
-			lastErr = fmt.Errorf("openai embed: API error %d: %s", httpResp.StatusCode, string(respBody))
-			// Don't retry non-retryable errors
-			if httpResp.StatusCode >= 400 && httpResp.StatusCode < 500 && httpResp.StatusCode != 429 {
-				return nil, lastErr
-			}
-			continue
-		}
-
-		if err := json.Unmarshal(respBody, &resp); err != nil {
-			return nil, fmt.Errorf("openai embed: unmarshal response: %w", err)
-		}
-
-		// Success
-		lastErr = nil
-		break
-	}
-
-	if lastErr != nil {
-		return nil, lastErr
+	if err := post(ctx, o.client, "openai embed", o.baseURL, o.apiKey, reqBody, &resp, retries); err != nil {
+		return nil, err
 	}
 
 	// Convert response to [][]float32

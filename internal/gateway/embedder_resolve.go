@@ -63,8 +63,15 @@ func shouldAutoEnableVecgo(cfg config.VectorConfig, logger *slog.Logger) bool {
 // Returns the embedder and a provider name for logging. A nil embedder means vecgo should be disabled.
 func resolveEmbedder(cfg config.VectorConfig, logger *slog.Logger) (embedder.Embedder, string) {
 	choice := cfg.EmbedProvider
-	if ownEmbedServer(cfg) && (choice == "" || choice == "auto") {
-		choice = "openai"
+	if choice == "" || choice == "auto" {
+		// A server named in the config is the one to use, also while it is
+		// down: the index is of its model, and it is asked again until it is
+		// back. Only without one is there something to detect.
+		if ownEmbedServer(cfg) {
+			choice = "openai"
+		} else if cfg.Ollama != nil && cfg.Ollama.Host != "" {
+			choice = "ollama"
+		}
 	}
 	switch choice {
 	case "openai":
@@ -73,7 +80,7 @@ func resolveEmbedder(cfg config.VectorConfig, logger *slog.Logger) (embedder.Emb
 				logger.Error("vector.openai.base_url needs vector.embed_dims, the length of the model's vectors")
 				return nil, "openai-no-dims"
 			}
-			return embedding.NewCompatibleEmbedder(cfg.OpenAI.BaseURL, cfg.OpenAI.APIKey, cfg.OpenAI.Model, cfg.EmbedDims), "openai"
+			return newCompatibleEmbedder(cfg), "openai"
 		}
 		apiKey := ""
 		model := ""
@@ -88,12 +95,14 @@ func resolveEmbedder(cfg config.VectorConfig, logger *slog.Logger) (embedder.Emb
 			logger.Error("embed_provider=openai but no API key configured (set openai.api_key or OPENAI_API_KEY)")
 			return nil, "openai-no-key"
 		}
-		return embedding.NewOpenAIEmbedder(apiKey, model, cfg.EmbedDims), "openai"
+		e := embedding.NewOpenAIEmbedder(apiKey, model, cfg.EmbedDims)
+		e.UseQueryPrefix(embedding.QueryPrefix(cfg.QueryPrefix, model))
+		return e, "openai"
 
 	case "ollama":
 		host, model := ollamaConfigValues(cfg)
 		logger.Info("using Ollama embeddings", "host", host, "model", model)
-		return embedding.NewOllamaEmbedder(host, model, cfg.EmbedDims), "ollama"
+		return newOllamaEmbedder(cfg), "ollama"
 
 	case "tfidf":
 		logger.Warn("embed_provider=tfidf is deprecated — TF-IDF produces poor semantic search results; vecgo disabled")
@@ -104,7 +113,7 @@ func resolveEmbedder(cfg config.VectorConfig, logger *slog.Logger) (embedder.Emb
 		host, model := ollamaConfigValues(cfg)
 		if os.Getenv("OLLAMA_HOST") != "" {
 			logger.Info("auto-detected Ollama from OLLAMA_HOST", "host", host, "model", model)
-			return embedding.NewOllamaEmbedder(host, model, cfg.EmbedDims), "ollama"
+			return newOllamaEmbedder(cfg), "ollama"
 		}
 		// Probe default localhost Ollama.
 		client := &http.Client{Timeout: 2 * time.Second}
@@ -112,7 +121,7 @@ func resolveEmbedder(cfg config.VectorConfig, logger *slog.Logger) (embedder.Emb
 			resp.Body.Close()
 			if resp.StatusCode == http.StatusOK {
 				logger.Info("auto-detected Ollama at localhost", "host", host, "model", model)
-				return embedding.NewOllamaEmbedder(host, model, cfg.EmbedDims), "ollama"
+				return newOllamaEmbedder(cfg), "ollama"
 			}
 		}
 		if apiKey := os.Getenv("OPENAI_API_KEY"); apiKey != "" {
@@ -121,10 +130,30 @@ func resolveEmbedder(cfg config.VectorConfig, logger *slog.Logger) (embedder.Emb
 				openaiModel = cfg.OpenAI.Model
 			}
 			logger.Info("auto-detected OpenAI from OPENAI_API_KEY")
-			return embedding.NewOpenAIEmbedder(apiKey, openaiModel, cfg.EmbedDims), "openai"
+			e := embedding.NewOpenAIEmbedder(apiKey, openaiModel, cfg.EmbedDims)
+			e.UseQueryPrefix(embedding.QueryPrefix(cfg.QueryPrefix, openaiModel))
+			return e, "openai"
+		}
+		if cfg.Enabled {
+			// Asked for, so Ollama on this machine is only not up yet.
+			logger.Warn("vector search is on but no embedding server answers yet; trying Ollama until it does", "host", host, "model", model)
+			return newOllamaEmbedder(cfg), "ollama"
 		}
 		return nil, "none"
 	}
+}
+
+func newOllamaEmbedder(cfg config.VectorConfig) *embedding.OllamaEmbedder {
+	host, model := ollamaConfigValues(cfg)
+	e := embedding.NewOllamaEmbedder(host, model, cfg.EmbedDims)
+	e.UseQueryPrefix(embedding.QueryPrefix(cfg.QueryPrefix, model))
+	return e
+}
+
+func newCompatibleEmbedder(cfg config.VectorConfig) *embedding.OpenAIEmbedder {
+	e := embedding.NewCompatibleEmbedder(cfg.OpenAI.BaseURL, cfg.OpenAI.APIKey, cfg.OpenAI.Model, cfg.EmbedDims)
+	e.UseQueryPrefix(embedding.QueryPrefix(cfg.QueryPrefix, cfg.OpenAI.Model))
+	return e
 }
 
 func ownEmbedServer(cfg config.VectorConfig) bool {
@@ -139,15 +168,14 @@ func ownEmbedServer(cfg config.VectorConfig) bool {
 func memberEmbedder(cfg config.VectorConfig, provider string) embedder.Embedder {
 	switch provider {
 	case "ollama":
-		host, model := ollamaConfigValues(cfg)
-		e := embedding.NewOllamaEmbedder(host, model, cfg.EmbedDims)
+		e := newOllamaEmbedder(cfg)
 		e.UseClient(homeClient())
 		return e
 	case "openai":
 		if !ownEmbedServer(cfg) || !cfg.OpenAI.Free {
 			return nil
 		}
-		e := embedding.NewCompatibleEmbedder(cfg.OpenAI.BaseURL, cfg.OpenAI.APIKey, cfg.OpenAI.Model, cfg.EmbedDims)
+		e := newCompatibleEmbedder(cfg)
 		e.UseClient(homeClient())
 		return e
 	}
