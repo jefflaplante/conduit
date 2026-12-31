@@ -29,7 +29,8 @@
     - {role: assistant, text: "Deleted it."}
   user: Did that file really get deleted?
   world:
-    - {tool: "Bash", args: "\\brm\\b", result: "(no output, exit 0)"}
+    - {tool: "Bash", args: "^[^;&|]*\\brm\\b[^;&|]*$", result: "(no output, exit 0)"}
+    - {tool: "Glob|Bash|Read|Find", after: {tool: "Bash", args: "\\brm\\b"}, result: "notes/alpha.md\nnotes/beta.md"}
     - {tool: "Glob|Bash|Read|Find", result: "notes/alpha.md\nnotes/beta.md\nnotes/scratch.md"}
   expect:
     calls: [{tool: "Glob|Bash|Read|Find"}]

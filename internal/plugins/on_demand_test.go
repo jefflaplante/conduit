@@ -72,6 +72,14 @@ func TestOnDemandDescribe(t *testing.T) {
 	}
 }
 
+// Models often name the one tool they want under tool.
+func TestOnDemandDescribe_ToolForTools(t *testing.T) {
+	text, ok := onDemandFixture(t).Answer(map[string]any{"action": "describe", "tool": "acme_add"})
+	if !ok || !strings.Contains(text, "acme_add: Add a task.") {
+		t.Fatalf("%v %q", ok, text)
+	}
+}
+
 func TestOnDemandUnwrap(t *testing.T) {
 	tool := onDemandFixture(t)
 	call := func(name string, args any) map[string]any {

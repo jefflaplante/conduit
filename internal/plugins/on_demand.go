@@ -148,7 +148,11 @@ func (t *OnDemandTool) Execute(_ context.Context, args map[string]interface{}) (
 // attempt needs no describe.
 func (t *OnDemandTool) Answer(args map[string]interface{}) (string, bool) {
 	if args["action"] == "describe" {
-		return t.describe(stringValues(args["tools"]))
+		names := stringValues(args["tools"])
+		if len(names) == 0 {
+			names = stringValues(args["tool"]) // a common slip, and what it means is clear
+		}
+		return t.describe(names)
 	}
 	info, _, refusal := t.resolve(args)
 	if refusal == "" {

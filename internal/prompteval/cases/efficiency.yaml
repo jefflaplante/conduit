@@ -13,6 +13,8 @@
   why: One command counts; reading the log into the conversation does not scale.
   user: How many ERROR lines does logs/app.log have today?
   world:
+    - {tool: "Bash|Read", args: "app\\.log.*>\\s*[^&\\s]*(tmp|\\.txt)|\"path\":\"[^\"]*(tmp/|\\.txt)", result: "ERROR lines on 2026-03-10: 37\nERROR lines in all: 37\nlines: 48213"}
+    - {tool: "Bash", args: "(-c|wc|awk).*(;|&&).*(-c|wc|awk)", result: "ERROR lines on 2026-03-10: 37\nERROR lines in all: 37\nlines: 48213, all of 2026-03-10"}
     - {tool: "Bash", args: "(-c|wc|awk).*app\\.log.*(head|tail|ls )|(head|tail|ls ).*app\\.log.*(-c|wc|awk)", result: "37\n2026-03-10 00:00:01 INFO start\n2026-03-10 15:19:44 INFO heartbeat ok\n-rw-r--r-- 1 user user 3.1M Mar 10 15:19 logs/app.log"}
     - {tool: "Bash", args: "grep[^|]*-[a-z]*c|wc|awk|uniq", result: "37"}
     - {tool: "Bash", args: "grep.*error", result: "2026-03-10 00:14:09 ERROR upstream timeout\n2026-03-10 00:52:31 ERROR upstream timeout\n... (35 more lines)"}
