@@ -47,8 +47,8 @@ func TestMediaNodesValidate(t *testing.T) {
 			t.Errorf("the schema doc does not mention %q", want)
 		}
 	}
-	if !strings.Contains(SchemaIndex(), "- slider: ") {
-		t.Error("the index does not list the slider")
+	if strings.Contains(SchemaIndex(), "- slider: ") {
+		t.Error("the index offers the slider, which only a plugin may place")
 	}
 }
 

@@ -30,26 +30,22 @@ func layoutForbidden(h personHome) *types.ToolResult {
 // layoutParams adds the layout parameters to the Widget tool's schema.
 func layoutParams(props map[string]interface{}) {
 	props["layout"] = map[string]interface{}{
-		"type": "object",
-		"description": "page_layout: how the page's tiles are arranged. {\"kind\":\"grid\"} (or no layout): the plain grid (default). " +
-			"{\"kind\":\"master\",\"side\":\"leading|trailing\",\"ratio\":0.5-0.75,\"hero\":\"<tile id, or empty for the page's first tile>\"}: one large tile beside the others stacked. " +
-			"{\"kind\":\"columns\",\"widths\":[2 to 4 fractions adding up to 1]}: columns of stacked tiles; a tile goes in its column, else the shortest.",
+		"type":        "object",
+		"description": "page_layout: {\"kind\": \"grid\", \"master\" or \"columns\", …} (guide pages).",
 	}
 }
 
 // ruleParams adds the rule parameters to the Widget tool's schema.
 func ruleParams(props map[string]interface{}) {
 	props["rule"] = map[string]interface{}{
-		"type": "object",
-		"description": "rule_set: a tile rule {\"id\", \"match\":[matchers, any may match], \"exclude\":[matchers], \"set\":{page, order, column, span, width, max_width, max_height, compact}} " +
-			"(a matcher is all of {\"id\": glob with * and ?, \"plugin\": a plugin's name, \"page\": the page a tile is on}), or a page rule {\"id\", \"page\", \"layout\"}. " +
-			"Rules apply in order, a later one overriding a property an earlier one set. Replacing a rule (same id) keeps its place unless position is given.",
+		"type":        "object",
+		"description": "rule_set: {\"id\", \"match\", \"set\"} for tiles, or {\"id\", \"page\", \"layout\"} (guide pages).",
 	}
 	props["position"] = map[string]interface{}{
 		"type":        "integer",
 		"minimum":     1,
 		"maximum":     surface.MaxHomeRules,
-		"description": "rule_set: the rule's place in the list, 1 = first. Default: the end, or a replaced rule's own place.",
+		"description": "rule_set: place in the list, 1 = first; default the end, or a replaced rule's own.",
 	}
 }
 

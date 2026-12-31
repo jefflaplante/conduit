@@ -17,7 +17,7 @@ conduit --config ~/path/config.json eval prompt run before.json after.json \
     --model provider/model --out run.json
 ```
 
-`run` asks 55 cases 5 times with each capture: 550 conversations of one to ten
+`run` asks 63 cases 5 times with each capture: 630 conversations of one to ten
 model calls. Start with `--trials 1 --speed-rounds 1` to see what that costs
 and how long it takes on your model. `--only efficiency,delegate` picks
 categories or cases. Ctrl-C reports on what has finished. `eval prompt report

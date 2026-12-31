@@ -44,77 +44,77 @@ func (t *GoogleWorkspaceTool) Parameters() map[string]interface{} {
 			// Email args
 			"query": map[string]interface{}{
 				"type":        "string",
-				"description": "Gmail search query, e.g. 'is:unread' or 'from:someone@example.com' (for email_search)",
+				"description": "email_search: Gmail query, e.g. 'is:unread' or 'from:someone@example.com'",
 			},
 			"message_id": map[string]interface{}{
 				"type":        "string",
-				"description": "Email message ID (for email_read, email_trash)",
+				"description": "email_read, email_trash",
 			},
 			"to": map[string]interface{}{
 				"type":        "string",
-				"description": "Recipient email address (for email_send)",
+				"description": "email_send: recipient",
 			},
 			"cc": map[string]interface{}{
 				"type":        "string",
-				"description": "CC recipients, comma-separated (for email_send)",
+				"description": "email_send: comma-separated",
 			},
 			"bcc": map[string]interface{}{
 				"type":        "string",
-				"description": "BCC recipients, comma-separated (for email_send)",
+				"description": "email_send: comma-separated",
 			},
 			"subject": map[string]interface{}{
 				"type":        "string",
-				"description": "Email subject (for email_send)",
+				"description": "email_send",
 			},
 			"body": map[string]interface{}{
 				"type":        "string",
-				"description": "Email body (for email_send)",
+				"description": "email_send",
 			},
 			"from_alias": map[string]interface{}{
 				"type":        "string",
-				"description": "Send from alias instead of primary address (for email_send)",
+				"description": "email_send: send from this alias instead of the primary address",
 			},
 			"purpose": map[string]interface{}{ // conduit-25lt.2
 				"type":        "string",
-				"description": "One line: why you are sending this email and at whose request (for email_send)",
+				"description": "email_send: one line on why you are sending this and at whose request",
 			},
 			// Calendar args
 			"title": map[string]interface{}{
 				"type":        "string",
-				"description": "Event title/summary (for calendar_create)",
+				"description": "calendar_create: event title",
 			},
 			"start": map[string]interface{}{
 				"type":        "string",
-				"description": "Event start time ISO8601, e.g. '2024-03-15T10:00:00-07:00' (for calendar_create)",
+				"description": "calendar_create: ISO 8601, e.g. '2024-03-15T10:00:00-07:00'",
 			},
 			"end": map[string]interface{}{
 				"type":        "string",
-				"description": "Event end time ISO8601 (for calendar_create)",
+				"description": "calendar_create: ISO 8601",
 			},
 			"description": map[string]interface{}{
 				"type":        "string",
-				"description": "Event description (for calendar_create)",
+				"description": "calendar_create: event description",
 			},
 			"location": map[string]interface{}{
 				"type":        "string",
-				"description": "Event location (for calendar_create)",
+				"description": "calendar_create",
 			},
 			"event_id": map[string]interface{}{
 				"type":        "string",
-				"description": "Calendar event ID (for calendar_delete)",
+				"description": "calendar_delete",
 			},
 			"calendar_id": map[string]interface{}{
 				"type":        "string",
-				"description": "Calendar ID, defaults to 'primary' (for calendar_list, calendar_create, calendar_delete)",
+				"description": "calendar_*: default 'primary'",
 			},
 			// Common args
 			"limit": map[string]interface{}{
 				"type":        "integer",
-				"description": "Maximum results to return (default 10)",
+				"description": "Maximum results (default 10)",
 			},
 			"days": map[string]interface{}{
 				"type":        "integer",
-				"description": "Number of days to look ahead for calendar_list (default 7)",
+				"description": "calendar_list: days ahead (default 7)",
 			},
 		},
 		"required": []string{"action"},

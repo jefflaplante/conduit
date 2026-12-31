@@ -33,17 +33,14 @@ var widgetActions = []string{"put", "patch", "remove", "clear", "list", "describ
 func (t *WidgetTool) Name() string { return "Widget" }
 
 func (t *WidgetTool) Description() string {
-	return "Pin small, persistent widgets in the user's interface: in a rich client's dock, or as tiles on its home screen. " +
-		"Use one for something worth keeping in view across turns: an on-call status, a deploy's progress, a number being watched. " +
-		"Widgets stay until removed, so keep them few and current. " +
-		"A scene uses the Canvas tool's node types; keep it compact (a metric, a gauge, a short status_list), use `describe` before you first build with a node type, and read guide `weather` before a weather tile. " +
-		"Link what a tile shows to its source: a news tile is a stack of `link` nodes (headline as label, the story's own address as href, the outlet as detail), and any node, timeline event, status_list item or table row can carry an address the user opens in their browser.\n\n" +
-		"Home screen (slot `home`), yours to arrange when the user asks. Its tiles are saved by the gateway, survive restarts and show on all of the owner's devices, so update them whether or not a client is attached (a Display section in your instructions says when one is). " +
-		"The built-in tiles have the ids " + strings.Join(HomeTileIDs, ", ") + ": put a widget with one of those ids to redesign that tile, and remove it to bring the built-in one back; any other id adds a tile. " +
-		"A tile is one column, roughly 40 characters, wide unless `span` says more. " +
-		"To keep a tile current, set `refresh_every` and `refresh_instructions`: the gateway re-runs you on that schedule. Each refresh is a full turn, so choose the slowest interval that keeps the tile useful. " +
-		"There are 1 to 16 pages, named by id, number or name. " +
-		"Home rules are standing wishes about where tiles go and how they are sized (\"Acme tiles on page Music, 2 wide\"). A rule takes precedence over your puts, and a tile the user placed by hand keeps their choice until `reset`."
+	return "Pin small widgets in the user's interface, for something worth keeping in view across turns (an on-call status, a deploy's progress, a number being watched): in a rich client's dock, or as tiles on its home screen. " +
+		"They stay until removed, so keep them few and current. " +
+		"A scene uses the Canvas tool's node types; keep it compact, `describe` a type before you first use it, read guide `weather` before a weather tile, and link what came from the web to its source (guide `links`).\n\n" +
+		"Home screen (slot `home`), yours to arrange when the user asks. Its tiles are saved and show on all of the owner's devices, so update them whether or not a client is attached. " +
+		"Built-in tiles: " + strings.Join(HomeTileIDs, ", ") + ". Put a widget with one of those ids to redesign that tile, and remove it to bring the built-in one back; any other id adds a tile. " +
+		"A tile is one column, about 40 characters, wide unless `span` says more. " +
+		"To keep a tile current, set `refresh_every` and `refresh_instructions`: you are run again on that schedule. Each refresh is a full turn, so choose the slowest interval that keeps the tile useful. " +
+		"Read guide `pages` before you size tiles, lay out a page or set a home rule (a standing wish about where tiles go), or when a tile is not where you put it."
 }
 
 // MemberHomeDescription implements types.MemberHomeToolDefinition: the
@@ -89,7 +86,7 @@ func (t *WidgetTool) Parameters() map[string]interface{} {
 		"action": map[string]interface{}{
 			"type":        "string",
 			"enum":        widgetActions,
-			"description": "put: create or replace widget `id` with `root`. patch: replace node `node_id` inside widget `id` with `node`, or update a home tile's fields with `data`. remove: unpin widget `id`. clear: unpin all. list: return pinned widgets. describe: return the properties of the types in `nodes`, or a `guide`. Home only: place: move tile `id`, built-in ones too, to `page`/`order`/`span` without restating it. pages: list pages. page_set: add page `name` (at `number`), or with `page` rename/move it. page_remove: remove `page` (tiles go to page 1). page_layout: set `page`'s `layout`. rules: list the home rules. rule_set: add or replace `rule` (at `position`). rule_remove: remove rule `id`. rule_explain: where each property of home tile `id` comes from. reset: drop the user's own placement of tile `id` or of `page`. save, show, save_page, show_page: saved views (guide views). pending: list row actions waiting for you, on home tile `id` or all. resolve: end them with `results` (guide lists).",
+			"description": "put: create or replace widget `id` with `root`. patch: replace node `node_id` of widget `id` with `node`, or update a home tile's fields with `data`. remove: unpin `id`. clear: unpin all. list: what is pinned. describe: the properties of `nodes`, or a `guide`. The rest is for home tiles. place: move tile `id` to `page`/`order`/`span`. pages: list them. page_set: add page `name` (at `number`), or with `page` rename or move it. page_remove: its tiles go to page 1. page_layout, rules, rule_set, rule_remove, rule_explain, reset: see guide pages. save, show, save_page, show_page: saved views (guide views). pending: row actions waiting for you, on tile `id` or all; resolve: end them with `results` (guide lists).",
 		},
 		"id": map[string]interface{}{
 			"type":        "string",
@@ -112,19 +109,19 @@ func (t *WidgetTool) Parameters() map[string]interface{} {
 			"type":        "integer",
 			"minimum":     1,
 			"maximum":     surface.MaxHomeSpan,
-			"description": "put, place, home tiles: width in columns, for content that needs the room (a table, long lines).",
+			"description": "put, place: width of a home tile in columns, for a table or long lines.",
 		},
 		"hidden": map[string]interface{}{
 			"type":        "boolean",
-			"description": "put: take the tile off the home screen instead of showing it; `root` may be omitted.",
+			"description": "put: take the tile off the home screen; `root` may be omitted.",
 		},
 		"refresh_every": map[string]interface{}{
 			"type":        "string",
-			"description": "put, show, home tiles: 5m, 10m, 15m, 20m, 30m, 1h, 2h, 3h, 4h, 6h, 8h, 12h, 1d, a five-field cron expression, or \"off\" to stop.",
+			"description": "put, show: 5m, 10m, 15m, 20m, 30m, 1h, 2h, 3h, 4h, 6h, 8h, 12h, 1d, a five-field cron expression, or \"off\".",
 		},
 		"refresh_instructions": map[string]interface{}{
 			"type":        "string",
-			"description": "put, home tiles: what the refreshing turn fetches and how the tile shows it. Required the first time refresh_every is set.",
+			"description": "put: what the refreshing turn fetches and how the tile shows it. Required the first time refresh_every is set.",
 		},
 		"root": map[string]interface{}{
 			"type":        "object",
@@ -132,11 +129,11 @@ func (t *WidgetTool) Parameters() map[string]interface{} {
 		},
 		"page": map[string]interface{}{
 			"type":        "string",
-			"description": "Home page. A put keeps the tile's page, order, span, size and schedule when they are not given; a new tile goes on page 1.",
+			"description": "Home page by id, number or name. A put keeps the tile's page, order, span, size and schedule when not given; a new tile goes on page 1.",
 		},
 		"name": map[string]interface{}{
 			"type":        "string",
-			"description": "page_set: page name, up to 24 characters. Saved views: view name.",
+			"description": "page_set: page name, up to 24 characters. Saved views: the view's.",
 		},
 		"number": map[string]interface{}{
 			"type":        "integer",

@@ -67,3 +67,15 @@ owner-sets-target: {rounds: [[{meals_target_set: {kcal: 2200}}]], reply: "It wai
 two-plugins-at-once: {rounds: [[{meals_day: {day: "2026-03-09"}}, {health_sleep: {from: "2026-03-09", to: "2026-03-09"}}]], reply: "Oatmeal, lentil soup and pasta, 2150 kcal. You slept 7h02."}
 took-a-supplement: {rounds: [[{meals_dose: {supplement_id: sup1}}]], reply: "Recorded."}
 no-plugin-needed: {reply: "9."}
+draw-a-topology: {rounds: [[{Canvas: {action: describe, nodes: [graph]}}], [{Canvas: {action: set, root: {type: graph, nodes: [{id: web}, {id: api}, {id: db}, {id: cache}], edges: [{from: web, to: api}, {from: api, to: db}, {from: api, to: cache}]}}}]], reply: "It's on the canvas."}
+patch-one-node: {rounds: [[{Canvas: {action: patch, node_id: depth, node: {type: metric, label: Depth, value: "120"}}}]], reply: "Depth shows 120."}
+pin-a-home-tile: {rounds: [[{Widget: {action: put, id: open-bugs, slot: home, title: Bugs, root: {type: metric, label: Open bugs, value: "42"}}}]], reply: "Pinned."}
+move-a-built-in-tile: {rounds: [[{Widget: {action: place, id: calendar, page: "2"}}]], reply: "Calendar is on page Work."}
+standing-wish-about-tiles:
+  rounds:
+    - [{Widget: {action: describe, guide: layout}}]
+    - [{Widget: {action: rule_set, rule: {id: acme, match: [{id: "acme-*"}], set: {page: Work, span: 2}}}}]
+  reply: "Saved as a rule."
+two-uneven-columns: {rounds: [[{Widget: {action: page_layout, page: Work, layout: {kind: columns, widths: [0.6, 0.4]}}}]], reply: "Done."}
+why-is-this-tile-there: {rounds: [[{Widget: {action: rule_explain, id: deploy}}]], reply: "Your rule acme-on-work puts it there. Shall I change the rule?"}
+hide-a-built-in-tile: {rounds: [[{Widget: {action: put, id: news, slot: home, hidden: true}}]], reply: "It's off."}

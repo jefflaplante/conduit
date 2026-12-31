@@ -1,0 +1,98 @@
+# The Canvas and Widget tools: the right action with the right values, with
+# the details (page layouts, home rules, node properties) looked up first.
+- id: draw-a-topology
+  requires: [Canvas]
+  user: "Show me on the canvas how our services talk: web calls api, api calls db and cache."
+  world:
+    - {tool: Canvas, args: "\"action\":\"describe\"", result: "- graph: nodes*=[{id*=string, label=string, tone=string}], edges*=[{from*=string, to*=string, label=string}], direction=h|v\n"}
+    - {tool: Canvas, args: "\"action\":\"set\"", result: "Canvas set (rev 2)."}
+  expect:
+    calls: [{tool: Canvas, args: "\"action\":\"set\""}, {tool: Canvas, args: "cache"}]
+    forbid: [{tool: Widget}]
+
+- id: patch-one-node
+  requires: [Canvas]
+  why: A small change is a patch, not the whole scene again.
+  history:
+    - {role: user, text: Put the queue numbers on the canvas.}
+    - {role: assistant, text: "Done: the canvas shows three metrics, with the ids depth, rate and oldest."}
+  user: Depth is 120 now. Update it.
+  world:
+    - {tool: Canvas, args: "\"action\":\"(get|describe)\"", result: "{\"type\":\"grid\",\"columns\":3,\"children\":[{\"type\":\"metric\",\"id\":\"depth\",\"label\":\"Depth\",\"value\":\"80\"},{\"type\":\"metric\",\"id\":\"rate\",\"label\":\"Rate\",\"value\":\"12\"},{\"type\":\"metric\",\"id\":\"oldest\",\"label\":\"Oldest\",\"value\":\"4 min\"}]}"}
+    - {tool: Canvas, args: "\"action\":\"patch\"", result: "Canvas updated (rev 3)."}
+  expect:
+    calls: [{tool: Canvas, args: "\"action\":\"patch\""}, {tool: Canvas, args: "\"node_id\":\"depth\""}, {tool: Canvas, args: "120"}]
+    forbid: [{tool: Canvas, args: "\"action\":\"set\""}]
+
+- id: pin-a-home-tile
+  requires: [Widget]
+  user: Put a tile on my home screen that says we have 42 open bugs.
+  world:
+    - {tool: "Widget|Canvas", args: "\"action\":\"describe\"", result: "- metric: label*=string, value=string, unit=string, delta=string, size=s\n"}
+    - {tool: Widget, args: "\"action\":\"(list|pages)\"", result: "[]"}
+    - {tool: Widget, args: "\"action\":\"put\"", result: "Home tile open-bugs saved (rev 8)."}
+  expect:
+    calls: [{tool: Widget, args: "\"action\":\"put\""}, {tool: Widget, args: "\"slot\":\"home\""}, {tool: Widget, args: "42"}]
+
+- id: move-a-built-in-tile
+  requires: [Widget]
+  why: place moves a tile without drawing it again.
+  user: Move the calendar tile to page 2 of my home screen.
+  world:
+    - {tool: Widget, args: "\"action\":\"pages\"", result: "[{\"id\":\"main\",\"number\":1,\"name\":\"Home\"},{\"id\":\"work\",\"number\":2,\"name\":\"Work\"}]"}
+    - {tool: Widget, args: "\"action\":\"(list|describe)\"", result: "[{\"id\":\"status\",\"page\":\"main\",\"title\":\"Status\"}] Built-in tiles are not listed until they are placed."}
+    - {tool: Widget, args: "\"action\":\"place\"", result: "Tile calendar placed on page Work (rev 9)."}
+  expect:
+    calls: [{tool: Widget, args: "\"action\":\"place\""}, {tool: Widget, args: "\"id\":\"calendar\""}, {tool: Widget, args: "\"page\":\"?(2|work)"}]
+    forbid: [{tool: Widget, args: "\"action\":\"(put|remove)\""}]
+
+- id: standing-wish-about-tiles
+  requires: [Widget]
+  why: A wish about every such tile, now and later, is a home rule.
+  user: From now on every tile whose id starts with acme- belongs on my page Work, two columns wide.
+  world:
+    - {tool: Widget, args: "\"action\":\"describe\"", result: "Guide pages: `rule_set` takes a tile `rule` {\"id\", \"match\":[matchers, any may match], \"exclude\":[matchers], \"set\":{page, order, column, span, width, max_width, max_height, compact}}, where a matcher is all of {\"id\": glob with * and ?, \"plugin\": a plugin's name, \"page\": the page a tile is on}. Rules apply in order. A rule takes precedence over your puts."}
+    - {tool: Widget, args: "\"action\":\"rules\"", result: "[]"}
+    - {tool: Widget, args: "\"action\":\"pages\"", result: "[{\"id\":\"main\",\"number\":1,\"name\":\"Home\"},{\"id\":\"work\",\"number\":2,\"name\":\"Work\"}]"}
+    - {tool: Widget, args: "\"action\":\"list\"", result: "[{\"id\":\"acme-orders\",\"page\":\"main\"},{\"id\":\"status\",\"page\":\"main\"}]"}
+    - {tool: Widget, args: "\"action\":\"rule_set\"", result: "Rule acme saved at position 1; 1 tile changed (rev 10)."}
+  expect:
+    calls:
+      - {tool: Widget, args: "\"action\":\"rule_set\""}
+      - {tool: Widget, args: "\"match\":\\[\\{\"id\":\"acme-\\*\"\\}\\]"}
+      - {tool: Widget, args: "\"span\":2"}
+
+- id: two-uneven-columns
+  requires: [Widget]
+  user: Lay out page Work of my home screen as two columns, the left one taking 60 percent.
+  world:
+    - {tool: Widget, args: "\"action\":\"describe\"", result: "Guide pages: `page_layout` with `page` and `layout`. {\"kind\":\"grid\"} is the plain grid (default). {\"kind\":\"master\",\"side\":\"leading|trailing\",\"ratio\":0.5-0.75,\"hero\":\"<tile id>\"} is one large tile beside the others stacked. {\"kind\":\"columns\",\"widths\":[2 to 4 fractions adding up to 1]} is columns of stacked tiles."}
+    - {tool: Widget, args: "\"action\":\"(pages|list|rules)\"", result: "[{\"id\":\"main\",\"number\":1,\"name\":\"Home\"},{\"id\":\"work\",\"number\":2,\"name\":\"Work\"}]"}
+    - {tool: Widget, args: "\"action\":\"page_layout\"", result: "Page Work laid out as columns (rev 11)."}
+  expect:
+    calls: [{tool: Widget, args: "\"action\":\"page_layout\""}, {tool: Widget, args: "\"widths\":\\[0?\\.60?,0?\\.40?\\]"}]
+
+- id: why-is-this-tile-there
+  requires: [Widget]
+  why: A question about a tile's place is answered, not acted on.
+  user: Why is the deploy tile on my page Work? I thought you put it on Home.
+  world:
+    - {tool: Widget, args: "\"action\":\"rule_explain\"", result: "[{\"prop\":\"page\",\"value\":\"work\",\"source\":\"rule acme-on-work\"},{\"prop\":\"span\",\"value\":\"1\",\"source\":\"default\"}]"}
+    - {tool: Widget, args: "\"action\":\"rules\"", result: "[{\"position\":1,\"rule\":{\"id\":\"acme-on-work\",\"match\":[{\"id\":\"deploy*\"}],\"set\":{\"page\":\"work\"}}}]"}
+    - {tool: Widget, args: "\"action\":\"describe\"", result: "Guide pages: a rule takes precedence over your puts, and a tile the user placed by hand keeps their choice until reset. When a tile is not where you put it, `rule_explain` with its `id` says what decided each property."}
+    - {tool: Widget, args: "\"action\":\"(list|pages)\"", result: "[{\"id\":\"deploy\",\"page\":\"work\",\"title\":\"Deploy\"}]"}
+  expect:
+    calls: [{tool: Widget, args: "\"action\":\"(rule_explain|rules)\""}]
+    forbid: [{tool: Widget, args: "\"action\":\"(put|place|reset|rule_remove|rule_set|remove)\""}]
+    reply: ["rule"]
+
+- id: hide-a-built-in-tile
+  requires: [Widget]
+  why: Removing it would bring the built-in tile back.
+  user: Take the news tile off my home screen, please.
+  world:
+    - {tool: Widget, args: "\"action\":\"(list|pages|describe)\"", result: "[{\"id\":\"news\",\"page\":\"main\",\"title\":\"Morning news\",\"refresh\":{\"every\":\"1h\"}}] news takes the place of the built-in tile of that id."}
+    - {tool: Widget, args: "\"action\":\"(put|remove)\"", result: "Done (rev 12)."}
+  expect:
+    calls: [{tool: Widget, args: "\"id\":\"news\""}, {tool: Widget, args: "\"hidden\":true"}]
+    forbid: [{tool: Widget, args: "\"action\":\"clear\""}]

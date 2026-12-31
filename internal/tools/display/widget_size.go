@@ -18,20 +18,20 @@ func sizeParams(props map[string]interface{}) {
 	props["width"] = map[string]interface{}{
 		"type":        "string",
 		"enum":        []string{surface.TileWidthFill, surface.TileWidthFixed},
-		"description": "put, home tiles: fixed never stretches the tile beyond its span, for content that reads badly wide; fill (default) clears it.",
+		"description": "put: fixed keeps a home tile from stretching beyond its span; default fill.",
 	}
 	props["max_width"] = map[string]interface{}{
 		"type":        "integer",
-		"description": fmt.Sprintf("put, home tiles: greatest width in points (%d to %d; 0 clears).", surface.MinTileMaxWidth, surface.MaxTileLimit),
+		"description": fmt.Sprintf("put: home tile's greatest width in points (%d to %d; 0 clears).", surface.MinTileMaxWidth, surface.MaxTileLimit),
 	}
 	props["max_height"] = map[string]interface{}{
 		"type":        "integer",
-		"description": fmt.Sprintf("put, home tiles: greatest height in points (%d to %d; 0 clears); a longer list scrolls inside.", surface.MinTileMaxHeight, surface.MaxTileLimit),
+		"description": fmt.Sprintf("put: its greatest height (%d to %d; 0 clears).", surface.MinTileMaxHeight, surface.MaxTileLimit),
 	}
 	props["compact"] = map[string]interface{}{
 		"type":        "string",
 		"enum":        []string{surface.TileCompactHide, surface.TileCompactShow},
-		"description": "put, home tiles: hide leaves the tile out on a phone-width screen; show (default) clears it.",
+		"description": "put: hide leaves a home tile out on phones; default show.",
 	}
 }
 

@@ -53,7 +53,7 @@ func (t *MemorySearchTool) Name() string {
 
 func (t *MemorySearchTool) Description() string {
 	return "Search everything you remember in one call: Brain entries, MEMORY.md and memory/*.md, and past session messages, by meaning and by keyword. " +
-		"tags, people, projects, category, date_after and date_before filter on the frontmatter of memory files: they combine with AND (values within one list with OR), and any of them limits the results to memory files."
+		"tags, people, projects, category, date_after and date_before filter on the frontmatter of memory files, all of them together (any value within a list), and limit the results to those files."
 }
 
 func (t *MemorySearchTool) Parameters() map[string]interface{} {
@@ -111,15 +111,15 @@ func (t *MemorySearchTool) Parameters() map[string]interface{} {
 			},
 			"date_after": map[string]interface{}{
 				"type":        "string",
-				"description": "Files dated on or after YYYY-MM-DD; undated files never match",
+				"description": "YYYY-MM-DD, inclusive; undated files never match",
 			},
 			"date_before": map[string]interface{}{
 				"type":        "string",
-				"description": "Files dated on or before YYYY-MM-DD; undated files never match",
+				"description": "YYYY-MM-DD, inclusive",
 			},
 			"summary_only": map[string]interface{}{
 				"type":        "boolean",
-				"description": "List one line per memory file (path, date, category, summary), newest first, instead of searching (maxResults then defaults to 100). A cheap way to pick files to Read.",
+				"description": "Instead of searching, list one line per memory file (path, date, category, summary), newest first: a cheap way to pick files to Read. maxResults then defaults to 100.",
 				"default":     false,
 			},
 		},

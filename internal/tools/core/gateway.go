@@ -73,7 +73,7 @@ func (t *GatewayTool) GetActionDocs() map[string]types.ActionDoc {
 			Returns:     "status, version (plus any other fields the gateway reports)",
 		},
 		"restart": {
-			Description: "Restart the gateway once the owner approves in chat; refused in cron, heartbeat, sub-agent and wake turns.",
+			Description: "Restart once the owner approves in chat; refused in non-interactive turns.",
 			Returns:     "pending approval; the restart starts once the owner approves",
 		},
 		"channels": {
@@ -96,7 +96,7 @@ func (t *GatewayTool) GetActionDocs() map[string]types.ActionDoc {
 			Returns:        "AI providers/models and workspace settings, or the whole file (raw), secrets redacted",
 		},
 		"update_config": {
-			Description: "Propose a change to the configuration. The owner sees the difference and must approve it in chat, so it is refused in " +
+			Description: "Propose a change the owner asked for; when they only ask about a setting, answer. They must approve it in chat, so it is refused in " +
 				"non-interactive turns. Settings of existing providers, pricing overrides, call_log and subagent_default_model apply " +
 				"at once; other keys are saved and need a restart.",
 			RequiredParams: []string{"config or config_file"},
@@ -111,12 +111,12 @@ func (t *GatewayTool) GetActionDocs() map[string]types.ActionDoc {
 			Returns:     "version string",
 		},
 		"debug_prompt": {
-			Description:    "Sections of the system prompt with their sizes and whether they were included.",
+			Description:    "Sections of the system prompt with their sizes.",
 			OptionalParams: []string{"session"},
 			Returns:        "section list with priority, char count, inclusion status",
 		},
 		"reload_skills": {
-			Description: "Load added, edited and deleted SKILL.md files without a restart. Use it after you write one.",
+			Description: "Load changed SKILL.md files without a restart. Use it after you write one.",
 			Returns:     "count of skill tools registered after reload",
 		},
 	}

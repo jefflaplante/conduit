@@ -824,8 +824,8 @@ func TestSchemaIndexCoversEveryNode(t *testing.T) {
 		if nodeSummaries[name] == "" {
 			t.Errorf("node type %q has no summary", name)
 		}
-		if !strings.Contains(index, "- "+name) {
-			t.Errorf("SchemaIndex is missing %q", name)
+		if strings.Contains(index, "\n- "+name) == pluginOnlyNodes[name] {
+			t.Errorf("SchemaIndex lists what the agent may place, and only that: %q", name)
 		}
 	}
 	for name := range nodeSummaries {

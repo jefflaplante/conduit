@@ -34,10 +34,10 @@ Job types (jobType):
 - "go" (default): command is a prompt you run at that time; the reply goes to the current chat.
 - "system": command is a shell command in the system crontab, no model involved. Needs the owner's approval in chat, so it is refused in cron, heartbeat and sub-agent turns; commands blocked for Bash are refused too.
 
-Examples:
-- Reminder: action=schedule, delayMinutes=30, command="Remind the user to check email"
-- Daily, in a time zone: action=schedule, schedule="0 9 * * *", timezone="America/Los_Angeles", command="Write the daily briefing"
-- Shell backup: action=schedule, schedule="0 2 * * *", jobType="system", command="/usr/local/bin/backup.sh"`
+Examples (all action=schedule):
+- Reminder: delayMinutes=30, command="Remind the user to check email"
+- Daily: schedule="0 9 * * *", timezone="America/Los_Angeles", command="Write the daily briefing"
+- Shell backup: schedule="0 2 * * *", jobType="system", command="/usr/local/bin/backup.sh"`
 }
 
 func (t *CronTool) Parameters() map[string]interface{} {
@@ -47,7 +47,7 @@ func (t *CronTool) Parameters() map[string]interface{} {
 			"action": map[string]interface{}{
 				"type":        "string",
 				"enum":        []string{"schedule", "list", "cancel", "run", "enable", "disable", "status", "failures", "resolve_failure", "heartbeat_list", "heartbeat_enable", "heartbeat_disable", "heartbeat_status"},
-				"description": "cancel, run, enable and disable need jobId (list shows it). failures lists what went wrong with jobs and a hint for each; a later run that succeeds resolves an entry by itself. The heartbeat_* actions act on all heartbeat jobs at once.",
+				"description": "cancel, run, enable and disable need jobId (list shows it); when it is not clear which job is meant, ask. failures: what went wrong with jobs, with hints; a later good run resolves an entry by itself. The heartbeat_* actions act on all heartbeat jobs at once.",
 			},
 			"schedule": map[string]interface{}{
 				"type":        "string",

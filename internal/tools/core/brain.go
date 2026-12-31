@@ -55,16 +55,16 @@ Actions:
 - store_bulk: save many facts in one transaction (entries)
 - get: one fact by exact key (working memory first, then long-term)
 - recall: search all tiers by words in query, ranked by salience; use it before answering from memory
-- recall_cluster: the same results as recall, with direct matches and related entries listed apart
+- recall_cluster: recall, with direct matches and related entries listed apart
 - list: entries whose key starts with key
 - delete: remove a key from all tiers
-- push / pop / peek: scratchpad (last in, first out) for multi-step work
+- push / pop / peek: the scratchpad, for multi-step work
 - promote: move a working-memory key to long-term
 - consolidate: promote salient working-memory keys and evict stale ones
 - status: entry counts, scratchpad depth, hottest and coldest keys
 - rem_cycle: run the nightly memory maintenance now
 
-Reading a file that contains a "<!-- brain-extract ... /brain-extract -->" comment stores its key: "value" lines in working memory by itself.`
+Reading a file with a "<!-- brain-extract ... -->" comment stores its key: "value" lines in working memory by itself.`
 }
 
 func (t *BrainTool) Parameters() map[string]interface{} {
@@ -107,7 +107,7 @@ func (t *BrainTool) Parameters() map[string]interface{} {
 			},
 			"context": map[string]interface{}{
 				"type":        "string",
-				"description": "store: why the fact matters or what was going on, up to about 200 characters; later recalls match on it too. recall: extra words that rank overlapping entries higher, without filtering.",
+				"description": "store: why the fact matters, up to about 200 characters; recall matches on it too. recall: extra words that rank entries higher without filtering.",
 			},
 			"limit": map[string]interface{}{
 				"type":        "integer",

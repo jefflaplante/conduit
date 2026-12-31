@@ -28,12 +28,10 @@ func (t *CanvasTool) Name() string { return "Canvas" }
 
 func (t *CanvasTool) Description() string {
 	return "Draw on the user's canvas: the large visual work area of a rich client, for anything better seen than read " +
-		"(dashboards, topologies, timelines, incident views, comparisons). " +
-		"You describe a scene as typed nodes and decide its layout; the client draws them in its own style, so never send colors, HTML or code. " +
-		"To show a picture (a rendered chart, a screenshot, a photo, an SVG) use an `image` node with `path` to a file in your workspace, or `url`. " +
+		"(dashboards, topologies, timelines, comparisons). " +
+		"You describe a scene as typed nodes and decide its layout; the client draws them in its own style, so send no colors. " +
 		"The canvas is a view, not a record: put your conclusions in the text reply too. " +
-		"A Display section in your instructions says when a canvas is attached to this conversation. " +
-		"Without it nobody is watching, so answer in text (a scene you set is kept for a client that connects later).\n\n" +
+		"A Display section in your instructions says when a canvas is attached; without it nobody is watching, so answer in text.\n\n" +
 		surface.SchemaIndex()
 }
 
@@ -61,7 +59,7 @@ func (t *CanvasTool) Parameters() map[string]interface{} {
 		"action": map[string]interface{}{
 			"type":        "string",
 			"enum":        canvasActions,
-			"description": "set: replace the whole canvas with `root`. patch: replace node `node_id` with `node` (cheap live updates). clear: empty it. get: return what is shown. templates: list ready-made layouts the client offers. describe: return the properties of the types in `nodes`, or a `guide`; draws nothing. save, show, views, forget: saved views, shown again with only the changed `data` (guide views).",
+			"description": "set: replace the whole canvas with `root`. patch: replace node `node_id` with `node`, cheaper than a new set. clear: empty it. get: what is shown. templates: the client's ready-made layouts. describe: the properties of `nodes`, or a `guide`; draws nothing. save, show, views, forget: saved views, shown again with only the changed `data` (guide views).",
 		},
 		"title": map[string]interface{}{
 			"type":        "string",

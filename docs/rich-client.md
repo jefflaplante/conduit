@@ -22,9 +22,9 @@ it can do is draw a misleading picture.
   (standard library only). The node vocabulary the agent sees is generated
   from the same table the validator uses, and disclosed in two steps so a turn
   that draws nothing does not pay for all of it: `surface.SchemaIndex()` (one
-  line per node type, about 2,500 characters) goes in the tool description,
+  line per node type, about 3,000 characters) goes in the tool description,
   and the `describe` action returns the properties and usage notes of the node
-  types asked for, plus guides (`home`, `layout`, `links`, `prose`, `weather`).
+  types asked for, plus guides (`home`, `layout`, `links`, `lists`, `pages`, `prose`, `views`, `weather`).
   `surface.SchemaDoc()` is the whole text (about 15,000 characters).
 - `Canvas` is the large transient work area (`set`, `patch`, `clear`, `get`,
   `templates`, `describe`).
