@@ -318,6 +318,11 @@ print(s.makefile().readline())`, path, req).CombinedOutput()
 		`{"op":"top.file","file":{"action":"save","name":"TOOLS.md","text":"by the agent"}}`,
 		`{"op":"top.ai","ai":{"action":"save","kind":"alias","new":true,"values":{"name":"sneaky","model":"z-ai/x"}}}`,
 		`{"op":"top.ai","ai":{"action":"remove","kind":"provider","name":"cc"}}`,
+		`{"op":"top.skill","skill":{"action":"save","id":"/x","text":"by the agent"}}`,
+		`{"op":"top.skill","skill":{"action":"create"}}`,
+		`{"op":"top.skill","skill":{"action":"remove"}}`,
+		`{"op":"top.skill","skill":{"action":"share"}}`,
+		`{"op":"top.skill","skill":{"action":"unshare"}}`,
 	} {
 		if out := child(req); !strings.Contains(out, "not_allowed") {
 			t.Errorf("%s: %s", req, out)

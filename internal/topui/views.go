@@ -29,7 +29,7 @@ func (m Model) body(g *grid, y, end int) {
 			m.servers(g, y+use+1, end)
 		}
 		h = use
-	case viewFiles, viewAI:
+	case viewFiles, viewAI, viewSkills:
 		if t, bad := m.extraState(); t != "" {
 			k := fg(cMuted)
 			if bad {

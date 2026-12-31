@@ -98,7 +98,27 @@ func (r *Registry) registerSkillTools() {
 	bridges := r.buildSkillBridges()
 	r.mu.Lock()
 	r.addSkillBridgesLocked(bridges)
+	// Sharing a skill is what lets members have the Skill tool; it needs
+	// no line in enabled_tools.
+	if m := r.services.SkillsManager; m != nil && m.IsEnabled() {
+		r.enabledTools[normalizeToolName("Skill")] = true
+	}
 	r.mu.Unlock()
+}
+
+// SkillToolConflict names the first of names that belongs to a tool that is
+// not a skill's: a skill's tool would take its place.
+func (r *Registry) SkillToolConflict(names []string) string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	for _, n := range names {
+		for other, t := range r.tools {
+			if _, skill := t.(*skillToolBridge); !skill && normalizeToolName(other) == normalizeToolName(n) {
+				return other
+			}
+		}
+	}
+	return ""
 }
 
 // RefreshSkillTools removes old skill tools and re-registers from fresh state.

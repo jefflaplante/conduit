@@ -561,6 +561,7 @@ func New(cfg *config.Config) (*Gateway, error) {
 	gw.memberStores = newMemberStores(cfg, gw.members, sessionStore, gw.auditMember, logger)
 	gw.memberStores.reminders = gw.remindersFor
 	gw.memberStores.photos = gw.photosService
+	gw.memberStores.skills = gw.skillsFor
 	gw.cognition.memberReflect = gw.memberReflect
 	gw.memberStores.useEmbedder(memberEmbedder(cfg.Vector, searchSvc.EmbedProvider), cfg.Vector)
 	gw.household = gw.initHousehold(logger)

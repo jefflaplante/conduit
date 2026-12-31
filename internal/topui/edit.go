@@ -143,6 +143,9 @@ type fileEdit struct {
 	err     string
 	undo    []input
 	word    bool // the last change was a typed character of a word
+	// skill is the skill whose text this is, nil for a core file.
+	skill *top.Skill
+	atEnd bool // the cursor starts behind the text
 }
 
 func (d *fileEdit) changed() bool { return string(d.in.r) != d.was }
@@ -233,6 +236,9 @@ func (m Model) fileKey(k tea.KeyMsg) (Model, tea.Cmd) {
 			return m, nil
 		}
 		d.saving, d.err = true, ""
+		if d.skill != nil {
+			return m, m.askSkill(top.SkillRequest{Action: top.EditSave, ID: d.skill.ID, Text: string(d.in.r), Rev: d.f.Rev}, d.f.Name)
+		}
 		return m, m.askFile(top.FileRequest{Action: top.EditSave, Name: d.f.Name, Text: string(d.in.r), Rev: d.f.Rev})
 	case "ctrl+z":
 		if n := len(d.undo); n > 0 {
@@ -261,7 +267,7 @@ func (m Model) fileKey(k tea.KeyMsg) (Model, tea.Cmd) {
 
 // fileDone takes the gateway's answer about the open file.
 func (m Model) fileDone(a filesMsg) Model {
-	if m.file == nil || m.file.f.Name != a.req.Name {
+	if m.file == nil || m.file.f.Name != a.req.Name || (m.file.skill != nil) != a.skill {
 		if a.req.Action == top.EditSave { // closed while it was saved
 			if a.err != nil {
 				m.say(a.req.Name+" was not saved: "+a.err.Error(), true)
@@ -287,6 +293,9 @@ func (m Model) fileDone(a filesMsg) Model {
 		}
 		d.loading, d.f = false, a.files[0]
 		d.was, d.in = d.f.Text, input{r: []rune(d.f.Text)}
+		if d.atEnd {
+			d.in.c = len(d.in.r)
+		}
 		if d.f.Missing && !d.editing {
 			m.file = nil
 			m.say(d.f.Name+" does not exist. e writes it.", true)
@@ -299,13 +308,16 @@ func (m Model) fileDone(a filesMsg) Model {
 		d.err = "Not saved: " + a.err.Error()
 	case a.files[0].Conflict:
 		d.f.Rev, d.f.Missing = a.files[0].Rev, a.files[0].Missing
-		d.err = "Not saved: the file has changed since you opened it. Ctrl+S again puts your text in its place and keeps the other as " + d.f.Name + ".bak; Esc twice drops yours."
+		d.err = "Not saved: the file has changed since you opened it. Ctrl+S again puts your text in its place and keeps the other as " + a.kept() + ".bak; Esc twice drops yours."
 	default:
 		d.f = a.files[0]
 		d.was, d.editing, d.undo = string(d.in.r), false, nil
 		w, rows := m.fileSize()
 		d.top = max(lineOf(flow(d.in.r, w), d.in.c)-rows/2, 0)
-		m.say("Saved "+d.f.Name+". It counts from the next message on.", false)
+		if a.note != "" {
+			a.note = " " + a.note
+		}
+		m.say("Saved "+d.f.Name+". It counts from the next message on."+a.note, a.note != "")
 	}
 	return m
 }
@@ -351,6 +363,9 @@ func (m Model) fileBox(g *grid) {
 
 	bottom := g.h - 4
 	foot, k := "Read in "+d.f.Use+".", fg(cMuted)
+	if d.skill != nil {
+		foot, k = skillFoot(m.skillNow(*d.skill))
+	}
 	switch {
 	case d.saving:
 		foot = "Saving…"

@@ -74,6 +74,8 @@ type ToolServices struct {
 	Reminders ReminderService
 	// Photos is set only on a member's view.
 	Photos PhotoService
+	// Skills is set only on a member's view.
+	Skills SkillService
 
 	// Household resolves the household space and Relay per principal
 	// (phase 3). Tools call HouseholdFor; nil when the gateway has no

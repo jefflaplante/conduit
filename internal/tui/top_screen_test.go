@@ -23,6 +23,9 @@ func (stubTop) Failure(context.Context, top.FailureRequest) (top.JobFailure, err
 func (stubTop) Job(context.Context, top.JobRequest) (top.Job, error) { return top.Job{}, nil }
 
 func (stubTop) File(context.Context, top.FileRequest) ([]top.File, error) { return nil, nil }
+func (stubTop) Skill(context.Context, top.SkillRequest) ([]top.Skill, error) {
+	return nil, nil
+}
 func (stubTop) AI(context.Context, top.AIRequest) ([]top.AIEntry, error)  { return nil, nil }
 
 type topClient struct {

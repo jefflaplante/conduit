@@ -6,7 +6,7 @@
  Conduit 214│  Repair      A server could not be reached or broke off. Look whether it runs (Models,       │
  Load    0.8│              Services), then retry.                                                          │ calls, 1h
             │  Failed      2 times, first Thu Dec 31 07:42, last Fri Jan 1 07:42                           │
-  1 Turns 7 │  Runs        a turn of the agent, with a model                                               │
+  1 Turns 7 │  Runs        a turn of the agent, with a model                                               │   0 Skills
  JOB        │  Job         job-a                                                                           │
  To repair ─│                                                                                              │───────────
  Job A      │  Failed runs                                                                           Took  │.2.10:8000…

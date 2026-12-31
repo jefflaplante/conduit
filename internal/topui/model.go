@@ -2,7 +2,8 @@
 // gateway. It draws internal/top snapshots, and asks for the stop of a turn
 // and for changes to the scheduled jobs (jobs.go, jobform.go) and their
 // failures (failures.go), the core files
-// (edit.go) and the providers and aliases (extra.go, fieldform.go). The command reads over the gateway's control socket; the
+// (edit.go), the providers and aliases (extra.go, fieldform.go) and the
+// skills (skills.go). The command reads over the gateway's control socket; the
 // gateway's own terminal (/top over SSH) reads in process.
 package topui
 
@@ -33,6 +34,8 @@ type Source interface {
 	File(ctx context.Context, req top.FileRequest) ([]top.File, error)
 	// AI does the same for the model providers and aliases.
 	AI(ctx context.Context, req top.AIRequest) ([]top.AIEntry, error)
+	// Skill does the same for the skills.
+	Skill(ctx context.Context, req top.SkillRequest) ([]top.Skill, error)
 }
 
 // Options set up a screen.
@@ -71,6 +74,7 @@ const (
 	viewFiles
 	viewAI
 	viewFailed
+	viewSkills
 	viewCount
 )
 
@@ -132,6 +136,9 @@ type Model struct {
 	ai       []top.AIEntry
 	aiAt     fetched
 	aiForm   *fieldForm
+	skills   []top.Skill
+	skillsAt fetched
+	skillAsk *skillAsk
 	aiAsk    *top.AIEntry
 	whole    top.Job        // the job in the detail box with all of its prompt
 	failure  top.JobFailure // the failure in the detail box, whole
@@ -229,6 +236,9 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 	case aiMsg:
 		m = m.aiDone(msg)
 		return m, m.extra()
+	case skillMsg:
+		m, cmd := m.skillDone(msg)
+		return m, tea.Batch(cmd, m.extra())
 	case tea.KeyMsg:
 		next, cmd := m.key(msg)
 		return next, tea.Batch(cmd, next.extra())
@@ -260,6 +270,9 @@ func (m Model) key(k tea.KeyMsg) (Model, tea.Cmd) {
 	if m.aiAsk != nil {
 		return m.aiAskKey(s)
 	}
+	if m.skillAsk != nil {
+		return m.skillAskKey(s)
+	}
 	if m.aiForm != nil {
 		return m.aiFormKey(k)
 	}
@@ -268,6 +281,11 @@ func (m Model) key(k tea.KeyMsg) (Model, tea.Cmd) {
 	}
 	if m.view == viewFiles && m.box == boxNone {
 		if next, cmd, ok := m.filesKey(s); ok {
+			return next, cmd
+		}
+	}
+	if m.view == viewSkills && m.box == boxNone {
+		if next, cmd, ok := m.skillKey(s); ok {
 			return next, cmd
 		}
 	}
@@ -307,6 +325,8 @@ func (m Model) key(k tea.KeyMsg) (Model, tea.Cmd) {
 		m.filter = ""
 	case "1", "2", "3", "4", "5", "6", "7", "8", "9":
 		m.view = int(s[0] - '1')
+	case "0":
+		m.view = viewSkills
 	case "tab", "right", "l":
 		m.view = (m.view + 1) % viewCount
 	case "shift+tab", "left", "h":

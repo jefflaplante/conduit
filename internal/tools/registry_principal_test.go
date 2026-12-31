@@ -23,9 +23,9 @@ func memberCtx(t *testing.T) context.Context {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Memory, sharing, home, reminders and photos on: those tools are part of
+	// Memory, sharing, home, reminders and photos on, a skill shared: those tools are part of
 	// their allowlist.
-	return principal.WithPhotos(principal.WithReminders(principal.WithHome(principal.WithSharing(principal.WithMemory(principal.With(types.WithRequestContext(context.Background(), "websocket", "principal:m_ana", "sess-m"), p), true), true), true), true), true)
+	return principal.WithSkills(principal.WithPhotos(principal.WithReminders(principal.WithHome(principal.WithSharing(principal.WithMemory(principal.With(types.WithRequestContext(context.Background(), "websocket", "principal:m_ana", "sess-m"), p), true), true), true), true), true), []principal.SkillInfo{{Name: "baking"}})
 }
 
 // Without the switch (a guest, or a limit of none) Reminders is refused

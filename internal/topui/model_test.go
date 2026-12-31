@@ -37,6 +37,9 @@ type fakeSource struct {
 	failErr  error
 	prompt   string
 
+	skillAsks []top.SkillRequest
+	onSkill   func(top.SkillRequest) ([]top.Skill, error)
+
 	fileAsks []top.FileRequest
 	onFile   func(top.FileRequest) ([]top.File, error)
 	aiAsks   []top.AIRequest
@@ -105,6 +108,14 @@ func (f *fakeSource) File(_ context.Context, r top.FileRequest) ([]top.File, err
 		return f.onFile(r)
 	}
 	return sampleFiles(), nil
+}
+
+func (f *fakeSource) Skill(_ context.Context, r top.SkillRequest) ([]top.Skill, error) {
+	f.skillAsks = append(f.skillAsks, r)
+	if f.onSkill != nil {
+		return f.onSkill(r)
+	}
+	return sampleSkills(), nil
 }
 
 func (f *fakeSource) AI(_ context.Context, r top.AIRequest) ([]top.AIEntry, error) {
@@ -199,12 +210,14 @@ func TestScreens(t *testing.T) {
 		{"files_small", sample(), 60, 14, []string{"7"}},
 		{"ai", sample(), 120, 32, []string{"8"}},
 		{"ai_narrow", sample(), 80, 24, []string{"8"}},
+		{"skills", sample(), 120, 32, []string{"0"}},
+		{"skills_narrow", sample(), 80, 24, []string{"0"}},
 		{"bare", bare, 120, 32, nil},
 		{"bare_models", bare, 120, 32, []string{"3"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			m, _ := press(screen(&fakeSource{snap: c.s}, c.w, c.h), c.keys...)
-			if m.view == viewFiles || m.view == viewAI {
+			if m.view == viewFiles || m.view == viewAI || m.view == viewSkills {
 				m = settle(m, m.askNow())
 			}
 			got := m.draw().text() + "\n"

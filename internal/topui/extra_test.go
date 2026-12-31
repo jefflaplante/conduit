@@ -37,6 +37,9 @@ func (m Model) askNow() tea.Cmd {
 	if m.view == viewFiles {
 		return m.askFile(top.FileRequest{Action: top.EditList})
 	}
+	if m.view == viewSkills {
+		return m.askSkill(top.SkillRequest{Action: top.EditList}, "")
+	}
 	return m.askAI(top.AIRequest{Action: top.EditList})
 }
 
@@ -51,7 +54,7 @@ func settle(m Model, cmd tea.Cmd) Model {
 		for _, c := range msg {
 			m = settle(m, c)
 		}
-	case filesMsg, aiMsg:
+	case filesMsg, aiMsg, skillMsg:
 		next, c := m.Update(msg)
 		m = settle(next, c)
 	}
@@ -88,7 +91,7 @@ func ids(m Model) (out []string) {
 func TestEveryColumnSorts(t *testing.T) {
 	for view := range viewCount {
 		for _, w := range []int{60, 80, 120, 160} {
-			m := typeKeys(screen(&fakeSource{snap: sample()}, w, 32), string(rune('1'+view)))
+			m := typeKeys(screen(&fakeSource{snap: sample()}, w, 32), string(rune('0'+(view+1)%10)))
 			own := ids(m)
 			cols, _ := m.cols()
 			for _, c := range cols {

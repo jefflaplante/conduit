@@ -5250,7 +5250,8 @@ gateway with `tools.web.member_deny: ["203.0.113.300"] is not a CIDR, IP
 address or host name`. Earlier versions ignored such entries silently.
 
 `features` is sent to members only; a client hides every feature that is
-false. A member's `tool_count` is the member tool set and `skill_count` 0.
+false. A member's `tool_count` is the member tool set and `skill_count` the number of skills
+the owner shares.
 Slash commands for members are limited to `/reset`, `/new`, `/stop`,
 `/help`, `/commands`, `/context`, `/goodbye` and `/end`.
 

@@ -6,7 +6,7 @@
  Conduit 0B of Go heap                                        First token not measured yet
  Load    unknown   Clients 0                                  Cache       none of input, 1h   Errors 0 of 0 calls, 1h
 
-  1 Turns 0   2 Processes 0   3 Models 0   4 Plugins 0   5 Services   6 Jobs 0   7 Files   8 AI   9 Failed
+  1 Turns 0   2 Processes 0   3 Models 0   4 Plugins 0   5 Services   6 Jobs 0   7 Files   8 AI   9 Failed   0 Skills
  MODEL                SERVER         NOW  AVG 1H  PREFILL   TTFT  SLOTS  CALLS  IN 1H  OUT 1H  CACHE  ERR  LOADED
  Nothing here.
 
@@ -29,4 +29,4 @@
 
 
  NOW adds up the running requests, AVG 1H is one request's speed. LOADED shows memory and the time until it is freed.
- 1-9  View  /  Filter  s S  Sort  t  Tree  Enter  Details  x  Stop turn  p  Hold  ?  Help  q  Quit
+ 0-9  View  /  Filter  s S  Sort  t  Tree  Enter  Details  x  Stop turn  p  Hold  ?  Help  q  Quit

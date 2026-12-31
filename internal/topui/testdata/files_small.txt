@@ -2,7 +2,7 @@
  CPU   [|||||          23.1%]  Tok/s [|||||||||||||| 102.0]
  Mem   [||||||||    5.9G/16G]  Slots [||||| 4/4  1 waiting]
  Self  [||          214M+77M]  Model [|||||||||||| 71G/96G]
-  1   2   3   4   5   6   7 Files   8   9
+  1   2   3   4   5   6   7 Files   8   9   0
  FILE             STATE       SIZE  READ IN
  SOUL.md          ok            5K  every conversation, a…
  USER.md          ok          900B  every conversation of…
@@ -11,4 +11,4 @@
 
 
 
- Enter  Read  e  Edit  /  Filter  s S  Sort  1-9  View  ?  H
+ Enter  Read  e  Edit  /  Filter  s S  Sort  0-9  View  ?  H

@@ -383,6 +383,13 @@ towards their limits. They are made one at a time, behind everybody's
 chats. A model too small to answer in the asked form changes nothing: the
 log says so and it is tried again later.
 
+## Skills you share
+
+In `conduit top`, view `0`, choose a skill and press `m`. Every member but
+guests can use its instructions from their next message on, with their own
+tools; its scripts stay yours. Read the text first: it may name things that
+are private. top.md, "Skills", says how changes reach them.
+
 ## Sharing one model server
 
 With `max_concurrent` set, Conduit decides who goes next. It is off for a

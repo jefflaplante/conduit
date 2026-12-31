@@ -56,6 +56,8 @@ func (m Model) draw() *grid {
 		if m.note != "" && m.now().Before(m.noteEnd) {
 			m.noteLine(g) // not dimmed
 		}
+	case m.skillAsk != nil:
+		m.yesNo(g, m.skillAsk.title, m.skillAsk.lines, m.skillAsk.yes)
 	case m.aiAsk != nil:
 		m.aiAskBox(g)
 	case m.aiForm != nil:
@@ -286,11 +288,11 @@ func (m Model) tabs(g *grid, y int) {
 	if !m.wide() {
 		procs = "Procs"
 	}
-	names := [viewCount]string{"Turns", procs, "Models", "Plugins", "Services", "Jobs", "Files", "AI", "Failed"}
+	names := [viewCount]string{"Turns", procs, "Models", "Plugins", "Services", "Jobs", "Files", "AI", "Failed", "Skills"}
 	if g.w < 86 {
 		names[viewServices] = "Svcs"
 	}
-	counts := [viewCount]string{count(len(s.Turns)), count(len(s.Procs)), count(len(s.Models)), count(len(s.Plugins)), "", count(len(s.Jobs)), "", "", ""}
+	counts := [viewCount]string{count(len(s.Turns)), count(len(s.Procs)), count(len(s.Models)), count(len(s.Plugins)), "", count(len(s.Jobs)), "", "", "", ""}
 	if n := s.OpenFailures(); n > 0 {
 		counts[viewFailed] = count(n)
 	}
@@ -300,11 +302,11 @@ func (m Model) tabs(g *grid, y int) {
 	for level := range 3 {
 		used := 1
 		for i, n := range names {
-			t := fmt.Sprintf(" %d %s ", i+1, n)
+			t := fmt.Sprintf(" %d %s ", (i+1)%10, n)
 			if level == 0 && counts[i] != "" {
 				t += counts[i] + " "
 			} else if level == 2 && i != m.view {
-				t = fmt.Sprintf(" %d ", i+1)
+				t = fmt.Sprintf(" %d ", (i+1)%10)
 			}
 			texts[i] = t
 			used += textWidth(t) + 1
@@ -319,7 +321,7 @@ func (m Model) tabs(g *grid, y int) {
 		switch {
 		case i == m.view:
 			k = bold(cWhite).on(bgSel)
-		case i == viewServices && m.trouble(), i == viewJobs && m.jobTrouble(), i == viewAI && m.aiTrouble(), i == viewFailed && s.OpenFailures() > 0:
+		case i == viewServices && m.trouble(), i == viewJobs && m.jobTrouble(), i == viewAI && m.aiTrouble(), i == viewFailed && s.OpenFailures() > 0, i == viewSkills && m.skillTrouble():
 			k = fg(cWarn)
 		}
 		x = g.put(y, x, text, k) + 1
@@ -375,13 +377,14 @@ var hints = [viewCount]string{
 	viewFailed:   "One row for each error of a job. A run that succeeds resolves it; the same error later opens it again.",
 	viewFiles:    "What the agent's prompt is built from. TOKENS is a rough figure: a quarter of the bytes.",
 	viewAI:       "RESTART waits for the gateway's next start. LIMIT is how many calls may run at once. Keys show as references.",
+	viewSkills:   "SHARED is what household members can read. OLDER: they have the text from before the last change; m gives them this one.",
 	viewJobs:     "Only a model turn uses a model; the system's crontab starts a cron script. FAIL counts failed runs in a row.",
 }
 
 func (m Model) keyBar(g *grid) {
-	keys := [][2]string{{"1-9", "View"}, {"/", "Filter"}, {"s S", "Sort"}, {"t", "Tree"}, {"Enter", "Details"}, {"x", "Stop turn"}, {"p", "Hold"}, {"?", "Help"}, {"q", "Quit"}}
+	keys := [][2]string{{"0-9", "View"}, {"/", "Filter"}, {"s S", "Sort"}, {"t", "Tree"}, {"Enter", "Details"}, {"x", "Stop turn"}, {"p", "Hold"}, {"?", "Help"}, {"q", "Quit"}}
 	if !m.wide() {
-		keys = [][2]string{{"1-9", "View"}, {"s S", "Sort"}, {"Enter", "Details"}, {"x", "Stop"}, {"?", "Help"}, {"q", "Quit"}}
+		keys = [][2]string{{"0-9", "View"}, {"s S", "Sort"}, {"Enter", "Details"}, {"x", "Stop"}, {"?", "Help"}, {"q", "Quit"}}
 	}
 	if m.view == viewJobs {
 		keys = jobKeys(m.wide(), m.box == boxDetail)
@@ -390,7 +393,9 @@ func (m Model) keyBar(g *grid) {
 	case viewFailed:
 		keys = failureKeys(m.wide(), m.box == boxDetail)
 	case viewFiles:
-		keys = [][2]string{{"Enter", "Read"}, {"e", "Edit"}, {"/", "Filter"}, {"s S", "Sort"}, {"1-9", "View"}, {"?", "Help"}, {"q", "Quit"}}
+		keys = [][2]string{{"Enter", "Read"}, {"e", "Edit"}, {"/", "Filter"}, {"s S", "Sort"}, {"0-9", "View"}, {"?", "Help"}, {"q", "Quit"}}
+	case viewSkills:
+		keys = skillKeys(m.wide())
 	case viewAI:
 		keys = [][2]string{{"Enter", "Details"}, {"e", "Edit"}, {"a", "Add alias"}, {"n", "New provider"}, {"d", "Remove"}, {"s S", "Sort"}, {"?", "Help"}, {"q", "Quit"}}
 		if m.box == boxDetail {
@@ -404,6 +409,8 @@ func (m Model) keyBar(g *grid) {
 		keys = [][2]string{{"Ctrl+S", "Save"}, {"Esc", "Leave"}, {"Ctrl+Z", "Undo"}, {"Ctrl+K", "Cut line's end"}}
 	case m.file != nil:
 		keys = [][2]string{{"e", "Edit"}, {"↑ ↓ PgUp PgDn", "Move"}, {"Esc", "Back"}}
+	case m.skillAsk != nil:
+		keys = [][2]string{{"y", m.skillAsk.yes}, {"n", "Leave it"}}
 	case m.aiAsk != nil:
 		keys = [][2]string{{"y", "Remove"}, {"n", "Leave it"}}
 	case m.aiForm != nil:

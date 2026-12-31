@@ -116,6 +116,9 @@ func (m Model) aiFormKey(k tea.KeyMsg) (Model, tea.Cmd) {
 			return m, nil
 		}
 		f.saving, f.err = true, ""
+		if f.e.Kind == formSkill {
+			return m, m.askSkill(top.SkillRequest{Action: top.SkillCreate, Values: req.Values}, req.Values["name"])
+		}
 		return m, m.askAI(req)
 	case "tab", "down", "enter":
 		f.step(1)
@@ -150,6 +153,8 @@ func (m Model) aiFormBox(g *grid) {
 	}
 	title := "Change " + f.e.Name
 	switch {
+	case f.e.Kind == formSkill:
+		title = "New skill"
 	case f.fresh && f.e.Kind == top.AIProvider:
 		title = "New provider"
 	case f.fresh:
@@ -170,6 +175,8 @@ func (m Model) aiFormBox(g *grid) {
 		foot, k = []string{"Esc again throws the changes away; Ctrl+S saves them."}, bold(cWarn)
 	case f.err != "":
 		foot, k = wrap("Not saved: "+f.err, in, 3), bold(cCrit)
+	case f.e.Kind == formSkill:
+		foot = []string{"Ctrl+S makes it and opens its text for the instructions."}
 	case f.e.Note != "" || f.e.Kind == top.AIProvider:
 		foot = wrap(strings.TrimSpace(f.e.Note+" Everything else a provider can have is under /config and conduit config edit."), in, 2)
 	}

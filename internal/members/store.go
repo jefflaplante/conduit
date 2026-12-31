@@ -34,6 +34,10 @@ type Store struct {
 	usage usageState
 
 	remindersMu sync.Mutex // reminders.json files (reminders.go)
+
+	skillsMu   sync.Mutex // guards the two below (shared_skills.go)
+	skills     []SharedSkill
+	skillsRead bool
 }
 
 type fileStamp struct {

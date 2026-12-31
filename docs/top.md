@@ -26,12 +26,13 @@ else the one the TUI saved.
 
 | Key | Does |
 |---|---|
-| `1`–`9`, Tab | Turns, Processes, Models, Plugins, Services, Jobs, Files, AI, Failed |
+| `1`–`9`, `0`, Tab | Turns, Processes, Models, Plugins, Services, Jobs, Files, AI, Failed, Skills |
 | arrows, `j` `k`, PgUp PgDn, `g` `G` | move |
 | Enter | everything about the row: a turn's steps, a process's command |
 | `x` | stop the turn (under Jobs, the job's run), after a question |
 | `e` `r` `m` `o` `n` `d` | change a job, a file or a provider, below |
 | `n` `e` `v` `w` `r` | under Failed: retry, edit the job, seen, note, resolve |
+| `e` `a` `d` `m` `u` | under Skills: edit, add, remove, share with members, stop sharing |
 | `/` | filter |
 | `s` | sort by the next column; after the last, the list's own order again |
 | `S` | turn the sorting round |
@@ -305,6 +306,54 @@ Enter reads a file, `e` edits it, and `e` on one that does not exist writes it.
 - Files over 512 KiB, links that lead out of the workspace, and other files
   than these are not opened.
 
+## Skills
+
+View `0` lists every directory with a `SKILL.md` in `skills.search_paths`,
+also those the agent does not have: STATE says `problem`, and the last column
+why (a program that is missing, a header that cannot be read, two skills of
+one name). It needs `skills.enabled`.
+
+| Key | Does |
+|---|---|
+| Enter | read `SKILL.md`; the line below names the skill's actions and scripts |
+| `e` | edit it, in the editor of the core files |
+| `a` | add one: name, what it is for, directory; then its text opens |
+| `d` | remove it, after a question |
+| `m` | share it with household members, after a question |
+| `u` | stop sharing it |
+
+- **Counts at once.** The agent's tools are rebuilt with each change; no
+  restart. A change of tools or of the prompt makes the model server read the
+  whole prompt once more.
+- **What would not work is not saved**: a header that cannot be read, a name
+  that another skill has or that is not letters, digits, `-` and `_`, or one
+  that would take the place of another tool.
+- **Nothing is overwritten unseen**, as with the core files: the agent writes
+  skills too. The version before is kept as `SKILL.md.bak`.
+- **Removing moves** the directory, scripts included, to
+  `.removed/<name>-<time>` in its search path. Move it back to undo, then add
+  or save any skill, or restart.
+- Only `SKILL.md` is edited here. Scripts are programs: change them on the
+  host. A `SKILL.md` that is a link is listed but not opened.
+
+### Sharing with household members
+
+Nothing is shared until you press `m`. Every member but guests can then read
+the skill's instructions: their prompt lists its name and purpose, and their
+assistant reads the text with the tool `Skill` when a request fits. It works
+with the member's own tools. The skill's scripts, actions and other files stay
+yours, because they run as the server's user with your credentials.
+
+What members get is a copy of the text as it was when you shared it, in
+`<data_dir>/members/shared-skills.json`. A change that you save here goes to
+them with the save. A change made by the agent, or by hand, does not: SHARED
+says `older` until you press `m` again, so a text you have not seen never
+reaches another person's assistant. If you edit on top of such a change, the
+save does not share it either.
+
+SHARED `older` on a row under "Not there any more" is a copy whose skill is
+gone from the disk; `u` ends it. At most 40 skills of 48 KiB each are shared.
+
 ## Providers and aliases
 
 View `8` lists the model providers, then the model aliases (`/model fast`).
@@ -430,9 +479,16 @@ and memory, but its name, request and steps are hidden.
   "rev", "values"}` with action `list`, `get`, `new`, `save` or `remove` and
   kind `provider` or `alias`; `get` and `new` answer the form's `fields`.
   409 = it has changed since; 400 = refused, with the reason in `error`.
+- `POST /api/top/skill` (owner token) takes `{"action", "id", "text", "rev",
+  "values"}` with action `list`, `new`, `create`, `get`, `save`, `remove`,
+  `share` or `unshare`, and answers a list of skills. `id` is the skill's
+  directory from the list; `new` answers the form's `fields`, `create` takes
+  `values`. An answer with `conflict` means nothing was changed. 409 = no such
+  skill any more; 400 = refused, with the reason in `error`.
 - The control socket answers the ops `top.snapshot`, `top.stop`, `top.job`,
-  `top.failure`, `top.file` and `top.ai` (with the same object under `job`,
-  `failure`, `file`, `ai`).
+  `top.failure`, `top.file`, `top.ai` and `top.skill` (with the same object
+  under `job`, `failure`, `file`, `ai`, `skill`). Changes to files, providers
+  and skills are refused to processes that the gateway started.
 
 ## Cost
 

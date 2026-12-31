@@ -6,7 +6,7 @@
  Conduit 214M resident, +77M in 4 child processes             First token 0.9s p50  4.1s p95
  Load    0.84 0.71 0.66   Clients 5                           Cache       91% of input, 1h   Errors 2 of 218 calls, 1h
 
-  1 Turns 7   2 Processes 5   3 Models 3   4 Plugins 4   5 Services   6 Jobs 7   7 Files   8 AI   9 Failed 2
+  1 Turns 7   2 Processes 5   3 Models 3   4 Plugins 4   5 Services   6 Jobs 7   7 Files   8 AI   9 Failed 2   0 Skills
  FILE                    STATE       SIZE   TOKENS   CHANGED  READ IN
  SOUL.md                 ok            5K   ~1,300       50h  every conversation, also with household members
  USER.md                 ok          900B     ~225        3h  every conversation of yours
@@ -29,4 +29,4 @@
 
 
  What the agent's prompt is built from. TOKENS is a rough figure: a quarter of the bytes.
- Enter  Read  e  Edit  /  Filter  s S  Sort  1-9  View  ?  Help  q  Quit
+ Enter  Read  e  Edit  /  Filter  s S  Sort  0-9  View  ?  Help  q  Quit

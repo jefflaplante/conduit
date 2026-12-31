@@ -2,7 +2,7 @@
  CPU   [|||||          23.1%]  Tok/s [|||||||||||||| 102.0]
  Mem   [||||||||    5.9G/16G]  Slots [||||| 4/4  1 waiting]
  Self  [||          214M+77M]  Model [|||||||||||| 71G/96G]
-  1   2   3   4   5   6 Jobs   7   8   9
+  1   2   3   4   5   6 Jobs   7   8   9   0
  JOB                        TYPE         STATE         NEXT
  system-tile                model turn   running      in 2m
  Job A                      model turn   failed   Sat 07:00

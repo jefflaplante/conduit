@@ -85,6 +85,9 @@ func (m Model) list(g *grid, y, h int, cols []col, rows []row) {
 		if m.view == viewFailed {
 			t = m.noFailures()
 		}
+		if m.view == viewSkills {
+			t = "No skills yet. a adds one."
+		}
 		if m.filter != "" {
 			t = "Nothing matches “" + m.filter + "”."
 		}
@@ -142,7 +145,7 @@ func (m Model) list(g *grid, y, h int, cols []col, rows []row) {
 }
 
 // treeCol is the column that shows a row's place in the tree.
-var treeCol = [viewCount]int{viewTurns: 0, viewProcs: 7, viewModels: -1, viewPlugins: -1, viewServices: -1, viewJobs: -1, viewFiles: -1, viewAI: -1, viewFailed: -1}
+var treeCol = [viewCount]int{viewTurns: 0, viewProcs: 7, viewModels: -1, viewPlugins: -1, viewServices: -1, viewJobs: -1, viewFiles: -1, viewAI: -1, viewFailed: -1, viewSkills: -1}
 
 // smallFirst are the numbers whose low end is the interesting one; other
 // numbers start with the highest, and texts with A.
@@ -150,6 +153,7 @@ var smallFirst = [viewCount]map[string]bool{
 	viewProcs:  {"PID": true},
 	viewJobs:   {"NEXT": true, "LAST": true},
 	viewFiles:  {"CHANGED": true},
+	viewSkills: {"CHANGED": true},
 	viewFailed: {"LAST": true, "SINCE": true},
 }
 
@@ -181,6 +185,8 @@ func (m Model) cols() ([]col, []int) {
 		return m.fileCols()
 	case viewAI:
 		return m.aiCols()
+	case viewSkills:
+		return m.skillCols()
 	case viewFailed:
 		return m.failureCols()
 	}
@@ -284,6 +290,8 @@ func (m Model) rows() []row {
 		rs = m.fileRows()
 	case viewAI:
 		rs = m.aiRows()
+	case viewSkills:
+		rs = m.skillRows()
 	case viewFailed:
 		rs = m.failureRows()
 	}

@@ -46,6 +46,12 @@ type memberPluginSource interface {
 	MemberPlugins(ctx context.Context, p principal.Principal) ai.MemberPlugins
 }
 
+// memberSkillSource is the part that knows the skills shared with members;
+// without it their turns have none.
+type memberSkillSource interface {
+	MemberSkills(m members.Member) []principal.SkillInfo
+}
+
 // errForeignSession refuses a turn whose principal is not the one the
 // session belongs to, when either is a member: the owner does not act in
 // a member's conversation and a member never acts in anyone else's.
@@ -170,6 +176,9 @@ func (r *TurnRunner) admitPrincipal(ctx context.Context, session *sessions.Sessi
 	// where that is needed (member_plugins.go).
 	if mp, ok := r.members.(memberPluginSource); ok {
 		ctx = ai.WithMemberPlugins(ctx, mp.MemberPlugins(ctx, p))
+	}
+	if ms, ok := r.members.(memberSkillSource); ok {
+		ctx = principal.WithSkills(ctx, ms.MemberSkills(mem))
 	}
 	ctx = tools.WithMaxToolRounds(ctx, mem.Limits.Effective().MaxToolRounds)
 	ctx = tools.WithRoundGuard(ctx, func() string {

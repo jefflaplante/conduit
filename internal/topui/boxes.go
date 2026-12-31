@@ -297,7 +297,7 @@ func (m Model) stopBox(g *grid) {
 }
 
 var helpText = [][2]string{
-	{"1 to 9, Tab", "choose a view"},
+	{"0 to 9, Tab", "choose a view"},
 	{"↑ ↓ PgUp PgDn", "move; Home and End go to the ends"},
 	{"Enter", "everything about the row"},
 	{"/", "show only rows that hold a text; Esc clears it"},
@@ -307,7 +307,8 @@ var helpText = [][2]string{
 	{"x", "stop a turn, after a question; its sub-agents stop with it; or a job's run"},
 	{"e r m", "Jobs: change a job, its schedule, its model"},
 	{"a", "Jobs: add a job, with help for its schedule"},
-	{"Enter e", "Files: read a core file, change it"},
+	{"Enter e", "Files, Skills: read the text, change it"},
+	{"a d m u", "Skills: add, remove, share with members, stop sharing"},
 	{"e a n d", "AI: change, add an alias, add a provider, remove"},
 	{"o n d", "Jobs: pause or resume, run now, remove after a question"},
 	{"n e v w r", "Failed: retry now, edit the job, seen, note, resolve or open again"},

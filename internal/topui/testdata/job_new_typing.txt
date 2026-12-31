@@ -6,7 +6,7 @@
  Conduit 214│  Schedule   30 7 1 * 1-                                                                      │
  Load    0.8│             minute        30              30                                                 │ calls, 1h
             │             hour          7               7                                                  │
-  1 Turns 7 │             day of month  1               1                                                  │
+  1 Turns 7 │             day of month  1               1                                                  │   0 Skills
  JOB        │             month         *               every month                                        │DEL
  system-tile│             weekday       1-              a number is missing       0-6 or sun-sat   * , - / │fault
  Job A      │                                                                                              │st

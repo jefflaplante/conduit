@@ -432,8 +432,8 @@ const (
 	EditList   = "list"
 	EditGet    = "get"
 	EditSave   = "save"
-	EditNew    = "new"    // an AIRequest: the empty form
-	EditRemove = "remove" // an AIRequest
+	EditNew    = "new"    // an AIRequest, a SkillRequest: the empty form
+	EditRemove = "remove" // an AIRequest, a SkillRequest
 )
 
 // FileRequest asks for one thing about the core files. A save names the Rev

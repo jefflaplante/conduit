@@ -180,6 +180,12 @@ func (c *topClient) AI(ctx context.Context, req top.AIRequest) ([]top.AIEntry, e
 	return e, err
 }
 
+func (c *topClient) Skill(ctx context.Context, req top.SkillRequest) ([]top.Skill, error) {
+	var s []top.Skill
+	err := c.ask(ctx, gateway.ControlRequest{Op: gateway.ControlOpTopSkill, Skill: &req}, http.MethodPost, "/api/top/skill", &s)
+	return s, err
+}
+
 func (c *topClient) ask(ctx context.Context, req gateway.ControlRequest, method, path string, out any) error {
 	timeout := topAskTimeout
 	if d, ok := ctx.Deadline(); ok {
@@ -227,6 +233,8 @@ func (c *topClient) askHTTP(ctx context.Context, token string, creq gateway.Cont
 			raw, _ = json.Marshal(creq.File)
 		case creq.AI != nil:
 			raw, _ = json.Marshal(creq.AI)
+		case creq.Skill != nil:
+			raw, _ = json.Marshal(creq.Skill)
 		default:
 			raw, _ = json.Marshal(gateway.TopStopRequest{Session: creq.Session, Turn: creq.Turn})
 		}

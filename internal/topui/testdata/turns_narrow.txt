@@ -5,7 +5,7 @@
  ▇▇▆▆▅▄▄▃▂▂▁▁   ▁▁▂▂▃▄▄▅▆▆▇▇█████▇▇▆▅▅▄▃▂▂▁▁▁  ▁▁▁▂▃▃▄▅▅▆▇▇█████▇▇▆▆▅▄▃▃▂▁▁▁
  ██████████████████████████████████████████████████████████████████████████████
 
-  1 Turns   2   3   4   5   6   7   8   9
+  1 Turns   2   3   4   5   6   7   8   9   0
  SESSION                STATE         TOK/S   CTX     TIME  REQUEST
  Main                   WRITE          41.8   19%     0:19  Compare the two b…
  └─ release-notes       WRITE         ~36.2   31%     0:15  Collect merged ch…
@@ -21,4 +21,4 @@
 
 
 
- 1-9  View  s S  Sort  Enter  Details  x  Stop  ?  Help  q  Quit
+ 0-9  View  s S  Sort  Enter  Details  x  Stop  ?  Help  q  Quit

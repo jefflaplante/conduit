@@ -10,7 +10,7 @@ import (
 	"conduit/internal/top"
 )
 
-// The Files and AI views. They are not in a snapshot: nobody else needs
+// The Files and AI views, and what they share with Skills (skills.go). They are not in a snapshot: nobody else needs
 // them, and they change by hand. They are read when their view opens, after
 // a change, and every few seconds while it is on the screen.
 
@@ -18,6 +18,17 @@ type filesMsg struct {
 	req   top.FileRequest
 	files []top.File
 	err   error
+	skill bool   // the file is a skill's text
+	note  string // what the gateway adds to a save
+}
+
+// kept is the name that the version before a save is kept under, without
+// its ending.
+func (a filesMsg) kept() string {
+	if a.skill {
+		return "SKILL.md"
+	}
+	return a.req.Name
 }
 
 type aiMsg struct {
@@ -45,7 +56,7 @@ func (m Model) askFile(req top.FileRequest) tea.Cmd {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		fs, err := src.File(ctx, req)
-		return filesMsg{req, fs, err}
+		return filesMsg{req: req, files: fs, err: err}
 	}
 }
 
@@ -67,6 +78,8 @@ func (m *Model) extra() tea.Cmd {
 		f = &m.filesAt
 	case viewAI:
 		f = &m.aiAt
+	case viewSkills:
+		f = &m.skillsAt
 	default:
 		return nil
 	}
@@ -74,8 +87,11 @@ func (m *Model) extra() tea.Cmd {
 		return nil
 	}
 	f.asking, f.stale = true, false
-	if m.view == viewFiles {
+	switch m.view {
+	case viewFiles:
 		return m.askFile(top.FileRequest{Action: top.EditList})
+	case viewSkills:
+		return m.askSkill(top.SkillRequest{Action: top.EditList}, "")
 	}
 	return m.askAI(top.AIRequest{Action: top.EditList})
 }
@@ -87,8 +103,11 @@ func (f *fetched) answered(now time.Time, err error) {
 // extraState says why the current view has no list to show.
 func (m Model) extraState() (string, bool) {
 	f := m.filesAt
-	if m.view == viewAI {
+	switch m.view {
+	case viewAI:
 		f = m.aiAt
+	case viewSkills:
+		f = m.skillsAt
 	}
 	switch {
 	case f.err != nil:

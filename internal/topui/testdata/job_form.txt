@@ -6,7 +6,7 @@
  Conduit 214│  Model      fast                                                                             │
  Load    0.8│                                                                                              │ calls, 1h
             │  Prompt                                                                                      │
-  1 Turns 7 │  Collect the news of the day and write a short summary of what matters to a person who       │
+  1 Turns 7 │  Collect the news of the day and write a short summary of what matters to a person who       │   0 Skills
  JOB        │  runs servers for a living.                                                                  │DEL
  system-tile│                                                                                              │fault
  Job A      │  Leave out sport.                                                                            │st

@@ -108,6 +108,7 @@ func (g *Gateway) buildHTTPServer() *http.Server {
 	mux.Handle("/api/top/stop", ownerOnly(http.HandlerFunc(g.handleTopStop)))
 	mux.Handle("/api/top/job", ownerOnly(http.HandlerFunc(g.handleTopJob)))
 	mux.Handle("/api/top/failure", ownerOnly(http.HandlerFunc(g.handleTopFailure)))
+	mux.Handle("/api/top/skill", ownerOnly(http.HandlerFunc(g.handleTopSkill)))
 	mux.Handle("/api/top/file", ownerOnly(http.HandlerFunc(g.handleTopFile)))
 	mux.Handle("/api/top/ai", ownerOnly(http.HandlerFunc(g.handleTopAI)))
 	mux.Handle("/api/housekeeping", ownerOnly(http.HandlerFunc(g.handleHousekeeping)))
