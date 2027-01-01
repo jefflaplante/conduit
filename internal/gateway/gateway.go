@@ -113,6 +113,7 @@ type Gateway struct {
 	pluginIngest     pluginIngestState // POST /api/plugins/<name>/ingest (plugin_ingest.go)
 	pluginCall       pluginCallState   // POST /api/plugins/<name>/call/<tool> (plugin_ingest.go)
 	pluginQuery      pluginQueryState  // POST /api/plugins/<name>/query (plugin_query.go)
+	trainer          trainerState      // /api/trainer (trainer_http.go)
 	pluginRedraw     pluginRedrawState // surface_refresh and POST /api/plugins/redraw (plugin_redraw.go)
 	pluginTimers     pluginTimerSet    // plugin tools called on a timer (plugin_timer.go)
 	topSvc           topService        // conduit top (top_service.go)
@@ -558,6 +559,7 @@ func New(cfg *config.Config) (*Gateway, error) {
 	// before the tool services, which bind member tools to them. Neither
 	// reads nor creates anything until a member acts.
 	gw.members, gw.memberAudit = initMembers(cfg, logger)
+	denyTrainerTree(cfg)
 	gw.memberStores = newMemberStores(cfg, gw.members, sessionStore, gw.auditMember, logger)
 	gw.memberStores.reminders = gw.remindersFor
 	gw.memberStores.photos = gw.photosService

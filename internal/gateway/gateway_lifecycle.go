@@ -172,6 +172,12 @@ func (g *Gateway) buildHTTPServer() *http.Server {
 	mux.Handle("/api/plugins/", protect(
 		limitRequestBody(http.HandlerFunc(g.handlePluginPost), config.PluginIngestMaxBytes)))
 
+	// The owner's clients, when the owner trains other people
+	// (trainer_http.go). Owner tokens only, checked in the handler.
+	trainerHandler := protect(limitRequestBody(http.HandlerFunc(g.handleTrainer), config.PluginIngestMaxBytes))
+	mux.Handle(trainerPath, trainerHandler)
+	mux.Handle(trainerPath+"/", trainerHandler)
+
 	// Inject request_id into every HTTP request so auth and rate-limit logs
 	// can be correlated across the entire request lifecycle.
 	requestIDMiddleware := middleware.NewRequestIDMiddleware()

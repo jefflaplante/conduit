@@ -143,3 +143,19 @@ func CallLedgerFrom(ctx context.Context) *SideCallLedger {
 	l, _ := ctx.Value(callLedgerKey{}).(*SideCallLedger)
 	return l
 }
+
+// OnlyGivenTools reports whether a side call to the named provider can use
+// no tool but those in its request. Claude Code cannot promise that: it is
+// an agent with tools of its own (files, Bash, the gateway's MCP server),
+// so a call that must stay in its bounds does not go there.
+func (r *Router) OnlyGivenTools(providerName string) bool {
+	if r == nil {
+		return false
+	}
+	p, ok := r.getProvider(providerName)
+	if !ok || p == nil {
+		return false
+	}
+	_, agent := p.(*ClaudeCodeProvider)
+	return !agent
+}

@@ -226,6 +226,7 @@ Use `/model <alias>` to switch models. The provider auto-resolves based on the m
 | [Skills System](reference/skills.md) | Creating and using skills |
 | [Conduit top](docs/top.md) | The live monitor: keys, what the numbers mean, stopping a turn, the System page of Aegis |
 | [Plugins](docs/plugins.md) | Standalone programs that add tools: config, security model, the JSON protocol, home tiles and swipe actions |
+| [A trainer's clients](docs/trainer.md) | The people the owner trains, kept apart from everything of the owner's: stores, conversations, endpoints |
 | [The bujo plugin](docs/plugin-bujo.md) | A bullet journal for the agent and the home screen: install, tools, tiles, policy |
 | [The vitals plugin](docs/plugin-vitals.md) | Health figures uploaded by the iPhone: install, uploads, the Health page, what the agent may read, policy |
 | [Authentication](reference/authentication.md) | Token and OAuth setup |
