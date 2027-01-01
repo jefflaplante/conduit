@@ -2,6 +2,7 @@ package tools
 
 import (
 	"fmt"
+	"log"
 	"regexp"
 	"strings"
 
@@ -20,6 +21,7 @@ var readOnlyTools = map[string]bool{
 	"Read": true, "Glob": true, "List": true, "Find": true, "MemorySearch": true,
 	"WebSearch": true, "WebFetch": true, "SessionStatus": true, "SessionsList": true,
 	"Context": true, "DebugLog": true, "Image": true, "Datadog": true, "Sre": true,
+	tasksToolName: true, // its list is the turn's own: it backs no claim of an action
 }
 
 // opaqueTools run work the gateway cannot see into from the call alone, so
@@ -33,7 +35,7 @@ var opaqueTools = map[string]bool{
 var actionKeys = []string{"action", "operation", "op", "mode", "command"}
 
 // subjectKeys are the arguments worth showing next to the action, in order.
-var subjectKeys = []string{"path", "file_path", "id", "widget_id", "name", "key", "slug", "topic", "target", "entity", "url", "query"}
+var subjectKeys = []string{"path", "file_path", "id", "widget_id", "name", "key", "slug", "topic", "target", "entity", "url", "query", "pattern", "label"}
 
 var (
 	readActionRe   = regexp.MustCompile(`^(?:list|get|show|status|describe|pending|views|search|recall|peek|recent|history|topics|read|info|schema|examples|check|validate|usage|audit)$`)
@@ -179,14 +181,19 @@ func (ts *turnState) claimVerdict(content string) string {
 	return ai.UnbackedClaim(content, ts.ledger)
 }
 
-// challengeClaim appends the rejected reply and the gateway's challenge to
-// the turn's history. The next round trip answers it.
-func (ts *turnState) challengeClaim(content, phrase string) {
-	ts.claimChallenged = true
-	ts.history = append(ts.history,
-		ai.ChatMessage{Role: "assistant", Content: content, Reasoning: ts.resp.Reasoning},
-		ai.ChatMessage{Role: "user", Content: ai.ClaimChallenge(phrase, ts.ledger), Injected: true},
-	)
+// challengeFor returns the gateway's message that sends the final reply
+// content back to the model, "" to accept it.
+func (ts *turnState) challengeFor(content string) string {
+	if phrase := ts.claimVerdict(content); phrase != "" {
+		log.Printf("[ExecutionEngine] claim check: final reply reports %q, not backed by this turn's %d tool calls; challenging once", phrase, len(ts.ledger))
+		ts.claimChallenged = true
+		return ai.ClaimChallenge(phrase, ts.ledger)
+	}
+	gap := ts.run.finishGap(content, ts.ledger)
+	if gap != "" {
+		log.Printf("[RunControl] finish check %d at depth %d: work left, sending the reply back", ts.run.checks, ts.depth)
+	}
+	return gap
 }
 
 // unverified is the final verdict for the ConversationResponse: the claim a

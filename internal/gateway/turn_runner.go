@@ -16,6 +16,7 @@ import (
 	"conduit/internal/monitoring"
 	"conduit/internal/principal"
 	"conduit/internal/sessions"
+	"conduit/internal/taskrun"
 	"conduit/internal/tools"
 )
 
@@ -137,6 +138,14 @@ type TurnRunner struct {
 	// subagents tracks parent→child sub-agent sessions for SessionsCancel
 	// and the /stop cascade (conduit-38cz, conduit-31jg.84). Own lock.
 	subagents *subAgentRegistry
+
+	// runs is each session's running multi-step work, and told the
+	// messages the owner sent a running sub-agent (turn_runner_runs.go).
+	// Guarded by mu. runChanged, when set, is called at most about once a
+	// second while a session's run moves.
+	runs       map[string]*taskrun.Run
+	told       map[string][]string
+	runChanged func(sessionKey string)
 }
 
 // turnCompactor is the slice of *ai.CompactionEngine the runner uses.
@@ -287,6 +296,8 @@ type TurnResult struct {
 	// is waiting on the user (protocol.AwaitingUserMarker). The marker is
 	// in neither Content nor Raw.
 	AwaitingUser bool
+	// Run is the work of the turn as it stood at the end (taskrun).
+	Run taskrun.Snapshot
 
 	Response    ai.ConversationResponse
 	Usage       *ai.Usage
@@ -370,6 +381,8 @@ func NewTurnRunner(store *sessions.Store, router *ai.Router, compactor turnCompa
 		stoppers:  make(map[string]string),
 		stopCause: make(map[string]bool),
 		subagents: newSubAgentRegistry(),
+		runs:      make(map[string]*taskrun.Run),
+		told:      make(map[string][]string),
 	}
 }
 

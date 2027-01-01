@@ -3339,6 +3339,28 @@ any below it) and leaves the rest running. A sub-agent has its own
 session: `session_switch` with action `history` and its `session_key`
 returns its last 200 messages (answer action `history`, `request_id`
 passed through) without moving the connection to that session.
+`/tell <label or session key> <message>` sends a running sub-agent a
+message; it reads it before its next step, and the message is stored in its
+transcript. One it can no longer read goes to the session that started it.
+
+**The run in progress.** While a turn of several steps works,
+`session_info.run` says what it has done and has left, and `session_info`
+is sent again about once a second while that changes. Each entry of
+`subagents` has the same `run`, kept after the sub-agent ended. All fields
+but `started_at` may be absent:
+
+| Field | Meaning |
+|---|---|
+| `tasks` | The agent's task list: `text`, `status` (`pending`, `doing`, `done`, `blocked`, `dropped`), `note` |
+| `round`, `max_rounds` | Rounds of tool calls so far, and where the run is stopped. The limit moves up while work gets finished |
+| `current` | The tool call running now |
+| `steps`, `step_count` | The last 12 calls (`tool`, `summary`, `ok`, `error`, `at`), oldest first, and how many there were in all |
+| `files` | Files changed |
+| `check`, `check_ok` | The last test or build command, and whether it passed |
+| `stopped` | The limit that ended the run |
+
+`run` is absent when no turn runs, before its first tool call, and in a
+household member's session.
 
 ### When the client goes away
 

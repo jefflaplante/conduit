@@ -14,6 +14,7 @@ import (
 	"conduit/internal/principal"
 	"conduit/internal/protocol"
 	"conduit/internal/sessions"
+	"conduit/internal/taskrun"
 	"conduit/internal/tools"
 	"conduit/internal/tools/types"
 )
@@ -187,6 +188,20 @@ func (r *TurnRunner) runLocked(ctx, parentCtx context.Context, req TurnRequest, 
 	if r.canSteer(req) {
 		steering = r.steeringSource(key, userMsgID)
 	}
+	// The turn's work: its task list, its steps, and what an earlier turn
+	// left open (turn_runner_runs.go). A member's turn has none.
+	var run *taskrun.Run
+	endRun := func() {}
+	if !isMember {
+		run = taskrun.Load(session.Context[ctxKeyTaskRun])
+		endRun = r.startRun(key, run)
+		defer endRun()
+		if req.ParentSessionKey != "" && steering == nil {
+			steering = r.toldSource(key, userMsgID)
+			ctx = tools.WithLateSteering(ctx)
+		}
+	}
+	ctx = taskrun.With(ctx, run)
 	ctx = tools.WithSteeringSource(ctx, steering)
 	if req.Decorate != nil {
 		ctx = req.Decorate(ctx)
@@ -214,7 +229,8 @@ func (r *TurnRunner) runLocked(ctx, parentCtx context.Context, req TurnRequest, 
 		conv, err = r.ai.GenerateResponseWithToolsAndProgress(ctx, session, messageForAI, providerOverride, modelOverride, sink.Progress)
 	}
 
-	res := &TurnResult{Response: conv, Model: modelOverride, SessionProvider: session.Context["provider"], sessionRead: true}
+	endRun()
+	res := &TurnResult{Run: run.Snapshot(), Response: conv, Model: modelOverride, SessionProvider: session.Context["provider"], sessionRead: true}
 	if err != nil {
 		if ctx.Err() == context.Canceled {
 			r.logger.Debug("turn cancelled", "session_key", key)
@@ -224,9 +240,12 @@ func (r *TurnRunner) runLocked(ctx, parentCtx context.Context, req TurnRequest, 
 		if !res.Cancelled {
 			r.logger.Error("turn: error generating AI response", "session_key", key, "error", err)
 		}
+		// What the turn did is kept for the next one: no reply tells it.
+		r.saveRun(key, session.Context[ctxKeyTaskRun], run.Save(true))
 		sink.Finish(parentCtx, res)
 		return nil
 	}
+	r.saveRun(key, session.Context[ctxKeyTaskRun], run.Save(false))
 
 	// The model's own mark that it is waiting on the user comes off first:
 	// it is a signal for clients, not text, so nothing downstream (the

@@ -120,6 +120,11 @@ Each round of tool calls costs a full model call, so use as few rounds as the an
 	if params.AvailableTools["Bash"] {
 		b.WriteString("- For bulk work whose intermediate results you do not need to see (gathering, filtering, counting), write one script that returns the distilled result.\n")
 	}
+	if params.AvailableTools["Tasks"] {
+		b.WriteString(`- For a job of three or more steps, write the steps with Tasks first, then work through them. Mark a task done in the same round as your next call. A short job needs no list.
+- After you change code, run the test or build that covers it before you call the job done. When it fails, fix it and run it again.
+`)
+	}
 	b.WriteString(`- Stop and reply when you have a verified answer, the action is confirmed, you need the user, or three calls in a row brought nothing new.
 `)
 	if params.AvailableTools["Brain"] {

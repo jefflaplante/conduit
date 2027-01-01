@@ -5,11 +5,13 @@ import (
 	"fmt"
 	"log"
 	"runtime/debug"
+	"strings"
 	"time"
 
 	"conduit/internal/activity"
 	"conduit/internal/ai"
 	"conduit/internal/monitoring"
+	"conduit/internal/taskrun"
 	"conduit/internal/tools/debuglog"
 )
 
@@ -118,6 +120,9 @@ func (e *ExecutionEngine) executeSingle(ctx context.Context, call ai.ToolCall) (
 	callCtx, cancelCall := ai.WithQueueTimeout(ctx, timeout, allowance)
 	callCtx = withCodeEngine(callCtx, e)       // the Code tool runs its inner calls through this engine
 	live := activity.StartTool(ctx, call.Name) // `conduit top`
+	if run := taskrun.From(ctx); run != nil && call.Name != tasksToolName {
+		run.Begin(strings.TrimSpace(call.Name + " " + callSummary(call.Name, call.Args)))
+	}
 	result, err := e.registry.ExecuteTool(callCtx, call.Name, call.Args)
 	live.End(err != nil || (result != nil && !result.Success))
 	cancelCall()

@@ -214,3 +214,26 @@ func TestReasoningSwitchedOffAndEmptyArguments(t *testing.T) {
 	call := out[0]["tool_calls"].([]map[string]interface{})[0]["function"].(map[string]interface{})
 	assert.Equal(t, "{}", call["arguments"])
 }
+
+func TestStepThinkingBudget(t *testing.T) {
+	p := &OpenAIProvider{baseURL: "http://localhost:8000/v1", thinking: &config.ThinkingConfig{Type: "enabled", BudgetTokens: 4096, StepBudgetTokens: 512}}
+	user, ok, bad := ChatMessage{Role: "user"}, ChatMessage{Role: "tool"}, ChatMessage{Role: "tool", IsError: true}
+	for name, c := range map[string]struct {
+		msgs []ChatMessage
+		want int
+	}{
+		"new request":   {[]ChatMessage{user}, 4096},
+		"results":       {[]ChatMessage{user, ok, ok}, 512},
+		"one failed":    {[]ChatMessage{user, bad, ok}, 4096},
+		"gateway check": {[]ChatMessage{user, ok, user}, 4096},
+	} {
+		req := map[string]interface{}{}
+		p.thinkingFor(&GenerateRequest{Messages: c.msgs}).applyThinking(req, 1000)
+		if req["thinking_budget"] != c.want || req["max_tokens"] != 1000+c.want {
+			t.Errorf("%s: %v", name, req)
+		}
+	}
+	if p.thinking.BudgetTokens != 4096 {
+		t.Error("the provider's own setting changed")
+	}
+}

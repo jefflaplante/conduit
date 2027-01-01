@@ -75,6 +75,47 @@ type SessionState struct {
 	// and those that finished within the last hour, oldest first. The
 	// field is always present for a session, so an empty list means none.
 	SubAgents []SessionSubAgent `json:"subagents"`
+	// Run is the work of the turn in progress, absent when none runs or it
+	// has not used a tool yet. While it moves, the session's info is sent
+	// again about once a second.
+	Run *RunState `json:"run,omitempty"`
+}
+
+// RunState is what a turn of several steps has done and has left.
+type RunState struct {
+	StartedAt string    `json:"started_at"`
+	Tasks     []RunTask `json:"tasks,omitempty"`
+	// Round counts rounds of tool calls. MaxRounds is where the run is
+	// stopped; it moves up while work gets finished.
+	Round     int `json:"round,omitempty"`
+	MaxRounds int `json:"max_rounds,omitempty"`
+	// Current is the tool call running now.
+	Current string `json:"current,omitempty"`
+	// Steps are the last tool calls, oldest first, of StepCount in all.
+	Steps     []RunStep `json:"steps,omitempty"`
+	StepCount int       `json:"step_count,omitempty"`
+	Files     []string  `json:"files,omitempty"` // files changed
+	// Check is the last test or build command, CheckOK how it ended.
+	Check   string `json:"check,omitempty"`
+	CheckOK bool   `json:"check_ok,omitempty"`
+	// Stopped is the limit that ended the run.
+	Stopped string `json:"stopped,omitempty"`
+}
+
+// RunTask is one item of the agent's task list.
+type RunTask struct {
+	Text   string `json:"text"`
+	Status string `json:"status"` // pending, doing, done, blocked, dropped
+	Note   string `json:"note,omitempty"`
+}
+
+// RunStep is one finished tool call.
+type RunStep struct {
+	Tool    string `json:"tool"`
+	Summary string `json:"summary,omitempty"`
+	OK      bool   `json:"ok"`
+	Error   string `json:"error,omitempty"`
+	At      string `json:"at,omitempty"`
 }
 
 // SessionSubAgent is one sub-agent of a session, for display.
@@ -86,6 +127,8 @@ type SessionSubAgent struct {
 	Status     string `json:"status"` // running, completed, failed, canceled
 	StartedAt  string `json:"started_at,omitempty"`
 	EndedAt    string `json:"ended_at,omitempty"`
+	// Run is the sub-agent's work, kept after it ended.
+	Run *RunState `json:"run,omitempty"`
 }
 
 // SessionModel is one model the user can switch to with "/model <alias>".
