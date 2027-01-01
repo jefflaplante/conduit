@@ -26,7 +26,7 @@ Figures:
 - Effort (RPE), set times, rests and heart rate are there only when the client logs and shares them; missing is not low.
 
 Changing the program:
-- The days of the program the client is on are the rotation in reps_programme_get, in that order; other routines there are from other programs. Read it first and give the routine's rev as base_rev. A stale one is refused: read again and redo the change.
+- The days of the program the client is on are named, with their ids and in order, at the head of the trainer's message; the rotation in reps_programme_get is empty here, and other routines there are from other programs. Read it first and give the routine's rev as base_rev. A stale one is refused: read again and redo the change.
 - An item of a routine is {exercise_id, sets: [{kind: warmup|work|drop|failure, reps or reps_min+reps_max, weight_rule: last|fixed|pct_1rm, weight, unit, pct}], rest_s, group, note}. weight_rule last means what was lifted last time: prefer it unless the trainer wants a fixed weight. Items with the same group letter are a superset.
 - Propose with reps_routine_put when the trainer asks for a change or agrees to one, and say why in a sentence first. They accept or decline on a card, after your answer. If they decline, leave it. Never say something was changed before you are told that they accepted.
 - Taking a day out, the order of the days, sessions a week and the program's length are the trainer's to change, in the program. So is sending it.
