@@ -313,7 +313,9 @@ func (rc *runControl) finishGap(content string, ledger []ai.ToolRecord) string {
 	}
 	var gaps []string
 	s := rc.run.Snapshot()
-	if open := s.OpenTasks(); len(open) > 0 && rc.run.Touched() {
+	// Open tasks may be what a sub-agent works on: its answer starts the next
+	// turn, which still has the list. Changed code is this turn's own to check.
+	if open := s.OpenTasks(); len(open) > 0 && rc.run.Touched() && !waitsForSubAgent(ledger) {
 		gaps = append(gaps, "These tasks are still open:\n"+taskrun.RenderTasks(s.Tasks)+
 			"\nDo what is left. Mark finished ones done, ones you cannot finish blocked with the reason, and ones that are not needed dropped.")
 	}
@@ -335,10 +337,10 @@ func (rc *runControl) finishGap(content string, ledger []ai.ToolRecord) string {
 }
 
 // waitsForUser reports a reply that hands the turn to the user on purpose:
-// it asks something, or a step waits for approval or for a sub-agent.
+// it asks something, or a step waits for approval.
 func waitsForUser(content string, ledger []ai.ToolRecord) bool {
 	for _, r := range ledger {
-		if r.OK && r.Tool == "SessionsSpawn" || strings.HasPrefix(r.Err, "not run yet") {
+		if strings.HasPrefix(r.Err, "not run yet") {
 			return true
 		}
 	}
@@ -347,6 +349,16 @@ func waitsForUser(content string, ledger []ai.ToolRecord) bool {
 		text = text[i:]
 	}
 	return strings.Contains(text, "?") || strings.Contains(content, "[[awaiting") || strings.Contains(content, "[awaiting")
+}
+
+// waitsForSubAgent reports that the turn started a sub-agent.
+func waitsForSubAgent(ledger []ai.ToolRecord) bool {
+	for _, r := range ledger {
+		if r.OK && r.Tool == "SessionsSpawn" {
+			return true
+		}
+	}
+	return false
 }
 
 // windDown ends a run the breaker stopped. The calls of the last reply are

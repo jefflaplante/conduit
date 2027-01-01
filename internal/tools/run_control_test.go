@@ -40,7 +40,7 @@ func newRunBench(t *testing.T, maxChains int) *runBench {
 	b := &runBench{t: t, run: taskrun.New(nil, ""), model: &scriptedModel{}}
 	b.bash = func(string) *ToolResult { return &ToolResult{Success: true, Content: "ok"} }
 	reg := NewMockRegistry()
-	for _, name := range []string{"Read", "Edit", "Bash", "Tasks"} {
+	for _, name := range []string{"Read", "Edit", "Bash", "Tasks", "SessionsSpawn"} {
 		name := name
 		reg.AddTool(&MockTool{name: name, executeFunc: func(ctx context.Context, args map[string]interface{}) (*ToolResult, error) {
 			switch name {
@@ -85,7 +85,7 @@ func (b *runBench) do(first *ai.GenerateResponse, rest ...*ai.GenerateResponse) 
 		}
 	}
 	req := &ai.GenerateRequest{Messages: []ai.ChatMessage{{Role: "user", Content: "do it"}},
-		Tools: []ai.Tool{{Name: "Read"}, {Name: "Edit"}, {Name: "Bash"}, {Name: "Tasks"}}}
+		Tools: []ai.Tool{{Name: "Read"}, {Name: "Edit"}, {Name: "Bash"}, {Name: "Tasks"}, {Name: "SessionsSpawn"}}}
 	res, err := b.engine.HandleToolCallFlow(b.ctx, b.model, req, first)
 	if err != nil {
 		b.t.Fatal(err)
@@ -162,6 +162,21 @@ func TestRun_ChangedCodeMustBeChecked(t *testing.T) {
 	}
 	if s := b.run.Snapshot(); !s.CheckOK || len(s.Files) != 1 {
 		t.Errorf("run %+v", s)
+	}
+}
+
+func TestRun_SubAgentKeepsTasksOpenButNotCodeUnchecked(t *testing.T) {
+	b := newRunBench(t, 25)
+	b.do(calls(setTasks("survey", "report"), call("SessionsSpawn", "label", "survey")), says("The survey is running."))
+
+	b = newRunBench(t, 25)
+	b.do(calls(setTasks("survey", "fix"), call("SessionsSpawn", "label", "survey")),
+		calls(call("Edit", "path", "a.go")),
+		says("Fixed."),
+		calls(call("Bash", "command", "go test ./...")),
+		says("Fixed and tested; the survey is running."))
+	if got := lastText(b.model.reqs[2]); !strings.Contains(got, "ran nothing that checks it") || strings.Contains(got, "still open") {
+		t.Errorf("finish check: %q", got)
 	}
 }
 

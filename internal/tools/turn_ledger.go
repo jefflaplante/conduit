@@ -35,7 +35,7 @@ var opaqueTools = map[string]bool{
 var actionKeys = []string{"action", "operation", "op", "mode", "command"}
 
 // subjectKeys are the arguments worth showing next to the action, in order.
-var subjectKeys = []string{"path", "file_path", "id", "widget_id", "name", "key", "slug", "topic", "target", "entity", "url", "query"}
+var subjectKeys = []string{"path", "file_path", "id", "widget_id", "name", "key", "slug", "topic", "target", "entity", "url", "query", "pattern", "label"}
 
 var (
 	readActionRe   = regexp.MustCompile(`^(?:list|get|show|status|describe|pending|views|search|recall|peek|recent|history|topics|read|info|schema|examples|check|validate|usage|audit)$`)

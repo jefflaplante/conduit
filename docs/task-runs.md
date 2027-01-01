@@ -27,8 +27,10 @@ When the agent gives its final reply, Conduit looks at what it left:
 
 Then the reply goes back once, naming what is missing. It goes back again, at
 most three times in all, only if something was finished in between. A reply
-that asks the user something, waits for an approval or waits for a sub-agent
-is accepted as it is, and so is a plain "this could not be done".
+that asks the user something or waits for an approval is accepted as it is, and
+so is a plain "this could not be done". A turn that started a sub-agent may end
+with open tasks, since the sub-agent's answer starts a turn that still has the
+list, but code it changed itself must be checked.
 
 A check is a command such as `go test`, `make`, `npm test`, `pytest` or
 `swift build`. Output that says it failed counts as a failure even when a
