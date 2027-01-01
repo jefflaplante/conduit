@@ -209,6 +209,44 @@ func TestTrainerTalkIsApart(t *testing.T) {
 			t.Errorf("the model was sent: %s", raw)
 		}
 	}
+	// It is no turn: no run or sub-agent comes of it, and it cannot reach
+	// the owner's, by a tool or by a command.
+	turns := h.gw.turns()
+	turns.mu.Lock()
+	if len(turns.runs) != 0 || len(turns.told) != 0 {
+		t.Errorf("the conversation is a run: %v, %v", turns.runs, turns.told)
+	}
+	turns.mu.Unlock()
+	if subs := turns.SubAgents(v.ID); len(subs) != 0 {
+		t.Errorf("the conversation has sub-agents: %v", subs)
+	}
+	for _, name := range []string{"SessionsSpawn", "SessionsSend", "SessionsCancel", "Tasks", "Bash"} {
+		h.model.AddResponse("", []ai.ToolCall{{ID: name, Name: name, Args: map[string]any{"task": "look", "label": "helper"}}})
+	}
+	h.model.AddResponse("I cannot do that here.", nil)
+	said := len(h.model.GetCalls())
+	if v := h.ask("/tell helper look at the owner's training"); v.State != trainer.StateIdle {
+		t.Errorf("after tools that are not there: %+v", v)
+	}
+	calls := h.model.GetCalls()[said:]
+	if len(calls) != 6 {
+		t.Fatalf("%d calls of the model, want 6", len(calls))
+	}
+	last := calls[len(calls)-1].Request.Messages
+	refused := 0
+	for _, m := range last {
+		if m.Role == "tool" && m.IsError && strings.Contains(m.Content, "There is no tool") {
+			refused++
+		}
+	}
+	if refused != 5 {
+		t.Errorf("%d of 5 tools were refused: %+v", refused, last)
+	}
+	for name, n := range tables() {
+		if before[name] != n {
+			t.Errorf("table %s went from %d to %d rows", name, before[name], n)
+		}
+	}
 	offered := 0
 	for _, tool := range allPluginTools(h.gw.plugins) {
 		if pt, ok := tool.(*plugins.PluginTool); ok && pt.ForAgent() {
