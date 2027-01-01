@@ -32,3 +32,18 @@ func takeSteering(ctx context.Context) []string {
 	}
 	return src(ctx)
 }
+
+type lateSteeringKey struct{}
+
+// WithLateSteering makes the loop ask the turn's source once more before it
+// accepts a final reply, for a turn no later turn follows (a sub-agent).
+func WithLateSteering(ctx context.Context) context.Context {
+	return context.WithValue(ctx, lateSteeringKey{}, true)
+}
+
+func takeLateSteering(ctx context.Context) []string {
+	if on, _ := ctx.Value(lateSteeringKey{}).(bool); !on {
+		return nil
+	}
+	return takeSteering(ctx)
+}

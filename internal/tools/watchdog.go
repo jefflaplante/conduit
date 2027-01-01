@@ -66,6 +66,15 @@ type turnBudget struct {
 	deepLogged      bool        // conduit-8ba7 sunset: first_deep telemetry logged this chain
 	chain           *chainState // conduit-31jg.13: per-turn failure/pattern trackers (nil-safe)
 	usage           ai.Usage    // conduit-31jg.15: every billed round trip this turn
+	run             *runControl // lets finished work earn more extensions; nil when not controlled
+}
+
+// maxExtensions is how many extensions the turn may use as things stand.
+func (tb *turnBudget) maxExtensions() int {
+	if tb.run != nil {
+		return tb.run.maxExtensions(tb.extensions)
+	}
+	return turnMaxExtensions
 }
 
 // usageSnapshot returns a copy of the turn's accumulated usage.
@@ -147,7 +156,7 @@ func watchdogTimeoutResponse(chainStart time.Time, extensions int) (string, bool
 // extensionEligible reports whether the chain qualifies for another extension
 // right now, with a reason string for the log/status line.
 func (tb *turnBudget) extensionEligible(now time.Time) (bool, string) {
-	if tb.extensions >= turnMaxExtensions {
+	if tb.extensions >= tb.maxExtensions() {
 		return false, "extension budget exhausted"
 	}
 	if tb.coderToolRounds == 0 {
@@ -162,12 +171,16 @@ func (tb *turnBudget) extensionEligible(now time.Time) (bool, string) {
 // extensionStatusMessage is the user-visible announcement sent when an
 // extension is granted.
 func extensionStatusMessage(tb *turnBudget, now time.Time) string {
+	if tb.extensions >= turnMaxExtensions {
+		return "📍 Still working — tasks are getting finished, so I'm taking another ~" + TurnExtension.String() +
+			" (extension " + itoa(tb.extensions+1) + " of at most " + itoa(runMaxExtensions) + "). Interrupt any time with /stop (immediate)."
+	}
 	remaining := turnMaxExtensions - tb.extensions - 1
 	msg := "📍 Still working — this turn is doing productive coding work, so I'm extending the time cap " +
 		"(extension " + itoa(tb.extensions+1) + "/" + itoa(turnMaxExtensions) + ", ~" +
 		TurnExtension.String() + " more). Interrupt any time with /stop (immediate). " +
 		"If you just send a message it'll be acked and queued — I'll handle it the moment this turn wraps."
-	if remaining == 0 {
+	if remaining == 0 && tb.run == nil {
 		msg = "📍 Still working — final extension granted (" + itoa(turnMaxExtensions) + "/" + itoa(turnMaxExtensions) +
 			"). When this window ends the turn stops with a hand-off note; send a follow-up to continue. " +
 			"Interrupt any time with /stop (immediate)."

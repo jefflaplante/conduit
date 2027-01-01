@@ -181,6 +181,10 @@ type subAgentOutcome struct {
 	result string
 	// canceled: ended by SessionsCancel or a /stop cascade (conduit-38cz).
 	canceled bool
+	// work is the gateway's record of what a failed sub-agent did, and
+	// untold what the owner sent it that it never read.
+	work   string
+	untold []string
 }
 
 // subAgentTurnSink keeps the sub-agent's custom failure / degenerate-reply
@@ -200,7 +204,9 @@ func (s *subAgentTurnSink) Progress(string)                                {}
 func (s *subAgentTurnSink) ToolEvent(context.Context, tools.ToolEventInfo) {}
 
 func (s *subAgentTurnSink) Finish(_ context.Context, res *TurnResult) {
+	s.g.turns().subagents.setRun(s.sessionKey, res.Run)
 	info, _ := s.g.turns().SubAgent(s.sessionKey)
+	s.outcome.untold = s.g.turns().takeTold(s.sessionKey)
 	switch {
 	case (res.Cancelled || res.Dropped) && info.Status == SubAgentCanceled:
 		// conduit-38cz: canceled by its parent, the owner or /stop.
@@ -230,8 +236,9 @@ func (s *subAgentTurnSink) Finish(_ context.Context, res *TurnResult) {
 		s.outcome.result = res.Raw
 		return
 	}
+	s.outcome.work = res.Run.Record()
 	// Store the error in the session for the manager to query.
-	if _, err := s.g.sessions.AddMessage(s.sessionKey, "assistant", fmt.Sprintf("Error: %v", s.outcome.err), nil); err != nil {
+	if _, err := s.g.sessions.AddMessage(s.sessionKey, "assistant", s.outcome.failure(), nil); err != nil {
 		log.Printf("[SubAgent] Failed to store error for %s: %v", s.sessionKey, err)
 	}
 }
@@ -267,7 +274,7 @@ func (g *Gateway) finishSubAgent(sessionKey string, sp subAgentSpawn, out subAge
 
 	if out.err != nil {
 		log.Printf("[SubAgent] Error on %s: %v", sessionKey, out.err)
-		errorMsg := fmt.Sprintf("Error: %v", out.err)
+		errorMsg := out.failure() + out.untoldNote()
 		// Announce failure if requested
 		if sp.announce && sp.parentChannelID != "" && sp.parentUserID != "" {
 			g.announceToParent(sp.parentSessionKey, sp.parentChannelID, sp.parentUserID, fmt.Sprintf("❌ Sub-agent failed: %v", out.err))
@@ -286,6 +293,9 @@ func (g *Gateway) finishSubAgent(sessionKey string, sp subAgentSpawn, out subAge
 
 	log.Printf("[SubAgent] Completed: %s", sessionKey)
 	result := out.result
+	if result != "" && !channels.IsSilentResponse(result) {
+		result += out.untoldNote()
+	}
 
 	// Did we (the spawn path) post the raw result directly to the channel?
 	// This controls the wake_source tag we pass to the parent: if the human

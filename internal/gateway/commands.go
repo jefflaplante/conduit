@@ -184,6 +184,12 @@ func (g *Gateway) handleCommand(ctx context.Context, msg *protocol.IncomingMessa
 		return true
 	}
 
+	// Check for /tell command
+	if text == "/tell" || strings.HasPrefix(text, "/tell ") {
+		g.sendCommandResponse(msg, tellSubAgentResponse(g.turns(), session.Key, text))
+		return true
+	}
+
 	// Check for /ring command
 	if text == "/ring" || strings.HasPrefix(text, "/ring ") {
 		g.handleRingCommand(msg, text)

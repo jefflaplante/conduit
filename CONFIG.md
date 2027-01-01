@@ -297,6 +297,7 @@ For `openai` providers whose model reasons before it answers. Leave the block ou
 |-------|------|-------------|
 | `type` | string | `"enabled"` or `"disabled"` |
 | `budget_tokens` | int | With `enabled`: most tokens to think with. `max_tokens` is raised by the same amount, so the answer keeps its room |
+| `step_budget_tokens` | int | With `enabled`: the budget for a call in the middle of a run of tool calls that all worked. A new request, a failed call and a check by the gateway keep `budget_tokens`. Saves time on local models; off by default |
 | `effort` | string | Sent as `reasoning_effort`, e.g. `"low"` or `"high"`; the model decides which values it takes. Works without `type` |
 | `style` | string | Which request fields carry `type` and `budget_tokens`: `"zai"` or `"omlx"`. Default: `omlx` when `base_url` is on this machine, the local network or a tailnet, else `zai` |
 | `send_back` | bool | Return the model's thinking with its tool calls during a turn. Default true |
@@ -669,7 +670,7 @@ Controls which tools are available to the AI and how they're sandboxed.
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `enabled_tools` | string array | `[]` | Tool names to enable. Only enabled tools are presented to the AI |
-| `max_tool_chains` | int | `25` | Maximum tool calls per single conversation turn |
+| `max_tool_chains` | int | `25` | Rounds of tool calls a turn may run. Your own turns and sub-agents earn more, up to four times this, while work gets finished ([docs/task-runs.md](docs/task-runs.md)) |
 | `max_tool_result_chars` | int | `8192` | Maximum characters in tool result content. Outputs exceeding this are truncated |
 
 ### Available tools
@@ -740,7 +741,7 @@ To turn it off, remove `"Code"` from `enabled_tools`.
 
 ### Tool chain limit
 
-`max_tool_chains` limits how many tool calls the AI can make in a single conversation turn before being forced to respond. This prevents runaway loops. Must be > 0. Values below 10 generate a warning — complex tasks may need 15-25 tool calls.
+`max_tool_chains` limits how many rounds of tool calls the AI can make in a single conversation turn. This prevents runaway loops. It moves up in steps of its own size, to at most four times the value, while tasks get finished, files change and checks pass; a turn that gets nowhere stops earlier. A member's own limit does not move. Must be > 0. Values below 10 generate a warning — complex tasks may need 15-25 tool calls.
 
 ---
 

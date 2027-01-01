@@ -21,8 +21,10 @@ func NewSessionsSpawnTool(services *types.ToolServices) *SessionsSpawnTool {
 // DefaultSubAgentTimeoutSeconds is the default wall-clock budget for a
 // sub-agent chain (initial call + every tool/post-tool round). bd-109l
 // (sd-bd-3ose fix 4): deep chains legitimately consume 4-6 minutes, so 300s
-// left zero slack for provider stalls; the tool's own docs example uses 600.
-const DefaultSubAgentTimeoutSeconds = 600
+// left zero slack for provider stalls. It is a circuit breaker, not a plan:
+// the tool loop stops a sub-agent that gets nowhere long before, and has one
+// that runs out of time write a hand-off (docs/task-runs.md).
+const DefaultSubAgentTimeoutSeconds = 1800
 
 // normalizeSubAgentTimeoutSeconds guards the chain deadline: WithTimeout(ctx, 0)
 // would kill a sub-agent instantly (the silent-death class bd-109l targets), so

@@ -30,7 +30,7 @@ func modelCatalog(t *testing.T) map[string]ai.Tool {
 		Tools: config.ToolsConfig{
 			EnabledTools: []string{
 				"Read", "Write", "Edit", "Bash", "Glob", "MemorySearch", "Find", "Facts", "Brain", "Context", "Chain", "Code",
-				"SessionsList", "SessionsSend", "SessionsSpawn", "SessionsCancel", "SessionStatus", "Gateway", "DebugLog",
+				"SessionsList", "SessionsSend", "SessionsSpawn", "SessionsCancel", "SessionStatus", "Tasks", "Gateway", "DebugLog",
 				"WebSearch", "WebFetch", "Message", "StatusUpdate", "Tts", "Cron", "Image", "Canvas", "Widget", "Device", "Home",
 				"google_workspace",
 			},

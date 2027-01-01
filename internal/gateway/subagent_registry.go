@@ -5,6 +5,8 @@ import (
 	"sort"
 	"sync"
 	"time"
+
+	"conduit/internal/taskrun"
 )
 
 // Sub-agent registry (conduit-38cz part 2, conduit-31jg.84).
@@ -55,6 +57,9 @@ type SubAgentInfo struct {
 	EndedAt          time.Time      `json:"ended_at,omitzero"`
 	// CanceledBy is the session (or "/stop", "owner") that canceled it.
 	CanceledBy string `json:"canceled_by,omitempty"`
+	// Run is the work of a sub-agent that ended; a running one's is asked
+	// of TurnRunner.RunOf.
+	Run taskrun.Snapshot `json:"-"`
 }
 
 type subAgentEntry struct {
@@ -113,6 +118,15 @@ func (r *subAgentRegistry) finish(key string, status SubAgentStatus) (SubAgentIn
 	}
 	e.cancel = nil
 	return e.info, e.quiet, true
+}
+
+// setRun keeps the work of a sub-agent whose turn is over.
+func (r *subAgentRegistry) setRun(key string, s taskrun.Snapshot) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if e, ok := r.entries[key]; ok {
+		e.info.Run = s
+	}
 }
 
 func (r *subAgentRegistry) get(key string) (SubAgentInfo, bool) {

@@ -29,6 +29,7 @@ var sessionInfoCommands = []protocol.SessionCommand{
 	{Name: "/compact", Description: "Summarize older messages to free context"},
 	{Name: "/reset", Description: "Clear the conversation and start fresh", Confirm: true},
 	{Name: "/stop", Args: "[sub-agent]", Description: "Stop the current operation, or one sub-agent by label"},
+	{Name: "/tell", Args: "<sub-agent> <message>", Description: "Send a message to a running sub-agent"},
 	{Name: "/status", Description: "Show session info"},
 	{Name: "/cost", Description: "Show the cost breakdown"},
 	{Name: "/topic", Args: "[slug|home|park|close|rename|persona|stitch]", Description: "List, switch or manage topics"},
@@ -97,14 +98,21 @@ func (g *Gateway) sendSessionInfoState(client *Client, sessionKey string, turnEn
 					info.DisconnectStoppedAt = stoppedAt.UTC().Format(time.RFC3339)
 				}
 			}
+			if run, ok := g.turns().RunOf(session.Key); ok && !turnEnding {
+				info.Run = runState(run)
+			}
 			for _, sub := range g.turns().SubAgents(session.Key) {
 				entry := protocol.SessionSubAgent{
 					SessionKey: sub.SessionKey, Label: sub.Label, Task: sub.Task, Model: sub.Model,
 					Status: string(sub.Status), StartedAt: sub.StartedAt.UTC().Format(time.RFC3339),
 				}
-				if !sub.EndedAt.IsZero() {
+				run := sub.Run
+				if sub.EndedAt.IsZero() {
+					run, _ = g.turns().RunOf(sub.SessionKey)
+				} else {
 					entry.EndedAt = sub.EndedAt.UTC().Format(time.RFC3339)
 				}
+				entry.Run = runState(run)
 				info.SubAgents = append(info.SubAgents, entry)
 			}
 		}

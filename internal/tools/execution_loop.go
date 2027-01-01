@@ -37,6 +37,10 @@ type turnState struct {
 	// reporting an action the ledger does not back (turn_ledger.go).
 	ledger          []ai.ToolRecord
 	claimChallenged bool
+
+	// run keeps a multi-step turn on its task (run_control.go); nil when
+	// the turn is not controlled.
+	run *runControl
 }
 
 // request builds the round's provider request over the current history.
@@ -111,6 +115,9 @@ func (e *ExecutionEngine) HandleToolCallFlow(
 		// The router challenges a first reply without tool calls itself.
 		claimChallenged: ai.ClaimChallenged(ctx),
 	}
+	limit := e.maxChainsFor(ctx)
+	ts.run = newRunControl(ctx, initialReq.Tools, limit, limit < e.maxChains)
+	tb.run = ts.run
 	return e.runToolLoop(withChainState(ctx, tb.chain), ts)
 }
 
@@ -125,14 +132,22 @@ func (e *ExecutionEngine) runToolLoop(ctx context.Context, ts *turnState) (*Conv
 		// everything else stops with a user-visible timeout — never a silent
 		// end.
 		if stop := e.checkTurnWindow(ctx, ts.chainStart, tb, depth); stop != nil {
+			if ts.run != nil {
+				return e.windDown(ctx, ts, "the time limit"), nil
+			}
 			if stop.Usage == nil {
 				stop.Usage = tb.usageSnapshot() // conduit-31jg.15
 			}
+			stop.Ledger = ts.ledger
 			return stop, nil
 		}
 
 		// Prevent infinite tool chains
-		if limit := e.maxChainsFor(ctx); depth >= limit {
+		if ts.run != nil {
+			if reason := ts.run.breaker(ctx, depth); reason != "" {
+				return e.windDown(ctx, ts, reason), nil
+			}
+		} else if limit := e.maxChainsFor(ctx); depth >= limit {
 			return e.chainLimitResponse(ts, limit), nil
 		}
 		// A member whose spend reached a cap during this turn stops here.
@@ -167,10 +182,17 @@ func (e *ExecutionEngine) runToolLoop(ctx context.Context, ts *turnState) (*Conv
 		tb.markRound(ts.resp.ToolCalls, anySuccess, time.Now())
 		ts.ledger = appendLedger(ts.ledger, toolResults)
 
-		for _, result := range toolResults {
+		texts := make([]string, len(toolResults))
+		for i, result := range toolResults {
+			texts[i] = e.formatToolResultForAI(result)
+		}
+		if ts.run != nil {
+			texts = ts.run.observe(depth, toolResults, texts)
+		}
+		for i, result := range toolResults {
 			ts.history = append(ts.history, ai.ChatMessage{
 				Role:       "tool",
-				Content:    e.formatToolResultForAI(result),
+				Content:    texts[i],
 				ToolCallID: result.ToolCall.ID,
 				// conduit-31jg.45: tell the model the call failed (tool_result.is_error).
 				IsError: result.Error != nil || (result.Result != nil && !result.Result.Success),
@@ -198,7 +220,15 @@ func (e *ExecutionEngine) runToolLoop(ctx context.Context, ts *turnState) (*Conv
 		// (2026-09-30): deep chains keep log-only chain_depth telemetry
 		// instead, at zero token cost.
 		guidanceAt := -1
-		if guidance := tb.chain.takeGuidance(); guidance != "" {
+		guidance := tb.chain.takeGuidance()
+		if more := ts.run.takeGuidance(); more != "" {
+			if guidance == "" {
+				guidance = loopGuidanceMarker + more
+			} else {
+				guidance += "\n\n" + more
+			}
+		}
+		if guidance != "" {
 			log.Printf("[ExecutionEngine] Injecting tool-loop guidance at depth %d (conduit-31jg.13)", depth)
 			guidanceAt = len(ts.history)
 			ts.history = append(ts.history, ai.ChatMessage{Role: "user", Content: guidance, Injected: true})
@@ -211,30 +241,61 @@ func (e *ExecutionEngine) runToolLoop(ctx context.Context, ts *turnState) (*Conv
 		}
 
 		if len(resp.ToolCalls) == 0 {
-			// Claim check: a final reply that reports an action no call of
-			// the turn backs goes back to the model once, with the ledger.
-			// It may then make the calls (the loop goes on) or correct
-			// itself. The challenge stays in the turn's history.
-			if phrase := ts.claimVerdict(resp.Content); phrase != "" {
-				log.Printf("[ExecutionEngine] claim check: final reply reports %q, not backed by this turn's %d tool calls; challenging once", phrase, len(ts.ledger))
-				rejected := resp.Content
-				ts.advance(req, guidanceAt, resp) // settle history (drops the guidance slot)
-				ts.challengeClaim(rejected, phrase)
-				creq := ts.request()
-				cresp, cerr := e.roundTrip(ctx, ts.provider, creq, ts.depth, tb)
-				switch {
-				case cerr != nil:
-					// The challenge call failed: deliver the reply we have,
-					// marked, instead of failing a turn whose tools ran.
-					log.Printf("[ExecutionEngine] claim check: challenge call failed (%v); delivering the reply with a note", cerr)
-				case len(cresp.ToolCalls) > 0:
-					ts.advance(creq, -1, cresp)
+			// A final reply goes back to the model when it reports an
+			// action no call of the turn backs (once, with the ledger), or
+			// when a controlled turn leaves work undone (finishGap). The
+			// model may then make the calls (the loop goes on) or answer
+			// again. The exchange stays in the turn's history.
+			sentBack := false
+			for {
+				// A sub-agent's owner may have written while it was on
+				// its last call: nothing runs after this turn to read it.
+				if late := takeLateSteering(ctx); len(late) > 0 {
+					ts.advance(req, guidanceAt, resp)
+					ts.history = append(ts.history, ai.ChatMessage{Role: "assistant", Content: resp.Content, Reasoning: resp.Reasoning})
+					for _, text := range late {
+						ts.history = append(ts.history, ai.ChatMessage{Role: "user", Content: text})
+					}
+					req, guidanceAt = ts.request(), -1
+					next, lerr := e.roundTrip(ctx, ts.provider, req, ts.depth, tb)
+					if lerr != nil {
+						return nil, lerr
+					}
+					if resp = next; len(resp.ToolCalls) > 0 {
+						sentBack = true
+						break
+					}
 					continue
-				default:
-					resp = cresp
 				}
-				depth = ts.depth
+				challenge := ts.challengeFor(resp.Content)
+				if challenge == "" {
+					break
+				}
+				rejected := resp
+				ts.advance(req, guidanceAt, resp) // settle history (drops the guidance slot)
+				ts.history = append(ts.history,
+					ai.ChatMessage{Role: "assistant", Content: rejected.Content, Reasoning: rejected.Reasoning},
+					ai.ChatMessage{Role: "user", Content: challenge, Injected: true},
+				)
+				req, guidanceAt = ts.request(), -1
+				next, cerr := e.roundTrip(ctx, ts.provider, req, ts.depth, tb)
+				if cerr != nil {
+					// Deliver the reply we have instead of failing a turn
+					// whose tools ran.
+					log.Printf("[ExecutionEngine] final check: the call failed (%v); delivering the reply as it was", cerr)
+					break
+				}
+				resp = next
+				if len(resp.ToolCalls) > 0 {
+					sentBack = true
+					break
+				}
 			}
+			if sentBack {
+				ts.advance(req, guidanceAt, resp)
+				continue
+			}
+			depth = ts.depth
 			// conduit-31jg.15: usage is the whole turn, not the last two calls.
 			return &ConversationResponse{
 				Content:     resp.Content,
@@ -364,10 +425,13 @@ func (e *ExecutionEngine) checkTurnWindow(ctx context.Context, chainStart time.T
 	now := time.Now()
 	if _, pastWindow := watchdogTimeoutResponse(chainStart, tb.extensions); pastWindow {
 		if ok, reason := tb.extensionEligible(now); ok {
-			tb.extensions++
-			log.Printf("[TurnBudget] extension %d/%d granted at depth %d (elapsed %s, %s)",
-				tb.extensions, turnMaxExtensions, depth, now.Sub(chainStart).Round(time.Second), reason)
 			e.maybeSendExtensionNotice(ctx, tb)
+			tb.extensions++
+			if tb.run != nil {
+				tb.run.extended()
+			}
+			log.Printf("[TurnBudget] extension %d/%d granted at depth %d (elapsed %s, %s)",
+				tb.extensions, tb.maxExtensions(), depth, now.Sub(chainStart).Round(time.Second), reason)
 		} else {
 			log.Printf("[TurnBudget] chain cap exceeded at depth %d (elapsed %s, extensions used %d/%d, %s) — aborting with visible timeout (conduit-1z6d)",
 				depth, now.Sub(chainStart).Round(time.Second), tb.extensions, turnMaxExtensions, reason)

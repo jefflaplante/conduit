@@ -41,6 +41,7 @@ func (g *Gateway) turns() *TurnRunner {
 		g.turnRunner.threadGate = g.threadTurnGate     // thread sync: never write to an archived thread
 		g.turnRunner.steerStored = g.liveSteerStored   // thread sync Phase 3: folded messages to live devices
 		g.turnRunner.turnStopped = g.revokeStoppedTurn // thread sync Phase 3: a stopped turn's approvals end with it
+		g.turnRunner.runChanged = g.notifyRunChange    // clients see a run move
 		g.turnRunner.stopApprovals = g.closeStoppedTurnApprovals
 		// conduit-31jg.88: tools cap their timeout to the drain budget.
 		g.turnRunner.drainDeadline = func() (time.Time, bool) {

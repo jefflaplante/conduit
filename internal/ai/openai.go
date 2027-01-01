@@ -214,6 +214,38 @@ func (o *OpenAIProvider) applyThinking(openaiReq map[string]interface{}, maxToke
 	}
 }
 
+// thinkingFor is o with the thinking budget that fits req: the smaller
+// step_budget_tokens when req only continues a run of tool calls that
+// worked. The budget is a request field, so it leaves the prompt, and with
+// it a local server's prompt cache, as it was.
+func (o *OpenAIProvider) thinkingFor(req *GenerateRequest) *OpenAIProvider {
+	if o.thinking == nil || o.thinking.Type != "enabled" || o.thinking.StepBudgetTokens <= 0 || !routineStep(req.Messages) {
+		return o
+	}
+	t := *o.thinking
+	if t.BudgetTokens > 0 && t.BudgetTokens <= t.StepBudgetTokens {
+		return o
+	}
+	t.BudgetTokens = t.StepBudgetTokens
+	step := *o
+	step.thinking = &t
+	return &step
+}
+
+// routineStep reports a request that ends with tool results that all
+// succeeded. A failure, a message of the user's or a notice of the gateway's
+// after them needs more thought.
+func routineStep(msgs []ChatMessage) bool {
+	n := len(msgs)
+	for n > 0 && msgs[n-1].Role == "tool" {
+		if msgs[n-1].IsError {
+			return false
+		}
+		n--
+	}
+	return n < len(msgs)
+}
+
 // normalizeOpenAIBaseURL ensures the URL ends with /chat/completions.
 // Users typically provide just the base (e.g. http://localhost:11434/v1).
 func normalizeOpenAIBaseURL(u string) string {
@@ -254,7 +286,7 @@ func (o *OpenAIProvider) GenerateResponse(ctx context.Context, req *GenerateRequ
 		openaiReq["tool_choice"] = "auto"
 	}
 
-	o.applyThinking(openaiReq, req.MaxTokens) // conduit-15gt: reasoning control + budget headroom
+	o.thinkingFor(req).applyThinking(openaiReq, req.MaxTokens) // conduit-15gt: reasoning control + budget headroom
 
 	reqBody, err := json.Marshal(openaiReq)
 	if err != nil {
@@ -307,7 +339,7 @@ func (o *OpenAIProvider) GenerateResponseStreaming(ctx context.Context, req *Gen
 		openaiReq["tool_choice"] = "auto"
 	}
 
-	o.applyThinking(openaiReq, req.MaxTokens) // conduit-15gt: streaming path gets the same control
+	o.thinkingFor(req).applyThinking(openaiReq, req.MaxTokens) // conduit-15gt: streaming path gets the same control
 
 	reqBody, err := json.Marshal(openaiReq)
 	if err != nil {

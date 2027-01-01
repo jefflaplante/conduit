@@ -404,6 +404,9 @@ func (g *Gateway) handleWebSocketCommandFromChat(ctx context.Context, client *Cl
 		resp, _ := stopResponse(g.liveStop(client, sessionKey)) // conduit-31jg.84: + sub-agents
 		sendResponse(resp)
 
+	case text == "/tell" || strings.HasPrefix(text, "/tell "):
+		sendResponse(tellSubAgentResponse(g.turns(), sessionKey, text))
+
 	case text == "/compact" || strings.HasPrefix(text, "/compact "):
 		if sessionKey == "" {
 			sendResponse("No active session.")

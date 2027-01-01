@@ -36,7 +36,7 @@ const captureModel = "prompt-capture-model"
 // that registers without an outside service.
 var captureTools = []string{
 	"Read", "Write", "Edit", "Bash", "Glob", "MemorySearch", "Find", "Facts", "Brain", "Context", "Chain",
-	"SessionsList", "SessionsSend", "SessionsSpawn", "SessionsCancel", "SessionStatus", "Gateway", "DebugLog",
+	"SessionsList", "SessionsSend", "SessionsSpawn", "SessionsCancel", "SessionStatus", "Tasks", "Gateway", "DebugLog",
 	"WebSearch", "WebFetch", "Message", "StatusUpdate", "Cron", "Image", "Canvas", "Widget", "google_workspace",
 }
 

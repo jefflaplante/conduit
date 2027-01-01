@@ -89,6 +89,10 @@ func NewRegistry(cfg config.ToolsConfig) *Registry {
 	if registry.enabledTools[normalizeToolName("SessionsSpawn")] {
 		registry.enabledTools[normalizeToolName("SessionsCancel")] = true
 	}
+	// The task list comes with the tools whose work takes many steps.
+	if registry.enabledTools[normalizeToolName("Bash")] || registry.enabledTools[normalizeToolName("Edit")] {
+		registry.enabledTools[normalizeToolName(tasksToolName)] = true
+	}
 
 	// conduit-31jg.6: symlinks are now resolved before the containment check.
 	// Warn about top-level links in a sandbox root that point outside it —
@@ -215,6 +219,8 @@ func (r *Registry) registerAllTools() {
 		core.NewSessionsSpawnTool(r.services),
 		core.NewSessionsCancelTool(r.services), // conduit-38cz
 		core.NewSessionStatusTool(r.services),
+		// The turn's task list (docs/task-runs.md)
+		core.NewTasksTool(),
 		// Gateway tool
 		core.NewGatewayTool(r.services),
 		// Context tool

@@ -21,6 +21,7 @@ var mcpExcludedTools = map[string]bool{
 	"SessionsSpawn":  true, // Internal session management
 	"SessionsCancel": true, // Internal session management (conduit-38cz)
 	"SessionStatus":  true, // Internal session management
+	"Tasks":          true, // The running turn's own task list
 	"StatusUpdate":   true, // Internal status updates
 	"Context":        true, // Internal context/prompt management
 	"Plugin":         true, // Describes and calls plugin tools, which are listed here themselves
