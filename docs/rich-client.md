@@ -5130,6 +5130,80 @@ file or log. A client must check `p` before it sends the code, follow no
 redirect, and send the code over plain `http` only inside a tailnet or to
 this machine.
 
+### Local network route
+
+A client that reaches the gateway through a tailnet can use the local
+network while both are on the same one, and the tailnet otherwise.
+`gateway_info`, sent to an owner's or a member's connection, says where:
+
+```json
+"lan": {
+  "identity_key": "<64 hex digits>",
+  "urls": [
+    { "url": "https://192.0.2.10:18790", "fingerprint": "SHA256:ab:cd:…" },
+    { "url": "http://192.0.2.10:18789" }
+  ]
+}
+```
+
+- `urls` are base URLs to try, best first: `https` when `tls.enabled`, and
+  `http` only while the plain listener is open to other machines (no
+  `tailnet.only`, and no TLS or `tls.keep_plain`). Nothing is opened for
+  this; `urls` is empty when no listener is on the network.
+- `fingerprint` is there when the certificate is self-signed: accept that
+  one and no other. Without it the certificate has an authority (`files`,
+  `acme`), and only names on it are offered.
+- `identity_key` is the gateway's Ed25519 public key. Like `gateway_id` it is
+  derived from the token secret: the same at every address and after every
+  restart, and another once the secret is replaced.
+- `lan` is missing when the gateway has no token secret or `lan.enabled` is
+  false. A client then forgets what it had learned. Automation tokens'
+  connections are not sent it. Older clients ignore it.
+
+**Proof before the token.** At another network the same private address is
+somebody else's machine, so a client asks for proof first:
+
+`POST /api/identity` with `{"nonce": "<64 hex digits>"}` and no token →
+`{"gateway_id": "…", "signature": "<128 hex digits>"}`
+
+The signature is over the label `conduit-gateway-identity.v1`, a zero byte,
+`gateway_id` as sent (32 characters), a zero byte, and the nonce's 32 bytes.
+400: the nonce is not exactly 32 bytes. 404: turned off, no token secret, or
+an older gateway. 429: too many requests from this address. It signs nothing
+else and says nothing else.
+
+A client must
+
+- take `lan` only from a connection that was itself encrypted and
+  authenticated (the tailnet, or TLS it verified), never from plain `http`;
+- make 32 new random bytes for every try, verify the signature with the
+  saved key, compare `gateway_id`, and follow no redirect, before it sends
+  its token;
+- over `https` also check the fingerprint, or the system's trust without one.
+
+**What plain `http` does not give.** The proof shows that the gateway
+answered, not that nobody is in between: on `http` a machine on the same
+network can pass the question on, read the token that follows and change
+what is sent. Use `tls.enabled`. Aegis uses a plain address only after the
+owner allows it.
+
+**The tailnet's rules do not apply here.** `tailnet.allowed_tags` and
+`tailnet.allowed_logins` are checked on the tailnet listener only. Anyone on
+the local network can reach the plain or HTTPS listener when it is open, and
+the token is what stops them. To keep the tailnet as the only way in, set
+`tailnet.only` and leave `tls.enabled` off.
+
+```json
+"lan": { "enabled": true, "addresses": ["192.0.2.10"] }
+```
+
+`addresses` (up to 8 IP addresses or host names, no scheme or port) replaces
+the ones the gateway finds: the private addresses of its network interfaces,
+without loopback, link-local, tailnet, container, virtual machine and tunnel
+ones. Set it in a container, whose own address is no use to others, or when
+clients should use a name. Both keys need a restart and are security-sensitive
+(`config.KeyRisk`).
+
 ### Household members
 
 A household member (multi-user design, phase 1) connects with a member
@@ -5814,7 +5888,9 @@ limits.
   CLI, `/health`) keeps working.
 - `allowed_logins` / `allowed_tags` are checked per connection (WhoIs) before
   token auth. Both empty means any peer your tailnet ACLs allow. An
-  unidentifiable peer is refused.
+  unidentifiable peer is refused. They cover the tailnet listener only, not
+  the plain or HTTPS listener on the local network
+  ([Local network route](#local-network-route)).
 - `tls` (default true) serves HTTPS on 443 with the tailnet certificate for
   the node's MagicDNS name; HTTPS must be enabled for the tailnet.
 - `auth_key` is needed only for the first start. Without one the login URL is

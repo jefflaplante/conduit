@@ -1682,6 +1682,17 @@ Optional HTTPS listener for rich clients (off by default). Full description in [
 | `hosts` | | Extra names and addresses on the self-signed certificate (localhost and the host name are always there); take effect when it is created or regenerated |
 | `keep_plain` | `false` | With TLS on, the plain `port` listener binds loopback only unless this is `true` |
 
+## `lan`
+
+What rich clients are told about reaching the gateway on the local network instead of through the tailnet. It opens no listener. Full description in [docs/rich-client.md](docs/rich-client.md#local-network-route).
+
+| Field | Default | Description |
+|---|---|---|
+| `enabled` | `true` | `false` tells clients nothing and turns `POST /api/identity` off |
+| `addresses` | | Up to 8 IP addresses or host names to offer, without scheme or port. Empty: the private addresses of this machine's interfaces, without tailnet, container and virtual ones. Set it when the gateway runs in a container |
+
+Offered are `https` addresses with `tls.enabled`, and `http` ones only while the plain listener is open to other machines. `tailnet.allowed_tags` and `tailnet.allowed_logins` do not cover these listeners: they are checked for tailnet connections only.
+
 ## `threads`
 
 Thread sync for rich clients and retention of archived threads: `archive_retention_days` (90), `member_max_retention_days` (0 = no bound), `deletion` (`off`, the default: nothing is deleted; `verbatim`; `on`), `summary_review_days` (7), `memo_max_calls_per_run` (200), `memo_daily_usd` (1.00), `memo_model`. `deletion` and `summary_review_days` can only be changed by editing the file and running `conduit config accept`. The table with every rule is in [reference/configuration.md](reference/configuration.md#threads); the protocol in [docs/rich-client.md](docs/rich-client.md#threads).
