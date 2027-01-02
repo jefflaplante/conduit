@@ -78,6 +78,7 @@ func (g *Gateway) gatewayInfo(client *Client) *protocol.GatewayInfo {
 	if key := g.gatewayID(); key != "" {
 		info.GatewayID = key
 	}
+	info.LAN = g.lanInfo(client)      // lan_route.go
 	g.describePrincipal(client, info) // multi-user phase 1
 	// Thread sync: present exactly when a hello declaring threads.v1 from
 	// this connection would be honoured (threadsOffered), so a client

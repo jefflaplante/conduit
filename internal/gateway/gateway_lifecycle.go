@@ -89,6 +89,11 @@ func (g *Gateway) buildHTTPServer() *http.Server {
 	mux.Handle("/api/invite", g.rateLimitMiddleware.WrapPreAuth(
 		limitRequestBody(http.HandlerFunc(g.handleInvite), inviteBodyMax)))
 
+	// Proof of which gateway this is, for a client about to send its token
+	// over the local network (lan_route.go): no token, so the same limits.
+	mux.Handle("/api/identity", g.rateLimitMiddleware.WrapPreAuth(
+		limitRequestBody(http.HandlerFunc(g.handleIdentity), identityBodyMax)))
+
 	// Protected API endpoints - wrapped with auth middleware and rate limiting.
 	// ownerOnly endpoints expose the owner's data and refuse automation-role
 	// tokens; /api/test/message stays open to automation (scripts use it; its

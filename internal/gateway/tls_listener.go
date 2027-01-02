@@ -57,6 +57,7 @@ func (g *Gateway) startTLS(handler http.Handler) (func(), error) {
 	if err != nil {
 		return nil, fmt.Errorf("bind %s: %w", addr, err)
 	}
+	g.lanTLS.Store(source) // what gateway_info.lan says about it (lan_route.go)
 	srv := &http.Server{
 		Handler:        handler,
 		TLSConfig:      source.Config,

@@ -14,7 +14,7 @@ import (
 const inviteBodyMax = 4 << 10
 
 // handleInvite exchanges the code of a member's invite for their token
-// (docs/rich-client.md "Invites"). It is the one endpoint that takes no
+// (docs/rich-client.md "Invites"). It is the one way in that takes no
 // token: the code, 128 random bits good once, is what lets a device in. A
 // refusal is a 401, which counts against the address like a wrong token.
 func (g *Gateway) handleInvite(w http.ResponseWriter, r *http.Request) {

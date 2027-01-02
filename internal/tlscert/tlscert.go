@@ -11,6 +11,7 @@
 package tlscert
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -72,6 +73,9 @@ type Source struct {
 	// Fingerprint of the certificate clients should pin. Empty for ACME,
 	// whose certificates change and are trusted through their authority.
 	Fingerprint string
+	// Leaf returns the certificate being served now, which for files may
+	// have been replaced since the start. Nil for ACME.
+	Leaf func() *x509.Certificate
 	// Summary is one line for the startup log.
 	Summary string
 }
@@ -94,6 +98,7 @@ func New(opts Options) (*Source, error) {
 		return &Source{
 			Config:      base,
 			Fingerprint: info.Fingerprint,
+			Leaf:        func() *x509.Certificate { return cert.Leaf },
 			Summary:     fmt.Sprintf("%s, valid until %s, names %s", what, info.NotAfter.Format("2006-01-02"), strings.Join(info.Names, ", ")),
 		}, nil
 
@@ -110,7 +115,11 @@ func New(opts Options) (*Source, error) {
 		return &Source{
 			Config:      base,
 			Fingerprint: info.Fingerprint,
-			Summary:     fmt.Sprintf("certificate from %s, valid until %s, names %s", opts.CertFile, info.NotAfter.Format("2006-01-02"), strings.Join(info.Names, ", ")),
+			Leaf: func() *x509.Certificate {
+				c, _ := r.get(nil)
+				return c.Leaf
+			},
+			Summary: fmt.Sprintf("certificate from %s, valid until %s, names %s", opts.CertFile, info.NotAfter.Format("2006-01-02"), strings.Join(info.Names, ", ")),
 		}, nil
 
 	case ModeACME:
@@ -149,6 +158,13 @@ func Fingerprint(der []byte) string {
 		pairs = append(pairs, raw[i:i+2])
 	}
 	return "SHA256:" + strings.Join(pairs, ":")
+}
+
+// IsSelfSigned reports whether cert was signed with its own key, so that no
+// authority vouches for it and a client can only pin it.
+func IsSelfSigned(cert *x509.Certificate) bool {
+	return cert != nil && bytes.Equal(cert.RawIssuer, cert.RawSubject) &&
+		cert.CheckSignature(cert.SignatureAlgorithm, cert.RawTBSCertificate, cert.Signature) == nil
 }
 
 // defaultHosts are always on the self-signed certificate: every way of

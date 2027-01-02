@@ -279,6 +279,7 @@ func (c *Config) ValidateSemantic() error {
 	validateToolPolicy(&me, c.ToolPolicy)                 // conduit-25lt.2
 	validateSessionStateConfig(&me, c.Brain.SessionState) // bd-8sib
 	validateListenerPorts(&me, c.startupListeners())
+	validateLAN(&me, c.LAN)
 
 	return me.toError()
 }

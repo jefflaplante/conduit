@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -39,6 +40,7 @@ import (
 	"conduit/internal/speech"
 	"conduit/internal/stt"
 	"conduit/internal/surface"
+	"conduit/internal/tlscert"
 	"conduit/internal/tools"
 	"conduit/internal/tools/debuglog"
 	"conduit/internal/topics"
@@ -123,6 +125,9 @@ type Gateway struct {
 
 	// Authentication (extracted into AuthService; see auth_service.go).
 	auth *AuthService
+	// lanTLS is the HTTPS listener's certificate source once it is up
+	// (lan_route.go). Atomic: the tailnet listener serves before it is set.
+	lanTLS atomic.Pointer[tlscert.Source]
 
 	// policyEng is the tool action policy engine (nil when off). Its table
 	// is swapped when a tool_policy runtime setting changes.

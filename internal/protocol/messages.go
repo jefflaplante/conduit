@@ -368,6 +368,10 @@ type GatewayInfo struct {
 	// records per person keeps them by it. Absent when the gateway has no
 	// token secret.
 	GatewayID string `json:"gateway_id,omitempty"`
+	// LAN is how to reach this gateway on the local network
+	// (messages_lan.go). Owner and member connections only; absent when
+	// the gateway has no token secret or lan.enabled is false.
+	LAN *LANInfo `json:"lan,omitempty"`
 	// Principal says who this connection acts for (multi-user design 5.9).
 	// Sent to every connection once the install has members, always to a
 	// member's; absent otherwise, which means the owner.

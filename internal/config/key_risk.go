@@ -23,6 +23,7 @@ var riskSections = map[string]string{
 	"websocket":       "WebSocket access",
 	"tailnet":         "which networks can reach the gateway",
 	"tls":             "transport encryption and which interfaces accept clients",
+	"lan":             "where clients connect to the gateway on the local network",
 	"ratelimiting":    "rate limits",
 	"channels":        "channels and who can talk to the agent",
 	"secrets_file":    "credentials",
