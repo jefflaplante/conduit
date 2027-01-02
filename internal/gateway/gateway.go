@@ -108,6 +108,7 @@ type Gateway struct {
 	plugins          []*plugins.Plugin // configured plugins, loaded or not (gateway_plugins.go); read with pluginList
 	pluginsMu        sync.RWMutex      // guards plugins, which a reload replaces (plugin_reload.go)
 	pluginReload     pluginReloadState // POST /api/plugins/reload (plugin_reload.go)
+	pluginWatch      pluginWatchState  // re-reads a replaced plugin program (plugin_watch.go)
 	controlPath      string            // control socket path, "" = none (control_socket.go)
 	control          *controlSocket
 	pluginTiles      pluginTileSet     // home tiles drawn from plugin views (plugin_tiles.go)

@@ -53,6 +53,8 @@ type Plugin struct {
 	behind *Plugin
 
 	failure atomic.Pointer[Failure]
+	// program is the executable as it was when the manifest was read.
+	program Program
 }
 
 // callGate admits one write call at a time (see Call) and counts the
@@ -269,6 +271,8 @@ func (p *Plugin) timeout() time.Duration {
 // entry's tools list: a name there the manifest does not declare fails.
 func (p *Plugin) LoadManifest(ctx context.Context) error {
 	p.Manifest, p.Err = nil, nil
+	// Before the run: a file replaced meanwhile differs from this.
+	p.program = programAt(p.r.entry.Path)
 	if err := p.preparePrivateDir(); err != nil {
 		p.Err = err
 		return err

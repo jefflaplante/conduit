@@ -40,9 +40,19 @@ A plugin that fails to load is logged, reported by the `plugins` check of
 ### Reloading plugins
 
 The gateway reads the plugins section and every plugin's manifest when it
-starts. To have it read them again while it runs, after adding, removing or
-changing an entry, or after upgrading a plugin program that now declares
-other tools or views:
+starts.
+
+**A new program is taken up by itself.** The gateway looks at every enabled
+plugin's executable (the file `path` leads to) every 2 seconds. When the
+file was replaced, it reads that plugin's manifest again and puts its tools,
+views, guide and timer in use, as a reload does; the other plugins'
+manifests are not read again. When the new program's manifest does not load,
+what the gateway knew of the plugin stays, the `plugins` check of
+`GET /api/status` warns, and the gateway tries again when the file changes
+and once a minute. Only the one file is watched: for a script whose code is
+in other files, run the reload below.
+
+To have everything read again, after adding, removing or changing an entry:
 
 ```sh
 conduit plugins reload          # after `conduit config accept`
