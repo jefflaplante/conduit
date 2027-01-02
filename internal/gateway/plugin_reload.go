@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"conduit/internal/auth"
@@ -43,7 +44,8 @@ import (
 //
 // Triggers: POST /api/plugins/reload (owner tokens), which
 // `conduit plugins reload` sends, and `conduit config accept` after a
-// change confined to the plugins section.
+// change confined to the plugins section. A plugin program that is replaced
+// is taken up without either (plugin_watch.go).
 
 const (
 	pluginReloadPath = "/api/plugins/reload"
@@ -55,6 +57,9 @@ const (
 // pluginReloadState admits one reload at a time.
 type pluginReloadState struct {
 	mu sync.Mutex
+	// own is set while the gateway itself holds mu for a replaced program:
+	// somebody asking for a reload then waits instead of being refused.
+	own atomic.Bool
 }
 
 // PluginReloadResult is what a reload did, as the endpoint answers it.
@@ -103,7 +108,10 @@ func (g *Gateway) ReloadPlugins(ctx context.Context) (*PluginReloadResult, error
 		return nil, errPluginReloadDraining
 	}
 	if !g.pluginReload.mu.TryLock() {
-		return nil, errPluginReloadBusy
+		if !g.pluginReload.own.Load() {
+			return nil, errPluginReloadBusy
+		}
+		g.pluginReload.mu.Lock()
 	}
 	defer g.pluginReload.mu.Unlock()
 	next, err := g.approvedConfigForReload(ctx)
@@ -165,7 +173,12 @@ func (g *Gateway) reloadPluginsWith(ctx context.Context, next *config.Config) *P
 	lctx, cancel := context.WithTimeout(ctx, pluginLoadTimeout)
 	ps := plugins.Reload(lctx, next.Plugins, pluginDataRoot(cur.DataDir, next.Plugins, g.logger), g.logger, old)
 	cancel()
+	return g.swapPlugins(cur, next, ps)
+}
 
+// swapPlugins puts ps, loaded from next's plugins section, in use. The
+// caller holds pluginReload.mu.
+func (g *Gateway) swapPlugins(cur, next *config.Config, ps []*plugins.Plugin) *PluginReloadResult {
 	// Stop what runs on the old set, swap, start again on the new one.
 	tilesRunning, timersRunning := g.pluginTilesRunning(), g.pluginTimersRunning()
 	sctx, scancel := context.WithTimeout(context.Background(), pluginReloadStopTimeout)

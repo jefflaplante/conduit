@@ -136,6 +136,10 @@ func (g *Gateway) pluginsCheck() (hoststat.Check, bool) {
 		c.State = hoststat.Warn
 		c.Detail += "; not loaded: " + strings.Join(failed, ", ")
 	}
+	if bad := g.pluginWatchProblems(); len(bad) > 0 {
+		c.State = hoststat.Warn
+		c.Detail += "; replaced program does not load, tools as before: " + strings.Join(bad, ", ")
+	}
 	if bad := g.pluginTileProblems(); len(bad) > 0 {
 		c.State = hoststat.Warn
 		c.Detail += "; tiles showing an error: " + strings.Join(bad, ", ")
